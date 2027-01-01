@@ -80,25 +80,7 @@ fn State.step_workspace(mut s: State, back: bool, now: u64) {
     s.open(ids[next], now)
 }
 
-fn State.review(s: State) -> Option<Msg> needs { client.workspaces.Review } {
-    let i = s.page_index() ?? return .None
-    let m = s.pages[i].review() ?? return .None
-    .Some(.Page(s.pages[i].id().to_owned(), move m))
-}
-
-fn State.files(s: State) -> Option<Msg> needs { client.workspaces.Files } {
-    let .Workspace(id) = s.shown else { return .None }
-    let m = s.inspector.answer(id) ?? return .None
-    .Some(.Inspector(move m))
-}
-
 pub fn Msg.files() -> Msg { .Inspector(.Show(.Files)) }
-
-fn State.document(s: State) -> Option<Msg> needs { client.workspaces.Documents } {
-    let i = s.page_index() ?? return .None
-    let m = s.pages[i].document() ?? return .None
-    .Some(.Page(s.pages[i].id().to_owned(), move m))
-}
 
 pub fn State.update_desktop(mut s: State) needs { client.workspaces.Desktop } {
     if s.desktop_event is .Some(event) {

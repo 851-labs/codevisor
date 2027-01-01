@@ -152,11 +152,10 @@ test "the document, file browser and changes draw with the window behind another
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "redesign-the-pricing-page" }))
     d.send_msg(.Run("tab.next"))
     d.send_msg(Msg.files())
-    provide { client.samples.Documents } {
-        if d.page.state.document() is .Some(m) { d.send_msg(m) }
-    }
-    provide { client.samples.Files } {
-        if d.page.state.files() is .Some(m) { d.send_msg(m) }
+    provide {
+        client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
+    } {
+        for i in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     for dark in [false, true] {
         d.scene.set_look(ui.Look { active: false, key: false, ..ui.Look.standard(dark) })
@@ -165,8 +164,10 @@ test "the document, file browser and changes draw with the window behind another
     }
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }))
     d.send_msg(.Run("tab.next"))
-    provide { client.samples.Review } {
-        if d.page.state.review() is .Some(m) { d.send_msg(m) }
+    provide {
+        client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
+    } {
+        for i in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     for dark in [false, true] {
         d.scene.set_look(ui.Look { active: false, key: false, ..ui.Look.standard(dark) })

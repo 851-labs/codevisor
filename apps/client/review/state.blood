@@ -7,7 +7,10 @@ namespace client.review
 @derive(Eq) struct Anchor { file: Revision, line: Side }
 @derive(Copy, Eq) enum Side { Before(u64), After(u64) }
 struct Comment { at: Anchor, body: str }
-enum Load { Waiting, Ready(Vec<client.workspaces.Change>), Unavailable(str) }
+enum Load {
+    Waiting, Loading(client.workspaces.Wait), Offline(str)
+    Ready(Vec<client.workspaces.Change>), Unavailable(str)
+}
 
 pub struct State {
     priv load: Load = .Waiting
@@ -27,12 +30,13 @@ pub struct State {
     priv left: f32 = 0.0
 }
 pub enum Msg {
-    Loaded(client.workspaces.Compare, client.workspaces.Diff)
+    Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.ReviewEvent)
     Compare(client.workspaces.Compare), Switch, Rows(kit.list.RowsMsg), Next, Previous, Viewed
     Scope, Files, Jump(u64), Toggle(u64), Mark(u64), Tip(kit.TooltipMsg)
     Note(ui.Id), Comment, Type(str), Save, Cancel
 }
 pub fn State.new() -> State { State {} }
+pub fn State.accepts(s: State, id: core.RequestId) -> bool { s.load is .Loading(w) && w.id() == id }
 pub fn State.request(s: State) -> Option<client.workspaces.Compare> {
     if s.load is .Waiting { .Some(s.mode) } else { .None }
 }
@@ -118,19 +122,30 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let r = revision(files[i])
             if s.viewed.contains(r) { s.viewed.retain { v => v != r } } else { s.viewed.push(r) }
         }
-        .Loaded(mode, diff) => {
-            if s.request() != .Some(mode) { return }
+        .Started(id) => if s.load is .Waiting {
+            s.load = .Loading(.Quiet(id))
+            cmds.after(std.time.millis(100), .Slow(id))
+        }
+        .Slow(id) => if s.load is .Loading(w) { s.load = .Loading(w.reveal(id)) }
+        .Event(.Loaded(id, answer)) => {
+            if !s.accepts(id) { return }
+            let diff = match move answer {
+                .Ok(value) => value
+                .Err(e) => {
+                    s.load = if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(e.message()) }
+                    else { .Unavailable(e.message()) }
+                    return
+                }
+            }
             s.revealed = []
             s.load = match move diff {
                 .Files(files) => {
                     s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
                     .Ready(files)
                 }
-                .Offline => .Unavailable("Machine offline")
                 .NoRepository => .Unavailable("No Git repository")
                 .MissingBranch => .Unavailable("Branch unavailable")
                 .NoTurn => .Unavailable("No agent turns yet")
-                .Failed(reason) => .Unavailable(reason)
             }
             s.index()
         }

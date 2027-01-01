@@ -64,7 +64,12 @@ pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Pal
             }
         }
         match s.load {
-            .Waiting => empty("Loading changes…", p, mut v)
+            .Waiting | .Loading(.Quiet(_)) => {}
+            .Loading(.Visible(_)) => kit.spinner(mut v, "loading", "Loading changes", 16.0, p)
+            .Offline(reason) => {
+                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Compare(s.mode))
+                empty("Offline · $reason", p, mut v)
+            }
             .Unavailable(reason) => {
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Compare(s.mode))
                 empty(reason, p, mut v)

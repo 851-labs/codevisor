@@ -8,9 +8,18 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs {
     let out: Vec<Msg> = []
     let updates = client.workspaces.MachineService.take_updates()
     if !updates.is_empty() { out.push(.Machines(move updates)) }
-    if move s.document() is .Some(m) { out.push(move m) }
-    if move s.files() is .Some(m) { out.push(move m) }
-    if move s.review() is .Some(m) { out.push(move m) }
+    let events: Vec<client.workspaces.PaneEvent> = []
+    for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
+    for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
+    for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
+    for page in s.pages {
+        if events.is_empty() { break }
+        for m in move page.deliver(mut events) { out.push(.Page(page.id().to_owned(), move m)) }
+    }
+    if s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(space) {
+        if move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
+        for m in move s.pages[i].ask(space) { out.push(.Page(space.id.clone(), move m)) }
+    }
     out
 }
 fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.MachineUpdate>, now: u64) {

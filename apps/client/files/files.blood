@@ -1,10 +1,14 @@
 namespace client.files
 
 enum Load {
-    Waiting(client.workspaces.Listing), Ready(client.workspaces.Coverage)
+    Waiting(client.workspaces.Listing), Loading(client.workspaces.Listing, client.workspaces.Wait)
+    Offline(client.workspaces.Listing, str), Ready(client.workspaces.Coverage)
     Failed(client.workspaces.Listing, str), NoFolder
 }
-enum Transfer { Idle, Dragging(str), Choosing(str), Sending(client.workspaces.Operation), Status(str) }
+enum Transfer {
+    Idle, Dragging(str), Choosing(str), Sending(client.workspaces.Operation)
+    Active(client.workspaces.Operation, client.workspaces.Wait), Status(str)
+}
 pub struct State {
     priv tree: kit.tree.State
     priv matches: kit.tree.State
@@ -16,7 +20,7 @@ pub struct State {
 pub enum Msg {
     Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
     Upload, Chosen, Download, CopyPath, Dismiss
-    Listed(client.workspaces.Listing, client.workspaces.Entries), Transferred(client.workspaces.Result)
+    Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
 pub enum Out { Open(str, bool) }
 pub fn State.new() -> State {
@@ -29,21 +33,26 @@ pub fn State.new() -> State {
         })
     }
 }
-pub fn State.answer(s: State, id: client.workspaces.WorkspaceId) -> Option<Msg> needs { client.workspaces.Files } {
-    if s.transfer is .Sending(op) { return .Some(.Transferred(client.workspaces.Files.transfer(id, op))) }
-    if s.load is .Waiting(what) { return .Some(.Listed(what.clone(), client.workspaces.Files.list(id, what))) }
+pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
+    if s.transfer is .Sending(op) {
+        return .Some(.Sending(client.workspaces.Files.transfer(space.machine, space.id, op)))
+    }
+    if s.load is .Waiting(what) { return .Some(.Listing(client.workspaces.Files.list(space.machine, space.id, what))) }
     .None
 }
 priv fn State.visible(s: State) -> view kit.tree.State {
     if s.query.is_empty() { s.tree } else { s.matches }
 }
-fn State.listed(mut s: State, what: client.workspaces.Listing, move answer: client.workspaces.Entries, now: u64) {
-    if !(s.load is .Waiting(q) && q == what) { return }
+fn State.listed(
+    mut s: State, id: core.RequestId, move answer: Result<client.workspaces.Entries, api.Failure>, now: u64
+) {
+    let .Loading(what, wait) = s.load else { return }
+    if wait.id() != id { return }
     match move answer {
-        .Offline => s.load = .Failed(what.clone(), "Machine offline")
-        .NoFolder => s.load = .NoFolder
-        .Failed(reason) => s.load = .Failed(what.clone(), reason)
-        .Found(entries, coverage) => {
+        .Err(e) => s.load = if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(what.clone(), e.message()) }
+            else { .Failed(what.clone(), e.message()) }
+        .Ok(.NoFolder) => s.load = .NoFolder
+        .Ok(.Found(entries, coverage)) => {
             let nodes: Vec<kit.tree.Node> = []
             for e in move entries {
                 let detail = if what is .Search(_) { e.path.clone() } else { "" }
@@ -62,6 +71,9 @@ fn State.listed(mut s: State, what: client.workspaces.Listing, move answer: clie
     }
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    if m is .Upload | .Download | .Dismiss {
+        if s.transfer is .Choosing(_) | .Sending(_) | .Active(_, _) { return .None }
+    }
     match move m {
         .Tree(msg) => {
             let out = cmds.scope({ (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut c =>
@@ -80,13 +92,25 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 _ => {}
             }
         }
-        .Listed(what, answer) => s.listed(what, move answer, cmds.now())
+        .Listing(id) => if s.load is .Waiting(what) {
+            s.load = .Loading(what.clone(), .Quiet(id))
+            cmds.after(std.time.millis(100), .Slow(id))
+        }
+        .Sending(id) => if s.transfer is .Sending(op) {
+            s.transfer = .Active(op.clone(), .Quiet(id))
+            cmds.after(std.time.millis(100), .Slow(id))
+        }
+        .Slow(id) => {
+            if s.load is .Loading(q, w) && w.id() == id { s.load = .Loading(q.clone(), w.reveal(id)) }
+            if s.transfer is .Active(op, w) && w.id() == id { s.transfer = .Active(op.clone(), w.reveal(id)) }
+        }
+        .Event(.Listed(id, answer)) => s.listed(id, move answer, cmds.now())
         .Search(q) => {
             s.load = if q.is_empty() { .Waiting(.Directory(.None)) } else { .Waiting(.Search(q.clone())) }
             s.query = move q
         }
         .Refresh => {
-            if s.load is .Failed(what, _) { s.load = .Waiting(what.clone()) }
+            if s.load is .Failed(what, _) | .Offline(what, _) { s.load = .Waiting(what.clone()) }
             else if s.query.is_empty() { s.load = .Waiting(.Directory(.None)) }
             else { s.load = .Waiting(.Search(s.query.clone())) }
         }
@@ -113,17 +137,20 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if !text.is_empty() { cmds.copy_text(move text) }
         }
-        .Transferred(result) => s.transfer = match move result {
-            .Finished(text) => {
-                if s.transfer is .Sending(.Upload { to, .. }) {
-                    s.load = if !s.query.is_empty() { .Waiting(.Search(s.query.clone())) }
-                    else if to.is_empty() { .Waiting(.Directory(.None)) }
-                    else { .Waiting(.Directory(.Some(to.clone()))) }
+        .Event(.Transferred(id, result)) => {
+            if !(s.transfer is .Active(_, w) && w.id() == id) { return .None }
+            s.transfer = match move result {
+                .Ok(text) => {
+                    if s.transfer is .Active(.Upload { to, .. }, _) {
+                        s.load = if !s.query.is_empty() { .Waiting(.Search(s.query.clone())) }
+                        else if to.is_empty() { .Waiting(.Directory(.None)) }
+                        else { .Waiting(.Directory(.Some(to.clone()))) }
+                    }
+                    .Status(text.clone())
                 }
-                .Status(text)
+                .Err(.Interrupted { .. }) => .Status("Disconnected · check the destination")
+                .Err(e) => .Status(e.message())
             }
-            .Failed(text) => .Status(text)
-            .Unknown => .Status("Disconnected · check the destination")
         }
         .Dismiss => s.transfer = .Idle
     }
@@ -131,7 +158,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 }
 fn State.status(s: State) -> str {
     match s.load {
-        .Waiting(.Search(_)) => "Searching…", .Waiting(_) => "Loading…", .Failed(_, reason) => reason.clone()
+        .Waiting(_) | .Loading(_, .Quiet(_)) => ""
+        .Loading(.Search(_), _) => "Searching…", .Loading(_, _) => "Loading…"
+        .Failed(_, reason) => reason.clone(), .Offline(_, reason) => "Offline · $reason"
         .NoFolder => "No Folder", .Ready(.Complete) => "", .Ready(.Partial) => "Some folders unreadable"
         .Ready(.Limited) => "Result limit reached", .Ready(.PartialLimited) => "Partial results · limit reached"
     }
@@ -148,17 +177,19 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
         let status = s.status()
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         if !status.is_empty() { v.text("status", status, style) }
-        if s.load is .Failed(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
+        if s.load is .Failed(_, _) | .Offline(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
         match s.transfer {
             .Dragging(to) => {
                 let label = if to.is_empty() { "Drop to upload here" } else { "Drop to upload to $to" }
                 v.text("drop", label, v.style(ui.Style { font: p.font(.Headline), color: .Some(p.accent) }))
             }
             .Idle | .Choosing(_) => {}
-            .Sending(_) => v.text("progress", "Transferring…", style)
+            .Sending(_) | .Active(_, .Quiet(_)) => {}
+            .Active(_, .Visible(_)) => v.text("progress", "Transferring…", style)
             .Status(message) => kit.button(mut v, "dismiss", message, small, p, .Dismiss)
         }
-        if s.load is .Ready(_) || s.load is .Failed(.Directory(.Some(_)), _) {
+        if s.load is .Ready(_) | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
+            | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
             let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
             let progress = if s.transfer is .Idle | .Choosing(_) { 0.0 } else { kit.LIST_ROW_HEIGHT }
             let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
@@ -198,7 +229,7 @@ priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut
                 if item.source.starts_with("held:") { cmds.release_parcel(item.source) }
                 if item.source.starts_with("file:") && item.state is .Ready { paths.push(item.source[5..].clone()) }
             }
-            if s.transfer is .Choosing(_) | .Sending(_) { return }
+            if s.transfer is .Choosing(_) | .Sending(_) | .Active(_, _) { return }
             if paths.len() != items.len() || paths.is_empty() { s.transfer = .Status("Drop files from disk"); return }
             let to = if s.transfer is .Dragging(dir) { dir.clone() } else { s.destination() }
             s.transfer = .Sending(.Upload { to, paths })

@@ -4,11 +4,17 @@ test "a late search cannot replace newer matches or hide either qualification" {
     let s = State.new()
     let cmds = ui.Cmds.new<Msg>()
     let _ = s.on(.Search("a"), mut cmds)
+    let _ = s.on(.Listing(core.RequestId.new(1)), mut cmds)
     let _ = s.on(.Search("ab"), mut cmds)
-    let _ = s.on(.Listed(.Search("a"), .Failed("old")), mut cmds)
+    let _ = s.on(.Search("a"), mut cmds)
+    let _ = s.on(.Listing(core.RequestId.new(2)), mut cmds)
+    let _ = s.on(.Slow(core.RequestId.new(1)), mut cmds)
+    assert s.status().is_empty()
+    s.listed(core.RequestId.new(1), .Ok(.NoFolder), 0)
+    let _ = s.on(.Slow(core.RequestId.new(2)), mut cmds)
     assert s.status() == "Searching…"
     let entries: Vec<client.workspaces.Entry> = [client.workspaces.Entry { path: "src/abc", name: "abc" }]
-    let _ = s.on(.Listed(.Search("ab"), .Found(entries, .PartialLimited)), mut cmds)
+    s.listed(core.RequestId.new(2), .Ok(.Found(entries, .PartialLimited)), 0)
     assert s.status() == "Partial results · limit reached"
     assert s.matches.ids() == ["src/abc"]
 }
@@ -16,9 +22,11 @@ test "a late search cannot replace newer matches or hide either qualification" {
 test "an unreadable child does not remove its parent" {
     let s = State.new()
     let folder = client.workspaces.Entry { path: "src", name: "src", is_folder: true }
-    s.listed(.Directory(.None), .Found([folder], .Complete), 0)
-    s.load = .Waiting(.Directory(.Some("src")))
-    s.listed(.Directory(.Some("src")), .Failed("Access denied"), 0)
+    let id = core.RequestId.new(1)
+    s.load = .Loading(.Directory(.None), .Quiet(id))
+    s.listed(id, .Ok(.Found([folder], .Complete)), 0)
+    s.load = .Loading(.Directory(.Some("src")), .Quiet(id))
+    s.listed(id, .Err(.Refused { status: 403, message: "Access denied" }), 0)
     assert s.status() == "Access denied"
     assert s.tree.is_folder("src")
 }
@@ -26,13 +34,32 @@ test "an unreadable child does not remove its parent" {
 test "a drop uploads disk paths and reads the destination again after success" {
     let s = State.new()
     let c = ui.Cmds.new<Msg>()
-    s.listed(.Directory(.None), .Found([], .Complete), 0)
+    s.load = .Ready(.Complete)
     let _ = s.on(.Drop(.Enter, []), mut c)
     assert s.transfer is .Dragging("")
     let file = ui.Parcel { source: "file:example.ts", kind: .Text }
     let _ = s.on(.Drop(.Land, [file]), mut c)
     let .Sending(.Upload { to, paths }) = s.transfer else { assert false; return }
     assert to == "" && paths == ["example.ts"]
-    let _ = s.on(.Transferred(.Finished("Done")), mut c)
+    let _ = s.on(.Sending(core.RequestId.new(3)), mut c)
+    let _ = s.on(.Event(.Transferred(core.RequestId.new(3), .Ok("Done"))), mut c)
     assert s.load is .Waiting(.Directory(.None))
+}
+
+test "offline retries the failed directory and an old transfer cannot finish a new one" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(5)
+    s.load = .Waiting(.Directory(.Some("src")))
+    let _ = s.on(.Listing(id), mut c)
+    let _ = s.on(.Event(.Listed(id, .Err(.Unreachable { reason: "Disconnected" }))), mut c)
+    assert s.status() == "Offline · Disconnected"
+    let _ = s.on(.Refresh, mut c)
+    assert s.load is .Waiting(.Directory(.Some(path))) && path == "src"
+    s.transfer = .Sending(.Download(["src/search.ts"]))
+    let _ = s.on(.Sending(id), mut c)
+    let _ = s.on(.Event(.Transferred(core.RequestId.new(4), .Ok("Done"))), mut c)
+    assert s.transfer is .Active(_, .Quiet(_))
+    let _ = s.on(.Event(.Transferred(id, .Err(.Interrupted { reason: "Stopped" }))), mut c)
+    assert s.transfer is .Status(text) && std.text.contains(text, "check the destination")
 }

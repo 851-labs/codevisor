@@ -1,29 +1,64 @@
 namespace client.samples
 
+priv enum DocumentsQuestion {
+    Read(core.RequestId, str)
+    Written(core.RequestId, str, str)
+}
+priv struct DocumentsQueue { serial: u64 = 0, pending: Vec<DocumentsQuestion> = [] }
 pub layer Documents: client.workspaces.Documents {
-    fn read(id: client.workspaces.WorkspaceId, path: str) -> client.workspaces.Read {
-        if path == "logo.png" { return .Binary }
-        let content = match path {
-            "README.md" => "# Emoji picker\n\nFind a symbol by name.\n"
-            "src/search.ts" => "export const limit = 20\n"
-            "package.json" => "{\n  \"name\": \"picker\"\n}\n"
-            "src/picker.ts" => "export function tones(id: string) {\n  const values = all[id]\n  return values ?? []\n}\n"
-            "generated/shade0.ts" => {
-                let lines = ""
-                for i in 0..180_000 { lines.push("export const shade$i = $i\n") }
-                lines
+    let queue: std.sync.Mutex<DocumentsQueue> = std.sync.Mutex.new(DocumentsQueue {})
+    fn read(machine: client.workspaces.MachineId, id: client.workspaces.WorkspaceId,
+        path: str) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let request = core.RequestId.new(q.serial)
+            q.pending.push(.Read(request, path.clone()))
+            request
+        }
+    }
+    fn write(machine: client.workspaces.MachineId, id: client.workspaces.WorkspaceId,
+        path: str, version: str, content: str) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let request = core.RequestId.new(q.serial)
+            q.pending.push(.Written(request, path.clone(), version.clone()))
+            request
+        }
+    }
+    fn take_events() -> Vec<client.workspaces.DocumentEvent> {
+        let pending = queue.with { mut q => std.mem.take(mut q.pending) }
+        let out: Vec<client.workspaces.DocumentEvent> = []
+        for question in move pending {
+            match move question {
+                .Read(id, path) => out.push(.Read(id, .Ok(sample_read(path))))
+                .Written(id, path, version) => out.push(.Written(id, .Ok(sample_write(path, version))))
             }
-            _ => "export const shade = 0\n"
         }
-        let language = if path == "README.md" { "markdown" } else if path == "package.json" { "json" } else { "typescript" }
-        .Open(client.workspaces.Document { content, version: "original", language })
+        out
     }
-    fn write(id: client.workspaces.WorkspaceId, path: str, version: str, content: str) -> client.workspaces.Write {
-        if path == "src/search.ts" && version == "original" {
-            return .Conflict(client.workspaces.Document {
-                content: "export const limit = 50\n", version: "changed", language: "typescript"
-            })
+}
+priv fn sample_read(path: str) -> client.workspaces.Read {
+    if path == "logo.png" { return .Binary }
+    let content = match path {
+        "README.md" => "# Emoji picker\n\nFind a symbol by name.\n"
+        "src/search.ts" => "export const limit = 20\n"
+        "package.json" => "{\n  \"name\": \"picker\"\n}\n"
+        "src/picker.ts" => "export function tones(id: string) {\n  const values = all[id]\n  return values ?? []\n}\n"
+        "generated/shade0.ts" => {
+            let lines = ""
+            for i in 0..180_000 { lines.push("export const shade$i = $i\n") }
+            lines
         }
-        .Saved("sample")
+        _ => "export const shade = 0\n"
     }
+    let language = if path == "README.md" { "markdown" } else if path == "package.json" { "json" } else { "typescript" }
+    .Open(client.workspaces.Document { content, version: "original", language })
+}
+priv fn sample_write(path: str, version: str) -> client.workspaces.Write {
+    if path == "src/search.ts" && version == "original" {
+        return .Conflict(client.workspaces.Document {
+            content: "export const limit = 50\n", version: "changed", language: "typescript"
+        })
+    }
+    .Saved("sample")
 }

@@ -6,12 +6,13 @@ priv fn document(content: str) -> client.workspaces.Document {
 test "saving an older revision leaves later typing dirty and undo returns to the save point" {
     let s = State.new("test")
     let cmds = ui.Cmds.new<Msg>()
-    s.on(.Read(.Open(document(""))), mut cmds)
+    s.on(.Started(core.RequestId.new(1)), mut cmds)
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(document(""))))), mut cmds)
     s.on(.Insert("a"), mut cmds)
     s.on(.Save, mut cmds)
-    let .Saving(ticket) = s.sync else { assert false; return }
+    s.on(.Started(core.RequestId.new(2)), mut cmds)
     s.on(.Insert("b"), mut cmds)
-    s.on(.Written(ticket, .Saved("new")), mut cmds)
+    s.on(.Event(.Written(core.RequestId.new(2), .Ok(.Saved("new")))), mut cmds)
     assert s.sync is .Draft && s.buffer.to_str() == "ab"
     s.on(.Undo, mut cmds)
     assert s.sync is .Current && s.buffer.to_str() == "a"
@@ -19,13 +20,14 @@ test "saving an older revision leaves later typing dirty and undo returns to the
 test "a conflict retains edits and keeping them writes against the competing version" {
     let s = State.new("test")
     let cmds = ui.Cmds.new<Msg>()
-    s.on(.Read(.Open(document("original"))), mut cmds)
+    s.on(.Started(core.RequestId.new(1)), mut cmds)
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(document("original"))))), mut cmds)
     s.on(.Insert("local "), mut cmds)
     s.on(.Save, mut cmds)
-    let .Saving(ticket) = s.sync else { assert false; return }
+    s.on(.Started(core.RequestId.new(2)), mut cmds)
     let disk = document("other")
     disk.version = "other"
-    s.on(.Written(ticket, .Conflict(disk)), mut cmds)
+    s.on(.Event(.Written(core.RequestId.new(2), .Ok(.Conflict(disk)))), mut cmds)
     assert s.buffer.to_str() == "local original"
     s.on(.Keep, mut cmds)
     assert s.sync is .Saving(_) && s.version == "other"
@@ -33,7 +35,8 @@ test "a conflict retains edits and keeping them writes against the competing ver
 test "two cursors insert and undo together across a multibyte character" {
     let s = State.new("test")
     let cmds = ui.Cmds.new<Msg>()
-    s.on(.Read(.Open(document("é"))), mut cmds)
+    s.on(.Started(core.RequestId.new(1)), mut cmds)
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(document("é"))))), mut cmds)
     s.on(.Place(2, ui.Mods { opt: true }), mut cmds)
     s.on(.Insert("!"), mut cmds)
     assert s.buffer.to_str() == "!é!"
@@ -46,7 +49,8 @@ test "typing near the end of a five megabyte file leaves preceding lines intact"
     for _ in 0..82_000 { source.push(line) }
     let s = State.new("large")
     let cmds = ui.Cmds.new<Msg>()
-    s.on(.Read(.Open(document(source))), mut cmds)
+    s.on(.Started(core.RequestId.new(1)), mut cmds)
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(document(source))))), mut cmds)
     let at = s.buffer.line_start(81_999)
     s.on(.Place(at, ui.Mods {}), mut cmds)
     s.on(.Insert("new"), mut cmds)
@@ -59,7 +63,8 @@ test "typing near the end of a five megabyte file leaves preceding lines intact"
 test "go to line replaces find and returns to the editor at the requested line" {
     let s = State.new("sample.ts")
     let c = ui.Cmds.new<Msg>()
-    s.on(.Read(.Open(document("export function tones() {\n  return []\n}"))), mut c)
+    s.on(.Started(core.RequestId.new(1)), mut c)
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(document("export function tones() {\n  return []\n}"))))), mut c)
     s.on(.ShowFind, mut c)
     assert s.panel is .Find(_)
     s.on(.Jump, mut c)
@@ -67,4 +72,41 @@ test "go to line replaces find and returns to the editor at the requested line" 
     s.on(.Go, mut c)
     assert s.panel is .Closed && s.carets[0].head == s.buffer.line_start(1)
     assert s.colors.nearby_symbol(s.buffer, 1) == .Some("tones")
+}
+
+test "fast reads stay quiet and an interrupted save keeps the draft until explicit retry" {
+    let s = State.new("draft")
+    let c = ui.Cmds.new<Msg>()
+    let read = core.RequestId.new(3)
+    let write = core.RequestId.new(4)
+    s.on(.Started(read), mut c)
+    assert s.sync is .Reading(.Quiet(_))
+    s.on(.Event(.Read(read, .Ok(.Open(document(""))))), mut c)
+    s.on(.Insert("keep"), mut c)
+    s.on(.Save, mut c)
+    s.on(.Started(write), mut c)
+    s.on(.Slow(read), mut c)
+    assert s.sync is .Writing(_, .Quiet(_))
+    s.on(.Event(.Written(write, .Err(.Interrupted { reason: "Disconnected" }))), mut c)
+    s.on(.Insert(" me"), mut c)
+    s.on(.AutoSave(s.epoch), mut c)
+    assert s.sync is .Failed(_) && s.buffer.to_str() == "keep me"
+    s.on(.Save, mut c)
+    assert s.sync is .Saving(_)
+}
+
+test "reopening a still loading file asks again and ignores the old answer" {
+    let s = State.new("file")
+    let c = ui.Cmds.new<Msg>()
+    let old = core.RequestId.new(1)
+    let next = core.RequestId.new(2)
+    s.on(.Started(old), mut c)
+    s.close()
+    s.on(.Started(next), mut c)
+    s.on(.Event(.Read(old, .Ok(.Missing))), mut c)
+    assert s.accepts(next)
+    s.on(.Event(.Read(next, .Err(.Unreachable { reason: "No connection" }))), mut c)
+    assert s.sync is .OpenOffline(_)
+    s.on(.Retry, mut c)
+    assert s.sync is .Opening
 }
