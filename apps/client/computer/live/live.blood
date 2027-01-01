@@ -18,6 +18,11 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.computer.Request, clien
                 let sub = Subscription { target: move t, generation }
                 job = sub.listen(line)
             }
+            .Retry(t, generation) => {
+                let sub = Subscription { target: move t, generation }
+                let id = std.text.lower(sub.target.chat.text)
+                job = if valid_id(id) { sub.view(line, id) } else { line.next() }
+            }
             .Leave => job = line.next()
         }
     }

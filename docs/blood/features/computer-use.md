@@ -36,7 +36,7 @@ The server routes tool calls, tracks session lifetime and publishes completed re
 
 The live-preview socket announces which tool a chat uses. Its JPEG frames are browser frames. To see the controlled application, request the screen-sharing target `computer-use:<lowercase chat UUID>`. Require that exact target in capabilities. Never fall back to a desktop. The preview has no input or clipboard operations. Dismissal releases only the viewer. Changing chats or closing the viewer drops the old textures and invalidates queued pictures.
 
-Swift uses hover and resize handles. The Blood card also exposes placement, sizing and expansion to the keyboard when the card has focus, so those actions do not require a pointer. The surface and cursor share the desktop viewer’s source-pixel coordinates. The frame fits a 320 × 260 box by default and the card uses a 12-point inset.
+The live view follows Swift’s six-point edges and fourteen-point corner handles. A corner uses the larger of the horizontal and aspect-adjusted vertical changes. The card keeps its chosen area when the next frame changes shape. Retry reconnects to the exact app target that failed so a person need not wait for another tool announcement. The Blood card also exposes placement, sizing and expansion to the keyboard when the card has focus, so those actions do not require a pointer. The surface and cursor share the desktop viewer’s source-pixel coordinates. The frame fits a 320 × 260 box by default and the card uses a 12-point inset.
 
 ### Permission requests
 
@@ -44,7 +44,7 @@ The requesting turn carries its setup history in `setupRequests`. Its live event
 
 The typed Computer Use question opens a sheet only for the selected interactive chat. The request keeps its chat and question IDs across updates. Not Now and Continue dismiss immediately. A refused answer reopens the same question with the error unless the server has already replaced or cleared it. Closing a chat also closes its request.
 
-The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Continue requires Accessibility on the Mac running the chat. A remote request can be declined here, but the permissions on this computer cannot approve it. The sheet and retries stay with the machine and chat where the sheet opened. A Screen Recording grant that first appeared during this run shows a restart action.
+The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Continue requires Accessibility on the Mac running the chat. A remote request can be declined here, but the permissions on this computer cannot approve it. The sheet and retries stay with the machine and chat where the sheet opened. A person on another computer sees only Not Now because changing this computer’s permissions would not help the agent. A Screen Recording grant that first appeared during this run shows a restart action.
 
 A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Not Now available.
 
@@ -125,8 +125,8 @@ For a Mac check, quit a disposable sample app, ask for its state by bundle ID an
 - [ ] (L) Type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
 - [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Stopping one of two activities works. Check icons, labels and colors, then quit one app and end the other chat.
 - [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-screen-host.
-- [ ] (M) Move, resize, expand and dismiss the live view while control continues. Check the placement and keyboard controls against the Mac view in both appearances.
-- [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Check recovery when the host returns. This waits for client-screen-host.
+- [ ] (M) Move, resize, expand and dismiss the live view while control continues. Check the placement above a growing composer and in splits. Pane bounds wait for client-layout. Linux samples cover all four corners, resizing and expansion.
+- [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Retry works with simulated host replies. Recovery against a real host waits for client-screen-host.
 - [ ] (S) Wait for a real app to change after an action and distinguish a quiet window from an app that cannot report changes.
 - [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Window recording produces an MP4. Check display capture and open the completed video from the right chat.
 - [ ] (M) Refuse an ambiguous or missing recording target, cancel before capture or on chat closure, and discard unfinished video if the target disappears. Check the time and file size limits.

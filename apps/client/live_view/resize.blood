@@ -1,0 +1,51 @@
+namespace client.live_view
+
+@derive(Copy) enum Area { Automatic, Chosen(f32) }
+@derive(Copy) enum Sizing { Rest(Area), Dragging(Area, f32, f32) }
+
+fn Sizing.area(s: Sizing) -> Area {
+    match s { .Rest(a) => a, .Dragging(_, _, area) => .Chosen(area) }
+}
+
+fn Area.width(a: Area, aspect: f32) -> f32 {
+    match a {
+        .Automatic => std.num.min(320.0, 260.0 * aspect)
+        .Chosen(area) => std.f32.sqrt(area * aspect)
+    }
+}
+
+fn Sizing.resize(mut s: Sizing, e: ui.DragEvent, width: f32, aspect: f32, x: i32, y: i32) {
+    if e.kind is .Start {
+        s = .Dragging(s.area(), width, width * width / aspect)
+        return
+    }
+    let .Dragging(saved, start, _) = s else { return }
+    if e.kind is .Cancel { s = .Rest(saved); return }
+    let horizontal = e.dx * x.to_f32()
+    let vertical = e.dy * y.to_f32() * aspect
+    let delta = if horizontal.abs() >= vertical.abs() { horizontal } else { vertical }
+    let next = std.num.max(1.0, start + delta)
+    let area = next * next / aspect
+    if e.kind is .Move { s = .Dragging(saved, start, area) }
+    else { s = .Rest(.Chosen(area)) }
+}
+
+fn resize_handles(r: ui.Rect, aspect: f32, mut v: ui.View<Msg>) {
+    let offsets: Vec<i32> = [-1, 0, 1]
+    for x in offsets {
+        for y in offsets {
+            if x == 0 && y == 0 { continue }
+            let grip: f32 = if x != 0 && y != 0 { 14.0 } else { 6.0 }
+            let left = if x < 0 { 0.0 } else if x == 0 { 14.0 } else { r.w - grip }
+            let top = if y < 0 { 0.0 } else if y == 0 { 14.0 } else { r.h - grip }
+            let w = if x == 0 { r.w - 28.0 } else { grip }
+            let h = if y == 0 { r.h - 28.0 } else { grip }
+            kit.place(mut v, "resize-$x-$y", ui.Rect.new(left, top, w, h)) { mut v =>
+                v.rect("edge", ui.Box { w: .Fill, h: .Fill })
+                v.cursor(if x == 0 { .ResizeNS } else { .ResizeEW })
+                v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.Resize(e, r.w, aspect, x, y)) })
+                v.decorative()
+            }
+        }
+    }
+}

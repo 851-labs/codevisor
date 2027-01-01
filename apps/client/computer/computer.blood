@@ -4,7 +4,7 @@ namespace client.computer
     pub machine: client.workspaces.MachineId
     pub chat: client.workspaces.ChatId
 }
-pub enum Request { Follow(Target, u64), Leave }
+pub enum Request { Follow(Target, u64), Retry(Target, u64), Leave }
 pub enum Update {
     Waiting, Starting(str), Desktop(client.desktops.Event)
     Pointer { shape: rfb.Bitmap, x: u64, y: u64, hot: u64 }, HidePointer
