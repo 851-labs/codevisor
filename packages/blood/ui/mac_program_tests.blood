@@ -1,4 +1,5 @@
-/// Small Mac programs in `mac_tests/` that press keys and quit as macOS would, on windows behind all others.
+/// Small Mac programs in `mac_tests/` that press keys and quit as macOS would, on windows behind all others. Those with
+/// the tag `screen` need a real one, which the Macs of CI don't have.
 namespace ui.mac_program_tests
 
 /// Builds `mac_tests/NAME.m` with the shell and runs it. It says what went wrong itself.
@@ -13,6 +14,13 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     let folder = std.r#test.TempDir.with_prefix("ui_mac_program")?
     defer std.r#test.TempDir.close_quiet(move folder)
     let program = folder.join(name)?
+    let host = std.sys.command("sh")
+    host.args = ["packages/blood/ui/mac_tests/host-objects.sh"]
+    let objects = std.sys.Process.run_status(host)?
+    if !(objects.status is .Code { code: 0 }) {
+        std.sys.Stdio.eprintln(objects.stderr)
+        return false
+    }
     let build = std.sys.command("xcrun")
     build.args = [
         "clang", "-std=gnu23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-DUI_METAL_TEST", "-Ipackages/blood/ui/mac"
@@ -21,7 +29,7 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     // One that tests what a file keeps to itself has that file in it.
     let text = std.sys.Fs.read_text("packages/blood/ui/mac_tests/$name.m")?
     for file in ["shell_mac.m", "metal_mac.m", "a11y_mac.m", "probe_mac.m", "stacks_mac.c"] {
-        if !text.contains("#include \"$file\"") { build.args.push("packages/blood/ui/mac/$file") }
+        if !text.contains("#include \"$file\"") { build.args.push("${objects.stdout.trim()}/$file.o") }
     }
     for framework in [
         "Cocoa", "Metal", "QuartzCore", "CoreText", "ImageIO", "UniformTypeIdentifiers", "Carbon", "CoreVideo"
@@ -122,7 +130,7 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     }
 }
 
-@tag("live") test "A window draws every step while it zooms and while its edge is dragged" {
+@tag("live") @tag("screen") test "A window draws every step while it zooms and while its edge is dragged" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
         assert passes("window_follows")?
@@ -252,7 +260,7 @@ priv fn native_quad(at: ui.Rect, st: ui.Style) -> ui.engine.QuadInst {
     if st.frost > 0.0 { ui.engine.frosted(q, st.frost, st.veil) } else { q }
 }
 
-@tag("live") test "bars and materials look as AppKit draws them, over text, colors, hard edges and single dots" {
+@tag("live") @tag("screen") test "bars and materials look as AppKit draws them, over text, colors, hard edges and single dots" {
     if std.os.target_os() != 1u8 { return }
     let sorts: [(str, u32, ui.Material); 14] = [
         ("titlebar", 3, .Titlebar), ("selection", 4, .Selection), ("menu", 5, .Menu), ("popover", 6, .Popover)
@@ -350,7 +358,7 @@ priv fn native_quad(at: ui.Rect, st: ui.Style) -> ui.engine.QuadInst {
     }
 }
 
-@tag("live") test "Display P3 in pictures, icons and panes reaches the screen, and all else stays as it was" {
+@tag("live") @tag("screen") test "Display P3 in pictures, icons and panes reaches the screen, and all else stays as it was" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
         assert passes("wide_color")?
@@ -371,14 +379,14 @@ priv fn native_quad(at: ui.Rect, st: ui.Style) -> ui.engine.QuadInst {
     }
 }
 
-@tag("live") test "Apps in panes hang, crash and close in any order, and their window goes on" {
+@tag("live") @tag("screen") test "Apps in panes hang, crash and close in any order, and their window goes on" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
         assert passes("pane_life")?
     }
 }
 
-@tag("live") test "An app in a pane that lies or floods does its window no harm" {
+@tag("live") @tag("screen") test "An app in a pane that lies or floods does its window no harm" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
         assert passes("pane_rogue")?

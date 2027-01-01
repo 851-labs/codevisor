@@ -1,0 +1,45 @@
+name: Check the Blood client
+description: >-
+  Does one part of packages/blood/scripts/ci.sh with what earlier runs compiled
+  and the tests that passed in them. Only runs of main save that, because what
+  a pull request saves is of no use to another one.
+inputs:
+  part:
+    description: A name from `ci.sh plan`
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-node
+    - uses: ./.github/actions/select-xcode
+    - id: cache
+      shell: bash
+      run: |
+        echo "BLOOD_CACHE_MAX_GB=1" >> "$GITHUB_ENV"
+        echo "day=$(date +%F)" >> "$GITHUB_OUTPUT"
+    - id: restored
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.codevisor-development/artifacts/blood/cache
+          ~/.codevisor-development/artifacts/blood/ci-store
+        key: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ inputs.part }}-${{ hashFiles('scripts/blood.lock.json') }}-${{ steps.cache.outputs.day }}
+        restore-keys: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ inputs.part }}-${{ hashFiles('scripts/blood.lock.json') }}-
+    - shell: bash
+      run: sh packages/blood/scripts/ci.sh run "$PART"
+      env:
+        PART: ${{ inputs.part }}
+    - if: failure() && inputs.part == 'check'
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: client-pictures-mac
+        path: build/pictures
+        if-no-files-found: ignore
+        retention-days: 7
+    - if: (success() || failure()) && github.ref == 'refs/heads/main' && steps.restored.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.codevisor-development/artifacts/blood/cache
+          ~/.codevisor-development/artifacts/blood/ci-store
+        key: ${{ steps.restored.outputs.cache-primary-key }}

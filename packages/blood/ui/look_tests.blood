@@ -199,7 +199,7 @@ test "The toolbar leaves room at each end for the buttons that the host puts the
 @tag("live") test "The host sends each color to the place that has its name" {
     if std.os.target_os() != 1u8 { return }
     let numbers: [f32; 128] = [0.0; 128]
-    for i in 0..32 { numbers[i * 4] = i.to_f32() }
+    for i in 0..32 { numbers[i * 4] = i.to_f32(); numbers[i * 4 + 3] = 1.0 }
     let c = ui.Look.from_host(0, numbers).colors
     let colors: Vec<(str, ui.Color)> = [
         ("label", c.label), ("secondaryLabel", c.secondary_label), ("tertiaryLabel", c.tertiary_label)

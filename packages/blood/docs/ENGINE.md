@@ -33,7 +33,7 @@ Besides the paths, which `./b upstream` takes care of. Say here what and why.
 
 ## Tests
 
-`./b test packages/blood/ui packages/blood/abi --all` runs upstream's tests with ours. Those that use files, programs or windows of macOS have our `@tag("live")`. Some build small Mac programs with Apple's compiler; `b` starts them with `MISO_BACKGROUND=1`, so they open behind everything and never take the keyboard. `packages/blood/ui/mac/smoke_mac.m` draws into a texture and reads its pixels.
+`./b test packages/blood/ui packages/blood/abi --all` runs upstream's tests with ours. Those that use files, programs or windows of macOS have our `@tag("live")`. Some build small Mac programs with Apple's compiler, those in `mac_tests` with host files that `mac_tests/host-objects.sh` compiles once; `b` starts them with `MISO_BACKGROUND=1`, so they open behind everything and never take the keyboard. `packages/blood/ui/mac/smoke_mac.m` draws into a texture and reads its pixels.
 
 Where we differ on purpose, the test checks what we do and says why. When one fails after a merge, first ask whether upstream found a bug of ours.
 
