@@ -193,9 +193,10 @@ pub fn icon_button<Msg: std.Clone>(
 }
 
 /// Text that acts. It has a line under it while the pointer is there, at once, as on a web page.
-pub fn link<Msg>(mut v: ui.View<Msg>, key: str, label: str, u: ControlState, p: Palette, move msg: Msg) {
-    let font = p.font(.Body)
-    let h = p.line_height(.Body)
+pub fn link<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, u: ControlState, p: Palette, move msg: Msg, style: TextStyle = .Body
+) {
+    let (font, h) = (p.font(style), p.line_height(style))
     let w = std.f32.ceil(v.measure_text(label, font))
     let id = hit_id(v.scope_id().child(key))
     let f = interaction(mut v, id, u, p)

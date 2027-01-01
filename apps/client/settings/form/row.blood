@@ -90,7 +90,9 @@ priv fn least_height<M>(r: client.settings.rows.Row<M>) -> f32 {
         .Buttons { buttons, .. } => if buttons.is_empty() { 0.0 } else { 40.0 }
         .Switch { size, .. } => if size is .Small { 39.0 } else { 0.0 }
         // The one with a button beside its menu, such as Play, is taller.
+        .Choice { picker: .Segments, .. } => 40.0
         .Choice { .. } => if r.accessory is .Some(_) { 41.0 } else { 38.0 }
+        .Open { .. } if r.lead is .Fold(_) => 40.0
         .Copyable { .. } | .Field { .. } | .Secret { .. } | .Keys { .. } | .Open { .. } | .Pictures { .. }
             | .LongField { .. } => 0.0
     }

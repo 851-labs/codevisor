@@ -38,6 +38,10 @@ pub fn Row.about_in_short<M>(move r: Row<M>, detail: str) -> Row<M> {
     Row { detail: detail.clone(), has_small_detail: true, ..r }
 }
 /// For a machine or a project.
+/// The arrow of a row that shows or hides what is under it.
+pub fn Row.with_fold<M>(move r: Row<M>, is_open: bool) -> Row<M> {
+    Row { lead: .Fold(if is_open { .Open } else { .Closed }), lead_gap: 7.0, ..r }
+}
 pub fn Row.with_close_icon<M>(move r: Row<M>) -> Row<M> { Row { lead_gap: 10.0, ..r } }
 /// What went wrong, in red at the same place.
 pub fn Row.about_problem<M>(move r: Row<M>, reason: str) -> Row<M> {

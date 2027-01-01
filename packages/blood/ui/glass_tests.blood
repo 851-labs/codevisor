@@ -152,6 +152,13 @@ test "a material is opaque, and with Reduce Transparency it is the system's colo
     }
 }
 
+test "a pane of a light window that isn't in front is lighter" {
+    let front = ui.Look.standard(false)
+    let behind = ui.Look { active: false, ..front }
+    assert behind.material(.Sidebar).r > front.material(.Sidebar).r
+    assert behind.material(.Inspector) == behind.material(.Sidebar)
+}
+
 const MATERIALS: [ui.Material; 16] = [
     .Sidebar, .Inspector, .Titlebar, .HeaderView, .Menu, .Popover, .ToolTip, .HudWindow, .FullScreenUi, .Sheet
     .WindowBackground, .ContentBackground, .UnderWindowBackground, .UnderPageBackground, .Selection, .SelectionEmphasized

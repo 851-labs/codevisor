@@ -82,6 +82,7 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
     /// The detail says what went wrong: red.
     Problem
 }
+@derive(Copy, Eq, Show) pub enum FoldArrow { Closed, Open }
 /// What stands before a row's title. In a group either all rows have one or none.
 @derive(Eq) pub enum FormLead {
     None
@@ -94,6 +95,8 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
     QuietLogo(Symbol)
     /// A small one close to the title: a circle to choose with, its check, or a plus.
     Mark(Symbol)
+    /// The arrow of what folds, small and gray, close to the title.
+    Fold(FoldArrow)
     /// On a gray square, for a row that is about one thing as a whole, such as a permission. Its title is stronger.
     Tile(Symbol)
     /// On a large gray circle, for the one row that says who somebody is.
@@ -143,6 +146,8 @@ priv const FORM_SYMBOL_SIZE: f32 = 14.0
 priv const FORM_LOGO_SIZE: f32 = 18.0
 priv const FORM_QUIET_LOGO_SIZE: f32 = 16.0
 priv const FORM_MARK_SLOT: f32 = 13.0
+priv const FORM_FOLD_SLOT: f32 = 9.0
+priv const FORM_FOLD_SIZE: f32 = 10.0
 priv const FORM_MARK_SIZE: f32 = 12.0
 priv const FORM_TILE_SIDE: f32 = 26.0
 priv const FORM_TILE_SYMBOL_SIZE: f32 = 14.0
@@ -203,7 +208,7 @@ pub fn form_row<Msg>(
 priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut v: ui.View<Msg>) {
     draw_lead(r.lead, p, mut v)
     let title_font = match r.lead {
-        .None | .Symbol(_) | .Mark(_) | .QuietSymbol(_) | .Logo(_) | .QuietLogo(_) => p.font(.Body)
+        .None | .Symbol(_) | .Mark(_) | .Fold(_) | .QuietSymbol(_) | .Logo(_) | .QuietLogo(_) => p.font(.Body)
         .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
         .Portrait(_) => p.font(.Headline)
     }
@@ -215,7 +220,8 @@ priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut 
     v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: title_font, color: .Some(title_ink) }))
     glide_height(mut v, "about", r.detail.hash(), r.w, false, p) { mut v =>
         if !r.detail.is_empty() {
-            let pad = ui.Insets { top: if r.has_small_detail { 3.0 } else { SPACE_XXS } }
+            // As in the Swift app: a row that is about one thing has its two lines closer together.
+            let pad = ui.Insets { top: if r.has_small_detail || r.lead is .None { 3.0 } else { SPACE_XXS } }
             let color = if r.tone is .Problem { p.red } else { p.secondary }
             let style: TextStyle = if r.has_small_detail { .Caption } else { .Callout }
             let ink = ui.Style { font: p.font(style), color: .Some(color), pad }
@@ -247,6 +253,13 @@ priv fn draw_lead<Msg>(lead: FormLead, p: Palette, mut v: ui.View<Msg>) {
             // An empty circle is only a place to choose.
             let ink = if symbol is .Circle { p.secondary } else { p.label }
             draw_symbol(mut v, "image", symbol, FORM_MARK_SLOT / 2.0, FORM_MARK_SIZE, 0, ink)
+        }
+        .Fold(arrow) => v.stack(
+            "symbol", ui.Box { w: .Fixed(FORM_FOLD_SLOT), h: .Fixed(p.line_height(.Body)) }
+        ) { mut v =>
+            let symbol: Symbol = if arrow is .Open { .ChevronDown } else { .ChevronRight }
+            let at = FORM_FOLD_SLOT / 2.0
+            draw_symbol(mut v, "image", symbol, at, FORM_FOLD_SIZE, ui.SYMBOL_SEMIBOLD, p.secondary)
         }
         .Tile(symbol) => {
             let side = ui.Sizing.Fixed(FORM_TILE_SIDE)
