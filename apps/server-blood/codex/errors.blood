@@ -5,19 +5,53 @@ priv const TOO_MANY_REQUESTS: f64 = 429.0
 priv const UNAVAILABLE: f64 = 503.0
 priv const UNAUTHORIZED: f64 = 401.0
 
-pub struct TurnError { pub message: str, pub is_retryable: bool = false, pub stop_kind: str = "" }
+pub enum TurnError {
+    SignedOut,
+    UsageLimit { message: str },
+    Forbidden { message: str, retry: Retry },
+    Unclassified { message: str, retry: Retry },
+    HarnessFailed { message: str, retry: Retry },
+}
+
+enum Retry { Allowed, Never }
+
+fn TurnError.message(error: TurnError) -> str {
+    match error {
+        .SignedOut => SIGNED_OUT.clone(),
+        .UsageLimit { message } | .Forbidden { message, .. } | .Unclassified { message, .. } | .HarnessFailed { message, .. } => message.clone(),
+    }
+}
+
+fn TurnError.describe(error: TurnError, move event: server.values.Value, limits: Option<server.values.Value>) -> server.values.Value {
+    let shown = event.with_text("stopDetail", error.message())
+    let retry = match error {
+        .SignedOut => return shown.with_text("stopKind", "authRequired"),
+        .UsageLimit { .. } => return shown.with_text("stopKind", "usageLimit").with_some_text("resetsAt", exhausted_reset(limits)),
+        .Forbidden { retry, .. } => {
+            shown = shown.with_text("stopKind", "forbidden")
+            retry.clone()
+        },
+        .HarnessFailed { retry, .. } => {
+            shown = shown.with_text("stopKind", "harnessFailed")
+            retry.clone()
+        },
+        .Unclassified { retry, .. } => retry.clone(),
+    }
+    if retry is .Allowed { shown.with_flag("retryable", true) } else { shown }
+}
 
 priv struct Signal { kind: str, status: Option<f64>, written: str }
-
-pub fn signed_out_error() -> TurnError { TurnError { message: SIGNED_OUT, stop_kind: "authRequired" } }
 
 pub fn error_details(payload: server.values.Value) -> TurnError {
     let error = error_in(payload)
     let message = message_in(error, payload, "Codex error")
     let signal = signal_in(error)
-    if signal.kind == "unauthorized" || signal.status == .Some(UNAUTHORIZED) { return signed_out_error() }
+    if signal.kind == "unauthorized" || signal.status == .Some(UNAUTHORIZED) { return .SignedOut }
     let is_limit = signal.kind == "usageLimitExceeded" || server.harness.is_out_of_credits(message)
-    TurnError { message, is_retryable: !is_limit && signal.is_temporary(message), stop_kind: signal.stop_kind(message, is_limit) }
+    if is_limit { return .UsageLimit { message } }
+    let retry: Retry = if signal.is_temporary(message) { .Allowed } else { .Never }
+    let kind = server.harness.HarnessFailure { message: message.clone(), status: signal.status, code: signal.kind.clone() }.kind()
+    if kind == "forbidden" { .Forbidden { message, retry } } else { .Unclassified { message, retry } }
 }
 
 pub fn retry_status(payload: server.values.Value) -> server.values.Value {
@@ -70,12 +104,6 @@ priv fn Signal.is_overloaded(signal: Signal, message: str) -> bool {
 
 priv fn Signal.is_rate_limited(signal: Signal, message: str) -> bool {
     signal.status == .Some(TOO_MANY_REQUESTS) || std.text.lower(signal.written).contains("ratelimitexceeded") || server.text.matches(message, "(?i)\\b(rate.?limit|429)\\b")
-}
-
-priv fn Signal.stop_kind(signal: Signal, message: str, is_limit: bool) -> str {
-    if is_limit { return "usageLimit" }
-    let kind = server.harness.HarnessFailure { message: message.clone(), status: signal.status, code: signal.kind.clone() }.kind()
-    if kind == "forbidden" { "forbidden" } else { "" }
 }
 
 priv fn Signal.retry_message(signal: Signal, message: str) -> str {

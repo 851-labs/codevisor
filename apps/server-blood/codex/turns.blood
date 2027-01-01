@@ -1,9 +1,14 @@
 namespace server.codex
 
+priv enum Outcome { Completed, Failed, Cancelled, CancelledAfterFailure, Other }
+
+priv fn Outcome.cancelled(outcome: Outcome) -> bool { outcome is .Cancelled || outcome is .CancelledAfterFailure }
+
+priv fn Outcome.reason(outcome: Outcome) -> str { if outcome.cancelled() { "cancelled" } else { "end_turn" } }
+
 priv linear struct Ending {
     turn: str,
-    status: str,
-    reason: str,
+    outcome: Outcome,
     error: Option<TurnError>,
     prompt: Option<std.sync.Sink<str>>,
 }
@@ -11,10 +16,9 @@ priv linear struct Ending {
 pub fn State.begin_turn(mut state: State, notice: server.values.Value) needs { server.harness.EmitHost } {
     let turn = server.harness.field_of(notice, "turn") ?? server.values.object()
     let id = text_in(turn, "id") ?? server.harness.new_id()
-    state.active_turn = .Some(id.clone())
-    state.turn_error = .None
+    state.turn.on(.Start { id: id.clone() })
     state.commands = []
-    if state.held_turn is .Some(_) { return }
+    if !(state.turn is .Running { ids: .First { .. }, .. }) { return }
     state.emitter.update(server.values.object()
         .with_text("initiatedBy", if state.prompt is .None { "agent" } else { "user" })
         .with_text("turnId", id)
@@ -23,13 +27,13 @@ pub fn State.begin_turn(mut state: State, notice: server.values.Value) needs { s
 
 pub fn State.hear_error(mut state: State, notice: server.values.Value) needs { server.harness.EmitHost } {
     let error = error_details(notice)
-    if error.stop_kind == "authRequired" && state.active_turn is .Some(turn) { return state.stop_signed_out(error, turn.clone()) }
+    if error is .SignedOut && state.turn.current() is .Some(turn) { return state.stop_signed_out(error, turn.clone()) }
     if notice.is_on("willRetry") {
-        let turn = if state.held_turn is .Some(_) { state.held_turn.clone() } else { state.active_turn.clone() }
+        let turn = state.turn.visible()
         state.emitter.update(server.values.object().with("retrying", retry_status(notice)).with_some_text("turnId", turn))
         return
     }
-    if state.active_turn is .Some(_) { state.turn_error = .Some(error) } else { state.emitter.error(error.message) }
+    if state.turn is .Running { .. } { state.turn.on(.Error { error }) } else { state.emitter.error(error.message()) }
 }
 
 pub fn Session.end_turn(session: Session, turn: server.values.Value) needs { server.harness.HarnessHost } {
@@ -41,7 +45,7 @@ pub fn Session.end_turn(session: Session, turn: server.values.Value) needs { ser
     let error = ending.classified(session.checked_error(ending))
     session.change { mut state => state.emitter.update(ending.event(error, state.limits)) }
 
-    let has_succeeded = ending.prompt is .Some(_) && ending.status == "completed" && error is .None
+    let has_succeeded = ending.prompt is .Some(_) && ending.outcome is .Completed && error is .None
     Ending.finish(move ending)
     if has_succeeded { session.send_errand(.WriteTitle) }
 }
@@ -49,7 +53,7 @@ pub fn Session.end_turn(session: Session, turn: server.values.Value) needs { ser
 pub fn Session.ask_turn(session: Session, input: server.values.Value) -> server.harness.Pending needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     session.freshen_sign_in()?
     session.change { mut state =>
-        let settings = state.choices.turn_settings(!state.rejects_summaries).with("input", input.clone()).with_text("threadId", state.thread)
+        let settings = state.choices.turn_settings(state.summaries is .Allowed).with("input", input.clone()).with_text("threadId", state.attachment.thread())
         state.client.ask("turn/start", .Some(settings))
     }
 }
@@ -75,8 +79,8 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
 }
 
 priv fn State.interrupt(mut state: State) -> Option<str> needs { server.harness.EmitHost } {
-    let turn = state.active_turn.clone()?
-    state.is_interrupted = true
+    let turn = state.turn.current()?
+    state.turn.on(.Cancel)
     state.cancel_questions("Question cancelled with the turn")
     .Some(turn)
 }
@@ -88,7 +92,7 @@ priv fn Session.interrupt_turn(session: Session, turn: str) {
 }
 
 priv fn Session.end_held_turn(session: Session) needs { server.harness.HarnessHost } {
-    let is_held = session.change { mut state => state.held_turn is .Some(_) }
+    let is_held = session.change { mut state => state.turn is .Held { .. } }
     if is_held { session.end_turn(server.values.object().with_text("status", "interrupted")) }
 }
 
@@ -104,74 +108,75 @@ priv fn Session.end_commands(session: Session) {
 
 priv fn State.stop_signed_out(mut state: State, error: TurnError, turn: str) {
     if state.is_signed_out() { return }
-    state.turn_error = .Some(error.clone())
-    let asked = server.values.object().with_text("threadId", state.thread).with_text("turnId", turn)
+    state.turn.on(.Error { error: error.clone() })
+    let asked = server.values.object().with_text("threadId", state.attachment.thread()).with_text("turnId", turn)
     server.harness.Pending.drop(state.client.ask("turn/interrupt", .Some(asked)))
 }
 
 priv fn State.is_signed_out(state: State) -> bool {
-    match state.turn_error {
-        .Some(error) => error.stop_kind == "authRequired",
-        .None => false,
-    }
+    state.turn.error() is .Some(.SignedOut)
 }
 
 priv fn State.close_turn(mut state: State, turn: server.values.Value) -> Option<Ending> needs { server.harness.EmitHost } {
+    if !state.turn.accepts_completion() { return .None }
     let status = text_in(turn, "status") ?? "completed"
-    let was_signed_out = !state.is_interrupted && state.is_signed_out()
-    let is_cancelled = !was_signed_out && (status == "interrupted" || state.is_interrupted)
-    let error = if was_signed_out { state.turn_error.clone() } else { state.reported_error(turn, status) }
-    if error is .Some(known) && rejects_reasoning_summaries(known.message) { state.rejects_summaries = true }
+    let was_signed_out = !state.turn.interrupted() && state.is_signed_out()
+    let is_cancelled = !was_signed_out && (status == "interrupted" || state.turn.interrupted())
+    let error = if was_signed_out { state.turn.error() } else { state.reported_error(turn, status) }
+    if error is .Some(known) && rejects_reasoning_summaries(known.message()) { state.summaries = .Rejected }
 
-    let id = state.held_turn.clone() ?? state.active_turn.clone() ?? server.harness.new_id()
-    state.active_turn = .None
-    state.is_interrupted = false
-    state.turn_error = .None
+    let id = state.turn.visible() ?? server.harness.new_id()
     let awaits_answer = status == "completed" && !is_cancelled && error is .None && state.later_question is .Some(_)
     if awaits_answer {
-        state.held_turn = .Some(id)
+        state.turn.on(.Hold { id })
         return .None
     }
 
-    state.held_turn = .None
+    state.turn.on(.Finish)
     let prompt = std.mem.replace(mut state.prompt, .None)
     state.cancel_questions("Question cancelled with the turn")
-    .Some(Ending { turn: id, status, reason: if is_cancelled { "cancelled" } else { "end_turn" }, error, prompt: move prompt })
+    let outcome: Outcome = if is_cancelled && status == "failed" { .CancelledAfterFailure } else if is_cancelled { .Cancelled } else {
+        match status {
+            "completed" => .Completed,
+            "failed" => .Failed,
+            _ => .Other,
+        }
+    }
+    .Some(Ending { turn: id, outcome, error, prompt: move prompt })
 }
 
 priv fn State.reported_error(state: State, turn: server.values.Value, status: str) -> Option<TurnError> {
-    let has_failed = status == "failed" && !state.is_interrupted && turn.object_of("error") is .Some(_)
-    if has_failed { .Some(error_details(turn)) } else { state.turn_error.clone() }
+    let has_failed = status == "failed" && !state.turn.interrupted() && turn.object_of("error") is .Some(_)
+    if has_failed { .Some(error_details(turn)) } else { state.turn.error() }
 }
 
 priv fn Session.checked_error(session: Session, ending: Ending) -> Option<TurnError> {
     let error = ending.error.clone()?
-    if ending.status != "failed" || error.stop_kind != "" { return .Some(error) }
+    if !(ending.outcome is .Failed || ending.outcome is .CancelledAfterFailure) || !(error is .Unclassified { .. }) { return .Some(error) }
     let .Ok(read) = try session.request("account/read", server.values.object().with_flag("refreshToken", false)) else { return .Some(error) }
     let has_no_account = (server.harness.field_of(read, "account") ?? server.values.flag(false)).is_null()
-    if has_no_account && read.is_on("requiresOpenaiAuth") { .Some(signed_out_error()) } else { .Some(error) }
+    if has_no_account && read.is_on("requiresOpenaiAuth") { .Some(.SignedOut) } else { .Some(error) }
 }
 
 priv fn Ending.classified(ending: Ending, error: Option<TurnError>) -> Option<TurnError> {
     let known = error.clone()?
-    if known.stop_kind == "" && ending.reason == "end_turn" && !server.harness.is_refusal(known.message) { known.stop_kind = "harnessFailed" }
+    if known is .Unclassified { message, retry } && !ending.outcome.cancelled() && !server.harness.is_refusal(message) {
+        return .Some(.HarnessFailed { message: message.clone(), retry: retry.clone() })
+    }
     .Some(known)
 }
 
 priv fn Ending.event(ending: Ending, error: Option<TurnError>, limits: Option<server.values.Value>) -> server.values.Value {
     let event = server.values.object()
         .with_text("initiatedBy", if ending.prompt is .None { "agent" } else { "user" })
-        .with_text("stopReason", ending.reason)
+        .with_text("stopReason", ending.outcome.reason())
         .with_text("turnId", ending.turn)
         .with_text("turnState", "ended")
     let .Some(known) = error else { return event }
-    event = event.with_text("stopDetail", known.message)
-    if known.stop_kind != "" { event = event.with_text("stopKind", known.stop_kind) }
-    if known.stop_kind == "usageLimit" { event = event.with_some_text("resetsAt", exhausted_reset(limits)) }
-    if known.is_retryable { event.with_flag("retryable", true) } else { event }
+    known.describe(move event, limits)
 }
 
 priv fn Ending.finish(move ending: Ending) {
-    let Ending { turn, status, reason, error, prompt } = move ending
-    if move prompt is .Some(sink) { finish_prompt(move sink, reason) }
+    let Ending { turn, outcome, error, prompt } = move ending
+    if move prompt is .Some(sink) { finish_prompt(move sink, outcome.reason()) }
 }

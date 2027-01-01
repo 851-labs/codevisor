@@ -24,8 +24,8 @@ pub fn Session.hear(session: Session, method: str, notice: server.values.Value) 
 
 priv fn State.hear(mut state: State, method: str, notice: server.values.Value) -> Next needs { server.harness.EmitHost } {
     if state.titling.hear(method, notice) { return .Nothing }
-    let thread = text_in(notice, "threadId") ?? state.thread.clone()
-    let is_ours = thread == state.thread
+    let thread = text_in(notice, "threadId") ?? state.attachment.thread()
+    let is_ours = thread == state.attachment.thread()
     let parent = state.agent_runs.get_cloned(if is_ours { "" } else { thread })
     if !is_ours && (parent is .None || !server.harness.is_one_of(method, SUB_AGENT_METHODS)) { return .Nothing }
 

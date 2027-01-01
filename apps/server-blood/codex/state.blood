@@ -1,21 +1,15 @@
 namespace server.codex
 
 pub linear struct State {
-    pub key: str,
-    pub thread: str,
+    attachment: Attachment,
     pub folder: str,
-    pub is_attached: bool,
     pub client: server.harness.Client,
     pub emitter: server.harness.Emitter,
     pub choices: Choices,
     pub skills: Option<Vec<Skill>>,
-    pub active_turn: Option<str>,
-    pub held_turn: Option<str>,
-    pub turn_error: Option<TurnError>,
+    turn: Turn,
     pub prompt: Option<std.sync.Sink<str>>,
-    pub is_interrupted: bool,
-    pub is_paused: bool,
-    pub rejects_summaries: bool,
+    summaries: Summaries,
     pub last_title: str,
     pub streamed_edits: Vec<str>,
     pub message_phases: std.Map<str, str>,
@@ -38,21 +32,15 @@ pub linear struct State {
 
 pub fn State.new(folder: str, client: server.harness.Client, emitter: server.harness.Emitter) -> State {
     State {
-        key: "",
-        thread: "",
+        attachment: .Opening,
         folder: folder.clone(),
-        is_attached: false,
         client: client.share(),
         emitter: emitter.share(),
         choices: Choices {},
         skills: .None,
-        active_turn: .None,
-        held_turn: .None,
-        turn_error: .None,
+        turn: .Idle,
         prompt: .None,
-        is_interrupted: false,
-        is_paused: false,
-        rejects_summaries: false,
+        summaries: .Allowed,
         last_title: "",
         streamed_edits: [],
         message_phases: std.Map.new<str, str>(),
@@ -74,8 +62,8 @@ pub fn State.new(folder: str, client: server.harness.Client, emitter: server.har
 
 pub fn State.release(move state: State) {
     let State {
-        key, thread, folder, is_attached, client, emitter, choices, skills, active_turn, held_turn, turn_error, prompt, is_interrupted, is_paused,
-        rejects_summaries, last_title, streamed_edits, message_phases, item_titles, agent_runs, agent_run_turns, commands, goal, goal_sent_at,
+        attachment, folder, client, emitter, choices, skills, turn, prompt, summaries,
+        last_title, streamed_edits, message_phases, item_titles, agent_runs, agent_run_turns, commands, goal, goal_sent_at,
         waiting_goal, questions, later_question, context, limits, titling, token,
     } = move state
     server.harness.Client.release(move client)
@@ -101,6 +89,6 @@ pub fn State.note_command(mut state: State, notice: server.values.Value) {
     let .Some(item) = notice.object_of("item") else { return }
     if !item.is_text("type", "commandExecution") { return }
     let .Some(process) = item.text_of("processId") else { return }
-    let command = TurnCommand { thread: text_in(notice, "threadId") ?? state.thread.clone(), process: process.to_owned() }
+    let command = TurnCommand { thread: text_in(notice, "threadId") ?? state.attachment.thread(), process: process.to_owned() }
     if !state.commands.contains(command) { state.commands.push(command) }
 }

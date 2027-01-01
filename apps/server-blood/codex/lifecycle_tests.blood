@@ -1,0 +1,20 @@
+namespace server.codex
+
+test "a restart pause accepts exactly one completion even if Codex replies before shutdown" {
+    let turn: Turn = .Idle
+    turn.on(.Start { id: "first" })
+    turn.on(.Pause)
+    assert turn.accepts_completion()
+    turn.on(.Finish)
+    assert !turn.accepts_completion()
+}
+
+test "steering targets the newest continuation but reports the original question turn" {
+    let turn: Turn = .Idle
+    turn.on(.Start { id: "first" })
+    turn.on(.Hold { id: "first" })
+    assert turn.current() is .None
+    turn.on(.Start { id: "answer" })
+    assert turn.current() == .Some("answer")
+    assert turn.visible() == .Some("first")
+}
