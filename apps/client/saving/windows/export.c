@@ -40,12 +40,6 @@ void cv_markup_close(uint64_t handle) {
     free(d->frame);
     free(d);
 }
-uint64_t cv_markup_open_video(const uint8_t *bytes, uint64_t count, uint64_t side) {
-    (void)bytes;
-    (void)count;
-    (void)side;
-    return 0;
-}
 uint64_t cv_markup_open(const uint8_t *bytes, uint64_t count) {
     WCHAR *s = path(bytes, count);
     if (!s) return 0;
