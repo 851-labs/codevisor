@@ -65,7 +65,7 @@ fn Clipboard.receive(mut c: Clipboard, payload: str, now: u64) -> ClipAction {
                 return c.stop("Invalid clipboard completion.")
             }
             c = .Idle
-            return .Notice(result.error ?? "Clipboard sent to the host.")
+            return .Notice(result.error.clone() ?? "Clipboard sent to the host.")
         }
     }
     if c is .Requested { .. } | .Receiving { .. } { return c.incoming(msg, now) }
@@ -131,7 +131,7 @@ priv fn Clipboard.incoming(mut c: Clipboard, msg: ClipMessage, now: u64) -> Clip
     if msg.end is .Some(e) && std.text.lower(e.id) == id {
         if data.len() != size { return .Cancel(id.clone(), "The clipboard transfer was incomplete.") }
         let text = std.text.from_utf8(data) ?? return .Cancel(id.clone(), "The clipboard is not valid text.")
-        return .Received(id.clone(), text.to_owned())
+        return .Received(id.clone(), move text)
     }
     if msg.chunk is .Some(chunk) && std.text.lower(chunk.id) == id {
         let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(chunk.data), .Standard)).ok()
