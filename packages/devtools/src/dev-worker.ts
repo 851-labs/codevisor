@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { describeExit, type ExitingProcess, waitForExit } from "./child-processes.ts"
 import { makeCommandRunner } from "./commands.ts"
 import { resolveContainerEngine } from "./container-engine.ts"
-import { terminateExactDevelopmentApp } from "./dev-app.ts"
+import { developmentAppArguments, terminateExactDevelopmentApp } from "./dev-app.ts"
 import { type DevelopmentTarget, parseDevelopmentRunnerArguments } from "./dev-arguments.ts"
 import { bootstrapDevelopment, ensureNativeFrameworks } from "./dev-bootstrap.ts"
 import { startCloudDevDatabase } from "./dev-cloud-database.ts"
@@ -432,7 +432,7 @@ export async function runDevelopmentWorker(
       ...launchEnvironment.flatMap(([key, value]) => ["--env", `${key}=${value}`]),
       appBundle,
       "--args",
-      "--disable-component-update"
+      ...developmentAppArguments
     ]
     app = spawn("/usr/bin/open", openArguments, {
       cwd: repoRoot,

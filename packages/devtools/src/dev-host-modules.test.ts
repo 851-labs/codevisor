@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { waitForExit } from "./child-processes.ts"
 import { colorFromHash } from "./color.ts"
 import { makeCommandRunner } from "./commands.ts"
-import { terminateExactDevelopmentApp } from "./dev-app.ts"
+import { developmentAppProcessIDs, terminateExactDevelopmentApp } from "./dev-app.ts"
 import {
   cloudWranglerEnvironment,
   prepareCloudSession,
@@ -203,6 +203,19 @@ describe("terminateExactDevelopmentApp", () => {
 
     expect((await waitForExit(exact)).signal).toBe("SIGTERM")
     expect(unrelated.exitCode).toBeNull()
+  })
+
+  it("stops the app with the arguments the runner gives it, and no app beside it", async () => {
+    const executable = join(await scratch(), "Codevisor (test)")
+    const keepAlive = ["--eval", "setTimeout(() => {}, 60000)"]
+    const app = running(spawn(process.execPath, keepAlive, { argv0: executable }))
+    const beside = running(spawn(process.execPath, keepAlive, { argv0: `${executable} 2` }))
+    await vi.waitFor(() => expect(developmentAppProcessIDs(executable)).toEqual([app.pid]), 5_000)
+
+    terminateExactDevelopmentApp(executable)
+
+    expect((await waitForExit(app)).signal).toBe("SIGTERM")
+    expect(beside.exitCode).toBeNull()
   })
 })
 
