@@ -19,11 +19,11 @@ const settings = {
   CODEVISOR_ENABLE_ANALYTICS: "0",
   CODEVISOR_ENABLE_DIAGNOSTICS: "0"
 }
-if (hasSystemd) systemctl("set-environment", ...Object.entries(settings).map(([name, value]) => `${name}=${value}`))
+const runtime = { XDG_RUNTIME_DIR: hasSystemd ? `/run/user/${uid}` : home }
+if (hasSystemd) systemctl("set-environment", ...Object.entries({ ...settings, ...runtime }).map(([name, value]) => `${name}=${value}`))
 
 export function environment() {
-  const folder = hasSystemd ? `/run/user/${uid}` : home
-  return { ...settings, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, USER: username, DISPLAY: process.env.DISPLAY, UI_GPU: "software", XDG_RUNTIME_DIR: folder }
+  return { ...settings, ...runtime, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, USER: username, DISPLAY: process.env.DISPLAY, UI_GPU: "software" }
 }
 
 export function start(program, words) {
