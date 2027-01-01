@@ -45,6 +45,7 @@ impl client.calls.Question<client.pane_sync.Answer> for Question {
         let w = q.change.workspace.text
         let pane = q.change.pane
         match q.change.write {
+            .Mode(chat, mode) => api.post_session_mode(chat.text, api.SetModeRequest { mode_id: mode.clone() })
             .Promote(session) => api.post_workspace_pane_promote_chat(w, pane, api.PromoteWorkspacePaneToChatRequest {
                 session: session.clone(), title: session.title.clone()
             })

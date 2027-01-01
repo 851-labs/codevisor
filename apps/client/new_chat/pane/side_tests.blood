@@ -5,7 +5,7 @@ test "a rejected side chat keeps the message and ignores another pane's reply" {
     let cmds = ui.Cmds.new<SideMsg>()
     side.draft.composer = client.composer.State.from_draft(client.composer.SavedDraft { text: "Check the palette" })
     let _ = side.on(.Compose(.SendPressed), mut cmds)
-    assert side.phase is .Preparing(prompt) && prompt.text == "Check the palette"
+    assert side.phase is .Preparing(prompt, .Fresh) && prompt.text == "Check the palette"
     let reserve = core.RequestId.new(10)
     let chat = client.workspaces.ChatId { text: "second" }
     let out = side.on(.Reserved("pane", chat, reserve), mut cmds)
@@ -21,5 +21,32 @@ test "a rejected side chat keeps the message and ignores another pane's reply" {
     reply.id = promote
     reply.result = .Err(.Unreachable { reason: "Away" })
     let _ = side.on(.Answer(move reply), mut cmds)
-    assert side.phase is .Failed(_) && side.draft.composer.text() == "Check the palette"
+    assert side.phase is .Failed(_, .Pane(_)) && side.draft.composer.text() == "Check the palette"
+}
+
+test "retrying a refused mode sends to the existing session only after mode selection succeeds" {
+    let chat = client.workspaces.ChatId { text: "session" }
+    let side = Side.reserved("pane", .Some(chat.clone()))
+    side.draft.composer = client.composer.State.from_draft(client.composer.SavedDraft { text: "Check colors" })
+    let cmds = ui.Cmds.new<SideMsg>()
+    let request = core.RequestId.new(14)
+    let reply = client.pane_sync.Answer {
+        id: request, workspace: client.workspaces.WorkspaceId { text: "space" }
+        result: .Err(.Unreachable { reason: "Away" })
+    }
+    let _ = side.on(.Compose(.SendPressed), mut cmds)
+    let _ = side.on(.ResumeChat("pane", chat.clone()), mut cmds)
+    let _ = side.on(.Setting(request), mut cmds)
+    let _ = side.on(.Answer(reply.clone()), mut cmds)
+    assert side.phase is .Failed(_, .Chat(_, _)) && side.draft.composer.text() == "Check colors"
+    let _ = side.on(.Compose(.SendPressed), mut cmds)
+    assert side.phase is .Preparing(_, .Chat(pane, id)) && pane == "pane" && id == chat
+    let _ = side.on(.ResumeChat("pane", chat.clone()), mut cmds)
+    let _ = side.on(.Setting(core.RequestId.new(15)), mut cmds)
+    let _ = side.on(.Answer(reply.clone()), mut cmds)
+    assert side.busy() && side.phase is .Setting(_, _)
+    reply.id = core.RequestId.new(15)
+    reply.result = .Ok(())
+    let _ = side.on(.Answer(move reply), mut cmds)
+    assert side.phase is .Delivering(first) && first.chat == chat && first.text == "Check colors"
 }

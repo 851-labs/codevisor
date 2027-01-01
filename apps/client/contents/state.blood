@@ -89,9 +89,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let out = cmds.scope({ (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut c =>
                 part.on(move m, mut c)
             }
-            if out is .Some(.Chat(id, title)) {
+            if out is .Some(.Chat(id, title, selection)) {
                 let content = client.workspaces.TabContent.Chat { id: id.clone(), attention: .None }
-                s = State.new(content)
+                let chat = client.conversation.State.new(id)
+                if selection is .Some(choice) { chat.initial_selection(choice) }
+                s = .Chat(move chat)
                 return .Some(.Becomes { title: title.clone(), content })
             }
             s = .Side(move part)
