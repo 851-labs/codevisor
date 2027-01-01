@@ -56,7 +56,11 @@ build_app() (
     case "$platform" in
     win32-*)
         . "$root/packages/blood/ui/windows/shaders/link.sh"
-        next=build/client-next-$$.exe
+        folder=build/next-$$ next=build/next-$$/Codevisor.exe
+        mkdir -p "$folder"
+        trap 'rm -rf "$folder"' EXIT
+        MSYS2_ARG_CONV_EXCL='*' rc.exe -nologo "-fo$folder/app.res" apps/client/installed/windows/app.rc >&2
+        export LINK="\"$(cygpath -am "$folder/app.res")\" ${LINK:-}"
         queue "$blood" build client.main -o "$next" "$@" ${BLOOD_FLAGS:-} >&2
         MSYS2_ARG_CONV_EXCL='*' mt.exe -nologo "-inputresource:$next;#1" -manifest packages/blood/ui/windows/controls.manifest "-outputresource:$next;#1" >&2
         node "$scripts/publish-windows-build.mjs" "$next"

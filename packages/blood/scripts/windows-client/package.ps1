@@ -47,11 +47,13 @@ foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse) {
 [IO.File]::WriteAllText("$out\windows-build","$Build")
 $manifest = [ordered]@{ version = $Version; buildNumber = $Build } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText("$payload\BUILD.json",$manifest)
+rc.exe /nologo "/fo$out/app.res" "$PSScriptRoot/../../../../apps/client/installed/windows/app.rc"
+if ($LASTEXITCODE) { throw 'The icon failed to compile' }
 function Build-Launcher([string]$Name, [string]$Folder, [string[]]$Defines) {
     $object = "$out/$Name.obj"
     clang --driver-mode=cl "--target=$target-pc-windows-msvc" /nologo /std:c++20 /EHsc /MT /O2 @Defines /c "$PSScriptRoot/desktop.cpp" "/Fo$object"
     if ($LASTEXITCODE) { throw "$Name compilation failed" }
-    lld-link $object "/out:$Folder/Codevisor.exe" /Brepro /subsystem:windows /manifest:embed shell32.lib user32.lib ole32.lib uuid.lib propsys.lib windowsapp.lib advapi32.lib
+    lld-link $object "$out/app.res" "/out:$Folder/Codevisor.exe" /Brepro /subsystem:windows /manifest:embed shell32.lib user32.lib ole32.lib uuid.lib propsys.lib windowsapp.lib advapi32.lib
     if ($LASTEXITCODE) { throw "$Name link failed" }
 }
 Build-Launcher 'selector' $out @("/DINSTALLED_BUILD=$Build")
