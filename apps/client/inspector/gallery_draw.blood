@@ -53,16 +53,11 @@ priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Ms
                 let id = v.scope_id()
                 let shown = v.hover_within(id) || v.focus_within(id)
                 destination(mut v, item, enabled, room - 28.0 - kit.SPACE_XS, p)
-                let style = v.style(ui.Style { opacity: if shown { 1.0 } else { 0.0 } })
-                v.stack("actions", ui.Box { style }) { mut v =>
-                    let button = kit.IconButton { role: .Ghost }
-                    kit.icon_button(mut v, "copy", "Copy Link", client.icons.Icon.Copy.symbol(), button, p,
-                        .Gallery(.Copy(item.url.clone())))
-                    let copy = v.scope_id().child("copy")
-                    kit.tooltip_around(mut v, copy, g.tips, "Copy Link") {
-                        move m => .Gallery(.Tip(move m))
-                    }
-                }
+                // Keep the action in the accessibility tree even before its glyph appears.
+                let symbol: kit.Symbol = if shown { client.icons.Icon.Copy.symbol() } else { .None }
+                let button = kit.IconButton { role: .Ghost }
+                kit.icon_button(mut v, "copy", "Copy Link", symbol, button, p, .Gallery(.Copy(item.url.clone())))
+                kit.tooltip_around(mut v, id.child("copy"), g.tips, "Copy Link") { move m => .Gallery(.Tip(move m)) }
                 kit.tooltip_around(mut v, id.child("open"), g.tips, item.url) { move m => .Gallery(.Tip(move m)) }
             }
         }

@@ -20,7 +20,7 @@
   "inspector-media": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",
-    "wheel -69 0 0.3",
+    "wheel -81 0 0.3",
     "press Media",
     "move 620 110"
   ],
