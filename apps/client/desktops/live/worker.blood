@@ -86,7 +86,7 @@ priv fn Viewer.follow(
             .Request(job) => {
                 match job {
                     .Open(_) | .Close => return
-                    .SendClipboard | .System(_) => {}
+                    .SendClipboard | .ReadClipboard | .System(_) => {}
                     .Control => v.control()?
                     .Release => {
                         v.socket.send_text(r#"{"type":"release"}"#) ?? fail End.Interrupted

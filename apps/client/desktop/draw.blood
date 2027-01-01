@@ -5,8 +5,8 @@ priv enum Actions { Primary, WithDisplay, Separate }
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let live = s.connection is .Live { .. }
-    let mac_row = s.transport is .Native(_) && live && size.w < 1180.0
-    let actions = if mac_row && size.w >= 700.0 { Actions.WithDisplay }
+    let mac_row = s.transport is .Native(_) && live && size.w < 1290.0
+    let actions = if mac_row && size.w >= 810.0 { Actions.WithDisplay }
         else if mac_row { Actions.Separate }
         else if live && size.w < 810.0 && (s.connection.accepts_input() || s.clipboard is .Some(_)) { Actions.Separate }
         else { Actions.Primary }
@@ -127,5 +127,7 @@ priv fn State.actions(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Ms
         kit.button(mut v, "fit", "Fit Display", button, p, .Fit(room.w.to_u16(), room.h.to_u16()))
         kit.button(mut v, "send", "Send Clipboard", button, p, .Send)
     }
-    if s.clipboard is .Some(_) { kit.button(mut v, "get", "Get Clipboard", button, p, .Get) }
+    if s.clipboard is .Some(_) || (s.transport is .Native(_) && s.connection.accepts_input()) {
+        kit.button(mut v, "get", "Get Clipboard", button, p, .Get)
+    }
 }

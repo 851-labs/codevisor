@@ -136,3 +136,19 @@ test "Mac system taps wait for a grant and never survive a lost session or run o
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 12, tries: 1 }))
     assert s.take_requests().is_empty()
 }
+
+test "Get Clipboard requests Mac text only with control and has no effect after release" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .Get)
+    assert s.take_requests().is_empty()
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut s, .Get)
+    let jobs = s.take_requests()
+    assert jobs.len() == 1 && jobs[0] is .ReadClipboard
+    send(mut s, .Mode(0))
+    let _ = s.take_requests()
+    send(mut s, .Get)
+    assert s.take_requests().is_empty()
+}
