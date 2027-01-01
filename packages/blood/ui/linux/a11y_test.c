@@ -1,6 +1,6 @@
 // A window with a screen reader that this program plays itself, on a private bus. Run it with test.sh.
 #define _GNU_SOURCE
-#include "a11y.h"
+#include "a11y_parts.h"
 #include "bus.h"
 #include <assert.h>
 #include <stdio.h>
@@ -177,7 +177,7 @@ static const char *got(uint32_t kind) {
     return out;
 }
 
-enum { LIST = 1, ROW, PIN, BOX, FIELD, AREA, SLIDE, DEEP };
+enum { LIST = 1, ROW, PIN, BOX, FIELD, AREA, SLIDE, DEEP, DIVIDER };
 #define ROLE(name) .role = UI_A11Y_ROLE_##name
 #define AT(px, py, pw, ph) .x = px, .y = py, .w = pw, .h = ph
 static const Node page[] = {
@@ -187,7 +187,8 @@ static const Node page[] = {
     { { .id = BOX, ROLE(GROUP) }, NULL, NULL },
     { { .id = FIELD, .parent = BOX, ROLE(TEXT_FIELD), AT(10, 240, 100, 20) }, "Name\nYour name", NULL },
     { { .id = AREA, .parent = BOX, ROLE(TEXT_AREA), AT(10, 270, 100, 60) }, "Message", "Gr\xC3\xBC\xC3\x9F" "e \xF0\x9F\x98\x80 an. Alle dort\nEnde" },
-    { { .id = SLIDE, ROLE(SLIDER), .acts = UI_A11Y_CAN_PRESS }, "Volume", "40" },
+    { { .id = SLIDE, ROLE(SLIDER), .acts = UI_A11Y_CAN_PRESS, AT(10, 340, 100, 20) }, "Volume", "40" },
+    { { .id = DIVIDER, ROLE(SPLITTER), .acts = UI_A11Y_CAN_PRESS, AT(200, 0, 8, 400) }, "Resize sidebar", "190" },
 };
 enum { PAGE = sizeof page / sizeof *page };
 
@@ -209,11 +210,16 @@ static void hears_nothing_before_somebody_reads(void) {
     answer(signal);
     assert(both_until(is_listed));
 }
+static bool is_in(uint64_t id, uint64_t state) {
+    uint32_t low, high;
+    assert(sscanf(ASK(id, "Accessible", "GetState"), " %u %u", &low, &high) == 2);
+    return ((uint64_t)high << 32 | low) & state;
+}
 static void describes_what_is_there(void) {
     SAYS(get(0u, "Accessible", "Name"), " Test");
     SAYS(ASK(0u, "Accessible", "GetRoleName"), " frame");
     // The plain box isn't there, and what is in it is.
-    SAYS(ASK(0u, "Accessible", "GetChildren"), " /1 /5 /6 /7");
+    SAYS(ASK(0u, "Accessible", "GetChildren"), " /1 /5 /6 /7 /9");
     char window[32];
     (void)snprintf(window, sizeof window, " /%llx", (unsigned long long)app);
     SAYS(get(FIELD, "Accessible", "Parent"), window);
@@ -229,6 +235,11 @@ static void describes_what_is_there(void) {
     SAYS(ASK(ROW, "Component", "GetExtents", UINT(2)), " 0 60 200 60");
     SAYS(ASK(0u, "Component", "GetAccessibleAtPoint", INT(130), INT(160), UINT(0)), " /2");
     SAYS(get(SLIDE, "Value", "CurrentValue"), " 40");
+    assert(is_in(SLIDE, STATE(HORIZONTAL)) && !is_in(SLIDE, STATE(VERTICAL)));
+    // A reader says where a split pane is, and calls it after the direction of its panes.
+    SAYS(ASK(DIVIDER, "Accessible", "GetRoleName"), " split pane");
+    SAYS(get(DIVIDER, "Value", "CurrentValue"), " 190");
+    assert(is_in(DIVIDER, STATE(HORIZONTAL)) && !is_in(DIVIDER, STATE(VERTICAL)));
     SAYS(ASK(99u, "Accessible", "GetRole"), ".UnknownObject");
     SAYS(ASK(ROW, "Text", "GetText", INT(0), INT(-1)), ".UnknownMethod");
 }
@@ -292,7 +303,7 @@ static void reads_and_changes_a_text(void) {
 static void tells_what_comes_and_goes(void) {
     const Node more[] = {
         { { .id = DEEP, .parent = ROW, ROLE(LABEL) }, "New", NULL },
-        { { .id = SLIDE, ROLE(SLIDER), .acts = UI_A11Y_CAN_PRESS }, "Volume", "55" },
+        { { .id = SLIDE, ROLE(SLIDER), .acts = UI_A11Y_CAN_PRESS, AT(10, 340, 100, 20) }, "Volume", "55" },
     };
     update(more, 2u, (const uint64_t[]){ PIN }, 1u, AREA);
     expect(" ChildrenChanged:remove /2 0 0 /3 ChildrenChanged:add /2 0 0 /8 PropertyChange:accessible-value /7 0 0 55");

@@ -23,13 +23,13 @@ typedef struct {
 // AtspiRole, whose names are those of atspi-constants.h.
 enum {
     ROLE_CHECK_BOX = 7, ROLE_COMBO_BOX = 11, ROLE_DIALOG = 16, ROLE_FRAME = 23, ROLE_IMAGE = 27, ROLE_LABEL = 29, ROLE_LIST_ITEM = 32, ROLE_MENU_ITEM = 35, ROLE_PANEL = 39,
-    ROLE_PASSWORD_TEXT = 40, ROLE_PROGRESS_BAR = 42, ROLE_PUSH_BUTTON = 43, ROLE_RADIO_BUTTON = 44, ROLE_SCROLL_PANE = 49, ROLE_SEPARATOR = 50, ROLE_SLIDER = 51, ROLE_TEXT = 61,
+    ROLE_PASSWORD_TEXT = 40, ROLE_PROGRESS_BAR = 42, ROLE_PUSH_BUTTON = 43, ROLE_RADIO_BUTTON = 44, ROLE_SCROLL_PANE = 49, ROLE_SLIDER = 51, ROLE_SPLIT_PANE = 53, ROLE_TEXT = 61,
     ROLE_TOGGLE_BUTTON = 62, ROLE_APPLICATION = 75, ROLE_ENTRY = 79, ROLE_HEADING = 83, ROLE_LINK = 88, ROLE_LIST_BOX = 98, ROLE_GROUPING = 99, ROLE_PUSH_BUTTON_MENU = 129,
 };
 static const struct { uint32_t role; const char *name; } role_names[] = {
     { ROLE_CHECK_BOX, "check box" }, { ROLE_COMBO_BOX, "combo box" }, { ROLE_DIALOG, "dialog" }, { ROLE_FRAME, "frame" }, { ROLE_IMAGE, "image" }, { ROLE_LABEL, "label" },
     { ROLE_LIST_ITEM, "list item" }, { ROLE_MENU_ITEM, "menu item" }, { ROLE_PANEL, "panel" }, { ROLE_PASSWORD_TEXT, "password text" }, { ROLE_PROGRESS_BAR, "progress bar" },
-    { ROLE_PUSH_BUTTON, "push button" }, { ROLE_RADIO_BUTTON, "radio button" }, { ROLE_SCROLL_PANE, "scroll pane" }, { ROLE_SEPARATOR, "separator" }, { ROLE_SLIDER, "slider" },
+    { ROLE_PUSH_BUTTON, "push button" }, { ROLE_RADIO_BUTTON, "radio button" }, { ROLE_SCROLL_PANE, "scroll pane" }, { ROLE_SLIDER, "slider" }, { ROLE_SPLIT_PANE, "split pane" },
     { ROLE_TEXT, "text" }, { ROLE_TOGGLE_BUTTON, "toggle button" }, { ROLE_APPLICATION, "application" }, { ROLE_ENTRY, "entry" }, { ROLE_HEADING, "heading" }, { ROLE_LINK, "link" },
     { ROLE_LIST_BOX, "list box" }, { ROLE_GROUPING, "grouping" }, { ROLE_PUSH_BUTTON_MENU, "push button menu" },
 };
@@ -60,7 +60,7 @@ static uint32_t role_of(const TreeNode *n) {
         case UI_A11Y_ROLE_LINK: return ROLE_LINK;
         case UI_A11Y_ROLE_PROGRESS: return ROLE_PROGRESS_BAR;
         case UI_A11Y_ROLE_DISCLOSURE: return ROLE_TOGGLE_BUTTON;
-        case UI_A11Y_ROLE_SPLITTER: return ROLE_SEPARATOR;
+        case UI_A11Y_ROLE_SPLITTER: return ROLE_SPLIT_PANE; // Of a separator nobody reads where it is.
         case UI_A11Y_ROLE_IMAGE: return ROLE_IMAGE;
         default: return ROLE_PANEL;
     }
@@ -72,7 +72,7 @@ static const char *const state_names[] = {
     [STATE_EXPANDED] = "expanded", [STATE_FOCUSABLE] = "focusable", [STATE_FOCUSED] = "focused", [STATE_MODAL] = "modal", [STATE_MULTI_LINE] = "multi-line",
     [STATE_RESIZABLE] = "resizable", [STATE_SELECTABLE] = "selectable", [STATE_SELECTED] = "selected", [STATE_SENSITIVE] = "sensitive", [STATE_SHOWING] = "showing",
     [STATE_SINGLE_LINE] = "single-line", [STATE_VISIBLE] = "visible", [STATE_INDETERMINATE] = "indeterminate", [STATE_CHECKABLE] = "checkable", [STATE_HAS_POPUP] = "has-popup",
-    [STATE_READ_ONLY] = "read-only",
+    [STATE_READ_ONLY] = "read-only", [STATE_HORIZONTAL] = "horizontal", [STATE_VERTICAL] = "vertical",
 };
 const char *a11y_state_name(uint32_t state) { return state_names[state]; }
 uint64_t a11y_states(const TreeNode *n) {
@@ -92,6 +92,8 @@ uint64_t a11y_states(const TreeNode *n) {
     if (field) s |= tree_is(n, UI_A11Y_FLAG_READ_ONLY) ? STATE(READ_ONLY) : dims ? 0u : STATE(EDITABLE);
     if (tree_is(n, UI_A11Y_FLAG_MENU_BUTTON) || kind == UI_A11Y_ROLE_POP_UP) s |= STATE(HAS_POPUP);
     if (kind == UI_A11Y_ROLE_DIALOG) s |= STATE(MODAL);
+    // A splitter that stands up has its panes side by side, and theirs is the direction that counts.
+    if (a11y_is_range(n)) s |= (n->is.w >= n->is.h) != (kind == UI_A11Y_ROLE_SPLITTER) ? STATE(HORIZONTAL) : STATE(VERTICAL);
     return s;
 }
 static uint64_t states(const Asked *on) {
