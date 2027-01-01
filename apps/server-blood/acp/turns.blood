@@ -6,7 +6,7 @@ pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: ser
     session.change { mut state => state.emitter.relay(turn_event(state.session, turn, "started", server.values.object())) }
     let end = match session.about.flavour {
         .Plain | .OpenCode => session.ask_prompt(prompt, gate)?,
-        .Grok => session.ask_grok(prompt, gate)?,
+        .Grok => session.ask_grok(prompt, gate, turn)?,
         .Cursor => session.ask_cursor(prompt, gate)?,
     }
     session.change { mut state => state.finish_turn(turn, end, session.about.name) }
@@ -100,7 +100,7 @@ priv fn State.stop_flavoured_turn(mut state: State) {
         .Plain | .OpenCode => {},
         .Grok => {
             state.grok.drop_turn(session)
-            state.grok.is_cancelling = true
+            state.grok_work.stop()
         },
         .Cursor => {
             if state.recovery is .Some(recovery) { recovery.gate.open() }

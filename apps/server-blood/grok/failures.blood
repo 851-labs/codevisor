@@ -30,3 +30,18 @@ priv fn without_codes(text: str) -> str {
     let plain = server.text.replaced(text, "^API error \\([^)]*\\):\\s*", { found => "" })
     std.text.trim(server.text.replaced(plain, "^subscription:[\\w-]+:\\s*", { found => "" })).clone()
 }
+
+pub fn Grok.refused_goal(mut grok: Grok, session: str, current: bool) -> server.acp.TurnEnd {
+    if !current { return server.acp.ended("cancelled") }
+    grok.drop_turn(session)
+    grok.take_failure(session) ?? server.acp.ended("cancelled")
+}
+
+test "a displaced goal refusal leaves the current failure for its owner" {
+    let grok = Grok.new()
+    let update = server.values.object().with_text("sessionUpdate", "retry_state").with_text("type", "failed").with_text("error_type", "auth")
+    let _ = grok.take_notification(server.values.object().with_text("sessionId", "sample").with("update", update), "")
+    assert grok.refused_goal("sample", false).reason == "cancelled"
+    assert grok.refused_goal("sample", true).stop.is_text("stopKind", "authRequired")
+    assert grok.take_failure("sample") is .None
+}
