@@ -1,20 +1,11 @@
 namespace server.terminals
 
-@derive(Eq) pub enum Host { Nothing, Queued { typed: str }, Shell { key: u64 }, Elsewhere { can_stop: bool } }
-
 pub struct ExitMark { pub code: Option<i64> }
 
 pub linear struct Terminal {
     pub id: str,
     pub session: str,
-    pub is_external: bool,
-    pub is_closed: bool,
-    pub is_closing: bool,
-    pub fixes_newlines: bool,
-    pub host: Host,
-    pub launch: Option<Launch>,
-    pub restoring: Option<SavedResume>,
-    pub resume_file: Option<str>,
+    life: Life,
     pub screen: Screen,
     pub replay: Replay,
     pub sizes: Sizes,
@@ -22,22 +13,14 @@ pub linear struct Terminal {
     pub resumes: Resumes,
     pub viewers: Vec<u64>,
     pub next_seq: u64,
-    pub exit: Option<ExitMark>,
     priv clients: Map<str, u64>,
 }
 
-pub fn Terminal.new(id: str, session: str, size: Size, host: Host) -> Terminal needs { ScreenEngine } {
+pub fn Terminal.new(id: str, session: str, size: Size, life: Life) -> Terminal needs { ScreenEngine } {
     Terminal {
         id: id.clone(),
         session: session.clone(),
-        is_external: false,
-        is_closed: false,
-        is_closing: false,
-        fixes_newlines: false,
-        host: host.clone(),
-        launch: .None,
-        restoring: .None,
-        resume_file: .None,
+        life: life.clone(),
         screen: Screen.new(size),
         replay: Replay.new(),
         sizes: Sizes.of(size),
@@ -45,7 +28,6 @@ pub fn Terminal.new(id: str, session: str, size: Size, host: Host) -> Terminal n
         resumes: Resumes.new(.None),
         viewers: [],
         next_seq: 1,
-        exit: .None,
         clients: Map.new<str, u64>(),
     }
 }
@@ -54,14 +36,7 @@ pub fn Terminal.free(move terminal: Terminal) needs { ScreenEngine } {
     let Terminal {
         id,
         session,
-        is_external,
-        is_closed,
-        is_closing,
-        fixes_newlines,
-        host,
-        launch,
-        restoring,
-        resume_file,
+        life,
         screen,
         replay,
         sizes,
@@ -69,7 +44,6 @@ pub fn Terminal.free(move terminal: Terminal) needs { ScreenEngine } {
         resumes,
         viewers,
         next_seq,
-        exit,
         clients,
     } = move terminal
     Screen.free(move screen)
@@ -87,7 +61,7 @@ pub fn Terminal.catch_up(terminal: Terminal, last_seq: u64) -> Vec<Frame> needs 
 
     let head = terminal.next_seq - 1
     let frames: Vec<Frame> = [.Output { seq: head, data: terminal.screen.redraw(), is_reset: true }]
-    if terminal.exit is .Some(mark) { frames.push(.Exit { seq: head, code: mark.code }) }
+    if terminal.life.exit() is .Some(mark) { frames.push(.Exit { seq: head, code: mark.code }) }
     frames
 }
 
@@ -97,4 +71,9 @@ pub fn Terminal.has_seen(mut terminal: Terminal, client: str, seq: u64) -> bool 
     false
 }
 
-pub fn Terminal.shell_key(terminal: Terminal) -> Option<u64> { match terminal.host { .Shell { key } => .Some(key), _ => .None } }
+pub fn Terminal.shell_key(terminal: Terminal) -> Option<u64> {
+    match terminal.life {
+        .Shell { key, .. } | .Stopping { key, .. } => .Some(key),
+        .Queued { .. } | .External { .. } | .Closed { .. } | .Archived { .. } => .None,
+    }
+}

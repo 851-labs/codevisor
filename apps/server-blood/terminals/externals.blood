@@ -3,22 +3,20 @@ namespace server.terminals
 pub fn Terminals.register(mut terminals: Terminals, id: str, session: str, fixes_newlines: bool, can_stop: bool) needs { TerminalHost } {
     if (try terminals.sessions.get(session)) is .Ok(previous) { terminals.drop_named(previous.clone()) }
     terminals.drop_named(id)
-    let terminal = Terminal.new(id, session, UNKNOWN_SIZE, .Elsewhere { can_stop })
-    terminal.is_external = true
-    terminal.fixes_newlines = fixes_newlines
+    let owner = Owner { stop: if can_stop { .Request } else { .Kill }, fixes_newlines }
+    let terminal = Terminal.new(id, session, UNKNOWN_SIZE, .External { owner, state: .Open })
     terminals.list.push_linear(move terminal)
     terminals.sessions.insert(session.clone(), id.clone())
 }
 
 pub fn Terminals.take_external_output(mut terminals: Terminals, id: str, text: str) needs { TerminalHost } {
     let .Some(at) = terminals.position(id) else { return }
-    terminals.push_output(at, if terminals.list[at].fixes_newlines { with_full_newlines(text) } else { text.clone() })
+    terminals.push_output(at, if terminals.list[at].life is .External { owner, .. } && owner.fixes_newlines { with_full_newlines(text) } else { text.clone() })
 }
 
 pub fn Terminals.take_external_exit(mut terminals: Terminals, id: str, code: Option<i64>) {
     let .Some(at) = terminals.position(id) else { return }
-    if terminals.list[at].is_closed { return }
-    terminals.list[at].is_closed = true
+    if terminals.list[at].life.closed() { return }
     terminals.push_exit(at, code)
 }
 

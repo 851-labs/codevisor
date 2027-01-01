@@ -1,0 +1,108 @@
+namespace server.terminals
+
+enum Life {
+    Queued { local: Local, typed: str, resume: Option<SavedResume> },
+    Shell { local: Local, key: u64 },
+    Stopping { local: Local, key: u64 },
+    External { owner: Owner, state: External },
+    Closed { exit: ExitMark },
+    Archived { exit: ExitMark, launch: Option<Launch> },
+}
+
+struct Local { launch: Launch, resume_file: Option<str> = .None }
+enum StopMethod { Request, Kill }
+struct Owner { stop: StopMethod, fixes_newlines: bool }
+enum External { Open, Stopping, Exited { exit: ExitMark }, ClosingExited { exit: ExitMark } }
+
+enum Change {
+    Typed { text: str },
+    Prepared { file: str },
+    DiscardFile,
+    Adopt { key: u64 },
+    Close,
+    StopFailed,
+    Exit { mark: ExitMark },
+}
+
+fn Life.on(mut life: Life, change: Change) {
+    match change {
+        .Typed { text } => if life is .Queued { local, typed, resume } {
+            life = .Queued { local: local.clone(), typed: "$typed$text", resume: resume.clone() }
+        },
+        .Prepared { file } => life.set_file(.Some(file.clone())),
+        .DiscardFile => life.set_file(.None),
+        .Adopt { key } => if life is .Queued { local, .. } { life = .Shell { local: local.clone(), key } },
+        .Close => match life {
+            .Shell { local, key } => { life = .Stopping { local: local.clone(), key } },
+            .External { owner, state } => {
+                let next: External = match state {
+                    .Open | .Stopping => .Stopping,
+                    .Exited { exit } | .ClosingExited { exit } => .ClosingExited { exit: exit.clone() },
+                }
+                life = .External { owner: owner.clone(), state: next }
+            },
+            .Queued { .. } | .Stopping { .. } | .Closed { .. } | .Archived { .. } => {},
+        },
+        .StopFailed => if life is .Stopping { local, key } { life = .Shell { local: local.clone(), key } },
+        .Exit { mark } => match life {
+            .External { owner, state } => {
+                let next: External = match state {
+                    .Open | .Exited { .. } => .Exited { exit: mark.clone() },
+                    .Stopping | .ClosingExited { .. } => .ClosingExited { exit: mark.clone() },
+                }
+                life = .External { owner: owner.clone(), state: next }
+            },
+            .Archived { launch, .. } => { life = .Archived { exit: mark.clone(), launch: launch.clone() } },
+            .Queued { .. } | .Shell { .. } | .Stopping { .. } | .Closed { .. } => { life = .Closed { exit: mark.clone() } },
+        },
+    }
+}
+
+fn Life.exit(life: Life) -> Option<ExitMark> {
+    match life {
+        .Closed { exit } | .Archived { exit, .. } => .Some(exit.clone()),
+        .External { state, .. } => match state {
+            .Exited { exit } | .ClosingExited { exit } => .Some(exit.clone()),
+            .Open | .Stopping => .None,
+        },
+        .Queued { .. } | .Shell { .. } | .Stopping { .. } => .None,
+    }
+}
+
+fn Life.closed(life: Life) -> bool { life.exit() is .Some(_) }
+
+fn Life.external(life: Life) -> bool { life is .External { .. } || life is .Archived { .. } }
+
+fn Life.closing(life: Life) -> bool {
+    life is .Stopping { .. } || life is .External { state: .Stopping, .. } || life is .External { state: .ClosingExited { .. }, .. }
+}
+
+fn Life.launch(life: Life) -> Option<Launch> {
+    match life {
+        .Queued { local, .. } | .Shell { local, .. } | .Stopping { local, .. } => .Some(local.launch.clone()),
+        .Archived { launch, .. } => launch.clone(),
+        .External { .. } | .Closed { .. } => .None,
+    }
+}
+
+fn Life.resume(life: Life) -> Option<SavedResume> {
+    if life is .Queued { resume, .. } { resume.clone() } else { .None }
+}
+
+fn Life.file(life: Life) -> Option<str> {
+    match life {
+        .Queued { local, .. } | .Shell { local, .. } | .Stopping { local, .. } => local.resume_file.clone(),
+        .Archived { .. } | .External { .. } | .Closed { .. } => .None,
+    }
+}
+
+priv fn Life.set_file(mut life: Life, file: Option<str>) {
+    match life {
+        .Queued { local, typed, resume } => {
+            life = .Queued { local: Local { launch: local.launch.clone(), resume_file: file.clone() }, typed: typed.clone(), resume: resume.clone() }
+        },
+        .Shell { local, key } => { life = .Shell { local: Local { launch: local.launch.clone(), resume_file: file.clone() }, key } },
+        .Stopping { local, key } => { life = .Stopping { local: Local { launch: local.launch.clone(), resume_file: file.clone() }, key } },
+        .Archived { .. } | .External { .. } | .Closed { .. } => {},
+    }
+}
