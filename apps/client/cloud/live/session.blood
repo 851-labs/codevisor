@@ -1,0 +1,73 @@
+namespace client.cloud.live
+
+struct Answer { status: u64, body: str }
+shareable service Web {
+    fn get(path: str, token: str) -> Option<Answer>
+}
+@derive(std.Json) priv struct SessionBody { user: client.cloud.User }
+
+/// Only a definitive rejection retires the credential. A proxy failure or malformed answer keeps it for retry.
+fn validate(token: str, cached: Option<client.cloud.User>) -> client.cloud.Session needs { Web } {
+    let offline = client.cloud.Session.Offline(cached.clone())
+    let answer = Web.get("/api/auth/get-session", token) ?? return offline
+    if answer.status == 401 { return .Expired(cached.clone()) }
+    if answer.status != 200 { return offline }
+    if std.text.trim(answer.body) == "null" { return .Expired(cached.clone()) }
+    // An incomplete response leaves the previous account available for a retry.
+    let response = std.json.decode<SessionBody>(answer.body) ?? return offline
+    if response.user.id.is_empty() { return offline }
+    .SignedIn(response.user)
+}
+
+fn refresh(
+    scope: client.cloud.vault.Scope, origin: str
+) -> client.cloud.Account needs { Web, client.cloud.vault.Items } fails { client.cloud.vault.Problem } {
+    let previous = restore(scope, origin)?
+    let last: Option<client.cloud.User> = match previous.session {
+        .Offline(person) => person.clone()
+        .SignedOut | .SignedIn(_) | .Expired(_) | .Locked | .Checking => .None
+    }
+    let token = scope.read(.Session)? ?? return client.cloud.Account { session: .SignedOut }
+    let account = client.cloud.Account { session: validate(token, last) }
+    if account.session is .Expired(_) { scope.sign_out()?; return account }
+    if account.session is .SignedIn(user) {
+        if Web.get("/api/machines", token) is .Some(answer) {
+            if answer.status == 401 {
+                scope.sign_out()?
+                return client.cloud.Account { session: .Expired(.Some(user.clone())) }
+            }
+            if answer.status == 200 && (try std.json.decode<Listing>(answer.body)) is .Ok(list)
+                && unique(list.machines) is .Some(entries) {
+                account.machines = reconcile(scope, entries, .None)?
+                let next = Cache {
+                    server_url: origin.clone(), user_id: .Some(user.id.clone())
+                    user_email: user.email.clone(), machines: entries.clone()
+                }
+                scope.write(.Roster, .Some(std.json.encode(next)))?
+                return account
+            }
+        }
+        if !(last is .Some(old) && old.id == user.id) { return account }
+        account.session = .Offline(.Some(user.clone()))
+    }
+    account.machines = previous.machines
+    account
+}
+
+fn restore(
+    scope: client.cloud.vault.Scope, origin: str
+) -> client.cloud.Account needs { client.cloud.vault.Items } fails { client.cloud.vault.Problem } {
+    if scope.read(.Session)? is .None { return client.cloud.Account { session: .SignedOut } }
+    let previous = scope.read(.Roster)? ?? ""
+    let cached = (try std.json.decode<Cache>(previous)).ok()
+    let last: Option<client.cloud.User> = .None
+    if cached is .Some(c) && c.server_url == origin && c.user_id is .Some(id) {
+        last = .Some(client.cloud.User { id: id.clone(), email: c.user_email.clone() })
+    }
+    let account = client.cloud.Account { session: .Offline(last.clone()) }
+    // A cached machine is display-only. It can neither open a connection nor establish trust.
+    if last is .Some(_) && cached is .Some(c) && unique(c.machines) is .Some(entries) {
+        account.machines = [e.machine(e.away("Cloud unavailable")) for e in entries]
+    }
+    account
+}

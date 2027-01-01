@@ -1,0 +1,6 @@
+/// Words: the signed-in account and the machines it can reach.
+Package {
+    name: "client.cloud"
+    caps: []
+    deps: [Dep { name: "client.machines" }, Dep { name: "client.workspaces" }]
+}
