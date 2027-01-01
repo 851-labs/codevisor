@@ -39,10 +39,16 @@ pub fn Conversation.hold(mut conversation: Conversation, mut connection: Connect
     loop {
         if conversation.speech != .Stream && !conversation.hear_all(mut connection, mut hearing, work) { return }
         let taken = conversation.outbox.take(std.sys.Clock.now())
-        if !conversation.write_all(mut connection, taken.frames) { return }
+        match taken.stage {
+            .Open { batch } | .Closing { batch } => if !conversation.write_all(mut connection, batch.frames) { return },
+            .Closed => {},
+        }
         if taken.is_woken { work(.Woken, mut connection) }
-        if taken.stage == .Closing { return linger(mut connection) }
-        if taken.stage == .Closed { return }
+        match taken.stage {
+            .Open { .. } => {},
+            .Closing { .. } => return linger(mut connection),
+            .Closed => return,
+        }
         if taken.is_woken || conversation.outbox.waiting_bytes() > 0 { continue }
 
         let now = std.sys.Clock.now()

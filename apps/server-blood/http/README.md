@@ -29,3 +29,15 @@
 | Immediate, or either timed state at or past deadline | Take                 | Idle. Deliver one callback                |
 
 Input backpressure can pause or resume independently of timers and sends. A caller may ask for an immediate wake without consuming its future deadline.
+
+## Outbox delivery
+
+| From              | Event                   | To and effect                                                 |
+| ----------------- | ----------------------- | ------------------------------------------------------------- |
+| New               | Create                  | Open, empty queue                                             |
+| Open              | Data or control frame   | Append and account for bytes                                  |
+| Open              | Close frame             | Append once and enter Closing under the same lock             |
+| Closing or Closed | Further sends or closes | Ignore                                                        |
+| Any               | Take                    | Return the queued frames and stage together. Reset byte count |
+| Any               | Shut or cut             | Closed. Drop queued frames. Cut also wakes the poller         |
+| Closing           | Conversation drains     | Linger, then shut down                                        |

@@ -2,11 +2,31 @@ namespace server.http
 
 pub linear struct Outbox { priv state: std.sync.Shared<std.sync.Mutex<Waiting>>, priv waker: std.sys.Waker, priv speech: Speech }
 
-priv struct Waiting { frames: Vec<Vec<u8>>, bytes: u64, stage: Stage, wake: Wake, is_deaf: bool, masks: u64 }
+priv struct Waiting { stage: Stage, wake: Wake, is_deaf: bool, masks: u64 }
 
-@derive(Copy, Eq) enum Stage { Open, Closing, Closed }
+enum Stage { Open { batch: Batch }, Closing { batch: Batch }, Closed }
 
-struct Taken { frames: Vec<Vec<u8>>, is_woken: bool, stage: Stage }
+struct Batch { frames: Vec<Vec<u8>>, bytes: u64 }
+
+priv fn Stage.empty() -> Stage { .Open { batch: Batch { frames: [], bytes: 0 } } }
+
+priv fn Stage.bytes(stage: Stage) -> u64 {
+    match stage {
+        .Open { batch } | .Closing { batch } => batch.bytes,
+        .Closed => 0,
+    }
+}
+
+priv fn Stage.take(mut stage: Stage) -> Stage {
+    let next: Stage = match stage {
+        .Open { .. } => Stage.empty(),
+        .Closing { .. } => .Closing { batch: Batch { frames: [], bytes: 0 } },
+        .Closed => .Closed,
+    }
+    std.mem.replace(mut stage, next)
+}
+
+struct Taken { is_woken: bool, stage: Stage }
 
 priv const MASK_STEP: u64 = 6364136223846793005
 priv const MASK_SHIFT: u64 = 1442695040888963407
@@ -27,8 +47,6 @@ pub fn Outbox.send_binary(outbox: Outbox, bytes: [u8]) { outbox.put(BINARY, byte
 
 pub fn Outbox.close(outbox: Outbox, code: u16, reason: str) {
     outbox.put(CLOSE, ending(code, reason).view_of())
-    outbox.state.with_mutex({ mut waiting => if waiting.stage == .Open { waiting.stage = .Closing } })
-    outbox.waker.wake()
 }
 
 pub fn Outbox.wake(outbox: Outbox) {
@@ -50,12 +68,12 @@ pub fn Outbox.hear_again(outbox: Outbox) {
 
 fn Outbox.is_hearing(outbox: Outbox) -> bool { outbox.state.with_mutex({ mut waiting => !waiting.is_deaf }) }
 
-pub fn Outbox.waiting_bytes(outbox: Outbox) -> u64 { outbox.state.with_mutex({ mut waiting => waiting.bytes }) }
+pub fn Outbox.waiting_bytes(outbox: Outbox) -> u64 { outbox.state.with_mutex({ mut waiting => waiting.stage.bytes() }) }
 
-pub fn Outbox.is_open(outbox: Outbox) -> bool { outbox.state.with_mutex({ mut waiting => waiting.stage == .Open }) }
+pub fn Outbox.is_open(outbox: Outbox) -> bool { outbox.state.with_mutex({ mut waiting => waiting.stage is .Open { .. } }) }
 
 fn Outbox.new(waker: std.sys.Waker, speech: Speech) -> Outbox needs { std.sys.Clock } {
-    let waiting = Waiting { frames: [], bytes: 0, stage: .Open, wake: .Idle, is_deaf: false, masks: std.sys.Clock.now() }
+    let waiting = Waiting { stage: Stage.empty(), wake: .Idle, is_deaf: false, masks: std.sys.Clock.now() }
     Outbox { state: std.sync.Shared.new_mutex(waiting), waker: waker.share(), speech }
 }
 
@@ -63,9 +81,7 @@ fn Outbox.due(outbox: Outbox) -> Option<u64> { outbox.state.with_mutex({ mut wai
 
 fn Outbox.take(outbox: Outbox, now_ns: u64) -> Taken {
     outbox.state.with_mutex({ mut waiting =>
-        waiting.bytes = 0
-        let is_woken = waiting.wake.take(now_ns)
-        Taken { frames: std.mem.replace(mut waiting.frames, []), is_woken, stage: waiting.stage }
+        Taken { is_woken: waiting.wake.take(now_ns), stage: waiting.stage.take() }
     })
 }
 
@@ -77,20 +93,26 @@ pub fn Outbox.cut(outbox: Outbox) {
 fn Outbox.shut(outbox: Outbox) {
     outbox.state.with_mutex({ mut waiting =>
         waiting.stage = .Closed
-        waiting.frames.clear()
-        waiting.bytes = 0
     })
 }
 
 fn Outbox.put(outbox: Outbox, kind: u8, payload: [u8]) {
     let bytes = frame_for(outbox.speech, kind, payload, outbox.next_mask()).view_of().to_vec()
-    outbox.state.with_mutex({ mut waiting =>
-        if waiting.stage == .Open {
-            waiting.bytes += bytes.len()
-            waiting.frames.push(bytes.clone())
-        }
-    })
+    outbox.state.with_mutex({ mut waiting => waiting.enqueue(kind, bytes) })
     outbox.waker.wake()
+}
+
+priv fn Waiting.enqueue(mut waiting: Waiting, kind: u8, bytes: Vec<u8>) {
+    let previous = std.mem.replace(mut waiting.stage, .Closed)
+    match move previous {
+        .Open { batch } => {
+            batch.bytes += bytes.len()
+            batch.frames.push(bytes.clone())
+            waiting.stage = if kind == CLOSE { .Closing { batch: move batch } } else { .Open { batch: move batch } }
+        },
+        .Closing { batch } => waiting.stage = .Closing { batch: move batch },
+        .Closed => {},
+    }
 }
 
 priv fn Outbox.next_mask(outbox: Outbox) -> u32 {
@@ -99,4 +121,19 @@ priv fn Outbox.next_mask(outbox: Outbox) -> u32 {
         waiting.masks = waiting.masks.wrapping_mul(MASK_STEP).wrapping_add(MASK_SHIFT)
         (waiting.masks >> 32).to_u32()
     })
+}
+
+test "the close frame seals the queue against later data and duplicate closes" {
+    let waiting = Waiting { stage: Stage.empty(), wake: .Idle, is_deaf: false, masks: 0 }
+    waiting.enqueue(TEXT, [1])
+    waiting.enqueue(CLOSE, [2])
+    waiting.enqueue(BINARY, [3])
+    waiting.enqueue(CLOSE, [4])
+    let .Closing { batch } = waiting.stage.take() else { assert false; return }
+    assert batch.bytes == 2
+    assert batch.frames.len() == 2
+    assert batch.frames[0][0] == 1
+    assert batch.frames[1][0] == 2
+    assert waiting.stage.bytes() == 0
+    assert waiting.stage is .Closing { .. }
 }
