@@ -36,7 +36,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             }
             .Ended(_, .Gone) => kit.button(mut v, "restart", "Terminal no longer available · Restart", small, p, .Restart)
             .Ended(_, .Exited(code)) => kit.button(mut v, "restart", "Exited $code · Restart", small, p, .Restart)
-            .Archived => v.text("archive", "Archived terminal", style)
+            .Archived => v.text("archive", "Terminal Ended", style)
         }
         if s.access is .ReadOnly { kit.button(mut v, "access", "Read-only · Enable Input", small, p, .ReadOnly) }
         if s.search is .Open(query, hits, index) {
@@ -93,6 +93,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         v.describe_role(.TextArea)
         v.main_stop()
         v.on_input { move e => s.input(move e, width) }
+        v.on_drop { move event =>
+            if s.access is .ReadOnly || !(s.prompt is .None) || !(s.connection is .Live(_)) { return .Pass }
+            if event.phase is .Land { return .Send(.Drop(move event.items)) }
+            .Take
+        }
         v.text_input(caret, 0, 0, s.marked, s.epoch.to_u32())
         v.text_copies()
         v.text_terminal()
@@ -105,6 +110,7 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
     let at = terminal.Place { line: std.num.min(s.screen.end() - 1, s.first() + row), col }
     match move e.kind {
         .Text { text } => .Send(.Input(text.clone(), mods))
+        .PasteItems { items } => .Send(.Drop(items.clone()))
         .Paste { text } => .Send(.Paste(text.clone()))
         .Composing { text, .. } => .Send(.Marked(text.clone()))
         .Focus => .Send(.Presence(.Focused)), .Blur => .Send(.Presence(.Visible))

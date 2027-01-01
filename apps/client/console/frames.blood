@@ -8,14 +8,19 @@ struct Protocol {
     replay_through: u64
 }
 fn Protocol.encode(mut p: Protocol, request: client.workspaces.TerminalRequest) -> str {
+    if request is .Write(_, serial, data) {
+        let wire = serial.to_i64()
+        p.sent = std.num.max(p.sent, wire)
+        p.pending.push(Sent { wire, input: serial })
+        return std.json.encode(api.TerminalClientFrameInput {
+            client_id: p.client.clone(), client_seq: wire, data: data.clone()
+        })
+    }
     p.sent += 1
     let client_id = p.client.clone()
     let client_seq = p.sent
     match request {
-        .Write(_, serial, data) => {
-            p.pending.push(Sent { wire: client_seq, input: serial })
-            std.json.encode(api.TerminalClientFrameInput { client_id, client_seq, data: data.clone() })
-        }
+        .Write(_, _, _) => ""
         .Reply(_, data) => std.json.encode(api.TerminalClientFrameInput {
             client_id, client_seq, data: data.clone(), claim: .Some(false)
         })
@@ -54,7 +59,12 @@ fn Protocol.read(mut p: Protocol, message: http_client.Message) -> Incoming {
                 }
                 .Exit(x) => .Update(.Exit((x.exit_code ?? 0).to_i32()))
                 .Error(_) => .Lost
-                .Size(_) | .Unrecognized(_) => .Ignore
+                .Size(_) => .Ignore
+                .Unrecognized(raw) => {
+                    let kind = std.json.Cursor.new(raw.text).str_or("type", "") ?? ""
+                    if kind == "pong" { return .Update(.Pong) }
+                    .Ignore
+                }
                 .Output(x) => p.output(x.seq.to_u64(), x.data.clone(), x.reset ?? false)
             }
         }
@@ -73,7 +83,21 @@ test "control acknowledgements cannot retire keyboard input" {
     let _ = p.encode(.Presence("s", .Focused))
     let _ = p.encode(.Write("s", 7, "x"))
     assert p.read(.Text(r#"{"type":"ack","seq":0,"clientSeq":1}"#)) is .Ignore
-    assert p.read(.Text(r#"{"type":"ack","seq":0,"clientSeq":2}"#)) is .Update(.Ack(7))
+    assert p.read(.Text(r#"{"type":"ack","seq":0,"clientSeq":7}"#)) is .Update(.Ack(7))
     assert p.output(2, "old", false) is .Update(.Replay(2, _))
     assert p.output(6, "batch", false) is .Update(.Batch(6, _))
+}
+
+test "a retry keeps its wire identity even across lost acknowledgements and intervening controls" {
+    let p = Protocol { client: "desk", replay_through: 0 }
+    let first = p.encode(.Write("shell", 1, "date"))
+    let _ = p.encode(.Presence("shell", .Focused))
+    let resumed = Protocol { client: "desk", sent: 2, sequence: 3, replay_through: 5 }
+    assert resumed.encode(.Write("shell", 1, "date")) == first
+    assert resumed.read(.Text(r#"{"type":"pong","seq":0,"t":0}"#)) is .Update(.Pong)
+    assert resumed.output(3, "duplicate", false) is .Ignore
+    assert resumed.output(5, "old", false) is .Update(.Replay(5, _))
+    assert resumed.output(6, "new", false) is .Update(.Batch(6, _))
+    let _ = resumed.encode(.Presence("shell", .Focused))
+    assert resumed.sent == 3
 }

@@ -7,8 +7,8 @@ struct Frame { serial: u64, data: str }
 enum Flight { Ready, Pending(core.RequestId) }
 struct Session {
     flight: Flight = .Ready
-    id: str, sequence: u64, next: u64
-    pending: Vec<Frame> = [], sent: Vec<Frame> = []
+    client: str = "", id: str, sequence: u64, next: u64
+    pending: Vec<str> = [], sent: Vec<Frame> = []
     commands: Vec<client.workspaces.TerminalRequest> = []
 }
 @derive(Copy) enum End { Exited(i32), Gone }
@@ -20,39 +20,40 @@ enum Connection {
 fn Session.enqueue(mut s: Session, move data: str) -> bool {
     if data.is_empty() { return true }
     let count = data.len()
-    for frame in s.pending { count += frame.data.len() }
+    for frame in s.pending { count += frame.len() }
     if count > INPUT_BYTES { return false }
-    s.pending.push(Frame { serial: s.next, data })
-    s.next += 1
+    s.pending.push(move data)
     true
 }
 fn Session.confirm(mut s: Session, through: u64) {
     s.sent.retain { f => f.serial > through }
-    s.pending.retain { f => f.serial > through }
+    s.commands.retain { q => !(q is .Write(_, serial, _) && serial <= through) }
     s.next = std.num.max(s.next, through + 1)
 }
 fn Session.request(s: Session) -> Option<client.workspaces.TerminalRequest> {
     if s.flight is .Pending(_) { return .None }
     if !s.commands.is_empty() { return .Some(s.commands[0].clone()) }
     if s.pending.is_empty() { return .None }
-    let count = s.pending[0].data.len()
+    let count = s.pending[0].len()
     for f in s.sent { count += f.data.len() }
     if count > UNACKNOWLEDGED_BYTES { return .None }
-    .Some(.Write(s.id.clone(), s.pending[0].serial, s.pending[0].data.clone()))
+    .Some(.Write(s.id.clone(), s.next, s.pending[0].clone()))
 }
 fn Session.submitted(mut s: Session) {
     if !s.commands.is_empty() {
-        let _ = s.commands.remove(0) catch { std.NotFound => return }
+        let request = s.commands.remove(0) catch { std.NotFound => return }
+        if !(request is .Write(_, _, _)) { s.next += 1 }
     } else if !s.pending.is_empty() {
         let f = s.pending.remove(0) catch { std.NotFound => return }
-        s.sent.push(move f)
+        s.sent.push(Frame { serial: s.next, data: move f })
+        s.next += 1
     }
 }
 fn Session.resume(mut s: Session, through: u64) {
     s.confirm(through)
-    s.sent.append_move(std.mem.take(mut s.pending))
-    s.pending = std.mem.take(mut s.sent)
     s.commands = []
+    // Retry with the original wire numbers before any new size or focus claim.
+    for f in s.sent { s.commands.push(.Write(s.id.clone(), f.serial, f.data.clone())) }
 }
 test "resume resends only input the machine has not acknowledged" {
     let s = Session { id: "sample", sequence: 12, next: 1 }
@@ -61,7 +62,9 @@ test "resume resends only input the machine has not acknowledged" {
     s.submitted()
     assert s.enqueue("c")
     s.resume(1)
-    assert s.pending.len() == 2 && s.pending[0].serial == 2 && s.pending[1].data == "c"
+    assert s.request() is .Some(.Write(_, 2, data)) && data == "b"
+    s.submitted()
+    assert s.request() is .Some(.Write(_, 3, data)) && data == "c"
 }
 
 test "a terminal with pending input ignores unrelated answers and keeps the last screen offline" {
@@ -72,7 +75,7 @@ test "a terminal with pending input ignores unrelated answers and keeps the last
     s.on(.Slow(core.RequestId.new(2)), mut c)
     assert s.connection is .Attaching(.Quiet(_), _)
     let update = client.workspaces.TerminalUpdate.Attached {
-        session: "shell", acknowledged: 0, sequence: 1, replay: "hello"
+        client: "test", session: "shell", acknowledged: 0, sequence: 1, replay: "hello"
     }
     s.on(.Event(.Answer(id, .Ok(update))), mut c)
     assert s.connection is .Live(_) && s.visible[0].strip.text.starts_with("hello")
@@ -87,8 +90,8 @@ test "a terminal with pending input ignores unrelated answers and keeps the last
     s.on(.Event(.Answer(id, .Ok(.Exit(0)))), mut c)
     assert s.connection is .Live(_)
     s.on(.Event(.Answer(core.RequestId.new(4), .Err(.Interrupted { reason: "Offline" }))), mut c)
-    assert s.connection is .Disconnected(v) && v.sent.is_empty() && s.visible[0].strip.text.starts_with("hello")
-    assert s.prompt is .Error(_)
+    assert s.connection is .Disconnected(v) && v.sent.len() == 1 && s.visible[0].strip.text.starts_with("hello")
+    assert s.prompt is .None
 }
 
 test "restart opens a new shell after exit and replaces only a running session" {
@@ -128,6 +131,29 @@ test "a gap resumes the existing session without repeating uncertain keystrokes"
     v.submitted()
     s.connection = .Live(move v)
     s.recover(.Missed)
-    assert s.connection is .Resuming(a) && a.id == "running" && a.sequence == 14 && a.sent.is_empty()
-    assert s.prompt is .Error(_)
+    assert s.connection is .Resuming(a) && a.id == "running" && a.sequence == 14 && a.sent.len() == 1
+    assert s.prompt is .None
+}
+
+test "a stalled peer resumes once and retries keys before the next resize" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(17)
+    s.on(.Started(id), mut cmds)
+    s.on(.Event(.Answer(id, .Ok(.Attached {
+        session: "one", client: "desk", sequence: 10, acknowledged: 0, replay: "kept"
+    }))), mut cmds)
+    let .Watching(ticket) = s.watch else { assert false; return }
+    s.on(.Check(ticket), mut cmds)
+    assert s.watch is .Awaiting(_)
+    s.on(.Check(ticket), mut cmds)
+    assert s.connection is .Resuming(v) && v.sequence == 10
+    s.on(.Input("x", ui.Mods {}), mut cmds)
+    s.on(.Started(id), mut cmds)
+    s.on(.Event(.Answer(id, .Ok(.Attached {
+        session: "one", client: "desk", sequence: 10, acknowledged: 0, replay: ""
+    }))), mut cmds)
+    s.on(.Check(ticket), mut cmds)
+    assert s.connection is .Live(v) && v.client == "desk" && v.pending.len() == 1
+    assert s.visible[0].strip.text.starts_with("kept")
 }

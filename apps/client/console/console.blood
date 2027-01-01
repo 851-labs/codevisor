@@ -1,6 +1,6 @@
 namespace client.console
 
-pub enum Job { Ask(core.RequestId, client.workspaces.Target, client.workspaces.TerminalRequest), Flush(u64) }
+pub enum Job { Drained(u64), Ask(core.RequestId, client.workspaces.Target, client.workspaces.TerminalRequest), Flush(u64) }
 pub layer LiveTerminals(
     line: view worker.ClientEnd<Job, client.workspaces.TerminalEvent>
 ): client.workspaces.Terminals {
@@ -10,10 +10,18 @@ pub layer LiveTerminals(
         line.send_latest(.Ask(id, target.clone(), request.clone()), { _ => false })
         id
     }
-    fn take_events() -> Vec<client.workspaces.TerminalEvent> { line.take_events() }
+    fn take_events() -> Vec<client.workspaces.TerminalEvent> {
+        let events = line.take_events()
+        let count = 0u64
+        for e in events { if e is .Stream { .. } { count += 1 } }
+        if count > 0 { line.send_latest(.Drained(count), { _ => false }) }
+        move events
+    }
 }
 
+enum Reading { Watching, Buffered }
 linear struct Session {
+    reading: Reading = .Watching
     socket: http_client.WebSocket, target: client.workspaces.Target, id: str, protocol: Protocol
 }
 fn Session.close(move s: Session) needs { std.sys.Net, std.sys.Poll } {
@@ -52,12 +60,16 @@ fn attach(
     if intent is .Resume { session, .. } && session != made.terminal_id {
         fail api.Failure.Unreadable { reason: "The session was replaced" }
     }
-    let path = "${made.websocket_path}?protocol=2&lastOutputSeq=0"
-    let client = std.enc.base64_str(std.sys.Random.bytes(16) ?? fail interrupted(), .Standard)
+    let (sequence, client, sent) = match intent {
+        .Resume { after, client, next, .. } => (after, client.clone(), next.saturating_sub(1).to_i64())
+        .Open | .Replace(_) => (0u64, "", 0i64)
+    }
+    if client.is_empty() { client = std.enc.base64_str(std.sys.Random.bytes(16) ?? fail interrupted(), .Standard) }
+    let path = "${made.websocket_path}?protocol=2&lastOutputSeq=$sequence"
     let socket = http_client.WebSocket.open(to.url, path, api.live.headers(to), 10000) ?? fail interrupted()
     Session {
         socket: move socket, target: target.clone(), id: made.terminal_id
-        protocol: Protocol { client, replay_through: made.next_output_seq.to_u64().saturating_sub(1) }
+        protocol: Protocol { client, sent, sequence, replay_through: made.next_output_seq.to_u64().saturating_sub(1) }
     }
 }
 

@@ -5,6 +5,7 @@ enum Prompt { None, Paste(str), Clipboard(str), Link(str), Error(str) }
 enum Position { Bottom, At(u64) }
 enum Selection { None, Drag(terminal.Place, terminal.Place), Selected(terminal.Place, terminal.Place) }
 enum Search { Closed, Open(str, Vec<terminal.Range>, u64) }
+enum Watch { Idle, Watching(u64), Awaiting(u64), Reconnecting(u64) }
 enum Display { Current, Held(u64) }
 struct Row { line: u64, revision: u64, strip: terminal.StyledLine }
 pub struct State {
@@ -26,14 +27,15 @@ pub struct State {
     priv display: Display = .Current
     priv visible: Vec<Row> = []
     priv cursor: Option<terminal.Cursor> = .None
+    priv watch: Watch = .Idle
     priv epoch: u64 = 0
 }
 pub enum Msg {
     Enter(ui.Id), Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.TerminalEvent)
-    Restart, Retry, Flush(u64)
+    Restart, Retry, Flush(u64), Check(u64)
     Input(str, ui.Mods), Key(ui.KeyIn, ui.Mods, terminal.KeyPhase), Marked(str)
-    Paste(str), AskPaste, Pasted, Copy, All, Clear, Reset, ReadOnly, Menu, Allow, Cancel
+    Drop(Vec<ui.Parcel>), Paste(str), AskPaste, Pasted, Copy, All, Clear, Reset, ReadOnly, Menu, Allow, Cancel
     Find, Query(str), Step(bool), Done
     Pointer(terminal.MouseKind, terminal.Place, ui.Mods), Wheel(f32, terminal.Place, ui.Mods)
 }
@@ -53,7 +55,7 @@ pub fn State.ask(s: State, target: client.workspaces.Target) -> Option<Msg> need
     if s.surface.is_none() { return .None }
     let request: client.workspaces.TerminalRequest = match s.connection {
         .Opening(intent) => .Attach(intent.clone(), s.grid)
-        .Resuming(v) => .Attach(.Resume { session: v.id.clone(), after: v.sequence }, s.grid)
+        .Resuming(v) => .Attach(.Resume { session: v.id.clone(), after: v.sequence, client: v.client.clone(), next: v.next }, s.grid)
         .Live(session) => session.request() ?? return .None
         .Attaching(_, _) | .Restoring(_, _) | .Offline(_) | .Disconnected(_) | .Failed(_)
         | .Ended(_, _) | .Archived => return .None
