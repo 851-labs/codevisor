@@ -1,7 +1,9 @@
 import { defineTestConfig } from "@codevisor/vitest-config"
 
 const macOSOnly =
-  process.platform === "darwin" ? [] : ["src/apfs-clone.ts", "src/swift-artifacts.ts"]
+  process.platform === "darwin"
+    ? []
+    : ["src/apfs-clone.ts", "src/shared-checkout.ts", "src/swift-artifacts.ts"]
 
 export default defineTestConfig({
   test: {

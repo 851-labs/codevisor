@@ -34,5 +34,10 @@ fi
 
 [ "$prev_head" = "$null_sha" ] || exit 0
 
+if command -v node >/dev/null 2>&1; then
+  node "$root/scripts/share-large-files.mjs" "$root" ||
+    echo "warning: could not share large files with other worktrees" >&2
+fi
+
 echo "Reference repositories are available as submodules in .repos/."
 echo "Initialize one when needed: git submodule update --init .repos/<repository>"

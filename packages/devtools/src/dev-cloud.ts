@@ -10,7 +10,9 @@ import type { CloudDevDatabase } from "./dev-cloud-database.ts"
 import type { DevelopmentLayout } from "./dev-layout.ts"
 import { devNetCloudVariables } from "./dev-net.ts"
 import type { DevRelayNet } from "./dev-relays.ts"
+import { type OnDemandPort, openOnDemandPort } from "./on-demand-port.ts"
 import { findAvailablePort, isPortAvailable, parsePort } from "./ports.ts"
+import { rebuildOnChange, type SourceRebuilds, workspaceSources } from "./source-rebuilds.ts"
 
 export const CLOUD_WRANGLER_BUILD_CONDITIONS = "@codevisor/source,workerd,worker,browser"
 
@@ -31,6 +33,7 @@ export interface CloudDevStack {
 
 type Environment = Readonly<Record<string, string | undefined>>
 
+const cloudApps = ["apps/cloud", "apps/mcp"]
 const cloudPortBase = 41_000
 const cloudPortRange = 10_000
 const cloudServerPorts = { base: 12_000, range: 8_000 }
@@ -117,13 +120,19 @@ export function spawnCloudDev(options: {
   }
   const processes = [
     spawnRealtime(resolved),
-    ...(options.database === undefined ? [] : spawnCloudServer(resolved, options.database))
+    ...(options.database === undefined ? [] : [spawnCloudServer(resolved, options.database)])
   ]
+  const helpers: Array<Promise<{ readonly stop: () => void }>> =
+    options.database === undefined
+      ? []
+      : [serveHostedMcp(resolved), ...(resolved.watch ? [rebuildCloudOnChange(resolved)] : [])]
+  for (const helper of helpers) helper.catch((error) => console.error(error))
   return {
     exited: Promise.race(processes.map(waitForExit)).catch(failedToStart),
     running: () => processes.every((child) => child.exitCode === null && child.signalCode === null),
     kill: (signal = "SIGTERM") => {
       for (const child of processes) child.kill(signal)
+      for (const helper of helpers) helper.then(({ stop }) => stop()).catch(() => {})
     }
   }
 }
@@ -183,10 +192,7 @@ export function devSandboxKey(directory: string, configured?: string): string {
   return readFileSync(path, "utf8").trim()
 }
 
-function spawnCloudServer(
-  options: CloudDevOptions,
-  database: CloudDevDatabase
-): Array<ChildProcess> {
+function spawnCloudServer(options: CloudDevOptions, database: CloudDevDatabase): ChildProcess {
   const { cloud, repoRoot, stdio } = options
   const appDirectory = join(repoRoot, "apps/cloud")
   const variables = wranglerVariables(cloud.cloudExtraVariables)
@@ -194,14 +200,6 @@ function spawnCloudServer(
     cloud.cloudPersistPath,
     variables.SANDBOX_SECRETS_KEY ?? process.env.SANDBOX_SECRETS_KEY
   )
-  const watcher = options.watch
-    ? [
-        spawn("bun", ["run", "build:server", "--watch", "--no-clear-screen"], {
-          cwd: appDirectory,
-          stdio
-        })
-      ]
-    : []
   const server = spawn(
     "node",
     ["--enable-source-maps", ...(options.watch ? ["--watch-path=dist"] : []), "dist/server.mjs"],
@@ -223,21 +221,13 @@ function spawnCloudServer(
       stdio
     }
   )
-  return [...watcher, server, ...spawnHostedMcp(options)]
+  return server
 }
 
-function spawnHostedMcp(options: CloudDevOptions): Array<ChildProcess> {
+function spawnHostedMcp(options: CloudDevOptions, port: number): ChildProcess {
   const { cloud, repoRoot, stdio } = options
   const appDirectory = join(repoRoot, "apps/mcp")
-  const watcher = options.watch
-    ? [
-        spawn("bun", ["run", "build:server", "--watch", "--no-clear-screen"], {
-          cwd: appDirectory,
-          stdio
-        })
-      ]
-    : []
-  const server = spawn(
+  return spawn(
     "node",
     ["--enable-source-maps", ...(options.watch ? ["--watch-path=dist"] : []), "dist/server.mjs"],
     {
@@ -249,12 +239,29 @@ function spawnHostedMcp(options: CloudDevOptions): Array<ChildProcess> {
         REALTIME_URL: `http://127.0.0.1:${cloud.cloudPort}`,
         DATA_DIR: join(cloud.cloudPersistPath, "hosted-mcp"),
         HOST: "127.0.0.1",
-        PORT: String(cloud.hostedMcpPort)
+        PORT: String(port)
       },
       stdio
     }
   )
-  return [...watcher, server]
+}
+
+function serveHostedMcp(options: CloudDevOptions): Promise<OnDemandPort> {
+  return openOnDemandPort({
+    port: options.cloud.hostedMcpPort,
+    hosts: ["127.0.0.1"],
+    start: (port) => spawnHostedMcp(options, port)
+  })
+}
+
+async function rebuildCloudOnChange({ repoRoot }: CloudDevOptions): Promise<SourceRebuilds> {
+  const build = (app: string) =>
+    runCommand("bun", ["run", "--cwd", app, "build:server"], { cwd: repoRoot })
+  return rebuildOnChange({
+    folders: await workspaceSources(repoRoot, cloudApps),
+    build: () => Promise.all(cloudApps.map(build)),
+    failed: () => console.error("The cloud didn't build; its last build keeps running.")
+  })
 }
 
 export async function prepareCloudSession(options: {

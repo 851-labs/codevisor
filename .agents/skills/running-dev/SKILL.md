@@ -265,7 +265,7 @@ off by default because its packages add a few seconds to every boot.
   `apps/realtime`, its Durable Objects in `tmp/.wrangler`) listens on that
   address, serves the realtime paths (`/connect`, inboxes, pushes, relay
   authorization, `/internal/*`), and forwards everything else to the Node
-  cloud (`apps/cloud/dist/server.mjs`, rebuilt by `bun build --watch` and
+  cloud (`apps/cloud/dist/server.mjs`, rebuilt a few seconds after its sources change and
   restarted by `node --watch`) on a second port derived from the worktree
   (12000-19999). Both log into the runner's output and stop with the runner.
   Its Postgres keeps its data in `tmp/postgres`
@@ -655,8 +655,9 @@ dependencies.
 
 ## Website and mascot playground
 
-- `bun run dev:web` runs the website alone. The native runners also start it
-  on the banner's `www:` address.
+- `bun run dev:web` runs the website alone. The native runners also offer
+  it on the banner's `www:` address. It starts when somebody opens that address
+  and ends ten minutes after the last one leaves, and so does the hosted MCP.
 - `bun run dev:mascot-playground` opens a browser playground
   (`apps/mascot-playground`) that renders `@codevisor/bot-mascot` straight
   from `packages/bot-mascot/src`, so package edits hot-reload with no build

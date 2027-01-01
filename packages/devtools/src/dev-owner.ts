@@ -3,6 +3,7 @@ import { mkdir, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import { waitForExit } from "./child-processes.ts"
+import { isDevelopmentApp } from "./dev-app.ts"
 import { parseDevelopmentRunnerArguments } from "./dev-arguments.ts"
 import { sweepStaleContainers } from "./dev-containers.ts"
 import { claimInstance, instanceHash } from "./dev-instance-roots.ts"
@@ -146,7 +147,9 @@ export async function runDevelopmentOwner(
   async function cleanupExternalResources() {
     const cleanup = [
       (async () => {
-        const apps = (await readProcessTable()).filter((entry) => entry.command === appExecutable)
+        const apps = (await readProcessTable()).filter((entry) =>
+          isDevelopmentApp(entry.command, appExecutable)
+        )
         await stopProcesses(apps, { graceMs: 2_000 })
       })(),
       ...(simulator

@@ -32,7 +32,7 @@ def refresh(entry):
         relative = pathlib.PurePosixPath(*parts)
         if not any(str(relative).startswith(prefix) for prefix in entry["paths"]):
             continue
-        if relative.suffix in {".json", ".rej"}:
+        if relative.suffix in {".json", ".rej"} or relative.name.startswith("parser_abi"):
             continue
         output = dest / relative
         output.parent.mkdir(parents=True, exist_ok=True)

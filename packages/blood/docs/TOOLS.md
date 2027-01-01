@@ -69,7 +69,7 @@ What a fresh worktree costs for work on the server, measured on a Mac with 14 co
 | `dev.mjs test server.journal`, the first time | 55 s | 25 s | 2.2 GB |
 | The same again | 13 s | 4 s | 0.5 GB |
 
-The worktree takes 0.6 GB of the disk, 0.2 GB of it built programs. `du` says 2.4 GB, because it counts the packages that all worktrees share. The terminal and networking libraries of the server are built once for the whole Mac. The first build of them took 38 minutes, and no worktree after it waits for them.
+The worktree takes 0.2 GB of the disk before the first build, and the built programs take another 0.2 GB. `du` says 2.3 GB, because it counts the packages and the large files of Git that all worktrees share. `bun run dev` with the Swift app takes 2.3 GB of memory and 3.4 GB of build output, so stop it when nobody looks at it and delete `tmp/build` when the work is done. The terminal and networking libraries of the server are built once for the whole Mac. The first build of them took 38 minutes, and no worktree after it waits for them.
 
 So work on the server like this:
 

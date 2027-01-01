@@ -27,7 +27,7 @@ async function debianPackage(files: Record<string, string>, links: Record<string
   }
   for (const [path, target] of Object.entries(links)) await symlink(target, join(root, path))
   await run("tar", ["-cJf", join(work, "data.tar.xz"), "-C", root, "."])
-  await run("ar", ["rc", "package.deb", "data.tar.xz"], { cwd: work })
+  await run("ar", ["rcS", "package.deb", "data.tar.xz"], { cwd: work })
   const bytes = await readFile(join(work, "package.deb"))
   return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") }
 }
