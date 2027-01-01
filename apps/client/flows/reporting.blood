@@ -58,6 +58,8 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
     needs { std.sys.Fs, errors.live.Native, errors.Reports } {
     if a.recorder is .Waiting { return }
     let allow = a.window.may_report()
+    // Voice can change from a server reply outside the preference message stream.
+    if allow && a.recorder is .Recording(_) { errors.live.Native.flags(a.window.report_flags()) }
     if allow && a.recorder is .Recording(.Pending(issue)) {
         line.send_latest(.Failed(issue.clone()), { old => old is .Failed(_) })
         a.recorder = .Recording(.Sent)
