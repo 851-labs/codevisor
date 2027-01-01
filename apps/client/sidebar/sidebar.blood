@@ -21,7 +21,8 @@ pub struct State {
     priv folded: Vec<str> = []
 }
 pub fn State.new() -> State {
-    State { list: kit.navigation.State.new("Workspaces", kit.navigation.Options { top: kit.TOOLBAR_HEIGHT, focuses_headings: true }) }
+    let options = kit.navigation.Options { top: kit.TOOLBAR_HEIGHT, focuses_headings: true }
+    State { list: kit.navigation.State.new("Workspaces", options) }
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
@@ -34,7 +35,7 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
     let id = selection.row_id()
     if s.list.item(id).is_some() { s.list.select(id, now); return }
     if selection is .Workspace(key) && known.workspace(key) is .Some(w) {
-        let group = if s.grouping(known) == .Machine { "$MACHINE_PREFIX${w.machine.text}" } else { project_key(w) }
+        let group = if s.grouping(known) == .Machine { machine_key(w) } else { project_key(w) }
         let heading = if s.grouping(known) == .Machine { "Machines" } else { "Projects" }
         s.folded.retain { one => one != group && one != heading }
     }

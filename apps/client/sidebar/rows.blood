@@ -1,7 +1,7 @@
 /// The rows of the list, made from what is known.
 namespace client.sidebar
 
-const MACHINE_PREFIX: str = "machine:"
+priv const MACHINE_PREFIX: str = "machine:"
 priv const WORKSPACE_PREFIX: str = "workspace:"
 priv const NEW_CHAT_ROW: str = "new-chat"
 /// A row with the name of the project under its title.
@@ -39,7 +39,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
     for i in 0..known.workspaces.len() {
         let w = known.workspaces[i]
         if mode == .Machine {
-            children.push_entry("$MACHINE_PREFIX${w.machine.text}", i)
+            children.push_entry(machine_key(w), i)
         } else if mode == .Project && !w.project.is_empty() {
             let key = project_key(w)
             if !children.contains(key) {
@@ -74,6 +74,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
     for i in loose { out.push(workspace_row(known.workspaces[i], known, mode, .None)) }
     out
 }
+fn machine_key(w: client.workspaces.Workspace) -> str { "$MACHINE_PREFIX${w.machine.text}" }
 fn project_key(w: client.workspaces.Workspace) -> str {
     if w.repository is .Some(repo) && !repo.is_empty() { return "repository:$repo" }
     "project:${w.machine.text}:${w.project_id}"
@@ -127,8 +128,12 @@ priv fn leading(w: client.workspaces.Workspace) -> (client.icons.Icon, kit.navig
         .Unread => (.Unread, .Accent, "unread")
         .Failed { reason } => (.ChatFailed, .Red, "failed: $reason")
         .None => {
-            for tab in w.tabs { if tab.content is .Chat { .. } { return (client.icons.for_harness(w.harness), .Secondary, "") } }
-            let icon = if w.tabs.is_empty() { client.icons.Icon.Workspace } else { client.icons.for_tab(w.tabs[0].content) }
+            for tab in w.tabs {
+                if tab.content is .Chat { .. } { return (client.icons.for_harness(w.harness), .Secondary, "") }
+            }
+            let icon = if w.tabs.is_empty() { client.icons.Icon.Workspace } else {
+                client.icons.for_tab(w.tabs[0].content)
+            }
             (icon, .Secondary, "")
         }
     }
@@ -154,4 +159,44 @@ test "a row opens what it was made for" {
     assert Selection.of_row(one.row_id()) == .Some(one)
     assert Selection.of_row(Selection.NewChat.row_id()) == .Some(Selection.NewChat)
     assert Selection.of_row("machine:m") is .None
+}
+
+test "the leading mark and spoken name change together, without a trailing dot" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+        title: "Test", harness: "codex"
+    }
+    for (state, icon, name) in [
+        (client.workspaces.Attention.Working, client.icons.Icon.Running, "working")
+        (.Unread, .Unread, "unread"), (.Question, .NeedsAnswer, "waits for your answer")
+        (.Failed { reason: "Error" }, .ChatFailed, "failed: Error"), (.None, .Codex, "")
+    ] {
+        w.tabs = [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "t" }, title: "Test"
+            content: .Chat { id: client.workspaces.ChatId { text: "c" }, attention: state.clone() }
+        }]
+        let row = workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+        assert row.symbol == icon.symbol() && row.indicator is .None
+        if !name.is_empty() { assert row.accessibility_label == "Test, $name" }
+    }
+}
+
+test "project groups use repository identity, leave loose work outside and reveal folded destinations" {
+    let known = client.workspaces.Snapshot {}
+    for id in ["first", "copy", "different", "loose"] {
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone()
+            machine: client.workspaces.MachineId { text: id.clone() }
+            project: if id == "loose" { "" } else { "Notes" }, project_id: id.clone()
+            repository: if id == "different" { .None } else { .Some("notes") }
+        })
+    }
+    let s = State.new()
+    s.choice = .Project
+    s.folded = ["repository:notes"]
+    s.show(known, .NewChat, 0)
+    assert s.list.item("workspace:first").is_none()
+    assert s.list.item("workspace:different").is_some() && s.list.item("workspace:loose").is_some()
+    s.select(known, .Workspace(known.workspaces[1].id.clone()), 1)
+    assert s.list.item("workspace:first").is_some() && s.list.item("workspace:copy").is_some()
 }
