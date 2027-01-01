@@ -15,16 +15,13 @@ pub fn learn_effort(memory: server.harness.Memory, model: str, level: str) { mem
 pub fn saved_choices(saved: server.values.Value, memory: server.harness.Memory, has_gateway: bool) -> (Choices, StartChoices) {
     let model = saved_model(saved, remembered_models(memory))
     let picked = saved.owned("effort") ?? ""
-    let has_picked = is_effort(picked)
     let learned = learned_effort(memory, model.clone() ?? "") ?? DEFAULT_EFFORT.clone()
-    let effort = if has_picked { picked } else { learned }
-    let start = start_choices(model, effort, saved.owned("speed"), has_gateway)
+    let effort: Effort = if is_effort(picked) { .Picked { level: picked } } else { Effort.learned(learned) }
+    let start = start_choices(model, effort.value(), saved.owned("speed"), has_gateway)
     let choices = Choices {
-        model: start.model.clone() ?? "",
-        is_default_model: start.model is .None,
+        selection: if start.model is .Some(value) { .Picked { value: value.clone() } } else { .Default },
         effort,
-        has_picked_effort: has_picked,
-        is_fast: saved.is_text("speed", "fast"),
+        pace: speed_of(saved.is_text("speed", "fast")),
     }
     (choices, start)
 }

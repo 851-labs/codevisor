@@ -109,8 +109,8 @@ priv fn Session.revive(session: Session) needs { server.harness.HarnessHost } {
     let boot = session.change { mut state =>
         state.cancel_questions()
         state.drop_background()
-        let choices = start_choices(.Some(state.choices.model.clone()), state.choices.effort, .Some(state.choices.speed()), session.recipe.gateway_file is .Some(_))
-        Boot { begins: .Resumed, choices, mode: state.choices.mode.clone() }
+        let choices = start_choices(.Some(state.choices.model()), state.choices.effort.value(), .Some(state.choices.speed()), session.recipe.gateway_file is .Some(_))
+        Boot { begins: .Resumed, choices, mode: state.choices.mode.id() }
     }
     match try server.harness.connect(session.host, session.recipe.launch(boot), dialect()) {
         .Ok((client, incoming)) => {

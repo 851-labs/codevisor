@@ -35,7 +35,7 @@ pub fn State.ask_permission(mut state: State, request: server.values.Value, para
         }
         return state.hold(HeldQuestion { id: server.harness.new_id(), request: request.clone(), call, asking: .Plan, input, specs: [plan_spec()] }, .None)
     }
-    if state.choices.mode == FULL_ACCESS {
+    if state.choices.mode == .Bypass {
         std.sys.Stdio.eprintln("[claude] auto-allowed $tool escalated under $FULL_ACCESS: ${params.owned("decision_reason") ?? "no reason given"}")
         return state.decide(request, call, allowed(input))
     }
