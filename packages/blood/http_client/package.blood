@@ -1,0 +1,2 @@
+/// Tool: HTTP and WebSocket to a server on this machine.
+Package { name: "http_client", caps: [.Net, .Random, .Scheduler] }

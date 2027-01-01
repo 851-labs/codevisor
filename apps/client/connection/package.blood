@@ -1,0 +1,13 @@
+/// Adapter: the machines and what they have, from their servers. It connects, follows what changes, and keeps what was
+/// seen last.
+Package {
+    name: "client.connection"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    test_caps: [.Env]
+    deps: [
+        Dep { name: "api" }, Dep { name: "api.live", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.workspaces" }
+        Dep { name: "worker", caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
+}

@@ -68,6 +68,10 @@ pub fn Snapshot.machine(s: Snapshot, id: MachineId) -> Option<view Machine> {
     for m in s.machines { if m.id == id { return .Some(m) } }
     .None
 }
+/// Whether it hasn't answered since the start, so that what it says next is from before.
+pub fn Snapshot.is_connecting(s: Snapshot, id: MachineId) -> bool {
+    s.machine(id) is .Some(m) && m.reach is .Connecting
+}
 
 priv fn sample_chat(id: str, attention: Attention) -> Tab {
     Tab { id: TabId { text: id.clone() }, title: id.clone(), content: .Chat { attention: attention.clone() } }

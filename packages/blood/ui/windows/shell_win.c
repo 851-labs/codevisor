@@ -865,6 +865,14 @@ static void signal_wake(WinShell *s) {
     signal_wake_post_hwnd(s);
 }
 
+static bool wake_each(void *ptr, void *ctx) {
+    (void)ctx;
+    signal_wake((WinShell *)ptr);
+    return false;
+}
+// For workers of the app, from any thread: every window looks for news.
+void blood_windows_wake(void) { (void)ui_host_table_for_each(&g_shells, wake_each, NULL); }
+
 static inline bool win_shell_non_activating(const WinShell *s) {
     return s->no_key || (s->is_panel && !s->activating);
 }

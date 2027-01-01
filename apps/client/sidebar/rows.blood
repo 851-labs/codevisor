@@ -37,6 +37,7 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
     if m.reach is .Offline { reason } {
         row.is_secondary = true
         row.tooltip = reason.clone()
+        row.accessibility_label = "${m.name}, disconnected"
         row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
     }
     row

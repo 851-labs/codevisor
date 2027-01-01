@@ -13,6 +13,7 @@ Run them from the root of the repository. They wait in the repository's queue fo
 ./b test apps/client/panes     # the tests of a folder. --live: those that use the real Mac
 ./b style                      # the rules below that a program can check. --help lists them
 ./b client --samples           # build it and open its window, with made-up machines and workspaces
+./b server                     # run the server of this worktree, and ./b client opens the window on it
 ./b drive start --samples      # run it without a window, then: ./b drive tree, do 'press New Chat', shot a.png,
                                # film a.mp4 'key cmd+b', stop
 ./b pictures                   # compare the window with the approved pictures. --approve keeps the new ones

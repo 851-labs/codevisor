@@ -1,0 +1,6 @@
+/// Adapter: `api.Transport` over HTTP, and the events of a server over a WebSocket.
+Package {
+    name: "api.live"
+    caps: [.Net, .Random, .Scheduler]
+    deps: [Dep { name: "api" }, Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }]
+}

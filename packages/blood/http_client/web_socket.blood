@@ -1,0 +1,89 @@
+/// A WebSocket to a server on this machine. It sends text, and answers pings by itself.
+namespace http_client
+
+pub linear struct WebSocket {
+    priv connection: Connection
+    /// The parts of a message that isn't whole yet.
+    priv parts: std.bytes.Bytes
+}
+@derive(Eq, Show) pub enum Heard {
+    Text(str)
+    /// The server ended it. 1000 is as agreed.
+    Closed { code: u16 }
+}
+
+priv const ACCEPT_SALT: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+priv const KEY_BYTES: u64 = 16
+
+pub fn WebSocket.open(
+    url: str, path: str, headers: Vec<(str, str)>, timeout_ms: u64
+) -> WebSocket needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { HttpFailure } {
+    let c = Connection.open(url, timeout_ms)?
+    c.limit(timeout_ms)
+    match try c.upgrade(path, headers) {
+        .Ok(_) => WebSocket { connection: move c, parts: std.bytes.Bytes.new() }
+        .Err(why) => {
+            c.close()
+            fail why
+        }
+    }
+}
+priv fn Connection.upgrade(
+    mut c: Connection, path: str, headers: Vec<(str, str)>
+) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { HttpFailure } {
+    let key = std.enc.base64_str(std.sys.Random.bytes(KEY_BYTES) ?? fail HttpFailure.Unreachable, .Standard)
+    let q = Question { method: "GET", path: path.clone(), headers: headers.clone() }
+    for (name, value) in [
+        ("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Version", "13"), ("Sec-WebSocket-Key", key.clone())
+    ] { q.headers.push((name.clone(), value.clone())) }
+    c.send_head(q)?
+    let head = c.read_head()?
+    if head.status != 101 { fail HttpFailure.Refused { status: head.status } }
+    if head.header("sec-websocket-accept") != .Some(accept_of(key)) { fail HttpFailure.Malformed }
+}
+/// How the server shows that it knows what a WebSocket is.
+fn accept_of(key: str) -> str {
+    std.enc.base64_str(std.crypto.sha1(std.bytes.of_str("$key$ACCEPT_SALT")), .Standard)
+}
+pub fn WebSocket.close(move s: WebSocket) needs { std.sys.Net, std.sys.Poll } {
+    let WebSocket { connection, .. } = move s
+    connection.close()
+}
+/// Waits for the next message.
+pub fn WebSocket.next(mut s: WebSocket, timeout_ms: u64) -> Heard needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random
+} fails { HttpFailure } {
+    s.connection.limit(timeout_ms)
+    loop {
+        let .Some(frame) = take_frame(mut s.connection.received)? else {
+            s.connection.receive()?
+            continue
+        }
+        match frame.kind {
+            .Ping => s.send(.Pong, frame.payload)?
+            .Pong => {}
+            .Close => {
+                let code = close_code(frame.payload)
+                // It is over either way, so nobody has to hear whether this arrived.
+                let _ = try s.send(.Close, frame.payload)
+                return .Closed { code }
+            }
+            .Text | .Continuation => {
+                if s.parts.len() + frame.payload.len() > MAX_MESSAGE_BYTES { fail HttpFailure.Malformed }
+                s.parts.push_bytes(frame.payload)
+                if !frame.is_last { continue }
+                let whole = std.mem.replace(mut s.parts, std.bytes.Bytes.new())
+                return .Text(std.bytes.to_str(whole.view_of()) ?? fail HttpFailure.Malformed)
+            }
+        }
+    }
+}
+pub fn WebSocket.send_text(mut s: WebSocket, text: str) needs { std.sys.Net, std.sys.Random } fails { HttpFailure } {
+    s.send(.Text, std.bytes.of_str(text))?
+}
+priv fn WebSocket.send(
+    mut s: WebSocket, kind: FrameKind, payload: [u8]
+) needs { std.sys.Net, std.sys.Random } fails { HttpFailure } {
+    let mask = std.sys.Random.bytes(4) ?? fail HttpFailure.Ended
+    s.connection.send(frame_bytes(kind, payload, mask).view_of())?
+}

@@ -1,0 +1,108 @@
+/// What a server's records mean in the words of the client.
+namespace client.connection
+
+/// The workspaces of one machine, newest first, or where the person has put them.
+fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId) -> Vec<client.workspaces.Workspace> {
+    let projects = places_by_id(r.projects, { p => p.id })
+    let sessions = places_by_id(r.sessions, { x => x.id })
+    let panes = Map.new<str, Vec<u64>>()
+    for i in 0..r.panes.len() { panes.push_entry(r.panes[i].workspace_id.clone(), i) }
+
+    let order: Vec<(str, u64)> = []
+    for i in 0..r.workspaces.len() {
+        let w = r.workspaces[i]
+        let is_bot = projects.lookup(w.project_id) is .Some(at) && (r.projects[at].is_bot ?? false)
+        if !w.is_archived && !is_bot { order.push((sidebar_position(w), i)) }
+    }
+    order.sort()
+    let out: Vec<client.workspaces.Workspace> = []
+    for (_, i) in order {
+        let w = r.workspaces[i]
+        let tabs: Vec<client.workspaces.Tab> = []
+        let own = panes.lookup(w.id) ?? []
+        own.sort_by({ a, b => pane_order(r.panes[a], r.panes[b]) })
+        for at in own {
+            let pane = r.panes[at]
+            let chat = sessions.lookup(std.text.lower(pane.resource_id ?? ""))
+            let session = if chat is .Some(x) { r.sessions[x..x + 1] } else { r.sessions[..0] }
+            if move tab_of(pane, session, w) is .Some(tab) { tabs.push(move tab) }
+        }
+        let project = if projects.lookup(w.project_id) is .Some(at) && !(r.projects[at].is_scratch ?? false) {
+            r.projects[at].name.clone()
+        } else { "" }
+        out.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
+            project: move project, tabs: move tabs
+        })
+    }
+    out
+}
+priv fn places_by_id<T>(all: Vec<T>, id: T -> view str) -> Map<str, u64> {
+    let out = Map.new<str, u64>()
+    for i in 0..all.len() { let _ = out.insert(id(all[i]).to_owned(), i) }
+    out
+}
+/// Tabs stand where the person put them, and otherwise in the order in which they were made.
+priv fn pane_order(a: api.WorkspacePane, b: api.WorkspacePane) -> std.Ordering {
+    (a.position ?? "").cmp(b.position ?? "").then(a.created_at.cmp(b.created_at)).then(a.id.cmp(b.id))
+}
+/// Nothing for a kind of tab that this client doesn't show yet. `session` is the chat in it, or empty.
+priv fn tab_of(
+    p: api.WorkspacePane, session: [api.SessionSummary], w: api.Workspace
+) -> Option<client.workspaces.Tab> {
+    if p.provider_id != "codevisor" { return .None }
+    let title = p.title.clone()
+    let content: client.workspaces.TabContent = match p.pane_type {
+        "chat" => {
+            // The chat that the workspace was made for has its name.
+            for x in session {
+                title = if (w.main_session_id ?? "") == x.id { w.name.clone() } else { x.title.clone() }
+            }
+            .Chat { attention: if session.is_empty() { .None } else { attention_of(session[0]) } }
+        }
+        "terminal" => {
+            if p.live_title is .Some(live) && !live.is_empty() { title = live.clone() }
+            .Terminal
+        }
+        "browser" => .Browser { address: metadata_text(p, "url") }
+        "file" => .File { path: (p.resource_id ?? "").clone() }
+        "review" => .Changes
+        _ => return .None
+    }
+    .Some(client.workspaces.Tab {
+        id: client.workspaces.TabId { text: p.id.clone() }, title: move title, content: move content
+    })
+}
+priv fn metadata_text(p: api.WorkspacePane, name: str) -> str {
+    std.json.Cursor.new(p.metadata ?? "{}").str_or(name, "") ?? ""
+}
+priv fn attention_of(x: api.SessionSummary) -> client.workspaces.Attention {
+    if (x.action_required ?? false) || (x.pending_plan_approval ?? false) { return .Question }
+    match x.sidebar_state ?? .Idle {
+        .WaitingForUser => return .Question
+        .InProgress => return .Working
+        .Idle | .Unread | .Errored | .Unrecognized(_) => {}
+    }
+    match x.last_turn_failure {
+        .Some(.UsageLimit) => return .Failed { reason: "the usage limit is reached" }
+        .Some(_) => return .Failed { reason: "the agent stopped with an error" }
+        .None => {}
+    }
+    match x.sidebar_state ?? .Idle {
+        .Errored => .Failed { reason: "the agent stopped with an error" }
+        .Unread => .Unread
+        _ => .None
+    }
+}
+
+priv const LATEST_MS: i64 = 0xffffffffffff
+/// Text that sorts as the sidebar shows it. A server gives one to each workspace. One from before that stands by when
+/// it was made.
+priv fn sidebar_position(w: api.Workspace) -> str {
+    if w.sidebar_position is .Some(given) && !given.is_empty() { return "$given ${w.id}" }
+    let made = std.time.parse_rfc3339(w.created_at) catch { _ => std.time.Timestamp { ns: 0 } }
+    let left = (LATEST_MS - std.num.clamp(made.ns / 1_000_000, 0, LATEST_MS)).to_u64()
+    let digits = std.bytes.Bytes.new()
+    digits.push_hex(left, 12, .Lower)
+    "${std.bytes.to_str(digits.view_of()) ?? ""}8 ${w.id}"
+}

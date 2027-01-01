@@ -4,6 +4,8 @@ namespace client
 priv const USAGE: str = """
 Usage: client
 
+--server-data FOLDER shows the machine whose server keeps its data there, and --cache FOLDER keeps what was seen last.
+./b client gives both, for the server that ./b server starts.
 --samples shows machines and workspaces that are made up. So do --shot, --script, --pictures and ./b drive.
 --many shows as many of them as after months of work, for ./b speed.
 --open NAME opens a workspace, as in --open $EXAMPLE.
@@ -28,10 +30,29 @@ pub fn main() -> u8 {
         }
         defer dev_tools.tools.close_headless()
         let r = dev_tools.start.runner<window.WindowId, window.Msg>(a.window.tools)
-        provide { samples.SampleMachines, samples.Documents, samples.Files, samples.Review, samples.Terminals } {
-            while r.next(mut a, windows, draw_window, on, { (mut a, _id, mut sh, mut w, move t) -> (bool, u64) =>
-                a.run_turn(mut sh, mut w, t)
-            }) {}
+        match a.source.clone() {
+            .Samples => provide {
+                samples.SampleMachines, samples.Documents, samples.Files, samples.Review, samples.Terminals
+            } {
+                while r.next(mut a, windows, draw_window, on, {
+                    (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
+                }) {}
+            }
+            .Machines(folders) => {
+                let workers = Workers.open()
+                provide {
+                    std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
+                    connection.KnownAddresses, connection.LiveMachines(workers.machines)
+                    NoDocuments, NoFiles, NoReview, NoTerminals
+                } {
+                    workers.run_while(folders) {
+                        while r.next(mut a, windows, draw_window, on, {
+                            (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
+                        }) {}
+                    }
+                }
+                workers.close()
+            }
         }
         r.close()
         if a.window.tools.pictures.is_on { a.window.tools.pictures.finish(picture_names()) } else { 0 }
@@ -39,7 +60,12 @@ pub fn main() -> u8 {
 }
 
 /// The window, and the pictures of it that are still to take.
-struct App { window: window.State, first: Vec<window.Msg> = [], pictures: Vec<(Picture, ui.Appearance)> = [] }
+struct App {
+    window: window.State
+    source: Source
+    first: Vec<window.Msg> = []
+    pictures: Vec<(Picture, ui.Appearance)> = []
+}
 
 priv fn windows(a: App, mut sh: ui.app.Shell<window.WindowId, window.Msg>) { window.windows(a.window, mut sh) }
 fn draw_window(id: window.WindowId, a: App, mut v: ui.View<window.Msg>) { window.draw_window(id, a.window, mut v) }

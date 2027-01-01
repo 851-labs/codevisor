@@ -1,0 +1,97 @@
+/// Reads what a server says from the bytes that came so far.
+namespace http_client
+
+@derive(Eq, Show) struct Head { status: u16, headers: Vec<(str, str)> }
+@derive(Copy, Eq, Show) enum BodyLength { None, Known(u64), Chunks, UntilEnd }
+@derive(Copy, Eq, Show) enum ChunkStep {
+    /// The bytes so far aren't a whole chunk.
+    More
+    Taken
+    Last
+}
+priv const MAX_HEAD_BYTES: u64 = 65536
+priv const LINE_END: str = "\r\n"
+
+/// Takes the status and the headers, once all of them are here.
+fn take_head(mut bytes: std.bytes.Bytes) -> Option<Head> fails { HttpFailure } {
+    let mark = std.bytes.of_str("\r\n\r\n")
+    let end = std.bytes.find(bytes.view_of(), 0, bytes.len(), mark)
+    if end == bytes.len() {
+        if end > MAX_HEAD_BYTES { fail HttpFailure.Malformed }
+        return .None
+    }
+    let text = std.bytes.to_str(bytes.view_range(0, end)) ?? fail HttpFailure.Malformed
+    bytes.consume(end + mark.len())
+    let lines = std.text.split(text, LINE_END)
+    let words = std.text.split(lines[0], " ")
+    if words.len() < 2 || !words[0].starts_with("HTTP/1.") { fail HttpFailure.Malformed }
+    let head = Head { status: std.num.parse_u16(words[1]) ?? fail HttpFailure.Malformed, headers: [] }
+    for line in lines[1..] {
+        let colon = line.find(":") ?? fail HttpFailure.Malformed
+        head.headers.push((std.text.lower(line[..colon]), std.text.trim(line[colon + 1..])))
+    }
+    .Some(head)
+}
+fn Head.header(h: Head, name: str) -> Option<str> {
+    for (own, value) in h.headers { if own == name { return .Some(value.clone()) } }
+    .None
+}
+fn Head.body_length(h: Head) -> BodyLength fails { HttpFailure } {
+    if h.status < 200 || h.status == 204 || h.status == 304 { return .None }
+    if h.header("transfer-encoding") is .Some(_) { return .Chunks }
+    let .Some(text) = h.header("content-length") else { return .UntilEnd }
+    .Known(std.num.parse_u64(text) ?? fail HttpFailure.Malformed)
+}
+/// Moves one chunk over to `body`, once all of it is here.
+fn take_chunk(mut bytes: std.bytes.Bytes, mut body: std.bytes.Bytes) -> ChunkStep fails { HttpFailure } {
+    let line_end = std.bytes.find(bytes.view_of(), 0, bytes.len(), std.bytes.of_str(LINE_END))
+    if line_end == bytes.len() { return .More }
+    let line = std.bytes.to_str(bytes.view_range(0, line_end)) ?? fail HttpFailure.Malformed
+    let digits = std.text.trim(line[..line.find(";") ?? line.len()])
+    let size = std.num.parse_u64_radix(digits, 16) ?? fail HttpFailure.Malformed
+    let start = line_end + LINE_END.len()
+    if size == 0 {
+        // Nobody sends us trailers, so the empty line follows.
+        if bytes.len() < start + LINE_END.len() { return .More }
+        bytes.consume(start + LINE_END.len())
+        return .Last
+    }
+    if bytes.len() < start + LINE_END.len() || bytes.len() - start - LINE_END.len() < size { return .More }
+    body.push_bytes(bytes.view_range(start, start + size))
+    bytes.consume(start + size + LINE_END.len())
+    .Taken
+}
+
+priv fn bytes_of(text: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    out
+}
+test "an answer is read however it is cut into pieces" {
+    let all = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A:  b \r\n\r\n5\r\nhello\r\n3;x=1\r\n, w\r\n0\r\n\r\nHTTP"
+    for cut in 0..all.len() {
+        let (bytes, body) = (bytes_of(all[..cut]), std.bytes.Bytes.new())
+        let head = take_head(mut bytes)?
+        if head is .None {
+            bytes.push_str(all[cut..])
+            head = take_head(mut bytes)?
+            cut = all.len()
+        }
+        let .Some(head) = head else { assert false; return }
+        assert head.status == 200 && head.header("x-a") == .Some("b") && head.body_length()? == .Chunks
+        loop {
+            match take_chunk(mut bytes, mut body)? {
+                .More => { bytes.push_str(all[cut..]); cut = all.len() }
+                .Taken => {}
+                .Last => break
+            }
+        }
+        assert (cut, std.bytes.to_str(body.view_of())?) == (cut, "hello, w")
+    }
+}
+test "what isn't HTTP is refused" {
+    for text in ["SSH-2.0-x\r\n\r\n", "HTTP/1.1\r\n\r\n", "HTTP/1.1 abc\r\n\r\n", "HTTP/1.1 200 OK\r\nno colon\r\n\r\n"] {
+        assert (try take_head(mut bytes_of(text))) == .Err(HttpFailure.Malformed)
+    }
+    assert (try take_chunk(mut bytes_of("zz\r\n"), mut bytes_of(""))) == .Err(HttpFailure.Malformed)
+}

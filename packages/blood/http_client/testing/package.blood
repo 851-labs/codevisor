@@ -1,0 +1,2 @@
+/// Adapter: a small server on a socket of this machine, for tests of what talks to one. It says what the test wrote.
+Package { name: "http_client.testing", caps: [.Net, .Scheduler] }

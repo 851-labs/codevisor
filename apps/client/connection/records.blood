@@ -1,0 +1,43 @@
+/// What one machine has, as its server sends it: everything once, and then what changed.
+namespace client.connection
+
+/// Takes in what changed. A record comes whole, in place of the one with its id.
+fn take_delta(mut all: api.NavigationSnapshot, move delta: api.NavigationDelta) {
+    let api.NavigationDelta { event_cursor, projects, sessions, workspaces, panes, checkouts, deleted } = move delta
+    all.event_cursor = event_cursor
+    put_records(mut all.projects, move projects, { x => x.id })
+    put_records(mut all.sessions, move sessions, { x => x.id })
+    put_records(mut all.workspaces, move workspaces, { x => x.id })
+    put_records(mut all.panes, move panes, { x => x.id })
+    put_records(mut all.checkouts, move checkouts, { x => x.id })
+    for gone in deleted {
+        match gone.table {
+            .Projects => all.projects.retain { x => x.id != gone.id }
+            .Sessions => all.sessions.retain { x => x.id != gone.id }
+            .Workspaces => all.workspaces.retain { x => x.id != gone.id }
+            .WorkspacePanes => all.panes.retain { x => x.id != gone.id }
+            .Checkouts => all.checkouts.retain { x => x.id != gone.id }
+            // A newer server has a table that nothing here shows.
+            .Unrecognized(_) => {}
+        }
+    }
+}
+priv fn put_records<T>(mut all: Vec<T>, move changed: Vec<T>, id: T -> view str) {
+    for one in move changed {
+        match all.find_index({ old => id(old) == id(one) }) {
+            .Some(i) => all[i] = move one
+            .None => all.push(move one)
+        }
+    }
+}
+/// Only what shows, to be kept for the next start. It can't be followed from, because the rest is missing.
+fn shown_records(all: api.NavigationSnapshot) -> api.NavigationSnapshot {
+    let shown = Set.new<str>()
+    for w in all.workspaces { if !w.is_archived { let _ = shown.insert(w.id.clone()) } }
+    api.NavigationSnapshot {
+        event_cursor: 0, checkouts: [], projects: all.projects.clone()
+        workspaces: [w.clone() for w in all.workspaces if !w.is_archived]
+        panes: [p.clone() for p in all.panes if shown.contains(p.workspace_id)]
+        sessions: [x.clone() for x in all.sessions if x.workspace_id is .Some(id) && shown.contains(id)]
+    }
+}

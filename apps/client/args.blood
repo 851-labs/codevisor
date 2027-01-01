@@ -4,12 +4,17 @@ namespace client
 struct ArgumentError { reason: str }
 
 fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError } {
-    let known = if args.any({ a => a == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
-    let a = App { window: window.State.new(move known) }
+    let source = source_of(args)
+    let known = match source {
+        .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
+        .Machines(folders) => connection.last_seen(folders.cache, folders.servers())
+    }
+    let a = App { window: window.State.new(move known), source: move source }
     let open: Option<str> = .None
     let o = dev_tools.options.parse(mut a.window.tools, args) { option, value =>
         match option {
             "--samples" | "--many" => .Flag
+            "--server-data" | "--cache" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
             _ => .Unknown
         }
@@ -23,6 +28,16 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
         problem => fail ArgumentError { reason: problem.message() }
     }
     a
+}
+/// It is known before the window, which starts with what it shows.
+priv fn source_of(args: [str]) -> Source {
+    let server_data = value_after(args, "--server-data")
+    if server_data.is_empty() { return .Samples }
+    .Machines(Folders { server_data, cache: value_after(args, "--cache") })
+}
+priv fn value_after(args: [str], name: str) -> str {
+    for i in 1..args.len { if args[i - 1] == name { return args[i].clone() } }
+    ""
 }
 /// More workspaces than anybody has seen in one list so far.
 priv const MANY: u64 = 2000

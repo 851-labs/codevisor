@@ -71,6 +71,18 @@ On Windows, `ctrl`, `alt` and `win` mean the physical keys, including with `hold
 
 What it can't show: the title bar, the menu bar with the shortcuts that macOS handles itself, input methods, dragging files in, and VoiceOver. The clipboard is the app's own and starts empty.
 
+## With a real server
+
+```sh
+./b server                            # builds and runs the server of this worktree, until Ctrl-C
+./b client                            # opens the window on it
+./b drive start --server-data "$(./b server --folder)" --cache build/client-cache
+```
+
+The server has the data of `bun run dev` in this worktree, in `tmp/.codevisor`, so stop that one first. The client never meets the server of the installed app. With words such as `--samples` or `--light`, `./b client` adds none of its own.
+
+Chats need no agent and no account for a trial. `POST /dev/transcript-stress` makes one with `{"action":"seed","folderPath":"/any/folder","title":"Fix it","turns":3}`, and its answer has the `sessionId`. Then `{"action":"chunk","sessionId":"…","text":"Hello"}` streams text into it, and `{"action":"finish","sessionId":"…"}` ends its turn.
+
 ## Options of the app
 
 | Option | What it does |
