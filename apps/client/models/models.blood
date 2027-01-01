@@ -34,7 +34,7 @@ pub struct Parameter {
 }
 pub struct Choice { pub group: str = "", pub value: str, pub title: str }
 
-pub struct Selection {
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Selection {
     pub harness_id: str
     pub harness_account_id: Option<str>
     pub config_selections: Map<str, str>

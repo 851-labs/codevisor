@@ -10,6 +10,7 @@ pub struct State {
     priv preview: Preview = .Small
     priv file_index: u64 = 0
     priv files: Vec<File> = []
+    priv restored: Option<client.models.Selection> = .None
     priv recall: Recall = .Writing
     priv quotes: Quotes = Quotes {}
     priv pending_quotes: Vec<Quote> = []

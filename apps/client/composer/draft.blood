@@ -99,6 +99,7 @@ fn State.pick_draft(mut s: State, move pick: DraftPick) {
 /// Retargeting keeps only choices the new machine offers. Account ids are local to the machine.
 fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
     let previous = s.selection()
+    if previous is .None { previous = std.mem.replace(mut s.restored, .None) }
     if s.picker is .Draft(old) && old.target.machine != target.machine {
         if previous is .Some(_) {
             let .Some(choice) = std.mem.replace(mut previous, .None) else { return }

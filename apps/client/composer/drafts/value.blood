@@ -1,0 +1,76 @@
+/// Values for the shared draft service. No view ids, pending jobs or clipboard handles survive a restart.
+namespace client.composer
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedDraft {
+    pub text: str
+    pub files: Vec<SavedFile> = []
+    pub selection: Option<client.models.Selection> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedFile {
+    pub name: str
+    pub path: str
+    pub image: Option<Dimensions> = .None
+    pub uploaded: Option<UploadedFile> = .None
+}
+@derive(std.Json) pub struct Dimensions { pub width: f32, pub height: f32 }
+@derive(std.Json) pub struct UploadedFile { pub machine: str, pub file: client.chats.Attachment }
+
+pub fn State.snapshot(s: State) -> SavedDraft {
+    let files: Vec<SavedFile> = []
+    for f in s.files {
+        if !f.source.starts_with("file:") { continue }
+        let saved = SavedFile { name: f.name.clone(), path: f.source[5..].clone() }
+        if f.image is .Some(size) { saved.image = .Some(Dimensions { width: size.w, height: size.h }) }
+        if f.stage is .Ready(at, remote) {
+            saved.uploaded = .Some(UploadedFile { machine: at.text.clone(), file: remote.clone() })
+        }
+        files.push(move saved)
+    }
+    let selection = s.selection()
+    if selection is .None { selection = s.restored.clone() }
+    if s.picker is .Draft(d) && d.catalog is .Loading(_, previous) { selection = previous.clone() }
+    SavedDraft { text: s.text(), files: move files, selection: move selection }
+}
+
+/// Construct a fresh editor before it mounts. A running editor is never reset by storage.
+pub fn State.from_draft(move draft: SavedDraft) -> State {
+    let s = State.new()
+    s.editor.reset(s.quotes.parse(draft.text))
+    s.quotes.refresh(s.editor.text)
+    for saved in move draft.files {
+        s.serial += 1
+        let image: Option<ui.Size> = .None
+        if saved.image is .Some(d) { image = .Some(ui.Size { w: d.width, h: d.height }) }
+        let stage: Upload = match move saved.uploaded {
+            .None => .Local
+            .Some(upload) => .Ready(client.workspaces.MachineId { text: move upload.machine }, move upload.file)
+        }
+        s.files.push(File {
+            id: s.serial, name: move saved.name, source: "file:${saved.path}", image, stage: move stage
+        })
+    }
+    s.restored = move draft.selection
+    move s
+}
+
+test "reopening a draft keeps text and remote ids and starts only unfinished transfers again" {
+    let a = client.chats.Attachment {
+        file_id: "uploaded", name: "notes.txt", mime_type: "text/plain", size_bytes: 3, kind: .File
+    }
+    let at = client.workspaces.MachineId { text: "demo" }
+    let s = State.new()
+    s.editor.reset("Before\nand after 🐚")
+    s.files = [
+        File { id: 8, name: a.name.clone(), source: "file:notes.txt", image: .None, stage: .Ready(at.clone(), a.clone()) }
+        File {
+            id: 9, name: "other.txt", source: "file:other.txt", image: .None
+            stage: .Sending(at.clone(), core.RequestId.new(14))
+        }
+    ]
+    let json = std.json.encode(s.snapshot())
+    let other = State.from_draft(std.json.decode<SavedDraft>(json)?)
+    assert other.text() == s.text()
+    assert other.files[0].stage is .Ready(m, old) && m == at && old == a
+    assert other.files[1].stage is .Local
+    assert !other.files_ready()
+}
