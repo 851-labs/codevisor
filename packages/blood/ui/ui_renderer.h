@@ -42,7 +42,8 @@ typedef struct {
     bool dark_frame;
 } UiFrame;
 
-// Called synchronously during draw. The host owns the text engine and its atlas.
+// Called synchronously during draw. The host owns the text engine and its atlas. There is room for one clip more for each
+// run and each icon.
 typedef struct {
     void *context;
     uint32_t (*shape)(void *context, const UiFrame *frame, uint32_t overlay, uint32_t band,
