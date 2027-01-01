@@ -149,7 +149,7 @@ priv fn Gallery.tile(
             kit.place(mut v, "time", rect) { mut v =>
                 v.decorative()
                 kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, width, 16.0), 8.0, p.label)
-                kit.paint_text(mut v, duration, 4.0, 2.0, width, font, p.background)
+                kit.paint_text(mut v, duration, 4.0, 12.0, width, font, p.background)
             }
         }
     }
