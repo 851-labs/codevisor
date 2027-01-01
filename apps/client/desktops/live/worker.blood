@@ -1,10 +1,25 @@
 namespace client.desktops.live
 
 pub layer Live(
+    starts: view std.sync.Channel<Start>, windows: view std.sync.Mutex<Vec<Window>>
     line: view worker.ClientEnd<client.desktops.Request, client.desktops.Event>
 ): client.desktops.Desktops {
     fn send(move request: client.desktops.Request) {
         line.send_latest(move request, { _ => false })
+    }
+    fn send_window(id: u64, move request: client.desktops.Request) {
+        send_to_window(starts, windows, id, request)
+    }
+    fn window_events(id: u64) -> Vec<client.desktops.Event> {
+        windows.with { mut all =>
+            let i = all.find_index({ w => w.id == id }) ?? return []
+            if all[i].link is .Connected(link) { return link.take_events() }
+            all.retain { w => w.id != id }
+            [.Connection(.Failed(.Unclassified(.Some("Another desktop is closing. Try again."))))]
+        }
+    }
+    fn keep_windows(ids: Vec<u64>) {
+        windows.with { mut all => keep(mut all, ids) }
     }
     fn take_events() -> Vec<client.desktops.Event> { line.take_events() }
 }
@@ -25,7 +40,9 @@ priv fn wait(v: Viewer, jobs: std.sync.Receiver<client.desktops.Request>) -> Tur
     .Request(move job)
 }
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, client.desktops.Event>>) needs {
+pub fn run(
+    end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, client.desktops.Event>>, once: bool = false
+) needs {
     client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } {
     let line = end.recv() ?? return
@@ -36,6 +53,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, clien
         let .Open(machine) = move request else { continue }
         let .Ok(at) = move client.calls.Addresses.address(machine) else {
             line.post(.Connection(.Failed(.CantReach)))
+            if once { return }
             continue
         }
         let state = client.desktops.Connection.Connecting { stage: .Handshake, since_ms: now() }
@@ -70,6 +88,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, clien
             }
             if state is .Off { break }
         }
+        if once { return }
     }
 }
 

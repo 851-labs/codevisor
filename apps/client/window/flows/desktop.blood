@@ -8,7 +8,9 @@ namespace client.window
 }
 priv fn State.desktop_page(s: State) -> Option<u64> {
     if s.desktop is .Some(_) || s.simulator is .Some(_) || s.settings is .Some(_) { return .None }
-    s.page_index()
+    let i = s.page_index() ?? return .None
+    if s.known.workspace(s.pages[i].id()) is .Some(space) && s.in_window(space.machine) { return .None }
+    .Some(i)
 }
 
 pub fn State.screen(s: State) -> Option<Screen> {

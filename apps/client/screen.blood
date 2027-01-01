@@ -47,10 +47,17 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
         a.screen = .Idle
     }
     let .Some(route) = move current else { return }
+    a.transfer_screen(move route, mut sh, mut w, t)
+}
+
+fn App.transfer_screen(
+    mut a: App, move route: window.Screen, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
+) needs { desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost } {
     let batch = a.window.desktop_batch(route) ?? return
     let desktop.Batch { transport: target, receipt, requests, controls, machine, edits } = move batch
     if !edits.is_empty() { a.window.remember_desktop(machine, edits) }
-    if !(route is .Dedicated) && requests.any({ r => r is .Open(_) }) {
+    let separate = target is .Vnc && route is .Window(_)
+    if !separate && !(route is .Dedicated) && requests.any({ r => r is .Open(_) }) {
         a.screen = .Attached(route.clone(), target.clone())
     }
     if target is .Native(_) {
@@ -76,9 +83,11 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
                 let id = if display.is_empty() { saved.display.clone() } else { display.clone() }
                 mac_viewer.MacViewer.open(key, id)
                 if saved.volume != 100 { mac_viewer.MacViewer.sound(saved.volume) }
-            } else { desktops.Desktops.send(.Open(key.clone())) }
+            } else if route is .Window(id) { desktops.Desktops.send_window(id, .Open(key.clone())) }
+            else { desktops.Desktops.send(.Open(key.clone())) }
             a.send_screen(mut w, route.message(.Restore(move saved)))
         } else if target is .Native(_) { mac_viewer.MacViewer.send(move job) }
+        else if route is .Window(id) { desktops.Desktops.send_window(id, move job) }
         else { desktops.Desktops.send(move job) }
     }
     if target is .Native(_) {
@@ -86,8 +95,10 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
             a.send_screen(mut w, route.message(.Mac(.Update(move update))))
         }
     }
-    for event in move events_for(target) {
-        if !(route is .Dedicated) && finished(event) { a.screen = .Ended(route.clone()) }
+    let events = if separate && route is .Window(id) { desktops.Desktops.window_events(id) }
+        else { events_for(target) }
+    for event in move events {
+        if !separate && !(route is .Dedicated) && finished(event) { a.screen = .Ended(route.clone()) }
         let msg: desktop.Msg = match move event {
             .Connection(state) => .Connection(move state)
             .Picture { frame, number } => {
@@ -118,6 +129,6 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
 }
 
 priv fn App.send_screen(mut a: App, mut w: ui.Scene<window.Msg>, move msg: window.Msg) {
-    let id = a.window.screen_window()
+    let id = if msg is .Viewer(n, _) { window.WindowId.Viewer(n) } else { window.WindowId.Main }
     ui.dispatch_with(mut w, mut a, move msg, { a, mut v => draw_window(id, a, mut v) }, on)
 }

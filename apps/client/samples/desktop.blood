@@ -91,22 +91,40 @@ priv fn test_card() -> rfb.Bitmap {
     rfb.Bitmap { width: 161, height: 90, rgba: pixels }
 }
 
+priv struct SampleWindow { id: u64, events: Vec<client.desktops.Event> = [] }
+priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Request) {
+    match request {
+        .Open(_) => {
+            q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+            q.push(.Picture { frame: test_card(), number: 1 })
+        }
+        .Close => q.push(.Connection(.Off))
+        .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+        .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+        .Clipboard(text) => q.push(.Clipboard(text.clone()))
+        .Resize(_, _) => q.push(.Notice("The sample display has a fixed size."))
+        .Pointer(_, _, _) | .Key(_, _) | .System(_) | .ReceiveCopies(_) | .ReadClipboard | .SendClipboard => {}
+    }
+}
+
 pub layer Desktops: client.desktops.Desktops {
     let events: std.sync.Mutex<Vec<client.desktops.Event>> = std.sync.Mutex.new([])
-    fn send(move request: client.desktops.Request) {
-        events.with { mut q =>
-            match request {
-                .Open(_) => {
-                    q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-                    q.push(.Picture { frame: test_card(), number: 1 })
-                }
-                .Close => q.push(.Connection(.Off))
-                .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
-                .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-                .Clipboard(text) => q.push(.Clipboard(text.clone()))
-                .Resize(_, _) => q.push(.Notice("The sample display has a fixed size."))
-                .Pointer(_, _, _) | .Key(_, _) | .System(_) | .ReceiveCopies(_) | .ReadClipboard | .SendClipboard => {}
+    let windows: std.sync.Mutex<Vec<SampleWindow>> = std.sync.Mutex.new([])
+    fn send(move request: client.desktops.Request) { events.with { mut q => respond(mut q, request) } }
+    fn send_window(id: u64, move request: client.desktops.Request) {
+        windows.with { mut all =>
+            if request is .Open(_) {
+                all.retain { w => w.id != id }
+                all.push(SampleWindow { id })
             }
+            for w in mut all { if w.id == id { respond(mut w.events, request) } }
+        }
+    }
+    fn keep_windows(ids: Vec<u64>) { windows.with { mut all => all.retain { w => ids.contains(w.id) } } }
+    fn window_events(id: u64) -> Vec<client.desktops.Event> {
+        windows.with { mut all =>
+            let i = all.find_index({ w => w.id == id }) ?? return []
+            std.mem.take(mut all[i].events)
         }
     }
     fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }

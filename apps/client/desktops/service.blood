@@ -2,6 +2,9 @@ namespace client.desktops
 
 pub service Desktops {
     fn send(move request: Request)
+    fn send_window(id: u64, move request: Request)
+    fn window_events(id: u64) -> Vec<Event>
+    fn keep_windows(ids: Vec<u64>)
     fn take_events() -> Vec<Event>
 }
 @derive(Copy, Eq) pub enum SystemKey { Apps, MissionControl, Desktop }
