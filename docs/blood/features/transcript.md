@@ -68,7 +68,7 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (M) Open file references and recognize a machine that went offline before a preview loaded. The offline preview check waits for a Swift reference.
 - [ ] (M) Open earlier steps and implementation independently of the turn, and see the elapsed time where I expect it.
 - [ ] (L) Inspect nested calls, full input and output, pending edits and blocked or cancelled steps without losing my place.
-- [ ] (S) Read a file edit with a compact filename header and aligned changes, even for long paths.
+- [ ] (S) Read changed lines with the same space between the signs and the code as in the Mac app.
 - [ ] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [ ] (M) Open a child agent from its parent step and return to the same place in the parent chat.
 - [ ] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.

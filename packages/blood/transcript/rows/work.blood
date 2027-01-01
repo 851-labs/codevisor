@@ -99,25 +99,21 @@ priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Lin
     if spot.bodies_end <= spot.first_body { return }
     let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
     let gutter = spot.gutter
-    if !(line.output_style is .Plain) {
-        let at = ui.Rect.new(r.x + first.x - 8.0 - gutter, top, first.w + 16.0 + gutter, spot.h)
+    if line.output_style is .Patch {
+        draw_patch_header(mut v, g, r, line, spot, top, first)
+    } else if !(line.output_style is .Plain) {
+        let at = ui.Rect.new(r.x + first.x - 8.0, top, first.w + 16.0, spot.h)
         let _ = v.paint_rect(ui.PaintRect {
             at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
         })
     }
-    if line.output_style is .Patch {
-        paint_patch(mut v, g, r, first, top, gutter)
-        if line.edits is .Some(edits) && first.visible_lines > 0 {
-            let end = r.x + first.x + first.w
-            let start = end - 72.0
-            if r.x + first.x + first.text.lines[0].w < start {
-                let _ = edits.draw(mut v, g.p, start, top + 3.0 + first.baseline, end)
-            }
-        }
-    }
     let a = g.text_drawing(r)
     for k in spot.first_body..spot.bodies_end {
         let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]
+        if line.output_style is .Patch {
+            if k == spot.first_body && b.text.lines.len() > 1 { continue }
+            if k > spot.first_body { paint_patch(mut v, g, r, b, top + b.y - first.y, gutter) }
+        }
         let printed = r.doc.blocks[b.block].kind is .ToolOutput
         let inset: f32 = if line.has_leading_arrow { 4.0 } else if printed { 3.0 } else { 0.0 }
         if printed && !line.has_leading_arrow { draw_side_rule(mut v, g, r.x, top, spot.h) }
@@ -129,6 +125,10 @@ priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, lin
     if spot.bodies_end <= spot.first_body || spot.h <= 0.0 { return }
     let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
     let at = kit.open_place_at(mut v, "said${spot.line}", r.x + first.x, top)
+    if line.output_style is .Patch {
+        v.stack("path", ui.Box { w: .Fixed(first.w), h: .Fixed(first.height() + 5.0) }) { mut v => }
+        text_tooltip(mut v, g, "path", line.title)
+    }
     let text = v.open_stack("text", ui.Box { w: .Fixed(first.w), h: .Fixed(spot.h) })
     let (from, to) = (r.doc.blocks[line.first_block].first, r.doc.blocks[line.blocks_end - 1].last)
     v.describe(ui.READ_ONLY, accessibility_excerpt_of(r.doc, from, to))

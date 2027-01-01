@@ -15,14 +15,16 @@ fn edit_count(source: str) -> EditCount {
     count
 }
 
-fn EditCount.draw(c: EditCount, mut v: ui.View<Msg>, p: kit.Palette, x: f32, base: f32, end: f32) -> f32 {
+fn EditCount.draw(
+    c: EditCount, mut v: ui.View<Msg>, p: kit.Palette, x: f32, base: f32, end: f32, trailing: bool = false
+) -> f32 {
     let font = p.font(.CaptionStrong)
     let added = if c.added > 0 { "+${c.added}" } else { "" }
     let removed = if c.removed > 0 { "−${c.removed}" } else { "" }
     let left = std.f32.ceil(v.measure_text(added, font))
     let right = std.f32.ceil(v.measure_text(removed, font))
     if x + left + right + 12.0 > end { return x }
-    let at = x
+    let at = if trailing { end - left - right - 12.0 } else { x }
     if left > 0.0 {
         kit.paint_text(mut v, added, at + 6.0, base, left, font, p.green)
         at += 6.0 + left
@@ -34,7 +36,7 @@ fn EditCount.draw(c: EditCount, mut v: ui.View<Msg>, p: kit.Palette, x: f32, bas
     at
 }
 
-const PATCH_GUTTER: f32 = 34.0
+const PATCH_GUTTER: f32 = 40.0
 
 /// Keep the selectable source intact. Wrapped continuations use their original line's colour.
 fn paint_patch(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, body: kit.markdown.LaidText, top: f32, gutter: f32) {
@@ -45,7 +47,7 @@ fn paint_patch(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, body: kit.mar
     for i in 0..body.visible_lines {
         let start = body.text.lines[i].start.to_u64()
         if start >= text.len() { break }
-        let begins = start > 0 && text.byte(start - 1) == '\n'
+        let begins = start == 0 || text.byte(start - 1) == '\n'
         if begins {
             sign = text.byte(start)
             if sign == ' ' { old += 1; next += 1 }
@@ -64,15 +66,33 @@ fn paint_patch(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, body: kit.mar
             kit.fill_rect(mut v, ui.Rect.new(x, y, gutter, h), color.with_alpha(0.13))
         }
         if begins && gutter > 0.0 {
-            let number = if sign == '-' { old } else { next }
-            let label = "$number"
-            let font = g.p.font(.Caption)
-            let width = std.f32.ceil(v.measure_text(label, font))
-            if width < gutter - 3.0 {
-                kit.paint_text(mut v, label, x + gutter - width - 3.0, y + body.baseline_in_line(i), width, font, color)
-            }
+            let base = y + body.baseline_in_line(i)
+            if sign != '+' { paint_number(mut v, g.p, old, x + gutter / 2.0, base, gutter, color) }
+            if sign != '-' { paint_number(mut v, g.p, next, x + gutter, base, gutter, color) }
         }
     }
+}
+
+priv fn paint_number(
+    mut v: ui.View<Msg>, p: kit.Palette, value: u64, right: f32, base: f32, gutter: f32, color: ui.Color
+) {
+    let label = "$value"
+    let font = p.font(.Caption)
+    let w = std.f32.ceil(v.measure_text(label, font))
+    if w <= gutter / 2.0 { kit.paint_text(mut v, label, right - w, base, w, font, color) }
+}
+
+/// The visible name is a suffix of the copyable path.
+priv fn patch_header(path: str) -> kit.markdown.Doc {
+    let name = file_name(path)
+    let header = kit.markdown.Doc {}
+    header.add_tool_output(name)
+    let offset = (path.len() - name.len()).to_u32()
+    header.text = path.clone()
+    header.pieces[0].start = offset
+    header.pieces[0].end += offset
+    if !name.is_empty() { header.pieces[0].spans[0].font = kit.TextStyle.CaptionStrong.font() }
+    move header
 }
 
 test "patch totals omit the path and context and span files" {
@@ -87,18 +107,23 @@ fn add_patch(mut lines: Vec<Line>, mut doc: kit.markdown.Doc, patch: str, child:
         let path = start
         while path < patch.len() && patch.byte(path) != '\n' { path += 1 }
         let end = path
+        let count: u64 = 0
         while end + 1 < patch.len() && patch.byte(end + 1) is ' ' | '+' | '-' {
+            count += 1
             end += 1
             while end < patch.len() && patch.byte(end) != '\n' { end += 1 }
         }
-        let file = patch[start..end].clone()
-        let code = kit.markdown.Doc.code_file(patch[start..path].clone(), file)
-        code.blocks[0].kind = .ToolOutput
+        let file = patch[start..end]
         let first = doc.blocks.len()
-        doc.add(move code)
+        doc.add(patch_header(patch[start..path].clone()))
+        if path < end {
+            let code = kit.markdown.Doc.code_file(patch[start..path].clone(), patch[path + 1..end].clone())
+            code.blocks[0].kind = .ToolOutput
+            doc.add(move code)
+        }
         lines.push(Line {
-            title: "", children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
-            first_block: first, blocks_end: first + 1, edits: .Some(edit_count(file))
+            title: patch[start..path].clone(), children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
+            patch_lines: count, first_block: first, blocks_end: doc.blocks.len(), edits: .Some(edit_count(file))
         })
         start = end + 1
     }
@@ -109,8 +134,43 @@ test "two edited files keep separate totals, coloured code and one copyable patc
     let doc = kit.markdown.Doc {}
     let lines: Vec<Line> = []
     add_patch(mut lines, mut doc, patch, true)
-    assert doc.text == patch && lines.len() == 2 && doc.blocks.len() == 2
+    assert doc.text == patch && lines.len() == 2 && doc.blocks.len() == 4
+    assert doc.piece_text(doc.pieces[0]) == "cache.ts" && doc.piece_text(doc.pieces[2]) == "math.py"
     assert lines[0].edits == .Some(EditCount { added: 1, removed: 1 })
     assert lines[1].edits == .Some(EditCount { added: 1 })
-    assert doc.pieces[0].spans.len() > 1 && doc.pieces[1].spans.len() > 1
+    assert doc.pieces[1].spans.len() > 1 && doc.pieces[3].spans.len() > 1
+}
+
+test "an edit without a hunk has a header and does not consume the next file" {
+    let patch = "old/file.ts\nnew/file.ts\n+first"
+    let doc = kit.markdown.Doc {}
+    let lines: Vec<Line> = []
+    add_patch(mut lines, mut doc, patch, false)
+    assert doc.text == patch && lines.len() == 2
+    assert lines[0].blocks_end == 1 && lines[1].first_block == 1 && lines[1].blocks_end == 3
+    assert doc.piece_text(doc.pieces[2]) == "+first"
+}
+
+const PATCH_NAME: f32 = 10.0
+const PATCH_TOTAL: f32 = 82.0
+
+fn draw_patch_header(
+    mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32,
+    name: kit.markdown.LaidText
+) {
+    let x = r.x + name.x - PATCH_NAME
+    let w = g.plan.page_size.column - name.x + PATCH_NAME
+    let at = ui.Rect.new(x, top, w, spot.h)
+    let _ = v.paint_rect(ui.PaintRect {
+        at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
+    })
+    let base = top + 3.0 + name.baseline
+    if name.text.lines.len() > 1 {
+        let font = g.p.font(.CaptionStrong)
+        let short = kit.truncate(mut v, file_name(line.title).to_owned(), font, name.w, .Middle)
+        kit.paint_text(mut v, short, x + PATCH_NAME, base, name.w, font, g.p.secondary)
+    }
+    if line.edits is .Some(edits) && w >= PATCH_NAME + PATCH_TOTAL {
+        let _ = edits.draw(mut v, g.p, x + w - PATCH_TOTAL, base, x + w - 10.0, true)
+    }
 }
