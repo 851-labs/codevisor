@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process"
 import { mkdirSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 export const windowsBrowsers = (): string[] =>
   [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"], process.env["LOCALAPPDATA"]]
@@ -27,4 +28,14 @@ export const windowsProfile = (profile: string): NodeJS.ProcessEnv => {
     LOCALAPPDATA: local,
     APPDATA: roaming
   }
+}
+
+export const installWindowsChrome = (home: string) => {
+  const program = join(home, "Google/Chrome/Application/chrome.exe")
+  mkdirSync(dirname(program), { recursive: true })
+  execFileSync(join(process.env["SystemRoot"]!, "Microsoft.NET/Framework64/v4.0.30319/csc.exe"), [
+    "/nologo",
+    "/out:" + program,
+    join(import.meta.dirname, "FakeChrome.cs")
+  ])
 }

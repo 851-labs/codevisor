@@ -29,14 +29,15 @@ const decodeConversation = decode(Schema.Struct({ conversation: Schema.Array(Con
 const withAttachmentTempDirectory = (operation: (directory: string) => void): void => {
   const directory = mkdtempSync(join(tmpdir(), "codevisor-attachment-sweep-"))
   tempDirs.push(directory)
-  const previousTmpdir = process.env.TMPDIR
+  const key = process.platform === "win32" ? "TEMP" : "TMPDIR"
+  const previousTmpdir = process.env[key]
   try {
-    process.env.TMPDIR = directory
+    process.env[key] = directory
     expect(tmpdir()).toBe(directory)
     operation(directory)
   } finally {
-    if (previousTmpdir === undefined) delete process.env.TMPDIR
-    else process.env.TMPDIR = previousTmpdir
+    if (previousTmpdir === undefined) delete process.env[key]
+    else process.env[key] = previousTmpdir
   }
 }
 

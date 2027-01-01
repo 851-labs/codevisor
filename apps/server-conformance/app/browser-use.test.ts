@@ -1,16 +1,17 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 import { BUILTIN, openMachine, openShop, textOf } from "./browser-machine.js"
-import { shaped } from "./reading.js"
+import { parsed, shaped } from "./reading.js"
 import { openBrowserPane } from "./stand-in-browser-pane.js"
 import { startExtension } from "./stand-in-extension.js"
 import { homeWithStandIns, setForTest } from "./stand-in-server.js"
 import { chromeProgram, openThrowawayChrome, servePages } from "./throwaway-chrome.js"
 import { PATIENCE } from "./tool-machine.js"
+import { installWindowsChrome } from "./windows-browser.js"
 
 const PAGES = {
   "/": `<title>Fixture</title><input id="note"><button onclick="this.textContent = 'Saved ' + document.getElementById('note').value">Save</button><input id="upload" type="file" onchange="document.title = this.files[0].name">`,
@@ -215,6 +216,10 @@ describe("connecting Chrome", () => {
     "asks in the chat, and carries on once the extension connects",
     async () => {
       const home = homeWithStandIns(["open", "google-chrome-stable"])
+      if (process.platform === "win32") {
+        installWindowsChrome(home)
+        setForTest("LOCALAPPDATA", home)
+      }
       const { chat, tools, get, post } = await openMachine()
       const working = tools.result(`return use("request_extension_install")`)
       const questionNow = () =>
@@ -268,14 +273,19 @@ describe("connecting Chrome", () => {
     const { server, data, get, tools } = await openMachine()
     const manifest = join(manifests, "com.codevisor.host.json")
     await vi.waitFor(() => expect(existsSync(manifest)).toBe(true), PATIENCE)
-    expect(JSON.parse(readFileSync(manifest, "utf8"))).toEqual({
+    const host = parsed<{ path: string }>(readFileSync(manifest, "utf8"))
+    const folder = join(data, "browser", "native-host")
+    if (process.platform === "win32")
+      expect(basename(host.path)).toMatch(/^com\.codevisor\.host-[a-f0-9]{16}\.exe$/)
+    expect(host).toEqual({
       name: "com.codevisor.host",
       description: "Connects the Codevisor Chrome extension to the Codevisor app.",
-      path: join(data, "browser", "native-host", "com.codevisor.host"),
+      path: join(folder, process.platform === "win32" ? basename(host.path) : "com.codevisor.host"),
       type: "stdio",
       allowed_origins: ["chrome-extension://clemkifaacpllomplgomnkbeoiindbhl/"]
     })
-    expect(statSync(join(data, "browser", "native-host", "secret")).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32")
+      expect(statSync(join(folder, "secret")).mode & 0o777).toBe(0o600)
     writeFileSync(
       join(data, "server-port.json"),
       JSON.stringify({ port: Number(new URL(server.url).port) })
