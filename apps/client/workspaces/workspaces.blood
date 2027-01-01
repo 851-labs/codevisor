@@ -84,6 +84,7 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
     pub position: str = ""
     pub revision: Option<i64> = .None
     pub machine: MachineId
+    pub worktree: Option<str> = .None
     pub root: Option<str> = .None
     pub project: str = ""
     pub project_id: str = ""

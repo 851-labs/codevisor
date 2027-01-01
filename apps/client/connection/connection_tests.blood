@@ -209,3 +209,16 @@ test "simulator panes restore the chosen device or picker and skip unknown schem
     assert spaces[0].tabs.any({ t => t.content is .Simulator { udid: .Some("one") } })
     assert spaces[0].tabs.any({ t => t.content is .Simulator { udid: .None } })
 }
+
+test "only the active checkout supplies the workspace worktree name" {
+    let w = workspace("w", "Project", r#","defaultCheckoutId":"c","rootDirectory":"/project""#)
+    let r = read_all(records(1, [w], [], [], ""))?
+    let machine = client.workspaces.MachineId { text: "m" }
+    assert workspaces_of(r, machine)[0].worktree.is_none()
+    r.checkouts.push(api.Checkout {
+        id: "c", server_id: "s", project_id: "p", path: "/checkout", worktree_name: .Some("feature"), created_at: ""
+    })
+    assert workspaces_of(r, machine)[0].worktree == .Some("feature")
+    r.checkouts[0].retired_at = .Some("2026-01-02T00:00:00Z")
+    assert workspaces_of(r, machine)[0].worktree.is_none()
+}
