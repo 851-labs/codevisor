@@ -83,7 +83,11 @@ fn App.next_picture(
     if !a.window.tools.is_picture_done() { return true }
     let (picture, look) = a.pictures.pop() ?? return false
     // With nothing drawn, the focus and all motion of the last one are gone. So its place in the row doesn't matter.
-    ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }, on)
+    // The scene owns drawn dialogs across window replacements. Cancel before the next case takes focus.
+    ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }) { mut app, move msg, move cmds =>
+        cmds.answer_native(0)
+        on(mut app, move msg, move cmds)
+    }
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
     a.window = window.State.new(samples.snapshot())
     a.window.tools = move tools
