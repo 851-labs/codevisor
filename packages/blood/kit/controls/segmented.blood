@@ -195,12 +195,9 @@ pub fn segmented_control<Msg>(
 
 @budget(max_heap_allocs: 0)
 priv fn Segmented.corner_radius(s: Segmented, p: Palette) -> f32 {
-    if s.shape is .Capsule || s.shape is .Automatic && s.size.is_round() {
-        return p.capsule_radius(p.height(s.size))
-    }
-    match s.size {
-        .Mini => p.metrics.radii.small, .Small => p.metrics.radii.field
-        .Regular | .Large | .ExtraLarge => p.metrics.radii.control
+    match s.shape {
+        .Capsule => p.capsule_radius(p.height(s.size)), .Automatic => p.control_radius(s.size)
+        .Rounded => if s.size.is_round() { p.metrics.radii.control } else { p.control_radius(s.size) }
     }
 }
 

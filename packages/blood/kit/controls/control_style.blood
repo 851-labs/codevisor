@@ -32,6 +32,15 @@ pub fn SizeScale.of(s: SizeScale, size: Size) -> f32 {
 /// For what stands beside a control and should be as tall.
 @budget(max_heap_allocs: 0)
 pub fn Palette.height(p: Palette, s: Size) -> f32 { p.metrics.heights.of(s) }
+/// The corner of a push button, a pop-up button or segments: a quarter of their height, and only the large ones are
+/// capsules. Measured in the settings of macOS 27.
+@budget(max_heap_allocs: 0)
+fn Palette.control_radius(p: Palette, s: Size) -> f32 {
+    match s {
+        .Mini => p.clamped_radius(p.metrics.radii.small), .Small => p.clamped_radius(p.metrics.radii.field)
+        .Regular => p.clamped_radius(p.metrics.radii.control), .Large | .ExtraLarge => p.capsule_radius(p.height(s))
+    }
+}
 /// The type of a push button. Pop-up buttons and segments are 13 points in every size.
 @budget(max_heap_allocs: 0)
 fn Metrics.title_size(m: Metrics, s: Size) -> f32 {

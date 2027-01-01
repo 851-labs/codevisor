@@ -48,9 +48,8 @@ pub fn pop_up_button<Msg: std.Clone>(
     }
 }
 
-/// A capsule in every size, like a push button. AppKit does that only with the large ones.
 @budget(max_heap_allocs: 0)
-fn PopUpButton.corner_radius(o: PopUpButton, p: Palette) -> f32 { p.capsule_radius(p.height(o.size)) }
+fn PopUpButton.corner_radius(o: PopUpButton, p: Palette) -> f32 { p.control_radius(o.size) }
 
 /// How far the middle of the chevrons is from the end. The circle of a plain one has the same middle.
 @budget(max_heap_allocs: 0)

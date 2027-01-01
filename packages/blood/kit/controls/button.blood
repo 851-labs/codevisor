@@ -85,11 +85,11 @@ priv fn Button.symbol_width(b: Button, m: Metrics) -> f32 {
     if !b.symbol.is_none() { b.symbol.width(m.title_size(b.size)) + SYMBOL_GAP } else { 0.0 }
 }
 
-/// A capsule with a title, or with only a symbol: then give it a `w` and an `accessibility_label`.
+/// A button with a title, or with only a symbol: then give it a `w` and an `accessibility_label`.
 pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: Button, p: Palette, move msg: Msg) {
     let h = if b.h > 0.0 { b.h } else if b.size is .Mini { p.height(.Mini) - 3.0 } else { p.height(b.size) }
     let w = button_width(mut v, label, b, p.metrics)
-    let round = p.capsule_radius(h)
+    let round = p.control_radius(b.size)
     let id = hit_id(v.scope_id().child(key))
     let f = interaction(mut v, id, b.state, p)
     v.stack(

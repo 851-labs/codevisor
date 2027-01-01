@@ -128,6 +128,15 @@ test "A control has the sizes and corners of its theme" {
     assert kit.MAC.palette(ui.Look.standard(false)).capsule_radius(24.0) == 12.0
 }
 
+test "Only large buttons are capsules, and no corner is rounder than the theme lets it be" {
+    let (mac, grid) = (kit.MAC.palette(ui.Look.standard(false)), kit.GRID.palette(ui.Look.standard(false)))
+    let corners: [(kit.Size, f32); 5] = [(.Mini, 4.0), (.Small, 5.0), (.Regular, 6.0), (.Large, 14.0), (.ExtraLarge, 18.0)]
+    for (size, r) in corners {
+        assert mac.control_radius(size) == r
+        assert grid.control_radius(size) <= grid.metrics.radii.max_capsule
+    }
+}
+
 test "Increase Contrast and the person's accent reach every theme" {
     for t in kit.THEMES {
         for dark in [false, true] {
