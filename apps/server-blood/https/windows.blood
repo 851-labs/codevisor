@@ -1,0 +1,10 @@
+namespace server.https
+
+priv const LONGEST_DNS_NAME: u64 = 253
+
+pub fn windows_dns_name(der: [u8]) -> Option<str> needs { Https } {
+    let room: Vec<u8> = Vec.filled(LONGEST_DNS_NAME, 0)
+    let length = Https.dns_name(der, mut room)
+    if length == 0 { return .None }
+    .Some(std.sys.decode_utf8_lossy(room[..length].to_vec()))
+}

@@ -92,8 +92,13 @@ priv fn slots_in(value: server.values.Value) -> f64 { value.record("resources").
 priv fn Orchard.trust_presented(mut orchard: Orchard) needs { server.https.Https } fails { server.thrown.Thrown } {
     let shown = server.https.presented_certificate(orchard.origin(), REQUEST_MS)
     let certificate = certificate_in(shown) ?? fail trouble("Orchard didn't answer in time")
-    if fingerprint_of(certificate) != fingerprint_key(orchard.fingerprint) { fail trouble("The Orchard controller's certificate doesn't match the configured fingerprint") }
+    let der = certificate_bytes(certificate)
+    if std.enc.hex_str(std.crypto.sha256(der)) != fingerprint_key(orchard.fingerprint) { fail trouble("The Orchard controller's certificate doesn't match the configured fingerprint") }
     orchard.trust.certificate = certificate
+    if std.os.target() == .Windows {
+        if server.https.windows_dns_name(der) is .Some(name) { orchard.reach_as(name) }
+        return
+    }
     let .Some(found) = server.text.first_match(shown, ALTERNATIVE_NAME) else { return }
     orchard.reach_as(found.said(1))
 }
@@ -112,11 +117,10 @@ priv fn certificate_in(shown: str) -> Option<str> {
     .Some("${shown[start..end + PEM_END.len()]}\n")
 }
 
-priv fn fingerprint_of(certificate: str) -> str {
+priv fn certificate_bytes(certificate: str) -> Vec<u8> {
     let body = std.text.replace(std.text.replace(certificate, PEM_START, ""), PEM_END, "")
     let packed = std.text.join([line.clone() for line in std.text.split_whitespace(body)], "")
-    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(packed), .Standard, .Lenient) ?? []
-    std.enc.hex_str(std.crypto.sha256(bytes))
+    std.enc.base64_decode_vec_with(std.bytes.of_str(packed), .Standard, .Lenient) ?? []
 }
 
 priv fn fingerprint_key(text: str) -> str {

@@ -91,7 +91,8 @@ const runScript = (name, script) =>
     const url = existsSync(place(name, "joined"))
       ? readFileSync(place(name, "joined"), "utf8")
       : "http://127.0.0.1:1"
-    const child = spawn("/bin/sh", ["-c", script.replaceAll(SANDBOX_ADDRESS, url)], {
+    const shell = process.env.STAND_IN_SHELL ?? "/bin/sh"
+    const child = spawn(shell, ["-c", script.replaceAll(SANDBOX_ADDRESS, url)], {
       stdio: "inherit"
     })
     child.on("close", (code) => resolve(code ?? 1))

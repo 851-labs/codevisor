@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { X509Certificate } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createServer } from "node:https"
 import { tmpdir } from "node:os"
@@ -11,6 +11,15 @@ import { WebSocketServer, type WebSocket } from "ws"
 
 import { parsed, portOf } from "./reading.js"
 import type { StandInContainers } from "./stand-in-sandboxes.js"
+
+function tool(name: string) {
+  const programs = process.env["ProgramFiles"]
+  if (process.platform === "win32" && programs) {
+    const bundled = join(programs, "Git/usr/bin", name + ".exe")
+    if (existsSync(bundled)) return bundled
+  }
+  return name
+}
 
 const NAME_ON_CERTIFICATE = "orchard-controller"
 const TOKEN = "orchard-token"
@@ -128,7 +137,11 @@ const textOf = async (request: IncomingMessage): Promise<string> => {
 
 const runIn = (socket: WebSocket, program: string, name: string, command: string): void => {
   const script = `exec "$0" exec --interactive "$1" ${command}`
-  const child = spawn("/bin/sh", ["-c", script, program, name])
+  const windows = process.platform === "win32"
+  const shell = windows ? tool("sh") : "/bin/sh"
+  const child = spawn(shell, ["-c", script, program, name], {
+    env: windows ? { ...process.env, MSYS2_ARG_CONV_EXCL: "*", STAND_IN_SHELL: shell } : process.env
+  })
   const tell = (frame: object) => socket.send(JSON.stringify(frame))
   child.stdout.on("data", (data: Buffer) => tell({ type: "stdout", data: data.toString("base64") }))
   child.stderr.on("data", (data: Buffer) => tell({ type: "stderr", data: data.toString("base64") }))
@@ -148,7 +161,7 @@ const selfSigned = () => {
   const about = ["-subj", `/CN=${NAME_ON_CERTIFICATE}`]
   const reachedAs = ["-addext", `subjectAltName=DNS:${NAME_ON_CERTIFICATE}`]
   const files = ["-keyout", keyFile, "-out", certFile]
-  execFileSync("openssl", [...REQUEST, ...about, ...reachedAs, ...files], { stdio: "ignore" })
+  execFileSync(tool("openssl"), [...REQUEST, ...about, ...reachedAs, ...files], { stdio: "ignore" })
   const cert = readFileSync(certFile, "utf8")
   const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(":", " ")
   const key = readFileSync(keyFile, "utf8")
