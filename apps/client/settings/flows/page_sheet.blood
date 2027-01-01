@@ -90,7 +90,9 @@ fn SheetLayer.draw(layer: SheetLayer, p: kit.Palette, mut v: ui.View<Msg>) {
             let look = p.clone()
             if sheet.page.row_height is .Some(height) { look.metrics.form_row_height = height }
             if sheet.minimum_body > 0.0 {
-                v.col("body", ui.Box { h: .Hug, min_h: sheet.minimum_body }) { mut v =>
+                v.col("body", ui.Box {
+                    h: .Hug, min_h: sheet.minimum_body, pad: ui.Insets { top: sheet.top_inset }
+                }) { mut v =>
                     form.draw(sheet.page, ui.Size { w, h: 0.0 }, look, mut v)
                 }
             } else { form.draw(sheet.page, ui.Size { w, h: 0.0 }, look, mut v) }

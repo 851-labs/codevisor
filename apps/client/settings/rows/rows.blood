@@ -41,7 +41,7 @@ pub fn Scope.title(s: Scope) -> str {
 /// What people call the machine that they are at.
 pub fn this_computer() -> str { if std.os.macos() { "This Mac" } else { "This computer" } }
 
-pub enum SectionLayout { Rows, Catalog(str), Steps(u64, u64) }
+pub enum SectionLayout { Rows, Catalog(str), Steps(u64, u64), Details }
 pub struct Section<M> {
     pub layout: SectionLayout = .Rows
     pub title: str
@@ -90,6 +90,7 @@ pub struct Row<M> {
     pub editor_layout: EditorLayout = .Below
     /// The label may open details independently of controls on the right.
     pub title_action: Option<Button<M>> = .None
+    pub height: Option<f32> = .None
     pub indent: f32 = 0.0
     /// Its buttons are at the front and say all, so its title is only for the search. What came of them is at the end.
     pub is_led_by_control: bool = false

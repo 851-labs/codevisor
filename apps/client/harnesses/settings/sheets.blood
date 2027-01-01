@@ -9,7 +9,7 @@ pub fn sheet(k: Known) -> Option<client.settings.rows.Sheet<Msg>> {
                 if !k.listed(id) { options.push(k.offered(id, name)) }
             }
             if options.is_empty() { options.push(.sentence("empty", "All available harnesses have been added.")) }
-            .Some(panel("add harness", "Add Harness", 470.0, 198.0, move options))
+            .Some(panel(.Add, "add harness", "Add Harness", move options))
         }
         .Details(id) => {
             let one = k.harnesses.any_of(id)?
@@ -21,7 +21,9 @@ pub fn sheet(k: Known) -> Option<client.settings.rows.Sheet<Msg>> {
                 if update is .Available(newer) {
                     rows.push(.button("update", "Version $newer is available", .new("Manage…", .Show(.Some(id.clone())))))
                 } else if update is .Current {
-                    rows.push(client.settings.rows.Row.value<Msg>("current", "Up to date", "").with_icon(.Done))
+                    let current = client.settings.rows.Row.value<Msg>("current", "Up to date", "")
+                    current.lead = .Symbol(.CheckmarkCircle)
+                    rows.push(move current)
                 } else {
                     let why = if update is .Unknown { "Couldn’t verify the latest version" } else { "Not checked" }
                     rows.push(.button("check", why, .new("Manage…", .Show(.Some(id.clone())))))
@@ -35,7 +37,7 @@ pub fn sheet(k: Known) -> Option<client.settings.rows.Sheet<Msg>> {
                     display: one.binary.clone(), value: one.binary.clone(), label: "Copy Binary Path"
                 }))
             }
-            .Some(panel("about $id", one.name, 470.0, 198.0, move rows))
+            .Some(panel(.Details, "about $id", one.name, move rows))
         }
         .Accounts(id, machine) => {
             let m = k.machines.find({ item => item.id == machine })?
@@ -44,27 +46,40 @@ pub fn sheet(k: Known) -> Option<client.settings.rows.Sheet<Msg>> {
             for a in one.accounts {
                 let row = k.account_row(a, one, m, .Sheet)
                 row.detail = if a.sign_in is .Expired { "Sign-in expired" } else { "" }
-                row.lead = if a.is_used { .Symbol(client.icons.Icon.Done.symbol()) }
-                    else { .Symbol(client.icons.Icon.Person.symbol()) }
+                row.lead = .Mark(if a.is_used { .CheckmarkCircleFill } else { .Circle })
+                row.height = .Some(if a.is_used { 44.0 } else if a.sign_in is .Expired { 45.0 } else { 53.0 })
                 rows.push(move row)
             }
             if one.capacity is .Several && !one.methods.is_empty() {
                 let add = Msg.Act(.SignIn { machine: machine.clone(), harness: id.clone(), account: .None })
-                rows.push(client.settings.rows.Row.open("add", "Add Account", .Quiet, move add).with_icon(.Add))
+                let row = client.settings.rows.Row.new<Msg>("add", "Add Account", .Buttons { status: .Quiet, buttons: [] })
+                row.height = .Some(37.0)
+                row.title_action = .Some(.new("Add Account", move add))
+                row.lead = .Mark(.Plus)
+                rows.push(move row)
             }
             if rows.is_empty() { rows.push(.button("manage", one.name, .new("Manage…", .Show(.Some(id.clone()))))) }
-            .Some(panel("accounts $id", "${one.name} Accounts", 560.0, 338.0, move rows))
+            .Some(panel(.Accounts, "accounts $id", "${one.name} Accounts", move rows))
         }
     }
 }
+priv enum Panel { Accounts, Details, Add }
 priv fn panel(
-    id: str, title: str, width: f32, minimum: f32, move rows: Vec<client.settings.rows.Row<Msg>>
+    panel: Panel, id: str, title: str, move rows: Vec<client.settings.rows.Row<Msg>>
 ) -> client.settings.rows.Sheet<Msg> {
     let close = Msg.Act(.Inspect(.Closed))
-    let look = kit.Dialog { title: title.clone(), header: .Form, w: width, confirm_title: "Done", cancel_title: "" }
-    let page = client.settings.rows.Page.new([client.settings.rows.Section.new("", move rows)])
-    page.row_height = .Some(if width == 560.0 { 49.0 } else { 46.0 })
+    let (width, minimum, top): (f32, f32, f32) = match panel {
+        .Accounts => (560.0, 338.0, 8.0)
+        .Details => (470.0, 182.0, 2.0)
+        .Add => (470.0, 198.0, 0.0)
+    }
+    let header: kit.DialogHeader = if panel is .Details { .Bar } else { .Form }
+    let look = kit.Dialog { title: title.clone(), header, w: width, confirm_title: "Done", cancel_title: "" }
+    let section = client.settings.rows.Section.new("", move rows)
+    if panel is .Details { section.layout = .Details }
+    let page = client.settings.rows.Page.new([move section])
+    page.row_height = .Some(46.0)
     client.settings.rows.Sheet {
-        id: id.clone(), look, minimum_body: minimum, page, confirm: close.clone(), cancel: move close
+        id: id.clone(), look, top_inset: top, minimum_body: minimum, page, confirm: close.clone(), cancel: move close
     }
 }

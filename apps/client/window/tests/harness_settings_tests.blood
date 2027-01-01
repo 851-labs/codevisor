@@ -159,3 +159,21 @@ test "when the browser doesn't open for a sign-in, its row says so and can try a
         assert d.shows("Open Again") && !d.says("Couldn’t open your browser.")
     }
 }
+
+test "the accounts sheet offers a menu for removable accounts and a keyboard action to add another" {
+    provide { client.samples.Everything } {
+        let d = open_page(.Harnesses)
+        turn(mut d, 4)
+        d.click("Codex")
+        d.advance_ms(200)
+        assert d.shows("More account actions for robin.home@example.com")
+        assert !d.shows("Remove robin.home@example.com")
+        assert !d.shows("More account actions for robin@example.com")
+        d.press_with_keyboard("Add Account")
+        d.advance_ms(200)
+        assert title(d) == "Codex" && !d.shows("Codex Accounts")
+        assert d.page.state.chosen.harnesses.sign_in_of(
+            client.workspaces.MachineId { text: "laptop" }, "codex"
+        ) is .Some(_)
+    }
+}

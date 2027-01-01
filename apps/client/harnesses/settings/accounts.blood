@@ -69,7 +69,7 @@ fn Known.account_row(
                 buttons.clear()
             } else if a.can_logout {
                 let target = there(m.id, one.id, .SignOut(a.id.clone()))
-                buttons.push(.new("Sign Out…", .AskSignOut { target, account: a.name.clone(), scope }))
+                buttons.push(.new("Sign Out", .AskSignOut { target, account: a.name.clone(), scope }))
             }
         }
         if a.sign_in.is_missing() && one.methods.len() == 1 && one.id == "codex"
@@ -83,7 +83,12 @@ fn Known.account_row(
     if !a.can_logout && a.is_used && !a.sign_in.is_missing() { buttons.clear() }
     if a.can_remove && !a.is_used && k.harnesses.sign_in_of(m.id, one.id) is .None {
         let target = there(m.id, one.id, .Remove(a.id.clone()))
-        buttons.push(.with_icon("Remove ${a.name}", .Remove, .AskRemove { target, account: a.name.clone(), scope }))
+        if layout is .Sheet {
+            let more = Msg.AccountMenu { target, account: a.name.clone(), scope }
+            buttons.push(.with_icon("More account actions for ${a.name}", .AccountActions, move more))
+        } else {
+            buttons.push(.with_icon("Remove ${a.name}", .Remove, .AskRemove { target, account: a.name.clone(), scope }))
+        }
     }
     let detail = if a.scope is .AllMachines {
         if a.detail.is_empty() { "All your machines" } else { "${a.detail} · All your machines" }

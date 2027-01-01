@@ -115,11 +115,17 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
     let is_off = !section.off_reason.is_empty()
     if section.layout is .Catalog(_) && !section.rows.is_empty() {
         draw_catalog(section, w, p, mut v)
+    } else if section.layout is .Details {
+        s.draw_details(section.rows, w, is_off, p, mut v)
     } else if !section.rows.is_empty() {
         kit.form_group(mut v, "group", "", section.note, w, p) { mut v =>
             for i in 0..section.rows.len() {
                 let place = RowPlace { is_first: i == 0, is_enabled: !is_off && !section.rows[i].is_off(), w }
-                s.draw_row(section.rows[i], place, p, mut v)
+                if section.rows[i].height is .Some(height) {
+                    let look = p.clone()
+                    look.metrics.form_row_height = height
+                    s.draw_row(section.rows[i], place, look, mut v)
+                } else { s.draw_row(section.rows[i], place, p, mut v) }
             }
         }
     }

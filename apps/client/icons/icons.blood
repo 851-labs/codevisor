@@ -35,7 +35,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     TaskList, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
     /// The pages of the settings.
     Account, Machines, General, Appearance, Notifications, Shortcuts, Plugins, Skills, Voice, Developer
-    MachineActions
+    MachineActions, AccountActions
     /// The feed.
     Feed, NewPost, ShowNewest, Like, Liked, Reply, Mention, Copy, OpenChat, Person, Play, Back
 }
@@ -117,7 +117,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .CopyOriginal => .Copy, .Download => .Download
         .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
         .Key => .Key, .SkillBook => .Skills, .SkillActions => .Options
-        .Account => .Person, .Machines => .Desktop, .MachineActions => .Options
+        .Account => .Person, .Machines => .Desktop, .MachineActions | .AccountActions => .Options
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
         .Plugins => .Plugin, .Skills => .Skills, .Voice => .Voice, .Developer => .Build
         .Feed => .Feed, .NewPost => .NewChat, .ShowNewest => .MoveUp, .Mention => .Mention, .Like | .Liked => .Like
