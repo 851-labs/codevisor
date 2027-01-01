@@ -28,8 +28,11 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
             page_of(move groups)
         }
         .Confirm(removal) => s.confirmation(removal)
-        .Vendor => {
-            let group = section("Choose a provider", [
+        .Vendor => page_of([section("", [
+            client.settings.rows.Row.open("orchard", "Orchard", .Quiet, Msg.Sandbox(.Hosts)).with_icon(.Sandbox)
+        ])])
+        .Hosts => {
+            let group = section("Choose a host", [
                 sandbox_row("orchard", "Orchard Cloud", [sandbox_button("Choose", .Vendor(.Cloud))])
                     .about("Linux machines with an optional GPU. This provider is simulated.")
             ])
@@ -64,8 +67,12 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
         }
         .Profile(id, profile) => {
             let mac = s.account.providers.any({ p => p.id == id && p.host is .Mac(_) })
-            let saved = s.account.providers.any({ p => p.id == id && p.profiles.any({ f => f.id == profile.id }) })
-            profile_form(id, profile, mac, saved)
+            profile_form(id, profile, mac)
+        }
+        .Create(id, profile) => {
+            let p = s.account.providers.find({ p => p.id == id })
+            let title = if p is .Some(one) { one.name.clone() } else { "Provider unavailable" }
+            page_of([profile_fields(title, profile, .Create)])
         }
         .Environment(env) => environment_form(env)
         .Plugin(_, p) => plugin_form(p)
@@ -113,7 +120,7 @@ fn Sandboxes.with_status(s: Sandboxes, move page: client.settings.rows.Page<Msg>
     }
     page
 }
-priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
+pub fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
     if s.account.access is .Disabled {
         return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
             icon: .Sandbox, title: "Enable sandboxes?"
@@ -146,14 +153,13 @@ priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
         ]
         groups.push(move group)
     }
-    let add = section("", [])
     if groups.is_empty() {
+        let add = section("", [])
         add.rows.push(client.settings.rows.Row.value("none", "No providers yet", ""))
         add.buttons.push(sandbox_button("Integrations…", .Integrations))
+        groups.push(move add)
+        s.activity(mut groups)
     }
-    add.buttons.push(sandbox_button("Add Provider…", .New))
-    groups.push(move add)
-    if s.account.providers.is_empty() { s.activity(mut groups) }
     page_of(move groups)
 }
 priv fn Sandboxes.manage(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg> {

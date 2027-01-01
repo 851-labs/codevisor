@@ -14,7 +14,8 @@ enum Change {
     Failed(client.sandboxes.Operation, str)
 }
 enum Screen {
-    Overview, Manage(str), Backups, Vendor, Provider(client.sandboxes.Provider), Profile(str, client.sandboxes.Profile)
+    Overview, Manage(str), Backups, Vendor, Hosts, Create(str, client.sandboxes.Profile)
+    Provider(client.sandboxes.Provider), Profile(str, client.sandboxes.Profile)
     Environment(client.sandboxes.Environment), Plugin(client.sandboxes.Environment, client.sandboxes.Integration)
     Confirm(Removal), Details(str), Restore(str)
 }
@@ -26,7 +27,7 @@ enum Screen {
     Name, Size, Image, Project, Repo, Region, Label, Address, Account, ClientId, Plugin, Auth, Startup, Release
 }
 @derive(Eq) pub enum SandboxAction {
-    CopyImage, Consent, New, Manage(str), Vendor(client.sandboxes.Host), Provider(str)
+    CopyImage, Consent, New, Hosts, Manage(str), Vendor(client.sandboxes.Host), Provider(str)
     AddProfile(str), Profile(str, str)
     Field(SandboxField), Input(SandboxField, str), Enable, Git, Integrations, NewPlugin, Secret
     EditField(str, SandboxField), Commit(str, SandboxField, str), RemoveProfile(str, str)
@@ -100,6 +101,7 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
             s.queue(.Save(move next))
         }
         .New => s.screen = .Vendor
+        .Hosts => s.screen = .Hosts
         .Manage(id) => s.screen = .Manage(move id)
         .Vendor(host) => s.screen = .Provider(client.sandboxes.Provider {
             id: "provider-${s.serial}", name: "Orchard", host
@@ -107,8 +109,8 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
         .Provider(id) => if s.account.providers.find({ p => p.id == id }) is .Some(p) {
             s.screen = .Provider(p.clone())
         }
-        .AddProfile(id) => s.screen = .Profile(id.clone(), client.sandboxes.Profile {
-            id: "$id-${s.serial}-linux", name: "Linux", size: .Small, image: "Linux 24"
+        .AddProfile(id) => s.screen = .Create(id.clone(), client.sandboxes.Profile {
+            id: "$id-${s.serial}-linux", name: "Sandbox", size: .Small, image: "Linux 24"
         })
         .Profile(id, key) => if s.account.providers.find({ p => p.id == id }) is .Some(p)
             && p.profiles.find({ f => f.id == key }) is .Some(f) { s.screen = .Profile(move id, f.clone()) }
@@ -178,7 +180,7 @@ fn Sandboxes.input(mut s: Sandboxes, field: SandboxField, move text: str) {
         if field is .Name { next.name = move text }
         else if field is .Region { next.location = move text }
         s.screen = .Provider(move next)
-    } else if s.screen is .Profile(id, profile) {
+    } else if s.screen is .Profile(id, profile) | .Create(id, profile) {
         let next = profile.clone()
         if field is .Name { next.name = move text }
         else if field is .Image { next.image = move text }
@@ -189,7 +191,8 @@ fn Sandboxes.input(mut s: Sandboxes, field: SandboxField, move text: str) {
         } else if field is .Size {
             next.size = match text { "large" => .Large, "gpu" => .Gpu, _ => .Small }
         }
-        s.screen = .Profile(id.clone(), move next)
+        s.screen = if s.screen is .Create(_, _) { .Create(id.clone(), move next) }
+            else { .Profile(id.clone(), move next) }
     } else if s.screen is .Environment(env) {
         let next = env.clone()
         if field is .Project { next.project = move text }
@@ -229,7 +232,7 @@ fn Sandboxes.save(mut s: Sandboxes) {
                 next.providers[i] = provider.clone()
             } else { next.providers.push(provider.clone()) }
         }
-        .Profile(id, profile) => {
+        .Profile(id, profile) | .Create(id, profile) => {
             if std.text.trim(profile.name).is_empty() || std.text.trim(profile.image).is_empty() {
                 s.change = .Invalid("Enter a name and a system image.")
                 return
@@ -269,7 +272,8 @@ fn Sandboxes.save(mut s: Sandboxes) {
             next.environment.plugins.retain { item => item.label != p.label }
             next.environment.plugins.push(p.clone())
         }
-        .Overview | .Manage(_) | .Backups | .Confirm(_) | .Vendor | .Details(_) | .Restore(_) => return
+        .Overview | .Manage(_) | .Backups | .Confirm(_) | .Vendor | .Hosts
+        | .Details(_) | .Restore(_) => return
     }
     s.queue(.Save(move next))
 }
@@ -313,4 +317,15 @@ pub fn Sandboxes.show_backups(mut s: Sandboxes) {
 
 pub fn Sandboxes.published(mut s: Sandboxes) {
     if s.change is .Ready && s.screen is .Overview | .Manage(_) | .Backups { s.change = .Initial }
+}
+
+
+@derive(Copy, Eq) pub enum SandboxDialog { Choose, Create }
+pub fn Sandboxes.dialog(s: Sandboxes) -> Option<SandboxDialog> {
+    if s.screen is .Vendor { return .Some(.Choose) }
+    if s.screen is .Create(_, _) { return .Some(.Create) }
+    .None
+}
+pub fn Sandboxes.can_add(s: Sandboxes) -> bool {
+    s.account.access is .Enabled && s.screen is .Overview && s.change is .Ready | .Failed(_, _) | .Invalid(_)
 }

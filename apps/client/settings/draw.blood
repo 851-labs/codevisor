@@ -33,6 +33,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             }
             v.describe_name("Page")
         }
+        s.sandbox.draw_sheet(s.form, s.page, p, mut v)
         kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
     }
 }
@@ -79,7 +80,9 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
                 let room = ui.Size { w, h: std.num.max(size.h - kit.TOOLBAR_HEIGHT - PAGE_TOP - PAGE_BOTTOM, 1.0) }
                 let look = p
                 if s.place is .Projects { look.metrics.form_row_height += kit.SPACE_XXS }
-                s.form.draw(s.page, room, look, mut v)
+                if s.place.in_list() is .Sandboxes { look.metrics.form_row_height = 37.0 }
+                if s.sandbox is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
+                else { s.form.draw(s.page, room, look, mut v) }
             }
         }
     }
@@ -107,6 +110,11 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         let ink = ui.Style { font: p.font_with_face(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
         v.text_box("title", s.title, .Fill, .Hug, v.style(ink))
         v.describe_heading(1)
+        if s.sandbox is .Providers | .Sheet(_, _, _, _) {
+            let add = Msg.Form(.Send(.Sandbox(.New), .Press))
+            kit.toolbar_button(mut v, "add", "Add Provider…", client.icons.Icon.Add.symbol(), kit.ControlState {}, p, move add)
+            kit.tooltip(mut v, "add", s.tooltips, "Add Provider…") { move m => .Tooltip(move m) }
+        }
         if s.place is .Projects {
             let add = Msg.Form(.Send(.Project(.Add), .Press))
             let name = "Add Project"

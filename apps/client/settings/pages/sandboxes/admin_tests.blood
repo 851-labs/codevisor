@@ -121,3 +121,18 @@ test "a link to chat backups survives the first provider response" {
     s.learn(.Answer(client.sandboxes.Answer { id, reply: .Snapshot(loaded().account.clone()) }))
     assert s.screen is .Backups && s.change is .Ready
 }
+
+test "an enabled empty account offers a vendor and then the available hosts" {
+    let s = loaded()
+    s.account.providers = []
+    let page = s.overview()
+    assert page.body is .Empty(e) && e.title == "No Sandbox Providers" && e.button is .Some(_)
+    s.on(.New)
+    assert s.dialog() is .Some(.Choose)
+    s.on(.Hosts)
+    assert s.dialog() is .None && s.screen is .Hosts
+    s.on(.Vendor(.Cloud))
+    assert s.screen is .Provider(_) && s.account.providers.is_empty()
+    s.on(.Cancel)
+    assert s.screen is .Overview && s.account.providers.is_empty()
+}

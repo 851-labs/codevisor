@@ -10,7 +10,7 @@ namespace client
     History, Find, Quote, Ordered
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
     Settings, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
-    SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit
+    SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
     Skills, Developer
     SettingsSearch, NarrowSettings
     HarnessList, HarnessesLoading, HarnessesOffline, HarnessPage, HarnessSignIn
@@ -37,6 +37,8 @@ priv fn Picture.name(p: Picture) -> str {
         .ProjectSettings => "settings-projects"
         .SandboxSettings => "settings-sandboxes"
         .SandboxEmpty => "settings-sandboxes-empty"
+        .SandboxNew => "settings-sandbox-new"
+        .SandboxVendor => "settings-provider-new"
         .SandboxEdit => "settings-sandbox-profile"
         .SandboxProfile => "sandbox-profile"
         .SandboxInUse => "sandbox-in-use"
@@ -122,11 +124,13 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             if p is .SandboxEdit { steps.push(.Settings(.Go(settings.places.Link { place: .SandboxProfile("small") }))) }
             steps
         }
-        .SandboxInUse | .SandboxProfile => {
+        .SandboxInUse | .SandboxProfile | .SandboxNew | .SandboxVendor => {
             let id = core.RequestId.new(1)
             let action: window.Msg = if p is .SandboxInUse {
                 .Settings(.Form(.Send(.Sandbox(.Ask(.Provider("orchard"))), .Press)))
-            } else { .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press))) }
+            } else if p is .SandboxVendor { .Settings(.Form(.Send(.Sandbox(.New), .Press))) }
+            else if p is .SandboxProfile { .Settings(.Form(.Send(.Sandbox(.Profile("orchard", "small")), .Press))) }
+            else { .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press))) }
             [
                 settings_page(.Sandboxes)
                 .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
@@ -260,7 +264,7 @@ fn App.next_picture(
     }
     a.window = window.State.new(move snapshot)
     a.window.tools = move tools
-    let size = if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit {
+    let size = if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit | .SandboxNew | .SandboxVendor {
         ui.Size { w: 900.0, h: 872.0 }
     } else { ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h } }
     dev_tools.tools.resize_window(sh, size)

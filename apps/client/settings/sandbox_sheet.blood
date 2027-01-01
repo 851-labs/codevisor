@@ -1,0 +1,62 @@
+namespace client.settings
+
+/// While editing, the page behind the dialog keeps its own focus and field IDs.
+enum SandboxLayer {
+    Closed, Providers
+    Sheet(pages.SandboxDialog, kit.DialogState, rows.Page<pages.Msg>, form.State)
+}
+fn State.update_sandbox(mut s: State, boxes: pages.Sandboxes) {
+    if !(s.place is .Sandboxes) { s.sandbox = .Closed; return }
+    if boxes.dialog() is .Some(kind) {
+        if s.sandbox is .Sheet(active, _, _, _) && active == kind { return }
+        let dialog = kit.DialogState.new()
+        dialog.open()
+        s.sandbox = .Sheet(kind, dialog, boxes.overview(), form.State.new())
+    } else { s.sandbox = if boxes.can_add() { .Providers } else { .Closed } }
+}
+fn State.on_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    if s.sandbox is .Sheet(kind, dialog, _, _) {
+        if m is .Shown { .. } {
+            let next = dialog
+            let _ = next.on(m, mut cmds)
+            if move s.sandbox is .Sheet(_, _, background, form) {
+                s.sandbox = .Sheet(kind, next, move background, move form)
+            } else { s.sandbox = .Closed }
+        } else if kind is .Create && m is .Close(.Confirm) {
+            let out = s.leave_page(mut cmds)
+            out.push(.Page(.Sandbox(.Save)))
+            return out
+        } else {
+            let next = dialog
+            next.close(mut cmds)
+            return [.Page(.Sandbox(.Cancel))]
+        }
+    }
+    []
+}
+fn SandboxLayer.draw_sheet(
+    layer: SandboxLayer, form: form.State, page: rows.Page<pages.Msg>, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let .Sheet(kind, dialog, _, _) = layer else { return }
+    let opts = kit.Dialog { title: "New Profile", header: .Setup, w: 460.0, confirm_title: "Add Profile" }
+    if kind is .Create {
+        opts.alternate_title = "Cancel"
+        opts.cancel_title = ""
+        opts.focus = [
+            "fields", "page", "sections", "section 0", "group", "rows", "name", "all", "row", "line"
+            "trailing", "end", "control", "field"
+        ]
+    } else {
+        opts.title = "Choose a Sandbox Vendor"
+        opts.confirm_title = "Cancel"
+        opts.cancel_title = ""
+        opts.focus = ["fields", "page", "sections", "section 0", "group", "rows", "orchard", "touch"]
+    }
+    kit.dialog(mut v, "sandbox", dialog, opts, p, { m => .SandboxSheet(m) }) { mut v, w =>
+        v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
+            let look = p
+            look.metrics.form_row_height = if kind is .Create { 37.0 } else { 40.0 }
+            form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
+        }
+    }
+}
