@@ -4204,6 +4204,8 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
     bool was_hidden = s->hidden;
     bool non_act = win_shell_non_activating(s);
     s->hidden = false;
+    // The theme of Windows can have changed since.
+    if (was_hidden) refresh_appearance(s);
     if (was_hidden && !s->has_presented) set_shell_cloaked(s, true);
     else if (s->cloaked && s->has_presented) set_shell_cloaked(s, false);
     HWND show_hwnd = s->hwnd;

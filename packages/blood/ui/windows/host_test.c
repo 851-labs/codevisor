@@ -403,6 +403,20 @@ static void test_places(void) {
     blood_ui_close(host);
 }
 
+// The app opens each window hidden and shows it with its first frame, which has to have the theme of Windows.
+static void test_first_theme(void) {
+    static const uint64_t kinds[2] = {UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN, UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN | UI_WINDOW_LIGHT};
+    DWORD is_light = 1, size = sizeof is_light;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &is_light, &size);
+    for (int i = 0; i < 2; i++) {
+        float colors[128];
+        const uint64_t host = blood_ui_open(300, 200, (void *)"Theme", 5, kinds[i]);
+        assert(host && blood_ui_set_appearance(host, 0));
+        assert((blood_ui_look(host, colors, 128) & 1) == !is_light);
+        blood_ui_close(host);
+    }
+}
+
 // A new picture gets a number of its own, and keeps it when it changes.
 static void test_pictures(uint64_t host) {
     static const uint8_t dot[4] = {255, 0, 0, 255};
@@ -498,6 +512,7 @@ int main(int count, char **words) {
     if (count == 3 && !strcmp(words[1], "COPY")) return (int)claim(words[2], 200);
     test_caret();
     test_touch();
+    test_first_theme();
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
     assert(!ui_win_hwnd_for_host(host));
