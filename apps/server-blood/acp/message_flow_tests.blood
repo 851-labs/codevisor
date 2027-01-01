@@ -1,0 +1,31 @@
+namespace server.acp
+
+test "only current text can become the final answer" {
+    let flow = MessageFlow.Empty
+    flow.start("one")
+    assert flow.demote() is .None
+    flow.note_text()
+    assert flow.final_message() == .Some("one")
+    flow.start("two")
+    assert flow.final_message() is .None
+    assert flow.running_id(.Some("one")) is .None
+    assert flow.running_id(.None) == .Some("two")
+    flow.note_text()
+    assert flow.demote() == .Some("two")
+    flow.note_text()
+    assert flow.demote() is .None
+    assert flow.final_message() is .None
+}
+
+test "a closed answer can still be corrected to commentary once" {
+    let flow = MessageFlow.Empty
+    flow.start("answer")
+    flow.note_text()
+    flow.close()
+    flow.close()
+    assert flow.running_id(.None) is .None
+    assert flow.final_message() == .Some("answer")
+    assert flow.demote() == .Some("answer")
+    assert flow.demote() is .None
+    assert flow.final_message() is .None
+}

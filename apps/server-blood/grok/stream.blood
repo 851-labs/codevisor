@@ -1,6 +1,6 @@
 namespace server.grok
 
-priv struct Flow { prompt: Option<str> = .None, replies: u64 = 0, messages: server.acp.MessageFlow = server.acp.MessageFlow {} }
+priv struct Flow { prompt: Option<str> = .None, replies: u64 = 0, messages: server.acp.MessageFlow = .Empty }
 
 pub fn Grok.complete_turn(mut grok: Grok, session: str) -> Vec<server.journal.Event> {
     let flow = grok.flow_of(session)

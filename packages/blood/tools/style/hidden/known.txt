@@ -38,7 +38,6 @@ opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/acp/message_flow.blood Message
 switches apps/server-blood/antigravity/state.blood State
 switches apps/server-blood/cdp/voice.blood Silence
 switches apps/server-blood/claude/choices.blood Choices
