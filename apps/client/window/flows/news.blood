@@ -97,7 +97,8 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for e in move client.find.Search.take_events() { events.push(.Found(move e)) }
     for e in move client.chats.Bodies.take_events() { events.push(.Body(move e)) }
     for e in move client.links.Browser.take_events() {
-        if s.inspector.awaits_browser(e) { out.push(.Inspector(.Gallery(.Answer(e)))) }
+        if s.preview.opening(e.id()) { out.push(.Preview(.Answer(e))) }
+        else if s.inspector.awaits_browser(e) { out.push(.Inspector(.Gallery(.Answer(e)))) }
         else if s.adding.state.accepts(e) { out.push(.AddProject(.Git(.Verify(.Answer(e))))) }
         else if s.feed.awaits_page(e) { out.push(.Feed(.PageAnswered(e))) }
         else { events.push(.Browser(e)) }

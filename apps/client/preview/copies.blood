@@ -2,13 +2,18 @@ namespace client.preview
 
 enum Save {
     Idle, Choosing(str, client.media.Representation), Submit(client.media.Export)
+    Prepared(client.media.Export, str)
     Writing(core.RequestId, client.media.Export), Done(str), Failed(client.media.Export, str)
 }
-fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_, _) }
+fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_, _) | .Prepared(_, _) }
 priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
     if g.stage is .Movie(video, _) { return .Some((video.path.clone(), .Original)) }
     if g.stage is .Unsupported(path) { return .Some((path.clone(), .Original)) }
-    let .Image(image, _, mode) = g.stage else { return .None }
+    if g.stage is .Reading(doc) { return .Some((doc.path.clone(), .Original)) }
+    if g.stage is .Unreadable(path, _) | .Image(_, _, .Inspect, .Pdf(path, _, _)) {
+        return .Some((path.clone(), .Original))
+    }
+    let .Image(image, _, mode, _) = g.stage else { return .None }
     let path = image.source.strip_prefix("file:") ?? return .None
     let .Mark(marks, _, _) = mode else { return .Some((path, .Original)) }
     let lines: Vec<client.media.Line> = []
@@ -35,7 +40,8 @@ fn State.chosen(mut s: State, paths: [str]) {
 fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let label = match s.save {
         .Idle | .Choosing(_, _) => return
-        .Writing(_, _) | .Submit(_) => "Saving copy…"
+        .Prepared(_, _) => "Opening…"
+        .Writing(_, r) | .Submit(r) => if r.to is .Panel(_, _) { "Preparing local copy…" } else { "Saving copy…" }
         .Done(path) => {
             let parts = path.replace("\\", "/").split("/")
             if parts.len() > 1 { "Saved ${parts[parts.len() - 1]} in ${parts[parts.len() - 2]}" } else { "Saved $path" }
@@ -64,10 +70,12 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 
 fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
-    if m is .Download && !s.save.busy() && s.shown is .Some(g) {
+    if m is .Download | .Panel(_) && !s.save.busy() && s.shown is .Some(g) {
         let .Some((source, content)) = g.copy_request() else { return }
         let name = if content is .Marked(_) { "Marked.png" } else { g.items[g.at].name.clone() }
-        s.save = .Submit(client.media.Export { source, content, to: .Downloads(move name) })
+        let to: client.media.Destination = if m is .Panel(panel) { .Panel(panel, name.clone()) }
+            else { .Downloads(name.clone()) }
+        s.save = .Submit(client.media.Export { source, content, to })
     } else if m is .CopyPath && s.save is .Done(path) {
         c.copy_text(path.clone())
     } else if m is .Reveal && s.save is .Done(path) {

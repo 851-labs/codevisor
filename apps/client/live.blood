@@ -218,7 +218,7 @@ fn Workers.run_while(
         let downloading = fork { media.live.run(k.downloads_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
         let recording = fork { projects.storage.run(k.records_end, folders.project_folder()) }
-        let exporting = fork { saving.run(k.saves_end, folders.downloads) }
+        let exporting = fork { saving.run(k.saves_end, folders.downloads, folders.cache) }
         defer std.tasks.Task.cancel(move listening)
         let captures = fork { simulators.capture.run(k.shots_end) }
         defer std.tasks.Task.cancel(move captures)

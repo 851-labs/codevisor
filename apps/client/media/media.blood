@@ -18,9 +18,15 @@ namespace client.media
     /// The advertised byte count. Zero when it isn't known.
     pub bytes: i64 = 0
 }
-@derive(Copy, Eq) pub enum Size { Small, Full }
+@derive(Copy, Eq) pub enum Size { Small, Full, Page(u64) }
+pub enum Document {
+    Other, Text(str), Page { image: str, index: u64, total: u64 }, Unavailable(str)
+}
 /// A size of zero means the player or document reader will provide the geometry.
-pub struct CopyOnDisk { pub path: str, pub width: u64 = 0, pub height: u64 = 0 }
+pub struct CopyOnDisk {
+    pub path: str, pub width: u64 = 0, pub height: u64 = 0
+    pub document: Document = .Other
+}
 pub enum State {
     /// The post arrived before its file. The library follows the copy under the same request.
     Waiting

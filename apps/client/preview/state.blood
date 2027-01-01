@@ -16,18 +16,23 @@ struct Gallery {
 enum Stage {
     Request, Loading(core.RequestId, Option<f32>), Waiting(core.RequestId)
     Movie(kit.video.Video, kit.video.Player)
-    Image(kit.images.Image, kit.viewer.ZoomState, Mode)
+    Image(kit.images.Image, kit.viewer.ZoomState, Mode, Original)
+    Sheet(str, u64), Reading(Reading), Unreadable(str, str)
     Failed(str), Unsupported(str)
 }
+enum Original { Picture, Pdf(str, u64, u64) }
 enum Mode { Inspect, Mark(kit.viewer.Markup, kit.viewer.Tool, kit.viewer.Ink) }
 enum Swipe { Rest, Tracking(f32, f32) }
 pub enum Msg {
     Mounted(ui.Id), Open(Vec<client.media.Source>, i64, ui.Id), Close, Next, Previous, Retry
     CheckCopy(core.RequestId), Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
+    Opening(core.RequestId), Answer(client.links.Answer)
+    Page(u64), Source, Rendered(kit.markdown.Msg)
     Video(kit.video.VideoMsg)
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
-    Download, Reveal, CopyPath, RetrySave, SaveAs, Chosen, Writing(core.RequestId), Saved(client.media.Saved), Dismiss
+    Panel(client.media.Panel), Download, Reveal, CopyPath, RetrySave, SaveAs, Chosen
+    Writing(core.RequestId), Saved(client.media.Saved), Dismiss
     More, CopyName, Copy, Tip(kit.TooltipMsg)
 }
 pub fn State.new() -> State { State {} }
@@ -36,8 +41,11 @@ fn Stage.pending(stage: Stage) -> Option<core.RequestId> {
     if stage is .Loading(id, _) | .Waiting(id) { return .Some(id) }
     .None
 }
-pub fn State.ask(s: State) -> Vec<Msg> needs { client.media.Library, client.media.Exports } {
+pub fn State.ask(s: State) -> Vec<Msg> needs { client.media.Library, client.media.Exports, client.links.Browser } {
     let out: Vec<Msg> = []
+    if s.shown is .Some(g) && g.stage is .Reading(doc) && doc.link is .Requested(url) {
+        out.push(.Opening(client.links.Browser.open(url)))
+    }
     for e in move client.media.Exports.take_results() { out.push(.Saved(move e)) }
     if s.save is .Submit(request) { out.push(.Writing(client.media.Exports.save(request))) }
     if !s.cancel.is_empty() {
@@ -46,6 +54,10 @@ pub fn State.ask(s: State) -> Vec<Msg> needs { client.media.Library, client.medi
     }
     if s.shown is .Some(g) && g.stage is .Request {
         out.push(.Started(client.media.Library.load(g.items[g.at], .Full)))
+    }
+    if s.shown is .Some(g) && g.stage is .Sheet(path, index) {
+        let local = client.media.Source { origin: .Local(path.clone()), name: g.items[g.at].name.clone(), kind: .Pdf }
+        out.push(.Started(client.media.Library.load(local, .Page(index))))
     }
     out
 }
@@ -58,13 +70,22 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
         .Ready(copy) => {
             let item = g.items[g.at]
             if copy.path.is_empty() { .Failed("The file is missing") }
-            else if item.kind is .Picture {
+            else if copy.document is .Page { image, index, total } {
+                let page = kit.images.Image {
+                    source: "file:$image", name: "Page $index.png", width: copy.width, height: copy.height
+                }
+                .Image(move page, kit.viewer.ZoomState.new(.ToFit), .Inspect, .Pdf(move copy.path, index, total))
+            } else if copy.document is .Text(text) {
+                .Reading(Reading.open(copy.path, text, item.kind))
+            } else if copy.document is .Unavailable(why) {
+                .Unreadable(move copy.path, why.clone())
+            } else if item.kind is .Picture {
                 if copy.width == 0 || copy.height == 0 { .Unsupported(move copy.path) }
                 else {
                     let image = kit.images.Image {
                         source: "file:${copy.path}", name: item.name.clone(), width: copy.width, height: copy.height
                     }
-                    .Image(move image, kit.viewer.ZoomState.new(.ToFit), .Inspect)
+                    .Image(move image, kit.viewer.ZoomState.new(.ToFit), .Inspect, .Picture)
                 }
             } else if item.kind is .Audio | .Video {
                 let video = kit.video.Video {
@@ -77,7 +98,7 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
     }
 }
 fn Gallery.can_page(g: Gallery) -> bool {
-    g.items.len() > 1 && !(g.stage is .Image(_, _, .Mark(_, _, _)))
+    g.items.len() > 1 && !(g.stage is .Image(_, _, .Mark(_, _, _), _))
 }
 priv fn Gallery.step(mut g: Gallery, forward: bool, mut cancel: Vec<core.RequestId>) {
     if !g.can_page() { return }
@@ -88,7 +109,7 @@ priv fn Gallery.step(mut g: Gallery, forward: bool, mut cancel: Vec<core.Request
     g.swipe = .Rest
 }
 priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, mut cancel: Vec<core.RequestId>) {
-    if g.stage is .Image(_, z, _) && z.can_pan() { g.swipe = .Rest; return }
+    if g.stage is .Image(_, z, _, _) && z.can_pan() { g.swipe = .Rest; return }
     if phase is .Cancelled { g.swipe = .Rest; return }
     if phase is .Began | .MayBegin { g.swipe = .Tracking(0.0, 0.0) }
     let .Tracking(dx, dy) = g.swipe else { return }
@@ -102,7 +123,7 @@ priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, m
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .SaveAs { s.save_as(mut c); return }
     if m is .Chosen { s.chosen(c.paths()); return }
-    if m is .Download | .Reveal | .CopyPath | .RetrySave { s.export_action(move m, mut c); return }
+    if m is .Panel(_) | .Download | .Reveal | .CopyPath | .RetrySave { s.export_action(move m, mut c); return }
     if m is .Writing(id) && s.save is .Submit(_) {
         if move std.mem.replace(mut s.save, .Idle) is .Submit(request) { s.save = .Writing(id, move request) }
         return
@@ -110,6 +131,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Saved(e) && s.save is .Writing(id, _) && e.id == id {
         if move std.mem.replace(mut s.save, .Idle) is .Writing(_, request) {
             s.save = match e.result {
+                .Saved(path) if request.to is .Panel(_, _) => .Prepared(move request, path.clone())
                 .Saved(path) => .Done(path.clone())
                 .Failed(why) => .Failed(move request, why.clone())
             }
@@ -121,6 +143,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         for _ in 0..n { let _ = s.cancel.remove(0) catch { std.NotFound => break } }
         return
     }
+    if m is .Next | .Previous | .Close | .Open(_, _, _) { s.cancel_panel() }
     if m is .Close | .Open(_, _, _) {
         if s.save is .Done(_) | .Failed(_, _) { s.save = .Idle }
         if s.shown is .Some(g) {
@@ -134,20 +157,36 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     let .Some(g) = std.mem.take(mut s.shown) else { return }
+    let before = g.at
     match move m {
-        .Download | .Reveal | .CopyPath | .RetrySave | .SaveAs | .Chosen | .Writing(_) | .Saved(_) | .Dismiss => {}
+        .Panel(_) | .Download | .Reveal | .CopyPath | .RetrySave | .SaveAs | .Chosen => {}
+        .Writing(_) | .Saved(_) | .Dismiss => {}
         .Open(_, _, _) | .Close | .Cancelled(_) => {}
         .Mounted(id) => { g.focus = id; c.focus(id) }
         .Next => g.step(true, mut s.cancel)
         .Previous => g.step(false, mut s.cancel)
-        .Retry => if g.stage is .Failed(_) | .Unsupported(_) { g.stage = .Request }
-        .Started(id) => if g.stage is .Request { g.stage = .Loading(id, .None) }
+        .Retry => if g.stage is .Failed(_) | .Unsupported(_) | .Unreadable(_, _) { g.stage = .Request }
+        .Started(id) => if g.stage is .Request | .Sheet(_, _) { g.stage = .Loading(id, .None) }
         .CheckCopy(id) => if g.stage is .Waiting(ticket) && ticket == id { g.stage = .Request }
         .Event(event) => {
             g.accept(move event)
             if g.stage is .Waiting(id) { c.after(std.time.millis(3500), .CheckCopy(id)) }
         }
-        .Swipe(phase, x, y) => g.fingers(phase, x, y, mut s.cancel)
+        .Swipe(phase, x, y) => {
+            let at = g.at
+            g.fingers(phase, x, y, mut s.cancel)
+            if at != g.at { s.cancel_panel() }
+        }
+        .Page(n) => if g.stage is .Image(_, _, .Inspect, .Pdf(path, at, total)) {
+            if n > 0 && n <= total && n != at {
+                s.cancel_panel()
+                g.stage = .Sheet(path.clone(), n)
+            }
+        }
+        .Opening(id) => g.read(.Opening(id), mut c)
+        .Answer(e) => g.read(.Answer(e), mut c)
+        .Source => g.read(.Source, mut c)
+        .Rendered(msg) => g.read(.Rendered(move msg), mut c)
         .Tip(t) => g.tips.on(move t, mut c) { move tip => .Tip(move tip) }
         .Zoom(zoom) => g.picture(.Zoom(zoom), mut c)
         .Video(m) => if g.stage is .Movie(_, _) {
@@ -165,8 +204,13 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Cancel => g.picture(.Cancel, mut c)
         .More => {
             let menu = ui.Menu.new<Msg>()
-            if g.stage is .Image(_, _, _) { menu.item("Copy Original", .Copy) }
-            if g.stage is .Image(_, _, _) | .Movie(_, _) | .Unsupported(_) && !s.save.busy() {
+            if g.stage is .Image(_, _, _, .Pdf(_, _, _)) { menu.item("Copy Page", .Copy) }
+            else if g.stage is .Image(_, _, _, _) { menu.item("Copy Original", .Copy) }
+            if g.stage.available() && !s.save.busy() {
+                if std.os.target_os() == 1 {
+                    menu.item("Share…", .Panel(.Share))
+                    menu.item("Open in Quick Look", .Panel(.QuickLook))
+                }
                 menu.item("Download", .Download)
                 menu.item("Save As…", .SaveAs)
             }
@@ -176,11 +220,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .CopyName => c.copy_text(g.items[g.at].name.clone())
         .Copy => g.picture(.Copy, mut c)
     }
+    if g.at != before && s.save is .Done(_) { s.save = .Idle }
     s.shown = .Some(move g)
 }
 priv fn Gallery.picture(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
-    if !(g.stage is .Image(_, _, _)) { return }
-    let .Image(i, z, mode) = std.mem.replace(mut g.stage, .Request) else { return }
+    if !(g.stage is .Image(_, _, _, _)) { return }
+    let .Image(i, z, mode, original) = std.mem.replace(mut g.stage, .Request) else { return }
     if m is .Copy {
         c.copy_parcel(ui.Parcel {
             kind: .Image, source: i.source.clone(), name: i.name.clone()
@@ -199,15 +244,16 @@ priv fn Gallery.picture(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
             if m is .Cancel { Mode.Inspect } else { Mode.Mark(move marks, tool, ink) }
         }
     }
-    g.stage = .Image(move i, z, move next)
+    g.stage = .Image(move i, z, move next, move original)
 }
 
 pub fn State.advance(
     mut s: State, mut output: playback.Output, mut w: ui.Window, silent: bool
-) -> (bool, bool) needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost } {
+) -> (bool, bool) needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost, ui.MacPanelHost } {
+    let changed_panel = s.present_panel(w.host_handle())
     if !(s.shown is .Some(g) && g.stage is .Movie(_, _)) {
         output.clear(mut w)
-        return (false, false)
+        return (changed_panel, false)
     }
     let .Some(g) = std.mem.take(mut s.shown) else { return (false, false) }
     let .Movie(video, player) = std.mem.replace(mut g.stage, .Request) else { return (false, false) }
@@ -215,5 +261,5 @@ pub fn State.advance(
     let busy = player.is_busy()
     g.stage = .Movie(move video, move player)
     s.shown = .Some(move g)
-    (changed, busy)
+    (changed || changed_panel, busy)
 }

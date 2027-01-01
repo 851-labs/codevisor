@@ -12,11 +12,20 @@ priv fn download_name(name: str, number: u64) -> str {
     "${file[..dot]} $number${file[dot..]}"
 }
 
-fn perform(r: client.media.Export, downloads: str) -> client.media.ResultOfSave
-    needs { Image, std.sys.Fs, std.sys.Process } {
+fn perform(r: client.media.Export, downloads: str, cache: str) -> client.media.ResultOfSave
+    needs { Image, std.sys.Fs, std.sys.Process, std.sys.Random } {
     match r.to {
         .Picked(path) => write(r, path)
         .Reveal => reveal(r.source)
+        .Panel(_, name) => {
+            if cache.is_empty() { return .Failed("No local folder for a temporary copy.") }
+            let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a temporary copy.")
+            let folder = "$cache/offers/${std.Uuid.text(id)}"
+            if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) {
+                return .Failed("Can’t prepare a local copy. Check available disk space.")
+            }
+            write(r, "$folder/${download_name(name, 1)}")
+        }
         .Downloads(name) => {
             if downloads.is_empty() || (try std.sys.Fs.make_dir_all(downloads)) is .Err(_) {
                 return .Failed("Can’t open Downloads. Choose Save As instead.")

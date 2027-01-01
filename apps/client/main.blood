@@ -24,7 +24,7 @@ pub fn main() -> u8 {
         errors.live.Symbols, errors.live.Native, errors.live.Live
         installed.Native, installed.ThisComputer
         sqlite.Native, profile.Defaults, cloud.vault.Native, https.Native, https.Live
-        playback.Native, control.native.Native, ui.MacUnsafeHost
+        playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost
         mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder, std.os.Libc
@@ -237,7 +237,7 @@ priv fn App.run_turn(
     mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
-        playback.Native, control.native.Native, ui.MacUnsafeHost
+        playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost
         mac_viewer.MacViewer
         errors.Reports, errors.live.Native, window.News, notifications.Desktop
         ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket

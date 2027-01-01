@@ -39,7 +39,7 @@ pub layer Live(line: view worker.ClientEnd<Job, client.media.Event>): client.med
 
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Event>>, cache: str) needs {
     client.calls.Addresses, worker.Wake, client.saving.Image
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
@@ -67,12 +67,12 @@ fn request(file: str, size: client.media.Size) -> api.Request {
 }
 
 priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
-    client.calls.Addresses, client.saving.Image, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+    client.calls.Addresses, client.saving.Image, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
     let source = job.source
     if source.origin is .Local(path) {
         if (try std.sys.Fs.stat(path)) is .Err(_) { return .Failed("The local file is missing or unreadable.") }
-        return ready(path, source.kind, job.size)
+        return ready(path, source.kind, job.size, folder)
     }
     let (machines, file, query) = match source.origin {
         .Post { machines, file } | .Attachment { machines, file } => {
@@ -108,7 +108,7 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
         } else { cache_path(dir, machine, file, job.size) }
         if (try std.sys.Fs.stat(path)) is .Ok(info) && (job.size is .Small || source.bytes <= 0
             || info.len == source.bytes.to_u64()) {
-            let existing = ready(path, source.kind, job.size)
+            let existing = ready(path, source.kind, job.size, folder)
             if existing is .Ready(_) { return move existing }
         }
         let at = match move client.calls.Addresses.address(client.workspaces.MachineId { text: machine.clone() }) {
@@ -128,7 +128,7 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
             let _ = try std.sys.Fs.remove(temp)
             return .Failed("Couldn’t save the local copy.")
         }
-        return ready(path, source.kind, job.size)
+        return ready(path, source.kind, job.size, folder)
     }
     move problem
 }
@@ -152,8 +152,11 @@ fn store(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } 
     std.sys.Fs.write_all(f, bytes)?
 }
 
-priv fn ready(path: str, kind: client.media.Kind, size: client.media.Size)
-    -> client.media.State needs { client.saving.Image } {
+priv fn ready(path: str, kind: client.media.Kind, size: client.media.Size, folder: Option<str>)
+    -> client.media.State needs { client.saving.Image, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    if !(size is .Small) && kind is .Markdown | .Html | .Pdf {
+        return .Ready(document(path, kind, size, folder))
+    }
     let copy = client.media.CopyOnDisk { path: path.clone() }
     if kind is .Picture {
         let handle = client.saving.Image.open(std.bytes.of_str(path))

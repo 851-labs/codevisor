@@ -26,17 +26,21 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         if g.focus != focus { v.tell_first(.Mounted(focus)) }
         v.always_tab()
         v.describe_dialog()
-        if g.stage is .Image(_, _, .Mark(_, _, _)) {
+        if g.stage is .Image(_, _, .Mark(_, _, _), _) {
             v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
             v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
         }
-        if g.stage is .Image(_, _, _) | .Unsupported(_) | .Movie(_, _) {
+        if g.stage.available() {
             v.key_first(.Char { ch: 's' }, ui.Mods { cmd: true }, .SaveAs)
+        }
+        if g.stage is .Image(_, _, .Inspect, .Pdf(_, at, count)) {
+            if at > 1 { v.key_first(.PageUp, ui.Mods {}, .Page(at - 1)) }
+            if at < count { v.key_first(.PageDown, ui.Mods {}, .Page(at + 1)) }
         }
         v.describe_name(item.name)
         v.key_first(.Escape, ui.Mods {}, .Close)
         v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
-        if g.stage is .Image(_, _, .Inspect) {
+        if g.stage is .Image(_, _, .Inspect, _) {
             v.key_first(.Char { ch: '=' }, ui.Mods { cmd: true }, .Zoom(.In))
             v.key_first(.Char { ch: '+' }, ui.Mods { cmd: true }, .Zoom(.In))
             v.key_first(.Char { ch: '-' }, ui.Mods { cmd: true }, .Zoom(.Out))
@@ -60,7 +64,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let left = (size.w - w) * 0.5
         let shade = v.style(ui.Style { bg: .Some(p.scrim.with_alpha(0.5)) })
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: shade })
-        if !(g.stage is .Image(_, _, .Mark(_, _, _))) { v.on_click(.Close) }
+        if !(g.stage is .Image(_, _, .Mark(_, _, _), _)) { v.on_click(.Close) }
         v.decorative()
         kit.place(mut v, "panel", ui.Rect.new(left, top, w, h)) { mut v =>
             s.panel(g, w, h, left < 64.0, p, mut v)
@@ -117,30 +121,31 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
     v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, pad, gap: 2.0 }) { mut v =>
         let item = g.items[g.at]
         let icon = client.icons.for_file(item.name)
-        if w > 760.0 || !(g.stage is .Image(_, _, .Mark(_, _, _))) {
+        if w > 760.0 || !(g.stage is .Image(_, _, .Mark(_, _, _), _)) {
             v.stack("file", ui.Box { w: .Fixed(22.0), h: .Fixed(16.0) }) { mut v =>
                 kit.draw_icon(mut v, "icon", icon, kit.IconStyle { x: 8.0, pt: 16.0, color: p.secondary }, p)
             }
             let font = p.font(.Headline)
-            let used = if g.stage is .Image(_, _, .Mark(_, _, _)) { 580.0 } else { 240.0 }
+            let used = if g.stage is .Image(_, _, .Mark(_, _, _), _) { 580.0 } else { 412.0 }
             let name = kit.truncate(mut v, item.name, font, std.num.max(40.0, w - used), .Middle)
             v.text("name", name, v.style(ui.Style { font, color: .Some(p.label) }))
             space(mut v)
         }
-        if g.stage is .Image(_, _, .Mark(_, tool, ink)) {
+        if g.stage is .Image(_, _, .Mark(_, tool, ink), _) {
             g.tools(w, tool, ink, p, mut v)
             return
         }
+        g.document_controls(p, mut v)
         if g.can_page() && compact {
             g.button("previous", "Previous", .PreviousItem, "←", .Previous, p, mut v)
             g.button("next", "Next", .NextItem, "→", .Next, p, mut v)
         }
-        if g.stage is .Image(_, _, _) {
+        if g.stage is .Image(_, _, _, _) {
             g.button("mark", "Mark Up", .Markup, "⌘⇧M", .Mark, p, mut v)
             v.key_first(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
             v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
         }
-        if g.stage is .Image(_, _, _) | .Unsupported(_) | .Movie(_, _) {
+        if g.stage.available() {
             g.button("save", "Download", .Download, "", .Download, p, mut v)
         }
         g.button("more", "More", .FileMenu, "", .More, p, mut v)
@@ -149,6 +154,7 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
 }
 
 priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if g.stage is .Reading(doc) { doc.draw(room.w, p, mut v); return }
     if g.stage is .Movie(video, player) {
         let look = kit.video.PlayerLook {
             size: room, can_resize: false, radius: 0.0, frame_controls: g.items[g.at].kind is .Video
@@ -156,7 +162,7 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
         kit.video.video_player(mut v, "recording", video, player, look, p) { move m => .Video(move m) }
         return
     }
-    if g.stage is .Image(i, z, mode) {
+    if g.stage is .Image(i, z, mode, _) {
         match mode {
             .Inspect => kit.viewer.image_without_bar(mut v, "image", z, i, room, p, Msg.Zoom, ui.Insets {})
             .Mark(marks, _, _) => kit.viewer.marked_image(mut v, z, i, marks, room, p, Msg.Zoom, Msg.Draw)
@@ -166,11 +172,11 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
     v.col("notice", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }) { mut v =>
         let label = match g.stage {
             .Waiting(_) => "Waiting for a copy from another machine"
-            .Request | .Loading(_, _) => "Loading preview"
-            .Failed(reason) => reason.clone()
+            .Request | .Sheet(_, _) | .Loading(_, _) => "Loading preview"
+            .Failed(reason) | .Unreadable(_, reason) => reason.clone()
             .Unsupported(_) if g.items[g.at].kind is .Picture => "This picture is too large or can’t be displayed."
             .Unsupported(_) => "No preview available"
-            .Image(_, _, _) | .Movie(_, _) => return
+            .Image(_, _, _, _) | .Movie(_, _) | .Reading(_) => return
         }
         v.text("label", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
         if g.stage is .Waiting(id) {
@@ -179,10 +185,13 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
         if g.stage is .Loading(_, .Some(share)) {
             kit.progress(mut v, "progress", "Loading", .Some(share), kit.Progress { w: 220.0 }, p)
         }
-        if g.stage is .Unsupported(_) {
+        if g.stage is .Unsupported(_) | .Unreadable(_, _) {
+            if std.os.target_os() == 1 {
+                kit.button(mut v, "look", "Open in Quick Look", kit.Button {}, p, .Panel(.QuickLook))
+            }
             kit.button(mut v, "saveAs", "Save As…", kit.Button {}, p, .SaveAs)
         }
-        if g.stage is .Failed(_) { kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry) }
+        if g.stage is .Failed(_) | .Unreadable(_, _) { kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry) }
     }
 }
 priv fn Gallery.tools(

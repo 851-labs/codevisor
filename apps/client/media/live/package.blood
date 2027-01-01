@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.media" }
-        Dep { name: "client.saving", caps: [.Clock, .Fs, .Process], allow_ffi: true }
+        Dep { name: "client.saving", caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
         Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
     ]

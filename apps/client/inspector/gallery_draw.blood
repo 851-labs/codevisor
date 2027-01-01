@@ -138,6 +138,9 @@ priv fn Gallery.tile(
                 let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
                 let short = kit.truncate_if_needed(mut v, why, p.font(.Caption), side, .Tail)
                 v.text("reason", short ?? why.clone(), ink)
+                let open: Msg = .Gallery(.Preview(i, kit.hit_id(v.scope_id().child("original")), machine.clone()))
+                let b = kit.Button { size: .Small, max_w: side, accessibility_label: "Open original $name" }
+                kit.button(mut v, "original", "Open", b, p, move open)
                 let retry: Msg = .Gallery(.Retry(item.attachment.file_id.clone()))
                 kit.button(mut v, "again", "Try Again", kit.Button { size: .Small, max_w: side }, p, move retry)
             } else { kit.spinner(mut v, "spinner", "Loading $name", 16.0, p) }
