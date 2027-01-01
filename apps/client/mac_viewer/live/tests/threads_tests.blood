@@ -20,7 +20,7 @@ priv enum Ask { Look, End }
 }
 
 priv fn walk(mut s: Stream, t: Threads, jobs: std.sync.Receiver<Ask>) -> Vec<str> needs {
-    std.sys.Poll, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
+    std.sys.Poll, std.sys.Random, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
 } {
     let seen: Vec<str> = []
     if s.event() is .Some(.Desktop(.Connection(.Failed(.CantReach)))) { seen.push("failed") }
