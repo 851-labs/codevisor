@@ -1,7 +1,9 @@
 import { appendFile } from "node:fs/promises"
 
+import { botsOn, botThreads, conversation } from "./bots.mjs"
 import { feedFile, feedPage, feedPost, people } from "./feed.mjs"
 import { fileEntries, uploadedFile, workspaceLinks, workspaceMedia } from "./files.mjs"
+import { paneAnswer, terminalReplay } from "./panes.mjs"
 import {
   capabilities,
   chatsOn,
@@ -18,6 +20,7 @@ import {
   workspaceGit
 } from "./records.mjs"
 import { settingsRoutes, syncedSettings } from "./settings.mjs"
+import { newSandbox, sandboxLog } from "./setup.mjs"
 import { detailsOf, transcriptOf } from "./transcripts.mjs"
 import { account, ago, appVersion, latestAppVersion, projects } from "./world.mjs"
 
@@ -42,6 +45,7 @@ const accountRecords = (harnessId, emails) =>
 
 const chatRoutes = {
   open: openedSession,
+  conversation,
   transcript: (chat) => transcriptOf(chat, eventCursor),
   "usage-limits": usageLimits,
   context: sessionContext,
@@ -84,7 +88,7 @@ const plainRoutes = {
   "/v1/machine/stats": machineStats,
   "/v1/events/cursor": () => ({ cursor: eventCursor }),
   "/v1/cloud": (machine) => ({ connected: true, deviceId: machine.deviceId }),
-  "/v1/bots": () => ({ bots: [] }),
+  "/v1/bots": (machine) => botsOn(machine).map((bot) => bot.record),
   "/v1/feed": feedPage,
   "/v1/feed/people": () => ({ people }),
   ...settingsRoutes,
@@ -95,7 +99,12 @@ const plainRoutes = {
     installing: [],
     blocked: []
   }),
-  "/v1/composer-skills": () => ({ skills: [] }),
+  "/v1/composer-skills": () => ({
+    skills: [
+      { name: "review", description: "Review the current changes", builtin: false },
+      { name: "test", description: "Check the tests", builtin: false }
+    ]
+  }),
   "/v1/plugins/events/subscriptions": () => ({ subscriptions: [] })
 }
 
@@ -153,6 +162,31 @@ const fileAnswer = (url) => {
 
 const answer = async (machine, url, request) => {
   const path = url.pathname
+  if (path === "/v1/terminals")
+    return { terminalId: "picker", websocketPath: "/v1/terminals/picker/ws", nextOutputSeq: 2 }
+  if (path === "/reference/browser")
+    return new Response(
+      '<!doctype html><meta name="color-scheme" content="light dark"><title>Emoji picker</title><main style="font:20px system-ui;max-width:540px;margin:15% auto"><h1>Emoji picker</h1><p>Find a symbol by name.</p><p>👋 🖐 ✋ 👍 👏</p></main>',
+      { headers: { "content-type": "text/html; charset=utf-8" } }
+    )
+  const pane = paneAnswer(url)
+  if (pane !== undefined) return pane
+  if (machine.sandbox && path === "/v1/sandboxes") {
+    if (request.method === "POST") {
+      machine.instance = newSandbox(await request.json(), machine.sandbox)
+      for (const socket of machine.listeners ?? []) sendSetup(socket)
+      return machine.instance
+    }
+    return machine.instance ? [machine.instance] : []
+  }
+  if (
+    machine.instance &&
+    path === "/v1/sandboxes/" + machine.instance.id &&
+    request.method === "DELETE"
+  ) {
+    delete machine.instance
+    return new Response(null, { status: 204 })
+  }
   if (path === "/v1/agents" && request.method === "GET") return { items: [] }
   const branchList = path.match(/^\/v1\/projects\/([^/]+)\/git\/branches$/)
   if (branchList) {
@@ -162,6 +196,22 @@ const answer = async (machine, url, request) => {
         { remote: "origin", branch: "main", isDefault: true },
         { remote: "origin", branch: project.branch, isDefault: false }
       ]
+    }
+  }
+  if (path === "/v1/fs/list") {
+    const requested = url.searchParams.get("path")
+    const root = requested && requested !== "~" ? requested : "/sample"
+    const names =
+      url.searchParams.get("showHidden") === "true"
+        ? ["orchard", "atlas", ".hidden"]
+        : ["orchard", "atlas"]
+    return {
+      path: root,
+      parent: root === "/sample" ? null : "/sample",
+      entries:
+        root === "/sample"
+          ? names.map((name) => ({ name, path: `/sample/${name}`, isGitRepo: true }))
+          : []
     }
   }
   if (path === "/v1/fs/entries") return fileEntries(url.searchParams.get("path"))
@@ -187,6 +237,7 @@ const answer = async (machine, url, request) => {
     chatAnswer(machine, path),
     workspaceAnswer(machine, path),
     accountsAnswer(machine, path),
+    botThreads(machine, path) ?? notFound,
     feedPost(path) ?? notFound,
     (await feedFile(path)) ?? notFound
   ]
@@ -207,14 +258,37 @@ const keepalive = ({ data: { since, machine } }) => ({
 
 const sendKeepalive = (socket) => socket.send(JSON.stringify(keepalive(socket)))
 
+function sendSetup(socket) {
+  const { machine } = socket.data
+  if (!machine.instance) return
+  for (const [i, step] of machine.instance.steps.entries()) {
+    socket.send(
+      JSON.stringify({
+        ...keepalive(socket),
+        id: eventCursor + i + 1,
+        kind: "sandbox.setup",
+        subjectId: machine.instance.id,
+        payload: { stage: step.stage, line: sandboxLog[i], stream: "stdout" }
+      })
+    )
+  }
+}
+
 const sockets = {
   open(socket) {
+    if (socket.data.terminal) socket.send(JSON.stringify(terminalReplay))
     if (!socket.data.isEventStream) return
+    if (socket.data.machine.sandbox && socket.data.shell) {
+      const listeners = (socket.data.machine.listeners ??= new Set())
+      listeners.add(socket)
+      sendSetup(socket)
+    }
     sendKeepalive(socket)
     socket.data.timer = setInterval(() => sendKeepalive(socket), keepaliveMilliseconds)
   },
   message() {},
   close(socket) {
+    socket.data.machine.listeners?.delete(socket)
     clearInterval(socket.data.timer)
   }
 }
@@ -222,6 +296,8 @@ const sockets = {
 const socketData = (machine, url) => ({
   machine,
   since: Number(url.searchParams.get("since") ?? eventCursor),
+  shell: url.pathname === "/v1/events/socket",
+  terminal: url.pathname === "/v1/terminals/picker/ws",
   isEventStream: url.pathname.endsWith("/events/socket")
 })
 

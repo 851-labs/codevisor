@@ -1,3 +1,4 @@
+import { worktreeActivity } from "./setup.mjs"
 import { ago, demoId } from "./world.mjs"
 
 const startedAgo = 20 * 60
@@ -333,15 +334,17 @@ export const transcriptOf = (chat, eventCursor) => {
   const turns = turnsOf(chat)
   const { pendingQuestion, pendingPlanApproval, goal, sessionPlan } = turns.at(-1)
   return {
-    items: turns.flatMap((turn, index) => [
-      promptItem(chat, turn, index),
-      replyItem(chat, turn, index)
-    ]),
+    items: chat.worktree
+      ? [promptItem(chat, turns[0], 0)]
+      : turns.flatMap((turn, index) => [
+          promptItem(chat, turn, index),
+          replyItem(chat, turn, index)
+        ]),
     hasMore: false,
     hasNewer: false,
     eventCursor,
     stateUpdates: [],
-    setupActivities: [],
+    setupActivities: chat.worktree ? [worktreeActivity(chat.worktree)] : [],
     ...(pendingPlanApproval && { pendingPlanApproval }),
     ...(sessionPlan && { sessionPlan }),
     ...(goal && { goal }),

@@ -1,5 +1,6 @@
 import { basename } from "node:path"
 
+import { botChats } from "./bots.mjs"
 import { hasExample, transcriptOf } from "./transcripts.mjs"
 import {
   account,
@@ -162,9 +163,25 @@ const tabRecords = (chat) =>
 export const chatsOn = (machine) =>
   machine.emptyProjects
     ? []
-    : chats
+    : [...chats, ...botChats(machine)]
         .filter((chat) => chat.project.machine === machine.deviceId)
         .map((chat) => {
+          if (machine.panes && chat.title === "Add skin tones to the picker")
+            return {
+              ...chat,
+              tabs: [
+                { kind: "terminal" },
+                { kind: "browser", address: machine.previewURL },
+                { kind: "file", path: "logo.png" },
+                { kind: "file", path: "Northern.mp4" }
+              ]
+            }
+          if (machine.worktree && chat.title === "Cache prompt prefixes between runs")
+            return {
+              ...chat,
+              worktree: machine.worktree,
+              state: machine.worktree === "failed" ? "errored" : "inProgress"
+            }
           if (!machine.examples) return chat
           if (chat.title === "Add an RSS feed to the blog") return { ...chat, archived: true }
           if (!hasExample(chat)) return chat
@@ -277,6 +294,7 @@ export const capabilities = (machine) => ({
     harness,
     modes: null,
     configOptions,
+    skills: { invocationPrefix: "/", commands: ["compact", "fork"], skills: [] },
     supportsGoals: true,
     supportsSteering: true
   }))
