@@ -27,14 +27,14 @@ enum ClientCacheSchema {
       }
       try database.execute(ClientCacheTables.createSql)
       try database.execute(ClientCacheTables.activitySql)
-      try database.run(writeVersionSql, bindings: [.text(versionKey), .text(String(version))])
+      try database.setMetadata(String(version), forKey: versionKey)
     }
   }
 
   private static let versionKey = "client_cache.schema_version"
 
   private static func storedVersion(in database: ClientDatabase) throws -> Int? {
-    try database.queryText(readVersionSql, bindings: [.text(versionKey)]).flatMap(Int.init)
+    try database.metadata(forKey: versionKey).flatMap(Int.init)
   }
 
   private static func existingCacheTables(in database: ClientDatabase) throws -> [String] {
@@ -49,11 +49,6 @@ enum ClientCacheSchema {
 
   private static let createMetadataSql =
     "CREATE TABLE IF NOT EXISTS client_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-  private static let readVersionSql = "SELECT value FROM client_metadata WHERE key = ?"
-  private static let writeVersionSql = """
-    INSERT INTO client_metadata (key, value) VALUES (?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    """
   private static let cacheTablesSql =
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cache\\_%' ESCAPE '\\'"
 }

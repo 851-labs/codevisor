@@ -17,6 +17,7 @@ public struct UpdateGuard: Sendable {
     }
   }
 
+  public static let openedByBuildKey = "update_guard.opened_by_build"
   private static let feedElement = "codevisor:guarded"
   private static let serverAgent = "com.851labs.Codevisor.ServerAgent"
   private static let announcedReturnKey = "CodevisorAnnouncedReturnFromBuild"
@@ -51,8 +52,7 @@ public struct UpdateGuard: Sendable {
   }
 
   public func prepare(from oldBuild: Int, to newBuild: Int, process: Int32 = getpid()) async throws {
-    let helper = application.appendingPathComponent("Contents/Helpers/codevisor-update")
-    guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw Failure.helperMissing }
+    guard isBundled else { throw Failure.helperMissing }
     let plan = home.appendingPathComponent("plan.json")
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     try JSONEncoder().encode(makePlan(from: oldBuild, to: newBuild, process: process)).write(to: plan, options: .atomic)
@@ -65,6 +65,11 @@ public struct UpdateGuard: Sendable {
     guard result.exitCode == 0 else {
       throw Failure.refused(result.standardError.trimmingCharacters(in: .whitespacesAndNewlines))
     }
+  }
+
+  public func markAsOpened(_ database: ClientDatabase, by build: String) throws {
+    guard isBundled, try database.metadata(forKey: Self.openedByBuildKey) != build else { return }
+    try database.setMetadata(build, forKey: Self.openedByBuildKey)
   }
 
   public func rulesOut(_ build: Int) -> Bool {
@@ -89,6 +94,10 @@ public struct UpdateGuard: Sendable {
   }
 
   private var recordURL: URL { home.appendingPathComponent("update.json") }
+
+  private var helper: URL { application.appendingPathComponent("Contents/Helpers/codevisor-update") }
+
+  private var isBundled: Bool { FileManager.default.isExecutableFile(atPath: helper.path) }
 
   private func makePlan(from oldBuild: Int, to newBuild: Int, process: Int32) -> Plan {
     Plan(

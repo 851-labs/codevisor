@@ -1,3 +1,4 @@
+import CodevisorCore
 import Foundation
 import Testing
 
@@ -106,6 +107,23 @@ struct UpdateGuardTests {
     try folders.writeRecord(build: 2, state: state)
     #expect(folders.updateGuard().claimReturnNotice(defaults: defaults) == expected)
     #expect(!folders.updateGuard().claimReturnNotice(defaults: defaults))
+  }
+
+  @Test("Only a version with the helper says that it opened the data")
+  func marksTheDataItOpened() throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    let database = try ClientDatabase(url: folders.root.appendingPathComponent("client.sqlite"))
+    try database.migrate()
+
+    try folders.updateGuard().markAsOpened(database, by: "1")
+    #expect(try database.metadata(forKey: UpdateGuard.openedByBuildKey) == nil)
+
+    try folders.installHelper("")
+    for build in ["2", "3", "3"] {
+      try folders.updateGuard().markAsOpened(database, by: build)
+      #expect(try database.metadata(forKey: UpdateGuard.openedByBuildKey) == build)
+    }
   }
 
   @Test("Without a record every build is fine")
