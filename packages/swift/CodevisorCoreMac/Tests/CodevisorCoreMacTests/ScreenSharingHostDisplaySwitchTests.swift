@@ -231,7 +231,10 @@ struct ScreenSharingHostDisplaySwitchTests {
   @Test func theHostAnswersADisplaySwitchTheWayTheConnectionCoresFakeHostDoes() async throws {
     try await Fixture.run { mac in
       mac.displays = [Fixture.main, Fixture.side]
-      let fake = FakeHost(abilities: [ServerScreenSharingReply.appSessions, ServerScreenSharingReply.displaySwitch])
+      let fake = FakeHost(abilities: [
+        ServerScreenSharingReply.appSessions, ServerScreenSharingReply.displaySwitch,
+        ServerScreenSharingReply.videoCodecs,
+      ])
       fake.displays = [Fixture.main, Fixture.side]
       var asked = ServerScreenSharingRequest(
         operation: .capabilities, workspaceId: UUID(), paneId: UUID(), viewerId: UUID())
