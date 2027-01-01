@@ -5,13 +5,10 @@
 - [ ] (M) Recover unsaved text after quitting, a crash or an update, including drafts left by the Swift app. Keep it separate from the last saved file.
 - [ ] (S) Recognize a temporary tab by its italics, keep it with a double-click and hide tab actions in tabless bot workspaces. waits for client-sidebar
 - [ ] (M) Keep my cursor, selection, undo history and unsaved text through pane moves and renames, including while the new path loads.
-- [ ] (M) Type through autosave, a stale refresh and a disconnect on a real machine. Save the newest edits, retry failures and see the saved indicator clear when I undo back to disk.
-- [ ] (M) Notice a change on disk before I save or reload, including when I switch back to an open file.
+- [ ] (M) Keep typing through a disconnect and retry an interrupted save on a real machine.
 - [ ] (M) Wait a second through atomic replacements, then offer Restore File for a genuinely missing document.
-- [ ] (S) Tell why draft and sent attachments are read-only and stop editing when a file changes to an unsupported type.
-- [ ] (S) Use Find, Show Replace, replace selection, Go to Line, clipboard and undo commands in just the focused editor, including after changing splits.
+- [ ] (S) Tell why draft and sent attachments are read-only.
 - [ ] (M) Reach transfers from File Actions and preview formats other than Markdown.
-- [ ] (M) Select text by dragging, a word with a double click and a line with a triple click. Delete removes the letter after the cursor. Move and delete by word with Option on a Mac and with Ctrl on PCs, where Ctrl+Left goes to the start of the line now.
 
 ## Open and edit
 
