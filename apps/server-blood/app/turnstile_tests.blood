@@ -1,0 +1,71 @@
+namespace server.app
+
+priv linear struct Guest { turnstile: Turnstile, inside: std.sync.Shared<std.sync.Mutex<Visits>> }
+
+priv struct Visits { now: u64, most: u64, total: u64 }
+
+priv const GUESTS: u64 = 8
+priv const VISITS: u64 = 400
+
+priv fn Guest.visit(guest: Guest) {
+    for _ in 0..VISITS {
+        guest.turnstile.enter()
+        guest.inside.with_mutex({ mut visits =>
+            visits.now += 1
+            visits.most = std.num.max(visits.most, visits.now)
+            visits.total += 1
+        })
+        guest.inside.with_mutex({ mut visits => { visits.now -= 1 } })
+        guest.turnstile.leave()
+    }
+}
+
+priv fn Guest.leave(move guest: Guest) {
+    let Guest { turnstile, inside } = move guest
+    Turnstile.release(move turnstile)
+    std.sync.Shared.release_mutex(move inside)
+}
+
+test "everybody gets in, and never two at once" {
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys } {
+        let turnstile = Turnstile.new()
+        defer Turnstile.release(move turnstile)
+        let inside = std.sync.Shared.new_mutex(Visits { now: 0, most: 0, total: 0 })
+        defer std.sync.Shared.release_mutex(move inside)
+        let crew = server.processes.Crew.new()
+        for _ in 0..GUESTS {
+            crew.keep(std.sys.Thread.spawn<Guest, ()>(move Guest { turnstile: turnstile.share(), inside: inside.share() }, std.sys.Thread.Options {}, |move guest| {
+                guest.visit()
+                Guest.leave(move guest)
+            }), { move guest => Guest.leave(move guest) })
+        }
+        server.processes.Crew.release(move crew)
+
+        let visits: Visits = inside.with_mutex({ mut known => known.clone() })
+
+        assert visits.most == 1
+        assert visits.total == GUESTS * VISITS
+    }
+}
+
+test "whoever was overtaken often enough goes next" {
+    provide { std.sys.Host } {
+        let turnstile = Turnstile.new()
+        defer Turnstile.release(move turnstile)
+        let calls = std.sync.Channel.unbounded<Call>()
+        defer std.sync.Channel.release(move calls)
+        turnstile.enter()
+        let place: Option<u64> = turnstile.state.with_mutex({ mut turns => turns.takes_or_waits(calls.sink()) })
+        let id = place ?? 0
+        for _ in 0..MOST_OVERTAKEN {
+            turnstile.leave()
+            turnstile.enter()
+            assert !turnstile.state.with_mutex({ mut turns => turns.tries_again(id) })
+        }
+
+        turnstile.leave()
+
+        assert !turnstile.state.with_mutex({ mut turns => turns.takes() })
+        assert turnstile.state.with_mutex({ mut turns => turns.waiting.len() }) == 0
+    }
+}

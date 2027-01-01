@@ -4,7 +4,7 @@ pub struct Runtime { pub chats: Vec<server.values.Value>, pub terminals: Vec<str
 
 pub fn capture_runtime(app: server.app.App, workspace: server.values.Value) -> Runtime needs { server.app.AppHost } fails { server.db.Failure } {
     let id = workspace.said("id")
-    let chats = [chat.clone() for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_in_workspace(chat, id)]
+    let chats = app.reading({ mut db => server.workspaces.sessions_in(mut db, id)? })?
     for chat in chats { server.turns.forget(app, chat.said("id"))? }
     Runtime { chats, terminals: terminal_keys(app, [id])? }
 }
@@ -38,7 +38,7 @@ pub fn close_agent(app: server.app.App, agent: str) needs { server.app.AppHost }
 pub fn terminal_keys(app: server.app.App, workspaces: Vec<str>) -> Vec<str> needs { server.app.AppHost } fails { server.db.Failure } {
     let wanted = [std.text.lower(id) for id in workspaces]
     let keys: Vec<str> = []
-    for pane in app.with_store({ mut store => server.workspaces.panes(mut store.db)? })? {
+    for pane in app.reading({ mut db => server.workspaces.panes(mut db)? })? {
         if !wanted.contains(std.text.lower(pane.said("workspaceId"))) { continue }
         if pane.is_text("paneType", "terminal") && pane.has("resourceId") { keys.push(pane.said("resourceId")) }
     }

@@ -95,11 +95,9 @@ priv fn has_worktree(app: server.app.App, checkout: server.values.Value) -> bool
 }
 
 priv fn move_chats(app: server.app.App, checkout: str, name: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chats = [chat.said("id") for chat in app.reading({ mut db => server.workspaces.sessions_on(mut db, checkout)? })?]
     app.with_store({ mut store =>
-        for chat in server.workspaces.sessions(mut store.db)? {
-            if chat.said("checkoutId") != checkout { continue }
-            let _ = server.workspaces.update_session(mut store.db, chat.said("id"), server.values.object().with_text("worktreeName", name))?
-        }
+        for chat in chats { let _ = server.workspaces.update_session(mut store.db, chat, server.values.object().with_text("worktreeName", name))? }
     })?
 }
 

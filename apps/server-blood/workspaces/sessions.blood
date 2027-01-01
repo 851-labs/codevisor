@@ -37,6 +37,12 @@ priv const SET_ALL_SELECTIONS: str = "update sessions set config_selections = ?,
 
 pub fn sessions(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { session_summaries(mut db, NEWEST_SESSIONS, [])? }
 
+pub fn sessions_in(mut db: server.db.Database, workspace: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { session_summaries(mut db, "where sessions.workspace_id = ? $NEWEST_SESSIONS", [sql.text(server.db.canonical_id(workspace))])? }
+
+pub fn sessions_on(mut db: server.db.Database, checkout: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { session_summaries(mut db, "where sessions.checkout_id = ? $NEWEST_SESSIONS", [sql.text(checkout)])? }
+
+pub fn sessions_created_by(mut db: server.db.Database, agent: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { session_summaries(mut db, "where sessions.created_by_agent_id = ? $NEWEST_SESSIONS", [sql.text(server.db.canonical_id(agent))])? }
+
 pub fn create_session(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
     let at = server.db.now()
     let id = std.text.ascii_lower_str(request.owned("id") ?? server.db.new_id())

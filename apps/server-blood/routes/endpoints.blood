@@ -5,7 +5,7 @@ priv const FEATURES: str = "browser-proxy-v1 browser-http-proxy-v1 browser-state
 priv const CHAT_FEATURES: str = "session-event-stream-v1 transcript-pagination-v1 transcript-details-v1 bots-v1 bot-projects-v1 bot-archive-v1 bot-fork-v1 bot-fork-machines-v1 bot-projectless-v1 bot-panes-v1 project-machine-setup-v1 project-clone-access-v1"
 
 fn first_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Gone, server.db.Failure } {
-    if request.is("GET", "/v1/navigation") { return .Some(server.http.ok(app.with_store({ mut store => server.workspaces.navigation_snapshot(mut store.db)? })?)) }
+    if request.is("GET", "/v1/navigation") { return .Some(server.http.ok(app.reading({ mut db => server.workspaces.navigation_snapshot(mut db)? })?)) }
     if request.is("GET", "/v1/events") { return .Some(stream_events(app, request, mut connection)?) }
     .None
 }

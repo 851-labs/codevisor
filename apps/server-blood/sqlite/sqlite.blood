@@ -1,11 +1,13 @@
 namespace server.sqlite
 
-@derive(Copy, Eq) pub enum OpenOptions { Configured, KeepSettings, ReadOnly, Lease }
+@derive(Copy, Eq) pub enum OpenOptions { Configured, KeepSettings, ReadOnly, Lease, LogKeeping }
 
 fn OpenOptions.busy_ms(mode: OpenOptions) -> i32 {
     match mode {
         .Configured | .KeepSettings | .ReadOnly => 5000,
         .Lease => 0,
+        // Everybody waits while it waits for readers.
+        .LogKeeping => 10,
     }
 }
 

@@ -3,21 +3,21 @@ namespace server.projects
 pub fn add_project(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
     let wanted = request.clone()
     if request.owned("repoUrl") is .None { wanted = wanted.with_some_text("repoUrl", folder_origin(app, request.said("folderPath"))?) }
-    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+    app.with_store({ mut store => store.atomic({ mut store =>
         let project = server.workspaces.create_project(mut store.db, wanted)?
         let _ = store.say("project.created", project.said("id"), project)?
         project
-    })? })
+    })? })?
 }
 
 pub fn scratch_project(app: server.app.App, id: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let name = claimed_folder(app)?
     let request = server.values.object().with_some_text("id", id).with_text("folderPath", server.files.join(app.settings.scratch_root(), name)).with_text("name", name)
-    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+    app.with_store({ mut store => store.atomic({ mut store =>
         let project = server.workspaces.create_project(mut store.db, request)?
         let _ = store.say("project.created", project.said("id"), project)?
         project
-    })? })
+    })? })?
 }
 
 pub fn undo_scratch_project(app: server.app.App, project: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {

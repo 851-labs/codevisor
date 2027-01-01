@@ -8,7 +8,7 @@ pub fn roster_changed(app: server.app.App) needs { server.app.AppHost } {
 }
 
 pub fn broadcast_roster(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
-    let bots = [listed(bot) for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })? if !bot.is_on("isArchived")]
+    let bots = [listed(bot) for bot in app.reading({ mut db => server.bots.bots(mut db)? })? if !bot.is_on("isArchived")]
     server.fleet.tell_machines(app, "bots", ROSTER_PATH, server.values.object().with("bots", server.values.list(bots)))?
 }
 

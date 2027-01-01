@@ -103,7 +103,7 @@ fn tell_changed(app: server.app.App, bot: server.values.Value) needs { server.ap
 
 priv fn claimed_slug(app: server.app.App, name: str) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     server.storage.require_connected(app)?
-    let taken = [server.files.name_of(bot.said("rootPath")) for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })?]
+    let taken = [server.files.name_of(bot.said("rootPath")) for bot in app.reading({ mut db => server.bots.bots(mut db)? })?]
     let request = server.values.object()
         .with_text("root", app.settings.bots_root())
         .with("alsoTakenIn", server.values.texts([app.settings.old_bots_root()]))

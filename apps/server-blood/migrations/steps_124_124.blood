@@ -2,7 +2,7 @@ namespace server.migrations
 
 priv fn steps_124_124() -> Vec<Migration> {
     [
-        Migration { id: 124, name: "compact fleet updates and index expiry", script: """
+        Migration { id: 124, name: "compact fleet updates and index expiry", leftovers: .Impossible, script: """
             create index fleet_outbox_created on fleet_outbox(created_at);
             create index fleet_deliveries_received on fleet_deliveries(received_at);
             create index fleet_outbox_updates on fleet_outbox(machine_id, path);

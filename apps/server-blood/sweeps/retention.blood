@@ -67,7 +67,7 @@ priv fn expire_all(app: server.app.App) needs { server.app.AppHost } fails { ser
 }
 
 priv fn remove_expired_bots(app: server.app.App, policy: Policy) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })? {
+    for bot in app.reading({ mut db => server.bots.bots(mut db)? })? {
         if !policy.has_expired(bot) || app.is_closing() { continue }
         let .Some(now) = current_policy(app)? else { return }
         let .Some(latest) = app.with_store({ mut store => server.bots.bot(mut store.db, bot.said("id"))? })? else { continue }
@@ -85,8 +85,8 @@ priv fn remove_expired_bots(app: server.app.App, policy: Policy) needs { server.
 }
 
 priv fn delete_expired_chats(app: server.app.App, policy: Policy) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let homes = [bot.said("projectId") for bot in app.with_store({ mut store => server.bots.bots(mut store.db)? })?]
-    for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? {
+    let homes = [bot.said("projectId") for bot in app.reading({ mut db => server.bots.bots(mut db)? })?]
+    for chat in app.reading({ mut db => server.workspaces.sessions(mut db)? })? {
         if homes.contains(chat.said("projectId")) || !policy.has_expired(chat) || app.is_closing() { continue }
         let .Some(now) = current_policy(app)? else { return }
         log_trouble("delete an old chat", try { delete_if_expired(app, chat.said("id"), now)?

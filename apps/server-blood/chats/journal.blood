@@ -53,6 +53,7 @@ pub fn read_batch(mut db: server.db.Database, since: i64, session: Option<str>) 
     let floor = journal.floor(mut db)?
     let cursor = journal.cursor(mut db, floor)?
     if since < floor || since > cursor { return snapshot_required(cursor) }
+    if since == cursor { return Batch { events: [], cursor, requires_snapshot: false } }
 
     let pending = journal.sizes(mut db, SIZES_AFTER, SESSION_SIZES_AFTER, [.Int(since), .Int(MOST_REPLAY_ROWS + 1)])?
     if is_too_big(pending) { return snapshot_required(cursor) }

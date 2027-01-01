@@ -1,8 +1,10 @@
 namespace server.delivery
 
+pub struct Incoming { pub event: server.values.Value, pub receipt: Receipt }
+
 pub struct Receipt { pub journal: str, pub route: str, pub seq: u64 }
 
-priv enum Change {
+enum Change {
     Nothing,
     Plain { event: server.values.Value },
     Usage { event: server.values.Value, tokens: server.values.Value },
@@ -18,6 +20,19 @@ pub fn apply_event(app: server.app.App, session: str, event: server.values.Value
     report_failure(app, session, event)
     if closed.len() > 0 { capture_texts(app, session, closed)? }
 }
+
+/// Events of one chat, in their order. Only the last may end a turn, because that looks at what the others saved.
+pub fn apply_events(app: server.app.App, session: str, events: Vec<Incoming>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let entries = [Entry { change: prepared(app, session, one.event), receipt: .Some(one.receipt.clone()) } for one in events]
+    let closed = save_together(app, session, entries)?
+    for one in events {
+        note_saved(app, session, one.event)
+        report_failure(app, session, one.event)
+    }
+    if closed.len() > 0 { capture_texts(app, session, closed)? }
+}
+
+pub fn ends_turn(event: server.values.Value) -> bool { event.record("payload").is_text("turnState", "ended") }
 
 priv fn report_failure(app: server.app.App, session: str, event: server.values.Value) needs { server.app.AppHost } {
     let payload = payload_of(event)
@@ -71,7 +86,7 @@ priv fn open_rewrites(app: server.app.App, session: str) -> Vec<Rewrite> needs {
     text_rewrites(app, session, texts)?
 }
 
-priv fn saved(mut store: server.app.Store, server_id: str, session: str, change: Change, receipt: Option<Receipt>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+fn saved(mut store: server.app.Store, server_id: str, session: str, change: Change, receipt: Option<Receipt>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
     let closed: Vec<server.values.Value> = []
     match change {
         .Nothing => {},

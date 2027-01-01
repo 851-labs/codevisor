@@ -18,7 +18,7 @@ pub fn reconcile(app: server.app.App) needs { server.app.AppHost } {
     if !server.storage.is_connected(app) { return }
     let problem = try {
         let env = server.projects.git_environment(app)?
-        let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+        let projects = app.reading({ mut db => server.workspaces.projects(mut db)? })?
         for project in projects { finish_pending(app, project, env)? }
         for project in projects { drop_vanished(app, project)? }
         archive_stranded(app)?
@@ -75,13 +75,15 @@ priv fn drop_vanished(app: server.app.App, project: server.values.Value) needs {
     if worktrees.len() == 0 { return }
     let present = app.runner.checkouts("existingPaths", [server.values.texts([known.said("path") for known in worktrees])])?.texts()
     for worktree in worktrees {
+        // One that is being made right now has no folder yet.
+        if worktree.said("createdAt") >= app.settings.started_at { continue }
         if present.contains(worktree.said("path")) || archived.contains(std.text.lower(worktree.said("id"))) { continue }
         app.with_store({ mut store => server.workspaces.delete_worktree(mut store.db, worktree.said("id"))? })?
     }
 }
 
 priv fn archive_stranded(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? {
+    for workspace in app.reading({ mut db => server.workspaces.workspaces(mut db)? })? {
         let .Some(root) = workspace.owned("rootDirectory") else { continue }
         if !workspace.is_on("isArchived") { continue }
         let is_stranded = false

@@ -72,21 +72,21 @@ pub fn restore_worktrees(app: server.app.App, workspace: server.values.Value) ->
 pub struct RestoredWorkspace { pub workspace: server.values.Value, pub has_files: bool, pub is_changed: bool }
 
 pub fn marked_archived(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
-    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+    app.with_store({ mut store => store.atomic({ mut store =>
         let archived = server.workspaces.update_workspace(mut store.db, id, server.values.object().with_flag("isArchived", true))?
         let _ = store.say("workspace.updated", archived.said("id"), archived)?
         archived
-    })? })
+    })? })?
 }
 
 fn ticket_of(about: server.values.Value) -> u64 { (about.number_of("ticket") ?? 0.0).to_u64() }
 
 fn chat_checkouts(app: server.app.App, workspace: server.values.Value, chats: Option<Vec<server.values.Value>>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     let id = workspace.said("id")
-    let held = chats ?? [chat.clone() for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_in_workspace(chat, id)]
+    let held = chats ?? app.reading({ mut db => server.workspaces.sessions_in(mut db, id)? })?
     let ids: Vec<str> = [chat.said("checkoutId") for chat in held if chat.has("checkoutId")]
     let found: Vec<server.values.Value> = []
-    for checkout in app.with_store({ mut store => server.workspaces.checkouts(mut store.db)? })? {
+    for checkout in app.reading({ mut db => server.workspaces.checkouts(mut db)? })? {
         let key = checkout.said("id")
         if !ids.contains(key) || checkout.said("serverId") != app.settings.id || !checkout.has("worktreeName") { continue }
         if workspace.owned("defaultCheckoutId") != .Some(key) { found.push(checkout.clone()) }

@@ -2,7 +2,7 @@ namespace server.migrations
 
 priv fn steps_123_123() -> Vec<Migration> {
     [
-        Migration { id: 123, name: "keep the feed's posts, likes and deletions", script: """
+        Migration { id: 123, name: "keep the feed's posts, likes and deletions", leftovers: .Impossible, script: """
             create table if not exists feed_posts (
               id text primary key,
               root_id text not null,

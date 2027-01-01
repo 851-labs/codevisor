@@ -24,7 +24,7 @@ pub fn delete_session(app: server.app.App, chat: str) needs { server.app.AppHost
     app.with_store({ mut store => server.workspaces.delete_session(mut store.db, chat)? })?
     let _ = app.say("session.deleted", chat, server.values.object().with_text("id", chat))?
     let .Some(id) = workspace else { return }
-    for other in all_sessions(app)? { if other.owned("workspaceId") == .Some(id.clone()) { return } }
+    if app.reading({ mut db => server.workspaces.sessions_in(mut db, id)? })?.len() > 0 { return }
     app.with_store({ mut store => server.workspaces.delete_workspace(mut store.db, id)? })?
     let _ = app.say("workspace.deleted", id, server.values.object().with_text("id", id))?
 }

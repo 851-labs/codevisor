@@ -4,7 +4,7 @@ pub const AGENTS_ARCHIVED_PATH: str = "fleet.agents_archived"
 
 pub fn archive_agents_in(app: server.app.App, workspace: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let id = workspace.said("id")
-    archive_agents_of(app, [chat.said("id") for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_in_workspace(chat, id)])?
+    archive_agents_of(app, [chat.said("id") for chat in app.reading({ mut db => server.workspaces.sessions_in(mut db, id)? })?])?
 }
 
 pub fn archive_agents_of(app: server.app.App, creators: Vec<str>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
@@ -15,10 +15,12 @@ pub fn archive_agents_of(app: server.app.App, creators: Vec<str>) needs { server
 
 pub fn archive_children(app: server.app.App, creators: Vec<str>, machine: str) -> u64 needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let ids = [std.text.lower(id) for id in creators]
-    let owned = [chat.clone() for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_owned_by(chat, ids, machine)]
+    let owned: Vec<server.values.Value> = []
+    for id in ids { owned.append_cloned([chat.clone() for chat in app.reading({ mut db => server.workspaces.sessions_created_by(mut db, id)? })? if is_owned_by(chat, ids, machine)]) }
+    if owned.len() == 0 { return 0 }
     let workspaces: Vec<str> = [std.text.lower(chat.said("workspaceId")) for chat in owned if chat.has("workspaceId")]
     let count: u64 = 0
-    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? {
+    for workspace in app.reading({ mut db => server.workspaces.workspaces(mut db)? })? {
         if workspace.is_on("isArchived") || !workspaces.contains(std.text.lower(workspace.said("id"))) { continue }
         archive_child(app, workspace)?
         count += 1
@@ -75,24 +77,25 @@ priv fn archive_child(app: server.app.App, workspace: server.values.Value) needs
 }
 
 priv fn clear_queue(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
-    app.store.with_mutex({ mut store => store.atomic({ mut store =>
+    app.with_store({ mut store => store.atomic({ mut store =>
         let queued = server.chats.queued_prompts(mut store.db, chat)?
         if queued.len() == 0 { return }
         for item in queued { server.chats.delete_prompt(mut store.db, chat, item.said("id"))? }
         server.delivery.write_queue(mut store, chat)?
-    })? })
+    })? })?
 }
 
 priv fn close_tabs(app: server.app.App, is_wanted: (server.values.Value) -> bool) needs { server.app.AppHost } fails { server.db.Failure } {
-    app.store.with_mutex({ mut store => store.atomic({ mut store =>
-        for pane in server.workspaces.panes(mut store.db)? {
-            if !pane.is_text("resourceKind", "session") || !is_wanted(pane) { continue }
+    let tabs = [pane.clone() for pane in app.reading({ mut db => server.workspaces.panes(mut db)? })? if pane.is_text("resourceKind", "session") && is_wanted(pane)]
+    if tabs.len() == 0 { return }
+    app.with_store({ mut store => store.atomic({ mut store =>
+        for pane in tabs {
             let id = pane.said("id")
             let workspace = pane.said("workspaceId")
             server.workspaces.delete_pane(mut store.db, workspace, id)?
             let _ = store.say("workspace.pane.deleted", id, server.values.object().with_text("id", id).with_text("workspaceId", workspace))?
         }
-    })? })
+    })? })?
 }
 
 priv fn reclaim_chat(app: server.app.App, chat: str, waits: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {

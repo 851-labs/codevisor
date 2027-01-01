@@ -27,10 +27,9 @@ fn delete_space(app: server.app.App, id: str) needs { server.app.AppHost } fails
     if server.sessions.workspace_of(app, id)? is .None { return }
     let archived = server.archives.marked_archived(app, id)?
     let runtime = server.archives.capture_runtime(app, archived)?
+    let chats = [chat.said("id") for chat in app.reading({ mut db => server.workspaces.sessions_in(mut db, id)? })?]
     app.with_store({ mut store => store.atomic({ mut store =>
-        for chat in server.workspaces.sessions(mut store.db)? {
-            if server.archives.is_in_workspace(chat, id) { server.workspaces.set_session_workspace(mut store.db, chat.said("id"), .None)? }
-        }
+        for chat in chats { server.workspaces.set_session_workspace(mut store.db, chat, .None)? }
         server.workspaces.delete_workspace(mut store.db, id)?
         let _ = store.say("workspace.deleted", id, server.values.object().with_text("id", id))?
     })? })?

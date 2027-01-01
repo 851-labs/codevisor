@@ -1,0 +1,37 @@
+/// SQLite keeps new writes in a log beside the database and moves them over from time to time. By itself it does that
+/// inside a save, and everybody waits for the disk. A connection of its own does it without stopping anybody.
+namespace server.db
+
+@derive(Copy) pub struct Log { pub pages: i64, pub moved: i64 }
+
+priv const MOVE_LOG: str = "pragma wal_checkpoint(passive)"
+priv const RESTART_LOG: str = "pragma wal_checkpoint(restart)"
+priv const LEAVE_LOG: str = "pragma wal_autocheckpoint = 0"
+priv const FILE: str = "select file from pragma_database_list where name = 'main'"
+
+pub fn Database.file(mut db: Database) -> Option<str> needs { server.sqlite.Engine } fails { Failure } {
+    let path = db.text(FILE, [])? ?? ""
+    if path == "" { .None } else { .Some(path) }
+}
+
+pub fn log_file(database: str) -> str { "$database-wal" }
+
+pub fn Database.open_for_log(path: str) -> Database needs { server.sqlite.Engine } fails { Failure } { opened_with(path, .LogKeeping, "", Places { root: "" })? }
+
+pub fn Database.leave_log(mut db: Database) needs { server.sqlite.Engine } fails { Failure } { db.script(LEAVE_LOG)? }
+
+pub fn Database.move_log(mut db: Database) -> Log needs { server.sqlite.Engine } fails { Failure } {
+    let .Some(row) = db.row(MOVE_LOG, [])? else { return Log { pages: 0, moved: 0 } }
+    Log { pages: whole_in(row, "log"), moved: whole_in(row, "checkpointed") }
+}
+
+/// Moves the rest and lets the next save start the log from its beginning. Only while nobody writes. False when a reader
+/// still uses the log.
+pub fn Database.restart_log(mut db: Database) -> bool needs { server.sqlite.Engine } fails { Failure } {
+    let .Some(row) = db.row(RESTART_LOG, [])? else { return false }
+    whole_in(row, "busy") == 0
+}
+
+pub fn Log.waiting(log: Log) -> i64 { log.pages - log.moved }
+
+priv fn whole_in(row: server.values.Value, name: str) -> i64 { (row.number_of(name) ?? 0.0).to_i64() }

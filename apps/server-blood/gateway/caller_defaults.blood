@@ -29,7 +29,7 @@ priv fn Run.project_defaults(run: Run, args: server.values.Value) -> Option<serv
 
 priv fn project_source(app: server.app.App, wanted: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     let key = std.text.lower(wanted)
-    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+    for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? {
         if std.text.lower(project.said("id")) != key && std.text.lower(project.said("name")) != key { continue }
         if !project.has("repoUrl") { return .None }
         return .Some(server.values.object().with_copy("name", project).with_copy("repoUrl", project))

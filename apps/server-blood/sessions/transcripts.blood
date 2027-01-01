@@ -10,7 +10,7 @@ fn transcript_reply(app: server.app.App, request: server.http.Request) -> Option
         if q.is_empty() { fail server.http.bad_request("Missing search text") }
         let before = position_in(request.asked("before"))?
         let windowed = request.said("window") == "1"
-        let found = app.with_store({ mut store => server.chats.search_history(mut store.db, chat, q, before, windowed)? })?
+        let found = app.reading({ mut db => server.chats.search_history(mut db, chat, q, before, windowed)? })?
         return .Some(server.http.ok(found))
     }
     if request.id_at("GET", "/v1/sessions/:id/transcript")? is .Some(chat) { return .Some(server.http.ok(transcript_page(app, chat, page_request(request)?)?)) }
@@ -21,14 +21,14 @@ fn transcript_reply(app: server.app.App, request: server.http.Request) -> Option
         let item = found.said("itemId")
         let after = request.asked("after")
         if !server.chats.is_detail_cursor(after) { fail server.http.bad_request("Invalid transcript detail cursor") }
-        let details = app.with_store({ mut store => server.chats.read_details(mut store.db, found.said("id"), item, after.clone())? })?
+        let details = app.reading({ mut db => server.chats.read_details(mut db, found.said("id"), item, after.clone())? })?
         return .Some(server.http.ok(details ?? fail server.http.not_found("Transcript item not found: $item")))
     }
     .None
 }
 
 fn transcript_page(app: server.app.App, chat: str, wanted: server.chats.PageRequest) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
-    with_waits(app, app.with_store({ mut store => server.chats.read_page(mut store.db, chat, wanted)? })?, chat)?
+    with_waits(app, app.reading({ mut db => server.chats.read_page(mut db, chat, wanted)? })?, chat)?
 }
 
 fn page_limit(limit: f64) -> i64 fails { server.http.Refused } {
@@ -40,7 +40,7 @@ pub fn with_waits(app: server.app.App, snapshot: server.values.Value, chat: str)
 
 priv fn with_auto_resume(app: server.app.App, snapshot: server.values.Value, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
     if app.resuming.get(chat) is .Some(progress) { return snapshot.clone().with("autoResume", server.values.object().with_copy("state", progress)) }
-    let .Some(resume) = app.with_store({ mut store => server.chats.auto_resume(mut store.db, chat)? })? else { return snapshot.clone() }
+    let .Some(resume) = app.reading({ mut db => server.chats.auto_resume(mut db, chat)? })? else { return snapshot.clone() }
     if !resume.is_text("state", "waiting") { return snapshot.clone() }
     snapshot.clone().with("autoResume", server.values.object().with_copy_as("resumesAt", resume, "resetsAt"))
 }
@@ -93,7 +93,7 @@ priv fn body_page(app: server.app.App, chat: str, item: str, request: server.htt
     let .Some(key) = request.asked("key") else { fail server.http.bad_request("Invalid transcript body cursor") }
     let .Some(field) = request.asked("field") else { fail server.http.bad_request("Invalid transcript body cursor") }
     let cursor = body_cursor(request.asked("position"))?
-    app.with_store({ mut store => server.chats.read_body_page(mut store.db, chat, item, key, field, cursor.offset())? })? ?? fail server.http.not_found("Transcript body not found")
+    app.reading({ mut db => server.chats.read_body_page(mut db, chat, item, key, field, cursor.offset())? })? ?? fail server.http.not_found("Transcript body not found")
 }
 
 priv fn is_whole(number: f64) -> bool { number.is_finite() && number == number.floor() && number <= LARGEST_WHOLE && number >= -LARGEST_WHOLE }

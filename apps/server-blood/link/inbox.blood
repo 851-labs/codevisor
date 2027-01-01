@@ -6,7 +6,7 @@ pub linear struct Inbox { priv state: std.sync.Shared<std.sync.Mutex<Waiting>>, 
 
 priv linear struct Waiting { routes: Vec<Route>, outstanding: Vec<Outstanding>, journal: str, acked: u64, backlog: u64, newest: u64, opening: Option<Opening>, ready: std.sync.Channel<str> }
 
-priv struct Route { name: str, events: Vec<Arrived>, taken: u64 }
+priv struct Route { name: str, events: Vec<Arrived>, taken: u64, working: u64 }
 
 pub struct Opening { pub journal: str, pub confirmed: u64, pub backlog: u64 }
 
@@ -38,14 +38,29 @@ pub fn Inbox.release(move inbox: Inbox) {
 pub fn Inbox.next_route(inbox: Inbox) -> Option<str> { try inbox.wakes.recv() }
 
 pub fn Inbox.next_event(inbox: Inbox, route: str) -> Option<Arrived> {
+    let next = inbox.next_events(route, 1, { _ => true })
+    if next.len() == 0 { .None } else { .Some(next[0].clone()) }
+}
+
+/// What waits for this route, up to and with the first that `is_last`. Nothing means that the route is over, and the next
+/// event opens it again.
+pub fn Inbox.next_events(inbox: Inbox, route: str, most: u64, is_last: (server.values.Value) -> bool) -> Vec<Arrived> {
     inbox.state.with_mutex({ mut waiting =>
-        let at = waiting.position_of(route)?
-        if waiting.routes[at].taken == waiting.routes[at].events.len() {
-            let _ = try waiting.routes.swap_remove(at)
-            return .None
+        let at = waiting.position_of(route) ?? return []
+        let known = waiting.routes[at]
+        let end = known.taken
+        while end < known.events.len() && end - known.taken < most {
+            end += 1
+            if is_last(known.events[end - 1].event) { break }
         }
-        waiting.routes[at].taken += 1
-        .Some(waiting.routes[at].events[waiting.routes[at].taken - 1].clone())
+        if end == known.taken {
+            let _ = try waiting.routes.swap_remove(at)
+            return []
+        }
+        let next = known.events[known.taken..end].to_vec()
+        waiting.routes[at].working = next.len()
+        waiting.routes[at].taken = end
+        next
     })
 }
 
@@ -70,7 +85,7 @@ fn Inbox.has_handled(inbox: Inbox, route: str, seq: u64) -> bool {
     inbox.state.with_mutex({ mut waiting =>
         let at = waiting.position_of(route) ?? return true
         let known = waiting.routes[at]
-        !known.events[known.taken.saturating_sub(1)..].any({ arrived => arrived.seq <= seq })
+        !known.events[known.taken - known.working..].any({ arrived => arrived.seq <= seq })
     })
 }
 
@@ -94,7 +109,7 @@ fn Inbox.arrive(inbox: Inbox, arrived: Arrived) {
             waiting.routes[at].hold(arrived)
             return false
         }
-        waiting.routes.push(Route { name: arrived.route.clone(), events: [arrived.clone()], taken: 0 })
+        waiting.routes.push(Route { name: arrived.route.clone(), events: [arrived.clone()], taken: 0, working: 0 })
         true
     })
     if is_new { let _ = inbox.ready.send(arrived.route.clone()) }
@@ -109,8 +124,8 @@ priv fn Waiting.release(move waiting: Waiting) {
 
 priv fn Route.hold(mut route: Route, arrived: Arrived) {
     if route.taken == route.events.len() {
-        route.events.clear()
-        route.taken = 0
+        route.events = route.events[route.taken - route.working..].to_vec()
+        route.taken = route.working
     }
     route.events.push(arrived.clone())
 }

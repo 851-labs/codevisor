@@ -76,7 +76,7 @@ priv fn cancelled() -> server.link.Failure {
 struct ExistingProject { project: server.values.Value, folder: str }
 
 priv fn existing_project(app: server.app.App, url: str) -> Option<ExistingProject> needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
-    let candidates = [project.clone() for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? if is_same_repository(project.owned("repoUrl"), url)]
+    let candidates = [project.clone() for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? if is_same_repository(project.owned("repoUrl"), url)]
     for project in candidates {
         for location in project.items_of("locations") {
             let folder = location.said("folderPath")

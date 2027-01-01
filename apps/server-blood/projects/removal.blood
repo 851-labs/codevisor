@@ -3,7 +3,7 @@ namespace server.projects
 pub fn delete_project(app: server.app.App, id: str, deletes_files: bool) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     server.bots.refuse_owned(app, server.values.object().with_text("projectId", id), "delete this project", .None)?
     let wanted = std.text.lower(id)
-    let targets = [project.clone() for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? if std.text.lower(project.said("id")) == wanted]
+    let targets = [project.clone() for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? if std.text.lower(project.said("id")) == wanted]
     for target in targets { server.archives.discard_worktrees(app, target)? }
     erase_project_chats(app, id)?
     app.with_store({ mut store => server.workspaces.delete_project(mut store.db, id)? })?
@@ -23,7 +23,7 @@ pub fn erase_chat(app: server.app.App, chat: str) needs { server.app.AppHost } f
 
 pub fn erase_project_chats(app: server.app.App, project: str) needs { server.app.AppHost } fails { server.db.Failure } {
     let wanted = std.text.lower(project)
-    let chats = [chat.said("id") for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if std.text.lower(chat.said("projectId")) == wanted]
+    let chats = [chat.said("id") for chat in app.reading({ mut db => server.workspaces.sessions(mut db)? })? if std.text.lower(chat.said("projectId")) == wanted]
     for chat in chats { app.with_store({ mut store => server.chats.begin_erasure(mut store.db, chat)? })? }
     for chat in chats { erase_marked(app, chat)? }
 }

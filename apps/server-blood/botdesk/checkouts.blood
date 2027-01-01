@@ -48,7 +48,7 @@ fn Checkout.record(checkout: Checkout) -> server.values.Value {
 }
 
 fn remove_checkout(app: server.app.App, bot: server.values.Value, checkout: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+    for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? {
         if project.said("id") != checkout.said("projectId") { continue }
         let folder = server.projects.location_or_fail(app, project)?.said("folderPath")
         let options = server.values.object()

@@ -34,7 +34,7 @@ priv fn agent_summary(app: server.app.App, agent: server.values.Value) -> server
 
 priv fn wanted_project(app: server.app.App, asked: Option<str>) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
     let wanted = asked ?? return .None
-    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? { if is_project(project, wanted) { return project.owned("id") } }
+    for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? { if is_project(project, wanted) { return project.owned("id") } }
     .Some(wanted.clone())
 }
 

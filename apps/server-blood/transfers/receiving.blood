@@ -57,7 +57,7 @@ priv fn saved_chats(app: server.app.App, workspace: str) -> server.values.Value 
 }
 
 priv fn kept_panes(app: server.app.App, workspace: str, chats: Vec<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    let panes = app.with_store({ mut store => server.workspaces.panes(mut store.db)? })?
+    let panes = app.reading({ mut db => server.workspaces.panes(mut db)? })?
     let kept = [pane.clone() for pane in panes if server.sessions.is_same(pane.said("workspaceId"), workspace) && outlives_sandbox(pane, chats)]
     server.text.sort_by_name(mut kept, .Full, { pane => pane.said("position") })
     [saved_pane(pane) for pane in kept]

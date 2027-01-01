@@ -141,7 +141,7 @@ priv fn has_nothing_to_resume(app: server.app.App, session: server.values.Value)
 }
 
 priv fn has_no_reply_to_lose(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
-    let detail = app.with_store({ mut store => server.chats.session_detail(mut store.db, chat)? })?
+    let detail = app.reading({ mut db => server.chats.session_detail(mut db, chat)? })?
     if detail.is_on("hasMore") { return false }
     for item in detail.items_of("conversation") { if !item.is_text("role", "user") && std.text.trim(item.said("text")) != "" { return false } }
     true

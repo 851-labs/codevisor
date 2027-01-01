@@ -6,7 +6,10 @@ priv const NOTICE_OPENING: str = "<codevisor-event type=\"session.restarted\">"
 priv const QUIET_MS: f64 = 120000.0
 
 pub fn settle_earlier_turns(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
-    for session in server.sessions.all_sessions(app)? { settle_session(app, session)? }
+    let unsettled = app.reading({ mut db => server.chats.unsettled_sessions(mut db)? })?
+    if unsettled.len() > 0 {
+        for session in server.sessions.all_sessions(app)? { if unsettled.contains(session.said("id")) { settle_session(app, session)? } }
+    }
     app.with_store({ mut store => server.chats.forget_earlier_server_turns(mut store.db)? })?
 }
 

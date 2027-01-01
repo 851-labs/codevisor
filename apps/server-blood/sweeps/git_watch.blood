@@ -77,7 +77,7 @@ priv fn heed_change(app: server.app.App, checkers: Vec<std.sync.Sink<str>>, mut 
 }
 
 priv fn sweep_git(app: server.app.App, checkers: Vec<std.sync.Sink<str>>, with_pull_requests: bool) needs { server.app.AppHost } {
-    let .Ok(workspaces) = try app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? }) else { return }
+    let .Ok(workspaces) = try app.reading({ mut db => server.workspaces.workspaces(mut db)? }) else { return }
     for workspace in one_per_checkout(workspaces) {
         if is_settled(workspace, with_pull_requests) { continue }
         ask_for(app, checkers, "workspace", workspace.said("id"), with_pull_requests || !workspace.has("git"))

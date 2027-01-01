@@ -67,7 +67,7 @@ fn without_repeats(people: Vec<server.values.Value>) -> Vec<server.values.Value>
 }
 
 priv fn neighbors(app: server.app.App) -> Neighbors needs { server.app.AppHost } fails { server.db.Failure } {
-    app.with_store({ mut store => Neighbors { bots: server.bots.bots(mut store.db)?, workspaces: server.workspaces.workspaces(mut store.db)? } })?
+    app.reading({ mut db => Neighbors { bots: server.bots.bots(mut db)?, workspaces: server.workspaces.workspaces(mut db)? } })?
 }
 
 priv fn people_here(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
@@ -89,7 +89,7 @@ priv fn agent_workspaces(near: Neighbors) -> Vec<server.values.Value> {
     shown
 }
 
-priv fn people_seen(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.feed.authors(mut store.db)? })? }
+priv fn people_seen(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.reading({ mut db => server.feed.authors(mut db)? })? }
 
 priv fn last_change(workspace: server.values.Value) -> str { workspace.owned("updatedAt") ?? workspace.said("createdAt") }
 

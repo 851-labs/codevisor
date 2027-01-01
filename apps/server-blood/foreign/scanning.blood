@@ -120,7 +120,7 @@ priv fn managed_identities(app: server.app.App) -> std.Set<str> needs { server.a
 
 priv fn project_folders(app: server.app.App) -> Vec<str> needs { server.app.AppHost } fails { server.db.Failure } {
     let folders: Vec<str> = []
-    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+    for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? {
         for location in project.items_of("locations").to_vec() { if !folders.contains(location.said("folderPath")) { folders.push(location.said("folderPath")) } }
     }
     folders.sort()

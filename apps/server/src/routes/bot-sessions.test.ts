@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { jsonRequest, listSubjectEvents, run, waitFor } from "../test-support.js"
 import { createBot, decodeBot, setUp } from "./bot-test-support.js"
+import { promptRunsSettled } from "./prompt-queue.js"
 
 describe("bot chats", () => {
   it("starts a fresh agent thread when a bot's untouched thread can no longer be resumed", async () => {
@@ -26,6 +27,7 @@ describe("bot chats", () => {
 
     expect(running.agents.creations.filter(([, cwd]) => cwd === bot.rootPath)).toHaveLength(2)
 
+    await promptRunsSettled(running.services.db)
     await run(
       running.services.db.appendConversationItem(bot.sessionId, "assistant", undefined, "hi", false)
     )

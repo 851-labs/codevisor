@@ -26,7 +26,7 @@ fn is_restoring(record: server.values.Value) -> bool { record.is_on("restoresWor
 
 pub fn known_project(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
     let wanted = std.text.lower(id)
-    for project in stored(try app.with_store({ mut store => server.workspaces.projects(mut store.db)? }))? { if std.text.lower(project.said("id")) == wanted { return .Some(project.clone()) } }
+    for project in stored(try app.reading({ mut db => server.workspaces.projects(mut db)? }))? { if std.text.lower(project.said("id")) == wanted { return .Some(project.clone()) } }
     .None
 }
 

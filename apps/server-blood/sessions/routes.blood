@@ -77,7 +77,7 @@ priv fn task_reply(app: server.app.App, request: server.http.Request) -> Option<
 
 priv fn record_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if request.id_at("GET", "/v1/sessions/:id")? is .Some(chat) {
-        let detail = app.with_store({ mut store => server.chats.session_detail(mut store.db, chat)? })?
+        let detail = app.reading({ mut db => server.chats.session_detail(mut db, chat)? })?
         return .Some(server.http.ok(with_waits(app, detail, chat)?))
     }
     if request.id_at("PATCH", "/v1/sessions/:id")? is .Some(chat) { return .Some(server.http.ok(update_session(app, chat, connection.shaped("UpdateSessionRequest")?)?)) }

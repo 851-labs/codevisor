@@ -3,7 +3,7 @@ namespace server.sweeps
 fn forget_unrestorable(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let restorable = restorable_worktrees(app)?
     let env = server.projects.git_environment(app)?
-    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+    for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? {
         let .Some(location) = server.projects.local_location(app, project) else { continue }
         for archived in app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, project.said("id"))? })? {
             if !is_forgettable(app, archived, restorable) { continue }
@@ -16,10 +16,10 @@ fn forget_unrestorable(app: server.app.App) needs { server.app.AppHost } fails {
 priv fn restorable_worktrees(app: server.app.App) -> std.Set<str> needs { server.app.AppHost } fails { server.db.Failure } {
     let places = app.settings.places()
     let found = std.Set.new<str>()
-    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? { if key_at(places, workspace.said("projectId"), workspace.said("rootDirectory")) is .Some(key) { found.insert(key) } }
+    for workspace in app.reading({ mut db => server.workspaces.workspaces(mut db)? })? { if key_at(places, workspace.said("projectId"), workspace.said("rootDirectory")) is .Some(key) { found.insert(key) } }
 
-    let used = [chat.said("checkoutId") for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })?]
-    for checkout in app.with_store({ mut store => server.workspaces.checkouts(mut store.db)? })? {
+    let used = [chat.said("checkoutId") for chat in app.reading({ mut db => server.workspaces.sessions(mut db)? })?]
+    for checkout in app.reading({ mut db => server.workspaces.checkouts(mut db)? })? {
         if !used.contains(checkout.said("id")) { continue }
         if key_at(places, checkout.said("projectId"), checkout.said("path")) is .Some(key) { found.insert(key) }
     }

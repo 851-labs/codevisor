@@ -223,6 +223,25 @@ stores in `app.App`, each behind its own lock.
 - Ids in paths and bodies are lowercased where a request comes in, so the rest of the code compares
   them directly. Cloud chat ids are the exception and are passed on as given.
 
+### Nobody waits for the database
+
+Everybody's requests stop while somebody holds the database, so nobody may hold it for more than
+50 ms. The log says when it happens (`Slow database call`, `Slow database change`). `The database was
+held` also shows up without a slow call, when somebody works on what the database answered. The latest
+call tells where that was.
+
+- `app.with_store` is the one connection that writes. Keep work that isn't about the database out of it.
+- `app.reading` is for everything that only reads. Each reader has its own connection (`app/readers.blood`),
+  so it never waits for a save. It sees everything that was saved before it began.
+- SQLite keeps writes in a log and moves them into the database from time to time. By itself it does
+  that inside a save and waits for the disk, which took up to 1.6 seconds. `app/log_keeping.blood` does
+  it on a connection of its own. Only when the log passes 128 MB does it hold the writers, for the
+  last few pages.
+- Large changes go in portions, like deleting or copying a chat (`chats/erasure.blood`,
+  `chats/forks.blood`).
+
+`apps/server-conformance/load` shows what apps notice while many chats work.
+
 ### Where the database lives
 
 On a Linux machine whose data folder is on a network disk, the server works on a database in
