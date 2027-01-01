@@ -67,6 +67,14 @@ priv fn session(machine: str, name: str, move attention: client.workspaces.Atten
         attention, preview: preview.clone()
     }
 }
+/// A returning user can already be in a call. A first visit still starts with no selection.
+pub fn pixel_selected() -> client.workspaces.BotLists {
+    client.workspaces.BotLists {
+        layout: client.workspaces.BotLayout { selected: .Some("bot:laptop:Pixel") }
+        directories: [client.workspaces.BotDirectory { machine: "laptop", records: bots("laptop") }]
+    }
+}
+
 priv fn bots(machine: str) -> Vec<api.Bot> {
     if machine == "laptop" {
         return [

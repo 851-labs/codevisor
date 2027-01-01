@@ -142,3 +142,19 @@ test "retry while offline cannot reopen audio" {
         assert d.page.state.chosen.voice.take().is_empty()
     }
 }
+
+test "the call picture has a selected bot and includes the controls without a second window" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.pictures.is_on = true
+        d.page.state.restore_bots(client.samples.pixel_selected())
+        d.page.state.chosen.preferences.choose(.Voice, .On(true))
+        press(mut d, .Bots)
+        settle_phone(mut d)
+        assert d.shows("Call") && !d.shows("No Bot Selected")
+        d.click("Call")
+        settle_phone(mut d)
+        assert !d.page.state.floating_call()
+        assert d.shows("End call") && d.shows("Mute")
+    }
+}

@@ -89,7 +89,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         }
     }
     if s.editor is .Loading(f) | .Editing(f) && f.action is .New && !(f.appearance is .Customizing(_, _)) {
-        o.focus = ["setup", "identity", "name", "line", "trailing", "value", "field"]
+        o.focus = ["setup", "identity", "rows", "name", "line", "trailing", "value", "field"]
     }
     let side = match s.editor {
         .Editing(f) | .Loading(f) => if f.appearance is .Customizing(_, _) { 0.0 } else { 72.0 }
@@ -103,14 +103,14 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         if s.editor is .Failed(f, _) && f.action is .Edit { f.identity(known, w, p, mut v) }
         if s.editor is .Editing(f) {
             if f.appearance is .Customizing(_, category) { f.customize(category, w, p, mut v) }
-            else {
-                f.identity(known, w, p, mut v)
-                if f.action is .Edit {
+            else if f.action is .Edit {
+                v.col("settings", ui.Box { w: .Fixed(w), h: .Hug, gap: 20.0 }) { mut v =>
+                    f.identity(known, w, p, mut v)
                     v.scope("attached", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
                         s.projects.draw(w, p, mut v)
                     }
                 }
-            }
+            } else { f.identity(known, w, p, mut v) }
         }
     }
 }
@@ -126,7 +126,7 @@ priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit
     let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
         else if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
-        kit.setup_card(mut v, "identity", w, p) { mut v =>
+        kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
             let first = kit.FormRow { title: "Name", is_first: true, w }
             kit.form_row(mut v, "name", first, p) { mut v =>
                 let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name", is_plain: true }
@@ -135,18 +135,13 @@ priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit
             let row = kit.FormRow { title: "Machine", w }
             if f.action is .New {
                 kit.form_row(mut v, "machine", row, p) { mut v =>
-                    let look = kit.PopUpButton { is_borderless: true }
+                    let look = picker(mut v, machine, w, p)
                     kit.pop_up_button(mut v, "pick", "Machine", machine, look, p, .Editor(.Machines))
                 }
             } else { kit.form_value(mut v, "machine", row, machine, p) }
         }
         if !(f.action is .Edit) && f.models is .Ready(_) {
-            v.col("configuration", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
-                v.text("title", "Model", v.style(ui.Style {
-                    font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label)
-                }))
-                kit.setup_card(mut v, "model", w, p) { mut v => f.model_picker(w, p, mut v) }
-            }
+            kit.form_group(mut v, "model", "Model", "", w, p) { mut v => f.model_picker(w, p, mut v) }
         }
         if f.action is .Fork {
             kit.form_group(mut v, "agents", "Agents", "Move all agents to the new bot.", w, p) { mut v =>
@@ -162,7 +157,7 @@ priv fn Form.model_picker(f: Form, w: f32, p: kit.Palette, mut v: ui.View<Msg>) 
     let .Ready(models) = f.models else { return }
     let row = kit.FormRow { title: "Model", w, is_first: true }
     kit.form_row(mut v, "model", row, p) { mut v =>
-        let look = kit.PopUpButton { is_borderless: true, w: 180.0 }
+        let look = picker(mut v, models[f.model].title, w, p)
         kit.pop_up_button(mut v, "pick", "Model", models[f.model].title, look, p, .Editor(.PickModel))
     }
     let params = models[f.model].parameters
@@ -172,8 +167,14 @@ priv fn Form.model_picker(f: Form, w: f32, p: kit.Palette, mut v: ui.View<Msg>) 
         let choice = param.choices.find({ c => c.value == value }) ?? continue
         let row = kit.FormRow { title: param.title.clone(), w }
         kit.form_row(mut v, "param-$i", row, p) { mut v =>
-            let look = kit.PopUpButton { is_borderless: true, w: 180.0 }
+            let look = picker(mut v, choice.name, w, p)
             kit.pop_up_button(mut v, "pick", param.title, choice.name, look, p, .Editor(.PickParameter(i)))
         }
     }
+}
+
+priv fn picker(mut v: ui.View<Msg>, value: str, w: f32, p: kit.Palette) -> kit.PopUpButton {
+    let look = kit.PopUpButton { is_borderless: true }
+    look.w = std.num.min(kit.max_form_control_width(w), kit.pop_up_button_width(mut v, value, look, p.metrics))
+    move look
 }

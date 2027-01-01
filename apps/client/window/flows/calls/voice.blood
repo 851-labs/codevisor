@@ -35,7 +35,7 @@ priv const CALL_WIDTH: f32 = 293.0
 priv const CALL_MARGIN: u8 = 24
 
 fn State.floating_call(s: State) -> bool {
-    !s.tools.headless.is_on && s.chosen.voice.call.attempt() is .Some(_)
+    !s.tools.headless.is_on && !s.tools.pictures.is_on && s.chosen.voice.call.attempt() is .Some(_)
 }
 fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     if !s.floating_call() { return }
