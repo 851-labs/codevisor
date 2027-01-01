@@ -18,24 +18,69 @@ pub layer Live(line: view worker.ClientEnd<Job, client.desktops.Event>): client.
 
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.desktops.Event>>) needs {
     client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
-    while move line.next() is .Some(job) {
-        let .Open(machine, display) = move job else { continue }
-        line.post(.Connection(.Connecting { stage: .ReachingHost, since_ms: worker.now_ms() }))
-        let .Ok(at) = move client.calls.Addresses.address(machine) else {
-            line.post(.Connection(.Failed(.CantReach)))
-            continue
+    let job = line.next()
+    while move job is .Some(request) {
+        match move request {
+            .Open(machine, display) => job = follow(line, machine, display)
+            _ => job = line.next()
         }
-        let viewer = std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
-        let query = capabilities(viewer)
-        let reply = api.Transport.send(at, query)
-        let .Ok(host) = move reply.read<Host>() else {
-            line.post(.Connection(.Failed(.CantReach)))
-            continue
+    }
+}
+
+priv fn follow(line: worker.WorkerEnd<Job, client.desktops.Event>, machine: client.workspaces.MachineId, display: str)
+    -> Option<Job> needs {
+    client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    line.post(.Connection(.Connecting { stage: .ReachingHost, since_ms: worker.now_ms() }))
+    let stream = Stream.open(machine, display)
+    defer Stream.close(move stream)
+    loop {
+        if move stream.next() is .Some(.Desktop(event)) {
+            let terminal = event is .Connection(.Failed(_))
+            if event is .Picture { .. } { line.post_latest(move event, { e => e is .Picture { .. } }) }
+            else { line.post(move event) }
+            if terminal { return .Some(.Send(.Close)) }
         }
-        if host.refusal(display) is .Some(reason) { line.post(.Connection(.Failed(move reason))); continue }
-        line.post(.Connection(.Failed(.UnsupportedOnThisDevice)))
+        match move line.next_within(1) {
+            .Closed => return .None
+            .TimedOut => {}
+            .Job(.Open(next, target)) => return .Some(.Open(move next, move target))
+            .Job(.Send(.Close)) => { line.post(.Connection(.Off)); return .Some(.Send(.Close)) }
+            .Job(.Send(input)) => stream.send(input)
+            .Job(.Sound(volume)) => stream.sound(volume)
+        }
+    }
+}
+
+pub enum SimulatorJob { Input(Vec<u8>), Close }
+pub enum StreamEvent { Desktop(client.desktops.Event), Simulator(Vec<u8>) }
+
+pub fn run_simulator(
+    end: std.sync.Channel<worker.WorkerEnd<SimulatorJob, StreamEvent>>, machine: client.workspaces.MachineId, udid: str
+) needs { client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let stream = Stream.open(machine, "simulator:$udid")
+    defer Stream.close(move stream)
+    loop {
+        if move stream.next() is .Some(event) {
+            let terminal = event is .Desktop(.Connection(.Failed(_)))
+            if event is .Desktop(.Picture { .. }) {
+                line.post_latest(move event, { e => e is .Desktop(.Picture { .. }) })
+            } else { line.post(move event) }
+            if terminal { return }
+        }
+        match move line.next_within(1) {
+            .Closed | .Job(.Close) => return
+            .TimedOut => {}
+            .Job(.Input(bytes)) => {
+                if !stream.simulator(bytes) { line.post(.Desktop(.Notice("Simulator input was not delivered."))) }
+            }
+        }
     }
 }

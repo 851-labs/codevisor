@@ -1,0 +1,90 @@
+namespace client.mac_viewer.live
+
+enum Stream {
+    Failed(client.desktops.Failure)
+    Connected { owner: Owner, media: Media }
+}
+struct Media {
+    handle: u64, video: Option<Video> = .None, heartbeat: u64, first_frame: u64
+    connection: client.desktops.Connection, events: Vec<StreamEvent> = []
+    number: u64 = 0
+}
+
+fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream needs {
+    client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock, screen_media.channel.Native
+} {
+    let at = client.calls.Addresses.address(machine).ok() ?? return .Failed(.CantReach)
+    let id = std.Uuid.text(std.Uuid.v4() ?? return .Failed(.UnsupportedOnThisDevice))
+    let owner = Owner { id, at: move at, display: display.clone() }
+    let handle = screen_media.channel.open() ?? return .Failed(.UnsupportedOnThisDevice)
+    if owner.start(handle) is .Some(reason) {
+        screen_media.channel.close(handle)
+        owner.stop()
+        return .Failed(reason.clone())
+    }
+    let now = worker.now_ms()
+    let connection = client.desktops.Connection.Connecting { stage: .WaitingForVideo, since_ms: now }
+    let media = Media { handle, heartbeat: now + 8000, first_frame: now + 15000, connection: connection.clone() }
+    media.events.push(.Desktop(.Connection(move connection)))
+    .Connected { owner: move owner, media: move media }
+}
+
+fn Stream.close(move stream: Stream) needs { screen_media.channel.Native, screen_media.decode.Native, api.Transport } {
+    if move stream is .Connected { owner, media } {
+        if move media.video is .Some(video) { Video.close(move video) }
+        screen_media.channel.close(media.handle)
+        owner.stop()
+    }
+}
+
+fn Stream.simulator(s: Stream, data: Vec<u8>) -> bool needs { screen_media.channel.Native } {
+    if s is .Connected { media, .. } && data.len() > 0 && data.len() <= 4096 {
+        return screen_media.channel.call(media.handle, 18, data) is .Some(_)
+    }
+    false
+}
+fn Stream.sound(s: Stream, volume: u8) needs { screen_media.channel.Native } {
+    if s is .Connected { media, .. } {
+        let _ = screen_media.channel.call(media.handle, 17, [1, if volume == 0 { 1 } else { 0 }])
+    }
+}
+fn Stream.send(mut s: Stream, input: client.desktops.Request) needs { screen_media.channel.Native } {
+    if s is .Connected { media, .. } && input is .Resize(w, h) {
+        let text = "{\"version\":1,\"message\":{\"resize\":{\"width\":$w,\"height\":$h}}}"
+        let _ = screen_media.channel.call(media.handle, 14, std.bytes.of_str(text))
+    }
+}
+fn Stream.next(mut s: Stream) -> Option<StreamEvent> needs {
+    screen_media.channel.Native, screen_media.decode.Native, api.Transport, std.sys.Clock
+} {
+    if s is .Failed(why) { return .Some(.Desktop(.Connection(.Failed(why.clone())))) }
+    let old = std.mem.replace(mut s, Stream.Failed(.NetworkBlocked))
+    let .Connected { owner, media } = move old else { return .None }
+    let result = media.next(owner)
+    s = .Connected { owner: move owner, media: move media }
+    move result
+}
+fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
+    screen_media.channel.Native, screen_media.decode.Native, api.Transport, std.sys.Clock
+} {
+    if !m.events.is_empty() { return .Some(m.events.remove(0) ?? return .None) }
+    let now = worker.now_ms()
+    if now >= m.heartbeat {
+        let host = owner.ask("heartbeat", .None) ?? return .Some(.Desktop(.Connection(.Failed(.CantReach))))
+        if host.status != "connecting" && host.status != "viewing" {
+            return .Some(.Desktop(.Connection(.Failed(host.failure()))))
+        }
+        m.heartbeat = now + 8000
+    }
+    if m.number == 0 && now >= m.first_frame { return .Some(.Desktop(.Connection(.Failed(.NoVideo)))) }
+    let packet = screen_media.channel.call(m.handle, 4, []) ?? return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
+    if packet.is_empty() { return .None }
+    match packet[0] {
+        0 => return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
+        8 => if packet.len() > 1 && packet.len() <= 4097 { return .Some(.Simulator(packet[1..].to_vec())) }
+        9 | 10 => m.frame(packet)
+        _ => {}
+    }
+    if m.events.is_empty() { return .None }
+    .Some(m.events.remove(0) ?? return .None)
+}

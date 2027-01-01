@@ -6,6 +6,7 @@ Package {
         Dep { name: "client.mac_viewer" }, Dep { name: "client.workspaces" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.desktops" }, Dep { name: "rfb" }, Dep { name: "api" }
+        Dep { name: "screen_media.channel", allow_ffi: true }
         Dep { name: "screen_media" }, Dep { name: "screen_media.decode", allow_ffi: true }
     ]
 }
