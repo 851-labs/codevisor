@@ -59,18 +59,39 @@ from outside:
 | `restart-drain`, the progress test                                              | `app-update-progress`   |
 | `sandbox-cloud`                                                                 | `cloud-sandboxes`       |
 
-Files below have failing tests on a Mac and on Linux alike, 263 to 273 tests in all with the ones above
-(December 2026). Those looked at pass a stand-in service or a made-up identity to the Node server's
-process, so Blood answers 501 or 403, or they watch a function that Blood doesn't call. Compare with
-this list before you look for a cause. A file that isn't on it should pass:
+### What still fails in the `server` kit
 
-- `src`: `archive-jobs`, `first-run-claude-login`, `first-run-project-import`, `managed-sandboxes`, `restart-native-resume`, `screen-sharing`, `server`, `server-close-drain`, `server-identity`, `server-updates`, `simulators`, `test-support-resources`
-- `src/routes`: `agent-start`, `agent-start-no-project`, `agent-start-sandbox`, `archived-turn-accounting`, `bot-mascots`, `bot-projects`, `bot-sandbox-agents`, `bots`, `cloud`, `connected-agent-calls`, `desktop`, `events`, `execution-jobs`, `feature-flags`, `fleet-agents-moved`, `fleet-sandbox-actions`, `fleet-upload-files`, `gateway-invoke`, `git-auth-install`, `git-auth-sign-ins`, `git-review`, `grok-accounts`, `harness-accounts`, `harnesses`, `link-previews`, `machine-stats`, `mcp-machine`, `mcps`, `mcps-installations`, `native-mcps`, `net-direct.isolated`, `plugin-app-model-context`, `plugin-app-routes`, `project-repo-identity`, `prompt-attribution`, `prompt-queue-retry`, `prompt-skills`, `remote-exec`, `roles`, `sandbox-chats`, `sandboxes`, `screen-sharing-vnc`, `session-actions`, `session-browser-cleanup`, `shared-harness-accounts`, `simulators`, `skills`, `sync`, `sync-readiness`, `sync-reconcilers`, `tool-icons`, `transcript-stress`, `vnc-displays`, `voice`, `workspace-cleanup`, `workspace-files`, `workspace-size`
-- `src/plugins`: `accounts/github-sign-out`, `discovery/plugin-directory`, `discovery/plugin-setup`, `events/plugin-event-routes`, `events/plugin-events-e2e`, `events/plugin-events-inbox`, `plugin-catalog-routes`
-- `src/infra`: `sandbox-manager`
+The goal is zero. `node run.mjs server --on-node` runs the same tests against the TypeScript server
+in a process of its own (`app/node-server.mjs`). A test that fails there in the same way reaches into
+Node's process and needs rewriting. A test that passes there and fails on Blood shows a gap in Blood.
+The stand-in has no plugin catalog, desktop, simulators, voice or sandboxes, so a test of those that
+fails on both with different errors still has to be read.
 
-On Linux `database is locked` can fail a test now and then, because the kit's own process writes to
-the same database as the server.
+On January 1, 2027, 254 of 2,836 tests failed on Blood:
+
+| Area                                  | Failing | Same failure on Node | To be read or checked |
+| ------------------------------------- | ------: | -------------------: | --------------------: |
+| Chats, turns and queues               |      50 |                   45 |                     5 |
+| Bots, feed and other machines         |      55 |                   45 |                    10 |
+| Sync and settings                     |      25 |                   19 |                     6 |
+| Harness sign-ins and accounts         |      13 |                   13 |                     0 |
+| Files and Git                         |      11 |                   11 |                     0 |
+| Plugins and tool servers              |      22 |                   10 |                    12 |
+| Sandboxes                             |      38 |                   38 |                     0 |
+| Screen, desktop, simulators and voice |      38 |                   20 |                    18 |
+| Now and then                          |       2 |                      |                     2 |
+
+The tests in the last column outside the screen and voice area have been read: each passes in a fake
+service or watches a function inside Node's process. None showed a gap in Blood. The 18 about screens,
+desktops, simulators and voice haven't been read yet. The two that fail now and then are in
+`routes/browser-use` and `routes/fresh-agent-sessions`.
+
+A rewritten test has to pass in Node's own suite, with `--on-node` and on Blood.
+
+Where the TypeScript server is wrong and Blood is right:
+
+- A terminal whose id starts with a colon, such as `:bg:job`, belongs to any chat that has no agent
+  yet, so archiving that chat's workspace refuses the terminal. In Blood it belongs to no chat.
 
 The kits import the server's and the packages' TypeScript by name, as `@codevisor/runner/src/…`.
 `package-sources.mjs` tells Vitest where those are, and `tsconfig.sources.json` tells TypeScript.

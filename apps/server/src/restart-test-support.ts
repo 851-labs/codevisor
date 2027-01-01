@@ -32,6 +32,15 @@ export const pauseForUpdate = async (server: RunningCodevisorServer): Promise<vo
   )
 }
 
+const turnEnd = (agents: ReturnType<typeof makeAgents>, sessionId: string): Promise<void> =>
+  new Promise((resolve) => {
+    const sink = agents.sinks.get(sessionId)
+    agents.sinks.set(sessionId, async (event) => {
+      await sink?.(event)
+      if (field(event.payload, "turnState") === "ended") resolve()
+    })
+  })
+
 export const withNativeTurnResume = (
   agents: ReturnType<typeof makeAgents>,
   options: { readonly startsTurn: boolean } = { startsTurn: true }
@@ -41,7 +50,10 @@ export const withNativeTurnResume = (
   const loadAgentSession = agents.loadAgentSession
   Object.assign(agents, {
     pauseForRestart: (sessionId: string) =>
-      Effect.map(agents.cancel(sessionId), () => {
+      Effect.promise(async () => {
+        const ended = turnEnd(agents, sessionId)
+        await run(agents.cancel(sessionId))
+        await ended
         pauses.push(sessionId)
         agents.sinks.delete(sessionId)
         return { runtimeState: "retire" as const, resumesInterruptedTurn: true }

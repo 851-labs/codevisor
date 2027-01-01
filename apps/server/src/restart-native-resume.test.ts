@@ -61,7 +61,9 @@ describe("native resume after an update restart", () => {
     const server = await startWithApp(services, undefined, paths)
     const sessionId = await openSession(server, "Paused")
     expect((await prompt(server, sessionId, "prompt until cancelled")).status).toBe(202)
-    await waitFor(() => agents.prompts.length === 1)
+    await waitFor(async () =>
+      (await transcriptPage(server, sessionId)).items.some((item) => item.turnId === "turn-1")
+    )
     expect((await prompt(server, sessionId, "queued earlier", "queue")).status).toBe(202)
 
     await pauseForUpdate(server)
@@ -78,8 +80,10 @@ describe("native resume after an update restart", () => {
     expect(native.resumes).toEqual([{ notice: updateResumeNotice([]), stoppedTasks: [] }])
     expect(agents.prompts).toHaveLength(1)
     const resumed = await transcriptPage(restarted, sessionId)
+    expect(resumed.items[1]).toMatchObject({ isGenerating: false, stopKind: "pausedForUpdate" })
     expect(resumed.items.map((item) => [item.role, item.origin, item.text])).toEqual([
       ["user", undefined, "prompt until cancelled"],
+      ["assistant", undefined, ""],
       ["user", "event", updateResumeNotice([])],
       ["assistant", undefined, ""]
     ])

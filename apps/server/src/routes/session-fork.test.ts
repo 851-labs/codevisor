@@ -9,7 +9,7 @@ import { decode, SessionSummary, Worktree } from "@codevisor/api"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { jsonRequest, run, tempDirs, waitFor } from "../test-support.js"
+import { jsonRequest, run, tempDirs } from "../test-support.js"
 import { idOf } from "./response-test-support.js"
 import { setUpWorkspace } from "./session-test-support.js"
 
@@ -69,11 +69,15 @@ const chatIn = async (running: Running, fields: Record<string, unknown> = {}) =>
       method: "POST"
     })
   }
-  const settled = () =>
-    waitFor(async () => {
-      const page = await run(services.db.getTranscriptPage(sessionId, undefined, 8))
-      return page.items.some((item) => item.text === "Echo: hello")
+  const settled = async () => {
+    const waited = await jsonRequest(server, "/v1/sessions/wait", {
+      body: JSON.stringify({ ids: [sessionId], timeoutMs: 10_000 }),
+      method: "POST"
     })
+    expect(waited.body).toMatchObject({ timedOut: false })
+    const page = await run(services.db.getTranscriptPage(sessionId, undefined, 8))
+    expect(page.items.at(-1)).toMatchObject({ text: "Echo: hello", isGenerating: false })
+  }
   const fork = () => jsonRequest(server, `/v1/sessions/${sessionId}/fork`, { method: "POST" })
   return { sessionId, reply, settled, fork }
 }

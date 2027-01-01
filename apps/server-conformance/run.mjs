@@ -23,7 +23,10 @@ const PROGRAMS = {
   CODEVISOR_BLOOD_DESK: "codevisor-desk"
 }
 
-const [kit = "", ...given] = process.argv.slice(2)
+const ON_NODE = "--on-node"
+const [kit = "", ...asked] = process.argv.slice(2)
+const given = asked.filter((word) => word !== ON_NODE)
+if (asked.includes(ON_NODE)) process.env.CODEVISOR_BLOOD_SERVER = join(here, "app/node-server.mjs")
 process.exitCode = runKit(kit, given)
 
 function runKit(name, options) {
