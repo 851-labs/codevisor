@@ -1,33 +1,41 @@
 namespace server.boot
 
-pub enum Plan { Pinned { port: u16 }, Automatic { preferred: u16, last: Option<u16> } }
+@derive(Eq, Copy) pub enum Port { Assigned, Exact { number: u16 } }
+
+pub fn Port.number(port: Port) -> u16 {
+    match port { .Assigned => 0, .Exact { number } => number }
+}
+
+pub enum Plan { Pinned { port: Port }, Automatic { preferred: u16, last: Option<u16> } }
 
 pub const USUAL_PORT: u16 = 49361
 priv const RANGE: u64 = 39
 priv const HIGHEST: f64 = 65535.0
-priv const ANY_PORT: u16 = 0
 priv const PORT_FILE: str = "server-port.json"
 priv const EVERY_ADDRESS: [str; 2] = ["0.0.0.0", "::"]
 
 pub fn plan_in(flags: Flags, env: server.environment.Environment, last: Option<u16>) -> Plan fails { server.thrown.Thrown } {
     let pinned = flags.filled("port")
     if pinned is .None { pinned = filled(env.get("CODEVISOR_PORT")) }
-    if pinned is .Some(given) { return .Pinned { port: port_in(given, "--port", 0)? } }
+    if pinned is .Some(given) {
+        let number = port_in(given, "--port", 0)?
+        return .Pinned { port: if number == 0 { .Assigned } else { .Exact { number } } }
+    }
     let preferred = if flags.filled("preferred-port") is .Some(given) { port_in(given, "--preferred-port", 1)? } else { USUAL_PORT }
     .Automatic { preferred, last }
 }
 
-pub fn Plan.candidates(plan: Plan) -> Vec<u16> {
+pub fn Plan.candidates(plan: Plan) -> Vec<Port> {
     match plan {
         .Pinned { port } => [port],
         .Automatic { preferred, last } => {
-            let ports: Vec<u16> = []
-            if last is .Some(port) { ports.push(port) }
+            let ports: Vec<Port> = []
+            if last is .Some(port) { ports.push(.Exact { number: port }) }
             for offset in 0..RANGE {
                 let port = preferred.to_u64() + offset
-                if port.to_f64() <= HIGHEST && !ports.contains(port.to_u16()) { ports.push(port.to_u16()) }
+                if port.to_f64() <= HIGHEST && !ports.contains(.Exact { number: port.to_u16() }) { ports.push(.Exact { number: port.to_u16() }) }
             }
-            ports.push(ANY_PORT)
+            ports.push(.Assigned)
             ports
         },
     }
@@ -35,7 +43,7 @@ pub fn Plan.candidates(plan: Plan) -> Vec<u16> {
 
 pub fn Plan.flags(plan: Plan) -> Vec<str> {
     match plan {
-        .Pinned { port } => ["--port", "$port"],
+        .Pinned { port } => ["--port", "${port.number()}"],
         .Automatic { preferred, .. } => if preferred == USUAL_PORT { [] } else { ["--preferred-port", "$preferred"] },
     }
 }
@@ -50,8 +58,9 @@ pub fn remember_port(data: str, port: u16, boot_id: str) needs { server.app.AppH
     if (try write_state(server.files.join(data, PORT_FILE), record)) is .Err(thrown) { std.sys.Stdio.eprintln("Could not record the listening port: ${thrown.message}") }
 }
 
-pub fn claim_port(host: str, candidates: Vec<u16>) -> server.http.Listener needs { std.sys.Net } fails { server.thrown.Thrown } {
-    for candidate in candidates {
+pub fn claim_port(host: str, candidates: Vec<Port>) -> server.http.Listener needs { std.sys.Net } fails { server.thrown.Thrown } {
+    for choice in candidates {
+        let candidate = choice.number()
         match move try server.http.open_listener(host, candidate) {
             .Ok(listener) => {
                 if is_ours(host, listener.port) { return listener }
@@ -76,15 +85,14 @@ priv fn is_ours(host: str, port: u16) -> bool needs { std.sys.Net } {
 
 priv fn is_taken(kind: std.sys.IoKind) -> bool { if kind is .Other { code } { code == std.os.EADDRINUSE } else { false } }
 
-priv fn unavailable(host: str, candidates: Vec<u16>) -> str {
-    if candidates.len() == 1 { return "$host:${candidates[0]} already has a listener (another Codevisor server?). Stop the other process or pass a different --port." }
-    "Every port Codevisor tried on $host is taken (${std.text.join(["$port" for port in candidates], ", ")})"
+priv fn unavailable(host: str, candidates: Vec<Port>) -> str {
+    if candidates.len() == 1 { return "$host:${candidates[0].number()} already has a listener (another Codevisor server?). Stop the other process or pass a different --port." }
+    "Every port Codevisor tried on $host is taken (${std.text.join(["${port.number()}" for port in candidates], ", ")})"
 }
 
 priv fn port_in(given: str, flag: str, lowest: u16) -> u16 fails { server.thrown.Thrown } {
-    let port = server.text.number_in(given) ?? -1.0
-    if !is_port(port, lowest) { fail server.thrown.Thrown.plain("$flag must be a port number from $lowest to 65535, not \"$given\"") }
-    port.to_u16()
+    if server.text.number_in(given) is .Some(port) && is_port(port, lowest) { return port.to_u16() }
+    fail server.thrown.Thrown.plain("$flag must be a port number from $lowest to 65535, not \"$given\"")
 }
 
 priv fn is_port(port: f64, lowest: u16) -> bool { port >= lowest.to_f64() && port <= HIGHEST && port.floor() == port }

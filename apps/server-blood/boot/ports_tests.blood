@@ -1,0 +1,16 @@
+namespace server.boot
+
+test "an assigned port is valid only when explicitly pinned or used as fallback" {
+    let env = server.environment.Environment.of([])
+    let .Ok(plan) = try plan_in(flags_in(["--port", "0"]), env, .Some(8000)) else { assert false; return }
+    assert plan.candidates() == [Port.Assigned]
+    assert plan.flags() == ["--port", "0"]
+    assert (try plan_in(flags_in(["--preferred-port", "0"]), env, .None)) is .Err(_)
+    assert (try plan_in(flags_in(["--port", "bad"]), env, .None)) is .Err(_)
+    assert (try plan_in(flags_in(["--port", "65536"]), env, .None)) is .Err(_)
+}
+
+test "automatic ports reuse the previous choice once and stop at the upper bound" {
+    let plan = Plan.Automatic { preferred: 65534, last: .Some(65535) }
+    assert plan.candidates() == [Port.Exact { number: 65535 }, Port.Exact { number: 65534 }, Port.Assigned]
+}
