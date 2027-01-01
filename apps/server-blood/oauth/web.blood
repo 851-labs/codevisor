@@ -1,6 +1,22 @@
 namespace server.oauth
 
-pub struct Trouble { pub message: str, pub code: Option<str> = .None, pub is_unreachable: bool = false, pub was_unsent: bool = false, pub is_registration_refused: bool = false }
+pub struct Trouble { pub message: str, pub cause: Cause }
+
+pub enum Cause {
+    Other,
+    Protocol { code: str },
+    RegistrationRefused,
+    Unsent,
+    Interrupted,
+    RelayUnsent,
+}
+
+pub fn Trouble.unreachable(problem: Trouble) -> bool {
+    match problem.cause {
+        .Unsent | .Interrupted => true,
+        .Other | .Protocol { .. } | .RegistrationRefused | .RelayUnsent => false,
+    }
+}
 
 pub struct Page { pub status: u64, pub body: str }
 
@@ -13,7 +29,7 @@ priv const FIRST_REDIRECT: u64 = 300
 priv const FIRST_ERROR: u64 = 400
 priv const UNSENT: str = "(resolve host|Couldn't connect|Failed to connect|Could not connect|Connection refused|unreachable)"
 
-pub fn trouble(message: str) -> Trouble { Trouble { message: message.clone() } }
+pub fn trouble(message: str) -> Trouble { Trouble { message: message.clone(), cause: .Other } }
 
 pub fn Page.is_ok(page: Page) -> bool { page.status >= 200 && page.status < 300 }
 
@@ -64,7 +80,7 @@ priv fn exchanged(request: server.https.Request) -> (Page, str) needs { server.h
     (Page { status: stream.status(), body: std.text.from_utf8_lossy(body.view_of()).clone() }, stream.header("location") ?? "")
 }
 
-priv fn unreachable(problem: str) -> Trouble { Trouble { message: FETCH_FAILED.clone(), is_unreachable: true, was_unsent: server.text.matches(problem, UNSENT) } }
+priv fn unreachable(problem: str) -> Trouble { Trouble { message: FETCH_FAILED.clone(), cause: if server.text.matches(problem, UNSENT) { .Unsent } else { .Interrupted } } }
 
 priv fn within_origin(place: str, location: str) -> Option<str> {
     let from: Option<std.url.Url> = try std.url.parse(place)
@@ -72,4 +88,15 @@ priv fn within_origin(place: str, location: str) -> Option<str> {
     let known = from?
     let target = to?
     if known.origin() == target.origin() { .Some(target.href()) } else { .None }
+}
+
+test "only direct transport failures report an unreachable provider" {
+    let refused = unreachable("Connection refused")
+    let interrupted = unreachable("response stopped")
+    let relay = Trouble { message: "relay", cause: .RelayUnsent }
+    assert refused.cause is .Unsent
+    assert interrupted.cause is .Interrupted
+    assert refused.unreachable() && interrupted.unreachable()
+    assert !relay.unreachable()
+    assert !trouble("invalid address").unreachable()
 }

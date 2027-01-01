@@ -100,7 +100,7 @@ priv fn start_sign_in(app: server.app.App, entry: server.values.Value, begin: Be
     match try sign_in_url(app, entry, relayed, state) {
         .Ok(url) => .Page { url: url.clone() },
         .Err(trouble) => {
-            if trouble.is_registration_refused { return on_this_machine(app, entry, begin, CLOUD_REFUSED)? }
+            if trouble.cause is .RegistrationRefused { return on_this_machine(app, entry, begin, CLOUD_REFUSED)? }
             fail sign_in_problem(entry, trouble)
         },
     }
@@ -179,7 +179,7 @@ priv fn forget_client(app: server.app.App, id: str, redirect: str) needs { serve
 }
 
 priv fn is_forgotten(trouble: server.oauth.Trouble) -> bool {
-    let .Some(code) = trouble.code else { return false }
+    let .Protocol { code } = trouble.cause else { return false }
     std.text.split(FORGOTTEN_CLIENT, " ").any({ known => known == code })
 }
 
@@ -192,7 +192,7 @@ priv fn told<T: ?Discard>(move outcome: Result<T, Problem>) -> T fails { server.
 
 priv fn sign_in_problem(entry: server.values.Value, trouble: server.oauth.Trouble) -> Problem {
     let host = host_of(entry.said("url"))
-    if trouble.is_unreachable { return setup_problem("Couldn't reach $host. Check your network connection and try again.", .Unreachable) }
+    if trouble.unreachable() { return setup_problem("Couldn't reach $host. Check your network connection and try again.", .Unreachable) }
     if trouble.message.contains(NO_REGISTRATION) { return setup_problem("$host doesn't let apps register themselves. Create an OAuth client with the provider, then add its client ID in this plugin's settings and sign in again.", .Authorization) }
     problem(trouble.message)
 }

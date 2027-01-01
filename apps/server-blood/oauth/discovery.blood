@@ -11,7 +11,7 @@ priv struct Candidate { url: str, is_openid: bool }
 
 pub fn discovered(server_url: str, protocol: str, timeout_ms: u64) -> server.values.Value needs { server.https.Https } fails { Trouble } {
     let found = try resource_metadata(server_url, protocol, timeout_ms)
-    if found is .Err(problem) { if problem.is_unreachable { fail problem.clone() } }
+    if found is .Err(problem) { if problem.unreachable() { fail problem.clone() } }
     let resource: Option<server.values.Value> = if found is .Ok(known) { .Some(known.clone()) } else { .None }
     let named = if resource is .Some(known) { known.texts_of("authorization_servers") } else { [] }
     let authority = if named.len() > 0 { named[0].clone() } else { url_at("/", server_url)? }

@@ -4,6 +4,6 @@ pub fn exchanged_token(app: server.app.App, client: str, address: str, form: str
     let body = server.values.object().with_text("tokenUrl", address).with_text("form", form)
     match try server.cloud.request(app.settings.data, Call { method: "POST", path: "/api/machine/oauth-clients/$client/token", body: .Some(body) }) {
         .Ok(answer) => answer ?? server.values.object(),
-        .Err(failure) => fail server.oauth.Trouble { message: failure.message, was_unsent: failure.status == 0 },
+        .Err(failure) => fail server.oauth.Trouble { message: failure.message, cause: if failure.status == 0 { .RelayUnsent } else { .Other } },
     }
 }

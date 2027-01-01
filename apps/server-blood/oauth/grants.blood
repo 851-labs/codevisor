@@ -43,11 +43,11 @@ priv fn with_tokens(bundle: server.values.Value, tokens: server.values.Value, no
 }
 
 priv fn refresh_refusal(problem: Trouble) -> server.vault.Refusal {
-    let .Some(code) = problem.code else {
-        if problem.was_unsent { return unavailable(problem.message) }
-        return server.vault.refused(.Offline)
+    match problem.cause {
+        .Unsent | .RelayUnsent => unavailable(problem.message),
+        .Interrupted | .Other | .RegistrationRefused => server.vault.refused(.Offline),
+        .Protocol { code } => if std.text.split(TRANSIENT, " ").any({ known => known == code }) { unavailable(code) } else { rejected(code) },
     }
-    if std.text.split(TRANSIENT, " ").any({ known => known == code }) { unavailable(code) } else { rejected(code) }
 }
 
 priv fn rejected(code: str) -> server.vault.Refusal {

@@ -59,7 +59,7 @@ pub fn registered(address: str, metadata: Option<server.values.Value>, redirect:
         .with_text("application_type", application_type(redirect))
         .with_some_text("scope", scope)
     let page = posted(place, [server.https.Header { name: "content-type", value: "application/json" }], asked.to_json(), TOKEN_MS)?
-    if !page.is_ok() { fail Trouble { message: "Dynamic client registration failed (HTTP ${page.status}): ${page.body}", is_registration_refused: true } }
+    if !page.is_ok() { fail Trouble { message: "Dynamic client registration failed (HTTP ${page.status}): ${page.body}", cause: .RegistrationRefused } }
     let client = page.value() ?? fail trouble("The sign-in server's registration answer can't be read")
     if client.owned("client_id") is .None { fail trouble("The sign-in server's registration answer has no client_id") }
     client.without("issuer")
@@ -137,8 +137,8 @@ priv fn Authority.method(authority: Authority, has_secret: bool) -> str {
 
 priv fn checked_tokens(page: Page) -> server.values.Value fails { Trouble } {
     let known = page.value() ?? server.values.missing()
-    if known.owned("error") is .Some(code) { fail Trouble { message: known.owned("error_description") ?? code.clone(), code: .Some(code.clone()) } }
-    if !page.is_ok() { fail Trouble { message: "HTTP ${page.status}: Invalid OAuth error response. Raw body: ${page.body}", code: .Some("server_error") } }
+    if known.owned("error") is .Some(code) { fail Trouble { message: known.owned("error_description") ?? code.clone(), cause: .Protocol { code: code.clone() } } }
+    if !page.is_ok() { fail Trouble { message: "HTTP ${page.status}: Invalid OAuth error response. Raw body: ${page.body}", cause: .Protocol { code: "server_error" } } }
     if known.owned("access_token") is .None || known.owned("token_type") is .None { fail trouble("The sign-in server's answer has no access token") }
     known.without("issuer")
 }
