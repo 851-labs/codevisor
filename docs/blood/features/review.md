@@ -1,5 +1,16 @@
 # Git changes and diff review
 
+## Left
+
+- [ ] (M) Open Changes from the workspace’s changes control and see it refresh as the checkout changes or an agent starts another turn.
+- [ ] (M) Choose a base for Branch, search local and remote branches and retry after branches change. Tell loading, an empty branch list, no matches and a failed lookup apart.
+- [ ] (M) Compare a real checkout against the selected branch, all uncommitted work, just staged or unstaged changes and the start of the last agent turn. Keep the right revision when switching scopes.
+- [ ] (S) Choose another branch when the base disappears, switch to Uncommitted when there are no turns, and distinguish a non-Git folder from a failed or empty comparison.
+- [ ] (M) Remember the comparison, base and viewed files per pane after reopening. Keep identical files marked, clear changed ones and forget removed paths.
+- [ ] (M) Review long lines without losing horizontal position. Fold each file independently, reveal unchanged lines in steps and keep neighboring lines in place through refresh.
+- [ ] (S) See the old path on a rename with edits. Count binary, oversized, empty, rename-only and unchanged-content files correctly in real comparisons, including truncated results.
+- [ ] (M) See the correct pull request and base for this workspace when the branch or checkout changes. waits for client-inspector
+
 ## Compare
 
 - Open Changes from New Tab or the workspace’s changes control. Review Options selects Branch (default), Uncommitted (staged and unstaged), Staged, Unstaged or Last Turn (since latest agent turn started). Choose a base, search local and remote branches, retry after refs change.

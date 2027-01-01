@@ -1,5 +1,20 @@
 # Editor, drafts and conflicts
 
+## Left
+
+- [ ] (M) Recover unsaved text after quitting, a crash or an update, including drafts left by the Swift app. Keep it separate from the last saved file.
+- [ ] (M) Open a link at its requested line after a slow load. Reuse the right file even in an unfocused split and keep the line in view.
+- [ ] (M) Preview successive files without taking focus from the tree. Keep an edited preview open.
+- [ ] (S) Recognize a temporary tab by its italics, keep it with a double-click and hide tab actions in tabless bot workspaces. waits for client-sidebar
+- [ ] (M) Keep my cursor, selection, undo history and unsaved text through pane moves and renames, including while the new path loads.
+- [ ] (M) Type through autosave, a stale refresh and a disconnect on a real machine. Save the newest edits, retry failures and see the saved indicator clear when I undo back to disk.
+- [ ] (M) Notice external changes while editing. Review both complete versions before keeping my edits or using the machine version, and confirm the next save uses the right version.
+- [ ] (M) Reload from Machine without silently losing edits.
+- [ ] (M) Wait a second through atomic replacements, then offer Restore File for a genuinely missing document.
+- [ ] (S) Tell why draft and sent attachments are read-only and stop editing when a file changes to an unsupported type.
+- [ ] (S) Use Find, Show Replace, replace selection, Go to Line, clipboard and undo commands in just the focused editor, including after changing splits.
+- [ ] (M) Switch between source and rendered previews or Show Editor, and reach reload, new tab and transfers from File Actions.
+
 ## Open and edit
 
 - Open in a file pane from tree, link or picker, including a pending line jump. Reuse an open path. A temporary tab appears in italics. Reuse that preview for another file without taking tree focus. Double-click the sidebar tab or open permanently to keep it. Tabless bot workspaces omit Open in Tab. Choose Preview/Source or Show Editor as supported. Retain selection, focus and undo across pane updates. Show line numbers and syntax highlighting. Allow long text to scroll without moving the requested line on delayed load.

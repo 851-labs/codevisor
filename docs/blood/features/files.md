@@ -1,5 +1,24 @@
 # File tree, search and transfers
 
+## Left
+
+- [ ] (M) Browse and search the current folder in Open File instead of entering a path by hand.
+- [ ] (S) Reopen one of the last 20 files for this machine and checkout. Move reopened files to the top and keep the order across restarts.
+- [ ] (S) In Open File, distinguish loading, searching, empty folders, no matches and failed listings. Retry, show hidden files and tell long paths apart.
+- [ ] (S) Keep both the search limit and skipped folders visible with real results, even when there are matches.
+- [ ] (S) See the first folder directly under Files, with the same row spacing, file order and colored file icons as in Swift. Keep search and upload within reach.
+- [ ] (M) Reveal the active file when I switch tabs. Keep my selection and expanded folders when another tool changes the checkout.
+- [ ] (M) See Git colors for files changed in my checkout.
+- [ ] (S) Tell an empty folder from a missing checkout, a folder I can’t read or an offline machine. Retry just the failed folder.
+- [ ] (S) Grow or shrink a selection with Shift, toggle individual rows and return to one row with an arrow key. Start a new name search after a pause.
+- [ ] (S) Use ⌘↑ for the parent, ⌘↓ or ⌘O to open and ⌘A to select all.
+- [ ] (M) Preview with Space or the menu, open permanently in a new tab or add the selection to chat without editing a saved attachment.
+- [ ] (M) Rename with Return or the menu and follow the new path in open tabs, drafts and nested folders.
+- [ ] (M) Use ⌘Delete to move local selections to Trash. Warn before permanently deleting remote selections and report anything that could not be removed.
+- [ ] (M) Copy selected files with ⌘C or the menu, drag files out or into chat and download folders as archives.
+- [ ] (L) Drop files or whole folders onto the intended folder. Recreate nested folders, keep both names on collisions and upload up to four files at once.
+- [ ] (M) Follow progress while remote selections are prepared, uploaded, copied or deleted. Dismiss finished work and retry failures without repeating completed transfers.
+
 ## Browse and move
 
 - Open Inspector → Files for current checkout. Show No Folder separately from No Files, loading directory, unreadable subtree and offline machine. Fold nested paths, expand on demand, reveal active file, retain valid selection on refresh. Preview or open permanently in a tab.
