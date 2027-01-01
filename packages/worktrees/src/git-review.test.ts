@@ -308,6 +308,7 @@ describe("git review", () => {
     const review = await gitDiff(repo, "uncommitted")
 
     expect(review.truncated).toBe(true)
+    expect(review.totalFiles).toBe(301)
     expect(review.files).toHaveLength(300)
     expect(review.files[0]).toEqual({
       path: "a-large.txt",

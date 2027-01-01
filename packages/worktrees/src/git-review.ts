@@ -188,8 +188,9 @@ export const gitDiff = async (
   if (revision === options.knownRevision) {
     return { ...header, files: [], truncated: false, unchanged: true }
   }
-  const { files, truncated } = await diffFiles(dir, oldTree, newTree, env)
-  return { ...header, files, truncated }
+  const { files, totalFiles } = await diffFiles(dir, oldTree, newTree, env)
+  if (totalFiles > files.length) return { ...header, files, truncated: true, totalFiles }
+  return { ...header, files, truncated: false }
 }
 
 export const gitRefs = async (dir: string, env?: NodeJS.ProcessEnv): Promise<GitRefs> => {

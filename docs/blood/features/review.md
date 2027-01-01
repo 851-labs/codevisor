@@ -3,7 +3,6 @@
 ## Left
 
 - [ ] (S) Open Changes from the workspace’s changes control. waits for client-inspector
-- [ ] (S) Account for omitted paths in a truncated comparison, including empty and binary files.
 - [ ] (M) See the correct pull request and base for this workspace when the branch or checkout changes. waits for client-inspector
 
 ## Compare

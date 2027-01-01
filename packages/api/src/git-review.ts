@@ -26,6 +26,7 @@ export const GitDiff = Schema.Struct({
   base: Schema.optional(Schema.String),
   files: Schema.Array(GitDiffFile),
   truncated: Schema.Boolean,
+  totalFiles: Schema.optional(Schema.Number),
   revision: Schema.String,
   unchanged: Schema.optional(Schema.Boolean)
 })
