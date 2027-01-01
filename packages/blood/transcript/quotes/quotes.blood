@@ -113,7 +113,8 @@ fn draw_quotes(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
         let at = kit.open_place_at(mut v, "quote$i-${run.start}", r.x + b.x + run.x, y)
         let me = v.scope_id().child("button")
         let alpha: f32 = if v.is_pressed(me) { 0.24 } else if v.is_hovered(me) { 0.18 } else { 0.12 }
-        kit.fill_rect(mut v, ui.Rect.new(0.0, 2.0, run.w, h - 4.0), g.p.ink(alpha), (h - 4.0) * 0.3)
+        let badge = ui.Rect.new(r.x + b.x + run.x, y + 2.0, run.w, h - 4.0)
+        kit.fill_rect(mut v, badge, g.p.ink(alpha), (h - 4.0) * 0.3)
         let label = "Show original message for ${r.doc.text[q.start.to_u64()..q.end.to_u64()]}"
         kit.invisible_button(mut v, label, run.w, h, g.p, .Quote { row: r.row.id, index: i })
         v.describe_role(.Link)
