@@ -7,6 +7,11 @@ import { join, resolve } from "node:path"
 const output = resolve("build/cef")
 const binary = join(output, "CodevisorProbe.app/Contents/MacOS/CodevisorProbe")
 const site = createServer((request, response) => {
+  if (request.url === "http://fixture.test/words") {
+    if (request.headers.cookie) response.writeHead(403).end()
+    else response.writeHead(200).end("words")
+    return
+  }
   const seed = request.url === "http://fixture.test/seed"
   if (!seed && request.url !== "http://fixture.test/check") {
     response.writeHead(404).end()
@@ -26,12 +31,14 @@ const site = createServer((request, response) => {
 
 let isolated = 0
 const second = createServer((request, response) => {
-  if (request.url !== "http://fixture.test/other") return response.writeHead(404).end()
+  const words = request.url === "http://fixture.test/words"
+  if (!words && request.url !== "http://fixture.test/other") return response.writeHead(404).end()
   const fixture = Buffer.from("second:fixture").toString("base64")
   if (request.headers["proxy-authorization"] !== `Basic ${fixture}`) {
     return response.writeHead(407, { "Proxy-Authenticate": 'Basic realm="fixture"' }).end()
   }
   if (request.headers.cookie) return response.writeHead(403).end()
+  if (words) return response.writeHead(200).end("words")
   isolated++
   response.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" })
   return response.end("<title>Fixture ready</title>Other machine")

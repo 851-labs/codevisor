@@ -2,6 +2,65 @@ namespace client.browser
 
 enum Suggestions { Hidden, Requested, Results(Vec<client.web.Visit>, Option<u64>) }
 
+enum Lookup { Idle, Waiting(u64), Sent(u64) }
+
+priv fn query(text: str) -> Option<str> {
+    let .Search(words) = location(text) else { return .None }
+    if words.len() > 200 || std.text.lower(words).contains("localhost") { return .None }
+    for mark in [":", "/", "\\", "@", "?", "#", "=", "."] {
+        if words.contains(mark) { return .None }
+    }
+    .Some(words.clone())
+}
+
+fn State.search_turn(mut s: State, page: webview.Page, visible: bool, mut window: webview.Window)
+    needs { webview.Pages } {
+    if !visible || s.suggestions is .Hidden { s.lookup = .Idle; return }
+    if s.suggestions is .Requested {
+        s.lookup = if query(s.text()).is_some() { .Waiting(window.now + 200) } else { .Idle }
+    }
+    let .Waiting(at) = s.lookup else { return }
+    if at > window.now {
+        let delay = at - window.now
+        if window.wait == 0 || delay < window.wait { window.wait = delay }
+        return
+    }
+    let words = query(s.text()) ?? return
+    let url = "https://suggestqueries.google.com/complete/search?client=firefox&q="
+    std.url.encode_component(mut url, words)
+    s.serial += 1
+    s.lookup = .Sent(s.serial)
+    webview.Pages.command(page, .Fetch(webview.Fetch { id: s.serial, url: move url }))
+}
+
+priv fn completions(body: str, words: str) -> Vec<str> fails { std.json.Bad } {
+    let data = std.json.decode<Vec<std.json.Value>>(body)?
+    if data.len() < 2 { return [] }
+    let echo = std.json.decode<str>(std.json.encode(data[0]))?
+    if echo != words { return [] }
+    std.json.decode<Vec<str>>(std.json.encode(data[1]))?
+}
+
+fn State.completed_search(mut s: State, result: webview.Response) {
+    let .Sent(id) = s.lookup else { return }
+    if result.id != id { return }
+    s.lookup = .Idle
+    let .Editing(text) = s.field else { return }
+    let words = query(text) ?? return
+    // A malformed remote reply leaves local history and typed input intact.
+    let values = completions(result.body, words) ?? return
+    let .Results(rows, selected) = s.suggestions else { return }
+    let choices = rows.clone()
+    for value in values {
+        if choices.len() >= 8 { break }
+        if value.trim().is_empty() || value.len() > 200 { continue }
+        let .Ok(url) = Location.Search(value.clone()).destination() else { continue }
+        if choices.any({ row => row.address == url }) { continue }
+        choices.push(client.web.Visit { address: move url, title: value.clone() })
+    }
+    s.suggestions = .Results(move choices, selected)
+}
+
 /// Only a completed navigation can replace the last page saved for this pane.
 pub fn State.completed_visit(s: State) -> Option<view client.web.Visit> {
     if s.visit is .Some(v) { return .Some(v) }
@@ -12,12 +71,13 @@ pub fn State.suggest(mut s: State, machine: str, mut history: client.web.History
     if move std.mem.take(mut s.visit) is .Some(v) { history.record(machine, v.address, v.title) }
     if !(s.suggestions is .Requested) { return false }
     let rows = history.matches(machine, s.text())
-    s.suggestions = if rows.is_empty() { .Hidden } else { .Results(move rows, .None) }
+    s.suggestions = if rows.is_empty() && s.lookup is .Idle { .Hidden } else { .Results(move rows, .None) }
     true
 }
 fn State.highlight(mut s: State, up: bool) {
     let .Results(rows, selected) = s.suggestions else { return }
     let n = rows.len()
+    if n == 0 { return }
     let index = match selected {
         .None => if up { n - 1 } else { 0 }
         .Some(i) => if up { (i + n - 1) % n } else { (i + 1) % n }
@@ -30,7 +90,7 @@ fn State.suggested(s: State) -> Option<str> {
 }
 fn State.suggestion_list(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Results(rows, selected) = s.suggestions else { return }
-    if !v.is_focused(s.anchor) { return }
+    if rows.is_empty() || !v.is_focused(s.anchor) { return }
     let place = v.place_of(s.anchor) ?? return
     if !place.is_seen() { return }
     let r = place.rect
@@ -43,7 +103,9 @@ fn State.suggestion_list(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                     let button = kit.Button {
                         w: r.w - 12.0, h: 32.0, role: if selected == .Some(i) { .Primary } else { .Ghost }
                     }
-                    let title = "${row.title}   ${row.address}"
+                    let title = if row.address.starts_with("https://www.google.com/search?q=") {
+                        row.title.clone()
+                    } else { "${row.title}   ${row.address}" }
                     kit.button(mut v, "$i", title, button, p, .Choose(row.address.clone()))
                 }
             }
