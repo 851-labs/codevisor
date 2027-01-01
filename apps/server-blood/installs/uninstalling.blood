@@ -1,11 +1,14 @@
 namespace server.installs
 
-pub struct Plan { pub target: str = "", pub command: str = "", pub env: Vec<str> = [], pub problem: Option<str> = .None }
+enum Plan {
+    Unavailable { problem: str },
+    Ready { target: str, command: str, env: Vec<str> },
+}
 
 priv const FROM_APP: str = "Included with a desktop app. Disable this harness or uninstall the app separately."
 priv const FROM_ELSEWHERE: str = "Uninstall this installation with its original installer."
 
-pub fn can_uninstall(app: server.app.App, found: server.values.Value) -> bool needs { server.app.AppHost } { if server.catalog.find(found.said("id")) is .Some(definition) { plan_for(app, definition, .Some(found.clone())).problem is .None } else { false } }
+pub fn can_uninstall(app: server.app.App, found: server.values.Value) -> bool needs { server.app.AppHost } { if server.catalog.find(found.said("id")) is .Some(definition) { plan_for(app, definition, .Some(found.clone())) is .Ready { .. } } else { false } }
 
 pub fn begin_uninstall(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.http.Refused } {
     let definition = known_harness(harness)?
@@ -16,8 +19,10 @@ pub fn begin_uninstall(app: server.app.App, harness: str) needs { server.app.App
         .Ok(found) => plan_for(app, definition, found),
         .Err(refused) => fail failed_uninstall(app, harness, refused),
     }
-    if plan.problem is .Some(problem) { fail server.http.refused(409, problem) }
-    let operation = Operation { harness: harness.clone(), action: .Uninstall { path: plan.target }, command: plan.command, env: plan.env }
+    let operation = match plan {
+        .Unavailable { problem } => fail server.http.refused(409, problem),
+        .Ready { target, command, env } => Operation { harness: harness.clone(), action: .Uninstall { path: target.clone() }, command: command.clone(), env: env.clone() },
+    }
     if (try begin_operation(app, operation)) is .Err(refused) { fail failed_uninstall(app, harness, refused) }
 }
 
@@ -51,7 +56,7 @@ priv fn plan_for(app: server.app.App, definition: server.values.Value, found: Op
         ?? impossible(if target.contains(BUNDLE_MARK) { FROM_APP } else { FROM_ELSEWHERE })
 }
 
-priv fn impossible(problem: str) -> Plan { Plan { problem: .Some(problem.clone()) } }
+priv fn impossible(problem: str) -> Plan { .Unavailable { problem: problem.clone() } }
 
 priv fn with_brew(definition: server.values.Value, program: str, target: str, env: server.environment.Environment) -> Option<Plan> needs { std.sys.Fs, server.harness.Locating } {
     let package = brew_package(program)?
@@ -107,13 +112,13 @@ priv fn own_claude(harness: str, program: str, target: str, home: str) -> Option
     .Some(removal([quoted(program)], root, target))
 }
 
-priv fn removal(links: Vec<str>, root: str, target: str) -> Plan { Plan { target: target.clone(), command: "/bin/rm -f -- ${std.text.join(links, " ")} && /bin/rm -rf -- ${quoted(root)}" } }
+priv fn removal(links: Vec<str>, root: str, target: str) -> Plan { .Ready { target: target.clone(), env: [], command: "/bin/rm -f -- ${std.text.join(links, " ")} && /bin/rm -rf -- ${quoted(root)}" } }
 
 priv fn tool_plan(tool: str, args: Vec<str>, target: str, extra: Vec<str>, env: server.environment.Environment) -> Plan needs { server.harness.Locating } {
     let .Some(program) = server.harness.locate(tool, env) else { return impossible("$tool is required to uninstall this installation") }
     let words: Vec<str> = [quoted(program)]
     for arg in args { words.push(quoted(arg)) }
-    Plan { target: target.clone(), command: std.text.join(words, " "), env: extra.clone() }
+    .Ready { target: target.clone(), command: std.text.join(words, " "), env: extra.clone() }
 }
 
 priv fn is_itself(folder: str) -> bool needs { std.sys.Fs } { if (try server.files.canonical(folder)) is .Ok(real) { real == folder } else { false } }
@@ -126,3 +131,9 @@ priv fn folder_before(path: str, marker: str) -> Option<str> {
 priv fn unversioned(formula: str) -> str { formula.split("@")[0].clone() }
 
 priv fn quoted(word: str) -> str { "'${server.text.replaced(word, "'", { _ => "'\\''" })}'" }
+
+test "the removal plan names a verified path only when available" {
+    assert impossible("missing") is .Unavailable { problem: "missing" }
+    let plan = removal(["sample-link"], "sample-folder", "sample-file")
+    assert plan is .Ready { target: "sample-file", .. }
+}
