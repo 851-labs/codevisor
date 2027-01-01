@@ -33,7 +33,7 @@ pub fn Session.command(session: Session, kind: str, fields: server.values.Value)
 
 pub fn Session.metadata(session: Session) -> server.values.Value {
     session.change { mut state =>
-        server.values.object().with("configOptions", state.choices.options()).with_text("sessionId", state.key).with_some("skills", state.skills.clone())
+        state.attachment.metadata(state.choices.options())
     }
 }
 
@@ -71,7 +71,7 @@ priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs 
 }
 
 priv fn Session.wait_until_ready(session: Session) {
-    let emitter: Option<server.harness.Emitter> = session.change { mut state => if state.is_attached { .Some(state.emitter.share()) } else { .None } }
+    let emitter: Option<server.harness.Emitter> = session.change { mut state => match state.attachment { .Ready { .. } => .Some(state.emitter.share()), .Preparing => .None } }
     let .Some(known) = move emitter else { return }
     known.wait_until_adopted()
     server.harness.Emitter.release(move known)

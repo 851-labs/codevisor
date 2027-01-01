@@ -101,8 +101,8 @@ priv fn dialect() -> server.harness.Dialect {
 priv fn Session.prepare(session: Session) fails { server.harness.Failure } {
     let nothing = server.values.object()
     let known = session.command("get_state", nothing)?
+    let key = known.owned("sessionId") ?? "undefined"
     session.change { mut state =>
-        state.key = known.owned("sessionId") ?? "undefined"
         state.choices.model = model_from(known.record("model"))
         state.choices.level = known.owned("thinkingLevel")
     }
@@ -113,8 +113,8 @@ priv fn Session.prepare(session: Session) fails { server.harness.Failure } {
     }
     let listed = try session.command("get_commands", nothing)
     session.change { mut state =>
-        if listed is .Ok(commands) { state.skills = .Some(skills_from(commands)) }
-        state.is_attached = true
+        let skills: Option<server.values.Value> = if listed is .Ok(commands) { .Some(skills_from(commands)) } else { .None }
+        state.attachment = .Ready { key: key.clone(), skills }
     }
 }
 
