@@ -2,6 +2,8 @@
 namespace client.sidebar
 
 pub enum Msg {
+    ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
+    RefreshGit, RepaintGit
     Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
@@ -29,6 +31,8 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 }
 
 pub struct State {
+    priv details: Vec<Property> = [.PullRequest, .Machine, .Status, .Project, .Handle]
+    priv git: Git = Git {}
     priv reader: Option<Reader> = .None
     priv archive: Archive = .Closed
     priv saving: Vec<Saving> = []
@@ -65,7 +69,9 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
         && strip.items.len() > 1 {
         selected = Tab { workspace: key.clone(), id: strip.active.clone() }.key()
     }
-    s.list.apply(s.rows(known), .Some(selected.clone()), .Some(selected), now)
+    let rows = s.rows(known)
+    s.git.index(rows)
+    s.list.apply(move rows, .Some(selected.clone()), .Some(selected), now)
 }
 /// Changing pages normally only moves the highlight. Rebuild only to reveal a folded destination.
 pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
@@ -95,6 +101,50 @@ pub fn State.on(
     let m = match move m {
         .History(id, inner) => {
             s.on_history(id, move inner, mut cmds)
+            return .None
+        }
+        .Viewed(offset, height) => {
+            s.git.view(offset, height)
+            return .None
+        }
+        .ToggleProperty(one) => {
+            if s.details.contains(one) { s.details.retain { p => p != one } } else { s.details.push(one) }
+            s.show(known, selection, cmds.now())
+            return .None
+        }
+        .Looking(key, id) => {
+            let _ = s.git.requests.insert(move key, .Loading(id))
+            if s.git.refresh is .Idle {
+                s.git.refresh = .Scheduled
+                cmds.after(std.time.millis(60_000), .RefreshGit)
+            }
+            return .None
+        }
+        .RefreshGit => {
+            s.git.refresh = .Idle
+            s.git.requests.clear()
+            return .None
+        }
+        .RepaintGit => {
+            s.git.paint = .Idle
+            if !s.saving.is_empty() { s.show(known, selection, cmds.now()); return .None }
+            let rows = s.rows(known)
+            let selected: Option<str> = if s.list.selected() is .Some(id) { .Some(id.to_owned()) } else { .None }
+            s.git.index(rows)
+            s.list.apply(move rows, move selected, .None, cmds.now())
+            return .None
+        }
+        .Answer(.Git(key, id, result)) => {
+            if !((try s.git.requests.get(key)) is .Ok(.Loading(ticket)) && ticket == id) { return .None }
+            let next = match move result {
+                .Ok(git) => Lookup.Ready(client.workspaces.Decoration.of(git))
+                .Err(why) => Lookup.Failed(why.message())
+            }
+            let _ = s.git.requests.insert(move key, move next)
+            if s.git.paint is .Idle {
+                s.git.paint = .Scheduled
+                cmds.after(std.time.millis(120), .RepaintGit)
+            }
             return .None
         }
         .Move(key, before) => {
@@ -252,6 +302,7 @@ pub fn State.on(
                 }
             }
             s.filing_menu(key, mut menu)
+            s.properties(mut menu)
             for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {
                 menu.item("Group by $title", .Group(mode))
                 menu.checked(s.choice == mode)
@@ -269,6 +320,8 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
         let height = std.num.max(0.0, h - bottom)
+        let offset = s.list.offset(v.now_ns)
+        if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
             s.list.draw(p, mut v, w, height)
         }

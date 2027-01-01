@@ -57,10 +57,24 @@ namespace client.workspaces
     pub id: TabId, pub title: str, pub content: TabContent, pub resource: Option<str> = .None
 }
 
+@derive(Eq, Show) pub struct Pull { pub number: i64, pub title: str }
+@derive(Eq, Show) pub struct Decoration {
+    pub branch: str = ""
+    pub pull: Option<Pull> = .None
+}
+pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
+    let pull: Option<Pull> = if git.pull_request is .Some(.Some(pr)) {
+        .Some(Pull { number: pr.number, title: pr.title.clone() })
+    } else { .None }
+    Decoration { branch: git.branch.clone() ?? git.detached_head.clone() ?? "", pull }
+}
+
 /// `project` is the name of its repository or folder, or empty when it has none.
 @derive(Eq, Show) pub struct Workspace {
     pub id: WorkspaceId
     pub title: str
+    pub handle: str = ""
+    pub git: Decoration = Decoration {}
     pub position: str = ""
     pub revision: Option<i64> = .None
     pub machine: MachineId
@@ -123,8 +137,9 @@ test "a workspace shows the most urgent of its chats" {
 @derive(Eq, Show) pub struct WorkspaceChange {
     pub workspace: WorkspaceId, pub machine: MachineId, pub edit: Edit
 }
-pub enum FilingRequest { Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange) }
+pub enum FilingRequest { Git(WorkspaceId), Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange) }
 pub enum FilingEvent {
+    Git(WorkspaceId, core.RequestId, Result<api.WorkspaceGit, api.Failure>)
     Sections(core.RequestId, Result<api.SyncDocument, api.Failure>)
     Changed(core.RequestId, Result<(), api.Failure>)
 }

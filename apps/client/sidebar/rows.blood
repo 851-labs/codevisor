@@ -152,26 +152,21 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
     }
     row
 }
-fn workspace_row(
-    w: client.workspaces.Workspace, known: client.workspaces.Snapshot, mode: Grouping, move parent: Option<str>
+fn State.workspace_row(
+    s: State, w: client.workspaces.Workspace, known: client.workspaces.Snapshot, mode: Grouping,
+    move parent: Option<str>
 ) -> kit.navigation.Item {
     let title = if w.title.is_empty() { "Workspace" } else { w.title.clone() }
     let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), title, .None)
     if parent.is_some() { row.indentation = WORKSPACE_INDENTATION }
     row.parent = move parent
     row.truncates_middle = true
-    let detail: Vec<str> = []
-    if mode != .Project && !w.project.is_empty() && w.project != title { detail.push(w.project.clone()) }
-    if mode != .Machine && known.machine(w.machine) is .Some(m) {
-        if known.machines.len() > 1 { detail.push(m.name.clone()) }
-        if m.reach is .Offline { reason } {
-            row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
-            row.tooltip = reason.clone()
-            detail.push("Disconnected")
-        }
-    }
-    row.subtitle = std.text.join(detail, " · ")
-    if !row.subtitle.is_empty() { row.height = TWO_LINES }
+    let status = if w.attention() is .Working { "Working" } else if w.attention() is .Question {
+        "Needs Input"
+    } else if w.attention() is .Failed { reason } {
+        if reason == "the usage limit is reached" { "Usage Limit" } else { "Failed" }
+    } else { "" }
+    s.decorate(mut row, w, known, mode, status)
     let (icon, tint, said) = leading(w)
     row.symbol = icon.symbol()
     if icon == .Unread { row.symbol_size = 23.0 }
@@ -234,7 +229,7 @@ test "the leading mark and spoken name change together, without a trailing dot" 
             id: client.workspaces.TabId { text: "t" }, title: "Test"
             content: .Chat { id: client.workspaces.ChatId { text: "c" }, attention: state.clone() }
         }]
-        let row = workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+        let row = State.new().workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
         assert row.symbol == icon.symbol() && row.indicator is .None
         if !name.is_empty() { assert row.accessibility_label == "Test, $name" }
     }
