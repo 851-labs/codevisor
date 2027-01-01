@@ -1,9 +1,9 @@
 # Rehearsal of the change from the Swift app to the Blood app
 
-Takes the published app with data in it, lets it update itself to the last Swift version and from there to a small
-stand-in written in Blood that has the same identity, and checks that data, Keychain items and permissions survived. One
-feed offers both versions, as the real one will. It runs only inside a virtual Mac: every script
-and the stand-in itself refuse to start anywhere else. Only the test for servers runs elsewhere.
+Takes the published app with data in it, lets it update itself to the last Swift version and from there to the Blood
+client, or to a small stand-in written in Blood that has the same identity, and checks that data, Keychain items and
+permissions survived. One feed offers both versions, as the real one will. It runs only inside a virtual Mac: every
+script and the stand-in itself refuse to start anywhere else. Only the test for servers runs elsewhere.
 
 ## Parts
 
@@ -12,7 +12,9 @@ and the stand-in itself refuse to start anywhere else. Only the test for servers
   `cuts-off-data`. Damage is found by the real server inside, and the stand-in only passes on what that says.
 - `scripts/make-standin.mjs`: lays out and signs the stand-in on a Mac that has the Developer ID certificate, and
   compares its designated requirement with the published app's. Leave `.app` out of the folder's name there: macOS would
-  list it as a second Codevisor.
+  list it as a second Codevisor. `REAL_CLIENT` names a program to pack instead, such as the one that
+  `./b build client.main` makes. Never open the result on a Mac in use: it has the identity of the installed app and
+  takes its data.
 - `scripts/make-last-swift.mjs`: puts the Swift code of this repository and the guard into the published app, and signs
   that. It takes an app that `scripts/release/build-macos-xcode.sh` built.
 - `scripts/pack-update.mjs`: packs a version as an update, signed with a test key, and adds it to the feed. The Blood
@@ -26,11 +28,15 @@ and the stand-in itself refuse to start anywhere else. Only the test for servers
 - `scripts/case.sh <case> <results>`: goes back to that point, asks the app to update, writes a timeline, and compares
   everything before and after.
 - `scripts/go-back.sh <results>`: goes back by choice from a version that works.
+- `scripts/spoil.sh <case>`: the real client has no behavior to choose, so this spoils its first launch from outside.
+  `case.sh` starts it when `REAL_CLIENT` is set. It knows `crashes` and `hangs`, which begin after the first report,
+  `crashes-at-once` and `hangs-at-once`, and the three kinds of damage.
 
 ## Power cut
 
 `CUT_POWER_AT=<state> scripts/case.sh <case> <results>` restarts the Mac without warning as soon as the change gets to
-that state. Programs aren't asked to end, and what is still in memory is lost. Go on with
+that state. The programs of the change are frozen first, so that none of them sees the system go down around it, and what
+is still in memory is lost. Go on with
 `scripts/after-power-cut.sh <case> <results>` once somebody is logged in again.
 
 ## A server without the app

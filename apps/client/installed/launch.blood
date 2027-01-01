@@ -1,0 +1,140 @@
+/// One start of the app. After an update the guard waits to hear whether this version works, and brings the old one
+/// back if it doesn't. It only hears the app, so the app speaks for its server too.
+namespace client.installed
+
+/// What the guard hears. Only the last four end the wait.
+@derive(Copy, Eq, Show) pub enum Progress {
+    /// The guard still copies the data, and nobody may open it.
+    Waiting
+    Starting
+    /// The server reads all data once. The guard has more patience with that.
+    Checking
+    Healthy, Failed, DamagedData
+    /// The person closed the app before it was ready. The next start goes on from here.
+    Closed
+}
+fn Progress.is_over(p: Progress) -> bool {
+    match p {
+        .Waiting | .Starting | .Checking => false
+        .Healthy | .Failed | .DamagedData | .Closed => true
+    }
+}
+/// As the guard writes it.
+fn Progress.word(p: Progress) -> str {
+    match p {
+        .Waiting => "waiting", .Starting => "starting", .Checking => "checking", .Healthy => "healthy"
+        .Failed => "failed", .DamagedData => "damaged_data", .Closed => "closed"
+    }
+}
+
+/// `first-launch.json`, as `updater.Report` in apps/updater-blood reads it.
+@derive(std.Json) struct Report { build: u64, process: u64, progress: str, step: u64 }
+/// How far this start is. `step` grows with everything that got done.
+struct Told { progress: Progress, step: u64 }
+
+@derive(Copy, Eq) enum Start {
+    /// Of a program that isn't installed. Then nothing here does anything.
+    Uninstalled
+    Ordinary
+    /// The first one after an update. A guard waits to hear from it.
+    Watched
+}
+
+pub struct Launch {
+    priv app: App
+    priv start: Start
+    /// Written by the task of `run`, and by `close` once that has ended.
+    priv told: std.sync.Mutex<Told>
+}
+
+priv const RECORD: str = "update.json"
+priv const REPORT: str = "first-launch.json"
+priv const GUARD: str = "codevisor-update"
+priv const CRASH: str = "crash.txt"
+/// Shorter than the guard's patience.
+priv const LONGEST_COPY_MS: u64 = 30_000
+const LOOK_EVERY_MS: u64 = 50
+
+/// Returns once the data may be opened. A program that isn't installed has no `app`, and its launch does nothing. Until
+/// `run` is over, a crash ends this version without a word from macOS, whose dialog would stand in front of the old
+/// version.
+pub fn Launch.begin(
+    move app: Option<App>
+) -> Launch needs { Computer, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let app = move app ?? return Launch.new(App { build: 0, home: "" }, .Uninstalled)
+    let start = if Change.read(app).is_open_for(app.build) { Start.Watched } else { Start.Ordinary }
+    let l = Launch.new(move app, start)
+    if start == .Watched {
+        Computer.crash_quietly(l.app.update(CRASH))
+        l.say(.Waiting)
+        call_guard(l.app)
+        await_last_copy(l.app)
+        l.say(.Starting)
+    }
+    l
+}
+fn Launch.new(move app: App, start: Start) -> Launch {
+    let told = std.sync.Mutex.new(Told { progress: .Waiting, step: 0 })
+    Launch { app, start, told: move told }
+}
+
+/// At the end of the program. Says that the person closed it, if it wasn't ready yet.
+pub fn Launch.close(move l: Launch) needs { std.sys.Fs, std.sys.Stdio } {
+    if l.start == .Watched && !l.told.with({ told => told.progress.is_over() }) { l.say(.Closed) }
+    let Launch { told, .. } = move l
+    let _ = std.sync.Mutex.into_inner(move told)
+}
+
+fn Launch.say(l: Launch, progress: Progress) needs { std.sys.Fs, std.sys.Stdio } {
+    let step = l.told.with { mut told =>
+        told.progress = progress
+        told.step += 1
+        told.step
+    }
+    let process = std.os.current_pid().to_u64()
+    let report = Report { build: l.app.build, process, progress: progress.word(), step }
+    // Then the guard hears nothing more and brings the old version back.
+    if (try std.sys.write_text(l.app.update(REPORT), std.json.encode(report))) is .Err(e) {
+        std.sys.Stdio.eprintln("The report of this update can't be written: $e")
+    }
+}
+
+/// `update.json`, as far as the new version needs it. Only the guard writes it.
+@derive(std.Json) struct Change { new_build: u64 = 0, state: std.json.Value = .Null }
+fn Change.read(app: App) -> Change needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(app.update(RECORD))).ok() ?? return Change {}
+    (try std.json.decode<Change>(text)).ok() ?? Change {}
+}
+/// A state is a word, or an object with one field of that name.
+priv fn Change.is_in(c: Change, state: str) -> bool {
+    c.state.as_str_view() == .Some(state) || c.state.get_view(state) is .Some(_)
+}
+fn Change.is_open_for(c: Change, build: u64) -> bool {
+    let is_over = ["healthy", "restored", "restore_failed", "not_installed"].any({ state => c.is_in(state) })
+    c.new_build == build && !is_over
+}
+fn Change.is_copying(c: Change) -> bool { c.is_in("prepared") || c.is_in("keeping_data") }
+
+/// Without a guard it would never end, so then this start goes on.
+priv fn await_last_copy(app: App) needs { std.sys.Clock, std.sys.Fs } {
+    for _ in 0..LONGEST_COPY_MS / LOOK_EVERY_MS {
+        if !Change.read(app).is_copying() { return }
+        std.time.sleep(std.time.millis(LOOK_EVERY_MS.to_i64()))
+    }
+}
+
+/// After a power cut nobody else starts the guard again. One that is still at work stays the only one.
+priv fn call_guard(app: App) needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command(app.update(GUARD))
+    cmd.args = ["resume", app.update(RECORD)]
+    let how = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true
+    }
+    match move (try std.sys.spawn_io(cmd, how)) {
+        .Ok(child) => if move std.sys.IoChild.detach(move child) is .Err(e) {
+            let std.sys.IoDetachError { child, .. } = move e
+            std.sys.IoChild.abort(move child)
+        }
+        .Err(e) => std.sys.Stdio.eprintln("The guard of this update can't be started: $e")
+    }
+}

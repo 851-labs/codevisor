@@ -2,13 +2,13 @@ namespace server.boot
 
 @derive(Copy, Eq) pub enum Stage { LoadingRuntime, AcquiringDatabase, OpeningDatabase, RestoringTerminals, InitializingServices, CheckingHealth, Ready }
 
-pub struct Startup { priv path: str, priv boot_id: str, priv started_ms: f64, priv stage: Stage, priv first: Option<FirstStart> }
+pub struct Startup { priv path: str, priv boot_id: str, priv build: Option<f64>, priv started_ms: f64, priv stage: Stage, priv first: Option<FirstStart> }
 
 priv const FORMAT: u64 = 1
 priv const MILESTONES: u64 = 7
 
-pub fn Startup.new(path: str, boot_id: str, move first: Option<FirstStart>) -> Startup needs { std.sys.Clock } {
-    Startup { path: path.clone(), boot_id: boot_id.clone(), started_ms: server.text.now_ms(), stage: .LoadingRuntime, first }
+pub fn Startup.new(path: str, boot_id: str, build: server.values.Value, move first: Option<FirstStart>) -> Startup needs { std.sys.Clock } {
+    Startup { path: path.clone(), boot_id: boot_id.clone(), build: build.number_of("buildNumber"), started_ms: server.text.now_ms(), stage: .LoadingRuntime, first }
 }
 
 pub fn Startup.reach(mut startup: Startup, stage: Stage) needs { server.app.AppHost } {
@@ -54,6 +54,8 @@ priv fn Startup.told(startup: Startup, state: str) -> server.values.Value needs 
     server.values.object()
         .with_number("version", FORMAT)
         .with_text("bootId", startup.boot_id)
+        // The app replaces a server of another version, which can still run out of a folder that is gone.
+        .with_some_real("build", startup.build)
         .with_number("pid", std.sys.Process.pid().to_u64())
         .with_text("startedAt", server.text.moment_text(startup.started_ms))
         .with_text("updatedAt", server.text.moment_text(server.text.now_ms()))

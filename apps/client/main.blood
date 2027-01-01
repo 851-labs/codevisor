@@ -5,7 +5,7 @@ priv const USAGE: str = """
 Usage: client
 
 --server-data FOLDER shows the machine whose server keeps its data there, and --cache FOLDER keeps what was seen last.
-./b client gives both, for the server that ./b server starts.
+./b client gives both, for the server that ./b server starts. The installed app needs neither.
 --desktop opens a VNC viewer on the selected server. Add --native to view a Mac, optionally with --display ID.
 --simulator opens the simulator manager on the selected server.
 --client-data FOLDER reads local settings there. Without it a development server gets an isolated profile.
@@ -19,6 +19,7 @@ priv const EXAMPLE: str = "add-skin-tones-to-the-picker"
 pub fn main() -> u8 {
     // The layers of the platform are chosen here and nowhere else.
     provide {
+        installed.Native, installed.ThisComputer
         playback.Native, control.native.Native, ui.MacUnsafeHost
         screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
@@ -26,6 +27,14 @@ pub fn main() -> u8 {
     } {
         let args = std.os.args()
         if dev_tools.start.print_help(args, USAGE) { return 0 }
+        // Before anything of the person is opened: after an update that has to wait for a copy of it.
+        let app = if args.is_empty() { installed.App.find() } else { Option<installed.App>.None }
+        if app is .Some(one) {
+            if !one.claim() { return 0 }
+            args = ["--server-data", one.data(), "--cache", one.cache()]
+        }
+        let own = installed.Launch.begin(move app)
+        defer installed.Launch.close(move own)
         let a = App.from_args(args) catch { ArgumentError { reason } =>
             return dev_tools.start.print_start_error("client", reason)
         }
@@ -86,7 +95,7 @@ pub fn main() -> u8 {
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.controls_workspace()
-                    workers.run_while(folders, controls_workspace) {
+                    workers.run_while(folders, controls_workspace, own) {
                         while r.next(mut a, windows, draw_window, on, {
                             (mut a, id, mut sh, mut w, move t) -> (bool, u64) => {
                                 let key = sh.panel_has_key_focus()

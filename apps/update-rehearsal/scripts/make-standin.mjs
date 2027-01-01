@@ -4,6 +4,7 @@ import { bundleApp } from "../../../scripts/release/blood-app/bundle.mjs"
 import { designatedRequirement, signApp } from "../../../scripts/release/blood-app/sign.mjs"
 
 const [published, programs, folder, publicKey, bloodServer] = process.argv.slice(2)
+const { REAL_CLIENT } = process.env
 if (publicKey === undefined) {
   throw new Error(
     "usage: make-standin.mjs <published app> <programs> <signed folder> <public key> [<Blood server>]"
@@ -15,7 +16,7 @@ if (folder.endsWith(".app"))
 const resources = join(published, "Contents/Resources")
 bundleApp({
   folder,
-  program: join(programs, "standin"),
+  program: REAL_CLIENT ?? join(programs, "standin"),
   updater: join(programs, "codevisor-update"),
   icons: resources,
   server: bloodServer ?? join(resources, "server"),

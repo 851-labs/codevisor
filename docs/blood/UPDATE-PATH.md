@@ -2,7 +2,7 @@
 
 The last Swift version of Codevisor updates itself to a version written in Blood, client and server. People keep everything and can go back.
 
-Read from the code and from Sparkle 2.9.3, and tried in a virtual Mac: the published app updates itself to the last Swift version, and that one to a stand-in written in Blood. [Results](#what-the-rehearsal-showed) are below. **Not proven** marks what could not be tried yet.
+Read from the code and from Sparkle 2.9.3, and tried in a virtual Mac: the published app updates itself to the last Swift version, and that one to the Blood client and server. [Results](#what-the-rehearsal-showed) are below. **Not proven** marks what could not be tried yet.
 
 ## The design in short
 
@@ -58,8 +58,9 @@ waiting_for_exit ─▶ keeping_data ─▶ swapping ─▶ installed ─▶ sta
 - `prepared` is for Sparkle, which swaps the app itself. `waiting_for_exit` and `swapping` are for our own updater.
 - `keeping_data` copies the databases once more, after the old version has ended and before the new one opens them. See below.
 - `not_installed`: the old app is still there. The guard opens it.
-- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds, or for 10 minutes while it says `checking`. The guard counts its own waiting, so sleep doesn't count.
+- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds, or for 10 minutes while it says `checking`. One that never said anything in that time gets a second start too. The guard counts its own waiting, so sleep doesn't count.
 - Quitting by hand isn't a failure. The app reports `closed`, and the next launch continues in `starting`.
+- After the change the guard stays 10 seconds with an old server that it started, and starts it again if it ends, at most four times. Nobody else would. This is no part of the change: the record is final and the guard's lock is free before it begins.
 - **The version changes last.** Databases go back first, then the app, in one step. If the power goes in between, the new version still starts and brings the guard back. The old one couldn't.
 
 **The last copy of the data.** The first copy is made while the old version still runs, and it can write for minutes after that. So `keeping_data` makes a second one under another name. The record then names it in the same step that ends the state, and only after that the first one goes. If the second one fails, for example because the disk is full, the first one counts and `copies` in the record says why. Once the new version can have opened the data, it is never copied again, also after a power cut.
@@ -97,16 +98,16 @@ Values in `client.sqlite` are Swift `JSONEncoder` output. Dates are seconds sinc
 
 ## First launch of the Blood version
 
-For everyone building the client. In this order:
+For everyone building the client. `apps/client/installed` does steps 1, 2, 7 and 9 today, and its tests show how. [What is missing](#what-the-client-doesnt-do-yet) is below. In this order:
 
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
 2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data`, for at most 30 seconds. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
-   Until `healthy`, catch a crash yourself: write its stack to `crash.txt` beside the report and end at once. Otherwise macOS puts "quit unexpectedly" in front of the old app, which is back by then. `standin/native/crashes.c` shows how.
+   Until `healthy`, catch a crash yourself: write its stack to `crash.txt` beside the report and end at once. Otherwise macOS puts "quit unexpectedly" in front of the old app, which is back by then. Error reports may put their own handler in place only after that, and can send `crash.txt` later.
 3. **Check the data's age.** The last Swift version leaves a mark in `client.sqlite`. If the file exists without the mark, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats.
 4. **Open `client.sqlite`.** Don't change its tables. Read all of it once with `quick_check` and say `checking` meanwhile. If it is damaged and the kept copy isn't, report `damaged_data`. If it can't be read for another reason, report `failed`. Touch nothing in both cases.
 5. **Read preferences and the Keychain** in the main program, without showing a prompt. A refused item means "sign in again" for that item only. Never delete it.
 6. **Start as before**: menu bar mode without a window if it was on, otherwise the main window at its old place with its tabs, selection and drafts.
-7. **Register the server agent**, start the server and wait until it answers with this build's version. The guard only hears the app, so pass on what the server writes to `server-startup.json`: every step as `starting`, the work `check-data` as `checking`, and a failure with the code `SQLITE_CORRUPT` or `SQLITE_NOTADB` as `damaged_data`. `standin/server.blood` shows how.
+7. **Register the server agent**, start the server and wait until it says `ready` with this version's `build`. A server of the old version can still be running out of a folder that is gone, so replace it. The guard only hears the app, so pass on what the server writes to `server-startup.json`: every step as `starting`, the work `check-data` as `checking`, and a failure with the code `SQLITE_CORRUPT` or `SQLITE_NOTADB` as `damaged_data`. After a failure, end without "Quit Codevisor?" when the guard asks: it waits 10 seconds for an answer.
 8. **Let paused chats continue.** The server does this. The client only shows it.
 9. **Report `healthy`** when the database is open, the server answers and the window or menu bar icon is there. Nothing optional, such as network or sign-in, may delay it.
 10. **Then clean up**: remove `app-update-status.json`. Keep the way back. The server looks every hour whether its time is over.
@@ -114,6 +115,21 @@ For everyone building the client. In this order:
 It must not ask for permissions that were already given, show the welcome screens, or delete a file it doesn't know.
 
 While the way back is open: no server migrations, no new formats, no removed files.
+
+### What the client doesn't do yet
+
+The rehearsal shows that these things survive, because nothing touches them. The client has to read them before people can cross:
+
+| Missing                                                                                     | Step | Who builds it, in [the areas](features/README.md) |
+| ------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
+| The mark of the last Swift version, and a full read of `client.sqlite`                      | 3, 4 | Updates                                           |
+| Settings out of `client.sqlite` and the preferences                                         | 4, 5 | Settings                                          |
+| Sign-in and this device's key out of the Keychain                                           | 5    | Cloud account                                     |
+| Menu bar mode                                                                               | 6    | Menu bar, Dock and app lifetime                   |
+| Window place, tabs, selection and drafts of the Swift app                                   | 6    | Layout, composer, window                          |
+| Asking for a permission, and showing which ones are there                                   | -    | Launch, onboarding and permissions                |
+| Checking for updates with the Blood updater, "Go back to the previous version", and step 10 | 10   | Updates                                           |
+| Ending without a question when macOS or the guard asks, as today's app does                 | -    | Menu bar, Dock and app lifetime                   |
 
 ## The way back
 
@@ -186,6 +202,7 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 | The Keychain asks for a password                                                | Same id and team, main program only. Tried with the browser's key and with made-up sign-in items that the app's own Swift code wrote: no question in either direction. Another identity of the same team was refused |
 | After a power cut the new version ends before it can start the guard            | Reporting and starting the guard come first in the launch. The server does it too. If both fail, the old app is still in `~/.codevisor/update/old-version`                                                           |
 | macOS shows "quit unexpectedly" when the new version crashes                    | Until it is `healthy`, the new version catches its crashes, so macOS sees an ordinary end. One that dies before it can do that, for example because a library is missing, still gets the dialog                      |
+| The Mac shuts down in the second in which the new version opens its window      | macOS can end it there, which looks like a crash, and the guard brings the old version back before the power is off. Seen once. Nothing was lost, but that build isn't offered again. The next one is                |
 | Blood misreads a stored value and writes back less                              | Tests with files from the last Swift version. Unknown fields are kept. Clones exist                                                                                                                                  |
 | Blood app starts but is unusable, and reports `healthy`                         | "Go back" in Settings, and Alpha first                                                                                                                                                                               |
 | The app folder belongs to an administrator                                      | Sparkle asks for the password today. The guard needs the same, or says before the update that there is no way back                                                                                                   |
@@ -198,8 +215,9 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 - [ ] The Blood client covers [every area](features/README.md), and passes the first-launch list with realistic data
 - [ ] The Blood server passes the conformance suite with no open entry under "Missing" that a Mac user would notice
 - [x] The rehearsal passes with the last Swift version's own hook, including failures, a power cut and a way back
-- [x] The rehearsal passes with the real Blood server
-- [ ] The rehearsal passes with the real Blood client in place of the stand-in
+- [x] The rehearsal passes with the real Blood server, also without the app on Mac, Linux and Windows
+- [x] The real Blood client crosses and comes back in every case of the rehearsal
+- [ ] The real Blood client shows everything that came across, as [listed above](#what-the-client-doesnt-do-yet)
 - [ ] The Blood app is notarized and stapled, and Gatekeeper accepts it on a Mac that never saw Codevisor
 - [ ] The last Swift version is out on Stable with the guard switched on, and stays in the feed for good
 - [ ] Alpha has crossed first, without lost data or restores we can't explain
@@ -207,7 +225,7 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 
 ## The rehearsal
 
-`apps/update-rehearsal` runs in a macOS virtual machine, never on a Mac in use. One feed offers both versions, as the real one will: the last Swift version to everybody, and the Blood version from that one on. The Swift side is the published app with the code of this repository in it. The Blood side is a stand-in with the same identity that tries every permission and Keychain item. Both are signed with our certificate and not notarized.
+`apps/update-rehearsal` runs in a macOS virtual machine, never on a Mac in use. One feed offers both versions, as the real one will: the last Swift version to everybody, and the Blood version from that one on. The Swift side is the published app with the code of this repository in it. The Blood side is either a stand-in with the same identity that tries every permission and Keychain item, or the real client. All are signed with our certificate and not notarized.
 
 ### What the rehearsal showed
 
@@ -228,9 +246,24 @@ Before and after are compared by database rows, stored values, preferences, file
 | Going back from a healthy version        | Old app back after 3 seconds, with everything written since. The TypeScript server reads the database that the Blood server used |
 | The same build again after a failure     | Refused, with a message                                                                                                          |
 
+**The real Blood client**, with its server inside, went through the same cases. Before the update the Swift app was signed in to a test cloud and had workspaces, a bot and a draft. Again nothing was lost, and the workspaces and the bot were there in the new window.
+
+| Case                                         | What happened                                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Works                                        | Healthy 8 seconds after asking, one second after it opened                                        |
+| Crashes, twice                               | Old app back one second later, without a dialog                                                   |
+| Crashes before it can say anything           | Old app back after 22 seconds. The guard waits 20 seconds for a version that says nothing         |
+| Each of the three kinds of damage            | Old app back 1 to 2 seconds later                                                                 |
+| Hangs                                        | Old app back after 63 seconds                                                                     |
+| Hangs before it can say anything             | Old app back after 126 seconds, because it gets a second start                                    |
+| Power cut while it starts for the first time | After the restart the change finished by itself. Healthy when the desktop was there               |
+| Going back from a healthy version            | Old app back after 12 seconds. 10 of them are the question whether to quit, which nobody answered |
+
 Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, local network, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 
 **Servers without the app** went the same way from the real published server (0.1.120): the last TypeScript version after 9 seconds, Blood healthy 3 seconds after asking, and back by hand after 2. They came back by themselves after 4 seconds from each of the three kinds of damage, with what the old server had written at its very end, and after 45 seconds from a version that ends without a word. Each of its two starts gets 20 seconds to appear. On Linux with systemd it takes a few seconds more.
+
+On Windows x64 the same test passed three times in a row, also from the published server: the last TypeScript version after 14 to 16 seconds, Blood healthy after 5, the old server answering 3 seconds after going back by hand, 7 to 11 seconds from damage and 46 from a version that doesn't start. In earlier runs the old server that came back sometimes ended within a second. We never found out why. Since then the guard stays with it for 10 seconds, and it didn't happen again.
 
 **Not proven yet:** notarization, which needs approval. Every program in the bundle has our signature, the hardened runtime and a timestamp, and the only thing macOS misses is the notarization itself.
 
@@ -239,6 +272,7 @@ Used from the Blood side without a question: Accessibility, Screen Recording, Fu
 1. ~~Stand-in app, bundle packaging and signing, first crossing.~~
 2. ~~The guard, with the failures above, and the switched-off hook in the Swift app.~~
 3. ~~The Blood updater for Mac, Linux and Windows, and the signed feed.~~ Not used by a client or server yet.
-4. ~~The switched-off hook in the last TypeScript server.~~ Windows servers still need theirs.
+4. ~~The switched-off hook in the last TypeScript server.~~
 5. ~~The question of who is responsible for the server's folder access.~~ The app is.
-6. ~~The rehearsal again with the real Blood server.~~ Then with the real client.
+6. ~~The rehearsal again with the real Blood server, and with the real client.~~
+7. [What the client doesn't do yet](#what-the-client-doesnt-do-yet), then the rehearsal once more.

@@ -25,6 +25,7 @@ source "$scripts/looking.sh"
 
 log "before: build $(build), state $(state)"
 
+[[ -z "${REAL_CLIENT:-}" ]] || "$scripts/spoil.sh" "$behavior" >"$results/spoiled.log" 2>&1 &
 echo '{}' >"$data/app-update-request.json"
 log "asked the app to update"
 source "$scripts/follow.sh"
