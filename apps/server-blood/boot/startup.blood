@@ -41,8 +41,8 @@ pub fn Startup.fail(startup: Startup, thrown: server.thrown.Thrown) needs { serv
 /// Somebody stopped the server. That says nothing about this version.
 pub fn Startup.stopped(startup: Startup) needs { server.app.AppHost } { if startup.stage != .Ready { startup.tell(.Closed) } }
 
-/// Whether an update waits for the report of this start.
-fn Startup.is_guarded(startup: Startup) -> bool { startup.first is .Some(first) && first.report is .Some(_) }
+/// Whether an update waits to hear how this start goes, from this server or from its app.
+fn Startup.is_guarded(startup: Startup) -> bool { startup.first is .Some(_) }
 
 fn Startup.kept_copy(startup: Startup, database: str) -> Option<str> { if startup.first is .Some(first) { first.kept_copy(database) } else { .None } }
 
