@@ -70,3 +70,33 @@ test "focus after a refusal keeps the reason and a delayed echo cannot reopen a 
     s.observe(.Some(.Question(example("new"))))
     assert s.showing()
 }
+
+test "Return revisits a skipped choice and keeps the remaining answers until every page is ready" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.observe(.Some(.Question(example("choice"))))
+    s.on(.Next, mut c)
+    s.on(.Choose(1), mut c)
+    s.on(.Choose(2), mut c)
+    s.on(.Type("Test 42"), mut c)
+    s.on(.Enter, mut c)
+    assert s.state is .Editing(f) && f.page == 0
+    s.on(.Choose(0), mut c)
+    s.on(.Enter, mut c)
+    s.on(.Enter, mut c)
+    s.on(.Enter, mut c)
+    assert s.state is .Sending(_, .Answer { entries, .. })
+        && entries.get("first")?.answers == ["Blue"] && entries.get("then")?.answers == ["Gold", "Test 42"]
+}
+
+test "moving the highlight while a choice settles lets me change my mind" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.observe(.Some(.Question(example("choice"))))
+    s.on(.Choose(0), mut c)
+    s.on(.Down, mut c)
+    s.on(.Advance("choice", 0, 0), mut c)
+    assert s.state is .Editing(f) && f.page == 0
+    s.on(.Enter, mut c)
+    assert s.state is .Editing(f) && f.page == 1 && f.pages[0].picked.contains(1)
+}

@@ -70,3 +70,20 @@ test "the selected answer stays checked when the keyboard highlight moves" {
         assert !d.focused_name().contains("checked")
     }
 }
+
+test "Space advances after a quarter second on a single choice and stays on multiple choice" {
+    provide { client.samples.Chats } {
+        let d = open_chat("fix-search-for-flag-emoji-chat")
+        d.click("Message")
+        d.key(.Down)
+        d.key(.Space)
+        d.advance_ms(150)
+        assert d.shows("What should flag search match?")
+        d.advance_ms(150)
+        assert d.shows("Where should the change apply?")
+        d.key(.Space)
+        d.advance_ms(300)
+        assert d.shows("Where should the change apply?")
+        assert d.page.state.composer.text().is_empty()
+    }
+}

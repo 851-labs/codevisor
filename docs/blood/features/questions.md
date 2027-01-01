@@ -22,16 +22,16 @@ The Linux picker keeps the 1–9 shortcuts at the trailing edge so people can st
 
 Single choice advances after 250 ms unless Other, multi-select or last page. Preserve declared option order, append typed Other, discard its text on deselection and send plan feedback as a note. Plan and goal exclude each other. Bot chat offers neither. Restore goal draft after failed startup.
 
+Space and the number keys choose a row. Moving the highlight before the timer fires keeps the page open. Return on the last page takes you back to the first missing answer and retains the rest. In a text answer, number keys type digits.
+
 Related Swift tests include [QuestionDraft](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/QuestionDraftTests.swift), [SessionControllerPlanMode](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerPlanModeTests.swift), [SessionControllerGoalStart](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerGoalStartTests.swift).
 
 ## Left
 
 - [ ] (M) Answer a live question without losing my message or moving its caret. Keep my choices, free text and focus with the right question when I change pages or return to the chat.
 - [ ] (S) Read the full question, descriptions and recommended choice, see my page number and scroll long lists with the highlight. Match the Swift picker in light and dark.
-- [ ] (S) Choose with 1–9 or Space, move with the arrows and advance or submit with Return. Advance after a quarter second only for a single choice before the last page.
-- [ ] (S) Choose several answers and type Other, including numbers. Send choices in the listed order with my text last, forget it when I deselect Other and block incomplete answers.
 - [ ] (M) Submit only once, recover my answer and the reason if it fails, and close the right card when another device answers or the agent replaces it. Check this across a reconnect.
-- [ ] (S) Answer a free-text question without choosing an option. Keep a private answer masked and out of the transcript.
+- [ ] (S) Keep a private answer masked and out of the transcript.
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
 - [ ] (M) Read the whole proposed plan and choose Implement Plan or Request Changes with optional feedback. Keep my note if changing mode, clearing approval or continuing fails.
 - [ ] (S) Expand and collapse earlier answers and notes. Tell an answer from a dismissal or an agent moving on even when folded, and never submit an old answer again.

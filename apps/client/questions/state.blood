@@ -20,7 +20,7 @@ enum Stage {
 }
 
 pub enum Msg {
-    Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Toggle, Enter, Dismiss
+    Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Dismiss
     Type(str), Secure(kit.SecretMsg), Field(ui.Id)
     Sent(core.RequestId), Finished(client.answers.Event)
 }
@@ -91,7 +91,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Field(id) { c.focus(id); return }
     if m is .Advance(id, page, row) {
         if s.state is .Editing(form) && form.request.id == id && form.page == page
-            && form.pages[page].picked.contains(row) { m = .Next }
+            && form.pages[page].highlight == row && form.pages[page].picked.contains(row) { m = .Next }
         else { return }
     }
     let f = match move std.mem.replace(mut s.state, .Idle) {
@@ -128,7 +128,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 c.after(std.time.millis(250), .Advance(f.request.id.clone(), i, row))
             }
         }
-        .Toggle => { let row = f.pages[i].highlight; f.pages[i].choose(row) }
         .Field(_) => return
         .Enter => {
             let row = f.pages[i].highlight
