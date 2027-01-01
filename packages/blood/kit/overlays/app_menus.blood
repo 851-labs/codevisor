@@ -26,6 +26,8 @@ pub fn add_appearance_items<Msg>(mut m: ui.Menu<Msg>, now: ui.Appearance, choose
 /// The end of the app's own menu. `quit` adds its last item, which can have keys that a person chose.
 pub fn add_app_menu_items<Msg>(mut m: ui.Menu<Msg>, quit: (mut ui.Menu<Msg>) -> ()) {
     m.line()
+    m.standard(.Services)
+    m.line()
     m.standard(.Hide)
     m.standard(.HideOthers)
     m.standard(.ShowAll)

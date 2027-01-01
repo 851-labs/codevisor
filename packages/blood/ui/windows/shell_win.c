@@ -6175,5 +6175,5 @@ uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
 uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }
-uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name_ptr, uint64_t name_len) { return 0; }
+uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name_ptr, uint64_t name_len, const uint8_t *former_ptr, uint64_t former_len) { return 0; }
 uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots_ptr, uint64_t slots_len, const float *geometry_ptr, uint64_t geometry_len) { return 0; }

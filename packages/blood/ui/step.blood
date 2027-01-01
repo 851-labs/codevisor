@@ -1835,6 +1835,9 @@ pub fn dispatch_next_pump<Msg>(mut w: ui.Scene<Msg>, floor: u64) -> ui.engine.Pu
     .Draw
 }
 
+/// Internal to `packages/blood/ui`: `msg` comes right after the one that the caller is about to answer with.
+fn send_next<Msg>(mut w: ui.Scene<Msg>, move msg: Msg) { w.cmd_pending.push(.Send { msg: move msg }) }
+
 /// How often in one frame a page can be told something first: once for each pane of a large window, and more. One that
 /// never stops asking goes on in the next frame.
 const MOST_FIRST: u8 = 16u8

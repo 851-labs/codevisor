@@ -364,6 +364,13 @@ priv fn native_quad(at: ui.Rect, st: ui.Style) -> ui.engine.QuadInst {
     }
 }
 
+@tag("live") test "Windows open again where they were, each in its own place, and where the version before left them" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("places")?
+    }
+}
+
 @tag("live") test "Requests for pictures of any length and size are safe, and closing waits for whoever paints" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {

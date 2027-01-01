@@ -207,6 +207,10 @@ pub fn DevTools.end_run(mut k: DevTools, host: u64) needs { ui.WindowHost } {
     k.is_ending = true
     post(host, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
 }
+/// Whether somebody sits in front of it. Otherwise a tool runs it, or nobody sees it.
+pub fn DevTools.is_used_by_person(k: DevTools) -> bool {
+    !k.headless.is_on && !k.pictures.is_on && !k.is_running && k.bench.is_empty()
+}
 pub fn DevTools.is_picture_done(k: DevTools) -> bool { k.next_step >= k.steps.len() }
 
 /// The palette for this window in its theme, with less motion for `--calm`.

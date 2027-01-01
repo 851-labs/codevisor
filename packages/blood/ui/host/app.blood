@@ -40,7 +40,7 @@ pub extern service AppHost {
     /// every choice.
     fn set_item(app: u64, token: u64, wire: [u8]) -> u64 = "blood_ui_app_set_item"
     /// Makes this the only copy of the app that runs. The file at `path` belongs to it until it ends, however it ends.
-    /// If another copy has it for longer than `wait_ms`, that one gets `EV_REOPEN` and comes to the front.
+    /// If another copy has it, that one gets `EV_REOPEN` and comes to the front, and has `wait_ms` to let go of it.
     fn claim(path: [u8], wait_ms: u64) -> u64 = "blood_ui_app_claim"
 }
 

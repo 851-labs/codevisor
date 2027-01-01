@@ -91,7 +91,7 @@ static void guest_asks_alone(uint64_t host, uint32_t token, NSData *wire) {
     if (alert && !alone && !getenv("MISO_BACKGROUND")) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp activateIgnoringOtherApps:YES];
-        alone = (uint32_t)([alert runModal] - NSAlertFirstButtonReturn + 1);
+        alone = alert_choice(alert, [alert runModal]);
     }
     push_answer(host, UI_ANSWER_DIALOG, alone, token);
     if (getenv("MISO_BACKGROUND")) return;

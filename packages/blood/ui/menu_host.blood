@@ -46,6 +46,8 @@ pub struct Alert<Msg> {
     msgs: Vec<Option<Msg>> = []
     /// The button that is pressed when there is nobody to ask.
     alone: Option<u64> = .None
+    /// A box to tick under the text, and what it sends.
+    box: Option<(str, Msg)> = .None
 }
 
 pub fn Alert.new<Msg>(title: str, text: str) -> ui.Alert<Msg> { ui.Alert<Msg> { title: title.clone(), text: text.clone() } }
@@ -58,6 +60,10 @@ pub fn Alert.button<Msg>(mut a: ui.Alert<Msg>, label: str, role: ui.AlertRole, m
 /// The last button is the answer when the window that shows the app has gone. Without this the alert then opens as a
 /// window of its own, and without its cancel buttons: the app can't go back to where it was.
 pub fn Alert.answers_alone<Msg>(mut a: ui.Alert<Msg>) { a.alone = .Some(a.labels.len() - 1) }
+
+/// Puts a box to tick under the text, such as “Do not ask me again”. If it is ticked when a button is pressed, `msg` is
+/// sent before the one of the button. A button that only closes the alert forgets it.
+pub fn Alert.box<Msg>(mut a: ui.Alert<Msg>, label: str, move msg: Msg) { a.box = .Some((label.clone(), move msg)) }
 
 /// Adds a button that only closes the alert. Escape presses it.
 pub fn Alert.cancel<Msg>(mut a: ui.Alert<Msg>, label: str) { a.push(label, .Cancel, Option<Msg>.None) }
@@ -104,7 +110,7 @@ struct HostAsk {
 }
 
 @derive(Copy, Eq)
-enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, Answer(u32), DragOut { at: ui.Id, radius: f32 } }
+enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert { box: u32 }, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, Answer(u32), DragOut { at: ui.Id, radius: f32 } }
 
 priv fn Cmds.ask_menu<Msg>(mut c: ui.Cmds<Msg>, kind: ui.AskKind, move menu: ui.Menu<Msg>) {
     if !(kind is .Bar) && menu.is_empty() { return }
@@ -166,13 +172,20 @@ pub fn Cmds.dismiss_menu<Msg>(mut c: ui.Cmds<Msg>) { c.pick_menu_item(0) }
 /// Chooses item `id` of the open menu as a click would. For scripts and tests.
 pub fn Cmds.pick_menu_item<Msg>(mut c: ui.Cmds<Msg>, id: u32) { c.asks.push(ui.HostAsk { kind: .Pick(id), wire: std.bytes.Bytes.new(), choices: ui.engine.Choices {} }) }
 
+/// Opens it, unless the same one is open already.
 pub fn Cmds.alert<Msg>(mut c: ui.Cmds<Msg>, move alert: ui.Alert<Msg>) {
     let wire = ui.engine.alert_wire(alert)
-    let ui.Alert { msgs, .. } = alert
+    let ui.Alert { msgs, box, .. } = alert
+    // What the box sends comes after the buttons.
+    let box_id: u32 = 0
+    if move box is .Some((_, msg)) {
+        msgs.push(.Some(move msg))
+        box_id = msgs.len().to_u32()
+    }
     let live: Vec<bool> = []
     for _ in msgs { live.push(true) }
     let choices = ui.engine.Choices.of(1, live, move msgs, mut c.ask_msgs)
-    c.asks.push(ui.HostAsk { kind: .Alert, wire: move wire, choices: move choices })
+    c.asks.push(ui.HostAsk { kind: .Alert { box: box_id }, wire: move wire, choices: move choices })
 }
 
 /// Asks for files or folders to open and sends `msg` when the panel closes. While `on` handles it,
@@ -267,6 +280,10 @@ pub const ANSWER_BAR: u32 = 2
 pub const ANSWER_DIALOG: u32 = 3
 /// A submenu is about to open and wants what is in it. The menu stays open.
 pub const ANSWER_LATER: u32 = 4
+/// In `a` of `ANSWER_DIALOG`, beside the number of the button: the box of the alert is ticked.
+pub const ALERT_TICKED: u32 = 0x1_0000
+/// Where an alert on the wire has the role of a button: this is its box instead.
+const ALERT_BOX: u8 = 8
 
 /// Requests of `WindowHost.ask`.
 pub const ASK_BAR: u64 = 1
@@ -370,7 +387,12 @@ fn has_sheet<Msg>(w: ui.Scene<Msg>) -> bool {
 }
 
 /// An alert or file panel that is open.
-struct Dialog<Msg> { token: u32, files: bool, looks: bool = false, offer: Offer<Msg> }
+struct Dialog<Msg> { token: u32, what: DialogKind, offer: Offer<Msg> }
+enum DialogKind {
+    /// `box` is the choice that its box sends, or 0. `wire` says what it asks.
+    Alert { box: u32, wire: std.bytes.Bytes }
+    Files { looks: bool }
+}
 
 /// Something for the host, sent once the frame that shows its owner is on screen.
 enum Errand {
@@ -445,12 +467,17 @@ fn put_menu_text(mut out: std.bytes.Bytes, text: str) {
     out.push_str(text)
 }
 
-/// `[critical: u8][title][text]([role: u8][label])*`, every text after its `u32` length. A role with 4 in it answers alone.
+/// `[critical: u8][title][text]([role: u8][label])*`, every text after its `u32` length. A role with 4 in it answers
+/// alone. `ALERT_BOX` is no button but the box to tick, which comes before them.
 fn alert_wire<Msg>(a: ui.Alert<Msg>) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.new()
     out.push_byte(if a.critical { 1 } else { 0 })
     put_menu_text(mut out, a.title)
     put_menu_text(mut out, a.text)
+    if a.box is .Some((label, _)) {
+        out.push_byte(ALERT_BOX)
+        put_menu_text(mut out, label)
+    }
     let labels = a.labels.view_of()
     let roles = a.roles.view_of()
     for i in 0..labels.len() {
@@ -546,12 +573,15 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
                 w.menus.bar = .Some(move offer)
                 w.menus.errands.push(.Ask { kind: ASK_BAR, token: w.menus.bar_token, wire: move wire })
             }
-            .Alert => {
-                w.menus.dialogs.push(Dialog<Msg> { token, files: false, offer: move offer })
+            .Alert { box } => {
+                if w.menus.dialogs.any({ d => d.what is .Alert { wire: open, .. } && open.view_of() == wire.view_of() }) {
+                    continue
+                }
+                w.menus.dialogs.push(Dialog<Msg> { token, what: .Alert { box, wire: wire.clone() }, offer: move offer })
                 w.menus.errands.push(.Ask { kind: ASK_ALERT, token, wire: move wire })
             }
             .Files { ask, looks } => {
-                w.menus.dialogs.push(Dialog<Msg> { token, files: true, looks, offer: move offer })
+                w.menus.dialogs.push(Dialog<Msg> { token, what: .Files { looks }, offer: move offer })
                 w.menus.errands.push(.Ask { kind: ask, token, wire: move wire })
             }
             .Pick(id) => w.menus.errands.push(.Pick { id })
@@ -601,10 +631,18 @@ fn menu_answer<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: HostEvent) -> Option<Ms
             let at: Option<u64> = .None
             for i in 0..w.menus.dialogs.len() { if w.menus.dialogs[i].token == token { at = .Some(i) } }
             let .Some(i) = at else { return .None }
-            // A file panel answers even when it is cancelled, with no paths.
-            let msg: Option<Msg> = w.menus.dialogs[i].offer.message(if w.menus.dialogs[i].files { 1 } else { id })
-            let _ = w.menus.dialogs.remove(i) catch { NotFound {} => return .None }
-            msg
+            let Dialog { what, offer, .. } = w.menus.dialogs.remove(i) catch { NotFound {} => return .None }
+            match what {
+                // It answers even when it is cancelled, with no paths.
+                .Files { .. } => offer.message(1)
+                .Alert { box, .. } => {
+                    let msg = offer.message(id & ~ALERT_TICKED)?
+                    if id & ALERT_TICKED == 0 { return .Some(move msg) }
+                    let first = offer.message(box) ?? return .Some(move msg)
+                    ui.send_next(mut w, move msg)
+                    .Some(move first)
+                }
+            }
         }
         _ => .None
     }
@@ -614,7 +652,7 @@ fn menu_answer<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: HostEvent) -> Option<Ms
 fn fetch_answers<Msg>(mut w: ui.Scene<Msg>, host: u64, ev: HostEvent) needs { ui.WindowHost } {
     w.menus.looked.clear()
     fetch_paths(mut w, host, ev)
-    let looks = ev.b > 0 && w.menus.dialogs.any({ d => d.looks && d.token == ev.b.to_u32() })
+    let looks = ev.b > 0 && w.menus.dialogs.any({ d => d.what is .Files { looks: true } && d.token == ev.b.to_u32() })
     if looks && !w.menus.answers.is_empty() { w.menus.looked = look_at(w.menus.answers) }
 }
 /// What these files and folders are, as if they had been dropped.

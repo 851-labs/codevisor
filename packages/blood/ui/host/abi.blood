@@ -570,9 +570,10 @@ pub extern service WindowHost {
     fn panel_has_key_focus(host: u64) -> u64 = "blood_ui_panel_has_key_focus"
     fn panel_origin(host: u64, mut xy_out: [f32]) -> u64 = "blood_ui_panel_origin"
     fn set_panel_origin(host: u64, x: f32, y: f32) -> u64 = "blood_ui_set_panel_origin"
-    /// Puts the window where the last one called `name` was and keeps its place from now on. Answers its
-    /// size as `w << 32 | h` in points, or 0 if there is no such place (macOS).
-    fn remember_place(host: u64, name: [u8]) -> u64 = "blood_ui_remember_place"
+    /// Puts the window where the last one called `name` was and keeps its place from now on, for each set of displays
+    /// and with the full screen. An earlier version of the app may have let AppKit keep it, under `former`. Answers
+    /// its size as `w << 32 | h` in points, or 0 if there is no such place (macOS, and only the size on Linux).
+    fn remember_place(host: u64, name: [u8], former: [u8]) -> u64 = "blood_ui_remember_place"
     fn hide_to_app(host: u64, target_pid: i32) -> u64 = "blood_ui_hide_to_app"
     fn launch_prev_pid(host: u64) -> i32 = "blood_ui_launch_prev_pid"
     fn reload_shaders(host: u64, msl: [u8]) -> u64 = "blood_ui_reload_shaders"

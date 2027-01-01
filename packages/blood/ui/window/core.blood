@@ -814,8 +814,10 @@ priv fn route_finish_dispatch<Msg>(sh: ui.Window, mut w: ui.Scene<Msg>) -> u8 ne
 /// Starts what a menu answered or what is dragged over the window.
 fn InputDriver.start_host<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: HostEvent) -> (InputDriver, Pump<Msg>) {
     if ev.kind == EV_DROP { return InputDriver.begin_drop(mut w, ev, if ev.t_ns != 0u64 { ev.t_ns } else { w.now_ns }) }
+    // An alert can answer with two messages. The second waits above this floor.
+    let floor = w.cmd_pending.len()
     let .Some(msg) = menu_answer(mut w, ev) else { return (InputDriver {}, .Done) }
-    (InputDriver.for_dispatch(w.cmd_pending.len()), .On { msg: move msg })
+    (InputDriver.for_dispatch(floor), .On { msg: move msg })
 }
 
 /// Internal to `packages/blood/ui`: decodes `ev` into an `InputDriver` without requiring `WindowHost`,

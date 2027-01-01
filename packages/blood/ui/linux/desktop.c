@@ -230,7 +230,8 @@ static uint32_t read_places(Place *all, uint32_t cap) {
     if (f) (void)fclose(f);
     return n;
 }
-uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t len) {
+uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t len, const uint8_t *former, uint64_t former_len) {
+    (void)former; (void)former_len; // No version before this one ran here.
     BORROW(w, host);
     Place all[32];
     if (!w || !w->desktop || !name || !len || len >= sizeof w->place_name) return 0;

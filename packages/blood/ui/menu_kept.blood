@@ -6,8 +6,8 @@ namespace ui
 pub enum Native {
     /// `pick` takes the number of an item, or that of a submenu that is filled later, which opens it.
     Menu { pub items: Vec<ui.MenuNode> }
-    /// The buttons count from 1.
-    Alert { pub title: str, pub text: str, pub buttons: Vec<str> }
+    /// The buttons count from 1. `box` is what can be ticked with them: then the number has `ui.engine.ALERT_TICKED` too.
+    Alert { pub title: str, pub text: str, pub buttons: Vec<str>, pub box: Option<str> = .None }
     Files { pub save: bool, pub message: str, pub folder: str, pub name: str, pub files: bool, pub folders: bool, pub many: bool }
     /// At most `most` of them, or any number with 0.
     Photos { pub most: u64 }
@@ -22,18 +22,7 @@ pub fn Scene.native<Msg>(w: ui.Scene<Msg>) -> Option<Native> {
     let bytes = w.menus.kept[k].wire.view_of()
     match w.menus.kept[k].kind {
         .Menu => .Some(.Menu { items: [n.clone() for n in w.menus.kept[k].items] })
-        .Alert => {
-            // [critical: u8][title][text]([role: u8][label])*
-            let at: u64 = 1
-            let title = ui.engine.kept_text(bytes, mut at)
-            let text = ui.engine.kept_text(bytes, mut at)
-            let buttons: Vec<str> = []
-            while at < bytes.len() {
-                at += 1
-                buttons.push(ui.engine.kept_text(bytes, mut at))
-            }
-            .Some(.Alert { title: move title, text: move text, buttons: move buttons })
-        }
+        .Alert => alert_of(bytes)
         .Photos => .Some(.Photos { most: std.bytes.load_u32_le(bytes, 0).to_u64() })
         .Files => {
             // [flags: u8][message][prompt][directory][name][type]*
@@ -50,6 +39,21 @@ pub fn Scene.native<Msg>(w: ui.Scene<Msg>) -> Option<Native> {
         }
     }
 }
+
+priv fn alert_of(bytes: [u8]) -> Option<Native> {
+    let .Alert { title, text, buttons, box, .. } = ui.engine.read_alert(bytes) else { return .None }
+    .Some(.Alert { title: move title, text: move text, buttons: [b.0.clone() for b in buttons], box: move box })
+}
+/// The alert that waits for an answer, and the token that the answer carries. For tests without a host.
+pub fn Scene.waiting_alert<Msg>(w: ui.Scene<Msg>) -> Option<(u32, Native)> {
+    for i in 0..w.menus.dialogs.len() {
+        let one = w.menus.dialogs[w.menus.dialogs.len() - 1 - i]
+        if one.what is .Alert { wire, .. } { return .Some((one.token, alert_of(wire.view_of())?)) }
+    }
+    .None
+}
+/// Whether `Cmds.quit` was asked for. For tests without a loop.
+pub fn Scene.is_quitting<Msg>(w: ui.Scene<Msg>) -> bool { w.quit }
 
 /// Answers the one in front: the number of a menu item or a button, or 0 to close it. A file panel or a photo
 /// picker takes `paths`, and none cancel it. The app hears of it with its next events.

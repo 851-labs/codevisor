@@ -31,8 +31,10 @@ pub struct WindowSpec {
     size: ui.Size
     least: ui.Size
     look: ui.Appearance = .System
-    /// Windows of one kind open where the last one was.
+    /// Windows of one kind open where they were, each in its own place and on the display it had.
     kind: str
+    /// What AppKit kept its place under in an earlier version of the app.
+    former_kind: str = ""
     role: WindowRole = .Main
     /// Command chords that it answers itself, although the menu bar has items with the same keys.
     own_keys: Vec<ui.KeyChord> = []
@@ -416,7 +418,7 @@ priv fn Runner.open_window<WinId: std.Copy, Msg: std.Clone>(
     if sh.is_open() { for f in spec.faces { let _ = sh.font(f.face, f.spec, f.weight) } }
     if r.headless is .None && sh.is_open() {
         let _ = sh.set_appearance(spec.look)
-        size = sh.settle_place(spec.kind, spec.size, spec.least)
+        size = sh.settle_place(spec.kind, spec.former_kind, spec.size, spec.least)
         let _ = sh.set_own_keys(spec.own_keys)
     }
     let w = Open<WinId, Msg> {
@@ -720,6 +722,15 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
     }
     if said > 0 { r.spread(said) }
     true
+}
+
+/// Gives the app itself a message while it has no window, from the last function of `Runner.next`. What comes of it
+/// happens in the next turn, so that one has to come at once.
+pub fn send_alone<S, Msg>(
+    mut w: ui.Scene<Msg>, mut state: S, move msg: Msg, on: (mut S, move Msg, move ui.Cmds<Msg>) -> ui.Cmds<Msg>
+) {
+    let sink = on(mut state, move msg, ui.dispatch_prepare(mut w))
+    ui.dispatch_enqueue(mut w, move sink)
 }
 
 /// Puts a new window on screen once its second frame, which has what the first one asked for, is ready.

@@ -93,26 +93,63 @@ static void check_wire(void) {
     CHECK(wire_number(&shorter, 4u) == 0u && shorter.bad);
 }
 
+static PlaceDisplay display(NSString *name, NSRect frame) {
+    return (PlaceDisplay){ name, frame, NSMakeRect(frame.origin.x, frame.origin.y + 50, frame.size.width, frame.size.height - 100) };
+}
+
 static void check_places(void) {
-    NSRect main = NSMakeRect(0, 50, 1000, 700), left = NSMakeRect(-800, 0, 800, 600);
-    NSRect both[] = { main, left };
-    struct { NSRect saved; const NSRect *visible; size_t count; NSRect wanted; } rows[] = {
+    PlaceDisplay both[] = { display(@"main", NSMakeRect(0, 0, 1000, 800)), display(@"left", NSMakeRect(-800, -50, 800, 700)) };
+    struct { NSRect saved; size_t count; NSRect wanted; } rows[] = {
         // Where it was, on either display, also partly outside.
-        { NSMakeRect(100, 100, 400, 300), both, 2u, NSMakeRect(100, 100, 400, 300) },
-        { NSMakeRect(-700, 100, 400, 300), both, 2u, NSMakeRect(-700, 100, 400, 300) },
-        { NSMakeRect(900, 100, 400, 300), both, 2u, NSMakeRect(900, 100, 400, 300) },
-        // Its display is gone: the middle of the main one.
-        { NSMakeRect(-700, 100, 400, 300), both, 1u, NSMakeRect(300, 250, 400, 300) },
+        { NSMakeRect(100, 100, 400, 300), 2u, NSMakeRect(100, 100, 400, 300) },
+        { NSMakeRect(-700, 100, 400, 300), 2u, NSMakeRect(-700, 100, 400, 300) },
+        { NSMakeRect(900, 100, 400, 300), 2u, NSMakeRect(900, 100, 400, 300) },
+        // Nobody could reach it there: the middle of the main one.
+        { NSMakeRect(-700, 100, 400, 300), 1u, NSMakeRect(300, 250, 400, 300) },
         // Its title bar is above every display, so nobody could take it.
-        { NSMakeRect(100, 700, 400, 300), both, 1u, NSMakeRect(300, 250, 400, 300) },
+        { NSMakeRect(100, 700, 400, 300), 1u, NSMakeRect(300, 250, 400, 300) },
         // Larger than the display there is now. Its top edge stays.
-        { NSMakeRect(0, -250, 2000, 1000), both, 1u, NSMakeRect(0, 50, 1000, 700) },
-        { NSMakeRect(1, 2, 3, 4), both, 0u, NSMakeRect(1, 2, 3, 4) },
+        { NSMakeRect(0, -250, 2000, 1000), 1u, NSMakeRect(0, 50, 1000, 700) },
+        { NSMakeRect(1, 2, 3, 4), 0u, NSMakeRect(1, 2, 3, 4) },
     };
     for (size_t i = 0u; i < sizeof rows / sizeof *rows; i++) {
-        NSRect got = place_on_displays(rows[i].saved, rows[i].visible, rows[i].count);
+        NSRect got = place_on_displays(rows[i].saved, both, rows[i].count);
         CHECK(NSEqualRects(got, rows[i].wanted), "row %zu is %s", i, NSStringFromRect(got).UTF8String);
     }
+}
+
+// A large display that comes and goes: each set of displays has a place of its own.
+static void check_kept_places(void) {
+    PlaceDisplay laptop = display(@"laptop", NSMakeRect(0, 0, 1000, 800)), large = display(@"large", NSMakeRect(-3000, 0, 3000, 2000));
+    PlaceDisplay both[] = { laptop, large };
+    NSRect on_large = NSMakeRect(-2900, 1100, 1280, 820), on_laptop = NSMakeRect(20, 60, 900, 600);
+    CHECK(place_display_under(on_large, both, 2u) == 1u);
+    NSArray *places = places_with(@[], place_of_frame(on_large, true, 1u, both, 2u));
+    // Its display is gone. The window fits into the middle of the one that is left, and still fills it.
+    NSDictionary *place = place_for_displays(places, both, 1u);
+    CHECK(NSEqualRects(place_frame(place, both, 1u), NSMakeRect(0, 50, 1000, 700)) && [place[@"fillsScreen"] boolValue]);
+    places = places_with(places, place_of_frame(on_laptop, false, 0u, both, 1u));
+    CHECK(NSEqualRects(place_frame(place_for_displays(places, both, 1u), both, 1u), on_laptop));
+    // It is back, on the other side and named first. The window has the same distance from its corner.
+    PlaceDisplay other_way[] = { display(@"large", NSMakeRect(1000, -500, 3000, 2000)), laptop };
+    place = place_for_displays(places, other_way, 2u);
+    CHECK(NSEqualRects(place_frame(place, other_way, 2u), NSOffsetRect(on_large, 4000, -500)) && [place[@"fillsScreen"] boolValue]);
+    // The newest counts for a set that nobody knows.
+    PlaceDisplay beamer[] = { laptop, display(@"beamer", NSMakeRect(1000, 0, 1280, 720)) };
+    CHECK(NSEqualRects(place_frame(place_for_displays(places, beamer, 2u), beamer, 2u), on_laptop));
+    // Only so many are kept, and one for each set.
+    for (int i = 0; i < 20; i++) {
+        PlaceDisplay one = display([NSString stringWithFormat:@"%d", i % 12], laptop.frame);
+        places = places_with(places, place_of_frame(on_laptop, false, 0u, &one, 1u));
+    }
+    CHECK(places.count == PLACES_KEPT && [places[0][@"displays"] isEqual:@"7"]);
+    // Anybody can write preferences.
+    NSDictionary *good = places[0];
+    NSMutableDictionary *endless = [good mutableCopy], *empty = [good mutableCopy], *nameless = [good mutableCopy];
+    endless[@"left"] = @(INFINITY);
+    empty[@"width"] = @0;
+    nameless[@"display"] = @4;
+    CHECK(places_checked((@[ @1, endless, good, empty, nameless, @{} ])).count == 1u && places_checked(@"no").count == 0u);
 }
 
 int main(void) {
@@ -120,6 +157,7 @@ int main(void) {
         setenv("MISO_BACKGROUND", "1", 1);
         check_wire();
         check_places();
+        check_kept_places();
         check_parcels();
         check_arrivals();
         puts("ok");

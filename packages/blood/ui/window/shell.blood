@@ -198,12 +198,13 @@ pub fn Window.set_window_level(mut sh: ui.Window, level: ui.WindowLevel) -> bool
 }
 
 /// Puts the window where the last one of this kind was, and keeps its place in the app's preferences from
-/// now on. Gives the size it has then. `.None` leaves it alone: the first time, and in tests and replays.
+/// now on. If it filled the screen, it does again once it shows. Gives the size it has until then. `.None` leaves it
+/// alone: the first time, and in tests and replays. `former` is the name that the app gave AppKit for it before.
 /// Call it before the window shows.
-pub fn Window.remember_place(mut sh: ui.Window, kind: str) -> Option<ui.Size> needs { ui.WindowHost } {
+pub fn Window.remember_place(mut sh: ui.Window, kind: str, former: str) -> Option<ui.Size> needs { ui.WindowHost } {
     if sh.core.host_handle() == 0u64 { return .None }
-    let bytes = ui.engine.shell_bytes(kind)
-    let size = ui.WindowHost.remember_place(sh.core.host_handle(), bytes.view_of())
+    let (name, before) = (ui.engine.shell_bytes(kind), ui.engine.shell_bytes(former))
+    let size = ui.WindowHost.remember_place(sh.core.host_handle(), name.view_of(), before.view_of())
     if size == 0u64 { return .None }
     .Some(ui.Size { w: (size >> 32).to_f32(), h: (size & 0xFFFF_FFFF).to_f32() })
 }
@@ -211,9 +212,9 @@ pub fn Window.remember_place(mut sh: ui.Window, kind: str) -> Option<ui.Size> ne
 /// Puts a new window where the last one of its kind was. The first one stands in the middle, as large as
 /// `wanted` if its display has room. Gives the size it has then.
 pub fn Window.settle_place(
-    mut sh: ui.Window, kind: str, wanted: ui.Size, least: ui.Size
+    mut sh: ui.Window, kind: str, former: str, wanted: ui.Size, least: ui.Size
 ) -> ui.Size needs { ui.WindowHost } {
-    if sh.remember_place(kind) is .Some(size) { return size }
+    if sh.remember_place(kind, former) is .Some(size) { return size }
     let .Some(screen) = sh.window_display() else { return wanted }
     let room = screen.visible_rect()
     let size = ui.Size {

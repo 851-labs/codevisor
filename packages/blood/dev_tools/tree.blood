@@ -102,9 +102,10 @@ fn dialog_text(all: ui.Native) -> str {
         .Menu { items } => {
             "menu, waits for `pick N`, or `pick 0` to close it\n${menu_text(items, 1)}"
         }
-        .Alert { title, text, buttons } => {
+        .Alert { title, text, buttons, box } => {
             let out = "alert ${std.json.encode<str>(title)}, waits for `pick N`, or `pick 0` for Escape\n"
             if !text.is_empty() { out.push("  ${std.json.encode<str>(text)}\n") }
+            if box is .Some(label) { out.push("  box ${std.json.encode<str>(label)}, `pick N ticked` ticks it\n") }
             for i in 0..buttons.len() { out.push("  ${i + 1} ${std.json.encode<str>(buttons[i])}\n") }
             out
         }
@@ -211,7 +212,9 @@ fn can_pick(all: ui.Native, n: u32) -> bool {
         .Menu { items } => items.any({ i => match i {
             .Item { id, enabled, .. } => id == n && enabled, .SubmenuStart { later, .. } => later == n, _ => false
         } })
-        .Alert { buttons, .. } => n.to_u64() <= buttons.len()
+        .Alert { buttons, box, .. } => {
+            (n & ~ui.engine.ALERT_TICKED).to_u64() <= buttons.len() && (n & ui.engine.ALERT_TICKED == 0 || box.is_some())
+        }
         .Files { .. } | .Photos { .. } => false
     }
 }
