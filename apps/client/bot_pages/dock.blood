@@ -4,6 +4,7 @@ namespace client.bot_pages
 enum Deck { Cached, Mounted(client.workspaces.Workspace, client.pages.State) }
 
 fn State.mount(mut s: State, b: api.Bot) {
+    s.created_at = b.created_at.clone()
     if b.workspace_id.is_empty() || b.is_archived { s.deck = .Cached; return }
     let id = client.workspaces.WorkspaceId { text: std.text.lower(b.workspace_id) }
     if s.deck is .Mounted(old, _) && old.id == id && old.title == b.name { return }

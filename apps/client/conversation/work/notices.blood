@@ -1,6 +1,22 @@
 /// Only server-attributed updates are notices. Pasting event markup in a prompt never changes its author.
 namespace client.conversation
 
+/// Only the attributed greeting is safe to project as a creation marker. Keep its
+/// instructions, attachments and any neighboring private activity in Full Transcript.
+pub fn State.creation_id(s: State) -> Option<str> {
+    if s.known.items.is_empty() { return .None }
+    let .Prompt(p) = s.known.items[0] else { return .None }
+    if !(p.source is .Event) || !p.text.starts_with(r#"<codevisor-event type="bot.created">"#) { return .None }
+    .Some(p.id.clone())
+}
+
+pub fn creation_prompt(id: str, at: str) -> client.chats.Prompt {
+    client.chats.Prompt {
+        id: id.clone(), source: .Event, text: r#"<codevisor-event type="bot.created"></codevisor-event>"#
+        style: .Direct(.Some(at.clone()))
+    }
+}
+
 fn is_notice(p: client.chats.Prompt) -> bool {
     p.source is .Agent { .. } | .App(_) | .Event | .ForkMarker
 }
@@ -22,6 +38,9 @@ fn notice_row(p: client.chats.Prompt, text: str, senders: Vec<Child>) -> Option<
         .App(plugin) => transcript.WorkStep {
             title: "$plugin sent a message", symbol: client.icons.Icon.Chat.symbol(), note: text.clone()
         }
+    }
+    if p.source is .Event && p.style is .Direct(.Some(time)) {
+        return .Some(transcript.Row.marker(.Sparkles, step.title, time).with_id(id))
     }
     step.id = .Some(id)
     .Some(transcript.Row.work(step).with_id(id))

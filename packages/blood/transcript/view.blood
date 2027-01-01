@@ -222,7 +222,8 @@ priv fn draw_entry(
     if !g.s.is_drawn_by_animation(row.id, g.animates) {
         match row.shape {
             .Prompt | .Reply | .Note | .Code => draw_text(mut v, g, r)
-            .Work => draw_lines(mut v, g, r, 0, shown.lines.len())
+            .Work => if row.style is .Marker(icon) { draw_marker(mut v, g, r, icon) }
+                else { draw_lines(mut v, g, r, 0, shown.lines.len()) }
             .Actions => draw_actions(mut v, g, r)
             .Generation(state) => draw_generation(mut v, g, r, state)
             .History(.Reserved) => v.decorative()
@@ -291,6 +292,7 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
 
 /// What a screen reader calls a row, before what it says.
 fn Row.accessibility_name(r: Row) -> str {
+    if r.style is .Marker(_) { return r.title.clone() }
     if r.style is .Thread(a) { return a.name.clone() }
     if r.reply_style is .Proposal { return "Proposed Plan" }
     if r.card is .Some(c) && c.style is .Inline(action) {

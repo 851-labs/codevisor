@@ -57,6 +57,23 @@ fn layout_bubble<Msg>(
     top + h
 }
 
+/// A non-interactive system event in a message history. The detail is read by VoiceOver.
+pub fn Row.marker(icon: kit.Symbol, title: str, detail: str) -> Row {
+    Row { shape: .Work, style: .Marker(icon.clone()), title: title.clone(), text: detail.clone() }
+}
+
+fn draw_marker(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, icon: kit.Symbol) {
+    let font = g.p.font(.Caption)
+    let width = g.plan.page_size.column
+    let label = r.row.title
+    let w = std.num.min(std.num.max(0.0, width - 16.0), std.f32.ceil(v.measure_text(label, font)) + 1.0)
+    let x = r.x + (width - w - 16.0) / 2.0
+    kit.decoration(mut v, "mark", ui.Rect.new(x, r.y, 14.0, 18.0), ui.Style {}) { mut v =>
+        kit.draw_symbol(mut v, "icon", icon, 7.0, 11.0, 0, g.p.tertiary)
+    }
+    kit.place_decorative_text(mut v, "title", label, ui.Rect.new(x + 16.0, r.y, w, 18.0), font, g.p.tertiary)
+}
+
 fn draw_stamp(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, time: str) {
     let font = g.p.font(.Caption)
     let w = g.plan.page_size.column

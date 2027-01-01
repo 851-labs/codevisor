@@ -58,6 +58,8 @@ Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot
 
 ## Blood client notes
 
+A server-attributed greeting adds a centered Bot created marker at the beginning of the conversation. The creation time is available to screen readers. The first public message starts its own local time group. On Linux two scratch questions had one time heading between them and the marker in light and dark, including after reopening.
+
 New Bot groups models by signed-in harness and starts with its current model. On Linux the scratch server stored a different model chosen with the keyboard. With its test harness disabled, New Bot showed the empty state and Edit Bot still saved a new name. Rechecking availability kept the draft while the harness came back. Disconnecting during a rename left the name editable. One click on Try Again saved the corrected name after reconnecting.
 
 To change a bot’s instructions, split the conversation, choose File and open AGENTS.md. Edit the Notes section below the server-managed instructions. Two successive edits saved to the scratch bot’s own workspace. Swift also uses the workspace file. Its editor can additionally change an existing session’s model where a controller is available.

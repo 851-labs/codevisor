@@ -169,3 +169,17 @@ test "a thread keeps the sender out of the Markdown and stamps gaps over fifteen
         assert a.timestamp.is_some() == (i != 1)
     }
 }
+
+test "direct messages start with local time and exactly fifteen minutes is still the same group" {
+    let clock = client.local_time.WallClock { is_24h: false }
+    let previous: Option<i64> = .None
+    let t = separator("1970-01-01T09:41:00Z", true, mut previous, clock)
+    assert t == .Some("Today 9:41 AM")
+    let m = api.BotMessage { id: "a", sequence: 1, session_id: "s", sender: .User, text: "Hi", created_at: "" }
+    assert published_item(m, t) is .Prompt(p) && p.style == .Direct(.Some("Today 9:41 AM"))
+    assert separator("1970-01-01T09:56:00Z", false, mut previous, clock) is .None
+    let next = separator("1970-01-01T10:11:01Z", false, mut previous, clock)
+    m.sender = .Bot
+    let .Turn(reply) = published_item(m, next) else { return assert false }
+    assert reply.parts[0] is .Said(answer) && answer.style == .Direct(.Some("Today 10:11 AM"))
+}

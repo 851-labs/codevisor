@@ -17,7 +17,7 @@ fn thread_items(messages: Vec<api.ThreadMessage>, clock: client.local_time.WallC
     move items
 }
 
-priv fn timestamp(clock: client.local_time.WallClock, ms: i64) -> str {
+fn timestamp(clock: client.local_time.WallClock, ms: i64) -> str {
     let at = clock.at(ms)
     let time = clock.time_of_day(ms)
     if clock.is_24h && at.time.hour < 10 { time = "0$time" }
