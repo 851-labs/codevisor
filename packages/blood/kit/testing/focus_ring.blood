@@ -25,5 +25,6 @@ pub fn focus_ring_error<Msg>(w: ui.Scene<Msg>) -> Option<str> {
     if across || down { .None } else { .Some("$says: its ring is cut off") }
 }
 
-/// AppKit gives no ring to a list, which marks its selection, or to text, which has a caret or a selection.
-priv fn shows_itself(role: ui.engine.Role) -> bool { role is .List | .Group | .TextArea }
+/// AppKit gives no ring to a list, which marks its selection, or to text, which has a caret or a selection. That also
+/// goes for a field without a box, at the end of a row.
+priv fn shows_itself(role: ui.engine.Role) -> bool { role is .List | .Group | .TextArea | .TextField }

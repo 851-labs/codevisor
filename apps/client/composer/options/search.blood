@@ -69,7 +69,7 @@ fn State.search_options(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
 fn State.draw_search(s: State, width: f32, height: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Open { prompt, menu, panel, field, .. } = s.search else { return }
     let size = ui.Size { w: width, h: height - 30.0 }
-    let look = kit.ComboPanel { prompt: prompt.clone(), max_w: width }
+    let look = kit.ComboPanel { prompt: prompt.clone(), max_w: width, has_headings: true }
     v.col("model search", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
         kit.combo_panel(mut v, "choose", panel, menu, look, size, p) { move m => .Search(.Panel(move m)) }
         let id = v.scope_id().child("choose").child("on").child("menu").child("head").child("field")

@@ -131,7 +131,7 @@ priv fn State.identity(
 ) {
     let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
         else if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
-    v.col("setup", ui.Box { h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
+    v.col("setup", ui.Box { h: .Hug, align: .Center, gap: kit.FORM_GAP }) { mut v =>
         kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
             let first = kit.FormRow { title: "Name", is_first: true, w }
             kit.form_row(mut v, "name", first, p) { mut v =>

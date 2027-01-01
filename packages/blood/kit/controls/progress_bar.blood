@@ -103,15 +103,15 @@ pub fn disclosure<Msg>(
 }
 
 /// A right chevron turned `turn` quarters clockwise, in a box `side` wide, with lines `width` thick.
-pub fn chevron<Msg>(mut v: ui.View<Msg>, turn: f32, side: f32, color: ui.Color, width: f32 = 1.6) {
+pub fn chevron<Msg>(mut v: ui.View<Msg>, turn: f32, side: f32, color: ui.Color, width: f32 = 1.6, by: f32 = 1.0) {
     v.canvas("chevron", ui.Size { w: side, h: side }) { mut c, _ =>
         let mid = ui.canvas.Pt.new(side / 2.0, side / 2.0)
         let a = turn * motion.TAU / 4.0
         let st = ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND }
-        let tip = ui.canvas.Pt.new(mid.x + 1.7, mid.y).rotate(mid, a)
+        let tip = ui.canvas.Pt.new(mid.x + 1.7 * by, mid.y).rotate(mid, a)
         stroke_corner(
-            mut c, ui.canvas.Pt.new(mid.x - 1.6, mid.y - 3.3).rotate(mid, a), tip,
-            ui.canvas.Pt.new(mid.x - 1.6, mid.y + 3.3).rotate(mid, a), st
+            mut c, ui.canvas.Pt.new(mid.x - 1.6 * by, mid.y - 3.3 * by).rotate(mid, a), tip,
+            ui.canvas.Pt.new(mid.x - 1.6 * by, mid.y + 3.3 * by).rotate(mid, a), st
         )
     }
     v.decorative()

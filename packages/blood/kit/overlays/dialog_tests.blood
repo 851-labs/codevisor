@@ -176,3 +176,25 @@ test "connection sheets keep the main action full width and navigation in the to
     install.click("Terms")
     assert install.page.log == [kit.DialogResult.Alternate]
 }
+
+test "the title of a bar is beside where a button to go back would be, and the page begins under it" {
+    let d = opened(kit.Dialog { header: .Bar, title: "Codex", confirm_title: "Done", cancel_title: "", w: 400.0 })
+    let titles = [f.place for f in d.scene.outline() if f.name == "Codex" && f.place.h < 48.0]
+    assert titles.len() == 1 && titles[0].x == (600.0 - 400.0) / 2.0 + 48.0
+    assert d.rect_of("Name").y > titles[0].bottom() + 16.0
+}
+
+test "the buttons of a sheet are as wide as their titles, and those of an alert have a least width" {
+    let sheet = opened(kit.Dialog { header: .Form, title: "Import", confirm_title: "OK" })
+    let alert = opened(kit.Dialog { title: "Delete?", confirm_title: "OK" })
+    assert sheet.rect_of("OK").w < 60.0 && alert.rect_of("OK").w >= 70.0
+}
+
+test "a sheet that opens after a click shows no ring, and after a key it does" {
+    let d = opened(kit.Dialog { title: "Delete?" })
+    assert d.scene.focus_visible()
+    d.key(.Escape)
+    d.click("Open")
+    d.advance_ms(600)
+    assert d.page.ask.is_open() && !d.scene.focus_visible()
+}

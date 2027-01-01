@@ -92,6 +92,8 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
     Logo(Symbol)
     /// Smaller and in gray, where the row says something else about it, such as its update.
     QuietLogo(Symbol)
+    /// A small one close to the title: a circle to choose with, its check, or a plus.
+    Mark(Symbol)
     /// On a gray square, for a row that is about one thing as a whole, such as a permission. Its title is stronger.
     Tile(Symbol)
     /// On a large gray circle, for the one row that says who somebody is.
@@ -119,8 +121,8 @@ pub struct FormRow {
 
 /// What is half a point off the middle goes up to a whole one, as SwiftUI rounds it. Ours would go down.
 priv const ROUNDS_UP: f32 = 0.1
-/// In a taller row the rest goes under them.
-priv const MAX_ROOM_OVER_TWO_LINES: f32 = 10.5
+/// In a row that is hardly taller the rest goes under them.
+priv const ROOM_OVER_TWO_LINES: f32 = 10.5
 
 /// The most of a row that its end may take, as in Settings on the Mac. The title wraps in the rest.
 priv const MAX_CONTROL_SHARE: f32 = 0.55
@@ -131,6 +133,8 @@ priv const FORM_SYMBOL_SLOT: f32 = 20.0
 priv const FORM_SYMBOL_SIZE: f32 = 14.0
 priv const FORM_LOGO_SIZE: f32 = 18.0
 priv const FORM_QUIET_LOGO_SIZE: f32 = 16.0
+priv const FORM_MARK_SLOT: f32 = 13.0
+priv const FORM_MARK_SIZE: f32 = 12.0
 priv const FORM_TILE_SIDE: f32 = 26.0
 priv const FORM_TILE_SYMBOL_SIZE: f32 = 14.0
 priv const FORM_TILE_ALPHA: f32 = 0.06
@@ -168,7 +172,7 @@ pub fn form_row<Msg>(
     let (above, below) = if r.detail.is_empty() { 
         (around - ROUNDS_UP, around - ROUNDS_UP + std.num.max(r.min_h - p.metrics.form_row_height, 0.0))
     } else {
-        let above = std.f32.floor(std.num.min(around, MAX_ROOM_OVER_TWO_LINES))
+        let above = std.f32.floor(if around < 12.0 { std.num.min(around, ROOM_OVER_TWO_LINES) } else { around })
         (above, around * 2.0 - above)
     }
     if !r.detail.is_empty() { beside = std.f32.floor(beside) }
@@ -190,7 +194,7 @@ pub fn form_row<Msg>(
 priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut v: ui.View<Msg>) {
     draw_lead(r.lead, p, mut v)
     let title_font = match r.lead {
-        .None | .Symbol(_) | .QuietSymbol(_) | .Logo(_) | .QuietLogo(_) => p.font(.Body)
+        .None | .Symbol(_) | .Mark(_) | .QuietSymbol(_) | .Logo(_) | .QuietLogo(_) => p.font(.Body)
         .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
         .Portrait(_) => p.font(.Headline)
     }
@@ -226,6 +230,9 @@ priv fn draw_lead<Msg>(lead: FormLead, p: Palette, mut v: ui.View<Msg>) {
         .QuietSymbol(symbol) => draw_lead_symbol(symbol, FORM_SYMBOL_SIZE, p.secondary, p, mut v)
         .Logo(symbol) => draw_lead_symbol(symbol, FORM_LOGO_SIZE, p.label, p, mut v)
         .QuietLogo(symbol) => draw_lead_symbol(symbol, FORM_QUIET_LOGO_SIZE, p.secondary, p, mut v)
+        .Mark(symbol) => v.stack(
+            "symbol", ui.Box { w: .Fixed(FORM_MARK_SLOT), h: .Fixed(p.line_height(.Body)) }
+        ) { mut v => draw_symbol(mut v, "image", symbol, FORM_MARK_SLOT / 2.0, FORM_MARK_SIZE, 0, p.label) }
         .Tile(symbol) => {
             let side = ui.Sizing.Fixed(FORM_TILE_SIDE)
             let look = ui.Style { radius: 6.0, bg: .Some(p.ink(FORM_TILE_ALPHA)) }

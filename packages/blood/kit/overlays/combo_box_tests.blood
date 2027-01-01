@@ -76,14 +76,14 @@ test "A combo box has the face, the size and the arrows of a pop-up button in ev
     }
 }
 
-test "A combo box stays down while its menu is open" {
+test "A combo box looks as before while its menu is open, which points at it" {
     let d = open(kit.ControlState {})
     let rest = face(d, "faced")
     let r = d.scene.rect_of(at("faced")) ?? ui.Rect.zero()
     d.click_at(r.x + 10.0, r.y + 10.0)
     d.send_input(.Move { x: 390.0, y: 290.0 })
     d.draw_frames(60)
-    assert d.page.box.is_open() && face(d, "faced") != rest
+    assert d.page.box.is_open() && face(d, "faced") == rest
 }
 
 test "A bare combo box shows a fill only under the pointer, and no arrows" {

@@ -1032,7 +1032,8 @@ fn field_commit<Msg>(mut w: ui.Scene<Msg>, text: str, composed: bool) -> CommitP
 
 @budget(max_heap_allocs: 0)
 fn place_field_focus<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, entry: FieldEntry) -> bool {
-    if entry is .Region { w.eph.pointer_focus = w.eph.hand is .Pointer }
+    // What the app gives the keyboard to after a click has no ring, as on a Mac. After a key it has one.
+    if !(entry is .All | .Pressed) { w.eph.pointer_focus = w.eph.hand is .Pointer }
     let .Some(f) = current_field(w, id) else { return false }
     if !(f.kind is .SingleLine) || f.read_only { return false }
     let owner = field_owner(w, id)

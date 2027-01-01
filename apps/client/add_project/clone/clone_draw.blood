@@ -71,7 +71,7 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 priv fn Repository.url_field(r: Repository, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let field = kit.field_id(v.scope_id().child("url"))
     if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
-    let url = kit.TextField { w, prompt: "https://github.com/you/project.git" }
+    let url = kit.TextField { w, prompt: "https://github.com/you/project.git", is_plain: true }
     kit.text_field(mut v, "url", "Repository URL", r.url, url, p) { move t => .Git(.Url(move t)) }
 }
 
@@ -119,14 +119,14 @@ fn Repository.form(r: Repository, machine: str, width: f32, p: kit.Palette, mut 
             kit.form_row(mut v, "link", first, p) { mut v => r.url_field(field, p, mut v) }
             let second = kit.FormRow { title: "Project Name", w }
             kit.form_row(mut v, "folder", second, p) { mut v =>
-                let style = kit.TextField { w: field, prompt: "Optional" }
+                let style = kit.TextField { w: field, prompt: "Optional", is_plain: true }
                 kit.text_field(mut v, "name", "Project Name", r.folder(), style, p) { move t => .Git(.Name(move t)) }
             }
         }
         v.row("actions", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
-            kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Recent)
+            kit.button(mut v, "cancel", "Cancel", kit.Button { size: .Large }, p, .Recent)
             v.rect("spacer", ui.Box { w: .Fill })
-            primary(mut v, "Clone", enabled, p, .Git(.Start))
+            primary(mut v, "Clone", enabled, p, .Git(.Start), .Large)
         }
     }
 }

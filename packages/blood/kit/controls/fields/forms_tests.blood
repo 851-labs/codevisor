@@ -513,12 +513,12 @@ test "the dots of a plain secret end where its field does, and a click lands bet
     }
 }
 
-test "Tab shows the keyboard on plain text and secret fields" {
+test "a plain field shows its caret and no ring, and Tab still goes there" {
     let b = bench(Page { is_plain: true })
     for _ in 0..4 { b.key(.Tab) }
     assert b.focused_name().starts_with("Model")
-    assert kit.testing.focus_ring_error(b.scene) is .None
+    assert b.scene.slab.shown.focus_anchor == ui.NO_NODE
     b.key(.Tab)
     assert b.focused_name().starts_with("OpenAI API key")
-    assert kit.testing.focus_ring_error(b.scene) is .None
+    assert b.scene.slab.shown.focus_anchor == ui.NO_NODE
 }

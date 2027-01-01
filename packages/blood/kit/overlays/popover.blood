@@ -79,7 +79,12 @@ const POPOVER_GROUP: u8 = 1
 
 /// Where an open panel is in this draw. `place` is `.None` until the window knows where its anchor is.
 @derive(Copy) struct PopoverFrame { rect: Option<ui.Rect> = .None, place: Option<ui.Place> = .None }
-struct PopoverGroups { holder: ui.Group, inner: Option<(ui.Group, ui.Group, ui.Group)> }
+struct PopoverGroups {
+    holder: ui.Group, inner: Option<(ui.Group, ui.Group, ui.Group)>
+    /// Drawn after the panel, so that no edge is between the two.
+    tip: Option<PopoverTip> = .None
+}
+@derive(Copy) struct PopoverTip { at: ui.Rect, points_up: bool, fill: ui.Color, edge: ui.Color }
 
 /// Draws a panel of `size`, or smaller where there is less room. `body` draws what is on it and gets its size. A
 /// height of 0 is as tall as what `body` draws; that gets a column of its own, and what is taller than the room
@@ -163,28 +168,60 @@ fn pointer_rect(panel: ui.Rect, anchor: ui.Rect) -> Option<ui.Rect> {
     let center = anchor.x + anchor.w * 0.5
     if panel.w < 72.0 || center < panel.x || center > panel.x + panel.w { return .None }
     let x = std.num.max(panel.x + 36.0, std.num.min(center, panel.x + panel.w - 36.0))
-    let y = if up { panel.y - 11.0 } else { panel.y + panel.h - 1.0 }
-    .Some(ui.Rect.new(x - 14.0, y, 28.0, 12.0))
+    let y = if up { panel.y - TIP_HEIGHT } else { panel.y + panel.h - 1.0 }
+    .Some(ui.Rect.new(x - TIP_REACH, y, TIP_REACH * 2.0, TIP_HEIGHT + 1.0))
+}
+priv const TIP_HEIGHT: f32 = 11.0
+/// How far its foot goes to both sides.
+priv const TIP_REACH: f32 = 18.0
+/// One side of it, as AppKit draws it: from the middle, and up from the panel.
+priv const TIP_SIDE: [(f32, f32); 8] = [
+    (0.0, 10.6), (2.0, 10.4), (3.6, 9.6), (5.0, 8.3), (11.0, 2.3), (12.6, 1.0), (14.6, 0.3), (18.0, 0.0)
+]
+/// How far it reaches to each side this high over the panel.
+@budget(max_heap_allocs: 0)
+priv fn tip_reach_at(up: f32) -> f32 {
+    for i in 1..TIP_SIDE.len() {
+        let (a, b) = (TIP_SIDE[i - 1], TIP_SIDE[i])
+        if up >= b.1 { return if a.1 <= b.1 { a.0 } else { lerp(b.0, a.0, ui.clamp01((up - b.1) / (a.1 - b.1))) } }
+    }
+    TIP_REACH
 }
 
-priv fn menu_pointer<Msg>(mut v: ui.View<Msg>, panel: ui.Rect, anchor: ui.Rect, p: Palette) {
-    let r = pointer_rect(panel, anchor) ?? return
-    let up = panel.y > anchor.y
-    decoration(mut v, "pointer", r, ui.Style { blocks_input: false, overlay: true }) { mut v =>
-        v.canvas("tip", ui.Size { w: r.w, h: r.h }) { mut c, _ =>
-            let base: f32 = if up { 12.0 } else { 0.0 }
-            let a = ui.canvas.Pt.new(0.0, base)
-            let tip = ui.canvas.Pt.new(14.0, if up { 0.5 } else { 11.5 })
-            let b = ui.canvas.Pt.new(28.0, base)
-            c.tri_solid(a, tip, b, p.mixed_ink(if p.dark { 0.08 } else { 0.02 }), 0)
-            stroke_corner(mut c, a, tip, b, ui.canvas.StrokeStyle { width: 0.75, ink: p.ink(0.09) })
+fn popover_tip(panel: ui.Rect, anchor: ui.Rect, p: Palette) -> Option<PopoverTip> {
+    let at = pointer_rect(panel, anchor) ?? return .None
+    let fill = p.mixed_ink(if p.dark { 0.145 } else { 0.025 })
+    .Some(PopoverTip { at, points_up: panel.y > anchor.y, fill, edge: p.ink(if p.dark { 0.15 } else { 0.05 }) })
+}
+
+/// `x` from its middle, and `up` from the edge of the panel.
+@budget(max_heap_allocs: 0)
+priv fn PopoverTip.point(t: PopoverTip, x: f32, up: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(TIP_REACH + x, if t.points_up { TIP_HEIGHT - up } else { 1.0 + up })
+}
+fn PopoverTip.draw<Msg>(t: PopoverTip, fades: bool, mut v: ui.View<Msg>) {
+    let look = ui.Style { blocks_input: false, overlay: true, fade_exit: fades, exit_group: POPOVER_GROUP }
+    decoration(mut v, "pointer", t.at, look) { mut v =>
+        // Row by row, from one inside the panel, which hides its edge, to the top.
+        for row in 0..(TIP_HEIGHT.to_u64() + 1) {
+            let up = row.to_f32() - 1.0
+            let reach = if row == 0 { TIP_SIDE[5].0 } else { tip_reach_at(up + 0.5) }
+            let y = if t.points_up { TIP_HEIGHT - up - 1.0 } else { 1.0 + up }
+            fill_rect(mut v, ui.Rect.new(TIP_REACH - reach, y, reach * 2.0, 1.0), t.fill)
+        }
+        v.canvas("edge", ui.Size { w: t.at.w, h: t.at.h }) { mut c, _ =>
+            let edge = ui.canvas.StrokeStyle { width: 1.0, ink: t.edge }
+            for i in 1..TIP_SIDE.len() {
+                let (a, b) = (TIP_SIDE[i - 1], TIP_SIDE[i])
+                for side in [-1.0f32, 1.0] { c.line(t.point(a.0 * side, a.1), t.point(b.0 * side, b.1), edge) }
+            }
         }
     }
 }
 
 fn open_popover<Msg>(
     mut v: ui.View<Msg>, key: str, s: PopoverState, a: PopoverFrame, o: PopoverStyle, p: Palette,
-    rows: ComboRows = .Standard
+    has_pointer: bool = false
 ) -> PopoverGroups {
     // A panel whose control left the view goes at once.
     let lost = s.is_open() && a.rect is .None
@@ -194,9 +231,9 @@ fn open_popover<Msg>(
         key, ui.Box { h: .Fill, style: v.style(ui.Style { snap_children: lost || p.reduce_motion, ..under }) }
     )
     let .Some(r) = a.rect else { return PopoverGroups { holder: move holder, inner: .None } }
-    if rows is .Compact && a.place is .Some(anchor) {
-        menu_pointer(mut v, r, anchor.rect, p)
-    }
+    let tip: Option<PopoverTip> = if has_pointer && a.place is .Some(anchor) {
+        popover_tip(r, anchor.rect, p)
+    } else { .None }
     let side = v.open_col(
         "side",
         ui.Box {
@@ -231,7 +268,7 @@ fn open_popover<Msg>(
     // A popover has the same shadow at every height. Swift window captures omit this outer edge.
     v.glass("glass", ui.GlassLook { lift: 0.5, ..p.glass(radius) }, .Fill, .Fill)
     let on = v.open_col("on", ui.Box { h: .Fill })
-    PopoverGroups { holder: move holder, inner: .Some((move side, move panel, move on)) }
+    PopoverGroups { holder: move holder, inner: .Some((move side, move panel, move on)), tip }
 }
 
 /// What the panel has to say: how it closes, and what `on` should know now. `id` is its
@@ -257,7 +294,7 @@ fn popover_messages<Msg>(
 fn close_popover<Msg: std.Clone>(
     mut v: ui.View<Msg>, s: PopoverState, a: PopoverFrame, move g: PopoverGroups, says: Vec<Msg>
 ) {
-    let PopoverGroups { holder, inner } = move g
+    let PopoverGroups { holder, inner, tip } = move g
     if move inner is .Some((side, panel, on)) {
         let anchor = s.anchor() ?? ui.Id.none()
         v.end(move on)
@@ -268,6 +305,7 @@ fn close_popover<Msg: std.Clone>(
         v.end(move panel)
         if a.place is .Some(at) { v.pin_to(anchor, at) }
         v.end(move side)
+        if tip is .Some(t) { t.draw(!v.look().reduce_motion, mut v) }
         // In a layer of its own it comes before the keys of the page.
         v.col("keys", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
             v.key(.Escape, ui.Mods {}, says[0].clone())
