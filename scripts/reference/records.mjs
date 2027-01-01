@@ -159,11 +159,11 @@ const tabRecords = (chat) =>
   }))
 
 export const chatsOn = (machine) =>
-  chats.filter((chat) => chat.project.machine === machine.deviceId)
+  machine.emptyProjects ? [] : chats.filter((chat) => chat.project.machine === machine.deviceId)
 
 export const navigation = (machine) => ({
   eventCursor,
-  projects: projects
+  projects: (machine.emptyProjects ? [] : projects)
     .filter((project) => project.machine === machine.deviceId)
     .map((project) => projectRecord(project, machine)),
   sessions: chatsOn(machine).map((chat) => sessionRecord(chat, machine)),
@@ -204,6 +204,7 @@ const configOptions = [modelOption, effortOption]
 const symbols = {
   "claude-code": "sparkle",
   codex: "terminal",
+  pi: "pi",
   opencode: "chevron.left.forwardslash.chevron.right"
 }
 
@@ -228,7 +229,19 @@ const harnessRecord = (harness, machine) => {
     launchKind: "executable",
     enabled: true,
     readiness: { state: "ready", version: installed },
-    auth: authRecord,
+    auth: {
+      ...authRecord,
+      loginMethods:
+        harness.id === "claude-code"
+          ? authRecord.loginMethods
+          : [
+              {
+                id: harness.id === "codex" ? "chatgpt" : harness.id,
+                name: harness.id === "codex" ? "Sign in with ChatGPT" : harness.name + " account",
+                kind: "browser"
+              }
+            ]
+    },
     updateInfo: {
       installedVersion: installed,
       latestVersion: version,
@@ -238,7 +251,10 @@ const harnessRecord = (harness, machine) => {
 }
 
 export const harnessList = (machine) =>
-  harnesses
+  (machine.withProviders
+    ? [...harnesses, { id: "pi", name: "Pi", version: "0.61.0", on: ["this-mac"] }]
+    : harnesses
+  )
     .filter((harness) => harness.on.includes(machine.deviceId))
     .map((harness) => harnessRecord(harness, machine))
 

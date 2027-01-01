@@ -108,6 +108,8 @@ export const tours = {
     window: "second",
     independent: true,
     shots: {
+      "settings-project-detail": [settings("projects"), ["press", "emojis"]],
+      "settings-project-new": [settings("projects"), ["press", "Add Project"]],
       "settings-plugin-catalog": [settings("plugins"), ["say", "catalog"]],
       "settings-plugin-notebook": [settings("plugins"), ["say", "plugin Notebook"]],
       "settings-sandbox-profile": [settings("sandboxes"), ["say", "profile small"]]
@@ -127,6 +129,53 @@ export const tours = {
   "settings-provider-new": {
     window: "second",
     shots: { "settings-provider-new": [settings("sandboxes"), ["press", "Add Provider"]] }
+  },
+  "settings-providers-empty": {
+    window: "second",
+    machines: { "this-mac": { withProviders: true } },
+    shots: { "settings-providers-empty": [settings("agents"), ["say", "sheet providerList"]] }
+  },
+  "settings-provider-signin": {
+    window: "second",
+    machines: { "this-mac": { withProviders: true } },
+    shots: {
+      "settings-provider-signin": [settings("agents"), ["say", "sheet provider"]]
+    }
+  },
+  "settings-sandbox-login": {
+    window: "second",
+    machines: Object.fromEntries(
+      machines.map(({ deviceId }) => [deviceId, { emptySettings: true }])
+    ),
+    shots: {
+      "settings-sandbox-login": [
+        settings("sandboxes"),
+        ["press", "Add Provider"],
+        ["press", "Orchard"]
+      ]
+    }
+  },
+  "settings-image-install": {
+    window: "second",
+    shots: {
+      "settings-image-install": [
+        settings("sandboxes"),
+        ["say", "profile small"],
+        ["press", "Advanced"],
+        ["press", "How to start sandboxes faster"]
+      ]
+    }
+  },
+  "settings-projects-empty": {
+    window: "second",
+    machines: Object.fromEntries(
+      machines.map(({ deviceId }) => [deviceId, { emptyProjects: true }])
+    ),
+    independent: true,
+    shots: {
+      "settings-projects-empty": [settings("projects")],
+      "settings-project-new-empty": [settings("projects"), ["press", "Add Project"]]
+    }
   },
   ...sheetTours
 }

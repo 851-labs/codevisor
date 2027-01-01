@@ -55,5 +55,38 @@
   "settings-harnesses": ["key cmd+,", "press Harnesses", "move 600 22"],
   "settings-plugins": ["key cmd+,", "press Plugins", "move 600 22"],
   "settings-sandbox-new": ["key cmd+,", "press Sandboxes", "press Add Profile…", "move 600 22"],
-  "settings-provider-new": ["key cmd+,", "press Sandboxes", "press Add Provider…", "move 600 22"]
+  "settings-provider-new": ["key cmd+,", "press Sandboxes", "press Add Provider…", "move 600 22"],
+  "settings-plugin-notebook": [
+    "key cmd+,",
+    "press Plugins",
+    "press Notebook",
+    "press Accounts",
+    "press Add Account",
+    "move 600 22"
+  ],
+  "settings-plugin-install": [
+    "key cmd+,",
+    "press Plugins",
+    "press Browse Plugins",
+    "press Library",
+    "move 600 22"
+  ],
+  "settings-harness-detail": ["key cmd+,", "press Harnesses", "press Claude Code", "move 600 22"],
+  "settings-harness-accounts": ["key cmd+,", "press Harnesses", "press Codex", "move 600 22"],
+  "settings-sandbox-profile": ["key cmd+,", "press Sandboxes", "click 765 269", "move 600 22"],
+  "settings-sandbox-login": [
+    "key cmd+,",
+    "press Sandboxes",
+    "press Add Provider…",
+    "press Choose",
+    "move 600 22"
+  ],
+  "settings-project-detail": ["key cmd+,", "press Projects", "click 830 170", "move 600 22"],
+  "settings-project-new": [
+    "key cmd+,",
+    "press Projects",
+    "press Add Project",
+    "press Add project on This Mac",
+    "move 600 22"
+  ]
 }

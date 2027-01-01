@@ -85,6 +85,14 @@ const vendor = {
   tested: true,
   accountFields: [{ key: "token", label: "Access token", type: "secret", required: true }],
   profileFields: [
+    {
+      key: "base",
+      label: "Custom image",
+      type: "string",
+      section: "advanced",
+      required: false,
+      supportsImageInstall: true
+    },
     { key: "image", label: "Image", type: "string", required: true, default: "Linux 24" },
     {
       key: "size",
@@ -126,6 +134,7 @@ const profiles = [
 }))
 
 export const settingsRoutes = {
+  "/v1/harnesses/pi/providers": () => [{ id: "orchard", name: "Orchard", methods: ["oauth"] }],
   "/v1/voice/settings": () => ({
     hasApiKey: false,
     voice: "nova",
