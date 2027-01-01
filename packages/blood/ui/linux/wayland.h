@@ -37,6 +37,7 @@ typedef struct {
     char foreign[160]; // By what name others know the window, once `exported` is there.
     enum { CONFIGURE_NONE, CONFIGURE_ONCE, CONFIGURE_ACKED } configure;
     struct { int32_t width, height; WindowFill fill; } next; // What the next configure brings.
+    struct { int32_t width, height; } room; // What the screen has for a window beside its panels, or 0 when nobody said.
     const Output *output; // Where it was last.
 } Native;
 
