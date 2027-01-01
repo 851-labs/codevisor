@@ -280,7 +280,10 @@ when someone wakes one. A sandbox that never pauses moves after 30 idle minutes.
 `move` in the sandbox's record holds the step:
 
 1. `listing`: start the original, hash every file in Codevisor's home, pause it.
-2. `archiving`: Daytona archives the original and imports a copy into v2.
+2. `archiving`: Daytona archives the original and imports it into v2. An import
+   may use up to 16 cores and 32 GB, so Codevisor creates the copy from the
+   import's image with the original's size, then deletes the import. An import
+   that someone else made is never deleted.
 3. `comparing`: start the copy and compare its files with the list.
 4. `moved`: the sandbox runs on the copy. The first successful wake deletes the
    original.

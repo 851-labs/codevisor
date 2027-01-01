@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { daytonaMoving } from "./daytona-moving.js"
 import type { DaytonaV0 } from "./daytona-v0.js"
+import type { DaytonaCreateRequest, DaytonaSandboxInfo, DaytonaV2Source } from "./daytona.js"
 import { readComparison } from "./moving.js"
 
 const onV0 = "00000000-1234-4000-8000-000000000001"
@@ -43,11 +44,51 @@ const migrationApi = async (answer: (url: URL, body: unknown) => Answer) => {
   })
 }
 
-const original = (state?: string) => {
+const original = (state?: string, v2 = fakeV2()) => {
   const archive = vi.fn<DaytonaV0["archive"]>(() => Promise.resolve())
   const found = state === undefined ? undefined : { id: onV0, state, labels: {} }
   const info = () => Promise.resolve(found)
-  return { archive, moving: daytonaMoving("key", { archive, info }) }
+  return { archive, moving: daytonaMoving("key", { archive, info, size }, v2) }
+}
+
+const originalSize = { cpu: 2, memory: 4, disk: 10 }
+const size = () => Promise.resolve(originalSize)
+const ours = { "codevisor-owner": "device-a", "codevisor-machine": "m1" }
+
+const fakeV2 = (sandboxes: ReadonlyArray<DaytonaSandboxInfo> = []) => {
+  const live = new Map(sandboxes.map((sandbox) => [sandbox.id, sandbox]))
+  const created: DaytonaCreateRequest<DaytonaV2Source>[] = []
+  return {
+    live,
+    created,
+    info: (id: string) => Promise.resolve(live.get(id)),
+    remove: async (id: string) => {
+      live.delete(id)
+    },
+    list: async (labels: Record<string, string>) =>
+      [...live.values()].filter((sandbox) =>
+        Object.entries(labels).every(([label, value]) => sandbox.labels[label] === value)
+      ),
+    create: async (request: DaytonaCreateRequest<DaytonaV2Source>) => {
+      created.push(request)
+      const id = `sbx_limited_${created.length}`
+      live.set(id, { id, labels: request.labels })
+      return { id, labels: {} }
+    }
+  }
+}
+
+const importsInto = (v2: ReturnType<typeof fakeV2>) => {
+  let imports = 0
+  return migrationApi((_url, body) => {
+    const found = [...v2.live.values()][0]
+    if (found !== undefined && JSON.stringify(body) === JSON.stringify({ force: false }))
+      return { body: { sandbox_id: found.id, image_id: "img_import", existing: true } }
+    imports += 1
+    const id = `sbx_import_${imports}`
+    v2.live.set(id, { id, labels: ours })
+    return { body: { sandbox_id: id, image_id: "img_import", existing: false } }
+  })
 }
 
 describe("moving a Daytona sandbox to v2", () => {
@@ -134,16 +175,44 @@ describe("moving a Daytona sandbox to v2", () => {
     await expect(original("archived").moving.archive(onV0)).rejects.toThrow("backup_failed")
   })
 
-  it("takes the copy that exists unless a new one is asked for", async () => {
-    await migrationApi(({ pathname }, body) => {
-      if (pathname !== `/migration/v0/sandboxes/${onV0}/import`) return { status: 404, body: {} }
-      const isNew = JSON.stringify(body) === JSON.stringify({ force: true })
-      return { body: { sandbox_id: isNew ? "sbx_new" : "sbx_existing" } }
-    })
-    const { moving } = original()
+  it("gives the copy the original's size and labels, and leaves no import behind", async () => {
+    const v2 = fakeV2()
+    await importsInto(v2)
 
-    expect(await moving.copy(onV0, { anew: false })).toBe("sbx_existing")
-    expect(await moving.copy(onV0, { anew: true })).toBe("sbx_new")
+    const copy = await original("archived", v2).moving.copy(onV0, { anew: false })
+
+    expect([...v2.live.keys()]).toEqual([copy])
+    expect(v2.live.get(copy)?.labels).toMatchObject(ours)
+    expect(v2.created.map(({ source }) => source)).toEqual([
+      { kind: "snapshot", snapshot: "img_import", resources: originalSize }
+    ])
+  })
+
+  it("continues with the same copy when a server stopped before it removed the import", async () => {
+    const v2 = fakeV2()
+    await importsInto(v2)
+    const { moving } = original("archived", {
+      ...v2,
+      remove: vi.fn(v2.remove).mockRejectedValueOnce(new Error("The server stopped"))
+    })
+    await expect(moving.copy(onV0, { anew: false })).rejects.toThrow("The server stopped")
+
+    const copy = await moving.copy(onV0, { anew: false })
+
+    expect([...v2.live.keys()]).toEqual([copy])
+    expect(v2.created).toHaveLength(1)
+  })
+
+  it("never removes an import it didn't make, and makes its own when asked for a new one", async () => {
+    const theirs = { id: "sbx_theirs", labels: ours }
+    const v2 = fakeV2([theirs])
+    await importsInto(v2)
+    const { moving } = original("archived", v2)
+
+    expect(await moving.copy(onV0, { anew: false })).toBe(theirs.id)
+    const copy = await moving.copy(onV0, { anew: true })
+
+    expect([...v2.live.keys()]).toEqual([theirs.id, copy])
   })
 
   it("fails when Daytona doesn't name the copy", async () => {

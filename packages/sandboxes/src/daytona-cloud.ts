@@ -31,7 +31,7 @@ export const daytonaCloudClient = (
 
   return {
     mac: daytonaMac(v2, credentials.target),
-    moving: daytonaMoving(credentials.apiKey, v0),
+    moving: daytonaMoving(credentials.apiKey, v0, linux),
     create: (request, onLog) => {
       const { source } = request
       if (source.kind === "windows" || source.kind === "v0-snapshot")

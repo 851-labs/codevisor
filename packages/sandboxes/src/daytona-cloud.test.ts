@@ -166,6 +166,7 @@ const fakeV0 = (
       calls.push(`info ${id}`)
       return Promise.resolve({ id, state: "archived", labels })
     },
+    size: () => Promise.resolve({ cpu: 1, memory: 1, disk: 3 }),
     start: noted("start"),
     stop: noted("stop"),
     archive: () => Promise.resolve(),

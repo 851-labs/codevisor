@@ -49,6 +49,10 @@ export const connectV0 = (credentials: DaytonaCredentials) => {
       const sandbox = await lookup(sandboxId)
       return sandbox === undefined ? undefined : sandboxInfo(sandbox)
     },
+    size: async (sandboxId: string): Promise<DaytonaResources> => {
+      const { cpu, memory, disk } = await daytona.get(sandboxId)
+      return { cpu, memory, disk }
+    },
     start: async (sandboxId: string) => {
       const sandbox = await daytona.get(sandboxId)
       if (sandbox.state !== "started") await sandbox.start(startTimeoutSeconds)
