@@ -7,6 +7,9 @@ priv const DRAG_SCROLL_INTERVAL: std.time.Duration = std.time.millis(16)
 /// Folds, scrolls, selects and copies by itself. Says what the owner has to do, such as open a link.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
+    if s.end_hold is .Disclosure(_) && msg is .Wheel { .. } | .ScrollTo(_) | .ThumbGrabbed { .. } {
+        s.end_hold = .Free
+    }
     match move msg {
         .Reading { from, line } => if s.anchor == from && line.row < s.rows.len() && s.rows[line.row].id == line.id {
             s.anchor = .Row { row: line.row, within: line.within }
@@ -21,7 +24,9 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .RemovalDone(rest) => s.drop_finished_removals(rest, now)
         .HoldSelection(at) => if s.anchor is .End && s.holds_end() { s.anchor = at }
         .ResumeEnd(at) => if s.end_hold is .Quoting(since) && since == at { s.end_hold = .Free }
-        .ReachedEnd => if s.anchor is .Row { .. } && s.drag is .None && s.thumb_drag is .None { s.anchor = .End }
+        .ReachedEnd => if s.anchor is .Row { .. } && s.drag is .None && s.thumb_drag is .None && !s.holds_end() {
+            s.anchor = .End
+        }
         .ThumbGrabbed { at, share, height } => {
             s.window_height = height
             s.thumb_drag = .Some((at, share))
@@ -163,6 +168,9 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             let open = !s.rows[row].lines[index].open
             s.rows[row].lines[index].open = open
             if s.rows[row].lines[index].id is .Some(id) { s.expanded.insert(id, open) }
+            // The first frame can still be at the end while the body is on its way.
+            if open && from is .Some(_) { s.end_hold = .Disclosure(line) }
+            else if s.end_hold is .Disclosure(_) { s.end_hold = .Free }
             s.keep_in_place(from)
         }
         .ToggleWrap { code, from } => {
@@ -235,10 +243,8 @@ priv fn State.scroll_to(mut s: State, by: ScrollTarget, now: u64) {
     s.prepare_nearby_rows()
 }
 
-/// A change in place keeps the rows above it where they are. An answer being written stays pinned.
+/// A change in place keeps the rows above it where they are.
 priv fn State.keep_in_place(mut s: State, from: Option<ScrollAnchor>) {
-    let n = s.rows.len()
-    if s.anchor is .End && n > 1 && (s.rows[n - 1].is_unfinished || s.rows[n - 1].shape is .Status) { return }
     if from is .Some(at) && s.row_index(at.row) is .Some(row) { s.stop_and_anchor(.Row { row, within: at.within }) }
 }
 /// Stands still at `from`, where the window is drawn right now, in the middle of a move too.
