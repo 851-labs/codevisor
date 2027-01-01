@@ -384,3 +384,11 @@ pub fn State.restore_terminal(mut s: State, saved: client.workspaces.TerminalBoo
     part.restore(saved)
     s = .Shell(move part)
 }
+
+pub fn State.relocated(mut s: State, path: str) {
+    if s is .Editor(_) {
+        let .Editor(e) = std.mem.replace(mut s, .Placeholder(.Empty)) else { return }
+        e.relocated(path)
+        s = .Editor(move e)
+    }
+}

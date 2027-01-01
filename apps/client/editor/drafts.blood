@@ -42,3 +42,17 @@ fn State.recovered(mut s: State,
         }
     }
 }
+
+/// A path change leaves the live buffer, selection and history alone. An old reply cannot belong to the new path.
+pub fn State.relocated(mut s: State, path: str) {
+    s.path = path.clone()
+    s.colors = text.LineColors.start(text.Language.of_file(path).name())
+    s.epoch += 1
+    if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) | .ReadOnly {
+        s.sync = .Opening
+        s.backup = .Fresh
+        return
+    }
+    if s.history.is_changed() { s.backup = .Due }
+    s.sync = if s.has_edits() { .CheckDisk(.Resume) } else { .CheckDisk(.Missed) }
+}

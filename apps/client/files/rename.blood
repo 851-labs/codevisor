@@ -1,0 +1,34 @@
+namespace client.files
+
+fn State.begin_name(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let paths = s.visible().selected_ids()
+    if paths.len() != 1 { return }
+    cmds.scope({ (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut c =>
+        if s.query.is_empty() { s.tree.begin_rename(paths[0], mut c) }
+        else { s.matches.begin_rename(paths[0], mut c) }
+    }
+}
+fn State.request_name(mut s: State, id: str, name: str) {
+    let parts = id.split("/")
+    let old = parts[parts.len() - 1]
+    // The kit commits the label immediately. Keep the old path and label together until the machine agrees.
+    if s.query.is_empty() { s.tree.rename(id, old, { path => path.clone() }) }
+    else { s.matches.rename(id, old, { path => path.clone() }) }
+    if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Dragging(_) | .Active(_, _) { return }
+    if name == "." || name == ".." || name.contains("\\") || name.contains("/") || name.is_empty() {
+        s.transfer = .Status("Choose a different name")
+        return
+    }
+    let next = id[..id.len() - old.len()].clone()
+    next.push(name)
+    s.transfer = .Sending(.Rename(id.clone(), move next))
+}
+fn State.renamed(mut s: State, old: str, next: str) {
+    let parts = next.split("/")
+    let name = parts[parts.len() - 1]
+    s.tree.rename(old, name, { path => client.workspaces.renamed_path(path, old, next) })
+    s.matches.rename(old, name, { path => client.workspaces.renamed_path(path, old, next) })
+    s.refresh_marks()
+    if s.query.is_empty() { s.refresh_tree() }
+    else { s.load = .Waiting(.Search(s.query.clone())) }
+}
