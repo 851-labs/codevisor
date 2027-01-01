@@ -11,3 +11,16 @@
 | Sending                  | Close                                | Draining. Wake and let any current pass finish sending   |
 | Closed or Draining       | Keeper exits loop                    | Final save of records and confirmation, no new send pass |
 | Any                      | Repeated start or close              | No change                                                |
+
+## Saving journal events
+
+| From     | Event                         | To and effect                                                     |
+| -------- | ----------------------------- | ----------------------------------------------------------------- |
+| Ready    | Gather and append succeeds    | Ready. Advance durability and stored size                         |
+| Ready    | Append fails                  | Retrying with batch and one-second deadline. Report failure once  |
+| Retrying | Events arrive before deadline | Append to the held batch. Preserve original deadline              |
+| Retrying | Due and still failing         | Retrying with the combined batch and a fresh deadline             |
+| Retrying | Append succeeds               | Ready. Report recovery and advance durability                     |
+| Either   | Shutdown                      | Attempt one final append immediately, then save the mark and exit |
+
+The keeper waits for the earliest pending mark or retry with the previous one-hour idle cap.
