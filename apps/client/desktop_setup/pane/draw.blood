@@ -102,7 +102,7 @@ pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p:
                 .NeedsAdministrator(reason, command) => {
                     v.text("message", reason, quiet)
                     v.text("command", command, label)
-                    if !pane { kit.button(mut v, "terminal", "Open Terminal", button, p, .Terminal) }
+                    if !pane { kit.button(mut v, "terminal", "Run in Terminal", button, p, .Terminal) }
                     kit.button(mut v, "copy", "Copy Command", button, p, .CopyCommand(command.clone()))
                     kit.button(mut v, "check", "Check Again", button, p, .Setup(.Check))
                 }

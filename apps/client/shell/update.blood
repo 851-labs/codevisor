@@ -116,6 +116,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let prompt = std.mem.replace(mut s.prompt, .None)
             match move prompt {
                 .Clipboard(text) | .Link(text) => cmds.copy_text(move text)
+                .Run(command) => s.send("$command\r")
                 .Paste(text) => { let data = s.screen.paste(text); s.send(move data) }
                 .Error(_) | .None => {}
             }
@@ -135,7 +136,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             menu.item("Copy", .Copy)
             menu.enabled(s.selected() is .Some(_))
             menu.item("Paste", .AskPaste)
-            menu.enabled(s.access is .Interactive)
+            menu.enabled(s.access is .Interactive && s.connection is .Live(_))
             menu.item("Select All", .All)
             menu.item("Find…", .Find)
             menu.line()
@@ -144,6 +145,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             menu.item("Terminal Read-only", .ReadOnly)
             menu.checked(s.access is .ReadOnly)
             menu.item("Restart Terminal", .Restart)
+            menu.enabled(s.connection is .Live(_) | .Ended(_, _))
             cmds.context_menu(move menu)
         }
         .Find => { s.search = .Open("", [], 0); cmds.focus(s.field) }
@@ -178,11 +180,19 @@ priv fn State.panel_reset(mut s: State) {
     s.marked = ""
 }
 priv fn State.paste(mut s: State, move value: str) {
-    if s.access is .ReadOnly { return }
-    if value.contains("\n") || value.contains("\r") || value.contains("\u{1b}") {
+    if s.access is .ReadOnly || !(s.prompt is .None) { return }
+    if value.len() > INPUT_BYTES { s.prompt = .Error("Paste is larger than 64 KiB"); return }
+    if unsafe_text(value) {
         s.prompt = .Paste(move value)
     } else {
         let data = s.screen.paste(value)
         s.send(move data)
     }
+}
+
+fn unsafe_text(value: str) -> bool {
+    for ch in value.chars() {
+        if ch < 32 || (ch >= 127 && ch < 160) { return true }
+    }
+    false
 }

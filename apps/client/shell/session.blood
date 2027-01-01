@@ -67,6 +67,11 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     }
     s.epoch += 1
     if update is .Output { acknowledged, .. } { session.confirm(acknowledged) }
+    let spoke = match update {
+        .Attached { replay, .. } => !replay.is_empty()
+        .Batch(_, data) | .Replay(_, data) | .Reset(_, data) | .Output { data, .. } => !data.is_empty()
+        _ => false
+    }
     let batched = update is .Batch(_, _)
     match move update {
         .Attached { client, session: id, acknowledged, sequence, replay } => {
@@ -82,6 +87,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             session.resume(acknowledged)
             session.commands.push(.Resize(session.id.clone(), s.grid))
             session.commands.push(.Presence(session.id.clone(), s.presence))
+            if spoke { s.launch_once(mut session) }
             s.connection = .Live(move session)
             s.refresh()
             return
@@ -132,7 +138,18 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             }
         }
     }
+    if spoke { s.launch_once(mut session) }
     s.connection = .Live(move session)
+}
+priv fn State.launch_once(mut s: State, mut session: Session) {
+    let .Waiting(command) = move std.mem.replace(mut s.launch, .Interactive) else { return }
+    // Never execute a different command supplied by a machine without confirmation.
+    let input = "$command\r"
+    if command.is_empty() || input.len() > INPUT_BYTES || unsafe_text(command) {
+        s.prompt = .Error("Check the setup command before entering it manually")
+    } else if command != "codevisor desktop setup" {
+        s.prompt = .Run(move command)
+    } else if !session.enqueue(move input) { s.prompt = .Error("Input queue full") }
 }
 priv fn State.events(mut s: State, live: bool) {
     for event in move s.screen.take_events() {

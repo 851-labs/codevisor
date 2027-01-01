@@ -1,0 +1,38 @@
+namespace client.shell
+
+test "a desktop setup pane waits for output then sends its first command once" {
+    let s = State.command("codevisor desktop setup")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    let target = client.workspaces.Target {
+        machine: client.workspaces.MachineId { text: "local" }
+        workspace: client.workspaces.WorkspaceId { text: "orchard" }, tab: "setup", pane: 1
+    }
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Answer(id, .Ok(.Attached {
+        session: "one", client: "desk", sequence: 0, acknowledged: 0, replay: ""
+    }))), mut c)
+    assert s.launch is .Waiting(_) && s.connection is .Live(v) && v.pending.is_empty()
+    for seq in 1..3 {
+        s.on(.Event(.Stream {
+            target: target.clone(), session: "one", update: .Batch(seq, "prompt")
+        }), mut c)
+    }
+    assert s.launch is .Interactive
+    assert s.connection is .Live(v) && v.pending.len() == 1 && v.pending[0] == "codevisor desktop setup\r"
+    s.recover(.Missed)
+    assert s.connection is .Resuming(v) && v.pending.len() == 1
+}
+
+test "a custom setup command cannot run without confirmation" {
+    let s = State.command("echo custom")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Answer(id, .Ok(.Attached {
+        session: "one", client: "desk", sequence: 1, acknowledged: 0, replay: "prompt"
+    }))), mut c)
+    assert s.prompt is .Run(command) && command == "echo custom"
+    s.on(.Cancel, mut c)
+    assert s.connection is .Live(v) && v.pending.is_empty()
+}

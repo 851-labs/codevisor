@@ -34,7 +34,7 @@ pub enum Msg {
 }
 pub enum Out {
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
-    Terminal, Desktop(client.desktop.Transport), Window(client.desktop.Transport)
+    Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
     Open(str, kit.tree.Opening), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {

@@ -33,3 +33,16 @@ test "drops quote files separately and a multiline command waits for permission"
     s.on(.Cancel, mut cmds)
     assert s.connection is .Live(v) && v.pending.is_empty()
 }
+
+test "a control character waits for approval and another paste cannot bypass it" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    s.connection = .Live(Session { id: "sample", sequence: 0, next: 1 })
+    s.on(.Paste("hello\u{3}"), mut cmds)
+    assert s.prompt is .Paste(_)
+    s.on(.Paste("second"), mut cmds)
+    s.on(.Cancel, mut cmds)
+    assert s.connection is .Live(v) && v.pending.is_empty()
+    s.on(.Drop([ui.Parcel { kind: .Words, source: "echo hello" }]), mut cmds)
+    assert s.connection is .Live(v) && v.pending.len() == 1 && v.pending[0] == "echo hello"
+}

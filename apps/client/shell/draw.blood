@@ -3,7 +3,7 @@ namespace client.shell
 /// Keep measurement and painting on the same fractional advance. Rounding each
 /// cell independently clips long runs, including the last letters of a command.
 priv const FACE: kit.cells.CodeFont = kit.cells.CodeFont { size: 11.5 }
-priv const ROW: f32 = 15.0
+const ROW: f32 = 15.0
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, selected: bool = false) {
     v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let width = std.num.max(1.0, FACE.char_width(mut v))
@@ -11,6 +11,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         let cols = (std.num.max(2.0, size.w / width)).to_u64()
         let room = size.h
         if s.search is .Open(_, _, _) { room -= p.height(.Large) + kit.SPACE_S * 2.0 }
+        if s.launch is .Waiting(_) && s.connection is .Live(_) { room -= p.height(.Small) }
         if s.access is .ReadOnly { room -= p.height(.Small) }
         if !(s.prompt is .None) { room -= p.height(.Small) }
         if s.connection is .Disconnected(_) | .Offline(_) | .Ended(_, _) { room -= p.height(.Small) }
@@ -41,6 +42,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             .Ended(_, .Exited(code)) => kit.button(mut v, "restart", "Exited $code · Restart", small, p, .Restart)
             .Archived => v.text("archive", "Terminal Ended", style)
         }
+        if s.launch is .Waiting(_) && s.connection is .Live(_) {
+            v.text("waiting", "Waiting for the shell…", style)
+        }
         if s.access is .ReadOnly { kit.button(mut v, "access", "Read-only · Enable Input", small, p, .ReadOnly) }
         if s.search is .Open(query, hits, index) {
             let pad = ui.Insets { top: kit.SPACE_S, left: kit.SPACE_M, bottom: kit.SPACE_S, right: kit.SPACE_M }
@@ -60,9 +64,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         if !(s.prompt is .None) {
             v.row("prompt", ui.Box { gap: kit.SPACE_S, align: .Center }) { mut v =>
                 let action = match s.prompt {
-                    .Paste(_) => "Paste multiple lines", .Clipboard(_) => "Allow Clipboard Write"
+                    .Run(_) => "Run Command", .Paste(_) => "Paste multiple lines", .Clipboard(_) => "Allow Clipboard Write"
                     .Link(_) => "Copy Link", .Error(_) | .None => ""
                 }
+                if s.prompt is .Run(command) { v.text("command", command, style) }
                 if s.prompt is .Error(reason) { v.text("message", reason, style) }
                 if !action.is_empty() { kit.button(mut v, "accept", action, small, p, .Allow) }
                 kit.button(mut v, "dismiss", "Dismiss", small, p, .Cancel)

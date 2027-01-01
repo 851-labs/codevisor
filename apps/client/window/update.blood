@@ -248,7 +248,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>
                 s.inspector.on(move m, mut c)
             }
-            if out is .Some(.Terminal) && s.page_index() is .Some(i) { s.pages[i].setup_terminal() }
+            if out is .Some(.Terminal(command)) && s.page_index() is .Some(i) {
+                s.pages[i].setup_terminal(command.clone())
+            }
             if out is .Some(.Window(target)) && s.page_index() is .Some(i)
                 && s.known.workspace(s.pages[i].id()) is .Some(space)
                 && s.known.machine(space.machine) is .Some(machine) {

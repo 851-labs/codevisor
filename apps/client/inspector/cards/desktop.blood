@@ -22,8 +22,8 @@ fn State.on_desktop(mut s: State, move m: DesktopMsg, mut c: ui.Cmds<Msg>) -> Op
         .Setup(.Open) => if s.desktop is .Status(flow, _) && flow.phase is .Ready(_) {
             return .Some(.Desktop(.Vnc))
         }
-        .Setup(.Terminal) => if s.desktop is .Status(flow, _) && flow.phase is .NeedsAdministrator(_, _) {
-            return .Some(.Terminal)
+        .Setup(.Terminal) => if s.desktop is .Status(flow, _) && flow.phase is .NeedsAdministrator(_, command) {
+            return .Some(.Terminal(command.clone()))
         }
         .Setup(.CopyCommand(command)) => c.copy_text(command.clone())
         .Setup(.Setup(msg)) => if s.desktop is .Status(_, _) {

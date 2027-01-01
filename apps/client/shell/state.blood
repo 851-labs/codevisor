@@ -1,10 +1,11 @@
 namespace client.shell
 
 enum Access { Interactive, ReadOnly }
-enum Prompt { None, Paste(str), Clipboard(str), Link(str), Error(str) }
+enum Prompt { None, Run(str), Paste(str), Clipboard(str), Link(str), Error(str) }
 enum Position { Bottom, At(u64) }
 enum Selection { None, Drag(terminal.Place, terminal.Place), Selected(terminal.Place, terminal.Place) }
 enum Search { Closed, Open(str, Vec<terminal.Range>, u64) }
+enum Launch { Interactive, Waiting(str) }
 enum Watch { Idle, Watching(u64), Awaiting(u64), Reconnecting(u64) }
 enum Display { Current, Held(u64) }
 struct Row { line: u64, revision: u64, strip: terminal.StyledLine }
@@ -27,6 +28,7 @@ pub struct State {
     priv display: Display = .Current
     priv visible: Vec<Row> = []
     priv cursor: Option<terminal.Cursor> = .None
+    priv launch: Launch = .Interactive
     priv watch: Watch = .Idle
     priv epoch: u64 = 0
 }
@@ -40,6 +42,12 @@ pub enum Msg {
     Pointer(terminal.MouseKind, terminal.Place, ui.Mods), Wheel(f32, terminal.Place, ui.Mods)
 }
 pub fn State.new() -> State { State { screen: terminal.Terminal.new(80, 24) } }
+/// First input belongs to a newly requested pane. A restored pane never inherits it.
+pub fn State.command(move command: str) -> State {
+    let s = State.new()
+    s.launch = .Waiting(move command)
+    move s
+}
 pub fn State.showing(s: State) -> bool { !(s.presence is .Hidden) }
 pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.accepts(s: State, event: client.workspaces.TerminalEvent) -> bool {
