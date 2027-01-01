@@ -1,0 +1,101 @@
+/// A quote occupies one grapheme in the editor. Its original source stays available through undo and redo.
+namespace client.composer
+
+struct SourceQuote { item: str, words: str, wire: str, mark: str }
+struct Quotes { all: Vec<SourceQuote> = [], shown: Vec<u64> = [] }
+
+/// A variation selector keeps the reference together with its closing quotation mark during native edits.
+priv fn marker(index: u64) -> str {
+    let mark = "❞"
+    let n = index
+    loop {
+        mark.push(std.text.from_scalar(0xe0100 + (n % 240).to_u32()))
+        if n < 240 { break }
+        n /= 240
+    }
+    mark
+}
+
+fn Quotes.parse(mut q: Quotes, text: str) -> str {
+    let open = "<codevisor-quote"
+    let at: u64 = 0
+    let out = ""
+    while at < text.len {
+        let start = at + (text[at..].find(open) ?? break)
+        out.push(text[at..start])
+        let .Some((item, words, n, _)) = transcript.quote_tag(text[start..]) else {
+            out.push(open)
+            at = start + open.len
+            continue
+        }
+        let mark = marker(q.all.len())
+        out.push(mark)
+        at = start + n
+        q.all.push(SourceQuote { item, words, wire: text[start..at].clone(), mark })
+    }
+    out.push(text[at..])
+    out
+}
+
+fn Quotes.wire(q: Quotes, text: str) -> str {
+    if q.all.is_empty() { return text.clone() }
+    let at: u64 = 0
+    let out = ""
+    while at < text.len {
+        let start = at + (text[at..].find("❞") ?? break)
+        out.push(text[at..start])
+        at = text.next_grapheme(start)
+        let mark = text[start..at]
+        if q.all.find({ source => source.mark == mark }) is .Some(source) { out.push(source.wire) }
+        else { out.push(mark) }
+    }
+    out.push(text[at..])
+    out
+}
+fn Quotes.refresh(mut q: Quotes, text: str) {
+    if q.all.is_empty() { return }
+    q.shown.clear()
+    let at: u64 = 0
+    while at < text.len {
+        let start = at + (text[at..].find("❞") ?? break)
+        at = text.next_grapheme(start)
+        let mark = text[start..at]
+        if q.all.find_index({ source => source.mark == mark }) is .Some(i) { q.shown.push(i) }
+    }
+}
+
+fn State.copy_selection(s: State) -> Option<str> {
+    if s.quotes.shown.is_empty() || s.composing() || s.editor.lo() == s.editor.hi() { return .None }
+    let selected = s.editor.text[s.editor.lo()..s.editor.hi()]
+    if !selected.contains("❞") { return .None }
+    .Some(s.quotes.wire(selected))
+}
+
+fn State.draw_quotes(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let all = s.quotes.shown.len()
+    if all == 0 { return }
+    let width = w / all.to_f32() - 4.0
+    v.row("sources", ui.Box { gap: 4.0, w: .Fill, h: .Fixed(26.0) }) { mut v =>
+        for i in 0..all {
+            let at = s.quotes.shown[i]
+            let source = s.quotes.all[at]
+            let snippet = source.words.replace("\n", " ")
+            let title = kit.truncate(mut v, snippet, p.font(.Body), width - 32.0, .Tail)
+            let button = kit.Button {
+                size: .Small, w: width, accessibility_label: "Show original message: $snippet"
+            }
+            kit.button(mut v, "quote $i", "“$title”", button, p, .Reveal(at))
+        }
+    }
+}
+
+test "multiple sources with identical words keep distinct references after editing" {
+    let q = Quotes {}
+    let first = Quote { item_id: "one", text: "same" }.inline()
+    let second = Quote { item_id: "two", text: "same" }.inline()
+    let text = q.parse("$first and $second")
+    assert !text.contains("codevisor-quote")
+    assert q.wire(text) == "$first and $second"
+    assert text.next_grapheme(0) == marker(0).len
+    assert q.wire(text[text.next_grapheme(0)..]) == "  and $second"
+}

@@ -11,6 +11,7 @@ pub struct State {
     priv file_index: u64 = 0
     priv files: Vec<File> = []
     priv recall: Recall = .Writing
+    priv quotes: Quotes = Quotes {}
     priv pending_quotes: Vec<Quote> = []
     priv usage: Option<f32> = .None
     priv handoff: Handoff = .Awaiting
@@ -24,13 +25,13 @@ pub enum Msg {
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(client.models.OptionId, str)
     File(FileMsg), Uploaded(client.uploads.Event)
-    AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
+    Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
 }
-pub enum Out { Submit(str, Vec<client.chats.Attachment>), Stop }
+pub enum Out { RevealQuote { item_id: str, text: str }, Submit(str, Vec<client.chats.Attachment>), Stop }
 
 pub fn State.new() -> State { State {} }
 pub fn State.surface_id(s: State) -> ui.Id { s.field }
-pub fn State.text(s: State) -> str { s.editor.text.clone() }
+pub fn State.text(s: State) -> str { s.quotes.wire(s.editor.text) }
 pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
@@ -47,11 +48,20 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Mounted { field } => s.field = field
         .File(m) => s.file_msg(move m, mut cmds)
         .Uploaded(e) => s.uploaded(e)
+        .Reveal(at) => if s.quotes.shown.contains(at) {
+            let q = s.quotes.all[at]
+            return .Some(.RevealQuote { item_id: q.item.clone(), text: q.words.clone() })
+        }
         .AddQuote(q) => {
             if !std.text.trim(q.text).is_empty() { s.pending_quotes.push(move q) }
             s.insert_quotes(mut cmds)
         }
         .Edit(m) => {
+            if m.act is .Paste { text } && text.contains("<codevisor-quote") {
+                m.act = .Paste { text: s.quotes.parse(text) }
+            } else if m.act is .Drop { text, at, id, moves, x, y } && text.contains("<codevisor-quote") {
+                m.act = .Drop { text: s.quotes.parse(text), at, id, moves, x, y }
+            }
             if m.act is .Items { items } {
                 if s.host is .Detached { for item in items { cmds.release_parcel(item.source) } }
                 else { s.attach(items, mut cmds) }
@@ -60,7 +70,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
                 s.editor.on(move m, mut c)
             }
-            if out is .Edited { s.recall = .Writing }
+            if out is .Edited { s.recall = .Writing; s.quotes.refresh(s.editor.text) }
             s.insert_quotes(mut cmds)
             if out is .Submit { return s.submit(availability) }
         }
@@ -78,7 +88,7 @@ priv fn State.submit(s: State, availability: Availability) -> Option<Out> {
         let .Ready(_, file) = f.stage else { return .None }
         files.push(file.clone())
     }
-    .Some(.Submit(text.clone(), move files))
+    .Some(.Submit(s.quotes.wire(text), move files))
 }
 /// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
-pub fn State.accepted(mut s: State) { s.recall = .Writing; s.editor.reset(""); s.files.clear() }
+pub fn State.accepted(mut s: State) { s.recall = .Writing; s.editor.reset(""); s.files.clear(); s.quotes = Quotes {} }

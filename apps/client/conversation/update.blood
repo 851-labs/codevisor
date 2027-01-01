@@ -59,6 +59,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.composer.on(move m, availability, mut c)
             }
             match move out {
+                .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
                 .Some(.Submit(text, attachments)) => {
                     s.asks.push(.Send { text: move text, attachments: move attachments, from: s.typed })
                     s.composer.accepted()
