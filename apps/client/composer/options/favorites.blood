@@ -21,16 +21,7 @@ pub fn toggle_model(saved: str, key: str) -> Option<str> {
 /// The query, keyboard selection and the message field remain mounted.
 pub fn State.favorite_models(mut s: State, saved: str) {
     if !(s.search is .Open { option: .Config("model"), .. }) { return }
-    let models = match s.picker {
-        .Ready(h) | .Refused(h, _) => choice_list(h, .Config("model"))
-        .Draft(d) => {
-            let .Ready { all, selected } = d.catalog else { return }
-            draft_models(all, selected)
-        }
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _)
-        | .Saving(_, _, _) => return
-    }
-    let .Some((_, menu)) = move models else { return }
+    let .Some((_, menu)) = s.picker.choices(.Config("model")) else { return }
     // Keep the original grouping and leave an unfamiliar preference untouched.
     let list = std.json.decode<Vec<FavoriteModel>>(saved) ?? return
     let rows = std.mem.replace(mut menu.options, [])
@@ -47,8 +38,9 @@ pub fn State.favorite_models(mut s: State, saved: str) {
         }
     }
     for row in move rows { if !(row.favorite is .Pinned(_)) { menu.options.push(move row) } }
-    let .Open { option, prompt, panel, field, .. } = std.mem.replace(mut s.search, .Closed) else { return }
-    s.search = .Open { option, prompt, menu: move menu, panel, field }
+    let .Open { option, prompt, surface, .. } = std.mem.replace(mut s.search, .Closed) else { return }
+    if surface is .Popup(_) { s.picker.add_actions(mut menu) }
+    s.search = .Open { option, prompt, menu: move menu, surface }
 }
 fn favorite_menu(menu: kit.ComboMenu, key: str, mut c: ui.Cmds<Msg>) {
     for row in menu.options {

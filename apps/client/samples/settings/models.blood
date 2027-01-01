@@ -33,8 +33,12 @@ pub layer Models: client.models.Models needs { Catalog } {
                         client.models.Parameter {
                             id: .Config("model"), title: "Model"
                             current: if harness is .Some(_) { "claude-sonnet-5-6" } else { "" }, choices: [
+                                client.models.Choice { value: "fable", title: "Fable 5.2" }
+                                client.models.Choice { value: "opus", title: "Opus 5.6" }
                                 client.models.Choice { value: "claude-sonnet-5-6", title: "Sonnet 5.6" }
-                                client.models.Choice { value: "haiku", title: "Haiku" }
+                                client.models.Choice {
+                                    value: "haiku", title: "Haiku 5.5"
+                                }
                             ]
                         }
                         client.models.Parameter {

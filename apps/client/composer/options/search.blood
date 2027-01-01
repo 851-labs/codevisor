@@ -2,17 +2,24 @@ namespace client.composer
 
 enum Search {
     Closed
-    Open { option: client.models.OptionId, prompt: str, menu: kit.ComboMenu, panel: kit.ComboPanelState, field: ui.Id }
+    Open { option: client.models.OptionId, prompt: str, menu: kit.ComboMenu, surface: SearchSurface }
 }
-pub enum SearchMsg { Open(client.models.OptionId), Focus(ui.Id), Panel(kit.ComboPanelMsg), Close }
+enum SearchSurface { Inline(kit.ComboPanelState, ui.Id), Popup(kit.ComboBox) }
+pub enum SearchMsg {
+    Popover(kit.PopoverMsg, ui.Id)
+    Open(client.models.OptionId), Focus(ui.Id), Panel(kit.ComboPanelMsg), Close
+}
 
-fn choice_list(h: client.models.Harness, option: client.models.OptionId) -> Option<(str, kit.ComboMenu)> {
+priv fn choice_list(h: client.models.Harness, option: client.models.OptionId) -> Option<(str, kit.ComboMenu)> {
     for opt in h.options {
         if opt.id != option || opt.choices.is_empty() { continue }
         let menu = kit.ComboMenu { options: [], selected: opt.current.clone() }
         for item in opt.choices {
             menu.options.push(kit.ComboOption {
-                id: item.value.clone(), title: item.title.clone(), section: item.group.clone()
+                id: item.value.clone(), title: item.title.clone()
+                section: if option is .Config("model") && item.group.is_empty() {
+                    h.title.clone()
+                } else { item.group.clone() }
                 favorite: if option is .Config("model") { .Available(favorite_id(h.id, item.value)) } else { .Unsupported }
                 keywords: "${item.group} ${item.value}"
             })
@@ -23,51 +30,108 @@ fn choice_list(h: client.models.Harness, option: client.models.OptionId) -> Opti
     .None
 }
 
+fn Picker.choices(picker: Picker, key: client.models.OptionId) -> Option<(str, kit.ComboMenu)> {
+    match picker {
+        .Draft(d) => {
+            let .Ready { all, selected } = d.catalog else { return .None }
+            if key is .Config("model") { draft_models(all, selected) }
+            else { choice_list(all[selected], key) }
+        }
+        .Ready(h) | .Refused(h, _) => choice_list(h, key)
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_)
+        | .Pending(_, _) | .Saving(_, _, _) => .None
+    }
+}
+
 fn State.search_options(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
+    if m is .Popover(.Toggle(anchor), _) && s.search is .Closed {
+        if s.composing() { return }
+        let option = client.models.OptionId.Config("model")
+        let .Some((prompt, menu)) = s.picker.choices(option) else {
+            s.open_picker(mut c)
+            return
+        }
+        s.recheck_models()
+        s.picker.add_actions(mut menu)
+        let popup = kit.ComboBox.new()
+        let toggle = kit.ComboMsg.Popover { to: .Toggle(anchor), list: ui.Id.none() }
+        let _ = popup.on(move toggle, menu, mut c)
+        s.suggestions = .Closed
+        s.search = .Open { option, prompt, menu, surface: .Popup(move popup) }
+        return
+    }
     if m is .Open(key) {
         if s.composing() { return }
-        let list = match s.picker {
-            .Draft(d) => {
-                let .Ready { all, selected } = d.catalog else { return }
-                if key is .Config("model") { draft_models(all, selected) }
-                else { choice_list(all[selected], key) }
-            }
-            .Ready(h) | .Refused(h, _) => choice_list(h, key)
-            .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_)
-            | .Pending(_, _) | .Saving(_, _, _) => return
-        }
-        let .Some((prompt, menu)) = move list else { return }
+        let .Some((prompt, menu)) = s.picker.choices(key) else { return }
         s.suggestions = .Closed
         s.search = .Open {
-            option: key.clone(), prompt, menu, panel: kit.ComboPanelState.new(), field: ui.Id.none()
+            option: key.clone(), prompt, menu, surface: .Inline(kit.ComboPanelState.new(), ui.Id.none())
         }
         return
     }
-    let .Open { option, prompt, menu, panel, field } = std.mem.replace(mut s.search, .Closed) else { return }
-    match move m {
-        .Focus(id) => {
-            s.search = .Open { option, prompt, menu, panel, field: id }
-            c.focus(id)
-            return
-        }
-        .Close | .Panel(.Escape) | .Open(_) => {}
-        .Panel(event) => {
-            if event is .FavoriteMenu(id) { favorite_menu(menu, id, mut c) }
-            let choice = panel.on(move event, menu, mut c)
-            let .Some(pick) = move choice else {
-                s.search = .Open { option, prompt, menu, panel, field }
+    let .Open { option, prompt, menu, surface } = std.mem.replace(mut s.search, .Closed) else { return }
+    if m is .Panel(.FavoriteMenu(id)) { favorite_menu(menu, id, mut c) }
+    let choice: Option<kit.ComboChoice> = .None
+    match move surface {
+        .Popup(popup) => {
+            let event: kit.ComboMsg = match move m {
+                .Popover(to, list) => .Popover { to, list }
+                .Panel(event) => .List(move event)
+                .Focus(_) | .Open(_) | .Close => .List(.Escape)
+            }
+            choice = popup.on(move event, menu, mut c)
+            if popup.is_open() {
+                s.search = .Open { option, prompt, menu, surface: .Popup(move popup) }
                 return
             }
-            if option is .Config("model") && s.picker is .Draft(_) { s.pick_model_row(pick.id) }
-            else { s.choose(option, pick.id) }
-            s.picker_title = s.picker.title()
+            let .Some(pick) = move choice else { return }
+            // Only our own menu IDs can select a model. Ignore an unknown ID and keep the draft.
+            let item = std.json.decode<ModelItem>(pick.id) ?? return
+            match move item {
+                .Manage => { c.send(.DraftAction(.Manage)); return }
+                .SignIn(id) => { c.send(.DraftAction(.SignIn(move id))); return }
+                .Model(value) => choice = .Some(kit.ComboChoice { id: move value })
+            }
         }
+        .Inline(panel, field) => match move m {
+            .Focus(id) => {
+                s.search = .Open { option, prompt, menu, surface: .Inline(move panel, id) }
+                c.focus(id)
+                return
+            }
+            .Close | .Panel(.Escape) | .Open(_) | .Popover(_, _) => {}
+            .Panel(event) => {
+                choice = panel.on(move event, menu, mut c)
+                if choice is .None {
+                    s.search = .Open { option, prompt, menu, surface: .Inline(move panel, field) }
+                    return
+                }
+            }
+        }
+    }
+    if choice is .Some(pick) {
+        if option is .Config("model") && s.picker is .Draft(_) { s.pick_model_row(pick.id) }
+        else { s.choose(option, pick.id) }
+        s.picker_title = s.picker.title()
     }
     if !s.field.is_none() { c.focus(s.field) }
 }
 
+fn State.draw_models(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Open { menu, surface: .Popup(popup), .. } = s.search else { return }
+    let look = kit.ComboMenuStyle { prompt: "Search", has_headings: true }
+    kit.combo_menu(mut v, "model picker", popup, menu, look, p, combo_message)
+}
+
+fn combo_message(move event: kit.ComboMsg) -> Msg {
+    match move event {
+        .Popover { to, list } => .Search(.Popover(to, list))
+        .List(inner) => .Search(.Panel(move inner))
+    }
+}
+
 fn State.draw_search(s: State, width: f32, height: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Open { prompt, menu, panel, field, .. } = s.search else { return }
+    let .Open { prompt, menu, surface: .Inline(panel, field), .. } = s.search else { return }
     let size = ui.Size { w: width, h: height - 30.0 }
     let look = kit.ComboPanel { prompt: prompt.clone(), max_w: width, has_headings: true }
     v.col("model search", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
