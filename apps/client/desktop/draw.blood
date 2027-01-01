@@ -5,8 +5,9 @@ priv enum Actions { Primary, WithDisplay, Separate }
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let live = s.connection is .Live { .. }
-    let mac_row = s.transport is .Native(_) && live && size.w < 1040.0
-    let actions = if mac_row && size.w >= 600.0 { Actions.WithDisplay }
+    let mac_row = s.transport is .Native(_) && live && size.w < 1180.0
+    let actions = if mac_row && size.w >= 700.0 { Actions.WithDisplay }
+        else if mac_row { Actions.Separate }
         else if live && size.w < 810.0 && (s.connection.accepts_input() || s.clipboard is .Some(_)) { Actions.Separate }
         else { Actions.Primary }
     let bars = BAR + (if mac_row { BAR } else { 0.0 }) + (if actions is .Separate { BAR } else { 0.0 })
@@ -122,6 +123,12 @@ priv fn State.draw_mac(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 
 priv fn State.actions(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let button = kit.Button { size: .Small }
+    if s.transport is .Native(_) {
+        let b = kit.IconButton { side: 26.0, symbol_size: 15.0 }
+        kit.icon_button(mut v, "apps", "Apps", .SquareGrid2x2, b, p, .System(.Apps))
+        kit.icon_button(mut v, "mission", "Mission Control", .Rectangle3Group, b, p, .System(.MissionControl))
+        kit.icon_button(mut v, "desktop", "Show Desktop", .Desktopcomputer, b, p, .System(.Desktop))
+    }
     if s.connection.accepts_input() {
         kit.button(mut v, "fit", "Fit Display", button, p, .Fit(room.w.to_u16(), room.h.to_u16()))
         kit.button(mut v, "send", "Send Clipboard", button, p, .Send)

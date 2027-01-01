@@ -2,10 +2,12 @@ namespace client.desktop
 
 pub enum Msg {
     Mac(client.mac_viewer.controls.Msg), Toast(kit.ToastMsg)
+    System(client.desktops.SystemKey)
     StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
 }
+enum Tap { Idle, AwaitingControl(client.desktops.SystemKey) }
 enum Details { Closed, Open }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
@@ -22,6 +24,7 @@ pub struct State {
     priv requests: Vec<client.desktops.Request> = []
     priv toasts: kit.ToastState = kit.ToastState.new()
     priv timing: Timing = Timing {}
+    priv tap: Tap = .Idle
     priv details: Details = .Closed
     priv clipboard: Option<str> = .None
 }
@@ -35,6 +38,7 @@ pub fn State.open(move machine: client.workspaces.MachineId, move transport: Tra
     s
 }
 priv fn State.connect(mut s: State) {
+    s.tap = .Idle
     s.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
     s.picture = .None
     s.shape = .None
@@ -56,8 +60,16 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Submitted(ns) => s.timing.submit(ns)
         .Connect => s.connect()
         .Stop => { s.requests.push(.Close); s.connection = .Off; s.picture = .None }
+        .System(key) => if s.transport is .Native(_) && s.connection is .Live { control, .. } {
+            if control is .Granted { s.requests.push(.System(key)) }
+            else {
+                if control is .ViewOnly && s.tap is .Idle { s.requests.push(.Control) }
+                s.tap = .AwaitingControl(key)
+            }
+        }
         .Mode(i) => {
             if !(s.connection is .Live { .. }) { return }
+            s.tap = .Idle
             if i == 0 {
                 s.release_input()
                 let _ = s.connection.on(.ControlChanged(.ViewOnly), 0)
@@ -81,6 +93,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
             if state is .Reconnecting { .. } { s.timing = Timing {} }
 
+            if s.tap is .AwaitingControl(key) && state.accepts_input() { s.requests.push(.System(key)) }
+            if !(state is .Live { control: .Requesting, .. }) { s.tap = .Idle }
             if !state.accepts_input() {
                 s.pointer = .Away
                 s.modifiers = ui.Mods {}

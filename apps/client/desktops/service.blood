@@ -4,8 +4,10 @@ pub service Desktops {
     fn send(move request: Request)
     fn take_events() -> Vec<Event>
 }
+@derive(Copy, Eq) pub enum SystemKey { Apps, MissionControl, Desktop }
 pub enum Request {
     SendClipboard, Open(client.workspaces.MachineId), Close, Control, Release
+    System(SystemKey)
     Pointer(u8, u16, u16), Key(u32, bool), Clipboard(str), Resize(u16, u16)
 }
 pub enum Event {
