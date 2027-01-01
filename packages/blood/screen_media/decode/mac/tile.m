@@ -2,12 +2,17 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 typedef struct {
+    bool avc;
     CMVideoFormatDescriptionRef format;
     VTDecompressionSessionRef session;
 } Tile;
 
 bool cv_tile_byte_stream(void) { return false; }
-uint64_t cv_tile_open(void) { return (uintptr_t)calloc(1, sizeof(Tile)); }
+uint64_t cv_tile_open(bool avc) {
+    Tile *t = calloc(1, sizeof(Tile));
+    if (t) t->avc = avc;
+    return (uintptr_t)t;
+}
 
 static void reset(Tile *t) {
     if (t->session) {
@@ -15,7 +20,7 @@ static void reset(Tile *t) {
         CFRelease(t->session);
     }
     if (t->format) CFRelease(t->format);
-    *t = (Tile){0};
+    *t = (Tile){.avc = t->avc};
 }
 
 void cv_tile_close(uint64_t handle) {
@@ -31,7 +36,8 @@ static bool configure(Tile *t, const uint8_t **bytes, size_t *length) {
     while (*length >= 6) {
         const uint8_t *p = *bytes;
         unsigned type = (p[4] >> 1) & 63;
-        if (type < 32 || type > 34) break;
+        unsigned avc = p[4] & 31;
+        if (t->avc ? (avc != 7 && avc != 8) : (type < 32 || type > 34)) break;
         size_t n = ((size_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
         if (count == 3 || n < 2 || n > *length - 4) return false;
         sets[count] = p + 4;
@@ -41,7 +47,10 @@ static bool configure(Tile *t, const uint8_t **bytes, size_t *length) {
     }
     if (!count) return t->session != NULL;
     CMVideoFormatDescriptionRef format = NULL;
-    if (CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, count, sets, sizes, 4, NULL, &format)) return false;
+    OSStatus status = t->avc
+        ? CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, count, sets, sizes, 4, &format)
+        : CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, count, sets, sizes, 4, NULL, &format);
+    if (status) return false;
     if (t->session && CMFormatDescriptionEqual(t->format, format)) {
         CFRelease(format);
         return true;
