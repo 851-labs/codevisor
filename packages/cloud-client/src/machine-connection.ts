@@ -110,7 +110,6 @@ export class CloudMachineConnection {
   get state(): MachineConnectionState {
     return this.#state
   }
-
   start(): void {
     if (!this.#stopped) return
     this.#stopped = false
@@ -145,13 +144,12 @@ export class CloudMachineConnection {
   }
 
   #connect(): void {
-    const { credentials } = this.options
+    const { credentials, tunnelEndpointId } = this.options
     if (this.#state !== "revoked") {
       this.#setState(this.#attempt === 0 ? "connecting" : "reconnecting")
     }
     const base = this.options.realtimeUrl?.() ?? credentials.serverUrl
     const url = `${base.replace(/\/+$/, "").replace(/^http/, "ws")}/connect`
-    const tunnelEndpointId = this.options.tunnelEndpointId
     const socket = this.options.socketFactory(url, {
       "x-api-key": credentials.apiKey,
       ...(tunnelEndpointId === undefined ? {} : { "x-codevisor-tunnel-endpoint": tunnelEndpointId })
@@ -216,6 +214,7 @@ export class CloudMachineConnection {
         return
       case "presence":
         this.#peers.presence(frame.machine, frame.removed === true)
+        this.options.onMachinesChanged?.()
         return
       case "machine-reset":
         this.#peers.reset(frame.machineId)
@@ -271,6 +270,7 @@ export class CloudMachineConnection {
     if (frame.features?.includes(ROLES_FEATURE) === true) this.#attachRoles()
     this.options.onTunnelConfig?.(tunnelConfigOf(frame))
     this.options.onWelcome?.(resume)
+    this.options.onMachinesChanged?.()
     this.#scheduleHeartbeat(socket)
   }
 

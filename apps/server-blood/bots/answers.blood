@@ -59,6 +59,10 @@ priv fn answer_fleet(mut db: server.db.Database, call: server.db.Call) -> server
             expire_calls_before(mut db, call.text(0))?
             .Nothing
         },
+        "deleteFleetDestination" => {
+            delete_destination(mut db, call.text(0))?
+            .Nothing
+        },
         "deleteFleetMessage" => {
             delete_call(mut db, call.text(0))?
             .Nothing

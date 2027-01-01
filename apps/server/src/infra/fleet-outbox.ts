@@ -35,14 +35,32 @@ export const FLEET_ATTEMPT_TIMEOUT_MS = 60_000
 export const makeFleetOutbox = (options: FleetOutboxOptions): FleetOutbox => {
   const destinations = makeKeyedDrains((machineId) => drainDestination(options, machineId))
   const expire = (): Promise<void> => run(options.db.expireFleetBefore(expiryCutoff(options)))
-  return {
-    flush: async () => {
-      await expire()
-      const machineIds = await run(options.db.listFleetDestinations)
-      await Promise.all(machineIds.map(destinations.drain))
-    },
-    expire
+  let pending: Promise<void> | undefined
+  const discover = async (): Promise<void> => {
+    pending = undefined
+    await expire()
+    const ids = await run(options.db.listFleetDestinations)
+    if (ids.length === 0) return
+    const peers = await options.machines.list()
+    const offline = new Set(peers.filter((peer) => !peer.online).map((peer) => peer.id))
+    const deliver = async (id: string) => {
+      if (offline.has(id)) return
+      if (options.machines.isGone(id)) return run(options.db.deleteFleetDestination(id))
+      await destinations.drain(id)
+    }
+    await Promise.all(ids.map(deliver))
   }
+  const flush = (): Promise<void> => {
+    pending ??= Promise.resolve().then(discover)
+    return pending
+  }
+  return { flush, expire }
+}
+
+const links = new WeakMap<CodevisorDatabaseService, FleetLink>()
+
+export const flushKnownDestinations = (db: CodevisorDatabaseService): void => {
+  void links.get(db)?.outbox.flush().catch(swallowError)
 }
 
 export const fleetLinkFor = (services: {
@@ -52,7 +70,9 @@ export const fleetLinkFor = (services: {
 }): FleetLink | undefined => {
   const machines = services.machines
   if (machines === undefined) return undefined
-  return {
+  const current = links.get(services.db)
+  if (current?.machines === machines) return current
+  const link = {
     machines,
     outbox: makeFleetOutbox({
       db: services.db,
@@ -61,6 +81,8 @@ export const fleetLinkFor = (services: {
       now: Date.now
     })
   }
+  links.set(services.db, link)
+  return link
 }
 
 export const forgetOldFleetDeliveries = (

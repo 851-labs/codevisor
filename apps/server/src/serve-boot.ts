@@ -23,6 +23,7 @@ import { makeCloudServerControl, startCloudBridge } from "./infra/cloud-bridge.j
 import { makeCloudInbox } from "./infra/cloud-inbox.js"
 import { resolveLogsDir } from "./infra/data-dir.js"
 import { enabledFeatureFlags } from "./infra/feature-flags.js"
+import { flushKnownDestinations } from "./infra/fleet-outbox.js"
 import { makeFleetTickets } from "./infra/fleet-tickets.js"
 import { makeMachineEnrollment } from "./infra/machine-enrollment.js"
 import { makeMachineLink } from "./infra/machine-link.js"
@@ -350,6 +351,7 @@ export const startMachineNetwork = async (options: {
   const cloudInbox = makeCloudInbox()
   const machineRoles = systemMachineRoles()
   const cloudBridgeOptions = {
+    onMachinesChanged: () => flushKnownDestinations(options.db),
     fleetCallers: fleetTickets.callers,
     inbox: cloudInbox,
     roles: machineRoles,

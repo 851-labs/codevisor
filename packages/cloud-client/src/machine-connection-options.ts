@@ -37,6 +37,7 @@ export interface MachineConnectionOptions {
   relayCoalesceMs?: number
   compressPayload?: (bytes: Uint8Array) => Uint8Array | undefined
   decompressPayload?: (bytes: Uint8Array) => Uint8Array
+  onMachinesChanged?: () => void
   onWelcome?: (info: { resumed: boolean; replayedFrames: number }) => void
   tunnelEndpointId?: string
   onTunnelConfig?: (config: { relays: readonly CloudRelayInfo[]; enabled: boolean }) => void
