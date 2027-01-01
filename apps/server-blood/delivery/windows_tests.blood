@@ -1,0 +1,15 @@
+namespace server.delivery
+
+test "Windows chat links handle drives, file URLs and relative paths" {
+    if std.os.target() != .Windows { return }
+    let folder: Option<str> = .Some("C:\\work")
+    let home = "C:\\home"
+    assert local_path("file:///D:/a%20b.png", folder, home) == .Some("D:\\a b.png")
+    assert local_path("D:/a%20b.png", folder, home) == .Some("D:\\a b.png")
+    assert local_path("D:\\a.png", folder, home) == .Some("D:\\a.png")
+    assert local_path("~\\a.png", folder, home) == .Some("C:\\home\\a.png")
+    assert local_path("shots/a.png", folder, home) == .Some("C:\\work\\shots\\a.png")
+    for target in ["https://example.com/a.png", "file://host/share/a.png", "file:///D:/a%2Fb", "\\\\host\\share\\a.png", "%5C%5Chost/share", "D:relative", "bad%00path"] {
+        assert local_path(target, folder, home) == .None
+    }
+}

@@ -128,7 +128,7 @@ pub fn settings_in(given: server.values.Value) -> Settings {
         adopts_former_skills: given.is_on("adoptsFormerSkills"),
         home: given.said("homeDirectory"),
         worktrees: given.said("worktreesRoot"),
-        repositories: given.owned("repositoriesRoot") ?? "${given.said("worktreesRoot")}/repos",
+        repositories: given.owned("repositoriesRoot") ?? server.files.join(given.said("worktreesRoot"), "repos"),
         hostname: given.said("hostname"),
         video_tool: given.said("videoTool"),
         sandbox: if given.object_of("sandbox") is .Some(_) { server.managed.assignment_in(given.record("sandbox")) } else { .None },
@@ -150,14 +150,14 @@ pub fn Settings.hosts_sandboxes(settings: Settings) -> bool { settings.joins_clo
 
 pub fn Settings.places(settings: Settings) -> server.db.Places { server.db.Places { root: settings.worktrees.clone() } }
 
-pub fn Settings.scratch_root(settings: Settings) -> str { "${settings.worktrees}/workspaces.noindex" }
+pub fn Settings.scratch_root(settings: Settings) -> str { server.files.join(settings.worktrees, "workspaces.noindex") }
 
-pub fn Settings.old_scratch_root(settings: Settings) -> str { "${settings.worktrees}/workspaces" }
+pub fn Settings.old_scratch_root(settings: Settings) -> str { server.files.join(settings.worktrees, "workspaces") }
 
 pub fn Settings.bots_root(settings: Settings) -> str { server.files.join(settings.worktrees, "bots.noindex") }
 
 pub fn Settings.old_bots_root(settings: Settings) -> str { "${settings.worktrees}/bots" }
 
-pub fn Settings.trash_root(settings: Settings) -> str { "${settings.worktrees}/.trash.noindex" }
+pub fn Settings.trash_root(settings: Settings) -> str { server.files.join(settings.worktrees, ".trash.noindex") }
 
-pub fn Settings.old_trash_root(settings: Settings) -> str { "${settings.worktrees}/.trash" }
+pub fn Settings.old_trash_root(settings: Settings) -> str { server.files.join(settings.worktrees, ".trash") }

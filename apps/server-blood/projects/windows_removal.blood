@@ -1,0 +1,12 @@
+namespace server.projects
+
+fn windows_deletable(folder: str, home: str, worktrees: str) -> bool {
+    if !server.files.is_absolute(folder) { return false }
+    let path = std.text.lower(server.files.normalized(folder))
+    if std.path.is_root_in(.Windows, path) || path.starts_with("\\\\?\\") || path.starts_with("\\\\.\\") { return false }
+    for protected in [home.clone(), worktrees.clone()] {
+        let inside = std.text.lower(server.files.normalized(protected))
+        if inside == path || inside.starts_with("$path\\") { return false }
+    }
+    true
+}

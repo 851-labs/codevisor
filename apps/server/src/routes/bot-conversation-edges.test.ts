@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative as relativePath } from "node:path"
+import { pathToFileURL } from "node:url"
 
 import { BotConversationPage, decode, SessionSummary } from "@codevisor/api"
 import { describe, expect, it } from "vitest"
@@ -184,13 +185,10 @@ describe("bot conversation edges", () => {
     const scratch = mkdtempSync(join(tmpdir(), "codevisor-capture-scope-"))
     tempDirs.push(scratch)
     writeFileSync(join(scratch, "allowed.png"), "temp pixels")
-    symlinkSync("/etc/hosts", join(bot.rootPath, "leak.png"))
-    const refused = [
-      "![Absolute](/etc/hosts)",
-      "![Home](~/../../etc/hosts)",
-      "![Symlink](leak.png)",
-      "![Traversal](../../../../../../../../../../etc/hosts)"
-    ]
+    const refused =
+      process.platform === "win32"
+        ? windowsCapturePaths(bot.rootPath)
+        : unixCapturePaths(bot.rootPath)
 
     await send(running, bot.sessionId, {
       text: [...refused, `![Allowed](${join(scratch, "allowed.png")})`].join("\n")
@@ -330,3 +328,28 @@ describe("bot conversation edges", () => {
     )
   })
 })
+
+const unixCapturePaths = (root: string) => {
+  symlinkSync("/etc/hosts", join(root, "leak.png"))
+  return [
+    "![Absolute](/etc/hosts)",
+    "![Home](~/../../etc/hosts)",
+    "![Symlink](leak.png)",
+    "![Traversal](../../../../../../../../../../etc/hosts)"
+  ]
+}
+
+const windowsCapturePaths = (root: string) => {
+  const outside = mkdtempSync(join(process.cwd(), "capture-scope-"))
+  tempDirs.push(outside)
+  const file = join(outside, "private.png")
+  writeFileSync(file, "outside")
+  symlinkSync(outside, join(root, "link"), "junction")
+  const traversal = relativePath(root, file).replaceAll("\\", "/")
+  return [
+    `![Absolute](${file})`,
+    `![URL](${pathToFileURL(file).href})`,
+    "![Junction](link/private.png)",
+    `![Traversal](${traversal})`
+  ]
+}

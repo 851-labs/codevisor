@@ -44,6 +44,7 @@ priv fn remove_folder(app: server.app.App, id: str, folder: str, deletes_files: 
 }
 
 priv fn is_deletable(app: server.app.App, folder: str) -> bool {
+    if std.os.target() == .Windows { return windows_deletable(folder, app.settings.home, app.settings.worktrees) }
     if !folder.starts_with("/") { return false }
     let root = std.path.normalize(folder)
     !holds(root, app.settings.home) && !holds(root, app.settings.worktrees)

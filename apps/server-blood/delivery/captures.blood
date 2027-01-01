@@ -11,7 +11,7 @@ pub const MOST_UPLOAD_BYTES: u64 = 524288000
 
 priv const SOURCE_EXTENSIONS: str = "c cc cpp h hpp rs go py rb sh swift js jsx ts tsx java kt css scss sql toml yaml yml md json html htm gltf obj"
 priv const LINE_SUFFIX: str = "(?:#L\\d+(?:-L?\\d+)?|:\\d+(?::\\d+)?)$$"
-priv const SCHEME: str = "^[a-zA-Z][a-zA-Z0-9+.-]*:"
+const SCHEME: str = "^[a-zA-Z][a-zA-Z0-9+.-]*:"
 priv const RECENT_ITEMS: i64 = 8
 
 pub fn text_rewrites(app: server.app.App, session: str, texts: Vec<server.values.Value>) -> Vec<Rewrite> needs { server.app.AppHost } fails { server.db.Failure } {
@@ -159,6 +159,7 @@ priv fn should_capture(reference: FileReference) -> bool {
 }
 
 pub fn local_path(target: str, folder: Option<str>, home: str) -> Option<str> {
+    if std.os.target() == .Windows { return windows_artifact(target, folder, home) }
     if target.starts_with("#") || target.starts_with("//") { return .None }
     if target.starts_with("file://") {
         let path = target["file://".len..].clone()
@@ -183,11 +184,14 @@ priv fn capturable(path: str, folder: Option<str>) -> Option<str> needs { server
 }
 
 priv fn is_in_reach(path: str, folder: Option<str>) -> bool needs { server.app.AppHost } {
-    let roots: Vec<str> = [server.files.temporary_folder(), "/tmp", "/var/folders"]
+    let roots: Vec<str> = if std.os.target() == .Windows { windows_capture_roots() } else { [server.files.temporary_folder(), "/tmp", "/var/folders"] }
     if folder is .Some(known) { roots.push(known.clone()) }
     for root in roots {
         let real: Option<str> = try server.files.real_path(root)
-        if real is .Some(known) && path.starts_with("$known/") { return true }
+        if real is .Some(known) {
+            let separator = if std.os.target() == .Windows { "\\" } else { "/" }
+            if path.starts_with("$known$separator") { return true }
+        }
     }
     false
 }

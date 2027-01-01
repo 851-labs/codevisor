@@ -1,0 +1,24 @@
+namespace server.delivery
+
+fn windows_artifact(target: str, folder: Option<str>, home: str) -> Option<str> {
+    if target.starts_with("#") { return .None }
+    if target.starts_with("file://") {
+        let path = target["file://".len..].clone()
+        return server.files.windows_file_path(path)
+    }
+    let decoded = server.text.decoded_component(target)?
+    let path = std.text.replace(decoded, "/", "\\")
+    if path.starts_with("\\\\") || path.contains("\u{0}") { return .None }
+    if server.text.matches(path, "^[a-zA-Z]:\\\\") { return .Some(std.path.normalize_in(.Windows, path)) }
+    if server.text.matches(path, SCHEME) { return .None }
+    if path.starts_with("~\\") { return .Some(server.files.join(home, path[2..].clone())) }
+    if path.starts_with("\\") { return .Some(path) }
+    .Some(server.files.join(folder?, path))
+}
+
+fn windows_capture_roots() -> Vec<str> needs { std.sys.ProcSys } {
+    let env = server.environment.Environment.inherited()
+    if env.filled("TEMP") is .Some(folder) { return [folder.clone()] }
+    if env.filled("TMP") is .Some(folder) { return [folder.clone()] }
+    []
+}
