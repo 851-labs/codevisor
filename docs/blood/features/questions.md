@@ -34,11 +34,14 @@ While editing a goal, the draft saves the objective and its caret alongside the 
 
 The question, context and options share one scrolling area so long text wraps without pushing the answer field or buttons off the card. Arrow and number keys bring the highlighted choice into view. The Recommended hint is for display only. The agent gets its original label.
 
+## Linux verification
+
+With a real scratch server and the test harness, a two-page answer kept both the original choice and typed text after visiting New Chat and returning. The answer field took focus when the first choice advanced. The separate message survived. Pressing Return twice while the server delayed a refusal sent one answer and no message. The refusal kept both pages and the reason through a socket reconnect. Retrying sent one more answer. A second client answering a later question during a disconnect closed the matching picker without sending the local text.
+
+Private input showed bullets. Return sent the answer through the secure field. Opening its Answered entry revealed the question alone. Escape on a later question showed Dismissed. A pending question remained available after restarting. Earlier replies stayed read-only.
+
 ## Left
 
-- [ ] (M) Keep my choices, free text and focus with the right question when I leave the chat and return.
-- [ ] (M) Recover my answer and the reason if it fails, and close the right card when another device answers or the agent replaces it. Check this across a reconnect.
-- [ ] (S) Keep a private answer masked and out of the transcript.
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
 - [ ] (M) Keep my plan note if switching mode, clearing approval or sending the follow-up fails.
 - [ ] (S) Expand and collapse earlier answers and notes. Tell an answer from a dismissal or an agent moving on even when folded, and never submit an old answer again.
