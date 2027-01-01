@@ -184,7 +184,8 @@ pub fn main() -> u8 {
                                         }
                                     }
                                     if resumed { account_line.send_latest(.Resume, { job => job is .Resume }) }
-                                    if (refresh || resumed) && std.os.target_os() == MAC_OS {
+                                    // Somebody can come back from the system's settings. On Linux there are none.
+                                    if (refresh || resumed) && std.os.target() != .Linux {
                                         workers.audio.send_latest(.Refresh, { job => job is .Refresh })
                                     }
                                     if active { a.activation = .Active(id) }

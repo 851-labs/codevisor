@@ -8,8 +8,6 @@
 #include <stdio.h>
 #include "apple_pcm.h"
 
-uint64_t cv_sound_permission(uint64_t action) { (void)action; return 4; }
-
 static wchar_t *sound_path(const uint8_t *text, uint64_t n) {
     if (!n || n >= 32768 || memchr(text, 0, n)) return NULL;
     wchar_t *s = calloc(n + 1, sizeof(wchar_t));
