@@ -200,6 +200,7 @@ fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds
 }
 priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
     match move out {
+        .Some(.Unread(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Some(.ClosedLast) => {
             let alert = ui.Alert.new<Msg>("Close this window?", "Are you sure you want to close this window?")
             alert.button("Close", .Normal, .QuitNow)

@@ -11,6 +11,21 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .RetryPane(id) => s.retry_pane(id)
         .Edited(sent) => { s.edits.sent(sent); return .None }
         .Written(answer) => s.written(answer, mut cmds)
+        .PaneMenu(id, pane) => {
+            if s.selected_id() == id { s.pane_menu(pane, mut cmds) }
+            return .None
+        }
+        .SplitPane(id, pane, side) => {
+            if s.selected_id() != id { return .None }
+            let t = s.tabs[s.selected]
+            let j = t.leaves.find_index({ l => l.pane == pane }) ?? return .None
+            let action = LayoutAction.Split(t.leaves[j].wire_id.clone(), side)
+            if s.apply_layout(move action, true, mut cmds) is .Err(e) { cmds.announce(e.message()) }
+            return .None
+        }
+        .Unread(chat) => return .Some(.Unread(client.workspaces.WorkspaceChange {
+            workspace: s.id.clone(), machine: s.machine.clone(), edit: .Unread(move chat)
+        }))
         .FloatFocused => {
             let id = s.selected_id().to_owned()
             let pane = s.tabs[s.selected].panes.focused()

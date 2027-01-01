@@ -33,7 +33,7 @@ pub fn PaneView.header_color(s: PaneView, p: kit.Palette) -> ui.Color {
 
 pub const HEADER_HEIGHT: f32 = 28.0
 /// How wide the part of a divider is that the pointer can take, over the panes beside it.
-priv const DIVIDER_HIT_WIDTH: f32 = 9.0
+priv const DIVIDER_HIT_WIDTH: f32 = 13.0
 /// The line of a divider that the pointer is over or drags.
 priv const DIVIDER_HOVER_WIDTH: f32 = 3.0
 priv const FOCUS_RING_WIDTH: f32 = 2.0
@@ -238,10 +238,10 @@ priv fn draw_focus_ring<Msg2>(mut v: ui.View<Msg2>, r: ui.Rect, p: kit.Palette) 
 /// A bar along the top of a pane, for its title and buttons. `body` gets an open row.
 @inline
 pub fn header<Msg2>(mut v: ui.View<Msg2>, p: kit.Palette, body: (mut ui.View<Msg2>) -> ()) {
-    let pad = ui.Insets { left: kit.SPACE_S, top: 0.0, right: kit.SPACE_XS, bottom: 0.0 }
-    let look = v.style(ui.Style { bg: .Some(p.fill_weak) })
+    let pad = ui.Insets { left: kit.SPACE_S, top: 0.0, right: kit.SPACE_S, bottom: 0.0 }
+    let look = v.style(ui.Style { bg: .Some(p.window_background) })
     let bar = v.open_row(
-        "header", ui.Box { h: .Fixed(HEADER_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad, style: look }
+        "header", ui.Box { h: .Fixed(HEADER_HEIGHT - 0.5), gap: kit.SPACE_XS, align: .Center, pad, style: look }
     )
     body(mut v)
     v.end(move bar)

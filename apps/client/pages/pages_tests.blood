@@ -422,3 +422,34 @@ test "a sidebar tab cannot move into a split that would be too narrow" {
     let _ = s.on(.MoveTabIntoSplit(first, .Bottom), mut cmds)
     assert s.tabs.len() == 1 && s.selected_id() == selected && s.tabs[0].leaves.len() == 2
 }
+
+test "the menu splits its own pane even after focus moves, and ignores a closed target" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let id = s.selected_id().to_owned()
+    let first = s.tabs[0].panes.focused()
+    let _ = s.run(.SplitRight, mut cmds)
+    let right = s.tabs[0].panes.focused()
+    let _ = s.on(.SplitPane(id.clone(), first, .Bottom), mut cmds)
+    let below = s.tabs[0].panes.focused()
+    assert s.tabs[0].panes.tree.panes() == [first, below, right]
+    let _ = s.on(.ClosePane(id.clone(), first), mut cmds)
+    let _ = s.on(.SplitPane(id, first, .Top), mut cmds)
+    assert s.tabs[0].panes.tree.panes() == [below, right]
+}
+
+test "the workspace main chat stays docked even if a float request is delivered directly" {
+    let chat = client.workspaces.ChatId { text: "main" }
+    let tab = remote_tab("one")
+    tab.content = .Chat { id: chat.clone(), attention: .None }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [tab], main_chat: .Some(chat)
+    }
+    let s = State.new(w)
+    let cmds = ui.Cmds.new<Msg>()
+    let main = s.tabs[0].panes.focused()
+    let _ = s.run(.SplitRight, mut cmds)
+    let _ = s.on(.Card("one", main, .Float), mut cmds)
+    assert s.cards.is_empty() && s.tabs[0].panes.tree.docked_count() == 2
+}
