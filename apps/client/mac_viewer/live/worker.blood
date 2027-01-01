@@ -117,7 +117,7 @@ priv fn show_simulator(
     line: worker.WorkerEnd<SimulatorJob, StreamEvent>, jobs: std.sync.Receiver<SimulatorJob>, mut stream: Stream
     t: Threads
 ) needs {
-    worker.Wake, std.sys.Clock, std.sys.Poll, screen_media.channel.Native, screen_media.decode.Native
+    worker.Wake, std.sys.Random, std.sys.Clock, std.sys.Poll, screen_media.channel.Native, screen_media.decode.Native
 } {
     loop {
         while move stream.event() is .Some(event) {

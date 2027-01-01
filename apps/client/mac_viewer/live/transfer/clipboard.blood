@@ -32,7 +32,7 @@ fn Clipboard.begin(
         .Plain => {
             let text = plain(copy) ?? return purpose.refused("The clipboard does not contain plain text.")
             if text.len() > 65536 { return purpose.refused("Clipboard text must be 64 KiB or smaller.") }
-            std.bytes.of_str(text).to_vec()
+            std.bytes.of_str(text)
         }
     }
     let count = data.len()

@@ -159,7 +159,7 @@ fn Stream.due(s: Stream) -> u64 {
 
 /// What came in, or nothing when it is only time to look.
 fn Stream.take(mut s: Stream, move item: Option<Arrival>, t: Threads) needs {
-    screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native, std.sys.Random, std.sys.Clock
 } {
     let .Connected { owner, media } = move std.mem.replace(mut s, Stream.Failed(.NetworkBlocked)) else { return }
     let now = worker.now_ms()
@@ -211,7 +211,7 @@ priv fn Media.answer(mut m: Media, answer: Option<Host>, now: u64) {
 }
 
 priv fn Media.packet(mut m: Media, move packet: Vec<u8>, now: u64, t: Threads) needs {
-    screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native, std.sys.Random, std.sys.Clock
 } {
     if packet.is_empty() { return }
     match packet[0] {
