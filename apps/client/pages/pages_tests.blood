@@ -39,3 +39,70 @@ test "splitting to the left and above gives the new leaf focus and closing colla
     assert s.tabs[0].panes.tree.panes() == [left, first]
     assert s.tabs[0].panes.focused() == left
 }
+
+test "a blank is skipped and reopening restores the original position under a fresh identity" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    s.open_file("notes.md", true)
+    let old = s.selected_id().to_owned()
+    let _ = s.run(.NewTab, mut cmds)
+    let _ = s.on(.Tab(.Close(old.clone())), mut cmds)
+    let _ = s.run(.Close, mut cmds)
+    assert s.recent.len() == 1
+    let _ = s.run(.Reopen, mut cmds)
+    assert s.selected == 1 && s.selected_id() != old
+    assert s.title() == "notes.md" && !s.allows(.Reopen)
+}
+test "only the last twenty nonempty closes are remembered" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    for i in 0..22 {
+        s.open_file("notes-$i", true)
+        let _ = s.run(.Close, mut cmds)
+    }
+    assert s.recent.len() == 20
+    assert s.recent[0].title == "notes-2"
+}
+
+priv fn remote_tab(name: str) -> client.workspaces.Tab {
+    client.workspaces.Tab {
+        id: client.workspaces.TabId { text: name.clone() }, title: name.clone(), content: .Changes
+    }
+}
+test "the first remote tab replaces the placeholder and the last removal leaves one stable blank" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+    }
+    let s = State.new(w)
+    w.tabs = [remote_tab("A"), remote_tab("B"), remote_tab("C")]
+    s.reconcile(w, 0)
+    assert s.tabs.len() == 3 && s.selected_id() == "A"
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = s.on(.Tab(.Select("B")), mut cmds)
+    w.tabs = [remote_tab("B"), remote_tab("C")]
+    s.reconcile(w, 0)
+    assert s.selected_id() == "B"
+    w.tabs = [remote_tab("C")]
+    s.reconcile(w, 0)
+    assert s.selected_id() == "C"
+    w.tabs = []
+    s.reconcile(w, 0)
+    let id = s.selected_id().to_owned()
+    s.reconcile(w, 0)
+    assert s.selected_id() == id && s.tabs.len() == 1 && s.title() == "New Tab"
+}
+
+test "closing an inactive split preserves the selected pane and remembers the file" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    s.open_file("draft.md", true)
+    let id = s.selected_id().to_owned()
+    let first = s.tabs[1].panes.focused()
+    let _ = s.run(.SplitDown, mut cmds)
+    let second = s.tabs[1].panes.focused()
+    let _ = s.on(.ClosePane(id, first), mut cmds)
+    assert s.tabs[1].panes.focused() == second && s.title() == "New Tab"
+    let _ = s.run(.Reopen, mut cmds)
+    assert s.title() == "draft.md"
+}

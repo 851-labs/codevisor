@@ -19,7 +19,7 @@ Many tabs remain navigable from the sidebar. Inactive chat controllers are evict
 
 `device-layout-v1` in client SQLite saves selected tab, tabs, split trees and drafts. Shared pane descriptors and positions reconcile on `navigation.changed`. PUT/PATCH/DELETE `/v1/workspaces/{workspace}/panes/{pane}`, POST its `/close` and `/promote-chat`. Local visibility changes need no event. `settings` holds working-chat confirmation.
 
-**Reconsider** Reopen silently skipping an invalid recent entry can revive an unexpected older tab. Name what reopened.
+**Reopen in Blood.** The title menu names the next pane before opening it. Removing an unavailable chat from history can otherwise make Reopen bring back an unexpected older tab. For a terminal the menu says “Open New Terminal” because the previous process may have ended.
 
 ## Parity check
 

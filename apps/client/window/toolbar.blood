@@ -54,7 +54,11 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     let title = kit.truncate(mut v, s.pages[i].title().to_owned(), font, room, .Tail)
     // AppKit sets a title a little above the middle of its bar.
     let at = ui.Rect.new(x, ((kit.TOOLBAR_HEIGHT - line) / 2.0 - 1.5).round(), room, line)
-    kit.place_text(mut v, "title", title, at, font, p.label, 1)
+    kit.place(mut v, "title", at) { mut v =>
+        v.text_box("t", title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.label) }))
+        v.describe_heading(1)
+        v.on_menu(.Page(s.pages[i].id().to_owned(), .TabMenu(s.pages[i].selected_id().to_owned())))
+    }
 }
 /// The same button at the end of a drawer that is `w` wide.
 fn State.draw_drawer_button(
