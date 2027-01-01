@@ -23,3 +23,27 @@ test "Viewer choices use their own local preference row" {
     assert preference_key(.DesktopChoices) == "workspace.desktopChoices"
     assert !client.preferences.Setting.DesktopChoices.is_for_account()
 }
+
+test "the Swift crash switch is independent of analytics and missing consent stays off" {
+    let values = client.preferences.Preferences.new()
+    for source in [r#"{"shareCrashReports":false,"shareAnalytics":true}"#, "{}"] {
+        values.on(std.json.decode<Settings>(source)?.preferences())
+        assert !values.is_on(.ShareCrashReports)
+    }
+    let source = r#"{"shareCrashReports":true,"shareAnalytics":false}"#
+    values.on(std.json.decode<Settings>(source)?.preferences())
+    assert values.is_on(.ShareCrashReports)
+    assert (try std.json.decode<Settings>(r#"{"shareCrashReports":"true"}"#)) is .Err(_)
+}
+
+@tag("live") test "the crash switch survives reopening the local database without replacing other choices" {
+    provide { std.sys.Host, Database } {
+        let folder = "profile-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        assert load(folder) is .Some(_)
+        assert save(folder, r#"{"shareCrashReports":true,"hasCompletedOnboarding":true}"#)
+        assert load(folder) is .Some(first) && first.share_crash_reports
+        assert save(folder, r#"{"shareCrashReports":false}"#)
+        assert load(folder) is .Some(last) && !last.share_crash_reports && last.has_completed_onboarding
+    }
+}

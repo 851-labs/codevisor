@@ -24,13 +24,17 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
             .DesktopChoices | .InspectorTab | .InspectorPresented | .InspectorCollapsed | .SidebarMode
             | .SidebarCollapsed | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList
             | .SidebarPinned => preference_key(setting)
+            .ShareCrashReports => {
+                if value is .Text(_) { return .Failed("Expected a switch.") }
+                "shareCrashReports"
+            }
             .Notifications => "notificationsEnabled"
             .Banners => "systemNotificationsEnabled"
             .Sounds => "notificationSoundsEnabled"
             .FinishedSound => "chatFinishedSoundPath"
             .QuestionSound => "actionRequiredSoundPath"
             .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics
-            | .ShareCrashReports | .Appearance | .Shortcuts | .UpdateChannel | .ConnectedAgents
+            | .Appearance | .Shortcuts | .UpdateChannel | .ConnectedAgents
             | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents | .Voice =>
                 return .Failed("This version doesn’t keep that setting yet.")
         }
@@ -56,6 +60,7 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Settings {
     has_completed_onboarding: bool = false
+    share_crash_reports: bool = false
     notifications_enabled: bool = true
     system_notifications_enabled: bool = true
     notification_sounds_enabled: bool = true
@@ -64,6 +69,7 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
 }
 fn Settings.preferences(s: Settings) -> client.preferences.Update {
     let values: Vec<(client.preferences.Setting, client.preferences.Value)> = [
+        (.ShareCrashReports, .On(s.share_crash_reports))
         (.Notifications, .On(s.notifications_enabled)), (.Banners, .On(s.system_notifications_enabled))
         (.Sounds, .On(s.notification_sounds_enabled))
     ]
@@ -71,7 +77,7 @@ fn Settings.preferences(s: Settings) -> client.preferences.Update {
     if s.action_required_sound_path is .Some(path) { values.push((.QuestionSound, .Text(path.clone()))) }
     .Loaded(move values)
 }
-priv fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
+fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
     std.sys.Fs.make_dir_all(folder) catch { _ => return .None }
     let limit = 1048576u64
     let bytes = std.buf.filled<u8>(limit, 0)
@@ -81,7 +87,7 @@ priv fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
     let text = std.bytes.to_str(std.buf.slice<u8>(bytes, 0, n)) ?? return .None
     .Some(std.json.decode<Settings>(text) ?? return .None)
 }
-priv fn save(folder: str, patch: str) -> bool needs { Database } {
+fn save(folder: str, patch: str) -> bool needs { Database } {
     let none = std.buf.filled<u8>(1, 0)
     Database.settings(std.bytes.of_str(folder), std.bytes.of_str(patch), mut std.buf.slice_mut<u8>(mut none, 0, 0)) == 1
 }
@@ -130,7 +136,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
             }
             .Set(id, patch) => {
                 if save(folder, patch) { line.post(.Preference(.Saved(id))) }
-                else { line.post(.Preference(.Failed(id, "Couldn’t save notification settings."))) }
+                else { line.post(.Preference(.Failed(id, "Couldn’t save this setting."))) }
             }
         }
     }

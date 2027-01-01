@@ -50,7 +50,7 @@ pub fn Preferences.choose(mut p: Preferences, setting: Setting, move value: Valu
     match p.save_of(setting) {
         // What wasn't saved yet was never stored.
         .Saving { before: stored, .. } => before = stored
-        .Saved | .Failed { .. } => if before == value {
+        .Saved | .Failed { .. } => if before == value && setting != .ShareCrashReports {
             p.put(setting, move value, .Saved)
             return
         }
@@ -142,4 +142,26 @@ test "of two quick choices the last one counts, and what comes in doesn't change
     assert p.is_on(.Sounds)
     let .Saving { before, .. } = p.save_of(.Sounds) else { return assert false }
     assert before == .On(true)
+}
+
+/// Only an explicit, confirmed value grants permission. Never use the switch's display default.
+pub fn Preferences.may_report(p: Preferences) -> bool {
+    let i = p.entry(.ShareCrashReports) ?? return false
+    p.entries[i].save is .Saved && p.entries[i].value == .On(true)
+}
+
+test "reports wait for a saved choice and stop on the first opt out" {
+    let p = Preferences.new()
+    assert !p.may_report()
+    p.on(.Loaded([(.ShareCrashReports, .On(false))]))
+    p.choose(.ShareCrashReports, .On(true))
+    assert !p.may_report()
+    p.on(.Saved(core.RequestId.new(1)))
+    assert p.may_report()
+    p.choose(.ShareCrashReports, .On(false))
+    assert !p.may_report()
+    p.on(.Failed(core.RequestId.new(2), "Disk full"))
+    assert !p.may_report()
+    p.on(.Changed(.ShareCrashReports, .On(false)))
+    assert !p.may_report()
 }
