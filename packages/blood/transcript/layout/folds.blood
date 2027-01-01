@@ -72,7 +72,7 @@ priv fn layout_section<Msg>(
         } else {
             let share = line.appear_progress(mut v)
             y += line.gap_above(above) * share
-            let h = c.theme.size(if line.has_leading_arrow { 26.0 } else if line.is_in_group { 33.0 } else { 23.0 })
+            let h = c.theme.size(if line.has_leading_arrow { 26.0 } else if line.is_in_group { 24.0 } else { 23.0 })
             let open = expansion(mut v, s, mut shown, i, c.theme.metrics)
             let at = shown.lines.len()
             shown.lines.push(LineLayout { line: i, y, h, open_progress: open, appear_progress: share })
@@ -133,12 +133,13 @@ priv fn layout_text<Msg>(
     let (lead, trim): (f32, f32) = if line.has_leading_arrow { (1.0, 3.0) } else { (0.0, 0.0) }
     let first = shown.text_layout.texts.len()
     let inset: f32 = if line.output_style is .Plain { 0.0 } else { 8.0 }
-    let place = kit.markdown.TextColumn { x: x + inset, w: c.w - x - 2.0 * inset, ..c }
+    let gutter: f32 = if line.output_style is .Patch && c.w - x > 140.0 { PATCH_GUTTER } else { 0.0 }
+    let place = kit.markdown.TextColumn { x: x + inset + gutter, w: c.w - x - 2.0 * inset - gutter, ..c }
     let set = kit.markdown.TextOptions { tables: .Shrink, ..s.text_options(s.rows[shown.row], v.now_ns) }
     let end = kit.markdown.layout_blocks(
         mut v, set, mut shown.text_layout, place, line.first_block, line.blocks_end, top + y + lead
     )
     let h = std.f32.ceil(end - top - y - trim - 0.01)
-    shown.lines.push(LineLayout { line: i, y, h, first_body: first, bodies_end: shown.text_layout.texts.len() })
+    shown.lines.push(LineLayout { line: i, y, h, gutter, first_body: first, bodies_end: shown.text_layout.texts.len() })
     h
 }
