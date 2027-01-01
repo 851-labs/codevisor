@@ -12,13 +12,17 @@ pub fn State.hold<M>(mut s: State, id: str, move input: kit.SecretMsg, page: cli
     s.grouped.push((id.clone(), move typed))
     submit
 }
-pub fn State.entered(s: State) -> Vec<str> { [f.0.clone() for f in s.grouped if !f.1.is_empty()] }
+pub fn State.entered(s: State) -> Vec<str> { [f.0.clone() for f in s.grouped if !f.1.is_blank()] }
 pub fn State.clear_group(mut s: State) { s.grouped = [] }
 pub fn State.take_group(mut s: State) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for field in mut s.grouped {
-        if !field.1.is_empty() { out.push((field.0.clone(), field.1.take())) }
+        if !field.1.is_blank() { out.push((field.0.clone(), field.1.take())) }
     }
     s.clear_group()
     out
+}
+
+pub fn State.forget(mut s: State, key: str) {
+    s.grouped.retain { field => field.0 != key }
 }

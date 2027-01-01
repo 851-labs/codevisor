@@ -1,0 +1,146 @@
+namespace client.settings.pages
+
+fn server_form(d: client.workspaces.ServerDraft) -> client.settings.rows.Page<Msg> {
+    let transport = if d.target is .Local(_, _) { "local" } else { "http" }
+    let group = section("Add MCP Server", [
+        client.settings.rows.Row.field("name", "Name", d.name, Msg.Plugin(.Field(.Name)))
+        client.settings.rows.Row.choice("transport", "Transport", [
+            client.settings.rows.Choice.new("http", "HTTP"), client.settings.rows.Choice.new("local", "Local command")
+        ], transport, Msg.Plugin(.Field(.Transport)))
+    ])
+    if d.origin is .Existing(server, _) {
+        group = section(d.name, [client.settings.rows.Row.value<Msg>(
+            "transport", "Transport", if server.transport is .Http { "HTTP" } else { "Local command" }
+        )])
+    }
+    match d.target {
+        .Local(command, args) => {
+            group.rows.push(client.settings.rows.Row.field("command", "Command", command, Msg.Plugin(.Field(.Command))))
+            group.rows.push(row("args", "Arguments", .LongField {
+                value: args.clone(), prompt: "One argument per line", msg: .Plugin(.Field(.Arguments))
+            }))
+        }
+        .Http(url, auth) => {
+            group.rows.push(client.settings.rows.Row.field("url", "Server URL", url, Msg.Plugin(.Field(.Url))))
+            let current = match auth {
+                .Automatic => "auto", .OAuth => "oauth", .Bearer => "bearer", .None => "none"
+            }
+            let options: Vec<client.settings.rows.Choice> = []
+            if d.origin is .New { options.push(.new("auto", "Detect automatically")) }
+            if d.origin is .Existing(s, _) && s.auth_type is .Unrecognized(_) {
+                options.push(.new("auto", "Keep saved authentication"))
+            }
+            options.push(.new("oauth", "OAuth"))
+            options.push(.new("bearer", "Bearer token"))
+            options.push(.new("none", "None"))
+            group.rows.push(client.settings.rows.Row.choice(
+                "auth", "Authentication", options, current, Msg.Plugin(.Field(.Auth))
+            ))
+            if auth is .Bearer {
+                let saved = d.origin is .Existing(s, _) && s.auth_type is .Bearer
+                group.rows.push(masked("bearer", "Bearer token", if saved { "Type to replace" } else { "Required" }))
+            }
+            if auth is .OAuth {
+                group.rows.push(client.settings.rows.Row.field(
+                    "scope", "Scopes", d.scopes, Msg.Plugin(.Field(.Scopes))
+                ).about("Separate scopes with spaces."))
+                group.rows.push(client.settings.rows.Row.field(
+                    "client", "Client ID", d.client_id, Msg.Plugin(.Field(.ClientId))
+                ).about("Optional. Leave blank to keep the existing client."))
+                group.rows.push(masked("oauth-secret", "Client secret", "Optional"))
+            }
+        }
+    }
+    let http = d.target is .Http(_, _)
+    let label = if http { "Header" } else { "Variable" }
+    for (index, name) in d.names {
+        group.rows.push(client.settings.rows.Row.field(
+            "key-$index", "$label name", name, Msg.Plugin(.Field(.Key(index)))
+        ))
+        group.rows.push(masked("value-$index", "$label value", "Required"))
+        group.rows.push(client.settings.rows.Row.button(
+            "remove-$index", if name.is_empty() { label } else { name }, plug_button("Remove", .DropName(index))
+        ))
+    }
+    let add = if http { "Add Header" } else { "Add Variable" }
+    group.rows.push(client.settings.rows.Row.button(
+        "add", if http { "HTTP headers" } else { "Environment variables" }, plug_button(add, .AddName)
+    ))
+    group.note = "Leave credentials out of URLs, commands and arguments."
+    group.buttons = [plug_button("Cancel", .Home), plug_button("Add Server", .Submit)]
+    if d.origin is .Existing(s, removed) {
+        group.buttons = [plug_button("Cancel", .Open(s.id.clone())), plug_button("Save", .Submit)]
+        let names = if s.transport is .Http { s.header_names } else { s.environment_names }
+        if names is .Some(items) && !items.is_empty() {
+            let saved = section(if s.transport is .Http { "Saved Headers" } else { "Environment Variables" }, [])
+            for key in items {
+                if !removed.contains(key) {
+                    saved.rows.push(masked("replace-$key", key, "Type to replace"))
+                }
+                saved.rows.push(client.settings.rows.Row.switch(
+                    "keep-$key", key, !removed.contains(key), Msg.Plugin(.Keep(key.clone(), true))
+                ))
+            }
+            saved.note = "Switch off a name to remove its saved value when you save."
+            return page_of([group, saved])
+        }
+    }
+    page_of([group])
+}
+
+priv fn masked(id: str, label: str, prompt: str) -> client.settings.rows.Row<Msg> {
+    row(id, label, .Secret { status: .Quiet, prompt: prompt.clone(), msg: .Plugin(.Submit) })
+}
+fn missing(d: client.workspaces.ServerDraft, entered: Vec<str>) -> Option<str> {
+    if d.target is .Http(_, .Bearer) && !entered.contains("bearer") &&
+        !(d.origin is .Existing(s, _) && s.auth_type is .Bearer) { return .Some("Enter a bearer token.") }
+    let http = d.target is .Http(_, _)
+    let used: Vec<str> = []
+    if d.origin is .Existing(s, _) {
+        let saved = if http { s.header_names } else { s.environment_names }
+        if saved is .Some(names) {
+            for name in names { used.push(if http { std.text.lower(name) } else { name.clone() }) }
+        }
+    }
+    for (index, name) in d.names {
+        if name.is_empty() { return .Some(if http { "Enter a header name." } else { "Enter a variable name." }) }
+        let key = if http { std.text.lower(name) } else { name.clone() }
+        if used.contains(key) { return .Some("$name is already in use.") }
+        used.push(key)
+        if !entered.contains("value-$index") { return .Some("Enter a value for $name.") }
+    }
+    .None
+}
+fn destination(d: client.workspaces.ServerDraft, id: str) -> Option<str> {
+    if id == "bearer" && d.target is .Http(_, .Bearer) { return .Some("bearer") }
+    if id == "oauth-secret" && d.target is .Http(_, .OAuth) { return .Some("oauth-secret") }
+    let http = d.target is .Http(_, _)
+    let prefix = if http { "header" } else { "env" }
+    for (index, name) in d.names {
+        if id == "value-$index" { return .Some("$prefix-$name") }
+    }
+    if d.origin is .Existing(s, removed) {
+        let saved = if http { s.header_names } else { s.environment_names }
+        if saved is .Some(names) {
+            for name in names {
+                if id == "replace-$name" && !removed.contains(name) { return .Some("$prefix-$name") }
+            }
+        }
+    }
+    .None
+}
+fn server_values(d: client.workspaces.ServerDraft, move fields: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (id, value) in move fields {
+        if destination(d, id) is .Some(key) { out.push((key.clone(), move value)) }
+    }
+    out
+}
+
+pub fn Plugins.keeps_field(p: Plugins, key: str) -> bool {
+    match p.screen {
+        .Account(d) => d.accepts_secret(key)
+        .Add(d) => destination(d, key) is .Some(_)
+        _ => false
+    }
+}

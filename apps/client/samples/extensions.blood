@@ -177,6 +177,7 @@ priv fn PluginQueue.answer(
                 .Http(url, auth) => {
                     item.url = .Some(url.clone())
                     if auth is .OAuth { item.auth_type = .Oauth }
+                    if auth is .Bearer { item.auth_type = .Bearer }
                     item.oauth_scope = .Some(d.scopes.clone())
                 }
                 .Local(command, args) => {

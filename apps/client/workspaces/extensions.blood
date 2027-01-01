@@ -25,6 +25,8 @@ pub service Skills {
     SignIn(str, Login), Detect(str), Create(ServerDraft), Update(str, api.UpdateMcpServerRequest)
 }
 @derive(Eq) pub struct ServerDraft {
+    pub names: Vec<(u64, str)> = []
+    pub next: u64 = 0
     pub origin: ServerOrigin = .New
     pub scopes: str = ""
     pub client_id: str = ""
@@ -32,7 +34,8 @@ pub service Skills {
     pub target: McpTarget = .Http("", .Automatic)
 }
 @derive(Eq) pub enum ServerOrigin { New, Existing(api.McpServer, Vec<str>) }
-@derive(Eq) pub enum McpTarget { Http(str, Authentication), Local(str, str) }
+@derive(Eq) pub enum ServerAuth { Automatic, OAuth, Bearer, None }
+@derive(Eq) pub enum McpTarget { Http(str, ServerAuth), Local(str, str) }
 @derive(Copy, Eq) pub enum Authentication { Automatic, OAuth, None }
 @derive(Eq) pub enum AccountMode { New(Vec<str>), Existing(api.PluginAccount) }
 @derive(Eq) pub enum Login {
