@@ -90,10 +90,10 @@ fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.
     }
     if s.heading(.Context, w, p, mut v) {
         let rows: Vec<kit.Description> = []
-        if r.context.data() is .Some(value) {
-            if value is .Some(context) { context_rows(context, mut rows) }
-            else { rows.push(row("Context", "Unavailable")) }
-        }
+        let detailed = r.context.data() is .Some(.Some(_))
+        if r.context.data() is .Some(.Some(context)) { context_rows(context, mut rows) }
+        if s.usage() is .Some(usage) { add_totals(usage, detailed, mut rows) }
+        if rows.is_empty() && r.context is .Ready(_, _) { rows.push(row("Context", "Unavailable")) }
         kit.group(mut v, "context", "", r.context.status(online), b, p) { mut v =>
             facts(mut v, "Context", rows, inner, p)
         }

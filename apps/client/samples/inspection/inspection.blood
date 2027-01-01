@@ -1,0 +1,113 @@
+namespace client.samples.inspection
+
+priv enum Job { Running, Stopped }
+priv enum Schedule { Active, Removed }
+priv struct Measurements {
+    serial: u64 = 0, events: Vec<client.inspections.Event> = []
+    job: Job = .Running, schedule: Schedule = .Active
+}
+pub layer Inspections: client.inspections.Inspections {
+    let desk: std.sync.Mutex<Measurements> = std.sync.Mutex.new(Measurements {})
+    fn ask(_machine: client.workspaces.MachineId, request: client.inspections.Request) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            let answer: client.inspections.Answer = match request {
+                .Git(_) => .Git(.Ok(api.WorkspaceGit { branch: .Some("feature/search") }))
+                .Size(_) => .Size(.Ok(api.WorkspaceSize { bytes: .Some(386000000) }))
+                .Limits(_) => .Limits(.Ok(api.HarnessUsageLimits {
+                    state: .Available, harness_id: "codex", account_label: .Some("Example"), plan: .Some("Plus")
+                    windows: [api.HarnessUsageWindow {
+                        id: "session", label: "5-hour limit", used_percent: 36.0, duration_minutes: .Some(300)
+                        resets_at: .Some("2026-01-01T15:00:00Z")
+                    }]
+                    fetched_at: "2026-01-01T12:00:00Z"
+                }))
+                .Context(_) => .Context(.Ok(.Some(api.SessionContext {
+                    total_tokens: 17000, max_tokens: 100000, mcp_tools: []
+                    categories: [
+                        api.SessionContextCategory { name: "Messages", tokens: 15000 }
+                        api.SessionContextCategory { name: "Instructions", tokens: 2000 }
+                    ]
+                })))
+                .Local(chat) => .Local(.Ok(client.inspections.SessionTasks {
+                    background_tasks: if d.job is .Running && chat == "cache-prompt-prefixes-between-runs-chat" {
+                        [api.BackgroundTask {
+                            id: "index", description: "Rebuild index", task_type: "shell"
+                            status: "running", can_stop: .Some(true)
+                        }]
+                    } else { [] }
+                }))
+                .Remote(_) => .Remote(.Ok(client.inspections.RemoteTasks { items: [] }))
+                .Mirrors(_) => .Mirrors(.Ok(client.inspections.Mirrors { items: [] }))
+                .Subscriptions(chat) => .Subscriptions(.Ok(api.PluginEventSubscriptionsResponse {
+                    subscriptions: if d.schedule is .Active && chat == "cache-prompt-prefixes-between-runs-chat" {
+                        [api.PluginEventSubscription {
+                            id: "digest", session_id: chat.clone(), plugin: "clock", plugin_name: "Clock"
+                            event: "timer", explained: "Every weekday at 9 AM", note: .Some("Review the build")
+                            once: false, created_by: .User, arguments: std.Map.new(), created_at: ""
+                        }]
+                    } else { [] }
+                }))
+                .Children(_) => .Children(.Ok(api.AgentList { items: [] }))
+                .Output(_) => .Output(.Ok(api.BackgroundTaskOutput { lines: ["Checking the index…"] }))
+                .Change(action) => {
+                    if action is .Stop(.Local(_, _)) { d.job = .Stopped }
+                    if action is .RemoveSubscription(_) { d.schedule = .Removed }
+                    .Changed(.Ok(()))
+                }
+                .Links(_, _) => .Links(.Ok(inspector_links()))
+                .Media(_, _) => .Media(.Ok(inspector_media()))
+                .Photos(_, _) => .Photos(.Ok(api.WorkspacePhotoPage { photos: [] }))
+                .Stats => .Stats(.Ok(api.MachineStats {
+                    sampled_at: "2026-01-01T12:00:00Z", uptime_seconds: 89460.0
+                    cpu: api.MachineStatsCpu {
+                        cores: 12, used_percent: .Some(23.0)
+                        history: [
+                            api.MachineLoadSample { at: "2026-01-01T11:59:48Z", used_percent: 8.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:51Z", used_percent: 16.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:54Z", used_percent: 13.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:57Z", used_percent: 36.0 }
+                            api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 23.0 }
+                        ]
+                    }
+                    memory: api.MachineStatsUsage { used_bytes: 11800000000, total_bytes: 24000000000 }
+                    disk: .Some(api.MachineStatsUsage { used_bytes: 192000000000, total_bytes: 512000000000 })
+                }))
+            }
+            d.events.push(client.inspections.Event { id, answer: move answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.inspections.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
+
+priv fn inspector_media() -> api.WorkspaceMediaPage {
+    api.WorkspaceMediaPage {
+        media: [
+            api.WorkspaceMediaItem {
+                session_id: "chat", item_id: "icon", created_at: "", source: .Message
+                attachment: api.AttachmentRef {
+                    file_id: "app", name: "Icon.png", mime_type: "image/png", size_bytes: 4096, kind: .Image
+                }
+            }
+            api.WorkspaceMediaItem {
+                session_id: "chat", item_id: "movie", created_at: "", source: .Tool
+                duration_seconds: .Some(16)
+                attachment: api.AttachmentRef {
+                    file_id: "movie", name: "Northern.mp4", mime_type: "video/mp4"
+                    size_bytes: 311688, kind: .File
+                }
+            }
+        ]
+    }
+}
+
+priv fn inspector_links() -> api.WorkspaceLinkPage {
+    api.WorkspaceLinkPage {
+        links: [api.WorkspaceLink {
+            url: "https://example.org/colors", title: .Some("Color guide")
+            session_id: "chat", item_id: "guide", created_at: ""
+        }]
+    }
+}

@@ -59,6 +59,7 @@ priv fn Readings.info(r: Readings, of: Subject, online: bool) -> Vec<kit.Descrip
 fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<kit.Description> {
     let rows: Vec<kit.Description> = []
     if of.machine is .Some(m) { rows.push(row("Connection", reach_text(m.reach))) }
+    if online || r.stats.data().is_some() { rows.push(row("Response", r.latency.label(), true)) }
     if r.stats.data() is .Some(stats) { rows.push(row("Uptime", uptime(stats.uptime_seconds), true)) }
     let status = r.stats.status(online)
     if !status.is_empty() { rows.push(row("Stats", move status)) }

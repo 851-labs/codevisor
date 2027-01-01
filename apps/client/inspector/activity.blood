@@ -7,7 +7,7 @@ enum Operation {
     Sending(core.RequestId, client.inspections.Action)
     Rejected(client.inspections.Action, str)
 }
-enum Detail { Closed, Output(client.inspections.Task, Reading<api.BackgroundTaskOutput>) }
+enum Detail { Closed, Output(client.inspections.Task, ui.Id, Reading<api.BackgroundTaskOutput>) }
 struct Activity {
     local: Reading<client.inspections.SessionTasks> = .Needed
     remote: Reading<client.inspections.RemoteTasks> = .Needed
@@ -20,7 +20,8 @@ struct Activity {
 @derive(Copy) pub enum Work { Local, Remote, Subscriptions, Mirrors, Children, Output, Change }
 pub enum Intent {
     Started(Work, core.RequestId)
-    Inspect(client.inspections.Task)
+    Inspect(client.inspections.Task, ui.Id)
+    CopyOutput
     Close
     Propose(client.inspections.Action)
     Accept
@@ -65,9 +66,12 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
         .Visit(host, chat) => return .Some(.Visit(move host, move chat))
         .Copy(text) => cmds.copy_text(move text)
         .Started(work, id) => a.start(work, id)
-        .Inspect(task) => a.detail = .Output(move task, .Needed)
+        .Inspect(task, view_id) => a.detail = .Output(move task, view_id, .Needed)
+        .CopyOutput => if a.detail is .Output(_, _, data) && data.data() is .Some(output) {
+            cmds.copy_text(std.text.join(output.lines, "\n"))
+        }
         .Close => a.detail = .Closed
-        .Follow(id) => if a.detail is .Output(_, data) && data is .Ready(old, _) && old == id {
+        .Follow(id) => if a.detail is .Output(_, _, data) && data is .Ready(old, _) && old == id {
             a.detail.refresh()
         }
         .Propose(action) => if a.operation is .Idle {
@@ -90,7 +94,7 @@ priv fn request(
 fn Activity.ask(a: Activity, space: client.workspaces.Workspace, mut out: Vec<Msg>)
     needs { client.inspections.Inspections } {
     if a.operation is .Requested(action) { request(mut out, space.machine, .Change, .Change(action.clone())) }
-    if a.detail is .Output(task, data) && data.needs_read() {
+    if a.detail is .Output(task, _, data) && data.needs_read() {
         request(mut out, space.machine, .Output, .Output(task.clone()))
     }
     if space.main_chat is .Some(chat) {
@@ -128,17 +132,17 @@ fn Operation.pending(op: Operation, action: client.inspections.Action) -> bool {
     false
 }
 fn Detail.refresh(mut d: Detail) {
-    let .Output(task, data) = std.mem.replace(mut d, .Closed) else { return }
+    let .Output(task, view_id, data) = std.mem.replace(mut d, .Closed) else { return }
     data.refresh()
-    d = .Output(move task, move data)
+    d = .Output(move task, view_id, move data)
 }
 fn Detail.start(mut d: Detail, id: core.RequestId) {
-    let .Output(task, data) = std.mem.replace(mut d, .Closed) else { return }
+    let .Output(task, view_id, data) = std.mem.replace(mut d, .Closed) else { return }
     data.begin(id)
-    d = .Output(move task, move data)
+    d = .Output(move task, view_id, move data)
 }
 fn Detail.finish(mut d: Detail, id: core.RequestId, move result: Result<api.BackgroundTaskOutput, api.Failure>) {
-    let .Output(task, data) = std.mem.replace(mut d, .Closed) else { return }
+    let .Output(task, view_id, data) = std.mem.replace(mut d, .Closed) else { return }
     data.finish(id, move result)
-    d = .Output(move task, move data)
+    d = .Output(move task, view_id, move data)
 }

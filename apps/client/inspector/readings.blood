@@ -41,6 +41,7 @@ fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move r
     }
 }
 struct Readings {
+    latency: Latency = .Unknown
     gallery: Gallery = Gallery {}
     activity: Activity = Activity {}
     limits: Reading<api.HarnessUsageLimits> = .Needed

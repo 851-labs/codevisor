@@ -1,0 +1,9 @@
+/// Words: inspector responses for the sample workspaces.
+Package {
+    name: "client.samples.inspection"
+    caps: []
+    deps: [
+        Dep { name: "client.inspections" }, Dep { name: "client.workspaces" }
+        Dep { name: "api" }, Dep { name: "core" }
+    ]
+}
