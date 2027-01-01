@@ -1,6 +1,8 @@
 namespace client.editor
 
-enum Panel { Closed, Preview(kit.markdown.State), Find(Vec<text.Match>), Line(str), Reference(kit.markdown.SourceLines) }
+enum Panel {
+    Closed, Preview(kit.markdown.State), Find(Vec<text.Match>), Line(str), Reference(kit.markdown.SourceLines)
+}
 @derive(Copy) enum Check { StaleSave, Missed, Reload }
 enum Sync {
     Opening, Reading(client.workspaces.Wait), Unavailable(str), OpenOffline(str)
@@ -10,7 +12,6 @@ enum Sync {
 }
 pub struct State {
     priv path: str
-    priv destination: Option<u64> = .None
     priv sync: Sync = .Opening
     priv version: str = ""
     priv colors: text.LineColors = text.LineColors.start("")
@@ -30,7 +31,7 @@ pub struct State {
 pub enum Msg {
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.DocumentEvent)
     OpenFile, NewTab, TogglePreview, Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
-    Inspect, Retry, Save, Keep, Adopt, Reload, Actions, Destination(u64)
+    Inspect, Retry, Save, Keep, Adopt, Reload, Actions
     Insert(str), Backspace, Undo, Redo, SelectAll, Copy, Cut, AutoSave(u32), ShowFind, Find(kit.FindMsg)
     Mounted(ui.Id, ui.Id, ui.Id), CancelJump, Jump, Number(str), Go
     Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32)
@@ -107,7 +108,6 @@ priv fn State.written(
     }
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
-    if m is .Destination(line) { s.destination = .Some(line); s.follow(); return }
     if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) {
         if m is .Started(_) | .Slow(_) | .Event(_) | .Retry {} else { return }
     }
@@ -119,7 +119,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     let cut = m is .Cut
     match move m {
-        .Destination(_) => {}
         .Actions => s.menu(mut cmds)
         .Inspect => if s.sync is .Conflict(_) | .Inspecting(_, _) {
             s.panel = .Closed
@@ -190,7 +189,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         } else if s.sync is .Reading(w) && w.id() == id {
             match move answer {
-                .Ok(.Open(doc)) => { s.adopt(doc); s.follow() }
+                .Ok(.Open(doc)) => s.adopt(doc)
                 .Ok(.Missing) => s.sync = .Unavailable("File missing")
                 .Ok(.Binary) => s.sync = .Unavailable("Binary file")
                 .Ok(.TooLarge) => s.sync = .Unavailable("Too large to edit")
@@ -214,7 +213,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let disk = doc.clone()
             s.adopt(disk)
         }
-        .Scroll(m) => { s.scroll.on(m, cmds.now()); s.follow(); return }
+        .Scroll(m) => {
+            s.scroll.on(m, cmds.now())
+            if s.panel is .Reference(lines) && s.scroll.viewport_len > 0.0 { s.show_lines(lines) }
+            return
+        }
         .Pan(dx) => { s.left = std.num.max(0.0, s.left + dx); return }
         .Insert(value) => { s.replace(value, .Typing); s.changed(mut cmds) }
         .Backspace => { s.replace("", .Deleting); s.changed(mut cmds) }

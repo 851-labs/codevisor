@@ -209,7 +209,7 @@ test "a link through a slow read waits for viewport sizing and then reveals its 
     let c = ui.Cmds.new<Msg>()
     let id = core.RequestId.new(9)
     s.on(.Started(id), mut c)
-    s.on(.Destination(4), mut c)
+    s.show_lines(kit.markdown.SourceLines { path_end: 8, first: 4, last: 4 })
     s.on(.Slow(id), mut c)
     s.on(.Event(.Read(id, .Ok(.Open(document("a\nb\nc\nd\ne"))))), mut c)
     s.on(.Scroll(.Sized { viewport_len: 32.0, content_len: 80.0 }), mut c)

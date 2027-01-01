@@ -12,11 +12,11 @@ pub fn State.show_lines(mut s: State, lines: kit.markdown.SourceLines) {
     let at = s.buffer.line_start(first)
     let end = if lines.first == lines.last { at } else { s.buffer.line_end(last) }
     s.carets = [text.Caret { anchor: end, head: at }]
-    s.panel = .Closed
+    s.panel = if s.scroll.viewport_len > 0.0 { .Closed } else { .Reference(lines) }
     s.left = 0.0
-    let h = kit.cells.CODE_LINE_HEIGHT
+    let h = LINE_HEIGHT
     s.scroll.content_len = count.to_f32() * h
-    s.scroll.jump_to(first.saturating_sub(3).to_f32() * h)
+    s.scroll.jump_to(first.to_f32() * h - std.num.min(3.0 * h, s.scroll.viewport_len * 0.35))
 }
 
 test "a link survives loading and another in the same file keeps local edits" {

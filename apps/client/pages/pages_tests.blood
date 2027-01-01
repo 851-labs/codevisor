@@ -520,7 +520,7 @@ test "file links reuse a split by path and literal fragments from the tree remai
     let i = s.selected
     let pane = s.tabs[i].panes.focused()
     let _ = s.run(.SplitRight, mut c)
-    s.open_link("one.md#L2-L4", mut c)
+    s.open_link("one.md#L2-L4")
     assert s.selected == i && s.tabs[i].panes.focused() == pane
     s.open_file("one.md#L2", true)
     assert s.selected != i

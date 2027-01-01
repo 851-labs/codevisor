@@ -209,7 +209,7 @@ priv fn State.on_content(
             s.enter(mut cmds)
         }
         .Some(.OpenFile(path)) => {
-            s.open_link(path, mut cmds)
+            s.open_link(path)
             s.enter(mut cmds)
         }
         .None => if before == edited { return .None }
@@ -338,7 +338,7 @@ fn State.remember(mut s: State, move content: client.contents.State) {
     }
 }
 
-fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let t = s.tabs[s.selected]
     let pane = t.leaves[t.focused_leaf()].pane
     let tab = t.id.text.clone()

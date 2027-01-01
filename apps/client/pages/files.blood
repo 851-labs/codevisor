@@ -26,17 +26,10 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
 }
 
 /// Interpret fragments only on links. A file picked in the tree can literally end in "#L2".
-fn State.open_link(mut s: State, link: str, mut cmds: ui.Cmds<Msg>) {
-    let at = std.text.rfind(link, "#L") ?? 0
-    if at > 0 {
-        let suffix = link[at + 2..link.len()]
-        let end = std.text.rfind(suffix, "-L") ?? suffix.len()
-        let line = std.text.parse_u64(suffix[0..end]) ?? 0
-        if line > 0 {
-            s.open_file(link[0..at].clone(), false)
-            let _ = s.send(.Editor(.Destination(line)), mut cmds)
-            return
-        }
-    }
-    s.open_file(link, false)
+fn State.open_link(mut s: State, link: str) {
+    if kit.markdown.source_lines(link) is .Some(lines) {
+        s.open_file(link[..lines.path_end].clone(), false)
+        let index = s.tabs[s.selected].focused_leaf()
+        s.tabs[s.selected].leaves[index].content.show_lines(lines)
+    } else { s.open_file(link, false) }
 }
