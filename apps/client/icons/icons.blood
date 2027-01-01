@@ -15,7 +15,6 @@ namespace client.icons
     FloatPane, ReturnPane
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
     NeedsAnswer, NeedsApproval, Pin, Unpin, Archive
-    ClaudeCode, Codex, OpenCode
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed
@@ -51,7 +50,6 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Changes => .Changes, .Desktop => .Desktop
         .Simulator => .Phone, .SimulatorHome => .Home, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
         .RotateLeft => .RotateLeft, .RotateRight => .RotateRight, .DeviceSettings => .Settings, .DeviceActions => .More
-        .ClaudeCode => .ClaudeCode, .Codex => .Ai, .OpenCode => .Terminal
         .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion
         .NeedsApproval => .Approval, .Running => .Working
         .Pin => .Pin, .Unpin => .PinOff, .Archive => .Archive
@@ -73,8 +71,10 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Person => .Person, .Play => .Play, .Back => .Back
     }
 }
-pub fn for_harness(id: str) -> Icon {
-    match id { "claude-code" => .ClaudeCode, "codex" => .Codex, "opencode" => .OpenCode, _ => .Harness }
+/// The logo of a harness, in one color as our own icons are, or our icon for a harness when we don't have its logo.
+pub fn for_harness(id: str) -> kit.Symbol {
+    if harness_logos.symbol_name(id) is .Some(name) { return .Custom { name, width: ICON_SIDE } }
+    Icon.Harness.symbol()
 }
 pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
     match kind {
@@ -101,4 +101,9 @@ pub fn for_tab(content: client.workspaces.TabContent) -> Icon {
 
 test "every icon is drawn" {
     for i in Icon.values() { assert !i.symbol().is_none() }
+}
+
+test "a harness shows its logo, and one without a logo our icon for a harness" {
+    assert for_harness("claude-code") == .Custom { name: "harness.claude-code", width: 16.0 }
+    assert for_harness("made-at-home") == Icon.Harness.symbol()
 }

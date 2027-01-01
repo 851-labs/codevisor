@@ -4,7 +4,7 @@ namespace client.inspector
 @derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Harness, Machine, Media, Links, Files }
 fn Section.segment(s: Section, harness: str) -> kit.Segment {
     let symbol: kit.Symbol = match s {
-        .Info => .InfoCircle, .Harness => client.icons.for_harness(harness).symbol()
+        .Info => .InfoCircle, .Harness => client.icons.for_harness(harness)
         .Machine => client.icons.Icon.Desktop.symbol(), .Media => client.icons.Icon.Image.symbol()
         .Links => .Link, .Files => client.icons.Icon.Project.symbol()
     }

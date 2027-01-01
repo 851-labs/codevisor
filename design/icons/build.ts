@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
+import { harnessCatalog, harnessTable, readHarnesses } from "./logos/harnesses.ts"
 import { bloodCatalog, bloodTable } from "./source/exports/blood.ts"
 import { font } from "./source/exports/font.ts"
 import { mastersOf } from "./source/exports/master.ts"
@@ -10,7 +11,7 @@ import { STROKES, WEIGHTS } from "./source/render.ts"
 import { icons } from "./symbols/index.ts"
 
 const generated = join(import.meta.dirname, "generated")
-const bloodPackage = join(import.meta.dirname, "../../packages/blood/codevisor_icons/generated")
+const blood = join(import.meta.dirname, "../../packages/blood")
 
 const write = async (path: string, content: string | Uint8Array): Promise<void> => {
   const file = join(generated, path)
@@ -19,8 +20,12 @@ const write = async (path: string, content: string | Uint8Array): Promise<void> 
 }
 
 await rm(generated, { recursive: true, force: true })
-await writeFile(join(bloodPackage, "codevisor_icons.c"), bloodTable(icons))
-await writeFile(join(bloodPackage, "catalog.blood"), bloodCatalog(icons))
+await writeFile(join(blood, "codevisor_icons/generated/codevisor_icons.c"), bloodTable(icons))
+await writeFile(join(blood, "codevisor_icons/generated/catalog.blood"), bloodCatalog(icons))
+
+const logos = await readHarnesses()
+await writeFile(join(blood, "harness_logos/generated/harness_logos.c"), harnessTable(logos))
+await writeFile(join(blood, "harness_logos/generated/catalog.blood"), harnessCatalog(logos))
 
 const { file, codes } = font(icons)
 await write("CodevisorIcons.ttf", file)

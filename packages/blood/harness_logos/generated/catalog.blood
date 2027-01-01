@@ -1,0 +1,50 @@
+/// The logo of each harness. Made by design/icons. Don't edit it.
+namespace harness_logos
+
+/// The name that `View.system_symbol` and `kit.Symbol.Custom` take, for the id of a harness. None for one without a
+/// logo of its own.
+@budget(max_heap_allocs: 0)
+pub fn symbol_name(id: str) -> Option<str> {
+    match id {
+        "amp" => .Some("harness.amp")
+        "antigravity" => .Some("harness.antigravity")
+        "auggie" => .Some("harness.auggie")
+        "autohand" => .Some("harness.autohand")
+        "blackbox" => .Some("harness.blackbox")
+        "claude-code" => .Some("harness.claude-code")
+        "cline" => .Some("harness.cline")
+        "codebuddy-code" => .Some("harness.codebuddy-code")
+        "codex" => .Some("harness.codex")
+        "cortex-code" => .Some("harness.cortex-code")
+        "cursor" => .Some("harness.cursor")
+        "devin" => .Some("harness.devin")
+        "dimcode" => .Some("harness.dimcode")
+        "dirac" => .Some("harness.dirac")
+        "factory-droid" => .Some("harness.factory-droid")
+        "gemini" => .Some("harness.gemini")
+        "github-copilot-cli" => .Some("harness.github-copilot-cli")
+        "github-copilot" => .Some("harness.github-copilot")
+        "glm-acp-agent" => .Some("harness.glm-acp-agent")
+        "goose" => .Some("harness.goose")
+        "grok-build" => .Some("harness.grok-build")
+        "harn" => .Some("harness.harn")
+        "junie" => .Some("harness.junie")
+        "kilo" => .Some("harness.kilo")
+        "kimchi" => .Some("harness.kimchi")
+        "kimi" => .Some("harness.kimi")
+        "kiro" => .Some("harness.kiro")
+        "minimax-code" => .Some("harness.minimax-code")
+        "mistral-vibe" => .Some("harness.mistral-vibe")
+        "muse-code" => .Some("harness.muse-code")
+        "nova" => .Some("harness.nova")
+        "opencode" => .Some("harness.opencode")
+        "openhands" => .Some("harness.openhands")
+        "pi" => .Some("harness.pi")
+        "poolside" => .Some("harness.poolside")
+        "qwen-code" => .Some("harness.qwen-code")
+        "sigit" => .Some("harness.sigit")
+        "stakpak" => .Some("harness.stakpak")
+        "vtcode" => .Some("harness.vtcode")
+        _ => .None
+    }
+}

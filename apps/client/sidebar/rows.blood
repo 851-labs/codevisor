@@ -193,31 +193,30 @@ fn State.workspace_row(
         if reason == "the usage limit is reached" { "Usage Limit" } else { "Failed" }
     } else { "" }
     s.decorate(mut row, w, known, mode, status)
-    let (icon, tint, said) = leading(w)
-    row.symbol = icon.symbol()
-    if icon == .Unread { row.symbol_size = 23.0 }
+    let (symbol, tint, said) = leading(w)
+    if w.attention() is .Unread { row.symbol_size = 23.0 }
+    row.symbol = symbol
     row.symbol_tint = tint
     if !said.is_empty() { row.accessibility_label = "$title, $said" }
     row
 }
 /// The status owns the same slot as the harness, so hover actions never cover it.
-priv fn leading(w: client.workspaces.Workspace) -> (client.icons.Icon, kit.navigation.Tint, str) {
-    match w.attention() {
+priv fn leading(w: client.workspaces.Workspace) -> (kit.Symbol, kit.navigation.Tint, str) {
+    let (icon, tint, said): (client.icons.Icon, kit.navigation.Tint, str) = match w.attention() {
         .Working => (.Running, .Secondary, "working")
         .Question => (.NeedsAnswer, .Orange, "waits for your answer")
         .Approval => (.NeedsApproval, .Orange, "waits for your approval")
         .Unread => (.Unread, .Accent, "unread")
         .Failed { reason } => (.ChatFailed, .Red, "failed: $reason")
-        .None => {
-            for tab in w.tabs {
-                if tab.content is .Chat { .. } { return (client.icons.for_harness(w.harness), .Secondary, "") }
-            }
-            let icon = if w.tabs.is_empty() { client.icons.Icon.Workspace } else {
-                client.icons.for_tab(w.tabs[0].content)
-            }
-            (icon, .Secondary, "")
-        }
+        .None => return (resting_symbol(w), .Secondary, "")
     }
+    (icon.symbol(), tint, said)
+}
+/// The logo of the harness once there is a chat. Otherwise what its first tab shows.
+priv fn resting_symbol(w: client.workspaces.Workspace) -> kit.Symbol {
+    for tab in w.tabs { if tab.content is .Chat { .. } { return client.icons.for_harness(w.harness) } }
+    let icon = if w.tabs.is_empty() { client.icons.Icon.Workspace } else { client.icons.for_tab(w.tabs[0].content) }
+    icon.symbol()
 }
 
 test "folded machines keep their row and hide their workspaces" {
@@ -247,11 +246,13 @@ test "the leading mark and spoken name change together, without a trailing dot" 
         id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
         title: "Test", harness: "codex"
     }
-    for (state, icon, name) in [
-        (client.workspaces.Attention.Working, client.icons.Icon.Running, "working")
-        (.Unread, .Unread, "unread"), (.Question, .NeedsAnswer, "waits for your answer")
-        (.Approval, .NeedsApproval, "waits for your approval")
-        (.Failed { reason: "Error" }, .ChatFailed, "failed: Error"), (.None, .Codex, "")
+    let logo = client.icons.for_harness("codex")
+    for (state, symbol, name) in [
+        (client.workspaces.Attention.Working, client.icons.Icon.Running.symbol(), "working")
+        (.Unread, client.icons.Icon.Unread.symbol(), "unread")
+        (.Question, client.icons.Icon.NeedsAnswer.symbol(), "waits for your answer")
+        (.Approval, client.icons.Icon.NeedsApproval.symbol(), "waits for your approval")
+        (.Failed { reason: "Error" }, client.icons.Icon.ChatFailed.symbol(), "failed: Error"), (.None, move logo, "")
     ] {
         w.tabs = [client.workspaces.Tab {
             id: client.workspaces.TabId { text: "t" }, title: "Test"
@@ -259,7 +260,7 @@ test "the leading mark and spoken name change together, without a trailing dot" 
         }]
         let row = State.new().workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
         if state is .Approval { assert row.subtitle == "Needs Approval" }
-        assert row.symbol == icon.symbol() && row.indicator is .None
+        assert row.symbol == symbol && row.indicator is .None
         if !name.is_empty() { assert row.accessibility_label == "Test, $name" }
     }
 }
