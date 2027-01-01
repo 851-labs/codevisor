@@ -2,5 +2,8 @@
 Package {
     name: "client.simulators"
     caps: []
-    deps: [Dep { name: "rfb" }, Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+    deps: [
+        Dep { name: "rfb" }, Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.desktops" }
+    ]
 }

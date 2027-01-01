@@ -4,7 +4,6 @@ Package {
     caps: [.Clock, .Random, .Scheduler]
     test_caps: [.Net]
     deps: [
-        Dep { name: "client.simulators" }
         Dep { name: "client.mac_viewer" }, Dep { name: "client.workspaces" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.desktops" }, Dep { name: "rfb" }, Dep { name: "api" }

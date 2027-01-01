@@ -31,7 +31,8 @@ pub service Simulators {
     fn take_events() -> Vec<Event>
 }
 
-pub enum Update { Picture(rfb.Bitmap), Geometry(DeviceState), Failed(str) }
+/// The picture is as the device is when it is held upright, whichever way it is turned.
+pub enum Update { Picture(client.desktops.Frame), Geometry(DeviceState), Failed(str) }
 /// Live textures start at 43. One slot per distinct visible simulator, shared across split panes.
 pub const VIEWERS: u64 = 4
 pub service Video {
