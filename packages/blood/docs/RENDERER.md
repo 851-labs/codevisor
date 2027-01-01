@@ -33,6 +33,22 @@ The client at 1280 by 820 points and 1.5 pixels for each, with everything in mem
 - `renderer/pipes.inc` makes the pipelines on four threads while the window gets its first frame, so the first menu doesn't wait for a shader either. In software each costs 3 MB, so there only those that every window needs are made ahead.
 - A GPU counts as found when it can show the window and has compiled one of our shaders.
 
+## Without a GPU
+
+A software driver runs every shader on the processor, in full for each pixel, and reading a texture costs it more than anything else. So what fills a window takes a shorter way, and the pixels stay the same:
+
+- `renderer/plain.inc` cuts the inside out of large areas of one color and fills it with a shader that returns only that. `quad_fs` draws the corners and borders around it. A GPU takes this way too when the area is large.
+- `show_copied` in `renderer/show.inc` copies the finished frame into the window and draws only the window's edge.
+
+| 1920×1200 pixels on 4 cores | before | after |
+| --- | ---: | ---: |
+| One area as large as the window | 22.7 ms | 1.9 ms |
+| Four of them, one over the other | 104 ms | 2.5 ms |
+| 400 areas of 75×45 pixels over one | 42.9 ms | 3.6 ms |
+| The finished frame into the window | 10.1 ms | 0.9 ms |
+
+Mesa's llvmpipe 25.2, best of 20. `test_plain_areas` holds both ways against each other.
+
 ## Lifetime and presentation
 
 - One renderer per window. The window thread serializes all calls. Native handles stay valid through destroy. Windows gives HINSTANCE and HWND, Wayland gives wl_display and wl_surface, X11 gives an Xlib Display of its own, which no events of the window come to, and the Window. Headless requires no native window or display server.

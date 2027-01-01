@@ -117,16 +117,18 @@ fn corner_edge(q: vec2f, r: f32, circle: f32) -> f32 {
     return min(max(into.x, into.y), 0.0) + (mix(smooth_edge, round_edge, circle) - 1.0) * reach;
 }
 
+const FAR_FROM_CORNER: f32 = -1e9;
+
 fn clip_corner(v: vec2f, r: f32, bend: f32) -> f32 {
     if (!(bend > 0.0)) {
         if (v.x < r && v.y < r) { return length(r - v) - r; }
-        return -r;
+        return FAR_FROM_CORNER;
     }
     let whole = floor(bend);
     let own = whole / 64.0;
     let border = max(own - r, 0.0);
     let q = -v - border;
-    if (min(v.x, v.y) + border >= own * SMOOTH_REACH) { return -r; }
+    if (min(v.x, v.y) + border >= own * SMOOTH_REACH) { return FAR_FROM_CORNER; }
     return corner_edge(q, own, bend - whole) + border;
 }
 
@@ -372,6 +374,19 @@ struct InstOut {
     if (has_shadow) { out_col = dithered(in.pos.xy, out_col); }
     return quad_over(out_col);
 }
+
+// The inside of a large area of one color, which the caller has cut out (plain.inc). Metal has nothing like it.
+struct PlainOut {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(flat) color: vec4f,
+}
+
+@vertex fn plain_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> PlainOut {
+    let p = vec2f(f32((vid << 1u) & 2u), f32(vid & 2u));
+    return PlainOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), to_target(half4(quads[iid].fill)));
+}
+
+@fragment fn plain_fs(in: PlainOut) -> @location(0) vec4f { return in.color; }
 
 fn cross2(a: vec2f, b: vec2f) -> f32 { return a.x * b.y - a.y * b.x; }
 
