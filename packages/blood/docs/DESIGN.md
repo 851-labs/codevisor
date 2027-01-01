@@ -16,7 +16,7 @@ Everything is drawn in one Metal layer, glass and materials too. What a view dec
 - One selection at a time, in lists as in text. A switch to another workspace or chat changes everything at once, without a fade.
 - What scrolls under a toolbar gets the soft edge of `kit.scroll`, and what is on the toolbar is on the overlay.
 - What belongs to the trailing edge is measured from there, so it doesn't lag when a pane moves.
-- Every control works by keyboard (Tab follows Keyboard Navigation in System Settings, as in AppKit), has a name for VoiceOver, and shows focus only for the keyboard.
+- Every control works by keyboard (Tab follows Keyboard Navigation in System Settings, as in AppKit), has a name for VoiceOver, and shows focus only for the keyboard. [KEYBOARD.md](../../../apps/client/docs/KEYBOARD.md) has the whole model.
 - Native means menus, dialogs, cursors, input methods and the frame of the window. Never embed an AppKit control.
 
 - Icons come from `apps/client/icons`, by what they mean.

@@ -66,7 +66,7 @@ The kinds of packages, and who may use whom: `packages/blood/docs/STRUCTURE.md`.
 - **Platform code has its own files.** Native code is in a folder called `mac`, `linux` or `windows` of a package that wraps just that one thing, behind a service. Nothing else asks which platform it is on.
 - **Icons by meaning.** `icons.Icon.Terminal.symbol()`, never `kit.Symbol.…`. The whole set will be switched there.
 - **Look and controls come from `packages/blood/kit`.** Colors, sizes and springs are its tokens. A control that two parts need goes there.
-- **Every control has a name** for screen readers, works with the keyboard, and is told by the same name in tests.
+- **Every control has a name** for screen readers, works with the keyboard, and is told by the same name in tests. [docs/KEYBOARD.md](docs/KEYBOARD.md) says where the keyboard is, what each key does, and the few lines that a pane needs for it.
 
 ## Speed
 
