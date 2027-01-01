@@ -77,3 +77,25 @@ Ended allows the transport to finish while refusing new requests. Closed also st
 | Any         | Chunk boundary                                              | Retain state and stack                                             |
 
 Only the three skipping cases suppress output. All other bytes pass through unchanged.
+
+## Attachment inclusion
+
+| From                 | Input or use                       | Result                                                                       |
+| -------------------- | ---------------------------------- | ---------------------------------------------------------------------------- |
+| Runner message       | Explicit inline omission           | Omitted, even if a conflicting block accompanies it                          |
+| Runner message       | Complete inline MIME type and data | Embedded carrying the block                                                  |
+| Runner message       | No block or missing fields         | PathOnly                                                                     |
+| Omitted              | Path note                          | Include the existing size warning                                            |
+| PathOnly or Embedded | Path note                          | No warning                                                                   |
+| Embedded             | ACP                                | Include image MIME blocks when supported                                     |
+| Embedded             | Claude                             | Include supported image or PDF media                                         |
+| Embedded             | Muse or Pi                         | Include data for attachments classified as images                            |
+| Any                  | OpenCode                           | Prefer a readable file. Otherwise use embedded data when available or a link |
+| Any                  | Codex                              | Keep local image paths and file notes                                        |
+| Any                  | Prompt released                    | Discard resolved data                                                        |
+
+Classification is supplied separately. A PDF may be embedded and an image may be path only. The server resolves each request from the current file metadata. No schema change.
+
+## Bug
+
+A contradictory runner input could cause both a warning that data was left out and an embedded block. Honor explicit omission. Valid messages from the existing producer are unchanged. Added coverage for the contradiction and for incomplete blocks.

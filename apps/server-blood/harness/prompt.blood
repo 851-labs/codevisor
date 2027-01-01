@@ -8,9 +8,10 @@ pub struct Attachment {
     pub is_image: bool,
     pub size_bytes: u64,
     pub path: str,
-    pub inline: Option<Inline> = .None,
-    pub is_inline_omitted: bool = false,
+    pub inclusion: Inclusion,
 }
+
+pub enum Inclusion { PathOnly, Embedded { inline: Inline }, Omitted }
 
 pub struct Inline { pub mime_type: str, pub base64: str }
 
@@ -22,8 +23,10 @@ pub fn prompt_from(value: server.values.Value) -> Prompt needs { std.sys.Fs } {
 
 pub fn Attachment.path_note(attachment: Attachment) -> str {
     let note = "[Attached file: ${attachment.path} (${attachment.name}, ${attachment.mime_type})]"
-    if !attachment.is_inline_omitted { return note }
-    "$note\n[${attachment.name} is too large to show inline. Read it from the path above if you need its contents, and tell the user it was not embedded.]"
+    match attachment.inclusion {
+        .PathOnly | .Embedded { .. } => note,
+        .Omitted => "$note\n[${attachment.name} is too large to show inline. Read it from the path above if you need its contents, and tell the user it was not embedded.]",
+    }
 }
 
 pub fn with_attachment_notes(text: str, attachments: Vec<Attachment>) -> str {
@@ -48,12 +51,36 @@ priv fn attachment_from(value: server.values.Value) -> Attachment {
         is_image: value.is_text("kind", "image"),
         size_bytes: (value.number_of("sizeBytes") ?? 0.0).to_u64(),
         path: (value.text_of("path") ?? "").to_owned(),
-        inline: inline_from(value),
-        is_inline_omitted: value.is_on("inlineOmitted"),
+        inclusion: inclusion_of(value),
+    }
+}
+
+priv fn inclusion_of(value: server.values.Value) -> Inclusion {
+    if value.is_on("inlineOmitted") { return .Omitted }
+    match inline_from(value) {
+        .None => .PathOnly,
+        .Some(inline) => .Embedded { inline: inline.clone() },
     }
 }
 
 priv fn inline_from(value: server.values.Value) -> Option<Inline> {
     let inline = value.object_of("inline")?
     .Some(Inline { mime_type: inline.text_of("mimeType")?.to_owned(), base64: inline.text_of("data")?.to_owned() })
+}
+
+test "an explicit omission rules out embedding even if data is supplied" {
+    let inline = server.values.object().with_text("mimeType", "image/png").with_text("data", "YWJj")
+    let raw = server.values.object().with_text("kind", "image").with("inline", inline)
+    assert inclusion_of(raw) is .Embedded { .. }
+    let file = attachment_from(raw.with_flag("inlineOmitted", true))
+    assert file.inclusion is .Omitted
+    assert file.path_note().contains("not embedded")
+}
+
+test "a path alone and incomplete inline data do not imply a size warning" {
+    let raw = server.values.object().with_text("path", "sample")
+    assert inclusion_of(raw) is .PathOnly
+    let file = attachment_from(raw.with("inline", server.values.object().with_text("mimeType", "application/pdf")))
+    assert file.inclusion is .PathOnly
+    assert !file.path_note().contains("not embedded")
 }

@@ -86,7 +86,7 @@ priv fn prompt_fields(prompt: server.harness.Prompt) -> server.values.Value {
     let images: Vec<server.values.Value> = []
     let noted: Vec<server.harness.Attachment> = []
     for attachment in prompt.attachments {
-        if attachment.is_image && attachment.inline is .Some(inline) {
+        if attachment.is_image && attachment.inclusion is .Embedded { inline } {
             images.push(server.values.object().with_text("data", inline.base64).with_text("mimeType", inline.mime_type).with_text("type", "image"))
         } else {
             noted.push(attachment.clone())
