@@ -2,31 +2,42 @@
 namespace client
 
 priv fn not_yet() -> api.Failure { .Unreachable { reason: "This doesn’t work with a real machine yet." } }
-/// The answers that wait to be taken.
-priv struct Answers<Event: std.Storable> { last_id: u64 = 0, events: Vec<Event> = [] }
-priv fn Answers.add<Event: std.Storable>(mut a: Answers<Event>, event: core.RequestId -> Event) -> core.RequestId {
-    a.last_id += 1
-    let id = core.RequestId.new(a.last_id)
-    a.events.push(event(id))
-    id
-}
-layer NoHarnesses: harnesses.HarnessService {
-    let answers: std.sync.Mutex<Answers<harnesses.Event>> = std.sync.Mutex.new(.{})
-    fn list(_machine: workspaces.MachineId) -> core.RequestId {
-        answers.with { mut a => a.add({ id => .Listed(id, .Err(not_yet())) }) }
+layer MachineHarnesses(
+    line: view Mutex<calls.Line<harnesses.live.Operation, harnesses.Event>>
+): harnesses.HarnessService {
+    let answers: std.sync.Mutex<Vec<harnesses.Event>> = std.sync.Mutex.new([])
+    fn list(machine: workspaces.MachineId) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .List) }
     }
     fn choose(_harness: str, _name: str, _wanted: harnesses.Wanted) -> core.RequestId {
-        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+        let id = line.with { mut l => l.next_id() }
+        answers.with { mut a => a.push(.Done(id, .Err(not_yet()))) }
+        id
     }
-    fn act(_machine: workspaces.MachineId, _harness: str, _deed: harnesses.Deed) -> core.RequestId {
-        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    fn act(machine: workspaces.MachineId, harness: str, deed: harnesses.Deed) -> core.RequestId {
+        if deed is .Install(_) { return line.with { mut l => l.ask(machine, .Install(harness.clone())) } }
+        let id = line.with { mut l => l.next_id() }
+        answers.with { mut a => a.push(.Done(id, .Err(not_yet()))) }
+        id
     }
     fn begin_sign_in(
         _machine: workspaces.MachineId, _harness: str, _account: Option<str>, _method: str, _key: str
-    ) -> core.RequestId { answers.with { mut a => a.add({ id => .SignIn(id, .Err(not_yet())) }) } }
+    ) -> core.RequestId {
+        let id = line.with { mut l => l.next_id() }
+        answers.with { mut a => a.push(.SignIn(id, .Err(not_yet()))) }
+        id
+    }
     fn answer_sign_in(
         _machine: workspaces.MachineId, _harness: str, _flow: harnesses.Flow, _code: str
-    ) -> core.RequestId { answers.with { mut a => a.add({ id => .SignIn(id, .Err(not_yet())) }) } }
+    ) -> core.RequestId {
+        let id = line.with { mut l => l.next_id() }
+        answers.with { mut a => a.push(.SignIn(id, .Err(not_yet()))) }
+        id
+    }
     fn cancel_sign_in(_machine: workspaces.MachineId, _harness: str, _flow: harnesses.Flow) {}
-    fn take_events() -> Vec<harnesses.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+    fn take_events() -> Vec<harnesses.Event> {
+        let events = line.with { mut l => l.take_events() }
+        events.append_move(answers.with { mut a => std.mem.take(mut a) })
+        events
+    }
 }

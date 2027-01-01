@@ -258,6 +258,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Panes(m) => s.panes.on(m, now)
         .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
+            if m is .Content { msg: .Chat(.InstallPressed(chat, previous)), .. } {
+                s.install_pressed(i, chat, previous)
+            }
             if m is .Content { msg: .Desktop(.Setup), .. } && s.page_index() == .Some(i) {
                 if s.panes.placement(.Inspector) is .Hidden { s.panes.toggle(.Inspector, now) }
                 s.inspector.show_desktop()

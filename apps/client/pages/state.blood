@@ -191,3 +191,13 @@ pub fn State.locate_chat(s: State, chat: client.workspaces.ChatId) -> Option<(st
     }
     .None
 }
+
+/// Only chats with a missing agent need to watch the installer.
+pub fn State.installations(s: State) -> Vec<(client.workspaces.ChatId, client.chats.Installation)> {
+    let out: Vec<(client.workspaces.ChatId, client.chats.Installation)> = []
+    for leaf in s.tabs[s.selected].leaves {
+        if leaf.descriptor is .Chat { id, .. } && leaf.content is .Chat(chat)
+            && move chat.installation() is .Some(state) { out.push((id.clone(), move state)) }
+    }
+    out
+}

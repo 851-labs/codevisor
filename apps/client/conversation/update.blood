@@ -7,6 +7,13 @@ priv const SLOW_AFTER: std.time.Duration = std.time.millis(400)
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
     match move m {
+        .Installation(state) => if s.installation() is .Some(_) {
+            s.install = move state
+            let changed = Set.new<str>()
+            let _ = changed.insert(s.known.items[s.known.items.len() - 1].id().to_owned())
+            s.sync_rows(.Items(move changed), now)
+        }
+        .InstallPressed(_, _) => {}
         .ShowTool(id) => s.show_tool(id)
         .AddToChat => s.add_quote(mut cmds)
         .Locating(id) => if s.original is .Requested(q, _) { s.original = .Looking(id, q.clone()) }
@@ -173,9 +180,10 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     let changed: Changed = if event.changes.any({ c => c is .Whole(_) }) { .All } else { .Items(move ids) }
     let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
+    if s.installation() is .None { s.install = .Unknown }
     s.questions.observe(s.known.request)
     if paging {
-        s.transcript.sync_history(rows_of(s.known, changed, s.bodies, s.tiles), earlier_row_id(), now)
+        s.transcript.sync_history(rows_of(s.known, changed, s.bodies, s.tiles, s.install), earlier_row_id(), now)
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
@@ -196,7 +204,7 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
-    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles), now)
+    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles, s.install), now)
     s.refresh_find(0)
 }
 

@@ -19,6 +19,7 @@ enum Changed { All, Items(Set<str>) }
 /// All rows of a chat. Only the items in `changed` are made again.
 fn rows_of(
     c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>, tiles: Vec<Tile> = []
+    install: client.chats.Installation = .Unknown
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
     if c.has_earlier {
@@ -35,7 +36,11 @@ fn rows_of(
                 if p.more is .Some(source) { out.push(.Changed(message_control(source, bodies))) }
                 out.push(.Changed(prompt_row(p, bodies, tiles)))
             }
-            .Turn(t) => { for row in move turn_rows(t, bodies, tiles) { out.push(.Changed(move row)) } }
+            .Turn(t) => {
+                let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
+                    && install is .Available { .. } | .Failed { .. } | .Installing(_) | .Installed(_)
+                for row in move turn_rows(t, bodies, tiles, active) { out.push(.Changed(move row)) }
+            }
         }
     }
     if activity_row(c) is .Some(row) { out.push(.Changed(move row)) }
@@ -104,7 +109,9 @@ priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile
     move row
 }
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
-priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = []) -> Vec<transcript.Row> {
+priv fn turn_rows(
+    t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], has_installer: bool = false
+) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
@@ -157,7 +164,10 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> =
         }).with_id(row_id(t.id, "end")))
         .NotInstalled(detail) => out.push(transcript.Row.card(transcript.Card {
             symbol: client.icons.Icon.Harness.symbol(), title: "Agent not installed"
-            detail: detail.clone(), accept_title: ""
+            detail: if has_installer {
+                detail.replace(" Install it in Settings, then send your message again.", "")
+            } else { detail.clone() }
+            accept_title: ""
         }).with_id(row_id(t.id, "end")))
         .Failed { reason } => out.push(transcript.Row.card(transcript.Card {
             symbol: client.icons.Icon.Failed.symbol(), title: "The agent couldn’t finish", detail: reason.clone(), accept_title: ""

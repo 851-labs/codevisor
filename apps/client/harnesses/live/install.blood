@@ -1,0 +1,80 @@
+namespace client.harnesses.live
+
+pub enum Operation { List, Install(str) }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Started { accepted: bool, terminal_id: str }
+
+impl client.calls.Question<client.harnesses.Event> for Operation {
+    fn request(q: Self) -> api.Request {
+        match q {
+            .List => {
+                let r = api.get_harnesses()
+                r.add_query("include", "lifecycle")
+                move r
+            }
+            .Install(id) => api.Request {
+                method: .Post, path: "/v1/harnesses/${api.segment(id)}/install", body: "{}"
+            }
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.harnesses.Event {
+        match q {
+            .List => .Listed(id, match reply.read<Vec<api.Harness>>() {
+                .Ok(all) => .Ok([agent(h) for h in all])
+                .Err(why) => .Err(why)
+            })
+            .Install(_) => .Done(id, match reply.read<Started>() {
+                .Ok(started) => if started.accepted && !started.terminal_id.is_empty() { .Ok(()) } else {
+                    .Err(.Unreadable { reason: "The installer didn’t start." })
+                }
+                .Err(why) => .Err(why)
+            })
+        }
+    }
+}
+
+priv fn agent(h: api.Harness) -> client.harnesses.Harness {
+    let a = client.harnesses.Harness {
+        id: h.id.clone(), name: h.name.clone(), program: program(h)
+        wanted: if h.desired_enabled ?? h.enabled { .On } else if h.readiness.state is .Ready { .Off } else { .No }
+    }
+    if h.auth is .Some(auth) {
+        a.sign_in = match auth.state {
+            .Authenticated => .SignedIn, .NotRequired => .NotNeeded, .Checking => .Checking
+            .Unauthenticated => .SignedOut, .Expired => .Expired
+            .Unavailable | .Error | .Unrecognized(_) => .Unclear((auth.detail ?? "Account unavailable").clone())
+        }
+    }
+    a
+}
+
+priv fn program(h: api.Harness) -> client.harnesses.Program {
+    if h.lifecycle is .Some(work) {
+        match work.phase {
+            .Installing => return .Working(.Installing)
+            .Updating => return .Working(.Updating)
+            .Uninstalling => return .Working(.Uninstalling)
+            .Idle | .Failed | .Unrecognized(_) => {}
+        }
+    }
+    if h.readiness.state is .Ready {
+        let version = (h.readiness.version ?? "").clone()
+        let update: Option<str> = .None
+        if h.update_info is .Some(info) && info.update_available { update = info.latest_version.clone() }
+        return .Installed { version, update }
+    }
+    let ways: Vec<client.harnesses.Way> = []
+    if h.install_methods is .Some(methods) {
+        for method in methods {
+            ways.push(client.harnesses.Way {
+                id: method.id.clone(), name: method.label.clone(), command: method.command.clone()
+            })
+        }
+    }
+    if h.lifecycle is .Some(work) && work.phase is .Failed && work.failed_phase is .Some(.Installing)
+        && !ways.is_empty() {
+        return .Failed {
+            work: .Installing, reason: (work.error ?? "Installation failed.").clone(), again: .Install(ways[0].id.clone())
+        }
+    }
+    .Missing { ways: move ways }
+}

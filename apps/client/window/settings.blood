@@ -221,7 +221,7 @@ fn State.quit(s: State, mut cmds: ui.Cmds<Msg>) {
 fn State.machines_to_ask_again(
     s: State, update: client.workspaces.MachineUpdate
 ) -> Vec<client.workspaces.MachineId> {
-    if s.settings is .None { return [] }
+    if s.settings is .None && !s.pages.any({ page => !page.installations().is_empty() }) { return [] }
     match update {
         .Event { machine, event } => {
             let is_about_them = event.kind is .HarnessAuthUpdated | .HarnessAccountUpdated | .HarnessLifecycleUpdated

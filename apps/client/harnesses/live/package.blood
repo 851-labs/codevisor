@@ -1,0 +1,9 @@
+/// Adapter: the programs installed on a machine and its installer.
+Package {
+    name: "client.harnesses.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "client.harnesses" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "core" }
+    ]
+}
