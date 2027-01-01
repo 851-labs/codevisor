@@ -5,7 +5,7 @@ pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
     Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
     ForgetArchived(client.workspaces.WorkspaceId)
-    Move(str, Option<str>)
+    StartIn(str), Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
     Reveal(client.workspaces.WorkspaceId)
@@ -20,6 +20,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
 pub enum Out {
     Archived(client.workspaces.WorkspaceId)
     Saved(client.workspaces.WorkspaceChange)
+    NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
     Updates, NewChat, Open(client.workspaces.WorkspaceId)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
@@ -136,7 +137,7 @@ pub fn State.on(
         .Clock(ms) => {
             let changed = s.clock.wall() != ms
             s.clock = .Waiting(ms)
-            if changed { s.show(known, selection, cmds.now()) }
+            if changed { s.update_times(known) }
             cmds.after(std.time.millis(1000), .Tick)
             return .None
         }
@@ -170,6 +171,10 @@ pub fn State.on(
                 cmds.after(std.time.millis(120), .RepaintGit)
             }
             return .None
+        }
+        .StartIn(key) => {
+            let (machine, project) = s.seed(key, known, selection) ?? return .None
+            return .Some(.NewChatIn { machine, project })
         }
         .Move(key, before) => {
             if s.list.item(key) is .Some(h) && h.role is .Group && h.can_move {
@@ -296,6 +301,9 @@ pub fn State.on(
             return .Some(.Tab(tab.clone(), .Close))
         }
         .Some(.ActionPressed { id, action }) => {
+            if s.list.item(id) is .Some(h) && h.role is .Group && h.actions.any({ a => a.label == action }) {
+                return s.on(.StartIn(id.clone()), known, selection, mut cmds)
+            }
             s.press_control(id, action, known)
             s.show(known, selection, cmds.now())
         }
@@ -347,6 +355,7 @@ pub fn State.on(
                 }
             }
             if key is .Some(row) && s.list.item(row) is .Some(h) && h.role is .Group && h.can_move {
+                if !h.actions.is_empty() { menu.item("New Chat", .StartIn(row.clone())) }
                 s.move_menu(row, mut menu)
             }
             s.filing_menu(key, mut menu)
@@ -373,27 +382,11 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
             s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
                 if s.family.working.contains(row.id) {
-                    working_dots(mut v, row.indentation + 4.0, h, motion, p)
+                    working_dots(mut v, row.indentation + 6.0, h, motion, p)
                 }
             }
         }
         s.footer.draw(w, height, p, mut v)
         kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
     }
-}
-
-/// Walk the rendered order, including New Chat only for row stepping.
-pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Out> {
-    let rows = s.list.items()
-    let id = if s.list.selected() is .Some(one) { one.to_owned() } else { shown.row_id() }
-    let n = rows.len
-    if n == 0 { return .None }
-    let at = if back { 0u64 } else { n - 1 }
-    for i in 0..n { if rows[i].id == id { at = i; break } }
-    for _ in 0..n {
-        at = (at + if back { n - 1 } else { 1 }) % n
-        if workspaces && !(Selection.of_row(rows[at].id) is .Some(.Workspace(_))) { continue }
-        if move s.target(rows[at].id, shown) is .Some(next) { return .Some(move next) }
-    }
-    .None
 }

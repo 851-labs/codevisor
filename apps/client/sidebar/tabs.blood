@@ -135,3 +135,19 @@ pub fn State.focus_id(s: State) -> ui.Id { s.list.focus_id() }
 pub fn State.select_tab(mut s: State, tab: Tab, now: u64) {
     if s.list.item(tab.key()).is_some() { s.list.select(tab.key(), now) }
 }
+
+/// Walk the rendered order, including New Chat only for row stepping.
+pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Out> {
+    let rows = s.list.items()
+    let id = if s.list.selected() is .Some(one) { one.to_owned() } else { shown.row_id() }
+    let n = rows.len
+    if n == 0 { return .None }
+    let at = if back { 0u64 } else { n - 1 }
+    for i in 0..n { if rows[i].id == id { at = i; break } }
+    for _ in 0..n {
+        at = (at + if back { n - 1 } else { 1 }) % n
+        if workspaces && !(Selection.of_row(rows[at].id) is .Some(.Workspace(_))) { continue }
+        if move s.target(rows[at].id, shown) is .Some(next) { return .Some(move next) }
+    }
+    .None
+}

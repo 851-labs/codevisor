@@ -239,6 +239,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             }
         }
         .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
+        .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
         .NewChat => s.show(.NewChat, now)
         .Open(id) => s.open(id, now)
         .NewTab(id) => {
