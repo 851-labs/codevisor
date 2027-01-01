@@ -8,14 +8,12 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, p: kit.Palet
         if own.machine != t.machine { return }
         let id = x.id.clone()
         let opts = kit.Dialog {
-            title: "Connect Chrome", confirm_title: "Done", symbol: client.icons.Icon.Browser.symbol()
+            header: .Setup, title: "Connect Chrome", confirm_title: "Done", symbol: client.icons.Icon.Plugins.symbol()
             cancel_title: if work is .Ready(.Connected, _) { "" } else { "Not Now" }
-            can_confirm: work is .Ready(.Connected, _), w: 460.0, position: .Top
+            can_confirm: work is .Ready(.Connected, _), w: kit.SETUP_WIDTH
         }
         kit.dialog(mut v, id, d, opts, p, { m => .Act(id.clone(), .Sheet(m)) }) { mut v, w =>
-            let bg = v.style(ui.Style { bg: .Some(p.content_background), radius: p.clamped_radius(12.0) })
-            let box = ui.Box { h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: bg }
-            v.col("steps", box) { mut v => work.steps(id, x.file, p, mut v) }
+            kit.setup_card(mut v, "steps", w, p) { mut v => work.steps(id, x.file, p, mut v) }
         }
         return
     }
@@ -31,17 +29,21 @@ fn Work.steps(s: Work, id: str, file: File, p: kit.Palette, mut v: ui.View<Msg>)
         }
         .Failed(action, reason) => row(id, reason, "Try Again", action, p, mut v)
         .Ready(.Connected, _) => {
-            v.row("connected", ui.Box { h: .Fixed(54.0), align: .Center }) { mut v =>
-                v.text("status", "Connected", v.style(ui.Style { color: .Some(p.green) }))
-            }
+            step("Open Chrome’s Extensions page", .Browser, "Opened", p, mut v)
+            kit.divider(mut v, "folder", p)
+            step("Drag the extension into Chrome", .Plugins, "Connected", p, mut v)
         }
         .Ready(status, _) => {
-            if status is .Development {
-                row(id, "Open Chrome’s Extensions page", "Open…", .Extensions, p, mut v)
+            if status is .Development | .Opened {
+                if status is .Opened { step("Open Chrome’s Extensions page", .Browser, "Opened", p, mut v) }
+                else { row(id, "Open Chrome’s Extensions page", "Open…", .Extensions, p, mut v) }
                 kit.divider(mut v, "folder", p)
                 file.draw(id, p, mut v)
-                kit.divider(mut v, "install", p)
-                row(id, "Open both for Load unpacked", "Set Up", .Install, p, mut v)
+                if file is .Idle | .Failed(_) {
+                    kit.divider(mut v, "install", p)
+                    row(id, "Open both for Load unpacked", "Set Up", .Install, p, mut v)
+                }
+                return
             }
             if status is .Replace {
                 row(id, "Remove the unpacked Codevisor extension first.", "Open Extensions", .Extensions, p, mut v)
@@ -53,7 +55,7 @@ fn Work.steps(s: Work, id: str, file: File, p: kit.Palette, mut v: ui.View<Msg>)
             let hint = if status is .Unavailable { "Install Chrome on this machine." }
             else if status is .Unsupported { "This server doesn’t support extension setup." }
             else { "Waiting for a connection…" }
-            if status is .Development | .Replace | .Store { kit.divider(mut v, "refresh", p) }
+            if status is .Replace | .Store { kit.divider(mut v, "refresh", p) }
             row(id, hint, "Check Again", .Check, p, mut v)
         }
     }
@@ -61,10 +63,29 @@ fn Work.steps(s: Work, id: str, file: File, p: kit.Palette, mut v: ui.View<Msg>)
 priv fn row(id: str, text: str, title: str, action: client.answers.BrowserAction, p: kit.Palette, mut v: ui.View<Msg>) {
     let box = ui.Box { h: .Hug, pad: ui.Insets.xy(0.0, 12.0), align: .Center, gap: 12.0 }
     v.row(title, box) { mut v =>
-        let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+        badge(.Browser, p, mut v)
+        let ink = v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_MEDIUM), color: .Some(p.label) })
         v.text_box("instruction", text, .Fill, .Hug, ink)
         let label = if action == .Extensions { "Open Extensions" } else { title.clone() }
         let button = kit.Button { accessibility_label: label }
         kit.button(mut v, "open", title, button, p, .Act(id.clone(), .Open(action)))
+    }
+}
+
+fn badge(icon: client.icons.Icon, p: kit.Palette, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(p.secondary.with_alpha(0.12)), radius: p.clamped_radius(8.0) })
+    let box = ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: bg }
+    v.row("icon", box) { mut v =>
+        v.system_symbol("symbol", icon.symbol().name(), 18.0, 15.0, ui.SYMBOL_MEDIUM, .Color { color: p.secondary })
+        v.decorative()
+    }
+}
+
+priv fn step(title: str, icon: client.icons.Icon, status: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.row(title, ui.Box { w: .Fill, h: .Fixed(54.0), align: .Center, gap: 12.0 }) { mut v =>
+        badge(icon, p, mut v)
+        let ink = v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_MEDIUM), color: .Some(p.label) })
+        v.text_box("instruction", title, .Fill, .Hug, ink)
+        kit.status_line(mut v, "status", client.icons.Icon.Done.symbol(), status, p.green, p)
     }
 }

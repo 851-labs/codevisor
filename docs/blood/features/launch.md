@@ -27,6 +27,12 @@ Two scratch servers exercised slow and unavailable local startup. While the loca
 
 The progress card uses Swift’s 440-point maximum width and 18-point indicators. Harnesses and recent projects use the longest list that fits, then a short list with the remaining count or just the total. The model check uses the live catalog and reports status without listing model names. The compiled mark keeps the icon visible when the app starts outside its source directory.
 
+## Setup sheets
+
+Chrome and Full Disk Access use the shared solid setup sheet and card. Chrome keeps the successful Opened step visible across connection checks. Done requires confirmation from the requesting machine. A folder action gives keyboard users an alternative to dragging the archive. Where the app cannot drag a file out, Set Up opens both locations for Load unpacked.
+
+Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise this sheet without installing anything. The sample simulates the connection. Native Chrome installation and the packaged Mac permission guide remain unverified.
+
 ## Left
 
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
@@ -38,9 +44,9 @@ The progress card uses Swift’s 440-point maximum width and 18-point indicators
 - [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.
 - [ ] (M) See what signing out of Claude Code would mean, transfer the login or choose Sign In or Not Now, and see progress without being asked twice.
 - [ ] (M) Start without Git, install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
-- [ ] (M) Grant Accessibility and Screen Recording when Computer Use asks, see changes on returning from Settings and restart when required. (waits for client-control)
+- [ ] (M) Grant Accessibility and Screen Recording when Computer Use asks, see changes on returning from Settings and restart when required. (waits for client-mac)
 - [ ] (M) Drag Codevisor into Full Disk Access or add it by keyboard, confirm the grant and restart or defer without repeated prompts. (waits for client-mac)
-- [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine.
+- [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine. (waits for client-mac)
 
 ## Parity check
 

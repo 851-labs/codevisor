@@ -23,6 +23,11 @@ test "only Chrome can settle its prompt and a stale response cannot affect a new
     event.changes = [.Request(question("first"))]
     s.receive(mut event)
     assert s.answered(client.answers.Event { id, result: .Ok(.Browser(.Development)) })
+    assert s.prompts[0].stage is .Open(_, _, .Ready(.Opened, .Resting))
+    let check = core.RequestId.new(6)
+    s.prompts[0].stage = .Open(here.clone(), sheet(), .Ready(.Opened, .Waiting(check)))
+    assert s.answered(client.answers.Event { id: check, result: .Ok(.Browser(.Development)) })
+    assert s.prompts[0].stage is .Open(_, _, .Ready(.Opened, .Resting))
     let c = ui.Cmds.new<Msg>()
     s.on(.Act("first", .Sheet(.Close(.Confirm))), .Some(here.clone()), mut c)
     assert s.showing(.Some(here.clone()))
