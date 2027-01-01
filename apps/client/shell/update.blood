@@ -51,13 +51,14 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             cmds.focus(s.surface)
         }
-        .Input(text) => {
+        .Input(text, mods) => {
             s.marked = ""
             let bytes = ""
             for ch in text.chars() {
                 let point = ch.to_u64().to_u32()
                 let code = std.text.from_scalar(point)
-                bytes.push(s.screen.key_event(.Letter(point), terminal.KeyMods {}, .Press, code))
+                let keys = terminal.KeyMods { shift: mods.shift }
+                bytes.push(s.screen.key_event(.Letter(point), keys, .Press, code))
             }
             s.send(move bytes)
         }

@@ -22,3 +22,15 @@ test "synchronization and shell boundaries survive arbitrary input chunks" {
     assert !t.modes().synchronized
     assert t.take_events() == [Event.Shell(.Prompt), .Shell(.Input), .Shell(.Running), .Shell(.Finished(.Some(2)))]
 }
+
+test "shifted Kitty keys report alternate code and text only as requested" {
+    let t = Terminal.new(40, 8)
+    let shift = KeyMods { shift: true }
+    assert t.key_event(.Letter('A'), shift, .Press, "A") == "A"
+    t.feed(b"\x1b[>31u")
+    assert t.key_event(.Letter('A'), shift, .Press, "A") == "\u{1b}[97:65;2;65u"
+    assert t.key_event(.Letter('a'), shift, .Repeat, "A") == "\u{1b}[97:65;2:2;65u"
+    assert t.key_event(.Letter('a'), shift, .Release, "") == "\u{1b}[97:65;2:3u"
+    t.feed(b"\x1b[=11u")
+    assert t.key_event(.Letter('A'), shift, .Press, "A") == "\u{1b}[97;2u"
+}

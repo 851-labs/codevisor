@@ -88,5 +88,14 @@ fn Keyboard.encode(k: Keyboard, key: Key, mods: KeyMods, phase: KeyPhase, text: 
         if number == 1 && end != "u" { return .Some("\u{1b}[$end") }
         return .Some("\u{1b}[$number$end")
     }
+    // A text commit may give the shifted letter while key-up gives the base letter.
+    // The host does not supply the physical layout. Only pair known ASCII letters.
+    if mods.shift && key is .Letter(_) {
+        let base = if number >= 'A' && number <= 'Z' { number + 32 } else { number }
+        if base >= 'a' && base <= 'z' {
+            let alternate = if k.flags & 4 != 0 { ":${base - 32}" } else { "" }
+            return .Some("\u{1b}[$base$alternate;$modifier$action$content$end")
+        }
+    }
     .Some("\u{1b}[$number;$modifier$action$content$end")
 }

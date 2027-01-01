@@ -97,7 +97,7 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
     let row = (std.num.max(0.0, e.y - PAD) / kit.cells.CODE_LINE_HEIGHT).to_u64()
     let at = terminal.Place { line: std.num.min(s.screen.end() - 1, s.first() + row), col }
     match move e.kind {
-        .Text { text } => .Send(.Input(text.clone()))
+        .Text { text } => .Send(.Input(text.clone(), mods))
         .Paste { text } => .Send(.Paste(text.clone()))
         .Composing { text, .. } => .Send(.Marked(text.clone()))
         .Focus => .Send(.Presence(.Focused)), .Blur => .Send(.Presence(.Visible))
