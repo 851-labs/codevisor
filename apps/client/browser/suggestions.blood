@@ -2,6 +2,12 @@ namespace client.browser
 
 enum Suggestions { Hidden, Requested, Results(Vec<client.web.Visit>, Option<u64>) }
 
+/// Only a completed navigation can replace the last page saved for this pane.
+pub fn State.completed_visit(s: State) -> Option<view client.web.Visit> {
+    if s.visit is .Some(v) { return .Some(v) }
+    .None
+}
+
 pub fn State.suggest(mut s: State, machine: str, mut history: client.web.History) -> bool {
     if move std.mem.take(mut s.visit) is .Some(v) { history.record(machine, v.address, v.title) }
     if !(s.suggestions is .Requested) { return false }

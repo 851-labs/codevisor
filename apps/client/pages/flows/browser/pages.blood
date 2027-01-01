@@ -7,6 +7,7 @@ pub fn State.browser_turn(
     -> bool needs { webview.Pages, client.web.Routes } {
     let links: Vec<(str, webview.Link)> = []
     let changed = false
+    let rows_changed = false
     let selected = s.selected
     let machine = s.machine.clone()
     for i in s.browser_tabs {
@@ -14,20 +15,40 @@ pub fn State.browser_turn(
         for leaf in mut s.tabs[i].leaves {
             if !(leaf.content is .Browser(_)) { continue }
             let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            let icon = part.icon
             if part.turn(mut window, shown && selected == i, machine, replies) {
                 for link in move part.take_links() { links.push((opener.clone(), move link)) }
-                let safe = client.web.shared(part.address)
-                leaf.title = if safe.is_some() { part.title.clone() } else { "Browser" }
-                leaf.descriptor = .Browser { address: safe ?? "" }
+                if part.completed_visit() is .Some(visit) {
+                    leaf.visited(visit.title, visit.address, mut s.edits)
+                    rows_changed = true
+                }
                 changed = true
             }
+            if icon != part.icon { rows_changed = true }
             if part.suggest(machine.text, mut visits) { changed = true }
             leaf.content = .Browser(move part)
         }
     }
-    if changed { s.refresh_strip() }
+    if rows_changed { s.refresh_strip() }
     for (source, link) in links { let _ = s.browser_link(source, link.url, link.background) }
     changed
+}
+
+// A private callback must leave both the saved address and the title untouched.
+fn Leaf.visited(mut l: Leaf, title: str, url: str, mut edits: client.pane_sync.Edits) {
+    let address = client.web.shared(url) ?? return
+    let name = if title.trim().is_empty() { "Browser" } else { title.clone() }
+    if l.descriptor is .Browser { address: previous } && previous == address {
+        // Keep a user rename and any existing favicon when only the initial title arrives.
+        if l.title == "Browser" && l.title != name {
+            if l.origin is .Shared(key) { edits.queue(key, .Name(name.clone())) }
+            l.title = move name
+        }
+        return
+    }
+    if l.origin is .Shared(key) { edits.queue(key, .Browser(name.clone(), address.clone())) }
+    l.title = move name
+    l.descriptor = .Browser { address }
 }
 
 /// Insert beside the source even if a different tab was selected while the link was opening.

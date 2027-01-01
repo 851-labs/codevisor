@@ -1,7 +1,7 @@
 namespace client.pages
 
 // Replay each field only against the value that was visible when it was edited.
-@derive(std.Json, Eq) enum Field { Name(str, str), Position(str, str) }
+@derive(std.Json, Eq) enum Field { Name(str, str), Position(str, str), Browser(str, str, str) }
 @derive(std.Json, Eq) pub struct PendingField {
     pub machine: client.workspaces.MachineId
     pub workspace: client.workspaces.WorkspaceId
@@ -19,6 +19,13 @@ pub fn State.collect_fields(s: State, mut rows: Vec<PendingField>) {
                 field: .Name(tab.stored_title.clone(), name.clone())
             })
         }
+        if tab.content is .Browser { address } && s.edits.browser(key) is .Some((title, url)) {
+            let before = client.web.shared(address) ?? ""
+            rows.push(PendingField {
+                machine: s.machine.clone(), workspace: s.id.clone(), pane: key.clone()
+                field: .Browser(before, title, url)
+            })
+        }
         let position = s.edits.position(key, tab.position)
         if position != tab.position {
             rows.push(PendingField {
@@ -34,7 +41,7 @@ pub fn State.resume_fields(mut s: State, rows: Vec<PendingField>) {
     let selected = s.selected_id().to_owned()
     for r in rows {
         if r.workspace != s.id || r.machine != s.machine { continue }
-        let (i, _) = s.locate(r.pane) ?? continue
+        let (i, leaf) = s.locate(r.pane) ?? continue
         let j = s.remote.find_index({ t => t.id.text == r.pane }) ?? continue
         match r.field {
             .Name(before, after) => {
@@ -42,6 +49,12 @@ pub fn State.resume_fields(mut s: State, rows: Vec<PendingField>) {
                     s.edits.queue(r.pane, .Name(after.clone()))
                     s.tabs[i].name = .Some(after.clone())
                 } else { s.tabs[i].name = .None }
+            }
+            .Browser(before, title, after) => if s.remote[j].content is .Browser { address }
+                && (client.web.shared(address) ?? "") == before {
+                let url = client.web.shared(after) ?? continue
+                s.tabs[i].leaves[leaf].visited(title, url, mut s.edits)
+                s.tabs[i].leaves[leaf].content = client.contents.State.new(.Browser { address: url.clone() })
             }
             .Position(before, after) => if s.remote[j].position == before {
                 s.edits.queue(r.pane, .Position(after.clone()))

@@ -1,0 +1,16 @@
+namespace client.pane_sync.live
+
+test "changing a browser page sends only the title and public metadata" {
+    let q = Question { change: client.pane_sync.Change {
+        workspace: client.workspaces.WorkspaceId { text: "workspace" }, pane: "page"
+        write: .Browser("Guide", "https://example.test/guide")
+    } }
+    let request = q.request()
+    assert request.method is .Patch
+    let body = std.json.decode<api.UpdateWorkspacePaneRequest>(request.body)?
+    assert body.title == .Some("Guide")
+    assert body.metadata == .Some(.Some(r#"{"url":"https://example.test/guide"}"#))
+    assert body.resource_id is .None && body.resource_kind is .None && body.position is .None
+    q.change.write = .Browser("Private title", "https://example.test/return?code=private")
+    assert !q.request().body.contains("private") && !q.request().body.contains("Private")
+}

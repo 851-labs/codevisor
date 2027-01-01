@@ -75,6 +75,7 @@ pub fn State.turn(
             if replies[i].route is .Fixture {
                 s.load = .Sample
                 s.title = if s.address == "http://localhost:3000/" { "Emoji picker" } else { "Sample page" }
+                s.visit = .Some(client.web.Visit { address: s.address.clone(), title: s.title.clone() })
             } else { s.load = .Unavailable(-2) }
             return true
         }

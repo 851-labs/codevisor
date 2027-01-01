@@ -341,3 +341,55 @@ test "restart keeps the last browser address on this device and skips sign-in ca
     let private = s.device_layout() ?? return assert false
     assert !private.contains("secret")
 }
+
+test "reopening a shared browser uses the last public visit even before its acknowledgement" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .Browser { address: "https://example.test/start" }
+    let s = State.new(w)
+    let url = "https://example.test/guide"
+    s.tabs[0].leaves[0].visited("Guide", url, mut s.edits)
+    s.tabs[0].leaves[0].visited("Private title", "https://example.test/return?code=private", mut s.edits)
+    let rows: Vec<PendingField> = []
+    s.collect_fields(mut rows)
+    let text = std.json.encode(rows)
+    assert rows.len() == 1 && !text.contains("private") && !text.contains("Private")
+    let again = State.new(w)
+    again.resume_fields(rows)
+    assert again.title() == "Guide"
+    assert again.tabs[0].leaves[0].content is .Browser(b) && b.address == url
+    w.tabs[0].position = "new"
+    again.reconcile(w, 1)
+    assert again.title() == "Guide" && again.edits.has_fields()
+    w.tabs[0].content = .Browser { address: url.clone() }
+    w.tabs[0].title = "Guide"
+    again.reconcile(w, 2)
+    assert !again.edits.has_fields()
+    w.tabs[0].content = .Browser { address: "https://example.test/newer" }
+    let latest = State.new(w)
+    latest.resume_fields(rows)
+    assert !latest.edits.has_fields()
+    assert latest.tabs[0].leaves[0].content is .Browser(b) && b.address == "https://example.test/newer"
+}
+
+test "the first browser visit may finish before the new pane appears in navigation" {
+    let w = scratch_workspace()
+    let s = State.new(w)
+    assert s.browser_link("a", "https://example.test/first", false)
+    let id = s.selected_id().to_owned()
+    let pane = s.tabs[1].panes.focused()
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.Publishing(id, pane, "browser", core.RequestId.new(5)), mut c)
+    let url = "https://example.test/redirect"
+    s.tabs[1].leaves[0].visited("Redirect", url, mut s.edits)
+    assert !s.edits.has_fields()
+    w.tabs.push(client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "browser" }, title: "Browser"
+        content: .Browser { address: "https://example.test/first" }
+    })
+    s.reconcile(w, 1)
+    assert s.edits.browser("browser") == .Some(("Redirect", url.clone()))
+    w.tabs[1].content = .Browser { address: url.clone() }
+    w.tabs[1].title = "Redirect"
+    s.reconcile(w, 2)
+    assert !s.edits.has_fields() && s.title() == "Redirect"
+}
