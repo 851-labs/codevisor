@@ -17,7 +17,7 @@ fn Commands.new() -> Commands {
 /// One line for each, by where it is in the menu bar.
 @derive(Copy, Eq, Show, std.Variants) enum Command {
     Back, Forward, NextRow, PreviousRow
-    Bots, Code, NewBot, ArchiveBot, NewProject, NewChat, NewTab, Close, CloseWindow
+    Bots, Code, NewBot, ArchiveBot, ArchiveWorkspace, NewProject, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
     FindChat, FindNext, FindPrevious
@@ -29,6 +29,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
     let (id, title) = match c {
         .Back => ("history.back", "Back"), .Forward => ("history.forward", "Forward")
         .NextRow => ("sidebar.next", "Next Sidebar Item"), .PreviousRow => ("sidebar.previous", "Previous Sidebar Item")
+        .ArchiveWorkspace => ("workspace.archive", "Archive Workspace")
         .NewBot => ("bot.new", "New Bot"), .ArchiveBot => ("bot.archive", "Archive Bot")
         .Bots => ("bots", "Show Bots"), .Code => ("code", "Show Code")
         .NewProject => ("project.new", "New Project…")
@@ -62,7 +63,7 @@ priv fn Command.mac_keys(c: Command) -> (str, str) {
     let usual = match c {
         .Back => "cmd+[", .Forward => "cmd+]"
         .PreviousRow => "shift+cmd+[", .NextRow => "shift+cmd+]"
-        .NewBot => "", .ArchiveBot => "shift+cmd+a"
+        .NewBot => "", .ArchiveBot | .ArchiveWorkspace => "shift+cmd+a"
         .Bots => "opt+cmd+left", .Code => "opt+cmd+right"
         .NewProject => ""
         .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
@@ -84,7 +85,7 @@ priv fn Command.pc_keys(c: Command) -> (str, str) {
     match c {
         .Back => ("cmd+[", "cmd+["), .Forward => ("cmd+]", "cmd+]")
         .PreviousRow => ("shift+cmd+[", "shift+cmd+["), .NextRow => ("shift+cmd+]", "shift+cmd+]")
-        .NewBot => ("", ""), .ArchiveBot => ("shift+cmd+a", "")
+        .NewBot => ("", ""), .ArchiveBot | .ArchiveWorkspace => ("shift+cmd+a", "")
         .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
         .NewProject => ("", "")
         .NewChat => ("cmd+n", "shift+cmd+n"), .NewTab => ("cmd+t", "shift+cmd+t")
@@ -113,7 +114,8 @@ fn Command.place(c: Command) -> str {
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
         .Back | .Forward => "navigation"
-        .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot
+        .ArchiveBot => "bots", .ArchiveWorkspace => "workspace"
+        .NextRow | .PreviousRow | .NewProject | .NewBot
         | .Bots | .Code | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .SplitRight
         | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
@@ -131,7 +133,9 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
         ("View", [Command.ShowCommands, .Bots, .Code, .ToggleSidebar, .ToggleInspector])
         ("Splits", [Command.SplitRight, .SplitDown, .NextPane, .PreviousPane])
-        ("Workspaces", [Command.Back, .Forward, .NextRow, .PreviousRow, .NextWorkspace, .PreviousWorkspace])
+        ("Workspaces", [
+            Command.ArchiveWorkspace, .Back, .Forward, .NextRow, .PreviousRow, .NextWorkspace, .PreviousWorkspace
+        ])
     ]
 }
 fn Command.id(c: Command) -> str { c.for_kit().id }
@@ -155,7 +159,7 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .NewTab => .Some(.NewTab), .Close => .Some(.Close), .SplitRight => .Some(.SplitRight)
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
-        .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot
+        .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
         | .Bots | .Code | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .NextWorkspace
         | .PreviousWorkspace | .Settings | .Quit => .None
     }
@@ -167,7 +171,7 @@ priv fn Command.closes_settings(c: Command) -> bool {
         // They are for what is behind the settings, so they don't run at all.
         .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
-        .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot
+        .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
         | .Bots | .Code | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown
         | .NextPane
         | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace => true
@@ -180,9 +184,10 @@ priv fn State.can_run(s: State, c: Command) -> bool {
     if c is .Back { return s.history.back.any({ d => s.can_visit(d) }) }
     if c is .Forward { return s.history.forward.any({ d => s.can_visit(d) }) }
     if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
-        return s.side is .Bots || s.page_index().is_some()
+        return s.side is .Bots || s.shown is .Archived(_) || s.page_index().is_some()
     }
-    if s.side is .Bots && (c is .NextTab | .PreviousTab) { return true }
+    if (s.side is .Bots || s.shown is .Archived(_)) && (c is .NextTab | .PreviousTab) { return true }
+    if c is .ArchiveWorkspace { return s.side is .Code && s.shown is .Workspace(_) }
     if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
     if s.settings is .Some(_) && !c.place().is_empty() { return false }
@@ -222,12 +227,19 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
         return s.perform(if c is .NextRow { .NextTab } else { .PreviousTab }, mut cmds)
     }
+    if s.side is .Code && s.shown is .Archived(_) && (c is .NextTab | .PreviousTab) {
+        return s.sidebar.cycle(s.known, c is .PreviousTab)
+    }
     if c.page_action() is .Some(action) && s.page_index() is .Some(i) { return s.run_in_page(i, action, mut cmds) }
     match c {
         .Back | .Forward => {}
         .NextRow | .PreviousRow => {
             if s.side is .Bots { s.bots.step(c is .PreviousRow, now) }
             else { s.step_sidebar(c is .PreviousRow, false, mut cmds) }
+        }
+        .ArchiveWorkspace => if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(w) {
+            let change = client.sidebar.edit(w, .Archive)
+            s.handle(.Sidebar(.Edit(move change)), mut cmds)
         }
         .ArchiveBot => s.bots.begin(.Archive)
         .NewBot | .Bots => {
@@ -282,7 +294,8 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         kit.add_app_menu_items(mut a) { mut a => s.add_items(mut a, [Command.Quit]) }
     }
     m.menu("File") { mut f =>
-        s.add_items(mut f, [Command.NewBot, Command.ArchiveBot])
+        let archive = if s.side is .Bots { Command.ArchiveBot } else { Command.ArchiveWorkspace }
+        s.add_items(mut f, [Command.NewBot, archive])
         s.add_items(mut f, [Command.NewProject, .NewChat, .NewTab, Command.Save, Command.Close, Command.CloseWindow])
     }
     m.menu("Edit") { mut e =>
@@ -326,10 +339,11 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
 /// Where the keyboard is, in the words of `Command.place`.
 fn State.places(s: State) -> Vec<str> {
     if s.settings is .Some(_) { return [] }
+    if s.side is .Bots { return ["navigation", "bots"] }
     let i = s.page_index() ?? return ["navigation"]
     match s.pages[i].place() {
-        .Chat => ["chat", "navigation"]
-        .Shell => ["shell", "navigation"], .Editor => ["editor", "navigation"]
-        .Review => ["review", "navigation"], .Other => ["navigation"]
+        .Chat => ["chat", "navigation", "workspace"]
+        .Shell => ["shell", "navigation", "workspace"], .Editor => ["editor", "navigation", "workspace"]
+        .Review => ["review", "navigation", "workspace"], .Other => ["navigation", "workspace"]
     }
 }

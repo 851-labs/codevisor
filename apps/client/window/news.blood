@@ -51,6 +51,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     else if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
     for e in move client.chats.Chats.take_events() {
+        if move s.sidebar.history_event(e) is .Some(m) { out.push(.Sidebar(move m)) }
         for m in move s.bots.chat_events(e) { out.push(.Bots(move m)) }
         events.push(.Chat(move e))
     }
@@ -60,6 +61,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
     for event in move client.workspaces.Filing.take_events() { out.push(.Sidebar(.Answer(move event))) }
     if move s.sidebar.ask(s.known) is .Some(m) { out.push(.Sidebar(move m)) }
+    if s.side is .Code && move s.sidebar.ask_reader() is .Some(m) { out.push(.Sidebar(move m)) }
     let bots = client.workspaces.Bots.take_events()
     if !bots.is_empty() { out.push(.Bots(.Answers(move bots))) }
     for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
@@ -113,6 +115,10 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     let is_gone = s.shown is .Workspace(id) && s.known.workspace(id) is .None
     if rows { s.sidebar.show(s.known, s.shown, now) }
     if is_gone { s.show(.NewChat, now) }
+    if s.shown is .Archived(id) && client.sidebar.archived(s.known, id).is_none() {
+        let key = id.clone()
+        if s.known.workspace(key).is_some() { s.open(key, now) } else { s.show(.NewChat, now) }
+    }
 }
 
 priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: client.workspaces.Recovery) {

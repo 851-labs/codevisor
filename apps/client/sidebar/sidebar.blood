@@ -2,6 +2,7 @@
 namespace client.sidebar
 
 pub enum Msg {
+    History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
     Reveal(client.workspaces.WorkspaceId)
     SelectTab(Tab), CloseTab(Tab), RenameRow(str), NewTab(client.workspaces.WorkspaceId)
@@ -13,6 +14,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
     .Reveal(id.clone())
 }
 pub enum Out {
+    Archived(client.workspaces.WorkspaceId)
     Saved(client.workspaces.WorkspaceChange)
     Updates, NewChat, Open(client.workspaces.WorkspaceId)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
@@ -21,9 +23,13 @@ pub enum Out {
 pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 
 /// What is open in the window, which the list shows selected.
-@derive(Eq, Show) pub enum Selection { NewChat, Workspace(client.workspaces.WorkspaceId) }
+@derive(Eq, Show) pub enum Selection {
+    NewChat, Workspace(client.workspaces.WorkspaceId), Archived(client.workspaces.WorkspaceId)
+}
 
 pub struct State {
+    priv reader: Option<Reader> = .None
+    priv archive: Archive = .Closed
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
     priv expanded: Vec<client.workspaces.WorkspaceId> = []
@@ -62,6 +68,8 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
 }
 /// Changing pages normally only moves the highlight. Rebuild only to reveal a folded destination.
 pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
+    if selection is .Archived(key) { return s.reveal_archive(known, key, now) }
+    s.reader = .None
     let id = selection.row_id()
     if s.family.revealed is .Some(old) && selection != .Workspace(old.clone()) {
         s.show(known, selection, now)
@@ -84,6 +92,14 @@ pub fn State.on(
     mut s: State, move m: Msg, known: client.workspaces.Snapshot, selection: Selection, mut cmds: ui.Cmds<Msg>
 ) -> Option<Out> {
     let m = match move m {
+        .History(id, inner) => {
+            s.on_history(id, move inner, mut cmds)
+            return .None
+        }
+        .Cycle(back) => {
+            s.cycle(known, back)
+            return .None
+        }
         .Reveal(id) => return .Some(.Open(move id))
         .SelectTab(tab) => return .Some(.Tab(move tab, .Open))
         .CloseTab(tab) => return .Some(.Tab(move tab, .Close))
@@ -132,6 +148,20 @@ pub fn State.on(
         s.list.on(move m, mut c)
     }
     match move event {
+        .Some(.Selected { id: "archive-more", .. }) => {
+            if s.archive is .Open(n) { s.archive = .Open(n + 10) }
+            s.show(known, selection, cmds.now())
+        }
+        .Some(.ActionPressed { id, action: "Restore" }) => {
+            if Selection.of_row(id) is .Some(.Archived(key)) && archived(known, key) is .Some(w) {
+                s.begin(known, edit(w, .Restore))
+                s.show(known, selection, cmds.now())
+            }
+        }
+        .Some(.Toggled("archive")) => {
+            s.archive = if s.archive is .Closed { .Open(10) } else { .Closed }
+            s.show(known, selection, cmds.now())
+        }
         .Some(.Selected { id: "retry-filing", .. }) => {
             s.groups.on(.Retry)
             s.show(known, selection, cmds.now())
@@ -181,6 +211,13 @@ pub fn State.on(
         }
         .Some(.Menu(key)) => {
             let menu = ui.Menu.new<Msg>()
+            if key is .Some(row) && Selection.of_row(row) is .Some(.Archived(id)) {
+                if archived(known, id) is .Some(w) && !s.busy(id) {
+                    menu.item("Restore", .Edit(edit(w, .Restore)))
+                    cmds.context_menu_at(s.list.menu_id(key), move menu)
+                }
+                return .None
+            }
             if key is .Some(row) && s.tab(row) is .Some(tab) {
                 menu.item("Open Tab", .SelectTab(tab.clone()))
                 menu.item("Rename Tab…", .RenameRow(row.clone()))

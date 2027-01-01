@@ -195,7 +195,7 @@ test "on every system a key does one thing in each place, and leaves alone what 
     for style in ui.KeyStyle.values() {
         let all = [c.for_kit_with(style) for c in Command.values()]
         let keymap = kit.commands.Keymap.new(all)
-        for place in ["", "navigation", "shell", "editor", "review", "chat"] {
+        for place in ["", "navigation", "shell", "editor", "review", "chat", "bots", "workspace"] {
             let now: Vec<str> = if place.is_empty() { [] } else { [place.clone(), "navigation"] }
             let taken: Set<str> = Set.new()
             for c in Command.values() {
@@ -761,5 +761,28 @@ test "the chat find commands stay in the selected pane and Escape gives the keyb
         press(mut d, .FindPrevious)
         d.key(.Escape)
         assert !d.shows("Next Match") && d.focused_name().starts_with("Message")
+    }
+}
+
+test "archive, read without a composer, cycle tabs and restore" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace_by_id(mut d)
+        press(mut d, .ArchiveWorkspace)
+        deliver_bots(mut d)
+        assert d.shows("Archived")
+        assert !d.shows("Add skin tones to the picker, archived")
+        d.click("Archived")
+        rest(mut d)
+        d.click("Add skin tones to the picker, archived")
+        deliver_bots(mut d)
+        assert d.shows("Restore") && !d.shows("Message")
+        press(mut d, .NextTab)
+        rest(mut d)
+        assert d.shows("Terminal Ended")
+        d.click("Restore")
+        deliver_bots(mut d)
+        assert d.page.state.title() == "Add skin tones to the picker"
+        assert !d.shows("Archived")
     }
 }

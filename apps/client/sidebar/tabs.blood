@@ -81,7 +81,7 @@ pub fn State.follow(
 fn State.target(s: State, id: str) -> Option<Out> {
     if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Open)) }
     Selection.of_row(id).map({ move one => match move one {
-        .NewChat => Out.NewChat, .Workspace(key) => Out.Open(key)
+        .NewChat => Out.NewChat, .Workspace(key) => Out.Open(key), .Archived(key) => Out.Archived(key)
     } })
 }
 

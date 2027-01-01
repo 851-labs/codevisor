@@ -9,7 +9,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     s.refresh_menu_bar(mut cmds)
 }
-priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
         .Start => {}
@@ -56,6 +56,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             let old = s.destination()
             let .Some(target) = move out else { return }
+            let answered = target is .Saved(_)
             let focus = enter && target is .Open(_)
             s.visit(move target, mut cmds)
             if focus && s.page_index() is .Some(i) {
@@ -63,6 +64,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 let tab = s.pages[i].selected_id().to_owned()
                 s.handle(.Page(move id, .Tab(.Select(move tab))), mut cmds)
             }
+            if answered { return }
             if browse { cmds.focus(s.sidebar.focus_id()) }
             else if s.shown is .NewChat { s.draft.focus(mut cmds) }
             s.record(old)
@@ -145,9 +147,15 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
 fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move target {
+        .Archived(id) => {
+            if client.sidebar.archived(s.known, id).is_some() { s.side = .Code; s.show(.Archived(move id), now) }
+        }
         .Saved(change) => {
             client.sidebar.apply_change(mut s.known, change)
             s.sidebar.show(s.known, s.shown, now)
+            if change.edit is .Restore && s.shown == .Archived(change.workspace.clone()) {
+                s.open(change.workspace, now)
+            }
             if change.edit is .Archive {
                 s.pages.retain { page => page.id() != change.workspace }
                 if s.shown == .Workspace(change.workspace.clone()) { s.show(.NewChat, now) }
