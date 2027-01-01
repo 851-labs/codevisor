@@ -579,7 +579,8 @@ test "adding a folder on the selected machine keeps the draft" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.type_text("Check emoji search")
     d.send_msg(.Run("project.new"))
-    d.click("This Mac")
+    rest(mut d)
+    d.click("Add project on This Mac")
     provide { client.samples.Everything } {
         for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         d.click("Choose Folder…")
@@ -600,7 +601,8 @@ test "adding a folder on the selected machine keeps the draft" {
 test "clone access, a sign-in code and a background result all keep the same target" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.send_msg(.Run("project.new"))
-    d.click("This Mac")
+    rest(mut d)
+    d.click("Add project on This Mac")
     provide { client.samples.Everything } {
         for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         d.click("Clone Repository…")
@@ -610,6 +612,9 @@ test "clone access, a sign-in code and a background result all keep the same tar
         d.click("Sign In")
         for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Copy Code") && d.shows("DEMO-CODE")
+        d.click("Open in Browser")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Open Again") && d.shows("Copy Code")
         d.advance_ms(1200)
         for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Cloning repository…")
@@ -805,4 +810,21 @@ test "the first selection addresses the new chat by ID even with other tabs" {
     let absent = client.workspaces.ChatId { text: "unrelated" }
     assert page.chat_message(absent, msg.clone()) is .None
     assert page.chat_message(id, move msg) is .Some(.Content { tab, .. }) && tab == space.tabs[0].id.text
+}
+
+test "canceling project selection returns typing to the same draft" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.type_text("Check")
+    d.send_msg(.Run("project.new"))
+    rest(mut d)
+    d.key(.Tab)
+    d.key(.Escape)
+    rest(mut d)
+    assert d.focused_name().starts_with("Message")
+    d.type_text(" search")
+    d.key(.Enter)
+    provide { client.samples.Everything } {
+        for _ in 0..14 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    assert d.page.state.title() == "Check search"
 }

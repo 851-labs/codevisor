@@ -6,11 +6,14 @@ pub enum Clone {
     Queued(Repository, client.projects.Git)
     Waiting(Repository, client.projects.Git, core.RequestId)
     SignIn(Repository, str)
-    Authorizing(Repository, api.GitAuthFlow)
+    Authorizing(Repository, Login)
     Copying(Repository, str, Option<api.ProjectCloneProgress>)
     Failed(Repository, str)
 }
-pub enum CloneMsg { Publish, Toggle(str), Url(str), Name(str), Start, Login, Copy, Check(str), Edit }
+pub enum CloneMsg {
+    Publish, Toggle(str), Url(str), Name(str), Start, Login, Copy, Check(str), Edit
+    Verify(Verification), Polling(core.RequestId)
+}
 
 fn host(url: str) -> Option<str> {
     let source = std.text.trim(url)
@@ -56,12 +59,21 @@ fn clone_step(move s: Clone, move m: CloneMsg, mut c: ui.Cmds<Msg>) -> Clone {
         (.Editing(r), .Name(t)) => { r.name = move t; .Editing(move r) }
         (.Editing(r), .Start) | (.Failed(r, _), .Start) => r.begin()
         (.SignIn(r, host), .Login) => .Queued(move r, .Login(move host))
-        (.Authorizing(r, flow), .Copy) => {
-            if flow.user_code is .Some(code) { c.copy_text(code.clone()) }
-            .Authorizing(move r, move flow)
+        (.Authorizing(r, login), .Copy) => {
+            if login.flow.user_code is .Some(code) { c.copy_text(code.clone()) }
+            .Authorizing(move r, move login)
         }
-        (.Authorizing(r, flow), .Check(id)) => {
-            if flow.id == id { .Queued(move r, .Attempt(move id)) } else { .Authorizing(move r, move flow) }
+        (.Authorizing(r, login), .Check(id)) => {
+            if login.flow.id == id && login.poll is .Resting { login.poll = .Due }
+            .Authorizing(move r, move login)
+        }
+        (.Authorizing(r, login), .Polling(id)) => {
+            if login.poll is .Due { login.poll = .Checking(id) }
+            .Authorizing(move r, move login)
+        }
+        (.Authorizing(r, login), .Verify(m)) => {
+            login.on(move m)
+            .Authorizing(move r, move login)
         }
         (.Copying(r, job, progress), .Check(id)) => {
             if id == job { .Queued(move r, .Check(move id)) } else { .Copying(move r, move job, move progress) }
@@ -95,7 +107,7 @@ fn Repository.receive(r: Repository, answer: client.projects.GitAnswer, mut c: u
             .Complete => r.clone_request()
             .Starting | .Waiting => {
                 c.after(std.time.millis(1000), .Git(.Check(flow.id.clone())))
-                .Authorizing(r.clone(), flow.clone())
+                .Authorizing(r.clone(), Login { flow: flow.clone() })
             }
             .Cancelled | .Error | .Unrecognized(_) => .Failed(r.clone(), "Sign-in didn’t finish. Try again.")
         }
