@@ -108,6 +108,7 @@ typedef struct MacShell {
     uint32_t           own_keys[OWN_KEYS_MAX];
     uint32_t           own_key_n;
     bool               holds_keys;       // The app waits for the next key of a sequence.
+    bool               raw_keys;         // And none of them becomes text: it passes them on to another computer.
     // It shows a sheet that Metal draws.
     bool               draws_sheet;
     bool               unified_toolbar;
@@ -394,12 +395,13 @@ static inline void shell_borrow_cleanup(MacShell **sp) {
 
 // The numbers of `text_input.blood`. The editor with the keyboard holds a secret.
 #define UI_SECRET_INPUT 0xFFFFFFFFu
-// ui.IME_CAN_UNDO, ui.IME_CAN_REDO, ui.IME_READ_ONLY, ui.IME_HOLDS_KEYS, ui.IME_COMMANDS and ui.IME_ELSEWHERE, in
-// UiImeCursor.active.
+// ui.IME_CAN_UNDO, ui.IME_CAN_REDO, ui.IME_READ_ONLY, ui.IME_HOLDS_KEYS, ui.IME_COMMANDS, ui.IME_ELSEWHERE
+// and ui.IME_RAW_KEYS, in UiImeCursor.active.
 #define UI_IME_CAN_UNDO 2u
 #define UI_IME_HOLDS_KEYS 16u
 #define UI_IME_COMMANDS 32u
 #define UI_IME_ELSEWHERE 64u
+#define UI_IME_RAW_KEYS 128u
 #define UI_IME_CAN_REDO 4u
 #define UI_IME_READ_ONLY 8u
 
@@ -3107,6 +3109,23 @@ static uint32_t translate_mods(NSEventModifierFlags flags) {
     return m;
 }
 
+static bool is_printable_key_scalar(uint32_t ch);
+// A key as it is on the keyboard, for an app that passes it on. One that types nothing by itself, such as a dead key,
+// still needs a name: the private letter of its place.
+static void push_raw_key(MacShell *s, NSEvent *e, uint32_t kind, uint64_t ts) {
+    uint32_t mods = translate_mods(e.modifierFlags);
+    if (e.modifierFlags & NSEventModifierFlagCapsLock) mods |= UI_MOD_CAPS_LOCK;
+    if (e.modifierFlags & NSEventModifierFlagFunction) mods |= UI_MOD_FUNCTION;
+    int32_t name = 0;
+    if (kind != UI_EV_MODS) {
+        if (kind == 7u && e.isARepeat) mods |= UI_MOD_REPEAT;
+        name = named_key_code(e.keyCode);
+        uint32_t letter = name ? 0u : chord_key(e);
+        if (!name) name = is_printable_key_scalar(letter) ? (int32_t)letter : 0xE000 + (int32_t)e.keyCode;
+    }
+    inbox_push(s, (HostEvent){ .kind = kind, .mods = mods, .a = name, .b = kind == UI_EV_MODS ? 0 : (int32_t)e.keyCode, .t_ns = ts });
+}
+
 static uint32_t encode_scroll_phase(NSEventPhase phase) {
     if (phase == NSEventPhaseNone)      return UI_WHEEL_PHASE_NONE;
     if (phase & NSEventPhaseCancelled)  return UI_WHEEL_PHASE_CANCELLED;
@@ -3668,10 +3687,12 @@ static uint64_t blood_ui_poll_impl(
                             tl_live_poll.in_appkit_send = false;
                             if (!by_menu) dst = borrow_shell(dst_handle);
                         }
-                        bool by_ime = false;
+                        bool raw = dst && !by_menu && dst->raw_keys;
+                        if (raw) push_raw_key(dst, e, 7u, ts);
+                        bool by_ime = raw;
                         uint32_t confirmed = 0u;
                         bool commands = false;
-                        if (dst && !by_menu && dst->metal_view) {
+                        if (dst && !by_menu && !raw && dst->metal_view) {
                             pthread_mutex_lock(&dst->mu);
                             bool elsewhere = (dst->ime_cursor.active & UI_IME_ELSEWHERE) != 0u;
                             bool bound = dst->ime_cursor.active != 0u && !elsewhere && is_bound(e);
@@ -3747,6 +3768,8 @@ static uint64_t blood_ui_poll_impl(
                             tl_live_poll.in_appkit_send = true;
                             [NSApp sendEvent:e];
                             tl_live_poll.in_appkit_send = false;
+                        } else if (dst->raw_keys) {
+                            push_raw_key(dst, e, UI_EV_KEY_UP, ts);
                         } else {
                             uint32_t mods = translate_mods(e.modifierFlags);
                             int32_t named = named_key_code(e.keyCode);
@@ -3760,7 +3783,8 @@ static uint64_t blood_ui_poll_impl(
                         }
                     } else if (t == NSEventTypeFlagsChanged) {
                         uint32_t mods = translate_mods(e.modifierFlags);
-                        inbox_push(dst, (HostEvent){ .kind = UI_EV_MODS, .mods = mods, .a = 0, .b = 0, .t_ns = ts });
+                        if (dst->raw_keys) push_raw_key(dst, e, UI_EV_MODS, ts);
+                        else inbox_push(dst, (HostEvent){ .kind = UI_EV_MODS, .mods = mods, .a = 0, .b = 0, .t_ns = ts });
                         // Input methods listen for it too: a tap on Shift switches between Chinese and Latin letters.
                         end_shell_borrow(dst);
                         dst = NULL;
@@ -4794,7 +4818,8 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     }
     UiImeCursor next = cursor[0];
     bool holds_keys = (next.active & UI_IME_HOLDS_KEYS) != 0u;
-    next.active &= ~UI_IME_HOLDS_KEYS;
+    bool raw_keys = holds_keys && (next.active & UI_IME_RAW_KEYS) != 0u;
+    next.active &= ~(UI_IME_HOLDS_KEYS | UI_IME_RAW_KEYS);
     bool deactivated = false;
     pthread_mutex_lock(&s->mu);
     // A new `pad` means the app took the marked text itself, so the input method starts afresh.
@@ -4805,6 +4830,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
     bool elsewhere = next.x != last.x || next.y != last.y || next.w != last.w || next.h != last.h;
     s->ime_cursor = next;
     s->holds_keys = holds_keys;
+    s->raw_keys = raw_keys;
     if (next.active == 0u || taken) {
         ui_ime_buf_clear(&s->ime_preedit);
         s->ime_preedit_sel_start = 0u;

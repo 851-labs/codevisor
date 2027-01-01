@@ -105,7 +105,7 @@ priv fn Viewer.follow(
             .Request(job) => {
                 match job {
                     .Open(_) | .Close => return
-                    .ReceiveCopies(_) | .ReadClipboard | .SendClipboard | .System(_) => {}
+                    .ReceiveCopies(_) | .ReadClipboard | .SendClipboard | .System(_) | .Mac(_, _) => {}
                     .Control => v.control()?
                     .Release => {
                         v.socket.send_text(r#"{"type":"release"}"#) ?? fail End.Interrupted
@@ -133,7 +133,8 @@ priv fn Viewer.follow(
                     .Ok(.Picture) => {
                         number += 1
                         if number == 1 { line.post(.Connection(v.connection.clone())) }
-                        let picture = client.desktops.Event.Picture { frame: .Pixels(v.decoder.picture.clone()), number }
+                        let frame = client.desktops.Frame.Pixels(v.decoder.picture.clone())
+                        let picture = client.desktops.Event.Picture { frame, number }
                         line.post_latest(move picture, { old => old is .Picture { .. } })
                     }
                     .Ok(.Cursor(x, y, shape)) => {

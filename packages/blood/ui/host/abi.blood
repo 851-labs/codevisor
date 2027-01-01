@@ -10,6 +10,9 @@ pub const QUIT_APP: u32 = 1u32
 
 /// This key just confirmed marked text. A submitting editor can reserve Return for that confirmation.
 pub const MOD_CONFIRMED: u32 = 32u32
+/// Only with `IME_RAW_KEYS`.
+pub const MOD_CAPS_LOCK: u32 = 64u32
+pub const MOD_FUNCTION: u32 = 128u32
 
 /// Dock/app reopen event kind (`UI_EV_REOPEN` in `ui_host_abi.h`).
 /// `mods` bit 0 and `a` are `1` when visible windows exist, `0` otherwise.
@@ -244,6 +247,8 @@ pub const IME_COMMANDS: u32 = 32u32
 /// A button has the keyboard, and letters go to this editor. Only they are for the input method, so that Space and Return
 /// still press the button.
 pub const IME_ELSEWHERE: u32 = 64u32
+/// With `IME_HOLDS_KEYS`: none of them becomes text, and Caps Lock and fn come with them.
+pub const IME_RAW_KEYS: u32 = 128u32
 
 /// `ImeCursor.active` for an editor with these steps to take back and to repeat.
 @budget(max_heap_allocs: 0)

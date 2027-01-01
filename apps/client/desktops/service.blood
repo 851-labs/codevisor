@@ -8,7 +8,19 @@ pub service Desktops {
     fn take_events() -> Vec<Event>
 }
 @derive(Copy, Eq) pub enum SystemKey { Apps, MissionControl, Desktop }
+/// A place in the picture, from 0 to 1 in both directions.
+@derive(Copy, Eq, Show) pub struct Spot { pub x: f64, pub y: f64 }
+/// What the host of a Mac does for the person. Keys are virtual key codes of a Mac.
+@derive(Eq, Show) pub enum MacAction {
+    Move(Spot)
+    Button { at: Spot, button: u8, down: bool, clicks: u8 }
+    Scroll { at: Spot, x: i32, y: i32 }
+    Key { code: u16, down: bool, again: bool }
+    Text(str)
+}
 pub enum Request {
+    /// With the modifiers that are held: Shift 1, Control 2, Option 4, Command 8, Caps Lock 16, fn 32.
+    Mac(MacAction, u8)
     SendClipboard, ReadClipboard, ReceiveCopies(bool), Open(client.workspaces.MachineId), Close, Control, Release
     System(SystemKey)
     Pointer(u8, u16, u16), Key(u32, bool), Clipboard(str), Resize(u16, u16)

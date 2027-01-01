@@ -720,8 +720,7 @@ pub struct Shown {
     /// True when any live node in this committed frame declares `hover_opacity` or `pressed_opacity`.
     priv has_state_opacity: bool = false
     cancel_ime: bool = false
-    /// Every key comes to a `View.any_key` or `View.hold_keys` that no dialog covers.
-    holds_keys: bool = false
+    key_hold: KeyHold = .Free
     moving: bool = false
     /// A sprung scroll is still settling, whatever any other track is doing.
     scrolling: bool = false
@@ -832,7 +831,7 @@ pub fn Shown.clear(mut s: ui.engine.Shown) {
     s.has_hover_effects = false
     s.has_state_opacity = false
     s.cancel_ime = false
-    s.holds_keys = false
+    s.key_hold = .Free
     s.moving = false
     s.scrolling = false
     s.drifting = .Not

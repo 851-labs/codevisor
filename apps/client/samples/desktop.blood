@@ -103,7 +103,8 @@ priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Requ
         .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
         .Clipboard(text) => q.push(.Clipboard(text.clone()))
         .Resize(_, _) => q.push(.Notice("The sample display has a fixed size."))
-        .Pointer(_, _, _) | .Key(_, _) | .System(_) | .ReceiveCopies(_) | .ReadClipboard | .SendClipboard => {}
+        .Pointer(_, _, _) | .Key(_, _) | .System(_) | .ReceiveCopies(_) | .ReadClipboard | .SendClipboard
+            | .Mac(_, _) => {}
     }
 }
 
@@ -179,7 +180,8 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
                 }
                 .ReceiveCopies(_) => {}
                 .ReadClipboard => q.push(.Clipboard("Sample clipboard text"))
-                .Open(_) | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard => {}
+                .Open(_) | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard
+                    | .Mac(_, _) => {}
             }
         }
     }

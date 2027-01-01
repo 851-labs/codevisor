@@ -1,0 +1,127 @@
+/// What the person does with a shared Mac, in the words of its host. It follows `ScreenSharingInputSurface` of the
+/// Swift app: the other Mac gets keys by their place, so its own layout says what they type.
+namespace client.desktop
+
+/// Bits of `client.desktops.MacAction`.
+priv const SHIFT: u8 = 1
+priv const CONTROL: u8 = 2
+priv const OPTION: u8 = 4
+priv const COMMAND: u8 = 8
+priv const CAPS_LOCK: u8 = 16
+priv const FUNCTION: u8 = 32
+/// The key that each of them is. Caps Lock only comes as a flag of other keys.
+priv const MODIFIER_KEYS: [(u8, u16); 5] = [(1, 56), (2, 59), (4, 58), (8, 55), (32, 63)]
+/// A mouse wheel moves lists here by 10 points for a line. The host of a Mac expects 12.
+priv const WHEEL_SCALE: f64 = 1.2
+
+/// What is held down there, so that all of it can be let go.
+struct Hands {
+    keys: Vec<u16> = []
+    modifiers: u8 = 0
+    /// Left, right and middle, as the host numbers them, each with how often it was clicked in a row.
+    buttons: Vec<(u8, u8)> = []
+    at: client.desktops.Spot = client.desktops.Spot { x: 0.0, y: 0.0 }
+    /// Parts of a point that wait for the next turn of the wheel.
+    scroll_x: f64 = 0.0, scroll_y: f64 = 0.0
+}
+
+/// Where that is in the picture. With a button down it is the nearest place, so that a drag may leave the picture.
+fn spot(image: kit.video.Surface, room: ui.Size, x: f32, y: f32, clamp: bool) -> Option<client.desktops.Spot> {
+    let r = image.fit(room)
+    if r.w <= 0.0 || r.h <= 0.0 || (!clamp && !r.contains(x, y)) { return .None }
+    .Some(client.desktops.Spot {
+        x: std.num.clamp(((x - r.x) / r.w).to_f64(), 0.0, 1.0), y: std.num.clamp(((y - r.y) / r.h).to_f64(), 0.0, 1.0)
+    })
+}
+
+priv fn flags(e: ui.InputEvent) -> u8 {
+    let held = physical(e.mods, ui.key_style())
+    (if held.shift { SHIFT } else { 0 }) | (if held.ctrl { CONTROL } else { 0 }) | (if held.opt { OPTION } else { 0 })
+        | (if held.cmd { COMMAND } else { 0 }) | (if e.physical.caps_lock { CAPS_LOCK } else { 0 })
+        | (if e.physical.function { FUNCTION } else { 0 })
+}
+
+priv fn Hands.say(h: Hands, mut out: Vec<client.desktops.Request>, move action: client.desktops.MacAction) {
+    // Only the newest place counts. Whatever else comes after it goes after it.
+    if action is .Move(_) && !out.is_empty() && out[out.len() - 1] is .Mac(.Move(_), _) { let _ = try out.pop() }
+    out.push(.Mac(move action, h.modifiers))
+}
+
+priv fn Hands.hold(mut h: Hands, next: u8, mut out: Vec<client.desktops.Request>) {
+    for (bit, code) in MODIFIER_KEYS {
+        if next & bit == h.modifiers & bit { continue }
+        h.modifiers ^= bit
+        h.say(mut out, .Key { code, down: next & bit != 0, again: false })
+    }
+    h.modifiers = next
+}
+
+fn Hands.release(mut h: Hands, mut out: Vec<client.desktops.Request>) {
+    for code in std.mem.take(mut h.keys) { h.say(mut out, .Key { code, down: false, again: false }) }
+    h.hold(0, mut out)
+    for (button, clicks) in std.mem.take(mut h.buttons) {
+        h.say(mut out, .Button { at: h.at, button, down: false, clicks })
+    }
+    h.scroll_x = 0.0
+    h.scroll_y = 0.0
+}
+
+priv fn Hands.key(
+    mut h: Hands, key: ui.KeyIn, physical_code: u32, down: bool, again: bool, mut out: Vec<client.desktops.Request>
+) {
+    // Code 0 is the letter A on a Mac. Other systems number keys their own way, so there the letter says which it is.
+    let code = if ui.key_style() is .Mac { physical_code.to_u16() }
+        else { client.desktops.mac_key(symbol(key) ?? return) ?? return }
+    if code > 126 { return }
+    if !down && !h.keys.contains(code) { return }
+    h.keys.retain { old => old != code }
+    if down { h.keys.push(code) }
+    h.say(mut out, .Key { code, down, again })
+}
+
+fn Hands.take(
+    mut h: Hands, e: ui.InputEvent, image: kit.video.Surface, room: ui.Size, mut out: Vec<client.desktops.Request>
+) {
+    let at = spot(image, room, e.x, e.y, !h.buttons.is_empty())
+    if at is .Some(place) && e.kind is .Down { .. } | .Move | .Up { .. } | .Wheel { .. } { h.at = place }
+    match e.kind {
+        .Blur | .Cancel => h.release(mut out)
+        .Mods => h.hold(flags(e), mut out)
+        .Key { key, repeat } => {
+            h.hold(flags(e), mut out)
+            h.key(key, e.physical.code, true, repeat, mut out)
+        }
+        .KeyUp { key } => {
+            h.key(key, e.physical.code, false, false, mut out)
+            h.hold(flags(e), mut out)
+        }
+        // An input method, or another app that types for the person.
+        .Text { text } | .Paste { text } => if !text.is_empty() { h.say(mut out, .Text(text.clone())) }
+        .Move => if at is .Some(_) { h.say(mut out, .Move(h.at)) }
+        .Down { button, clicks } => if at is .Some(_) {
+            let number: u8 = match button { .Left => 0, .Right => 1, .Middle => 2 }
+            if h.buttons.any({ held => held.0 == number }) { return }
+            let count = std.num.clamp(clicks, 1, 3).to_u8()
+            h.buttons.push((number, count))
+            h.hold(flags(e) | (h.modifiers & (CAPS_LOCK | FUNCTION)), mut out)
+            h.say(mut out, .Button { at: h.at, button: number, down: true, clicks: count })
+        }
+        .Up { button } => {
+            let number: u8 = match button { .Left => 0, .Right => 1, .Middle => 2 }
+            let i = h.buttons.find_index({ held => held.0 == number }) ?? return
+            let (_, clicks) = h.buttons.remove(i) ?? return
+            h.say(mut out, .Button { at: h.at, button: number, down: false, clicks })
+        }
+        .Wheel { dx, dy, precise, .. } => if at is .Some(_) {
+            let unit = if precise { 1.0 } else { WHEEL_SCALE }
+            // The window counts down and right, and a Mac counts where the content goes.
+            h.scroll_x = std.num.clamp(h.scroll_x - dx.to_f64() * unit, -4096.0, 4096.0)
+            h.scroll_y = std.num.clamp(h.scroll_y - dy.to_f64() * unit, -4096.0, 4096.0)
+            let (x, y) = (h.scroll_x.to_i32(), h.scroll_y.to_i32())
+            h.scroll_x -= x.to_f64()
+            h.scroll_y -= y.to_f64()
+            if x != 0 || y != 0 { h.say(mut out, .Scroll { at: h.at, x, y }) }
+        }
+        _ => {}
+    }
+}

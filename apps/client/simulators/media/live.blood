@@ -83,7 +83,9 @@ pub layer Live(
             if links[i].link is .Connected(line) {
                 for event in move line.take_events() {
                     match move event {
-                        .Desktop(.Picture { frame, .. }) => if move frame is .Pixels(pixels) { out.push(.Picture(move pixels)) }
+                        .Desktop(.Picture { frame, .. }) => {
+                            if move frame is .Pixels(pixels) { out.push(.Picture(move pixels)) }
+                        }
                         .Simulator(bytes) => {
                             let text = std.bytes.to_str(bytes) ?? continue
                             if move client.simulators.device_state(text) is .Some(g) { out.push(.Geometry(move g)) }
