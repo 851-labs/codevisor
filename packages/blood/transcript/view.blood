@@ -45,6 +45,9 @@ priv fn State.paint(
     player: kit.video.Player, tools: SelectionTools, header: f32, portrait: (mut ui.View<Msg>, Author, f32) -> ()
 ) -> (Option<Thumb>, Option<f32>) {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
+    // A split's Find capsule can span the whole reading column. Clip the list below it,
+    // keeping the scroll thumb and the input coordinates relative to the full pane.
+    let clear = if header > 0.0 && s.top > header { s.top } else { 0.0 }
     let selection = live_selection(plan, mut v, s, h)
     plan.refresh_link(mut v, s)
     let g = DrawContext {
@@ -57,7 +60,11 @@ priv fn State.paint(
     draw_send_animations(mut v, g)
     let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })
     v.stack("transcript", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
-        if !plan.rows.is_empty() { draw_rows(mut v, g, portrait) }
+        if !plan.rows.is_empty() {
+            if clear > 0.0 {
+                kit.place_at(mut v, "below find", 0.0, clear) { mut v => draw_rows(mut v, g, portrait, clear) }
+            } else { draw_rows(mut v, g, portrait, 0.0) }
+        }
         if header > 0.0 {
             kit.scroll.top_edge_effect(mut v, "top edge", header, plan.hidden_above, p, hover)
         } else if s.assets.presentation is .Conversation && plan.hidden_above > 0.0 {
@@ -68,7 +75,7 @@ priv fn State.paint(
     }
     let thumb = plan.thumb(s, v.now_ns, v.scrollers_take_room)
     let (hit, place, keys) = (
-        plan.hit_for_input(mut v, s), plan.scroll_position(), plan.selection_key_message(mut v, s)
+        plan.hit_for_input(mut v, s, clear), plan.scroll_position(), plan.selection_key_message(mut v, s)
     )
     let moving = plan.moving_area(s)
     v.describe_name("Conversation")
@@ -117,8 +124,10 @@ priv fn page_keys(mut v: ui.View<Msg>, s: State, at: ScrollPosition) {
 }
 
 /// What is under the pointer, when an input asks.
-fn FrameLayout.hit_for_input(plan: FrameLayout, mut v: ui.View<Msg>, s: State) -> Option<Hit> {
-    match v.input_request { .Some(r) => plan.hit(mut v, s, r.event.x, r.event.y), .None => .None }
+fn FrameLayout.hit_for_input(plan: FrameLayout, mut v: ui.View<Msg>, s: State, clear: f32 = 0.0) -> Option<Hit> {
+    let request = v.input_request ?? return .None
+    if clear > 0.0 && request.event.y < clear { return .None }
+    plan.hit(mut v, s, request.event.x, request.event.y)
 }
 
 /// How far a conversation that just came up has faded in.
@@ -159,12 +168,12 @@ fn live_selection(plan: FrameLayout, mut v: ui.View<Msg>, s: State, h: f32) -> O
 }
 
 priv fn draw_rows(
-    mut v: ui.View<Msg>, g: DrawContext, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+    mut v: ui.View<Msg>, g: DrawContext, portrait: (mut ui.View<Msg>, Author, f32) -> (), clear: f32
 ) {
     let rows = g.plan.rows.view_of()
     let first = rows[0].row
     let shown = ui.ListAt {
-        first, end: first + rows.len(), anchor: first, top: rows[0].y, sticky: .None, count: g.s.rows.len()
+        first, end: first + rows.len(), anchor: first, top: rows[0].y - clear, sticky: .None, count: g.s.rows.len()
     }
     v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v =>
         for shown in rows { draw_entry(mut v, g, shown, portrait) }

@@ -80,6 +80,19 @@ fn add_steps(
             if order.find_index({ pair => pair.0 == kind }) is .Some(at) { order[at].1 += 1 }
             else { order.push((kind, 1)) }
         }
+        // The disclosure belongs to the timeline. Its child opens the delegated conversation.
+        if calls.len() == 1 && calls[0].subagent is .Some(link) && link.kind is .Run(state) {
+            let name = if link.title.is_empty() { "Subagent" } else { link.title.clone() }
+            let title = match state {
+                .Working => "Waiting for $name", .Done => "Done · $name"
+                .Stopped => "Stopped · $name", .Failed => "Failed · $name"
+            }
+            notes.push(transcript.WorkStep {
+                id: .Some(row_id(t.id, "group ${first.id}")), title, symbol: client.icons.Icon.Bot.symbol()
+                open: true, children: move calls
+            })
+            continue
+        }
         if calls.len() == 1 { notes.append_move(move calls); continue }
         let symbol = calls[calls.len() - 1].symbol.clone()
         notes.push(transcript.WorkStep {

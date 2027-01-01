@@ -221,3 +221,28 @@ test "opening or closing Find keeps only the inset for the current split header"
     let _ = s.on(.Find(.Close), mut c)
     assert s.transcript.top == 0.0
 }
+
+test "in a split the message viewport starts below Find and returns when it closes" {
+    provide { client.samples.Chats } {
+        let d = kit.testing.TestWindow.open(380.0, 620.0, Page {
+            state: State.new(client.workspaces.ChatId { text: "example" }), header: 28.0
+        })
+        let words = std.text.repeat("A line to look for.\n\n", 70)
+        let ask = client.chats.Prompt { id: "ask", text: "Read this" }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(move ask), find_answer("answer", words)] }))
+        d.advance_ms(1500)
+        d.page.state.transcript.scroll_to_row(message_row_id("answer", "answer"), 0.0)
+        d.scene.invalidate()
+        d.draw_frames(3)
+        let answer = d.rect_of("Answer")
+        let before = d.rect_of("Messages")
+        d.send_msg(.ShowFind)
+        d.draw_frames(3)
+        let open = d.rect_of("Messages")
+        assert d.rect_of("Answer").y == answer.y + 60.0
+        assert open.y == before.y + 28.0 + 60.0 && open.bottom() == before.bottom()
+        d.send_msg(.Find(.Close))
+        d.draw_frames(3)
+        assert d.rect_of("Messages") == before && d.rect_of("Answer").y == answer.y
+    }
+}

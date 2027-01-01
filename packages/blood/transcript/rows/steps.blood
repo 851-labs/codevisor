@@ -52,7 +52,7 @@ fn Line.link_text(l: Line) -> Option<LinkText> {
     .Some(LinkText { prefix: "Read ", name: file_name(l.file).to_owned(), tooltip: l.file.clone() })
 }
 
-@derive(Copy, Eq) enum Placement { Plain, Header, Entry, Thinking }
+@derive(Copy, Eq) enum Placement { Plain, Header, Entry, Thinking, RunChip }
 /// Byte length of the command before the output, in the same selectable block.
 @derive(Copy, Eq) pub enum OutputStyle { Plain, Terminal(u32), Source, Patch }
 /// One line of work. Its children follow it, up to `children_end`.
@@ -171,7 +171,15 @@ priv fn add_step(
         let id: Option<RowId> = match step.id { .Some(id) => .Some(id.image_strip_id()), .None => .None }
         lines.push(Line { id, title: "", children_end: lines.len() + 1, images: step.images.clone() })
     }
-    for next in step.children { add_step(mut lines, mut doc, next, .Some(step), assets) }
+    for next in step.children {
+        let start = lines.len()
+        add_step(mut lines, mut doc, next, .Some(step), assets)
+        // Only a dedicated disclosure already says the status. Keep it on each run in a group.
+        if placement is .Entry && step.children.len() == 1 && start < lines.len()
+            && lines[start].subagent is .Some(link) && link.kind is .Run(_) {
+            lines[start].placement = .RunChip
+        }
+    }
     if !step.title.is_empty() { lines[me].children_end = lines.len() }
 }
 

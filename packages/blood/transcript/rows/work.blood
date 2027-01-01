@@ -47,7 +47,7 @@ fn draw_lines(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, from: u64, to:
         }
         if line.is_text() {
             paint_text(mut v, g, r, line, spot, top)
-        } else if line.is_in_group || line.is_strip() {
+        } else if (line.is_in_group && !(line.placement is .RunChip)) || line.is_strip() {
             draw_side_rule(mut v, g, r.x, top, spot.h * spot.appear_progress)
         }
         i = next_after_section(r.shown, r.row, i, to)

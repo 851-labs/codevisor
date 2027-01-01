@@ -81,3 +81,21 @@ test "explicit thinking sits above the reply and goes away when writing resumes"
         assert d.page.state.transcript.row_texts() == ["I’ll read the code around it first."]
     }
 }
+
+test "the waiting disclosure folds the agent chip independently of opening its conversation" {
+    provide { client.samples.Chats } {
+        let d = open_chat("check-totals-chat")
+        let title = "Waiting for Check usage totals"
+        let chip = "Open Check usage totals"
+        assert d.shows(title) && d.shows(chip)
+        let head = d.rect_of(title)
+        let link = d.rect_of(chip)
+        assert link.x == head.x + 24.0 && link.y >= head.bottom()
+        d.click(title)
+        d.advance_ms(500)
+        assert d.shows(title) && !d.shows(chip)
+        d.click(title)
+        d.advance_ms(500)
+        assert d.shows(chip)
+    }
+}

@@ -1,27 +1,30 @@
 namespace transcript
 
-/// Keep the same two lines through every transition, including a failure or cancellation.
+/// In the timeline the disclosure above the chip already names the run.
 fn draw_run(
     mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout
     y: f32, inset: f32, state: RunStatus
 ) {
     let link = line.link_text() ?? return
-    let room = std.num.max(0.0, g.plan.page_size.column - inset)
-    let top = kit.open_place_at(mut v, "line${spot.line}", r.x + inset, y)
+    let inset_x = if line.placement is .RunChip { SYMBOL_SLOT + 2.0 } else { inset }
+    let room = std.num.max(0.0, g.plan.page_size.column - inset_x)
+    let top = kit.open_place_at(mut v, "line${spot.line}", r.x + inset_x, y)
     let row = v.open_stack("agent-row", ui.Box { w: .Fixed(room), h: .Fixed(spot.h) })
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
     let font = g.p.font(.Body)
-    let label = if state is .Working { "Waiting for ${link.name}" } else { "${link.prefix} · ${link.name}" }
-    let short = kit.truncate_if_needed(mut v, label, font, room, .Tail)
-    let words = kit.truncated_or_full(short, label)
-    let h = spot.h / 2.0
-    let width = v.measure_text(words, font)
-    kit.paint_text(mut v, words, 0.0, g.row_baseline(h), width, font, ink)
+    let h = if line.placement is .RunChip { spot.h } else { spot.h / 2.0 }
+    if !(line.placement is .RunChip) {
+        let label = if state is .Working { "Waiting for ${link.name}" } else { "${link.prefix} · ${link.name}" }
+        let short = kit.truncate_if_needed(mut v, label, font, room, .Tail)
+        let words = kit.truncated_or_full(short, label)
+        let width = v.measure_text(words, font)
+        kit.paint_text(mut v, words, 0.0, g.row_baseline(h), width, font, ink)
+    }
     let cut = kit.truncate_if_needed(mut v, link.name, font, std.num.max(0.0, room - 38.0), .Tail)
     let name = kit.truncated_or_full(cut, link.name)
     let wide = v.measure_text(name, font)
     let w = std.num.min(room, wide + 38.0)
-    let chip = kit.open_place_at(mut v, "run", 0.0, h)
+    let chip = kit.open_place_at(mut v, "run", 0.0, spot.h - h)
     let face = v.open_stack("chip", ui.Box { w: .Fixed(w), h: .Fixed(h) })
     let me = v.scope_id().child("button")
     let alpha: f32 = if v.is_pressed(me) { 0.15 } else if v.is_hovered(me) { 0.09 } else { 0.04 }

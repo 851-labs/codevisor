@@ -81,3 +81,17 @@ pub fn State.show_step(mut s: State, id: RowId, below: f32) -> bool {
     }
     false
 }
+
+/// Keep the same line at the top of the reading area when a bar takes or returns space.
+pub fn State.set_reading_top(mut s: State, top: f32) {
+    let delta = top - s.top
+    if delta == 0.0 { return }
+    s.top = top
+    let .Row { row, within } = s.anchor else { return }
+    // The first row already gains this much padding in layout_row.
+    let next = if row == 0 { within } else { within - delta }
+    s.anchor = .Row { row, within: next }
+    if s.reading is .Some(line) && line.row == row && line.within == within {
+        s.reading = .Some(ReadingLine { within: next, y: line.y + delta, ..line })
+    }
+}
