@@ -78,7 +78,7 @@ priv fn failure_of(why: http_client.HttpFailure) -> api.Failure {
         .Ended | .Unreachable | .Refused { .. } => .Interrupted { reason: "The connection ended before the answer came" }
     }
 }
-fn headers(to: api.Address) -> Vec<(str, str)> {
+pub fn headers(to: api.Address) -> Vec<(str, str)> {
     if to.token is .Some(token) { [("Authorization", "Bearer $token")] } else { [] }
 }
 priv fn reply_of(a: http_client.Answer) -> api.Reply {

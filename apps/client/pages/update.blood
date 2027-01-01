@@ -106,7 +106,11 @@ pub fn State.deliver(s: State, mut events: Vec<client.workspaces.PaneEvent>) -> 
     let out: Vec<Msg> = []
     for tab in s.tabs {
         for l in tab.leaves {
-            while events.find_index({ e => l.content.accepts(e) }) is .Some(i) {
+            while events.find_index({ e =>
+                if e is .Terminal(.Stream { target, .. }) {
+                    target.workspace == s.id && target.tab == tab.id.text && target.pane == l.pane.n
+                } else { l.content.accepts(e) }
+            }) is .Some(i) {
                 let event = events.remove(i) catch { std.NotFound => continue }
                 let msg = client.contents.Msg.event(move event)
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move msg })

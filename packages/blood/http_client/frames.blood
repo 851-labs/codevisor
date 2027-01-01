@@ -1,7 +1,7 @@
 /// The frames of a WebSocket, as RFC 6455 has them.
 namespace http_client
 
-@derive(Copy, Eq, Show) enum FrameKind { Continuation, Text, Close, Ping, Pong }
+@derive(Copy, Eq, Show) enum FrameKind { Continuation, Text, Binary, Close, Ping, Pong }
 @derive(Eq, Show) struct Frame { kind: FrameKind, is_last: bool, payload: Vec<u8> }
 
 /// The server takes no more in one message either.
@@ -15,15 +15,16 @@ priv const EIGHT_BYTES: u64 = 127
 priv const NO_CODE: u16 = 1005
 
 priv fn FrameKind.number(k: FrameKind) -> u8 {
-    match k { .Continuation => 0, .Text => 1, .Close => 8, .Ping => 9, .Pong => 10 }
+    match k { .Continuation => 0, .Text => 1, .Binary => 2, .Close => 8, .Ping => 9, .Pong => 10 }
 }
-/// Takes the first frame, once all of it is here. A server sends no mask, and ours sends only text.
+/// Takes the first frame, once all of it is here. A server sends no mask, and terminal output can be binary.
 fn take_frame(mut bytes: std.bytes.Bytes) -> Option<Frame> fails { HttpFailure } {
     let r = std.bytes.Reader.new(bytes.view_of())
     let first = r.u8() ?? return .None
     let second = r.u8() ?? return .None
     let kind: FrameKind = match first & KIND_BITS {
-        0 => .Continuation, 1 => .Text, 8 => .Close, 9 => .Ping, 10 => .Pong, _ => fail HttpFailure.Malformed
+        0 => .Continuation, 1 => .Text, 2 => .Binary, 8 => .Close, 9 => .Ping, 10 => .Pong
+        _ => fail HttpFailure.Malformed
     }
     let short = second.to_u64()
     let length = if short == TWO_BYTES { (r.u16_be() ?? return .None).to_u64() }
@@ -81,8 +82,8 @@ test "a frame that a client sends has its length and the mask" {
     // The example of the RFC.
     assert sent.view_of().to_vec() == [0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58]
 }
-test "binary frames, masked ones and lengths that nobody sends are refused" {
-    for start in [[0x82u8, 0x01], [0x81, 0x81], [0x81, 0x7f]] {
+test "unknown frames, masked ones and lengths that nobody sends are refused" {
+    for start in [[0x83u8, 0x01], [0x81, 0x81], [0x81, 0x7f]] {
         let bytes = std.bytes.Bytes.new()
         bytes.push_bytes(start)
         bytes.push_u64_be(1 << 60)

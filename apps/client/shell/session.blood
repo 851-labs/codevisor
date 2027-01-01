@@ -62,6 +62,8 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
         .Stream { update, .. } => move update
     }
     s.epoch += 1
+    if update is .Output { acknowledged, .. } { session.confirm(acknowledged) }
+    if update is .Batch(n, _) && n > session.sequence { session.sequence = n - 1 }
     match move update {
         .Attached { session: id, acknowledged, sequence, replay } => {
             if replay.len() > OUTPUT_BYTES { s.connection = .Failed("Replay exceeds 4 MiB"); return }
@@ -80,12 +82,33 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             s.refresh()
             return
         }
+        .Disconnected => {
+            session.flight = .Ready
+            s.connection = .Disconnected(move session)
+            return
+        }
+        .Reset(sequence, data) => {
+            session.sequence = sequence
+            s.screen = terminal.Terminal.restored(s.screen, s.grid.cols, s.grid.rows, data)
+            s.events(false)
+            s.selection = .None
+            s.position = .Bottom
+            s.display = .Current
+            s.visible.clear()
+            s.refresh()
+        }
+        .Replay(sequence, data) => {
+            session.sequence = sequence
+            s.screen.feed(data)
+            s.events(false)
+            let _ = s.screen.take_replies()
+            s.refresh()
+        }
         .Archived => { s.connection = .Archived; return }
         .Exit(code) => { s.connection = .Ended(session.id, code); return }
         .Pong | .Ready => {}
         .Ack(through) => session.confirm(through)
-        .Output { sequence, data, acknowledged } => {
-            session.confirm(acknowledged)
+        .Output { sequence, data, .. } | .Batch(sequence, data) => {
             if sequence > session.sequence + 1 || data.len() > OUTPUT_BYTES {
                 s.connection = .Disconnected(move session)
                 return
@@ -143,4 +166,11 @@ fn State.control(mut s: State, make: str -> client.workspaces.TerminalRequest) {
         .Ended(x, code) => .Ended(move x, code)
         .Archived => .Archived
     }
+}
+
+pub fn State.reconnect(mut s: State) {
+    if s.connection is .Disconnected(_) {
+        let .Disconnected(session) = std.mem.replace(mut s.connection, .Archived) else { return }
+        s.connection = .Resuming(move session)
+    } else if s.connection is .Offline(_) { s.connection = .Opening(.Open) }
 }

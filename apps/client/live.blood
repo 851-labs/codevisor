@@ -16,6 +16,8 @@ fn Folders.servers(f: Folders) -> Vec<connection.Server> {
 
 /// What works beside the window. Each has a line in `open`, `run_while` and `close`, and its layer in `main`.
 struct Workers {
+    terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
+    priv terminal_end: std.sync.Channel<worker.WorkerEnd<console.Job, workspaces.TerminalEvent>>
     documents: std.sync.Mutex<calls.Line<checkout.DocumentQuestion, workspaces.DocumentEvent>>
     priv docs_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.DocumentQuestion>, workspaces.DocumentEvent>>
     review: std.sync.Mutex<calls.Line<checkout.ReviewQuestion, workspaces.ReviewEvent>>
@@ -35,7 +37,9 @@ fn Workers.open() -> Workers {
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
+    let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     Workers {
+        terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
         transfers: move transfers, transfers_end: move transfers_end
@@ -61,7 +65,10 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         defer std.tasks.Task.cancel(move review)
         let documents = fork { calls.run_worker<checkout.DocumentQuestion, workspaces.DocumentEvent>(k.docs_end) }
         defer std.tasks.Task.cancel(move documents)
+        let streaming = fork { console.run(k.terminal_end) }
+        defer std.tasks.Task.cancel(move streaming)
         body()
+        let _ = k.terminals.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.documents.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
         let _ = k.review.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
         let _ = k.transfers.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
@@ -70,11 +77,12 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
     }
 }
 fn Workers.close(move k: Workers) {
-    let Workers { machines,
+    let Workers { terminals, terminal_end, machines,
         documents, docs_end,
         review, review_end, machines_end, files, files_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
     calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)
+    terminals.close(move terminal_end)
     transfers.close(move transfers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     machines.close(move machines_end)

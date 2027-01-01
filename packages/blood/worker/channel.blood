@@ -371,3 +371,10 @@ pub fn release_state<State: std.Portable, Event: std.Storable>(move state: std.s
     std.sync.Sink.release(move flushed_signal)
     Shared.release_mutex(move inbox)
 }
+
+/// A worker with sockets can sleep until either a job or a socket is ready.
+pub fn WorkerEnd.watch<Job: std.Storable + std.Portable, Event: std.Storable>(
+    f: WorkerEnd<Job, Event>, mut slot: std.sync.IoSlot
+) -> std.sync.ChanSource<Job> {
+    f.jobs.with_receiver { receiver => slot.chan(receiver) }
+}

@@ -1,0 +1,91 @@
+namespace client.console
+
+/// Wait for keys and readable sockets together. No timer runs while the shell is quiet.
+priv enum Turn { Job(Job), Read(u64), Stop }
+priv fn next(line: worker.WorkerEnd<Job, client.workspaces.TerminalEvent>, sessions: Vec<Session>) -> Turn needs {
+    std.sys.Poll
+} {
+    if sessions.is_empty() { let job = line.next() ?? return .Stop; return .Job(move job) }
+    let slot = std.sync.IoSlot.new()
+    // Closing the slot also drops its descriptor watches.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let sources: Vec<std.sync.WaitSource> = []
+    for s in sessions { sources.push(s.socket.watch(mut slot) ?? return .Stop) }
+    let jobs = line.watch(mut slot)
+    sources.push(jobs.source())
+    let selected = try std.sync.wait_any(mut slot, sources, .None)
+    if move slot.remove_chan(move jobs) is .Some(job) { return .Job(move job) }
+    let .Ok(.Some(at)) = selected else { return .Stop }
+    if at.to_u64() == sessions.len() { let job = line.next() ?? return .Stop; return .Job(move job) }
+    .Read(at.to_u64())
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.TerminalEvent>>) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let sessions: Vec<Session> = []
+    loop {
+        match move next(line, sessions) {
+            .Stop => break
+            .Read(i) => if !sessions[i].read(line) { drop_at(mut sessions, i) }
+            .Job(.Flush(id)) => line.mark_flushed(id)
+            .Job(.Ask(id, target, request)) => {
+                let reply = answer(mut sessions, target, request)
+                line.post(.Answer(id, move reply))
+            }
+        }
+    }
+    std.Vec.drain_with(move sessions, { move s => s.close() })
+}
+priv fn drop_at(mut sessions: Vec<Session>, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    let one = sessions.remove(i) ?? return
+    one.close()
+}
+priv fn answer(
+    mut sessions: Vec<Session>, target: client.workspaces.Target, request: client.workspaces.TerminalRequest
+) -> Result<client.workspaces.TerminalUpdate, api.Failure> needs {
+    api.Transport, client.calls.Addresses, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let index = sessions.find_index({ s => s.target == target })
+    if request is .Attach(intent, grid) {
+        if index is .Some(i) { drop_at(mut sessions, i) }
+        match move (try attach(target, intent, grid)) {
+            .Ok(session) => {
+                let id = session.id.clone()
+                sessions.push(move session)
+                return .Ok(.Attached { session: id, sequence: 0, acknowledged: 0, replay: "" })
+            }
+            .Err(why) => return .Err(move why)
+        }
+    }
+    let i = index ?? return .Err(interrupted())
+    if request is .Detach(_) { drop_at(mut sessions, i); return .Ok(.Ready) }
+    let frame = sessions[i].protocol.encode(request)
+    if !frame.is_empty() && (try sessions[i].socket.send_text(frame)) is .Err(_) {
+        drop_at(mut sessions, i)
+        return .Err(interrupted())
+    }
+    .Ok(.Ready)
+}
+
+priv fn Session.read(mut s: Session, line: worker.WorkerEnd<Job, client.workspaces.TerminalEvent>) -> bool needs {
+    worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    loop {
+        let update = match move (try s.socket.message(1)) {
+            .Ok(message) => s.protocol.read(message)
+            .Err(.TimedOut) => return true
+            .Err(_) => .Lost
+        }
+        let value = match move update {
+            .Update(one) => move one
+            .Lost => client.workspaces.TerminalUpdate.Disconnected
+            .Ignore => continue
+        }
+        let ended = value is .Disconnected | .Exit(_)
+        line.post(.Stream { target: s.target.clone(), session: s.id.clone(), update: move value })
+        if ended { return false }
+    }
+}

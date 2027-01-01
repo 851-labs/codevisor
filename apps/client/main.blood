@@ -47,7 +47,8 @@ pub fn main() -> u8 {
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
                     checkout.LiveReview(workers.review)
                     checkout.LiveDocuments(workers.documents)
-                    checkout.LiveFiles(workers.files, workers.transfers), NoTerminals
+                    checkout.LiveFiles(workers.files, workers.transfers)
+                    console.LiveTerminals(workers.terminals)
                     NoPreferences, NoComputer
                 } {
                     workers.run_while(folders) {
