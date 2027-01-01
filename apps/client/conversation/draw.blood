@@ -13,6 +13,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let column = std.num.min(kit.READING_WIDTH, std.num.max(MIN_COLUMN, size.w - MARGINS))
     let x = ((size.w - column) / 2.0).floor()
     let c = client.composer.Layout.new(s.composer, column, p, mut v)
+    s.composer.history_keys(c, Msg.OlderPrompt, Msg.NewerPrompt, mut v)
     let h = v.spring("composer height", c.height(), p.scaled_motion(kit.PANEL_RESIZE), column)
     let y = size.h - h - COMPOSER_BOTTOM
     // The transcript counts from the left edge of the same column.

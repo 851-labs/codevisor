@@ -45,6 +45,7 @@ pub enum Msg {
     Transcript(transcript.Msg), Composer(client.composer.Msg), OpenAgain
     /// The line over the first item came in sight, or went out of it.
     ReachedFirst { height: f32 }, LeftFirst
+    OlderPrompt, NewerPrompt
     TypedAt(transcript.TypedPosition)
 }
 @derive(Eq, Show) pub enum Out { OpenFile(str) }

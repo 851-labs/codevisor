@@ -28,6 +28,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.transcript.scroll_to_end(now)
             if from is .Some(at) { s.transcript.animate_send(text, at, now) }
         }
+        .OlderPrompt => s.browse(true)
+        .NewerPrompt => s.browse(false)
         .Passed => { let _ = s.asks.try_remove(0) }
         .Composer(m) => {
             let availability = s.availability()

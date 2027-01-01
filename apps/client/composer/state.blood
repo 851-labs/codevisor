@@ -3,6 +3,7 @@ namespace client.composer
 
 pub struct State {
     priv editor: ui.TextArea = ui.TextArea {}
+    priv recall: Recall = .Writing
     priv picker: Picker = .Initial
     priv field: ui.Id = ui.Id.none()
 }
@@ -29,6 +30,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
                 s.editor.on(move m, mut c)
             }
+            if out is .Edited { s.recall = .Writing }
             if out is .Submit { return s.submit(availability) }
         }
         .SendPressed => return s.submit(availability)
@@ -43,4 +45,4 @@ priv fn State.submit(s: State, availability: Availability) -> Option<Out> {
     .Some(.Submit(text.clone()))
 }
 /// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
-pub fn State.accepted(mut s: State) { s.editor.reset("") }
+pub fn State.accepted(mut s: State) { s.recall = .Writing; s.editor.reset("") }
