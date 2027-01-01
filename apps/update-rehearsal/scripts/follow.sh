@@ -7,6 +7,7 @@ while ((SECONDS < ends)); do
     before="$now"
   fi
   if [[ -n "${CUT_POWER_AT:-}" && "$(state)" == *"$CUT_POWER_AT"* ]]; then
+    freeze_all
     log "cutting the power"
     sudo reboot -q -n
   fi
