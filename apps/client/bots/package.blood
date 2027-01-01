@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.filing" }
         Dep { name: "client.chats" }
+        Dep { name: "client.uploads" }
         Dep { name: "client.bot_projects" }
         Dep { name: "client.bot_order" }
         Dep { name: "client.bot_pages" }

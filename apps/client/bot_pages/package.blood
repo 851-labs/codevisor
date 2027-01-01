@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.conversation", allow_ffi: true }
         Dep { name: "client.chats" }
+        Dep { name: "client.uploads" }
         Dep { name: "api" }, Dep { name: "core" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.workspaces" }

@@ -266,3 +266,12 @@ pub fn State.reopen(mut s: State, id: str, known: client.workspaces.Snapshot, no
     s.open_page(now)
     s.changed()
 }
+
+pub fn State.ask_upload(s: State) -> Option<Msg> needs { client.uploads.Uploads } {
+    let (key, m) = s.pages.ask_upload()?
+    .Some(.Talk(move key, move m))
+}
+pub fn State.uploaded(s: State, e: client.uploads.Event) -> Option<Msg> {
+    let (key, m) = s.pages.uploaded(e)?
+    .Some(.Talk(move key, move m))
+}
