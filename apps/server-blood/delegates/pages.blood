@@ -8,7 +8,7 @@ fn transcript_page(app: server.app.App, chat: str, before: Option<f64>) -> serve
         let from = if place is .Some(known) { "&before=${known.to_json()}" } else { "" }
         return server.managed.allowed(try server.managed.read_session(app, chat, "transcript", "?limit=$TRANSCRIPT_PAGE$from"))?
     }
-    stored(try app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { before: place.clone(), limit: TRANSCRIPT_PAGE })? }))?
+    stored(try app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { cursor: server.chats.older_than(place), limit: TRANSCRIPT_PAGE })? }))?
 }
 
 fn details_page(app: server.app.App, chat: str, item: str, after: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {

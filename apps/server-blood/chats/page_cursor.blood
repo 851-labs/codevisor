@@ -1,0 +1,33 @@
+namespace server.chats
+
+pub enum PageCursor {
+    Newest,
+    Oldest,
+    Before { position: i64 },
+    After { position: i64 },
+    BeforeItem { id: str },
+    AfterItem { id: str },
+}
+
+pub fn older_than(value: Option<server.values.Value>) -> PageCursor {
+    let .Some(bound) = value else { return .Newest }
+    if bound.as_text() is .Some(id) { return .BeforeItem { id: id.to_owned() } }
+    if bound.as_number() is .Some(n) { return .Before { position: n.to_i64() } }
+    .Newest
+}
+
+fn PageCursor.forward(cursor: PageCursor) -> PageCursor {
+    match cursor {
+        .Newest => .Oldest,
+        .Before { position } => .After { position },
+        .BeforeItem { id } => .AfterItem { id: id.clone() },
+        .Oldest | .After { .. } | .AfterItem { .. } => cursor.clone(),
+    }
+}
+
+fn PageCursor.ascending(cursor: PageCursor) -> bool {
+    match cursor {
+        .Newest | .Before { .. } | .BeforeItem { .. } => false,
+        .Oldest | .After { .. } | .AfterItem { .. } => true,
+    }
+}

@@ -46,22 +46,22 @@ priv fn with_auto_resume(app: server.app.App, snapshot: server.values.Value, cha
 }
 
 priv fn page_request(request: server.http.Request) -> server.chats.PageRequest fails { server.http.Refused } {
-    let raw = request.said("before")
-    let is_forward = raw.starts_with("after:") || raw.starts_with("after-id:")
     let limit = if request.asked("limit") is .Some(given) { server.text.number_in(given) } else { Option.Some(DEFAULT_LIMIT) }
-    server.chats.PageRequest { before: position_in(request.asked("before"))?, limit: page_limit(limit ?? 0.0)?, is_forward }
+    server.chats.PageRequest { cursor: position_in(request.asked("before"))?, limit: page_limit(limit ?? 0.0)? }
 }
 
-priv fn position_in(raw: Option<str>) -> Option<server.values.Value> fails { server.http.Refused } {
-    let .Some(given) = raw else { return .None }
+priv fn position_in(raw: Option<str>) -> server.chats.PageCursor fails { server.http.Refused } {
+    let .Some(given) = raw else { return .Newest }
     for prefix in ["after-id:", "before-id:"] {
         let .Ok(id) = try given.strip_prefix(prefix) else { continue }
         if !server.text.matches(id, ITEM_ID) { fail server.http.bad_request("Invalid transcript cursor") }
-        return .Some(server.values.text(id))
+        if prefix == "after-id:" { return .AfterItem { id: id.clone() } }
+        return .BeforeItem { id: id.clone() }
     }
-    let position = server.text.number_in(if given.starts_with("after:") { given[6..].clone() } else { given.clone() }) ?? -1.0
+    let forward = given.starts_with("after:")
+    let position = server.text.number_in(if forward { given[6..].clone() } else { given.clone() }) ?? fail server.http.bad_request("Invalid transcript cursor")
     if !is_whole(position) || position < 0.0 { fail server.http.bad_request("Invalid transcript cursor") }
-    .Some(server.values.real(position))
+    if forward { .After { position: position.to_i64() } } else { .Before { position: position.to_i64() } }
 }
 
 priv fn body_page(app: server.app.App, chat: str, item: str, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
@@ -77,4 +77,15 @@ priv fn is_whole(number: f64) -> bool { number.is_finite() && number == number.f
 priv fn update_gate(app: server.app.App, chat: str) -> Option<server.values.Value> {
     let held = server.restarts.held_gate(app, chat)
     if held is .None { server.installs.gate_of(app, chat) } else { held }
+}
+
+test "transcript cursors keep the direction and reject invalid positions" {
+    assert (try position_in(.None)) is .Ok(.Newest)
+    assert (try position_in(.Some("0"))) is .Ok(.Before { position: 0 })
+    assert (try position_in(.Some("after:0"))) is .Ok(.After { position: 0 })
+    assert (try position_in(.Some("after-id:00000000-0000-0000-0000-000000000001"))) is .Ok(.AfterItem { .. })
+    assert (try position_in(.Some("before-id:00000000-0000-0000-0000-000000000002"))) is .Ok(.BeforeItem { .. })
+    for bad in ["before-id:bad", "after:bad", "-1", "1.5", "9007199254740992"] {
+        assert (try position_in(.Some(bad.clone()))) is .Err(_)
+    }
 }

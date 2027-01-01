@@ -9,7 +9,7 @@ priv const SEARCH_ROWS: str = """
     """
 
 /// Newest first. A windowed request releases the store between batches. A plain request counts the whole history.
-pub fn search_history(mut db: server.db.Database, chat: str, query: str, before: Option<server.values.Value>, windowed: bool) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+pub fn search_history(mut db: server.db.Database, chat: str, query: str, before: PageCursor, windowed: bool) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
     let _ = server.workspaces.session_summary(mut db, chat)?
     let cursor = page_position(mut db, chat, before)?
     let needle = std.text.lower(query)

@@ -9,13 +9,13 @@ pub fn latest_turn_end(app: server.app.App, chat: str, stop_reason: Option<str>)
 }
 
 priv fn last_answer(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    let before: Option<server.values.Value> = .None
+    let cursor = server.chats.PageCursor.Newest
     loop {
-        let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: REPLY_PAGE, before: before.clone() })? })?
+        let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: REPLY_PAGE, cursor: cursor.clone() })? })?
         let items = page.items_of("items")
         for back in 1..=items.len { if items[items.len - back].is_text("role", "assistant") { return .Some(items[items.len - back].clone()) } }
         let .Some(next) = server.text.number_in(page.said("nextBefore")) else { return .None }
-        before = .Some(server.values.real(next))
+        cursor = .Before { position: next.to_i64() }
     }
 }
 

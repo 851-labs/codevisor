@@ -197,7 +197,10 @@ priv fn prompts_of(mut db: server.db.Database, session: str, state: str) -> Vec<
     queued_prompts(mut db, session, state)?
 }
 
-priv fn page_request(call: server.db.Call) -> PageRequest { PageRequest { before: call.maybe_value(1), limit: call.whole(2), is_forward: call.flag(3) } }
+priv fn page_request(call: server.db.Call) -> PageRequest {
+    let bound = older_than(call.maybe_value(1))
+    PageRequest { cursor: if call.flag(3) { bound.forward() } else { bound.clone() }, limit: call.whole(2) }
+}
 
 priv fn new_message(session: str, call: server.db.Call) -> NewMessage {
     NewMessage {
