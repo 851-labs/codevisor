@@ -54,6 +54,7 @@ build_app() (
         . "$root/packages/blood/ui/windows/shaders/link.sh"
         next=build/client-next-$$.exe
         queue "$blood" build client.main -o "$next" "$@" ${BLOOD_FLAGS:-} >&2
+        MSYS2_ARG_CONV_EXCL='*' mt.exe -nologo "-inputresource:$next;#1" -manifest packages/blood/ui/windows/controls.manifest "-outputresource:$next;#1" >&2
         node "$scripts/publish-windows-build.mjs" "$next"
         ;;
     *) queue "$blood" build client.main -o build/client "$@" ${BLOOD_FLAGS:-} >&2 ;;

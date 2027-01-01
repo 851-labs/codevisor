@@ -194,6 +194,7 @@ uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, floa
     return 1;
 }
 
+#include "alert.inc"
 #include "files.inc"
 #include "tray.inc"
 #include "toast.inc"
@@ -206,6 +207,8 @@ uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_
         return toast_request(s->hwnd, host, kind, token, bytes, n);
     if (kind == ASK_TRAY || kind == ASK_NOTICE)
         return tray_request(s, kind, bytes, n);
+    if (kind == ASK_ALERT)
+        return ask_alert(s, token, bytes, n);
     if (kind == ASK_FILES)
         return ask_files(s, token, bytes, n);
     if (kind == ASK_BAR) {

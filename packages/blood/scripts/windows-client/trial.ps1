@@ -96,8 +96,16 @@ try {
             $seen.machines[0].name -ne 'Local Codevisor') {
             throw 'No workspace snapshot from the local server'
         }
-        # The isolated profile has only Windows on PATH. Git onboarding covers the sidebar.
-        if (!($live -match 'dialog "Codevisor Needs Git"')) { throw 'Expected Git setup on a clean profile' }
+        $git = foreach ($hive in 'HKCU','HKLM') {
+            $folder = Get-ItemPropertyValue -LiteralPath "${hive}:\Software\GitForWindows" -Name InstallPath -ErrorAction SilentlyContinue
+            if ($folder -and (Test-Path -LiteralPath "$folder\cmd\git.exe" -PathType Leaf)) { $folder }
+        }
+        $health = $response.Content | ConvertFrom-Json
+        if (!(Test-Path -LiteralPath "$root/Profile/Desktop" -PathType Container)) { throw 'No desktop for file dialogs' }
+        if ($git -and $health.git -ne 'ready') { throw 'The installed server missed Git for Windows' }
+        if (!$git -and $health.git -eq 'missing' -and !($live -match 'dialog "Codevisor Needs Git"')) {
+            throw 'Expected Git setup on a clean profile'
+        }
     }
     Write-Output 'Client, server PID and loopback health verified'
 } finally {

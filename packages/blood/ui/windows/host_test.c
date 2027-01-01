@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <objbase.h>
+#include <commctrl.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <assert.h>
@@ -280,6 +281,39 @@ static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(NULL, code, wp, lp);
 }
 
+static HWND alert_owner;
+static unsigned attempts;
+static void CALLBACK confirm_alert(HWND hwnd, UINT msg, UINT_PTR timer, DWORD time) {
+    assert(++attempts < 200);
+    HWND dialog = GetLastActivePopup(alert_owner);
+    if (!dialog || dialog == alert_owner || GetWindow(dialog, GW_OWNER) != alert_owner) return;
+    WCHAR title[32];
+    if (!GetWindowTextW(dialog, title, 32) || wcscmp(title, L"Trial")) return;
+    KillTimer(NULL, timer);
+    SendMessageW(dialog, TDM_CLICK_VERIFICATION, TRUE, FALSE);
+    PostMessageW(dialog, TDM_CLICK_BUTTON, 100, 0);
+}
+
+static void test_alert(uint64_t host, HWND window) {
+    const uint8_t wire[] = {0, 5,0,0,0,'T','r','i','a','l', 0,0,0,0, 8,1,0,0,0,'X',
+                            0,2,0,0,0,'O','K', 1,2,0,0,0,'N','o'};
+    assert(!blood_ui_ask(host, 2, 203, wire, sizeof wire - 1));
+    alert_owner = window;
+    UINT_PTR timer = SetTimer(NULL, 0, 20, confirm_alert);
+    assert(timer);
+    assert(blood_ui_ask(host, 2, 203, wire, sizeof wire));
+    KillTimer(NULL, timer);
+    HostEvent events[64];
+    int n = blood_ui_poll(host, 0, events, 64);
+    for (int i = 0; i < n; i++) {
+        if (events[i].kind == UI_INBOX_EV_MENU && events[i].mods == 3 && events[i].b == 203) {
+            assert(events[i].a == 0x10001);
+            return;
+        }
+    }
+    assert(!"Missing alert reply");
+}
+
 static void test_picture(uint64_t host, HWND window) {
     extern unsigned picture_uploads;
     static const uint8_t request[] =
@@ -348,6 +382,7 @@ int main(void) {
     assert(host);
     HWND hwnd = ui_win_hwnd_for_host(host);
     assert(hwnd && !IsWindowVisible(hwnd));
+    assert(!blood_ui_panel_has_key_focus(host));
     test_picture(host, hwnd);
     assert(blood_ui_ask(host, 7, 0, (void *)"Window", 6));
     assert(!blood_ui_ask(host, 8, 0, (void *)"Test", 4));
@@ -420,6 +455,7 @@ int main(void) {
         assert(keys == 1);
     }
 
+    test_alert(host, hwnd);
     WCHAR id[] = L"chat-7";
     COPYDATASTRUCT data = {0x43564c31, sizeof(id)-sizeof(WCHAR), id};
     assert(!SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
