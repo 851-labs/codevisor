@@ -151,7 +151,8 @@ async function runningSimulator(
     return failed(
       "This worktree's simulator owner is running, but its device is not booted. Remove it with bun run ios-simulator --stop, then start it again."
     )
-  if (!simulatorMatchesRequest(manifest, options)) return failed(simulatorMismatch(manifest))
+  if (!simulatorMatchesRequest(manifest, options))
+    return failed(simulatorMismatch(manifest, options))
 
   return { kind: "reused", manifest }
 }

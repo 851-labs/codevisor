@@ -30,6 +30,7 @@ export interface SimulatorOptions {
   device: string | undefined
   runtime: string | undefined
   stop: boolean
+  xcode: boolean
   help: boolean
 }
 
@@ -129,6 +130,7 @@ export function parseSimulatorArguments(args: ReadonlyArray<string>): SimulatorO
     device: undefined,
     runtime: undefined,
     stop: false,
+    xcode: false,
     help: false
   }
   for (let index = 0; index < args.length; index += 1) {
@@ -139,6 +141,10 @@ export function parseSimulatorArguments(args: ReadonlyArray<string>): SimulatorO
     }
     if (argument === "--stop") {
       options.stop = true
+      continue
+    }
+    if (argument === "--xcode") {
+      options.xcode = true
       continue
     }
     const match = /^--(device|runtime)(?:=(.*))?$/.exec(argument)

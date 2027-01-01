@@ -39,9 +39,12 @@ export function manifestFor(repoRoot: string) {
   }
 }
 
-export async function runningSimulator(repoRoot: string) {
+export async function runningSimulator(repoRoot: string, changes: { xcode?: undefined } = {}) {
   await writeFile(simulatorClaimPath(repoRoot), JSON.stringify({ pid: 42, startedAt: "first" }))
-  await writeFile(simulatorManifestPath(repoRoot), JSON.stringify(manifestFor(repoRoot)))
+  await writeFile(
+    simulatorManifestPath(repoRoot),
+    JSON.stringify({ ...manifestFor(repoRoot), ...changes })
+  )
 }
 
 export function harness(

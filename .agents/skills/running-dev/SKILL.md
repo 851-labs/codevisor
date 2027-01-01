@@ -405,8 +405,15 @@ is in `tmp/runtime/ios-simulator.log`.
 
 ### The ready block and the Xcode window
 
-The owner also opens the worktree's project in Xcode and shows the device in
-Simulator or DeviceHub, but the simulator never waits for either. Lines that
+The owner shows the device in Simulator or DeviceHub. It opens the worktree's
+project in Xcode only with `bun run ios-simulator --xcode`; `dev:ios` never
+does. Ask for it only when you need the Xcode MCP, and stop the simulator when
+you are done: an open Xcode watches the files of all worktrees, can't keep up
+with their builds, and once cost this Mac 20 GB. When that happens,
+`ios-simulator` and the dev runners print `macOS holds … GB of file changes`.
+Tell the user; don't quit Xcode yourself.
+
+The simulator never waits for either window. Lines that
 start `Xcode project window skipped` or
 `The simulator is running but its window was not shown` are notes, not
 failures, so do not search the output for "error" or "failed".
@@ -420,6 +427,7 @@ up-to-date one:
 | `project window open`                            | The owner opened the project window and will close it when it stops.                                                                                                                   |
 | `project window was already open and stays open` | It reused a window that was already there and will leave it open.                                                                                                                      |
 | `project window still opening; …`                | Xcode has not answered yet, which can last as long as it is busy. If you need the Xcode MCP, run `bun run ios-simulator` again later until the line changes; otherwise carry on.       |
+| `not opened; …`                                  | Nobody asked for Xcode. To get it, `--stop` and start with `--xcode`.                                                                                                                  |
 | `no project window; open it with xed …`          | Carry on with the dev runner, `simctl`, and `axe`. Only if you need the Xcode MCP, run `xed apps/ios/Codevisor.xcodeproj`; a window you open this way stays open when the owner stops. |
 
 A problem with the Xcode window is never a reason to create your own device:
