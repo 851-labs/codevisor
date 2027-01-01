@@ -28,6 +28,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         s.pages[i].chat_drafts(mut s.history.kept.unsent, s.chosen.preferences)
         let page = s.pages[i]
         s.inspector.follow(page.focused_chat())
+        s.inspector.follow_file(page.focused_file(), cmds.now())
         s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), cmds.now())
     }
     if side != s.side || before != s.shown { s.history.kept.unsent.finish() }

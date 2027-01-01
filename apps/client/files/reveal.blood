@@ -1,0 +1,49 @@
+namespace client.files
+
+enum Active { None, Seeking(str), Shown(str) }
+
+/// Only follow a change of editor. Repeated window updates must not replace a user's selection.
+pub fn State.follow(mut s: State, path: Option<view str>, now: u64) {
+    let .Some(file) = path else {
+        if !(s.active is .None) { s.active = .None; s.tree.mark_current("") }
+        return
+    }
+    if s.active is .Shown(old) | .Seeking(old) && old == file { return }
+    s.active = .Seeking(file.to_owned())
+    s.tree.mark_current(file)
+    s.reveal(now)
+}
+
+/// Wait for the root and load the ancestors that aren't cached yet, one at a time.
+fn State.reveal(mut s: State, now: u64) {
+    if !s.query.is_empty() || !(s.load is .Ready(_)) { return }
+    let .Seeking(path) = s.active else { return }
+    if !s.tree.select(path, now) {
+        for i in 0..path.len() {
+            if path.byte(i) != '/' { continue }
+            let parent = path[0..i]
+            if !s.tree.is_folder(parent) { return }
+            if s.tree.needs_children(parent) {
+                s.tree.set_open(parent, true, now)
+                s.load = .Waiting(.Directory(.Some(parent.clone())))
+                return
+            }
+        }
+        return
+    }
+    s.active = .Shown(path.clone())
+}
+
+fn State.cancel_listing(mut s: State) {
+    if s.load is .Loading(.Directory(.Some(id)), _) | .Waiting(.Directory(.Some(id))) {
+        s.tree.cancel_load(id)
+    }
+}
+
+fn State.refresh_tree(mut s: State) {
+    s.cancel_listing()
+    s.reopen = []
+    for id in move s.tree.ids() { if s.tree.is_open(id) { s.reopen.push(move id) } }
+    s.reopen.sort_by({ a, b => b.len().cmp(a.len()) })
+    s.load = .Waiting(.Directory(.None))
+}

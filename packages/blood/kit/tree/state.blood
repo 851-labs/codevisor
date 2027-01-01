@@ -35,6 +35,7 @@ pub struct Options {
     pub has_sticky_folders: bool = true
     /// What it says when there is nothing in it.
     pub empty_text: str = "No Files"
+    pub empty_folder_detail: str = ""
 }
 
 pub struct State {
@@ -621,3 +622,14 @@ priv fn State.go_up(mut s: State, row: u64, now: u64) -> KeyResult {
 
 /// Whether to show selection actions without copying all selected paths.
 pub fn State.has_selection(s: State) -> bool { s.rows.selection.count() > 0 }
+
+/// Keep a failed or cancelled folder eligible for another request. Cached children stay in place.
+pub fn State.cancel_load(mut s: State, id: str) {
+    let i = s.nodes.find(id) ?? return
+    if s.nodes.entries[i].load_state is .Loading { .. } { s.nodes.entries[i].load_state = .NotLoaded }
+}
+pub fn State.needs_children(s: State, id: str) -> bool {
+    let i = s.nodes.find(id) ?? return false
+    s.nodes.entries[i].node.is_folder && s.nodes.entries[i].load_state is .NotLoaded
+}
+pub fn State.has_rows(s: State) -> bool { !s.nodes.rows.is_empty() }

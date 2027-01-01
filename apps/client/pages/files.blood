@@ -33,3 +33,9 @@ fn State.open_link(mut s: State, link: str) {
         s.tabs[s.selected].leaves[index].content.show_lines(lines)
     } else { s.open_file(link, false) }
 }
+
+pub fn State.focused_file(s: State) -> Option<view str> {
+    let t = s.tabs[s.selected]
+    if t.leaves[t.focused_leaf()].descriptor is .File { path } && !path.ends_with("/") { return .Some(path) }
+    .None
+}

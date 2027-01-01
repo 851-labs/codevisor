@@ -260,3 +260,7 @@ pub fn State.draw_history(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 pub fn Msg.read(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, title: str) -> Msg {
     .History(.Show(machine.clone(), chat.clone(), title.clone()))
 }
+
+pub fn State.follow_file(mut s: State, path: Option<view str>, now: u64) {
+    if s.section is .Files { s.files.follow(path, now) }
+}
