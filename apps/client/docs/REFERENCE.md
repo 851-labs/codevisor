@@ -54,3 +54,5 @@ Sandbox settings lists workspaces using a provider or profile and offers Archive
 An explicit confirmation per workspace gives people a chance to push changes before losing the machine.
 
 The inspector keeps task output inline so the chat stays visible. Copy Link has its own tab stop so keyboard users can copy a destination without opening a context menu. Machine calls the elapsed wait **Response** because it includes scheduling and server work. Harness keeps a successful card visible alongside a failed one so people can read the available measurements while retrying.
+
+Files uses the same first row and 23-point spacing as Swift. Search and upload stay at the bottom so they don’t push files down. The colored icons use the app’s own drawings across platforms. Git colors and letters identify changes even when a folder is closed or someone can’t distinguish the colors.
