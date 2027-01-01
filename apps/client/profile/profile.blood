@@ -2,7 +2,7 @@ namespace client.profile
 
 pub enum Job {
     Viewer
-    PurgeReports
+    Reporting(core.RequestId, bool)
     Local(client.launch.Action)
     Set(core.RequestId, str)
     Preference(core.RequestId, str, str)
@@ -38,9 +38,9 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
             .DesktopChoices | .InspectorTab | .InspectorPresented | .InspectorCollapsed | .SidebarMode
             | .SidebarCollapsed | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList
             | .SidebarPinned | .Feed => preference_key(setting)
-            .ShareCrashReports => {
+            .ShareCrashReports | .ShareAnalytics => {
                 if value is .Text(_) { return .Failed("Expected a switch.") }
-                "shareCrashReports"
+                if setting is .ShareAnalytics { "shareAnalytics" } else { "shareCrashReports" }
             }
             .Notifications => "notificationsEnabled"
             .Banners => "systemNotificationsEnabled"
@@ -50,7 +50,7 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
             .AskBeforeQuitting => "confirmBeforeQuitting"
             .AskBeforeClosing => "confirmBeforeClosingWorkingChat"
             .MenuBarMode => preference_key(setting)
-            .KeepArchived | .ShareAnalytics
+            .KeepArchived
             | .Appearance | .Shortcuts | .UpdateChannel | .ConnectedAgents
             | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice =>
                 return .Failed("This version doesn’t keep that setting yet.")
@@ -62,8 +62,9 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
             true
         }
         if fresh {
-            if setting is .ShareCrashReports && value is .On(false) {
-                line.send_latest(.PurgeReports, { job => job is .PurgeReports })
+            if setting is .ShareCrashReports && value is .On(on) {
+                line.send_latest(.Reporting(id, on), { _ => false })
+                return .Pending
             }
             if setting is .MenuBarMode {
                 line.send_latest(.MenuBarMode(id, value == .On(true)), { _ => false })
@@ -87,6 +88,7 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
     confirm_before_quitting: bool = true
     confirm_before_closing_working_chat: bool = true
     share_crash_reports: bool = false
+    share_analytics: bool = true
     notifications_enabled: bool = true
     system_notifications_enabled: bool = true
     notification_sounds_enabled: bool = true
@@ -96,6 +98,7 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
 fn Settings.preferences(s: Settings) -> client.preferences.Update {
     let values: Vec<(client.preferences.Setting, client.preferences.Value)> = [
         (.ShareCrashReports, .On(s.share_crash_reports))
+        (.ShareAnalytics, .On(s.share_analytics))
         (.Notifications, .On(s.notifications_enabled)), (.Banners, .On(s.system_notifications_enabled))
         (.Sounds, .On(s.notification_sounds_enabled))
         (.AskBeforeQuitting, .On(s.confirm_before_quitting))
@@ -113,9 +116,33 @@ priv fn purge_reports(folder: str) needs { std.sys.Fs } {
 }
 
 fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
-    let choice = read_settings(folder)
-    if !(choice is .Some(settings) && settings.share_crash_reports) { purge_reports(folder) }
-    move choice
+    let .Some(s) = move read_settings(folder) else { purge_reports(folder); return .None }
+    if !s.share_crash_reports || revoked(folder) {
+        s.share_crash_reports = false
+        purge_reports(folder)
+    }
+    .Some(move s)
+}
+
+/// An interrupted or refused opt-out must win over the stale on value in SQLite after a restart.
+fn revoked(folder: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.stat("$folder/reports-off") catch {
+        // Only a missing marker permits reporting. An unreadable marker keeps the gate closed.
+        std.sys.IoError { kind, .. } => return kind != .NotFound
+    }
+    true
+}
+fn save_reporting(folder: str, on: bool) -> bool needs { Database, std.sys.Fs } {
+    let marker = "$folder/reports-off"
+    if !on {
+        purge_reports(folder)
+        // Still try SQLite when the directory refuses creation of the empty marker.
+        let _ = try std.sys.Fs.write_atomic(marker, std.bytes.of_str(""))
+    }
+    if !save(folder, "{\"shareCrashReports\":${std.json.encode(on)}}") { return false }
+    // A leftover marker is safe after a successful opt-out. Never accept opt-in while one remains.
+    let _ = try std.sys.Fs.remove(marker)
+    !on || !revoked(folder)
 }
 
 priv fn read_settings(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
@@ -147,7 +174,10 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
     let unsaved: Vec<client.drafts.Draft> = []
     while line.next() is .Some(job) {
         match job {
-            .PurgeReports => purge_reports(folder)
+            .Reporting(id, on) => {
+                if save_reporting(folder, on) { line.post(.Preference(.Saved(id))) }
+                else { line.post(.Preference(.Failed(id, "Reporting is off. Try again to save your choice."))) }
+            }
             .Viewer => {
                 line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(folder))))
             }
