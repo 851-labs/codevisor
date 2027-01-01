@@ -34,6 +34,7 @@ fn line(c: client.chats.Chat) -> str {
 priv fn word(p: client.chats.Progress) -> str {
     match p {
         .Running(activity) => "$activity".replace("Activity.", "")
+        .Declined(detail) | .NotInstalled(detail) => detail.clone()
         .Ended { seconds } => "${seconds}s", .Stopped => "Stopped", .Failed { reason } => reason.clone()
     }
 }
@@ -239,4 +240,23 @@ test "reopening a waiting chat and receiving a later release leave the queue alo
     assert h.shown.gate == .Some(.Installing("Demo"))
     let _ = h.hear(event, r#"{"state":"released","harnessId":"demo"}"#)
     assert h.shown.gate is .None
+}
+
+test "a provider refusal carries its own explanation live and after reopening" {
+    let h = hearing(page(0, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let _ = h.hear("session.updated", r#"{"turnState":"ended","chatItemId":"t","stopReason":"end_turn","stopKind":"refused","stopDetail":"No thanks"}"#)
+    let opened = hearing(page(1, [answer("t", "", r#","stopReason":"end_turn","stopKind":"refused","stopDetail":"No thanks""#)], ""))?
+    assert h.shown == opened.shown
+    assert h.shown.items[0] is .Turn(t) && t.progress == .Declined("No thanks")
+    let old = hearing(page(0, [answer("t", "", r#","stopDetail":"Network trouble""#)], ""))?
+    assert old.shown.items[0] is .Turn(t) && t.progress == .Failed { reason: "Network trouble" }
+}
+
+test "an installation error keeps its explanation through a generic turn end" {
+    let h = hearing(page(0, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let _ = h.hear("session.error", r#"{"stopKind":"notInstalled","message":"Missing agent","queueItemId":"a","retryable":true}"#)
+    let _ = h.hear("session.updated", r#"{"turnState":"ended","chatItemId":"t","stopReason":"error"}"#)
+    let opened = hearing(page(1, [answer("t", "", r#","stopKind":"notInstalled","stopDetail":"Missing agent""#)], ""))?
+    assert h.shown == opened.shown
+    assert h.shown.items[0] is .Turn(t) && t.progress == .NotInstalled("Missing agent")
 }

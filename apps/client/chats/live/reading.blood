@@ -95,6 +95,10 @@ priv fn seconds_between(from: i64, to: i64) -> u64 {
 /// How a turn ended.
 priv fn end_of(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {
     if reason == "cancelled" { return .Stopped }
+    if kind is .Some(.Refused) { return .Declined(detail.clone()) }
+    if kind is .Some(.NotInstalled) {
+        return .NotInstalled(if detail.is_empty() { "The agent isn’t installed on this machine." } else { detail.clone() })
+    }
     if !detail.is_empty() { return .Failed { reason: detail.clone() } }
     let .Some(why) = kind else { return .Ended { seconds } }
     .Failed { reason: match why {
@@ -170,7 +174,8 @@ fn Record.take(
         .SessionOutput => r.take_output(said, mut changes)
         .SessionUpdated => r.take_turn(said, milliseconds(event.created_at), mut changes)
         .SessionError => if r.turn_index(said) is .Some(i) {
-            r.end_turn(i, .Failed { reason: (said.message ?? STOPPED_WITH_ERROR).clone() }, mut changes)
+            let detail = said.message ?? STOPPED_WITH_ERROR
+            r.end_turn(i, end_of("error", said.stop_kind, detail, 0), mut changes)
         }
         .SessionQueueUpdated => {
             note_queue(mut outgoing, said.queue)
@@ -257,7 +262,7 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
         .Some("ended") => {
             let i = r.turn_index(said) ?? return
             // What went wrong was said before, and better.
-            if r.items[i] is .Turn(client.chats.Turn { progress: .Failed { .. }, .. }) { return }
+            if r.items[i] is .Turn(t) && t.progress is .Failed { .. } | .NotInstalled(_) | .Declined(_) { return }
             let seconds = seconds_between(r.began, at)
             r.end_turn(i, end_of(said.stop_reason ?? "", said.stop_kind, said.stop_detail ?? "", seconds), mut changes)
         }
