@@ -32,14 +32,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Confirm(target) => out = s.close(target, true, mut cmds)
         .ClosePane(id, pane) => out = s.close(.Pane(id, pane), false, mut cmds)
         .Tab(action) => out = s.on_tab(move action, mut cmds)
-        .TabBar(m) => {
-            match s.bar.on(mut s.drag, move m, mut cmds) {
-                .Some(.Select(id)) => out = s.on_tab(.Select(id), mut cmds)
-                .Some(.Close(id)) => out = s.on_tab(.Close(id), mut cmds)
-                .Some(.Move { id, to }) => out = s.on_tab(.Move { id, to }, mut cmds)
-                .Some(.Menu(id)) => s.menu(id, mut cmds)
-                .None => {}
-            }
+        .MoveTabIntoSplit(id, side) => {
+            s.move_tab_into_split(id, side, mut cmds)
+            return .None
         }
         .Drag(m) => { s.drag.on(move m, mut cmds); return .None }
         .Panes(m) if m is .Resize { .. } | .StartResize { .. } | .EndResize | .Sized { .. } =>

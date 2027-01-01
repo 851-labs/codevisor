@@ -58,14 +58,8 @@ priv fn State.split_at(
 priv fn State.transfer(mut s: State, i: u64, j: u64, to: u64, pane: kit.dock.PaneId, now: u64) {
     let leaf = s.tabs[i].leaves.remove(j) catch { std.NotFound => return }
     let previous = leaf.pane
-    if leaf.address is .None { leaf.address = .Some((s.tabs[i].id.text.clone(), previous)) }
-    for k in 0..s.touched.len() {
-        if s.touched[k].0 == s.tabs[i].id.text && s.touched[k].1 == previous {
-            s.touched[k] = (s.tabs[to].id.text.clone(), pane)
-        }
-    }
-    leaf.pane = pane
-    s.tabs[to].leaves.push(move leaf)
+    let from = s.tabs[i].id.text.clone()
+    s.receive(from, move leaf, to, pane)
     s.selected = to
     if s.tabs[i].leaves.is_empty() {
         let _ = s.tabs.remove(i) catch { std.NotFound => return }
@@ -171,4 +165,16 @@ pub fn State.apply_layout(
     s.refresh_strip()
     if activate { s.enter(mut cmds) }
     .Ok(())
+}
+
+fn State.receive(mut s: State, from: str, move leaf: Leaf, to: u64, pane: kit.dock.PaneId) {
+    let previous = leaf.pane
+    if leaf.address is .None { leaf.address = .Some((from.clone(), previous)) }
+    for k in 0..s.touched.len() {
+        if s.touched[k].0 == from && s.touched[k].1 == previous {
+            s.touched[k] = (s.tabs[to].id.text.clone(), pane)
+        }
+    }
+    leaf.pane = pane
+    s.tabs[to].leaves.push(move leaf)
 }

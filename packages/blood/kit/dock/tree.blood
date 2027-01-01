@@ -408,3 +408,27 @@ priv fn Node.reset(mut n: Node, g: DividerId) -> bool {
     }
     true
 }
+/// Insert a whole dock beside the focused pane, returning the old and new addresses
+/// of its panes. The caller can test the result against the available room before committing.
+pub fn Tree.join_beside(mut t: Tree, other: Tree, side: Side) -> Vec<(PaneId, PaneId)> {
+    if t.is_hidden(t.focus) { return [] }
+    let ids: Vec<(PaneId, PaneId)> = []
+    let root = other.root.clone()
+    root.rekey(mut t.next, mut ids)
+    let hidden = [p for p in t.panes() if t.is_hidden(p)]
+    if !t.insert(.Beside(t.focus, side), move root, .None) { return [] }
+    for (old, pane) in ids {
+        if other.is_hidden(old) { hidden.push(pane) }
+        if old == other.focus { t.focus = pane }
+    }
+    t.hide(hidden)
+    t.zoom = .None
+    move ids
+}
+
+priv fn Node.rekey(mut n: Node, mut next: u64, mut ids: Vec<(PaneId, PaneId)>) {
+    if n.parts.is_empty() { ids.push((PaneId { n: n.id }, PaneId { n: next })) }
+    n.id = next
+    next += 1
+    for part in mut n.parts { part.rekey(mut next, mut ids) }
+}

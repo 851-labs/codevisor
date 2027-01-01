@@ -763,8 +763,14 @@ test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
     open_workspace_by_id(mut d)
     press(mut d, .ToggleSidebar)
     rest(mut d)
+    assert d.shows("Add skin tones to the picker") && !d.shows("localhost:3000")
     press(mut d, .NextRow)
-    assert d.page.state.title() == "Terminal"
+    rest(mut d)
+    assert d.page.state.title() == "Terminal" && d.shows("Terminal")
+    assert !d.shows("localhost:3000")
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker"
 }
 
 test "the sidebar opens and closes one nested tab on its own page" {
@@ -929,7 +935,7 @@ test "a banner reopens the exact chat tab and a different machine cannot claim i
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Add skin tones to the picker")
     let target = d.page.state.visible_chat() ?? return assert false
-    d.click("Terminal")
+    d.click("Terminal, nested tab")
     assert d.page.state.visible_chat() is .None
     let other = client.notifications.Target {
         machine: client.workspaces.MachineId { text: "elsewhere" }, chat: target.chat.clone()

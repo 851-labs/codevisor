@@ -1,0 +1,38 @@
+/// A sidebar row can move into the active tab without first selecting it.
+/// From the title menu the source is active, so prefer the last tab the person visited.
+namespace client.pages
+
+fn State.destination(s: State, source: u64) -> Option<u64> {
+    if s.tabs.len() < 2 { return .None }
+    if source != s.selected { return .Some(s.selected) }
+    if s.visits.len() > 1 && s.index_of(s.visits[1]) is .Some(i) && i != source { return .Some(i) }
+    .Some(if source > 0 { source - 1 } else { 1 })
+}
+
+fn State.move_tab_into_split(mut s: State, id: str, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) {
+    let source = s.index_of(id) ?? return
+    let to = s.destination(source) ?? return
+    let trial = s.tabs[to].panes.tree.clone()
+    let ids = trial.join_beside(s.tabs[source].panes.tree, side)
+    if ids.is_empty() || !s.tabs[s.selected].panes.accepts_tree(trial) {
+        cmds.announce("Cannot split here. Choose a docked pane with more room.")
+        return
+    }
+    s.tabs[to].panes.change(cmds.now()) { mut tree => tree = trial.clone() }
+    s.tabs[to].lifetime = .Permanent
+    for (old, pane) in ids {
+        let j = s.tabs[source].leaves.find_index({ l => l.pane == old }) ?? continue
+        let leaf = s.tabs[source].leaves.remove(j) catch { std.NotFound => continue }
+        s.receive(id, move leaf, to, pane)
+        for c in mut s.cards {
+            if c.tab == id && c.pane == old {
+                c.tab = s.tabs[to].id.text.clone()
+                c.pane = pane
+            }
+        }
+    }
+    let _ = s.tabs.remove(source) catch { std.NotFound => return }
+    s.selected = if source < to { to - 1 } else { to }
+    s.refresh_strip()
+    s.enter(mut cmds)
+}

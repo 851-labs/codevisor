@@ -2,6 +2,8 @@
 
 ## Open and arrange
 
+The toolbar shows the active title. Workspace tabs are nested rows in the sidebar. Each split keeps its compact pane header. Moving a row into a split places the whole tab beside the focused pane, including any nested splits. For the active row, the title menu names the destination before moving. It uses the previously selected tab or a neighbor if that tab is gone. This keeps the action available with the sidebar hidden.
+
 - Each workspace remembers an active center tab. Each tab can contain a nested horizontal/vertical tree. A leaf has a selected pane. Keep keyboard focus, tab title/icon, toolbar, activity and inspector on the active content. Keep inactive workspace state without letting hidden pages take commands, drops or first responder.
 - New Tab searches available Browser, Terminal, File, Changes, Side Chat, Desktop, Simulator and plugin choices. Surface No matching options, load plugin choices asynchronously and omit unsupported targets. The first arriving remote pane fills an initial placeholder. Closing the last remote pane leaves one stable placeholder. Distinguish a blank tab, a draft chat promoted in place and an unavailable restored pane.
 - Rename, reorder, select, close and reopen. Split from the active leaf in four directions. Resize with divider grips, drag a leaf to an edge, preview insertion, reject self drops, collapse empty branches. Traverse adjacent panes spatially and cycle in order. Restore hidden leaves when changing pages. Bot workspaces fold tabs into splits and visiting another bot page can cover every leaf except the conversation.
