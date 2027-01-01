@@ -20,7 +20,7 @@ priv fn update_json(version: str, more: str) -> str {
     "{\"currentVersion\":\"$version\",\"latestVersion\":\"1.1\",\"updateAvailable\":$is_offered,\"channel\":\"stable\",\"migrationState\":\"idle\"$more}"
 }
 priv fn health_json(version: str) -> str { "{\"ok\":true,\"version\":\"$version\",\"database\":\"ready\",\"bootId\":\"$version\"}" }
-priv fn harnesses_json(more: str) -> str {
+fn harnesses_json(more: str) -> str {
     let info = r#"{"installedVersion":"0.40.0","latestVersion":"0.41.0","updateAvailable":true}"#
     "[{\"id\":\"codex\",\"name\":\"Codex\",\"symbolName\":\"\",\"source\":\"registry\",\"launchKind\":\"executable\",\"enabled\":true,\"readiness\":{\"state\":\"ready\"},\"updateInfo\":$info$more}]"
 }
@@ -38,6 +38,15 @@ priv fn line(o: client.updates.Overview) -> str {
     if o.app is .MustEnd { out.push("ends") }
     if o.notice is .CameBack { out.push("came back") }
     std.text.join(out, " | ")
+}
+/// Waits until somebody asked this of the server.
+fn wait_for_request(line: str) -> bool needs { api.testing.Server, std.sys.Clock } {
+    let until = worker.now_ms() + 10_000
+    while worker.now_ms() < until {
+        if api.testing.Server.asked().contains(line) { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
 }
 /// Waits until the page says this, and gives what it says at last.
 fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.Clock } {
