@@ -22,8 +22,6 @@ pub fn run_worker(
 } {
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub.read(folder))
     scope {
-        // The tasks that follow, and the number of the chat of each.
-        let numbers: Vec<u64> = []
         let following: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let asking: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let request: u64 = 0
@@ -34,24 +32,17 @@ pub fn run_worker(
             match job {
                 .Open { machine, chat } => {
                     if open_chat(state, machine, chat) is .Some(number) {
-                        numbers.push(number)
+                        following = without_finished(move following)
                         following.push(fork { follow(number, state, folder) })
                     }
                     if resume_sending(state, chat) is .Some(number) {
                         asking.push(fork { deliver(number, state, folder) })
                     }
                 }
-                .Trim(visible) => {
-                    let closed = worker.shared_lock(state).with { mut l =>
-                        let removed = l.state.trim(visible)
-                        for f in removed { post(l, f.chat, [.Closed]) }
-                        [f.number for f in removed]
-                    }
-                    for number in closed {
-                        let i = numbers.find_index({ n => n == number }) ?? continue
-                        let _ = numbers.try_remove(i)
-                        if move following.try_remove(i) is .Some(task) { std.tasks.Task.cancel(move task) }
-                    }
+                .Trim(visible) => worker.shared_lock(state).with { mut l =>
+                    // Task.cancel cancels the shared scope. Drop the records immediately.
+                    // Each retired socket closes at its next event or server heartbeat.
+                    for f in move l.state.trim(visible) { post(l, f.chat, [.Closed]) }
                 }
                 .LoadDetails(chat, item) => if number_of(state, chat) is .Some(number) {
                     request += 1
@@ -224,7 +215,11 @@ priv fn follow_once(
     loop {
         match move (try stream.next()) {
             .Ok(heard) => {
-                let has_arrived = worker.shared_lock(state).with { mut l => take_heard(mut l, number, heard) }
+                let arrived: Option<bool> = worker.shared_lock(state).with { mut l =>
+                    if l.state.index_of(number) is .None { return .None }
+                    .Some(take_heard(mut l, number, heard))
+                }
+                let has_arrived = arrived ?? break
                 if has_arrived { save_unsent(state, folder) }
             }
             .Err(why) => {
@@ -234,6 +229,7 @@ priv fn follow_once(
         }
     }
     stream.close()
+    if worker.shared_lock(state).with({ mut l => l.state.index_of(number).is_none() }) { return .Over }
     .Lost
 }
 /// Where a chat is, and up to where it is known.

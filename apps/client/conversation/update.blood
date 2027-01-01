@@ -207,7 +207,8 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     if !event.changes.is_empty() && event.changes[event.changes.len() - 1] is .Closed {
         s.end_presentation()
         s.known = client.chats.Chat {}
-        s.transcript = transcript.State.new()
+        s.transcript.clear_rows()
+        s.transcript.has_browser_tab = false
         s.tiles.clear()
         s.bodies.clear()
         s.stage = .Closed

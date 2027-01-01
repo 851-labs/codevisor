@@ -58,5 +58,9 @@ test "releasing an idle transcript keeps the draft for the next visit" {
         say(mut d, .Closed)
         assert d.page.state.known.items.is_empty()
         assert d.page.state.composer.text() == "Compare with yesterday"
+        turn(mut d)
+        assert !d.page.state.known.items.is_empty()
+        assert d.page.state.transcript.page.column_width == 832.0
+        assert d.page.state.composer.text() == "Compare with yesterday"
     }
 }
