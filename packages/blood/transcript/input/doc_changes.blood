@@ -11,6 +11,12 @@ fn State.replace_doc(mut s: State, index: u64, mut row: Row, move next: kit.mark
     let was: view str = if row.doc is .Some(old) { old.text } else { "" }
     let moves = kit.markdown.TextDiffMap.from_texts(was, next.text)
     if s.selection is .Some(chosen) { s.selection = chosen.remapped(index, moves, was, next.text) }
+    if s.reading is .Some(line) && line.id == row.id && line.point is .Text(byte) {
+        s.reading = match moves.reading_byte(byte, next.text) {
+            .Some(at) => .Some(ReadingLine { point: .Text(at), ..line })
+            .None => .None
+        }
+    }
     if s.hover is .Link { row: over, link } && over == index {
         let i = link.to_u64()
         let stays = row.doc is .Some(old) && i < old.links.len() && i < next.links.len()
