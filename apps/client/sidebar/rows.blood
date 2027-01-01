@@ -174,7 +174,7 @@ fn State.workspace_row(
     if parent.is_some() { row.indentation = WORKSPACE_INDENTATION }
     row.parent = move parent
     row.truncates_middle = false
-    let status = if w.attention() is .Working { "Working" } else if w.attention() is .Question {
+    let status = if w.attention() is .Working { s.clock.status(w) } else if w.attention() is .Question {
         "Needs Input"
     } else if w.attention() is .Approval {
         "Needs Approval"

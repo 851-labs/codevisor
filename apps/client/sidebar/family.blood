@@ -2,6 +2,8 @@ namespace client.sidebar
 
 /// Indexed by snapshot position. A quiet child contributes activity even when omitted.
 struct Family {
+    working: Set<str> = Set.new<str>()
+    timed: Set<client.workspaces.WorkspaceId> = Set.new<client.workspaces.WorkspaceId>()
     revealed: Option<client.workspaces.WorkspaceId> = .None
     links: Vec<Link> = []
     waiting: Set<u64> = Set.new<u64>()
@@ -34,6 +36,12 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
     }
     for i in 0..known.workspaces.len() {
         let w = known.workspaces[i]
+        if w.attention() is .Working {
+            let _ = f.working.insert(Selection.Workspace(w.id.clone()).row_id())
+            if w.tabs.any({ t => t.working_since_ms.is_some() && t.content is .Chat { attention: .Working, .. } }) {
+                let _ = f.timed.insert(w.id.clone())
+            }
+        }
         let link = Link.Root
         let date = ""
         for t in w.tabs {

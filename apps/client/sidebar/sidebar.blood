@@ -3,7 +3,7 @@ namespace client.sidebar
 
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
-    RefreshGit, RepaintGit, Syncing(core.RequestId)
+    Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
     ForgetArchived(client.workspaces.WorkspaceId)
     Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
@@ -34,6 +34,7 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 pub struct State {
     priv preferences: client.filing.Preferences = client.filing.Preferences.new()
     priv details: Vec<Property>
+    priv clock: Clock = .Idle(0)
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
     priv archive: Archive = .Closed
@@ -132,6 +133,14 @@ pub fn State.on(
             }
             return .None
         }
+        .Clock(ms) => {
+            let changed = s.clock.wall() != ms
+            s.clock = .Waiting(ms)
+            if changed { s.show(known, selection, cmds.now()) }
+            cmds.after(std.time.millis(1000), .Tick)
+            return .None
+        }
+        .Tick => { s.clock = .Idle(s.clock.wall()); return .None }
         .RefreshGit => {
             s.git.refresh = .Idle
             s.git.requests.clear()
@@ -362,7 +371,11 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
         let offset = s.list.offset(v.now_ns)
         if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
-            s.list.draw(p, mut v, w, height)
+            s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
+                if s.family.working.contains(row.id) {
+                    working_dots(mut v, row.indentation + 4.0, h, motion, p)
+                }
+            }
         }
         s.footer.draw(w, height, p, mut v)
         kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)

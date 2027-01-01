@@ -65,6 +65,7 @@ pub fn snapshot() -> client.workspaces.Snapshot {
     }
     for i in 0..out.workspaces.len() { out.workspaces[i].position = "ffffffffffff${i + 1}8" }
     for w in mut out.workspaces {
+        if w.attention() is .Working { w.tabs[0].working_since_ms = .Some(0) }
         if w.id.text == "fix-search-for-flag-emoji" {
             w.tabs.push(client.workspaces.Tab {
                 id: client.workspaces.TabId { text: "review" }, title: "Changes", content: .Changes
@@ -241,6 +242,7 @@ priv struct FilingQueue {
 }
 pub layer Filing: client.workspaces.Filing {
     let queue: std.sync.Mutex<FilingQueue> = std.sync.Mutex.new(FilingQueue {})
+    fn now_ms() -> i64 { 108_000 }
     fn stamp() -> (str, i64) {
         queue.with { mut q => ("00000000-0000-4000-8000-20000000000${q.serial}", 1000) }
     }

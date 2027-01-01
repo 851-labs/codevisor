@@ -28,10 +28,14 @@ fn State.append_workspace(
     s: State, mut rows: Vec<kit.navigation.Item>, w: client.workspaces.Workspace,
     move row: kit.navigation.Item
 ) {
+    let indentation = row.indentation + 8.0
+    if s.family.working.contains(row.id) {
+        row.symbol = .None
+        row.indentation += 25.0
+    }
     let strip = try s.strips.get(w.id)
     let count = if strip is .Ok(data) { data.items.len() } else { w.tabs.len() }
     if count < 2 { rows.push(move row); return }
-    let indentation = row.indentation + 8.0
     let owner = row.id.clone()
     rows.push(move row)
     if strip is .Ok(data) {

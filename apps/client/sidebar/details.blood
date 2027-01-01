@@ -103,6 +103,9 @@ fn Git.view(mut g: Git, offset: f32, height: f32) {
 
 pub fn State.ask_git(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Filing } {
     let out: Vec<Msg> = []
+    if s.clock is .Idle(_) && s.details.contains(.Status) && s.git.visible.any({ id => s.family.timed.contains(id) }) {
+        out.push(.Clock(client.workspaces.Filing.now_ms()))
+    }
     if !s.details.contains(.Branch) && !s.details.contains(.PullRequest) { return out }
     for key in s.git.visible {
         if s.git.requests.contains(key) { continue }
@@ -206,4 +209,50 @@ test "individual properties override legacy details and the old worktree setting
     s.set_grouping(.None)
     s.read_choices()
     assert s.details.contains(.Handle) && s.choice == .None
+}
+
+enum Clock { Idle(i64), Waiting(i64) }
+fn Clock.wall(c: Clock) -> i64 { match c { .Idle(ms) | .Waiting(ms) => ms } }
+
+fn Clock.status(c: Clock, w: client.workspaces.Workspace) -> str {
+    for t in w.tabs {
+        if t.content is .Chat { attention: .Working, .. } && t.working_since_ms is .Some(start) {
+            return "Working ${elapsed(c.wall() - start)}"
+        }
+    }
+    "Working"
+}
+
+priv fn elapsed(ms: i64) -> str {
+    let seconds = std.num.max(0i64, ms / 1000)
+    let minutes = seconds / 60
+    let hours = minutes / 60
+    if hours >= 24 { return "${hours / 24}d ${hours % 24}h" }
+    if hours > 0 { return "${hours}h ${minutes % 60}m" }
+    if minutes > 0 { return "${minutes}m ${seconds % 60}s" }
+    "${seconds}s"
+}
+
+fn working_dots(mut v: ui.View<kit.navigation.Msg>, x: f32, height: f32, motion: bool, p: kit.Palette) {
+    let box = ui.Rect.new(x - 7.0, (height - 15.0) / 2.0, 14.0, 14.0)
+    kit.decoration(mut v, "working", box, ui.Style { blocks_input: false }) { mut v =>
+        v.canvas("dots", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+            for i in 0..8 {
+                let turn = i.to_f32() / 8.0
+                let phase = turn * 6.2831853
+                let dx = 7.0 + 4.5 * std.f32.sin(phase)
+                let dy = 7.0 - 4.5 * std.f32.cos(phase)
+                let drift: ui.canvas.Drift = if motion {
+                    .Fade { period_ns: 900_000_000, low: 0.06, turn: 1.0 - turn }
+                } else { .Still }
+                let stroke = ui.canvas.StrokeStyle { width: 2.1, ink: p.secondary, caps: ui.CAP_ROUND, drift }
+                c.line(ui.canvas.Pt.new(dx, dy), ui.canvas.Pt.new(dx + 0.1, dy), stroke)
+            }
+        }
+    }
+}
+
+test "working time floors seconds and uses the two largest units" {
+    assert elapsed(-1000) == "0s" && elapsed(108_999) == "1m 48s"
+    assert elapsed(3_660_000) == "1h 1m" && elapsed(90_000_000) == "1d 1h"
 }
