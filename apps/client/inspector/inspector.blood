@@ -2,6 +2,14 @@
 namespace client.inspector
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Harness, Machine, Media, Links, Files }
+fn Section.segment(s: Section) -> kit.Segment {
+    let symbol: kit.Symbol = match s {
+        .Info => .InfoCircle, .Harness => client.icons.Icon.Harness.symbol()
+        .Machine => client.icons.Icon.Desktop.symbol(), .Media => client.icons.Icon.Image.symbol()
+        .Links => .Link, .Files => client.icons.Icon.Project.symbol()
+    }
+    kit.Segment { title: s.title(), symbol }
+}
 fn Section.title(s: Section) -> str {
     match s {
         .Info => "Info", .Harness => "Harness"
@@ -142,11 +150,11 @@ pub fn State.change_workspace(mut s: State) {
 /// The pane, `w` wide.
 pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.View<Msg>) {
     let p = page.on_pane()
-    let room = std.num.max(w - kit.SPACE_L * 2.0, 1.0)
-    let pad = ui.Insets { left: kit.SPACE_L, right: kit.SPACE_L, top: kit.TOOLBAR_HEIGHT + kit.SPACE_XS }
+    let room = std.num.max(w - kit.SPACE_M * 2.0, 1.0)
+    let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M, top: kit.TOOLBAR_HEIGHT + kit.SPACE_XS }
     v.col("all", ui.Box { h: .Fill, gap: kit.SPACE_L, pad }) { mut v =>
         let sections = s.sections()
-        let titles = kit.title_segments([one.title() for one in sections])
+        let titles = [one.segment() for one in sections]
         let selected = sections.find_index({ one => one == s.section }) ?? 0
         s.tabs.draw(mut v, "Inspector sections", titles, selected, room, p) { m => .Tabs(m) }
         match s.section {

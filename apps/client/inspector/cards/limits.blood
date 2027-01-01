@@ -1,0 +1,90 @@
+namespace client.inspector
+
+fn draw_limit(
+    mut v: ui.View<Msg>, i: u64, window: api.HarnessUsageWindow, fetched: str, w: f32, p: kit.Palette
+) {
+    let used = window.used_percent
+    let seconds: Option<f64> = if window.resets_at is .Some(reset) { remaining_seconds(reset, fetched) } else { .None }
+    let duration = (window.duration_minutes ?? 0).to_f64() * 60.0
+    let phase = pace(used, duration, seconds ?? 0.0)
+    let over = phase is .Deficit(_, _) | .Exhausted
+    let hint = phase.label()
+    if phase is .Reserve(_) { hint.push(" · Lasts until reset") }
+    if seconds is .Some(t) {
+        if !hint.is_empty() { hint.push(" · ") }
+        hint.push(if t > 0.0 { "Resets in ${uptime(t)}" } else { "Reset due now" })
+    }
+    v.col("window-$i", ui.Box { w: .Fixed(w) }) { mut v =>
+        metric(mut v, "limit", row(window.label, load_text(.Some(used)), true), w, p)
+        v.stack("pace", ui.Box { w: .Fixed(w), h: .Fixed(10.0) }) { mut v =>
+            let palette = p
+            if over { palette.accent = p.red }
+            kit.progress(mut v, "used", window.label, .Some(used.to_f32() / 100.0), kit.Progress { w }, palette)
+            if seconds is .Some(t) && duration > 0.0 && t > 0.0 && t < duration {
+                let x = std.num.clamp(w * (1.0 - t / duration).to_f32(), 2.0, w - 2.0)
+                let rect = ui.Rect.new(x - 2.0, 0.0, 4.0, 10.0)
+                kit.decoration(mut v, "marker", rect, ui.Style {}) { mut v =>
+                    kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, 4.0, 10.0), 2.0, p.background)
+                    let tint = if over { p.red } else { p.green }
+                    kit.fill_rounded(mut v, ui.Rect.new(1.0, 0.0, 2.0, 10.0), 1.0, tint)
+                }
+            }
+        }
+        if !hint.is_empty() {
+            let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+            v.text_box("reset", hint, .Fill, .Hug, ink)
+        }
+        v.spacer("end", .Fixed(1.0), .Fixed(kit.SPACE_S))
+    }
+}
+fn tokens(n: i64) -> str {
+    if n < 1000 { return "$n" }
+    let tenths = (n / 10 + 5) / 10
+    if tenths % 10 == 0 { return "${tenths / 10}k" }
+    "${tenths / 10}.${tenths % 10}k"
+}
+priv fn tint(i: u64, p: kit.Palette) -> ui.Color {
+    match i % 7 { 0 => p.blue, 1 => p.orange, 2 => p.yellow, 3 => p.purple, 4 => p.green, 5 => p.pink, _ => p.tertiary }
+}
+fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit.Palette) {
+    let total = context.max_tokens
+    let used = context.total_tokens
+    if total > 0 {
+        let percent = load_text(.Some(100.0 * used.to_f64() / total.to_f64()))
+        metric(mut v, "usage", row("$percent used", "${tokens(used)} / ${tokens(total)}", true), w, p)
+        v.stack("breakdown", ui.Box { w: .Fixed(w), h: .Fixed(8.0) }) { mut v =>
+            v.describe_role(.Progress)
+            v.describe_name("Context, $used tokens used of $total")
+            kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, w, 8.0), 4.0, p.fill)
+            let x: f32 = 0.0
+            let end = w * ui.clamp01(used.to_f32() / total.to_f32())
+            for i in 0..context.categories.len() {
+                let c = context.categories[i]
+                if c.is_deferred == .Some(true) || c.tokens <= 0 { continue }
+                let width = std.num.min(end - x, w * c.tokens.to_f32() / total.to_f32())
+                if width > 0.0 {
+                    kit.fill_rounded(mut v, ui.Rect.new(x, 0.0, width, 8.0), 1.0, tint(i, p))
+                    x += width
+                }
+            }
+            if x < end { kit.fill_rounded(mut v, ui.Rect.new(x, 0.0, end - x, 8.0), 2.0, p.tertiary) }
+        }
+        metric(mut v, "free", row("Free", "${tokens(std.num.max(0, total - used))} tokens", true), w, p)
+    } else { metric(mut v, "used", row("Used", "$used tokens", true), w, p) }
+    for i in 0..context.categories.len() {
+        let c = context.categories[i]
+        let value = tokens(c.tokens)
+        if c.is_deferred == .Some(true) { value.push(" deferred") }
+        else if total > 0 {
+            let n = std.f64.floor(1000.0 * c.tokens.to_f64() / total.to_f64() + 0.5).to_i64()
+            value.push("  ${n / 10}.${n % 10}%")
+        }
+        kit.divider(mut v, "line-$i", p)
+        v.row("category-$i", ui.Box { w: .Fixed(w), align: .Center, gap: kit.SPACE_S }) { mut v =>
+            v.stack("color", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0) }) { mut v =>
+                kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, 10.0, 10.0), 2.0, tint(i, p))
+            }
+            metric(mut v, "category", row(c.name, move value, true), w - 10.0 - kit.SPACE_S, p)
+        }
+    }
+}

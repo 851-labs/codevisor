@@ -20,11 +20,15 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
 fn facts(mut v: ui.View<Msg>, key: str, rows: Vec<kit.Description>, w: f32, p: kit.Palette) {
     kit.description_list(mut v, key, key, rows, w, kit.DescriptionList { has_dividers: true }, p)
 }
+priv fn stat_rule(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
+    v.spacer("gap-$key", .Fixed(1.0), .Fixed(kit.SPACE_S))
+    kit.divider(mut v, key, p)
+}
 priv fn load_chart(
     mut v: ui.View<Msg>, name: str, history: Vec<api.MachineLoadSample>, w: f32, p: kit.Palette
 ) {
-    let points = [sample.used_percent for sample in history]
-    let look = charts.Sparkline { filled: true, size: ui.Size { w, h: 36.0 } }
+    let points = [std.num.clamp(sample.used_percent, 0.0, 100.0) for sample in history]
+    let look = charts.Sparkline { scale: .Percent, filled: true, size: ui.Size { w, h: 36.0 } }
     charts.sparkline(mut v, name, name, points, charts.Unit { after: "%" }, look, p)
 }
 priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, p: kit.Palette) {
@@ -35,23 +39,32 @@ priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, 
 fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if r.stats.data() is .Some(stats) {
         let cpu = row("CPU", load_text(stats.cpu.used_percent), true)
-        facts(mut v, "Processor", [cpu], w, p)
+        metrics(mut v, "Processor", [cpu], w, p)
         load_chart(mut v, "CPU history", stats.cpu.history, w, p)
         let model = stats.cpu.model ?? "Processor"
         let detail = "$model · ${stats.cpu.cores} cores"
         v.text_box("model", detail, .Fill, .Hug, v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) }))
+        stat_rule(mut v, "cpu-rule", p)
         if stats.gpu is .Some(gpu) {
-            facts(mut v, "Graphics", [row("GPU", load_text(gpu.used_percent), true)], w, p)
+            metrics(mut v, "Graphics", [row("GPU", load_text(gpu.used_percent), true)], w, p)
             load_chart(mut v, "GPU history", gpu.history, w, p)
+            if gpu.model is .Some(name) {
+                let detail = if gpu.cores is .Some(n) { "$name · $n cores" } else { name.clone() }
+                let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+                v.text_box("gpu-model", detail, .Fill, .Hug, ink)
+            }
+            stat_rule(mut v, "gpu-rule", p)
         }
-        facts(mut v, "Memory", [row("Memory", usage(stats.memory), true)], w, p)
+        metrics(mut v, "Memory", [row("Memory", usage(stats.memory), true)], w, p)
         meter(mut v, "Memory used", stats.memory, w, p)
+        stat_rule(mut v, "memory-rule", p)
         if stats.disk is .Some(disk) {
-            facts(mut v, "Disk", [row("Disk", usage(disk), true)], w, p)
+            metrics(mut v, "Disk", [row("Disk", usage(disk), true)], w, p)
             meter(mut v, "Disk used", disk, w, p)
+            stat_rule(mut v, "disk-rule", p)
         }
     }
-    facts(mut v, "Connection", r.machine(of, online), w, p)
+    metrics(mut v, "Connection", r.machine(of, online), w, p)
 }
 
 priv fn Card.storage(c: Card) -> str {
