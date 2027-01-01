@@ -1,0 +1,93 @@
+namespace client.models.live
+
+pub struct Question { priv action: client.models.Request }
+@derive(std.Json) struct Detail { session: client.models.Session }
+impl client.calls.Question<client.models.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.action {
+            .Session(chat) => api.get_session(chat)
+            .Catalog { harness, cwd } => api.get_capabilities(api.GetCapabilitiesQuery {
+                harness_id: harness.clone(), cwd: cwd.clone()
+            })
+            .Choose { chat, option: .Mode, value } => api.post_session_mode(chat, api.SetModeRequest {
+                mode_id: value.clone()
+            })
+            .Choose { chat, option: .Config(option), value } => api.post_session_config(chat, api.SetConfigRequest {
+                config_id: option.clone(), value: value.clone()
+            })
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.models.Event {
+        let answer: client.models.Answer = match q.action {
+            .Session(_) => .Session(match move reply.read<Detail>() {
+                .Ok(detail) => .Ok(move detail.session), .Err(why) => .Err(move why)
+            })
+            .Catalog { .. } => .Catalog(catalog(reply))
+            .Choose { option: .Mode, .. } => .Chosen(match move reply.read<api.PostSessionModeAnswer>() {
+                .Ok(answer) => .Ok(.Mode(move answer.mode_id)), .Err(why) => .Err(move why)
+            })
+            .Choose { option: .Config(_), .. } => .Chosen(match move reply.read<api.PostSessionConfigAnswer>() {
+                .Ok(answer) => match answer.config_options {
+                    .Some(options) => .Ok(.Options(parameters(options)))
+                    .None => .Ok(.Accepted)
+                }
+                .Err(why) => .Err(move why)
+            })
+        }
+        client.models.Event { id, answer: move answer }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.models.Event>>): client.models.Models {
+    fn ask(machine: client.workspaces.MachineId, request: client.models.Request) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { action: request.clone() }) }
+    }
+    fn take_events() -> Vec<client.models.Event> { line.with { mut l => l.take_events() } }
+}
+
+priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Failure> {
+    let all = match move reply.read<api.ServerCapabilities>() {
+        .Ok(catalog) => move catalog, .Err(why) => return .Err(move why)
+    }
+    let out: Vec<client.models.Harness> = []
+    for cap in all.harnesses {
+        let h = cap.harness
+        if !h.enabled || !(h.readiness.state is .Ready) { continue }
+        let options = parameters(cap.config_options)
+        if cap.modes is .Some(modes) && !modes.available_modes.is_empty() {
+            let choices = [client.models.Choice {
+                value: m.id.clone(), title: m.name.clone()
+            } for m in modes.available_modes]
+            options.push(client.models.Parameter {
+                id: .Mode, title: "Mode", current: modes.current_mode_id.clone(), choices: move choices
+            })
+        }
+        out.push(client.models.Harness { id: h.id.clone(), title: h.name.clone(), options: move options })
+    }
+    .Ok(move out)
+}
+
+priv fn parameters(configs: Vec<api.SessionConfigOption>) -> Vec<client.models.Parameter> {
+    let options: Vec<client.models.Parameter> = []
+    for config in configs {
+        let choices: Vec<client.models.Choice> = []
+        let flat = config.options.read<Vec<api.SessionConfigSelectOption>>() ?? []
+        for item in flat {
+            choices.push(client.models.Choice { value: item.value.clone(), title: item.name.clone() })
+        }
+        if flat.is_empty() {
+            let groups = config.options.read<Vec<api.SessionConfigSelectGroup>>() ?? []
+            for group in groups {
+                for item in group.options {
+                    choices.push(client.models.Choice {
+                        value: item.value.clone(), title: item.name.clone(), group: group.name.clone()
+                    })
+                }
+            }
+        }
+        options.push(client.models.Parameter {
+            id: .Config(config.id.clone()), title: config.name.clone(), current: config.current_value.clone()
+            choices: move choices
+        })
+    }
+    options
+}

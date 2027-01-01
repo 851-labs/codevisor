@@ -8,9 +8,7 @@ pub struct State {
     priv known: client.chats.Chat = client.chats.Chat {}
     priv earlier: Earlier = .Resting
     priv transcript: transcript.State = transcript.State.new()
-    priv editor: ui.TextArea = ui.TextArea {}
-    /// What takes the keys in the composer, when it has been drawn.
-    priv field: ui.Id = ui.Id.none()
+    priv composer: client.composer.State = client.composer.State.new()
     /// Where the text is in the composer now, for a message that moves from there to its row.
     priv typed: Option<transcript.TypedPosition> = .None
     /// What the person wants from the machine, until `ask` passes it on.
@@ -44,11 +42,11 @@ pub enum Msg {
     /// The first thing that was asked went out. A prompt has this id from now on.
     Sent { id: str }
     Passed
-    Transcript(transcript.Msg), Edit(ui.AreaMsg), SendPressed, StopPressed, OpenAgain
+    Transcript(transcript.Msg), Composer(client.composer.Msg), OpenAgain
     /// The line over the first item came in sight, or went out of it.
     ReachedFirst { height: f32 }, LeftFirst
+    OlderPrompt, NewerPrompt
     TypedAt(transcript.TypedPosition)
-    Mounted { field: ui.Id }
 }
 @derive(Eq, Show) pub enum Out { OpenFile(str) }
 
@@ -60,7 +58,7 @@ pub fn State.new(chat: client.workspaces.ChatId) -> State {
     s
 }
 /// Where a person types.
-pub fn State.surface_id(s: State) -> ui.Id { s.field }
+pub fn State.surface_id(s: State) -> ui.Id { s.composer.surface_id() }
 pub fn State.accepts(s: State, event: client.chats.ChatEvent) -> bool { event.chat == s.chat }
 
 /// Asks for one thing that is to be asked, and gives the message that says so. `shows` is whether a person sees the
@@ -83,20 +81,21 @@ pub fn State.ask(
     .Some(.Passed)
 }
 
-/// What the round button does.
-@derive(Copy, Eq, Show) enum MainAction {
-    Send
-    /// There is nothing to send.
-    None
-    Stop
+fn State.availability(s: State) -> client.composer.Availability {
+    if s.stage is .Closed | .Failed { .. } { return .Unavailable }
+    if s.known.is_running() { .Running } else { .Ready }
 }
-fn State.main_action(s: State) -> MainAction {
-    if has_words(s.editor.shown()) { return if s.stage is .Closed | .Failed { .. } { .None } else { .Send } }
-    if s.known.is_running() { .Stop } else { .None }
-}
-priv fn has_words(text: str) -> bool { !std.text.trim(text).is_empty() }
 /// The prompt that the machine refused. The buttons of its card are about it.
 fn State.refused_prompt(s: State) -> Option<str> {
     for w in s.known.waiting { if w.stage is .Refused { .. } { return .Some(w.prompt.id.clone()) } }
     .None
 }
+
+pub fn State.ask_models(s: State, machine: client.workspaces.MachineId, shows: bool) -> Option<Msg> needs {
+    client.models.Models
+} {
+    if !shows || !(s.stage is .Open) { return .None }
+    let m = s.composer.ask(machine, s.chat) ?? return .None
+    .Some(.Composer(move m))
+}
+pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.composer.accepts(e) }

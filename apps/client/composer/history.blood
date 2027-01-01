@@ -1,0 +1,29 @@
+namespace client.composer
+
+enum Recall { Writing, Browsing { entries: Vec<str>, index: u64 } }
+
+/// A selection, a marked word and a modified arrow all belong to the editor.
+pub fn State.history_keys<M>(s: State, c: Layout, move up: M, move down: M, mut v: ui.View<M>) {
+    if !s.editor.focused || s.composing() || s.editor.anchor != s.editor.head { return }
+    if s.recall is .Writing && !s.editor.text.is_empty() { return }
+    let line = c.flow.line_of(ui.FlowSpot { at: s.editor.head })
+    if line == 0 { v.key_first(.Up, ui.Mods {}, move up) }
+    if s.recall is .Browsing { .. } && line + 1 == c.flow.lines.len() {
+        v.key_first(.Down, ui.Mods {}, move down)
+    }
+}
+pub fn State.needs_history(s: State) -> bool {
+    s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
+}
+pub fn State.recall(mut s: State, older: bool, move fresh: Vec<str>) {
+    if s.composing() || s.editor.anchor != s.editor.head { return }
+    if s.needs_history() && older && !fresh.is_empty() {
+        let index = fresh.len()
+        s.recall = .Browsing { entries: move fresh, index }
+    }
+    let .Browsing { entries, index } = std.mem.replace(mut s.recall, .Writing) else { return }
+    let next = if older { if index == 0 { 0 } else { index - 1 } } else { index + 1 }
+    if next == entries.len() { s.editor.reset(""); return }
+    if next != index { s.editor.reset(entries[next]) }
+    s.recall = .Browsing { entries: move entries, index: next }
+}

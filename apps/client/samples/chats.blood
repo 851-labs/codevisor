@@ -156,3 +156,39 @@ Good idea. I looked at what is there, and this is the shortest way:
 
 Nothing else has to change. The tests pass, and it is in one commit.
 """
+
+pub layer Models: client.models.Models {
+    let desk: std.sync.Mutex<ModelDesk> = std.sync.Mutex.new(ModelDesk {})
+    fn ask(_machine: client.workspaces.MachineId, request: client.models.Request) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            let answer: client.models.Answer = match request {
+                .Session(_) => .Session(.Ok(client.models.Session {
+                    harness_id: "codex", usage: .Some(api.SessionUsage { used: .Some(17000), size: .Some(100000) })
+                }))
+                .Catalog { .. } => .Catalog(.Ok([client.models.Harness {
+                    id: "codex", title: "Codex", options: [
+                        client.models.Parameter {
+                            id: .Config("model"), title: "Model", current: "standard", choices: [
+                                client.models.Choice { value: "standard", title: "GPT-5.5" }
+                                client.models.Choice { value: "mini", title: "GPT-5.4 mini" }
+                            ]
+                        }
+                        client.models.Parameter {
+                            id: .Config("effort"), title: "Effort", current: "high", choices: [
+                                client.models.Choice { value: "medium", title: "Medium" }
+                                client.models.Choice { value: "high", title: "High" }
+                            ]
+                        }
+                    ]
+                }]))
+                .Choose { .. } => .Chosen(.Ok(.Accepted))
+            }
+            d.events.push(client.models.Event { id, answer: move answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.models.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
+priv struct ModelDesk { serial: u64 = 0, events: Vec<client.models.Event> = [] }

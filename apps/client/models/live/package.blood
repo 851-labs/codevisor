@@ -1,0 +1,9 @@
+/// Adapter: the configuration of a chat and the choices offered by its harness.
+Package {
+    name: "client.models.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "client.models" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "core" }
+    ]
+}
