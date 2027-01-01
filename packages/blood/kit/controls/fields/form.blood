@@ -86,6 +86,8 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
 @derive(Eq) pub enum FormLead {
     None
     Symbol(Symbol)
+    /// A small one close to the title: a circle to choose with, its check, or a plus.
+    Mark(Symbol)
     /// On a gray square, for a row that is about one thing as a whole, such as a permission. Its title is stronger.
     Tile(Symbol)
     /// On a large gray circle, for the one row that says who somebody is.
@@ -123,6 +125,8 @@ priv const MAX_CONTROL_SHARE: f32 = 0.55
 priv const FORM_SYMBOL_SLOT: f32 = 20.0
 /// A laptop is 18 points wide at this size, as on the Mac.
 priv const FORM_SYMBOL_SIZE: f32 = 16.0
+priv const FORM_MARK_SLOT: f32 = 13.0
+priv const FORM_MARK_SIZE: f32 = 12.0
 priv const FORM_TILE_SIDE: f32 = 26.0
 priv const FORM_TILE_SYMBOL_SIZE: f32 = 14.0
 priv const FORM_TILE_ALPHA: f32 = 0.06
@@ -182,7 +186,7 @@ pub fn form_row<Msg>(
 priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut v: ui.View<Msg>) {
     draw_lead(r.lead, p, mut v)
     let title_font = match r.lead {
-        .None | .Symbol(_) => p.font(.Body), .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
+        .None | .Symbol(_) | .Mark(_) => p.font(.Body), .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
         .Portrait(_) => p.font(.Headline)
     }
     let words = v.open_col(
@@ -210,6 +214,9 @@ priv fn draw_lead<Msg>(lead: FormLead, p: Palette, mut v: ui.View<Msg>) {
         .Symbol(symbol) => v.stack(
             "symbol", ui.Box { w: .Fixed(FORM_SYMBOL_SLOT), h: .Fixed(p.line_height(.Body)) }
         ) { mut v => draw_symbol(mut v, "image", symbol, FORM_SYMBOL_SLOT / 2.0, FORM_SYMBOL_SIZE, 0, p.label) }
+        .Mark(symbol) => v.stack(
+            "symbol", ui.Box { w: .Fixed(FORM_MARK_SLOT), h: .Fixed(p.line_height(.Body)) }
+        ) { mut v => draw_symbol(mut v, "image", symbol, FORM_MARK_SLOT / 2.0, FORM_MARK_SIZE, 0, p.label) }
         .Tile(symbol) => {
             let side = ui.Sizing.Fixed(FORM_TILE_SIDE)
             let look = ui.Style { radius: 6.0, bg: .Some(p.ink(FORM_TILE_ALPHA)) }
