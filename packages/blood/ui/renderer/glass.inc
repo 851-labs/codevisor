@@ -594,9 +594,13 @@ static void draw_piece(Frame *f, const GlassCut *cut, const Piece *p, const Film
     const QuadInst *q = &((const QuadInst *)r->quads.items)[p->ix[0]];
     DrawData data = { .box = { p->box.x0, p->box.y0, p->box.x1 - p->box.x0, p->box.y1 - p->box.y0 }, .count = { p->n } };
     memcpy(data.ix, p->ix, sizeof(p->ix));
-    Pipe which = PIPE_GLASS;
+    Pipe which;
     WGPUBindGroup textures = NULL;
     if (p->liquid) {
+        const float night = half_at(&q->second_ink, 3);
+        const bool ripples = (tone_of(q) & 16u) != 0u;
+        const bool settled = is_solid_glass(q) || night <= 0.0f || night >= 1.0f;
+        which = p->n == 1u && !is_lens(q) && !ripples && settled ? PIPE_GLASS_SINGLE : PIPE_GLASS;
         memcpy(data.place, cut->sharp_at, sizeof(data.place));
         WGPUTextureView sharp = cut->sharp.view ? cut->sharp.view : cut->near.view;
         textures = texture_group(r, cut->blur.view ? cut->blur.view : sharp, cut->near.view ? cut->near.view : sharp, sharp, r->glass.under.view);

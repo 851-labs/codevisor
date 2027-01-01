@@ -285,6 +285,12 @@ static void test_glass(UiRenderer *r) {
     // Nothing changed, so the blurs are kept, and nothing may look different.
     draw_quads(r, quads, n + 2u);
     CHECK(memcmp(other, pixels, sizeof(pixels)) == 0, "the same frame came out different");
+    // An expired ripple takes the general path but adds zero slope. Compare
+    // every pixel with the single-piece pipeline, including the shadow.
+    quads[n].shadow = half(0, 16, 0, 0);
+    quads[n].second_ink = half(0, 0, 1000, 0);
+    draw_quads(r, quads, n + 2u);
+    CHECK(memcmp(other, pixels, sizeof(pixels)) == 0, "single glass differs from the general shader");
     // Glass takes on what goes on under it.
     n = stripes(quads, 0);
     quads[n] = glass(40, 40, 160, 60, 1);

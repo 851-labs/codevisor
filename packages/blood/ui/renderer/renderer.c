@@ -28,7 +28,7 @@
 
 typedef enum {
     PIPE_QUAD, PIPE_TRI, PIPE_GLYPH, PIPE_GLYPH_COLOR, PIPE_GLYPH_LESS, PIPE_STROKE, PIPE_IMAGE, PIPE_BLUR_FIRST, PIPE_BLUR, PIPE_LOOK,
-    PIPE_GLASS, PIPE_EDGE, PIPE_EDGE_LESS, PIPE_FILM_FIRST, PIPE_FILM, PIPE_FILM_WIDE, PIPE_SHOW, PIPE_COUNT
+    PIPE_GLASS, PIPE_EDGE, PIPE_EDGE_LESS, PIPE_FILM_FIRST, PIPE_FILM, PIPE_FILM_WIDE, PIPE_SHOW, PIPE_GLASS_SINGLE, PIPE_COUNT
 } Pipe;
 
 typedef struct {
@@ -303,6 +303,13 @@ static bool open_device(Gpu *g) {
     WGPULimits want = WGPU_LIMITS_INIT;
     g->max_size = min_u32(have.maxTextureDimension2D, 16384u);
     want.maxTextureDimension2D = g->max_size;
+#ifdef _WIN32
+    // D3D12 reserves the whole descriptor heap up front. The default million
+    // bindings cost 64 MB on WARP before the first window has a texture.
+    WGPUNativeLimits limits = WGPU_NATIVE_LIMITS_INIT;
+    limits.maxNonSamplerBindings = 65536u;
+    want.nextInChain = &limits.chain;
+#endif
     WGPUFeatureName features[2] = { WGPUFeatureName_DualSourceBlending, WGPUFeatureName_TimestampQuery };
     g->has_clock = wgpuAdapterHasFeature(g->adapter, WGPUFeatureName_TimestampQuery);
     WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
@@ -449,6 +456,7 @@ static WGPURenderPipeline pipe(Gpu *g, Pipe which) {
         [PIPE_BLUR_FIRST]  = { "vs_fullscreen", "fs_blur_first", 2, false },
         [PIPE_BLUR]        = { "vs_fullscreen", "fs_blur", 2, false },
         [PIPE_LOOK]        = { "vs_fullscreen", "fs_look", 2, false },
+        [PIPE_GLASS_SINGLE] = { "vs_glass", "fs_glass_single", 2, true },
         [PIPE_GLASS]       = { "vs_glass", "fs_glass", 2, true },
         [PIPE_EDGE]        = { "vs_glass", "fs_edge", 2, true },
         [PIPE_EDGE_LESS]   = { "vs_glass", "fs_edge", 2, true },
@@ -469,7 +477,8 @@ static WGPURenderPipeline pipe(Gpu *g, Pipe which) {
     case PIPE_SHOW: target.format = g->show_format; break;
     default: {
         // Premultiplied source-over with the mask of QuadFOut: glass keeps a part of what is under it.
-        WGPUBlendFactor kept = which == PIPE_QUAD || which == PIPE_GLASS ? WGPUBlendFactor_OneMinusSrc1Alpha : WGPUBlendFactor_OneMinusSrcAlpha;
+        bool dual = which == PIPE_QUAD || which == PIPE_GLASS || which == PIPE_GLASS_SINGLE;
+        WGPUBlendFactor kept = dual ? WGPUBlendFactor_OneMinusSrc1Alpha : WGPUBlendFactor_OneMinusSrcAlpha;
         blend.color = blend.alpha = (WGPUBlendComponent){ WGPUBlendOperation_Add, WGPUBlendFactor_One, kept };
         if (which == PIPE_GLYPH_LESS) blend.color.dstFactor = WGPUBlendFactor_One;
         if (which == PIPE_GLYPH_LESS || which == PIPE_EDGE_LESS) blend.color.operation = WGPUBlendOperation_ReverseSubtract;

@@ -1276,6 +1276,25 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
 }
 
 // Apple's GPUs read what they draw on. Here `under_tex` is a copy of it, taken before this piece.
+// One piece with a settled appearance. Use the same edge and lighting as
+// the general path without compiling refraction through a moving lens,
+// merged outlines, ripples or both ends of a theme transition.
+@fragment fn fs_glass_single(in: BoxOut) -> QuadFOut {
+    let under = textureLoad(under_tex, vec2i(in.pos.xy) - vec2i(d.under_place.xy), 0).rgb;
+    let pt = frag_pt(in.pos);
+    let aa = 0.5 / max(u.scale, 1.0);
+    let ix = piece_of(0u);
+    var a = glass_piece(pt, ix, aa);
+    if (a.clip * a.look.w <= 0.0005) { discard; }
+    a.away /= max(length(a.away), 1e-3);
+    a.away = normalize(a.away + vec2f(1e-5, 0.0));
+    var shadows = vec2f(1e3);
+    let lanes = half4(quads[ix].shadow);
+    if (a.d < 1.0) { shadows.y = glass_piece(pt - vec2f(0.0, 8.0), ix, aa).d; }
+    if (a.d > -1.0 && a.look.z > 0.0) { shadows.x = glass_piece(pt - vec2f(0.0, 8.0 * glass_drop(a.look.z)), ix, aa).d; }
+    return glass_draw(a.night > 0.5, in.pos, pt, under, a, shadows, lanes, false);
+}
+
 @fragment fn fs_glass(in: BoxOut) -> QuadFOut {
     let under = textureLoad(under_tex, vec2i(in.pos.xy) - vec2i(d.under_place.xy), 0).rgb;
     let pt = frag_pt(in.pos);
