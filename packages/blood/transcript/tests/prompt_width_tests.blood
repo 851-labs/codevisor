@@ -1,0 +1,15 @@
+namespace transcript
+
+test "a prompt uses the reading column up to the opposite margin in a split" {
+    let chat = State {}
+    chat.push(Row.prompt("Let people pick a skin tone for hands and faces, and remember it."))
+    chat.prepare_at_end()
+    let d = desk_of(move chat)
+    let widths: Vec<f32> = [640.0, 430.0, 640.0]
+    for width in widths {
+        let plan = FrameLayout.new(mut d.scene.slab.v, d.page.view, width, H, 0.0, kit.Metrics {})
+        assert plan.rows[0].bubble.x >= 40.0
+        assert plan.rows[0].text_layout.texts[0].visible_lines == if width == 640.0 { 1 } else { 2 }
+        plan.release(mut d.scene.slab.v)
+    }
+}

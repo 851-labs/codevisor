@@ -187,8 +187,8 @@ priv fn layout_prompt<Msg>(
     let top = layout_attachments(mut v, s.rows[shown.row].attachments, w, print.metrics, mut shown.given)
     // Files can go without a word.
     if top > 0.0 && s.rows[shown.row].text.trim().is_empty() { return top - ATTACHMENT_GAP }
-    let widest = std.num.min(0.9 * w, std.num.max(0.7 * w, std.num.min(w - 40.0, 412.0)))
-    let most = std.f32.floor(widest) - BUBBLE_SIDE_PADDING * 2.0
+    // TranscriptBubbleMetrics leaves the same space opposite a prompt in a split and in a full window.
+    let most = std.num.max(1.0, w - BUBBLE_OPPOSITE_GAP - BUBBLE_SIDE_PADDING * 2.0)
     let (k, t) = kit.markdown.wrap_piece(mut v, doc, s.rows[shown.row].id.raw, 0, most, print)
     let lines = t.lines.len()
     // TextKit counts the space at which a line wraps, and the bubble has a point to spare.

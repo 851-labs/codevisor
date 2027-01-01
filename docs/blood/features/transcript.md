@@ -50,7 +50,6 @@ Server-attributed task results, updates and messages from other agents have disc
 
 ## Left
 
-- [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.

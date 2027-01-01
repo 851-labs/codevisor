@@ -257,7 +257,6 @@ priv fn Record.take_prompt(
     let splits = !next.is_empty() && n > 0 && r.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.id != next
     if splits {
         r.end_turn(n - 1, .Ended { seconds: seconds_between(r.began, at) }, mut changes)
-        r.began = at
     }
     let attachments = client.chats.files_of(said.attachments)
     if said.attachments is .None && index_in(outgoing, id) is .Some(i) {
@@ -270,6 +269,7 @@ priv fn Record.take_prompt(
     changes.push(.Item(r.items[r.items.len() - 1].clone()))
     if splits {
         r.begin_turn(next)
+        r.began = at
         changes.push(.Item(r.items[r.items.len() - 1].clone()))
     }
     if index_in(outgoing, id) is .Some(i) {
@@ -342,6 +342,15 @@ priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: V
     if moved { turn.progress = .Running(move activity) }
     r.items[i] = .Turn(move turn)
     if grew || moved { changes.push(.Item(r.items[i].clone())) }
+    // A steer starts a new item, but the agent can keep writing the same message above it.
+    // Keep that text with its owner and retire the idle label on the empty continuation.
+    if grew && i + 3 == r.items.len() && r.items[i + 1] is .Prompt(_) &&
+        r.items[i + 2] is .Turn(next) && next.parts.is_empty() && next.progress is .Running(.Thinking) {
+        let writing = next.clone()
+        writing.progress = .Running(.Writing)
+        r.items[i + 2] = .Turn(move writing)
+        changes.push(.Item(r.items[i + 2].clone()))
+    }
 }
 /// Adds text to a message of `turn`. Whether there is more of it now.
 priv fn Record.write(mut r: Record, mut turn: client.chats.Turn, said: Said) -> bool {
