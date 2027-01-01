@@ -1,0 +1,58 @@
+namespace client.desktop_setup.live
+
+test "Only the explicit replace and unshare operations change the default routes" {
+    assert Question { operation: .Start }.request() == api.Request.new(.Post, "/v1/desktop/start")
+    assert Question { operation: .ReplaceUnmanaged }.request() == api.Request.new(.Post, "/v1/desktop/start?replace=1")
+    assert Question { operation: .Remove }.request() == api.Request.new(.Delete, "/v1/desktop")
+    assert Question { operation: .StopSharing }.request() == api.Request.new(.Delete, "/v1/desktop?unshare=1")
+    assert Question { operation: .ReplaceOld }.request() == api.Request.new(.Post, "/v1/desktop/replace-old")
+    assert Question { operation: .Install }.request() == api.Request.new(.Post, "/v1/desktop/packages")
+}
+
+@tag("live") test "Read desktop status from an isolated Linux server without changing the host" {
+    provide { std.sys.Host, api.live.HttpTransport } {
+        let port = std.sys.Env.var("SCRATCH_DESKTOP_PORT") ?? return
+        let host = api.Address { url: "http://127.0.0.1:$port" }
+        let q = Question { operation: .Status }
+        let e = q.event(core.RequestId { number: 1 }, api.Transport.send(host, q.request()))
+        assert e.result is .Ok(status) && !(status.state is .Unrecognized(_))
+    }
+}
+
+priv layer Host: client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: "http://scratch" })
+    }
+}
+
+@tag("live") test "A refusal after confirmation leaves the desktop in place and never retries removal" {
+    let (line, end) = client.calls.Line.open<Question, client.desktop_setup.Event>()
+    let shared = std.sync.Mutex.new(move line)
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, Host, api.testing.FakeServer, Live(shared)
+    } {
+        let reply = r#"{"state":"running","account":"demo","system":"Linux","missing":[],"startsAtBoot":false,"logHint":""}"#
+        api.testing.Server.answer(.Get, "/v1/desktop", reply)
+        api.testing.Server.fail_with(.Delete, "/v1/desktop", .Refused { status: 409, message: "Desktop changed" })
+        let machine = client.workspaces.MachineId { text: "scratch" }
+        let state = client.desktop_setup.State { machine }
+        scope {
+            let work = fork { client.calls.run_worker<Question, client.desktop_setup.Event>(end) }
+            state.on(.Check)
+            let deadline = worker.now_ms() + 5000
+            assert shared.with({ mut l => l.flush(deadline) })
+            for e in move client.desktop_setup.Setup.take_events() { state.on(.Answer(move e)) }
+            assert state.phase is .Ready(_)
+            state.on(.Remove)
+            assert api.testing.Server.asked().len() == 1
+            state.on(.Confirm)
+            state.on(.Confirm)
+            assert shared.with({ mut l => l.flush(deadline) })
+            for e in move client.desktop_setup.Setup.take_events() { state.on(.Answer(move e)) }
+            assert state.phase is .Failed(reason) && reason == "Desktop changed"
+            assert api.testing.Server.asked().len() == 2
+            std.tasks.Task.cancel(move work)
+        }
+    }
+    client.calls.Line.close(std.sync.Mutex.into_inner(move shared), move end)
+}

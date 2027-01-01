@@ -1,0 +1,15 @@
+/// Adapter: desktop setup on a connected Linux machine.
+Package {
+    name: "client.desktop_setup.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "client.desktop_setup" }
+        Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+    test_caps: [.Env, .Net, .Random]
+    test_deps: [
+        Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "api.testing" }, Dep { name: "worker", caps: [.Clock] }
+    ]
+}
