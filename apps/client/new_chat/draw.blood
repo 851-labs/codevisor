@@ -12,7 +12,7 @@ fn State.machine_menu(s: State, known: client.workspaces.Snapshot) -> kit.ComboM
     menu.options.push(kit.ComboOption { id: ":sandboxes", title: "Manage Sandboxes…", section: "Actions" })
     menu
 }
-fn State.project_menu(s: State, full: bool) -> kit.ComboMenu {
+fn State.project_menu(s: State, full: bool, copies: Vec<client.projects.Candidate>) -> kit.ComboMenu {
     let menu = kit.ComboMenu { options: [kit.ComboOption {
         id: "", title: "No project", symbol: client.icons.Icon.Project.symbol()
     }] }
@@ -34,6 +34,7 @@ fn State.project_menu(s: State, full: bool) -> kit.ComboMenu {
     }
     if s.target is .Project { id, .. } { menu.selected = id.clone() }
     if full {
+        s.add_sources(copies, mut menu)
         menu.options.push(kit.ComboOption {
             id: ":add", title: "Add Project…", section: "Actions", symbol: client.icons.Icon.Add.symbol()
         })
@@ -109,7 +110,7 @@ priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: ki
             if s.catalog is .Ready(_) {
                 if host { split(mut v, "machine", "project", p) }
                 shortcut(mut v, '2', "project", { move m => .Project(move m) })
-                chip(mut v, "project", "Project", s.projects, s.project_menu(false), limit, p) { move m =>
+                chip(mut v, "project", "Project", s.projects, s.project_menu(false, []), limit, p) { move m =>
                     .Project(move m)
                 }
                 if tree {
@@ -139,14 +140,15 @@ priv fn shortcut(mut v: ui.View<Msg>, key: u32, name: str, send: (move kit.Combo
     let toggle = kit.PopoverMsg.Toggle(kit.anchor(v, name))
     v.key(.Char(key), ui.Mods { opt: true }, send(.Popover { to: toggle, list: ui.Id.none() }))
 }
-pub fn State.menus(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.menus(s: State, known: client.workspaces.Snapshot, copies: Vec<client.projects.Candidate>,
+    p: kit.Palette, mut v: ui.View<Msg>) {
     if s.machines.is_open() {
         let o = kit.ComboMenuStyle { prompt: "Search machines" }
         kit.combo_menu(mut v, "machines", s.machines, s.machine_menu(known), o, p) { move m => .Machine(move m) }
     }
     if s.projects.is_open() {
         let o = kit.ComboMenuStyle { prompt: "Search projects" }
-        kit.combo_menu(mut v, "projects", s.projects, s.project_menu(true), o, p) { move m => .Project(move m) }
+        kit.combo_menu(mut v, "projects", s.projects, s.project_menu(true, copies), o, p) { move m => .Project(move m) }
     }
     if s.locations.is_open() {
         let o = kit.ComboMenuStyle { prompt: "Search run locations" }

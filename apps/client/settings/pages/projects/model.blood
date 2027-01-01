@@ -68,11 +68,13 @@ fn Projects.host(s: Projects, id: client.workspaces.MachineId) -> Option<u64> {
     s.hosts.find_index({ h => h.machine == id })
 }
 pub fn Projects.news(s: Projects, open: bool, stored: bool,
-    machines: Vec<client.workspaces.Machine>) -> Vec<ProjectUpdate>
+    machines: Vec<client.workspaces.Machine>,
+    picking: Option<client.workspaces.MachineId> = .None) -> Vec<ProjectUpdate>
     needs { client.projects.Projects } {
     let events: Vec<ProjectUpdate> = []
     for m in machines {
         if !(m.reach is .Online) { continue }
+        let wanted = open || picking is .Some(target) && target != m.id && !(m.kind is .Sandbox)
         let i = s.host(m.id)
         if i is .Some(n) && !(m.kind is .Sandbox) {
             let visible = open && s.screen is .List
@@ -84,8 +86,8 @@ pub fn Projects.news(s: Projects, open: bool, stored: bool,
         if i is .Some(n) && s.hosts[n].change is .Queued(op, _) {
             if !stored && op is .Update(_, _) { continue }
             events.push(.Saving(m.id.clone(), client.projects.Projects.ask(m.id, .Manage(op.clone()))))
-        } else if open && i is .None || i is .Some(j) && s.hosts[j].catalog is .Initial(_)
-            && (open || !s.hosts[j].pending.is_empty()) {
+        } else if wanted && i is .None || i is .Some(j) && s.hosts[j].catalog is .Initial(_)
+            && (wanted || !s.hosts[j].pending.is_empty()) {
             let id = client.projects.Projects.ask(m.id, .Manage(.List))
             events.push(.Loading(m.id.clone(), m.name.clone(), id))
         }
@@ -103,4 +105,21 @@ pub fn Projects.news(s: Projects, open: bool, stored: bool,
         if !sources.is_empty() { events.push(.Branches(move sources)) }
     }
     events
+}
+
+/// Only offer a setup source after this connection has confirmed its inventory.
+pub fn Projects.sources(s: Projects, picking: Option<client.workspaces.MachineId>,
+    machines: Vec<client.workspaces.Machine>) -> Vec<client.projects.Candidate> {
+    let .Some(target) = picking else { return [] }
+    let copies: Vec<client.projects.Candidate> = []
+    for m in machines {
+        if m.id == target || m.kind is .Sandbox || !(m.reach is .Online) { continue }
+        let i = s.host(m.id) ?? continue
+        let .Ready(all) = s.hosts[i].catalog else { continue }
+        for p in all {
+            if (p.is_bot ?? false) || (p.is_scratch ?? false) { continue }
+            copies.push(client.projects.Candidate { machine: m.id.clone(), name: m.name.clone(), project: p.clone() })
+        }
+    }
+    move copies
 }

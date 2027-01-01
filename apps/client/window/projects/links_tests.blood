@@ -26,3 +26,26 @@ test "the location menu opens this checkout and the project menu opens the whole
         assert d.shows("Storage") && !d.shows("Base branch")
     }
 }
+
+test "choose another machine’s project for setup without moving the draft" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.type_text("Keep this draft")
+        d.key(.Char('2'), ui.Mods { opt: true })
+        rest(mut d)
+        for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.type_text("website")
+        d.key(.Enter)
+        rest(mut d)
+        assert d.shows("Set Up Project…")
+        let local = client.workspaces.MachineId { text: "laptop" }
+        assert d.page.state.draft.target_problem(local, .Some("ledger")) is .None
+        d.key(.Char('2'), ui.Mods { opt: true })
+        rest(mut d)
+        d.type_text("ledger")
+        d.key(.Enter)
+        rest(mut d)
+        assert !d.shows("Set Up Project…") && d.shows("Run location")
+    }
+}

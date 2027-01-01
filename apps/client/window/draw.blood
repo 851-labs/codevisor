@@ -145,7 +145,7 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.side is .Code && s.shown is .NewChat && s.settings is .None {
         v.scope("draft menus", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
-            s.draft.menus(s.known, p, mut v)
+            s.draft.menus(s.known, s.project_sources(), p, mut v)
         }
     }
     let look = kit.CommandPaletteStyle { prompt: "Search commands" }

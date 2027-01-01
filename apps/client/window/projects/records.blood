@@ -46,6 +46,10 @@ test "only a receipt for the latest edit releases project writes" {
     assert d is .Changed(4)
 }
 
+fn State.project_sources(s: State) -> Vec<client.projects.Candidate> {
+    s.chosen.projects.sources(s.draft.picking(), s.known.machines)
+}
+
 fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
     let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
     let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
@@ -61,8 +65,9 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
             s.chosen.projects.share(choice)
         }
     }
+    let copies = if m is .Project(_) { s.project_sources() } else { [] }
     let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
-        s.draft.on(move m, s.known, mut c)
+        s.draft.on(move m, s.known, copies, mut c)
     }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
         s.chosen.project_disk.changed()
@@ -76,7 +81,7 @@ fn State.project_news(mut s: State, mut out: Vec<Msg>)
     let stored = s.chosen.project_disk is .Saved(_)
     if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let projects = s.settings is .Some(page) && page.place() is .Projects
-    for u in move s.chosen.projects.news(projects, stored, s.known.machines) {
+    for u in move s.chosen.projects.news(projects, stored, s.known.machines, s.draft.picking()) {
         out.push(.Learned(.Project(move u)))
     }
 }

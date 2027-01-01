@@ -244,3 +244,34 @@ test "a pending reversal remembers the last click when the window closes" {
     assert copies[0].pending.len() == 1
     assert copies[0].pending[0].change.default_run_location is .Some(.Some(.ProjectDirectory))
 }
+
+test "only an explicit No project clears the destination when a menu row disappears" {
+    let s = State.new()
+    let p = api.Project { id: "local", name: "ledger", locations: [], created_at: "", origin: .Codevisor }
+    s.catalog = .Ready([p])
+    s.choose("local")
+    s.choose("gone")
+    assert s.target is .Project { id, .. } && id == "local"
+    s.choose("")
+    assert s.target is .Scratch
+}
+
+test "the picker prefers local repositories and keeps distinct projects with the same name" {
+    let s = State.new()
+    let p = api.Project {
+        id: "local", name: "ledger", repo_key: .Some("first"), locations: [], created_at: "", origin: .Codevisor
+    }
+    s.catalog = .Ready([p.clone()])
+    let host = client.workspaces.MachineId { text: "studio" }
+    let copy = client.projects.Candidate {
+        machine: host.clone(), name: "Studio", project: api.Project { id: "copy", ..p.clone() }
+    }
+    let other = client.projects.Candidate {
+        machine: host.clone(), name: "Studio", project: api.Project { id: "other", repo_key: .Some("second"), ..p }
+    }
+    let menu = s.project_menu(true, [copy.clone(), other.clone(), other.clone()])
+    assert menu.options.any({ o => o.id == "local" })
+    assert !menu.options.any({ o => o.id == copy.key() })
+    let matches = [o.id.clone() for o in menu.options if o.id == other.key()]
+    assert matches.len() == 1
+}
