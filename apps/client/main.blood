@@ -130,7 +130,7 @@ pub fn main() -> u8 {
                     media.live.Live(workers.downloads), notifications.live.Live, MachineHarnesses(workers.agents)
                     login_item.Native, login_item.System
                     updates.live.LiveUpdates(workers.updates), installed.SelfUpdate(this_app)
-                    computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio)
+                    computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio, workers.browser)
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.controls_workspace()

@@ -68,6 +68,9 @@ pub enum ShortcutRow {
 }
 
 pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
+    known.with_unopened(page_at(place, known))
+}
+priv fn page_at(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
     match place {
         .Account => client.account.settings.page(known.for_account()).map({ move m => Msg.Account(move m) })
         .LinkedAccounts =>
@@ -90,6 +93,13 @@ pub fn page(place: client.settings.places.Place, known: Known) -> client.setting
 }
 /// The task that is open over a page, if there is one.
 pub fn sheet(
+    place: client.settings.places.Place, known: Known, typed: client.settings.rows.Typed
+) -> Option<client.settings.rows.Sheet<Msg>> {
+    let open = sheet_at(place, known, typed) ?? return .None
+    open.page = known.with_unopened(std.mem.replace(mut open.page, page_of([])))
+    .Some(move open)
+}
+priv fn sheet_at(
     place: client.settings.places.Place, known: Known, typed: client.settings.rows.Typed
 ) -> Option<client.settings.rows.Sheet<Msg>> {
     match place.in_list() {
@@ -325,6 +335,35 @@ fn Known.choice(
 ) -> client.settings.rows.Row<Msg> {
     let now = k.preferences.text(s)
     client.settings.rows.Row.choice(id, title, move options, now, Msg.Choose(s)).in_state(k.save_state(s))
+}
+/// The web page that a button opens, in the browser.
+priv fn web_page(m: Msg) -> Option<str> {
+    match m {
+        .Harness(.OpenPage(url)) | .Harness(.CopyCode { url, .. }) | .Account(.OpenPage(url)) => .Some(url.clone())
+        _ => .None
+    }
+}
+/// A sign-in goes on in the browser. Where that didn't open, the row with its button says so.
+priv fn Known.with_unopened(k: Known, move page: client.settings.rows.Page<Msg>) -> client.settings.rows.Page<Msg> {
+    page.body = match move std.mem.replace(mut page.body, .Loading("")) {
+        .Sections(all) => {
+            for s in mut all { for r in mut s.rows { if k.unopened(r) is .Some(problem) { r.state = problem } } }
+            .Sections(all)
+        }
+        .Loading(text) => .Loading(text)
+        .Empty(e) => .Empty(e)
+    }
+    page
+}
+priv fn Known.unopened(k: Known, r: client.settings.rows.Row<Msg>) -> Option<client.settings.rows.RowState<Msg>> {
+    if !(r.state is .Ready) { return .None }
+    let .Buttons { buttons, .. } = r.control else { return .None }
+    for b in buttons {
+        let url = web_page(b.msg) ?? continue
+        let state = k.task_state(.OpenWebPage(url))
+        if state is .Failed { .. } { return .Some(state) }
+    }
+    .None
 }
 /// How a task on this computer stands, for the row that begins it.
 fn Known.task_state(k: Known, task: client.device.Task) -> client.settings.rows.RowState<Msg> {

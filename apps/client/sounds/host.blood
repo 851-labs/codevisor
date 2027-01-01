@@ -8,8 +8,11 @@ priv fn Queue.answer(mut q: Queue, id: core.RequestId, move answer: client.devic
         q.tasks[i].progress = .Answer(move answer)
     }
 }
-pub layer Host(line: view worker.ClientEnd<Job, client.device.Update>): client.device.Host
-    needs { client.notifications.Desktop } {
+/// `pages` opens web pages in the browser that the person uses.
+pub layer Host(
+    line: view worker.ClientEnd<Job, client.device.Update>
+    pages: view worker.ClientEnd<client.links.live.Job, client.links.live.Event>
+): client.device.Host needs { client.notifications.Desktop } {
     let queue: std.sync.Mutex<Queue> = std.sync.Mutex.new(Queue {})
     fn facts_after(number: u64) -> Option<client.device.Facts> {
         let fresh: Option<client.device.Facts> = .None
@@ -27,6 +30,9 @@ pub layer Host(line: view worker.ClientEnd<Job, client.device.Update>): client.d
             return .Failed("Couldn’t play this sound.")
         }
         queue.with { mut q =>
+            for a in move client.links.live.answers_for_settings(pages) {
+                q.answer(a.id(), if a is .Opened(_) { .Done } else { .Failed("Couldn’t open your browser.") })
+            }
             if q.tasks.find_index({ e => e.id == id }) is .Some(i) {
                 if q.tasks[i].progress is .Answer(answer) {
                     let result = if task is .SendTestNotification && answer is .Done {
@@ -42,7 +48,8 @@ pub layer Host(line: view worker.ClientEnd<Job, client.device.Update>): client.d
             }
             q.tasks.retain { e => e.task != task }
             q.tasks.push(Entry { id, task: task.clone(), progress: .Waiting })
-            line.send_latest(.Task(id, task.clone()), { _ => false })
+            if task is .OpenWebPage(url) { client.links.live.open_for_settings(pages, id, url) }
+            else { line.send_latest(.Task(id, task.clone()), { _ => false }) }
             .Pending
         }
     }

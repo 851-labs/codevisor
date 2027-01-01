@@ -1,25 +1,37 @@
 namespace client.links.live
 
-pub struct Job {
-    priv id: core.RequestId
-    priv url: str
+/// Both count their own questions, so an answer says whose it is.
+@derive(Copy, Eq) enum Asker { Panes, Settings }
+pub struct Job { priv asker: Asker, priv id: core.RequestId, priv url: str }
+pub struct Event { priv asker: Asker, priv answer: client.links.Answer }
+
+/// For the settings, which hear of it in the row that opens the page.
+pub fn open_for_settings(line: worker.ClientEnd<Job, Event>, id: core.RequestId, url: str) {
+    line.send(Job { asker: .Settings, id, url: url.clone() }, { j => Event { asker: j.asker, answer: .Failed(j.id) } })
 }
-pub layer Live(line: view worker.ClientEnd<Job, client.links.Answer>): client.links.Browser {
+pub fn answers_for_settings(line: worker.ClientEnd<Job, Event>) -> Vec<client.links.Answer> {
+    answers(line, .Settings)
+}
+priv fn answers(line: worker.ClientEnd<Job, Event>, asker: Asker) -> Vec<client.links.Answer> {
+    [e.answer for e in line.take_events_if({ e => e.asker == asker })]
+}
+
+pub layer Live(line: view worker.ClientEnd<Job, Event>): client.links.Browser {
     let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     fn open(url: str) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
-        line.send(Job { id, url: url.clone() }, { j => .Failed(j.id) })
+        line.send(Job { asker: .Panes, id, url: url.clone() }, { j => Event { asker: j.asker, answer: .Failed(j.id) } })
         id
     }
-    fn take_events() -> Vec<client.links.Answer> { line.take_events() }
+    fn take_events() -> Vec<client.links.Answer> { answers(line, .Panes) }
 }
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.links.Answer>>) needs { worker.Wake, std.sys.Process } {
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Event>>) needs { worker.Wake, std.sys.Process } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
-        let result: client.links.Answer = if open_browser(job.url) { .Opened(job.id) } else { .Failed(job.id) }
-        line.post(result)
+        let answer: client.links.Answer = if open_browser(job.url) { .Opened(job.id) } else { .Failed(job.id) }
+        line.post(Event { asker: job.asker, answer })
     }
 }
 priv fn open_browser(url: str) -> bool needs { std.sys.Process } {

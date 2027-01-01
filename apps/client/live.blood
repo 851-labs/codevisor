@@ -8,8 +8,8 @@ enum Source { Samples, Machines(Folders) }
 struct Workers {
     search: worker.ClientEnd<find.live.Job, find.Answer>
     priv search_end: std.sync.Channel<worker.WorkerEnd<find.live.Job, find.Answer>>
-    browser: worker.ClientEnd<links.live.Job, links.Answer>
-    priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.Answer>>
+    browser: worker.ClientEnd<links.live.Job, links.live.Event>
+    priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.live.Event>>
     audio: worker.ClientEnd<sounds.Job, device.Update>
     reports: worker.ClientEnd<ReportJob, Replay>
     priv reports_end: std.sync.Channel<worker.WorkerEnd<ReportJob, Replay>>
@@ -99,7 +99,7 @@ struct Workers {
 priv const QUIT_TIMEOUT_MS: u64 = 2000
 fn Workers.open() -> Workers {
     let (search, search_end) = worker.open<find.live.Job, find.Answer>()
-    let (browser, browser_end) = worker.open<links.live.Job, links.Answer>()
+    let (browser, browser_end) = worker.open<links.live.Job, links.live.Event>()
     let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
     let (reports, reports_end) = worker.open<ReportJob, Replay>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
