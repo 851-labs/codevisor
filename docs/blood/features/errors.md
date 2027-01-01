@@ -55,3 +55,25 @@ Build with `--symbols` for the Linux trial. Replay reads function names from the
 The adapter is not yet enabled in distributed builds. The Linux trials used temporary startup hooks, a synthetic build and a loopback listener. They covered a handled failure, a Blood assertion, a native abort and a deliberate stall. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
 
 A scratch server test using a fixture trap produced the expected server version and a readable caller and faulting function. The server sends a source filename and line, omits dist and defaults to stable without a synced channel. Do not copy its frame fields into client reports.
+
+## Local packaged trial
+
+Use an isolated test profile and a scratch server. Build with `BLOOD_FLAGS=--symbols ./b package --version 1.2.3`. Extract the package and launch the packaged executable with `--server-data`, `--cache` and an explicit `--client-data` directory. Only a launch with that last argument reads `CODEVISOR_REPORT_TRIAL`. An example value for a loopback listener on port 38917 follows.
+
+```json
+{
+  "port": 38917,
+  "build": {
+    "number": 456,
+    "version": "1.2.3",
+    "channel": "alpha",
+    "system": "Linux",
+    "revision": "6.8",
+    "graphics": "Software"
+  }
+}
+```
+
+All metadata here is synthetic. The trial does not discover release information or contact a production project. It posts an envelope to the local listener at `/api/1/envelope/`. Start with a saved true switch in the scratch profile. After a fault check that `trial-report` contains only numbers under the expected keys. Restart the same binary and verify that the listener sees readable functions. Repeat with the switch saved false and verify that the record disappears without a request.
+
+The profile update opens the gate. A worker resolves symbols and retries the previous report before the window arms capture. The window times drawing, input and turns separately so its ordinary idle wait does not count as a hang. Turning the switch off removes the record. Replay checks that the same record is still present before posting. A request that already left the process cannot be recalled.

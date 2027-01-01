@@ -12,6 +12,7 @@ fn deliver(path: str, sharing: Sharing, build: Build, symbol: u32 -> Option<str>
     let body = envelope(record, build, symbol) ?? { discard(path); return }
     let c = http_client.Connection.open("http://127.0.0.1:$port", 3000) ?? return
     defer c.close()
+    if (std.sys.Fs.read_text(path) ?? return) != text { return }
     let response = c.ask(http_client.Question {
         method: "POST", path: "/api/1/envelope/", body
     }, 3000) ?? return

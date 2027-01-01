@@ -5,8 +5,11 @@ pub extern service Native {
     fn stop() = "cv_report_stop"
     fn busy(active: i32) = "cv_report_busy"
     fn note(code: u8) = "cv_report_note"
-    fn symbol(pc: u32, mut out: [u8]) -> u64 = "cv_report_symbol"
     fn report(code: u8) = "cv_report_fault"
+}
+
+pub shareable extern service Symbols {
+    fn symbol(pc: u32, mut out: [u8]) -> u64 = "cv_report_symbol"
 }
 
 pub layer Live: client.errors.Reports needs { Native } {
@@ -21,16 +24,16 @@ pub layer Live: client.errors.Reports needs { Native } {
         })
     }
 }
-priv fn name_for(pc: u32) -> Option<str> needs { Native } {
+priv fn name_for(pc: u32) -> Option<str> needs { Symbols } {
     let name: [u8; 256] = [0; 256]
-    let n = Native.symbol(pc, mut name)
+    let n = Symbols.symbol(pc, mut name)
     if n == 0 || n > 256 { return .None }
     .Some(std.text.from_utf8_lossy(name[0..n]))
 }
 
 /// Only the worker calls this, before arming another capture. Never use a symbol from the pending file.
 pub fn replay(path: str, sharing: Sharing, build: Build) needs {
-    Native, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+    Symbols, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     deliver(path, sharing, build, { pc => name_for(pc) })
 }

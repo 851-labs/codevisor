@@ -24,6 +24,8 @@ struct Workers {
     browser: worker.ClientEnd<links.live.Job, links.Answer>
     priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.Answer>>
     audio: worker.ClientEnd<sounds.Job, device.Update>
+    reports: worker.ClientEnd<errors.live.Sharing, Replay>
+    priv reports_end: std.sync.Channel<worker.WorkerEnd<errors.live.Sharing, Replay>>
     local: worker.ClientEnd<profile.Job, launch.Change>
     downloads: worker.ClientEnd<media.live.Job, media.Event>
     priv downloads_end: std.sync.Channel<worker.WorkerEnd<media.live.Job, media.Event>>
@@ -96,6 +98,7 @@ fn Workers.open() -> Workers {
     let (search, search_end) = worker.open<find.live.Job, find.Answer>()
     let (browser, browser_end) = worker.open<links.live.Job, links.Answer>()
     let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
+    let (reports, reports_end) = worker.open<errors.live.Sharing, Replay>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
     let (downloads, downloads_end) = worker.open<media.live.Job, media.Event>()
     let (records, records_end) = worker.open<projects.storage.Job, projects.Receipt>()
@@ -131,6 +134,7 @@ fn Workers.open() -> Workers {
         search: move search, search_end: move search_end
         browser: move browser, browser_end: move browser_end
         audio: move audio, audio_end: move audio_end
+        reports: move reports, reports_end: move reports_end
         local: move local, local_end: move local_end
         downloads: move downloads, downloads_end: move downloads_end
         records: move records, records_end: move records_end
@@ -169,9 +173,10 @@ fn Workers.open() -> Workers {
 /// Runs them while `body` runs, which is the loop of the window. `own` starts the server of an installed app.
 @inline
 fn Workers.run_while(
-    k: Workers, folders: Folders, controls_workspace: bool, own: installed.Launch, body: () -> ()
+    k: Workers, folders: Folders, controls_workspace: bool, own: installed.Launch,
+    testing: Option<Trial>, body: () -> ()
 ) needs {
-    installed.Computer, std.sys.Stdio
+    installed.Computer, std.sys.Stdio, errors.live.Symbols
     mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, sounds.Audio
     projects.storage.Disk, profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
@@ -189,6 +194,10 @@ fn Workers.run_while(
         let browsing = fork { links.live.run(k.browser_end) }
         defer std.tasks.Task.cancel(move browsing)
         let listening = fork { sounds.run(k.audio_end, folders.profile) }
+        let replay = fork {
+            if testing is .Some(t) { send_pending(k.reports_end, folders.profile, t) }
+        }
+        defer std.tasks.Task.cancel(move replay)
         let opening = fork { profile.run(k.local_end, folders.profile) }
         let downloading = fork { media.live.run(k.downloads_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
@@ -294,7 +303,7 @@ fn Workers.run_while(
 }
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
-        downloads, downloads_end,
+        reports, reports_end, downloads, downloads_end,
         records, records_end,
         previews, preview_end, control_line, control_end,
         audio, audio_end,
@@ -334,6 +343,7 @@ fn Workers.close(move k: Workers) {
     search.close(move search_end)
     browser.close(move browser_end)
     audio.close(move audio_end)
+    reports.close(move reports_end)
     local.close(move local_end)
     downloads.close(move downloads_end)
     records.close(move records_end)

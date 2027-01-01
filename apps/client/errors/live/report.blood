@@ -7,7 +7,7 @@ namespace client.errors.live
     frames: Vec<u32>
     build: u64
 }
-pub struct Build {
+@derive(std.Json) pub struct Build {
     pub version: str
     pub number: u64
     pub channel: str
