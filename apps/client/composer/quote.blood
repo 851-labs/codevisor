@@ -1,0 +1,41 @@
+/// The transcript wire form keeps a selection's source intact through plain text copy and paste.
+namespace client.composer
+
+pub enum QuoteRole { Assistant, User }
+pub struct Quote {
+    pub item_id: str
+    pub text: str
+    pub role: QuoteRole = .Assistant
+    pub sent_at: Option<str> = .None
+}
+
+priv fn attribute(value: str) -> str { value.replace("&", "&amp;").replace("\"", "&quot;") }
+
+fn Quote.inline(q: Quote) -> str {
+    let role = match q.role { .Assistant => "assistant", .User => "user" }
+    let sent = match q.sent_at { .None => "", .Some(t) => " sent=\"${attribute(t)}\"" }
+    let id = attribute(q.item_id)
+    let lo: u64 = 0
+    let hi = q.text.len
+    while lo < hi && (q.text.byte(lo) == 10 || q.text.byte(lo) == 13) { lo += 1 }
+    while hi > lo && (q.text.byte(hi - 1) == 10 || q.text.byte(hi - 1) == 13) { hi -= 1 }
+    let body = q.text[lo..hi]
+    "<codevisor-quote role=\"${role}\" message=\"${id}\"${sent}>${body}</codevisor-quote> "
+}
+
+fn State.insert_quotes(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.pending_quotes.is_empty() || s.composing() { return }
+    for q in move std.mem.replace(mut s.pending_quotes, []) {
+        let paste = ui.AreaMsg { act: .Paste { text: q.inline() } }
+        cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
+            s.editor.on(move paste, mut c)
+        }
+    }
+    s.recall = .Writing
+    if !s.field.is_none() { cmds.focus(s.field) }
+}
+
+test "quoted source retains indentation and the original timestamp without legacy block newlines" {
+    let q = Quote { role: .User, text: "\r\n  exact\n", item_id: "one", sent_at: .Some("2026-01-02T03:04:05Z") }
+    assert q.inline() == "<codevisor-quote role=\"user\" message=\"one\" sent=\"2026-01-02T03:04:05Z\">  exact</codevisor-quote> "
+}
