@@ -2,7 +2,11 @@
 namespace client.window
 
 pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    let loading = s.launch.gate is .Setup(p, _) && p.models is .Running(_)
     s.handle(move m, mut cmds)
+    if !loading && s.launch.gate is .Setup(p, _) && p.models is .Running(_) {
+        cmds.after(std.time.millis(20000), .Launch(.Timeout))
+    }
     if s.page_index() is .Some(i) {
         let page = s.pages[i]
         s.inspector.follow(page.focused_chat())
@@ -14,6 +18,16 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
         .Start => {}
+        .Launch(m) => {
+            if m is .Opened(_) { cmds.after(std.time.millis(6000), .Launch(.Slow)) }
+            if m is .Health(_, _) { cmds.after(std.time.millis(2000), .Launch(.Probe)) }
+            let _ = s.launch.on(move m)
+            if s.launch.gate is .Server(_, .Starting) {
+                for machine in s.known.machines {
+                    if machine.id.text == "local" { let _ = s.launch.on(.Reach(machine.reach.clone())) }
+                }
+            }
+        }
         .Arrange(key, id, action, focus) => {
             s.receipt = .Answer(move key, s.arrange(id, move action, focus, mut cmds))
         }

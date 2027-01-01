@@ -41,3 +41,11 @@ namespace client
         assert (try App.from_args(["--samples", "--simulator", "--desktop"])) is .Err(_)
     }
 }
+
+test "only the installed Mac server inherits the Swift profile" {
+    let path = "home/.codevisor/data"
+    assert profile_folder(path, "", "home", true) == "home/Library/Application Support/Codevisor"
+    assert profile_folder(path, "scratch", "home", true) == "scratch"
+    assert profile_folder("work/tmp/.codevisor/data", "", "home", true) == "work/tmp/.codevisor/data/client"
+    assert profile_folder(path, "", "home", false) == "home/.codevisor/data/client"
+}

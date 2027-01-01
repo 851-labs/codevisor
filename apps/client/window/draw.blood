@@ -18,6 +18,16 @@ pub fn draw_window(_id: WindowId, s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.launch.covered() {
+        let bg = v.style(ui.Style { bg: .Some(p.window_background) })
+        let size = ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height()), style: bg }
+        v.stack("window", size) { mut v =>
+            v.scope("launch", { (move m: client.launch.Msg) -> Msg => .Launch(move m) }) { mut v =>
+                client.welcome.draw(s.launch.gate, p, mut v)
+            }
+        }
+        return
+    }
     let (w, h) = (v.width(), v.height())
     if s.simulator is .Some(part) {
         v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>

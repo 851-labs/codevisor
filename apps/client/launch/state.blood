@@ -1,0 +1,62 @@
+namespace client.launch
+
+@derive(Eq) pub enum Step { Pending, Running(Vec<str>), Done(Vec<str>), Skipped, Failed(str) }
+pub struct Progress {
+    pub harnesses: Step = .Pending
+    pub projects: Step = .Pending
+    pub models: Step = .Pending
+}
+@derive(Eq) pub enum Profile { Fresh, Returning }
+pub enum Wait { Starting, Slow, Offline(str) }
+pub enum Installation { Missing, Requested, Opening, Waiting, Failed(str) }
+pub enum Health { Starting, Upgrade(str), Git(Installation) }
+pub enum Probe { Due, Waiting(core.RequestId), Resting }
+pub enum Gate {
+    Ready
+    Opening, Reading
+    Updating(str)
+    Server(Profile, Wait)
+    Health(Profile, Health, Probe)
+    Checking
+    Asking(core.RequestId)
+    Setup(Progress, Prompt)
+    Saving, Writing
+    Problem(Failure)
+}
+pub enum Failure { LocalData(str), Upgrade(str), Server(str), FirstRun(str), Save(str) }
+pub enum Prompt {
+    None
+    Folders(api.FirstRunFolder)
+    Login
+    Sending(Question)
+    Waiting(core.RequestId, Question)
+    Refused(Question, str)
+}
+pub enum Msg {
+    Begin
+    Opened(Profile)
+    Updating(str)
+    Problem(Failure)
+    Slow
+    Timeout
+    Reach(client.workspaces.Reach)
+    Probe
+    Install
+    Installer(Installation)
+    Health(core.RequestId, Result<api.HealthResponse, api.Failure>)
+    Sent(core.RequestId)
+    Answer(Answer)
+    Updated(api.FirstRunStatus)
+    Catalog(Step)
+    Allow(api.FirstRunFolderAnswerAccess)
+    Login(api.FirstRunClaudeCodeLoginAnswerChoice)
+    Retry
+    Continue
+    Start
+    Saved
+}
+
+pub fn Step.settled(step: Step) -> bool { step is .Done(_) | .Skipped | .Failed(_) }
+pub fn Progress.finished(p: Progress) -> bool {
+    p.harnesses.settled() && p.projects.settled() && p.models.settled()
+}

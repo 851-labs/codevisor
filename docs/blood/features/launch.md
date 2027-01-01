@@ -35,3 +35,9 @@ Related Swift tests include [FirstLaunchSetup](../../../packages/swift/Codevisor
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+FirstRun.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+FirstRun.swift)
 
 [All areas](README.md)
+
+## Blood startup behavior
+
+The main window draws only the startup screen until the local profile and server have answered. A slow or unreachable server offers Continue Anyway. That decision lasts for this window. It does not write the onboarding setting, so a later launch can retry local setup. Only Get Started saves completion. If saving fails, setup stays up with a retry.
+
+The installed Mac server uses the Swift application support folder. An explicit `--client-data` folder takes precedence. With a development server and no explicit profile, it uses an isolated folder under the server data directory. When there is no Swift file, the client stores these values in `welcome.sqlite` so it cannot leave a partial Swift schema. The profile worker changes only the requested fields of the settings object. It never replaces an unreadable database with an empty one.

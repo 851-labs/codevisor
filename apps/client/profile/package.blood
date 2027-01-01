@@ -1,0 +1,15 @@
+/// Adapter: the local settings that launch and notification delivery need before the first window.
+Package {
+    name: "client.profile"
+    caps: [.Clock, .Fs, .Process]
+    deps: [
+        Dep { name: "client.launch" }, Dep { name: "client.preferences" }
+        Dep { name: "core" }, Dep { name: "worker", caps: [.Clock] }
+    ]
+    ffi: Ffi {
+        symbols: ["cv_profile_*"]
+        macos: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"] }
+        linux: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"], libs: ["dl"] }
+        windows: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"] }
+    }
+}

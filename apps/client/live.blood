@@ -5,7 +5,7 @@ namespace client
 enum Source { Samples, Machines(Folders) }
 /// `server_data` is where the server of this machine keeps its things, and `cache` where the window keeps what it saw
 /// last. Without a cache it starts empty each time.
-struct Folders { server_data: str, cache: str }
+struct Folders { server_data: str, cache: str, profile: str }
 fn Folders.servers(f: Folders) -> Vec<connection.Server> {
     [connection.Server {
         id: workspaces.MachineId { text: "local" }, name: "This computer", kind: .Laptop, place: .Folder(
@@ -20,7 +20,9 @@ struct Workers {
     priv search_end: std.sync.Channel<worker.WorkerEnd<find.live.Job, find.Answer>>
     browser: worker.ClientEnd<links.live.Job, links.Answer>
     priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.Answer>>
+    local: worker.ClientEnd<profile.Job, launch.Change>
     saves: worker.ClientEnd<saving.Job, media.Saved>
+    priv local_end: std.sync.Channel<worker.WorkerEnd<profile.Job, launch.Change>>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
@@ -33,6 +35,7 @@ struct Workers {
     documents: std.sync.Mutex<calls.Line<checkout.DocumentQuestion, workspaces.DocumentEvent>>
     priv docs_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.DocumentQuestion>, workspaces.DocumentEvent>>
     filing: std.sync.Mutex<calls.Line<sidebar_server.Question, workspaces.FilingEvent>>
+    startup: std.sync.Mutex<calls.Line<launch.live.Query, launch.Reply>>
     layouts: std.sync.Mutex<calls.Line<pane_sync.live.Question, pane_sync.Answer>>
     bots: std.sync.Mutex<calls.Line<bot_server.Question, workspaces.BotEvent>>
     plugins: std.sync.Mutex<calls.Line<library.PluginQuestion, workspaces.PluginEvent>>
@@ -55,6 +58,7 @@ struct Workers {
     priv starts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<projects.live.Question>, projects.Event>>
     review: std.sync.Mutex<calls.Line<checkout.ReviewQuestion, workspaces.ReviewEvent>>
     priv filing_end: std.sync.Channel<worker.WorkerEnd<calls.Job<sidebar_server.Question>, workspaces.FilingEvent>>
+    priv startup_end: std.sync.Channel<worker.WorkerEnd<calls.Job<launch.live.Query>, launch.Reply>>
     priv layouts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<pane_sync.live.Question>, pane_sync.Answer>>
     priv bots_end: std.sync.Channel<worker.WorkerEnd<calls.Job<bot_server.Question>, workspaces.BotEvent>>
     priv review_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.ReviewQuestion>, workspaces.ReviewEvent>>
@@ -74,12 +78,14 @@ priv const QUIT_TIMEOUT_MS: u64 = 2000
 fn Workers.open() -> Workers {
     let (search, search_end) = worker.open<find.live.Job, find.Answer>()
     let (browser, browser_end) = worker.open<links.live.Job, links.Answer>()
+    let (local, local_end) = worker.open<profile.Job, launch.Change>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
     let (machines, machines_end) = connection.open()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
     let (uploads, uploads_end) = worker.open<uploads.live.Job, uploads.Event>()
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
     let (filing, filing_end) = calls.Line.open<sidebar_server.Question, workspaces.FilingEvent>()
+    let (startup, startup_end) = calls.Line.open<launch.live.Query, launch.Reply>()
     let (layouts, layouts_end) = calls.Line.open<pane_sync.live.Question, pane_sync.Answer>()
     let (bots, bots_end) = calls.Line.open<bot_server.Question, workspaces.BotEvent>()
     let (plugins, plugins_end) = calls.Line.open<library.PluginQuestion, workspaces.PluginEvent>()
@@ -100,6 +106,7 @@ fn Workers.open() -> Workers {
     Workers {
         search: move search, search_end: move search_end
         browser: move browser, browser_end: move browser_end
+        local: move local, local_end: move local_end
         saves: move saves, saves_end: move saves_end
         control_line: move control_line, control_end: move control_end
         mac: move mac, mac_end: move mac_end
@@ -107,6 +114,7 @@ fn Workers.open() -> Workers {
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
         filing: std.sync.Mutex.new(move filing), filing_end: move filing_end
+        startup: std.sync.Mutex.new(move startup), startup_end: move startup_end
         layouts: std.sync.Mutex.new(move layouts), layouts_end: move layouts_end
         bots: std.sync.Mutex.new(move bots), bots_end: move bots_end
         plugins: std.sync.Mutex.new(move plugins), plugins_end: move plugins_end
@@ -131,7 +139,7 @@ fn Workers.open() -> Workers {
 @inline
 fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, body: () -> ()) needs {
     screen_media.channel.Native, screen_media.decode.Native
-    saving.Image, api.Transport, calls.Addresses, connection.AddressBook, worker.Wake, std.tasks.Tasks
+    profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
     let servers = folders.servers()
@@ -140,7 +148,9 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         defer std.tasks.Task.cancel(move searching)
         let browsing = fork { links.live.run(k.browser_end) }
         defer std.tasks.Task.cancel(move browsing)
+        let opening = fork { profile.run(k.local_end, folders.profile) }
         let exporting = fork { saving.run(k.saves_end) }
+        defer std.tasks.Task.cancel(move opening)
         defer std.tasks.Task.cancel(move exporting)
         let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
         defer std.tasks.Task.cancel(move connecting)
@@ -151,6 +161,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let copying = fork { checkout.transfers(k.transfers_end) }
         defer std.tasks.Task.cancel(move copying)
         let filing = fork { calls.run_worker<sidebar_server.Question, workspaces.FilingEvent>(k.filing_end) }
+        let startup = fork { calls.run_worker<launch.live.Query, launch.Reply>(k.startup_end) }
         let layouts = fork { calls.run_worker<pane_sync.live.Question, pane_sync.Answer>(k.layouts_end) }
         let bots = fork { calls.run_worker<bot_server.Question, workspaces.BotEvent>(k.bots_end) }
         let plugins = fork {
@@ -177,6 +188,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         defer std.tasks.Task.cancel(move starts)
         let review = fork { calls.run_worker<checkout.ReviewQuestion, workspaces.ReviewEvent>(k.review_end) }
         defer std.tasks.Task.cancel(move filing)
+        defer std.tasks.Task.cancel(move startup)
         defer std.tasks.Task.cancel(move layouts)
         defer std.tasks.Task.cancel(move bots)
         defer std.tasks.Task.cancel(move review)
@@ -195,10 +207,12 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         body()
         let deadline = worker.now_ms() + QUIT_TIMEOUT_MS
         let _ = k.chats.flush(deadline, { id => .Flush(id) })
+        let _ = k.local.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.saves.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.terminals.flush(deadline, { id => .Flush(id) })
         let _ = k.documents.with { mut l => l.flush(deadline) }
         let _ = k.filing.with { mut l => l.flush(deadline) }
+        let _ = k.startup.with { mut l => l.flush(deadline) }
         let _ = k.layouts.with { mut l => l.flush(deadline) }
         let _ = k.bots.with { mut l => l.flush(deadline) }
         let _ = k.plugins.with { mut l => l.flush(deadline) }
@@ -216,13 +230,14 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
     }
 }
 fn Workers.close(move k: Workers) {
-    let Workers { search, search_end, browser, browser_end, saves, saves_end, terminals, terminal_end,
+    let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
         control_line, control_end,
         mac, mac_end,
         desktops, desktop_end,
         machines, chats, chats_end
         documents, docs_end,
         filing, filing_end,
+        startup, startup_end,
         layouts, layouts_end,
         bots, bots_end,
         setup, setup_end,
@@ -233,6 +248,7 @@ fn Workers.close(move k: Workers) {
         starts, starts_end,
         review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move startup), move startup_end)
     calls.Line.close(std.sync.Mutex.into_inner(move layouts), move layouts_end)
     calls.Line.close(std.sync.Mutex.into_inner(move bots), move bots_end)
     calls.Line.close(std.sync.Mutex.into_inner(move plugins), move plugins_end)
@@ -248,6 +264,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)
     search.close(move search_end)
     browser.close(move browser_end)
+    local.close(move local_end)
     saves.close(move saves_end)
     control_line.close(move control_end)
     mac.close(move mac_end)

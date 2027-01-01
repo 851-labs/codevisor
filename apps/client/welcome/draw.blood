@@ -1,0 +1,141 @@
+namespace client.welcome
+
+pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let title = match g {
+        .Ready => return
+        .Opening | .Reading => "Opening Codevisor"
+        .Updating(_) | .Health(_, .Upgrade(_), _) => "Updating Codevisor"
+        .Health(_, .Starting, _) => "Starting Codevisor"
+        .Health(_, .Git(_), _) => if std.os.target_os() == 1 {
+            "Codevisor Needs Apple’s Developer Tools"
+        } else { "Codevisor Needs Git" }
+        .Server(_, .Offline(_)) | .Problem(.Server(_)) => "The local server couldn’t start"
+        .Server(_, .Slow) => "Starting is taking longer than usual"
+        .Server(_, .Starting) => "Starting Codevisor"
+        .Checking | .Asking(_) => "Getting things set up"
+        .Setup(progress, _) => if progress.finished() { "You’re all set" } else { "Getting things set up" }
+        .Saving | .Writing => "Saving your settings"
+        .Problem(.LocalData(_)) => "Codevisor couldn’t open your data"
+        .Problem(.Upgrade(_)) => "Codevisor couldn’t update your data"
+        .Problem(.FirstRun(_)) => "Setup couldn’t finish"
+        .Problem(.Save(_)) => "Codevisor couldn’t save your settings"
+    }
+    let h = v.height()
+    let w = std.num.min(440.0, v.width() - 64.0)
+    let bg = v.style(ui.Style { bg: .Some(p.window_background) })
+    let top = std.num.min(h * 0.24, std.num.max(16.0, h - 400.0))
+    let pad = ui.Insets { top, bottom: 32.0 }
+    kit.scroll.area(mut v, "welcome", p, ui.Box { h: .Fill, style: bg }, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
+        v.col("setup", ui.Box { h: .Hug, gap: 22.0, align: .Center }) { mut v =>
+            v.describe_dialog()
+            v.describe_name(title)
+            v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0) }) { mut v =>
+                kit.images.paint(mut v, "file:apps/cloud/assets/icons/codevisor-128.png", 58.0, 58.0)
+            }
+            let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
+            v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
+            v.describe_heading(1)
+            match g {
+                .Setup(progress, ask) => {
+                    let panel = v.style(ui.Style {
+                        bg: .Some(p.content_background), radius: p.clamped_radius(18.0)
+                        border: .Some(p.separator), border_w: 0.5
+                        shadow_blur: 20.0, shadow_dy: 5.0, shadow_alpha: p.shadow(0.08)
+                    })
+                    let inset = ui.Insets { top: 16.0, left: 20.0, bottom: 16.0, right: 20.0 }
+                    v.col("progress", ui.Box { w: .Fixed(w), h: .Hug, gap: 10.0, pad: inset, style: panel }) { mut v =>
+                        row("Finding your harnesses", progress.harnesses, p, mut v)
+                        row("Adding recent projects", progress.projects, p, mut v)
+                        row("Loading models", progress.models, p, mut v)
+                    }
+                    question(ask, progress.finished(), p, mut v)
+                }
+                .Server(_, .Offline(reason)) | .Problem(.Server(reason)) => {
+                    note(reason, p, mut v)
+                    retry(p, mut v)
+                    kit.button(mut v, "remote", "Continue Anyway", kit.Button {}, p, .Continue)
+                }
+                .Problem(.LocalData(reason) | .Upgrade(reason) | .FirstRun(reason) | .Save(reason)) => {
+                    note(reason, p, mut v)
+                    retry(p, mut v)
+                }
+                .Server(_, .Slow) => kit.button(mut v, "continue", "Continue Anyway", kit.Button {}, p, .Continue)
+                .Updating(detail) | .Health(_, .Upgrade(detail), _) => note(detail, p, mut v)
+                .Health(_, .Starting, _) => kit.spinner(mut v, "progress", title, 18.0, p)
+                .Health(_, .Git(state), _) => git(state, p, mut v)
+                .Opening | .Reading | .Saving | .Writing | .Server(_, .Starting) | .Checking | .Asking(_)
+                | .Ready => kit.spinner(mut v, "wait", title, 18.0, p)
+            }
+        }
+    }
+}
+priv fn retry(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    v.key(.Enter, ui.Mods {}, .Retry)
+    kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary }, p, .Retry)
+}
+priv fn note(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    v.text(text, text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+}
+priv fn row(title: str, step: client.launch.Step, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let detail = match step {
+        .Done(items) | .Running(items) => std.text.join(items, ", ")
+        .Skipped => "Skipped"
+        .Failed(reason) => reason.clone()
+        .Pending => ""
+    }
+    v.row(title, ui.Box { h: .Fixed(22.0), align: .Center, gap: 10.0 }) { mut v =>
+        v.stack("indicator", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+            if step is .Running(_) { kit.spinner(mut v, "busy", title, 16.0, p) }
+            else if step is .Done(_) | .Failed(_) {
+                let icon = if step is .Done(_) { client.icons.Icon.Done } else { client.icons.Icon.Warning }
+                let color = if step is .Done(_) { p.green } else { p.orange }
+                kit.draw_icon(mut v, "mark", icon.symbol(), kit.IconStyle { x: 8.0, pt: 14.0, color }, p)
+            }
+        }
+        let color = if step is .Pending | .Skipped { p.secondary } else { p.label }
+        v.text("name", title, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
+        let ink = ui.Style { color: .Some(p.secondary), font: p.font(.Callout), text_align: .Some(.Right) }
+        v.text_box("detail", detail, .Fill, .Fixed(22.0), v.style(ink))
+    }
+}
+priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let primary = kit.Button { role: .Primary, size: .Large }
+    match ask {
+        .None => if finished {
+            v.key(.Enter, ui.Mods {}, .Start)
+            kit.button(mut v, "start", "Get Started", primary, p, .Start)
+        }
+        .Folders(folder) => {
+            note("Allow access to ${folder.name} to add these projects?", p, mut v)
+            for name in folder.projects { note(name, p, mut v) }
+            kit.button(mut v, "allow", "Allow", primary, p, .Allow(.Allow))
+            kit.button(mut v, "skip", "Not Now", kit.Button {}, p, .Allow(.Decline))
+        }
+        .Login => {
+            note("Transfer your Claude Code login to Codevisor?", p, mut v)
+            note("This signs you out of Claude Code in Terminal.", p, mut v)
+            kit.button(mut v, "transfer", "Transfer Login", primary, p, .Login(.Transfer))
+            kit.button(mut v, "signin", "Sign In", kit.Button {}, p, .Login(.SignIn))
+            kit.button(mut v, "skip", "Not Now", kit.Button {}, p, .Login(.NotNow))
+        }
+        .Sending(_) | .Waiting(_, _) => kit.spinner(mut v, "waiting", "Waiting for a response", 18.0, p)
+        .Refused(_, reason) => { note(reason, p, mut v); retry(p, mut v) }
+    }
+}
+
+priv fn git(state: client.launch.Installation, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    if std.os.target_os() != 1 {
+        note("Install Git to work with your projects.", p, mut v)
+        kit.spinner(mut v, "check", "Waiting for Git", 18.0, p)
+        return
+    }
+    note("The developer tools include Git, which Codevisor uses for your projects.", p, mut v)
+    match state {
+        .Opening | .Requested => { kit.spinner(mut v, "busy", "Opening installer", 18.0, p); return }
+        .Waiting => note("Waiting for installation to finish…", p, mut v)
+        .Failed(reason) => note(reason, p, mut v)
+        .Missing => {}
+    }
+    v.key(.Enter, ui.Mods {}, .Install)
+    kit.button(mut v, "install", "Install", kit.Button { role: .Primary, size: .Large }, p, .Install)
+}

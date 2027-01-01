@@ -1,0 +1,21 @@
+namespace client.launch
+
+pub enum Question {
+    Health
+    Status
+    Folder(str, api.FirstRunFolderAnswerAccess)
+    Login(api.FirstRunClaudeCodeLoginAnswerChoice)
+}
+pub struct Answer { pub id: core.RequestId, pub result: Result<api.FirstRunStatus, api.Failure> }
+pub enum Reply { Status(Answer), Health(core.RequestId, Result<api.HealthResponse, api.Failure>) }
+pub service Setup {
+    fn ask(question: Question) -> core.RequestId
+    fn take_events() -> Vec<Reply>
+}
+
+pub enum Action { Open, Finish, Install }
+pub enum Change { Launch(Msg), Preference(client.preferences.Update) }
+pub service Local {
+    fn send(action: Action)
+    fn take_events() -> Vec<Change>
+}

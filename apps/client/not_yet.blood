@@ -1,13 +1,6 @@
 /// Stands in for the services that only have samples so far. Each goes away when its live layer comes.
 namespace client
 
-/// What a person chooses counts until the app ends, and its row says that it isn't kept.
-layer NoPreferences: preferences.Store {
-    fn take_changes() -> Vec<preferences.Update> { [] }
-    fn save(_id: core.RequestId, _setting: preferences.Setting, _value: preferences.Value) -> preferences.Answer {
-        .Failed("This version doesn’t keep settings yet.")
-    }
-}
 layer NoComputer: device.Host {
     fn facts_after(_number: u64) -> Option<device.Facts> { .None }
     fn run(_id: core.RequestId, _task: device.Task) -> device.Answer { .Failed("This version can’t do that yet.") }

@@ -1,0 +1,9 @@
+/// Words: the startup gate and the steps of first launch.
+Package {
+    name: "client.launch"
+    caps: []
+    deps: [
+        Dep { name: "client.preferences" }
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }
+    ]
+}

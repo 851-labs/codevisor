@@ -4,6 +4,7 @@ namespace client.window
 pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineService } { s.bots.remember() }
 /// The services that the window hears from.
 pub bundle News = {
+    client.launch.Setup, client.launch.Local
     client.control.Control
     client.simulators.Simulators, client.simulators.Video
     client.desktop_setup.Setup
@@ -31,9 +32,22 @@ pub fn Msg.has_echo(m: Msg) -> bool {
 /// All that is new since the last turn. Each service has a line here, and none of them waits.
 pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
+    s.launch.poll()
+    for change in move client.launch.Local.take_events() {
+        match move change {
+            .Launch(m) => out.push(.Launch(move m))
+            .Preference(u) => out.push(.Learned(.Preference(move u)))
+        }
+    }
+    for answer in move client.launch.Setup.take_events() {
+        match move answer {
+            .Status(status) => out.push(.Launch(.Answer(move status)))
+            .Health(id, result) => out.push(.Launch(.Health(id, move result)))
+        }
+    }
     let updates = client.workspaces.MachineService.take_updates()
     // Register no new request against a pane that is about to discard its previous read.
-    if updates.any({ u => u is .Missed { .. } }) { return [Msg.Machines(move updates)] }
+    if updates.any({ u => u is .Missed { .. } }) { out.push(.Machines(move updates)); return out }
     if s.desktop is .Some(.Managing(_, _)) {
         let .Some(.Managing(setup, queue)) = move std.mem.take(mut s.desktop) else { return [] }
         if setup.phase is .Checking {
@@ -76,6 +90,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         else { events.push(.Upload(move e)) }
     }
     for e in move client.models.Models.take_events() {
+        if move s.launch.models(e) is .Some(m) { out.push(.Launch(move m)); continue }
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
         else { events.push(.Model(move e)) }
     }
@@ -154,6 +169,18 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) {
             s.inspector.observe(space, update)
         }
+        if s.launch.covered() {
+            if update is .Machines(machines) {
+                for machine in machines {
+                    if machine.id.text == "local" { let _ = s.launch.on(.Reach(machine.reach.clone())) }
+                }
+            }
+            if update is .Event { machine, event } && machine.text == "local" && event.kind is .FirstRunUpdated {
+                if move (try event.payload.read<api.FirstRunStatus>()) is .Ok(status) {
+                    let _ = s.launch.on(.Updated(move status))
+                }
+            }
+        }
         s.adding.observe(update)
         s.sidebar.hear(update)
         s.chosen.skills.observe(update)
@@ -209,7 +236,7 @@ fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds:
     }
 }
 fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
-    if s.settings is .Some(_) { return .None }
+    if s.launch.covered() || s.settings is .Some(_) || s.desktop is .Some(_) { return .None }
     let i = s.page_index() ?? return .None
     let (machine, chat) = s.pages[i].visible_chat() ?? return .None
     .Some(client.notifications.Target { machine, chat })

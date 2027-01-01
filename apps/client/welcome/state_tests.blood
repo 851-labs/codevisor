@@ -1,0 +1,90 @@
+namespace client.welcome
+
+priv fn started(profile: client.launch.Profile) -> State {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(profile.clone()))
+    let _ = s.on(.Reach(.Online))
+    let id = core.RequestId.new(5)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Health(id, .Ok(api.HealthResponse { ok: true, version: "1", database: .Ready })))
+    s
+}
+priv fn complete_setup() -> api.FirstRunStatus {
+    api.FirstRunStatus {
+        state: .Done, harnesses: .Some([api.FirstRunHarness { id: "local", name: "Local" }])
+        projects: .Some([api.FirstRunProject { id: "paper", name: "Paper" }])
+    }
+}
+test "a Swift profile never asks about setup, even on an old server event" {
+    let s = started(.Returning)
+    assert !s.covered() && s.question() is .None
+    let _ = s.on(.Updated(complete_setup()))
+    assert !s.covered()
+}
+test "a fast answer and a late socket update cannot begin setup twice" {
+    let s = started(.Fresh)
+    assert s.question() is .Some(.Status)
+    let id = core.RequestId.new(1)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Updated(complete_setup()))
+    let _ = s.on(.Answer(client.launch.Answer { id, result: .Ok(api.FirstRunStatus { state: .Running }) }))
+    assert s.gate is .Setup(p, .None) && p.projects == .Done(["Paper"]) && !p.finished()
+    assert s.on(.Start) is .None
+    let _ = s.on(.Catalog(.Done(["Local"])))
+    assert s.on(.Start) is .Save
+    assert s.on(.Start) is .None
+    assert s.on(.Saved) is .Reveal
+    let _ = s.on(.Updated(complete_setup()))
+    assert !s.covered()
+}
+test "a slow local server can recover or leave remote machines available" {
+    let s = State.new()
+    assert s.on(.Begin) is .Open
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Slow)
+    assert s.gate is .Server(.Returning, .Slow)
+    let _ = s.on(.Reach(.Offline { reason: "Server stopped" }))
+    assert s.on(.Continue) is .Reveal
+    let _ = s.on(.Reach(.Online))
+    assert !s.covered()
+}
+test "a pending folder answer stays visible until accepted and supports retry" {
+    let s = started(.Fresh)
+    let status = complete_setup()
+    status.folders = .Some([api.FirstRunFolder { id: "d", name: "Documents", path: "Documents", projects: ["Paper"] }])
+    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Allow(.Decline))
+    assert s.question() is .Some(.Folder("d", .Decline))
+    let id = core.RequestId.new(2)
+    let _ = s.on(.Sent(id))
+    assert s.question() is .None
+    let _ = s.on(.Answer(client.launch.Answer { id, result: .Err(.Unreachable { reason: "Away" }) }))
+    assert s.gate is .Setup(_, .Refused(_, _))
+    let _ = s.on(.Retry)
+    assert s.question() is .Some(.Folder("d", .Decline))
+}
+test "an upgrade can lead to missing Git and then reveal a returning workspace" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(.Online))
+    let id = core.RequestId.new(1)
+    let health = api.HealthResponse { ok: true, version: "1", database: .Migrating }
+    assert s.question() is .Some(.Health)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Health(id, .Ok(health.clone())))
+    assert s.gate is .Health(_, .Upgrade(_), .Resting)
+    let _ = s.on(.Probe)
+    let _ = s.on(.Sent(id))
+    health.database = .Ready
+    health.git = .Some(.Missing)
+    let _ = s.on(.Health(id, .Ok(health.clone())))
+    assert s.gate is .Health(_, .Git(.Missing), .Resting)
+    let _ = s.on(.Install)
+    assert s.gate is .Health(_, .Git(.Requested), _)
+    let _ = s.on(.Probe)
+    let _ = s.on(.Sent(id))
+    health.git = .Some(.Ready)
+    assert s.on(.Health(id, .Ok(move health))) is .Reveal
+}

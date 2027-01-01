@@ -8,6 +8,7 @@ Usage: client
 ./b client gives both, for the server that ./b server starts.
 --desktop opens a VNC viewer on the selected server. Add --native to view a Mac, optionally with --display ID.
 --simulator opens the simulator manager on the selected server.
+--client-data FOLDER reads local settings there. Without it a development server gets an isolated profile.
 --samples shows machines and workspaces that are made up. So do --shot, --script, --pictures and ./b drive.
 --many shows as many of them as after months of work, for ./b speed.
 --open NAME opens a workspace, as in --open $EXAMPLE.
@@ -52,6 +53,7 @@ pub fn main() -> u8 {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
                     sidebar_server.Live(workers.filing)
+                    launch.live.Live(workers.startup)
                     pane_sync.live.Live(workers.layouts)
                     bot_server.Live(workers.bots)
                     checkout.LiveReview(workers.review)
@@ -75,7 +77,8 @@ pub fn main() -> u8 {
                     chats.live.LiveBodies(workers.bodies)
                     links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
-                    NoMedia, NoPreferences, NoComputer, notifications.live.Live
+                    profile.Database, profile.Local(workers.local), profile.Store(workers.local)
+                    NoMedia, NoComputer, notifications.live.Live
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.desktop is .None && a.window.simulator is .None
