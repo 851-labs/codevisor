@@ -18,6 +18,23 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
     if !own.is_empty() {
         sections.push(client.settings.rows.Section.new("Installed", move own).counts_for(.Account))
     }
+    let scan = client.settings.rows.Button.new("Look Again", Msg.Act(.Rescan))
+    let problems: Vec<client.settings.rows.Row<Msg>> = []
+    for m in k.machines {
+        match k.harnesses.scan_progress(m.id) {
+            .Rest => {}
+            .Failed(why) => {
+                let retry = Msg.Act(.Begin(.Scan(m.id.clone())))
+                problems.push(client.settings.rows.Row.value<Msg>("scan ${m.id.text}", m.name, "")
+                    .in_state(.Failed { reason: why.message(), again: .Some(move retry) }))
+            }
+            .Wanted | .Outdated(_) | .Sent(_) => {
+                scan.title = "Looking…"
+                scan.is_enabled = false
+            }
+        }
+    }
+    sections.push(client.settings.rows.Section.new("", move problems).with_buttons([move scan]))
     if !others.is_empty() {
         sections.push(
             client.settings.rows.Section.new("More Harnesses", move others).counts_for(.Account)
@@ -87,7 +104,7 @@ fn Known.work_on(
     if ask is .Failed(_) { return .None }
     match deed {
         .Install(_) => .Some(.Installing), .Update => .Some(.Updating)
-        .Check | .Rename(_, _) | .Use(_) | .SignOut(_) | .Remove(_) => .None
+        .Check | .CheckUpdates | .Rename(_, _) | .Use(_) | .SignOut(_) | .Remove(_) => .None
     }
 }
 fn work_words(work: client.harnesses.Work) -> str {
@@ -96,6 +113,6 @@ fn work_words(work: client.harnesses.Work) -> str {
 /// How far the last choice about it is, for its row.
 fn Known.choice_state(k: Known, id: str, name: str) -> client.settings.rows.RowState<Msg> {
     client.settings.waiting.row_state(
-        k.harnesses.choice_progress(id), "This wasn’t saved.", want(id, name, k.harnesses.wanted(id))
+        k.harnesses.choice_progress(id), "This wasn’t saved.", want(id, name, k.harnesses.last_choice(id))
     )
 }

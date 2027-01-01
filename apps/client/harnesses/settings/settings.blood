@@ -15,7 +15,7 @@ pub struct Known {
     Switch { harness: str, name: str }
     /// The page of one, by its id. Without one it is the list.
     Show(Option<str>)
-    OpenPage(str), CopyCode { code: str, url: str }
+    CopyCommand(str), OpenPage(str), CopyCode { code: str, url: str }
     AskUninstall { harness: str, name: str }
     AskRemove { target: client.harnesses.Target, account: str, scope: client.harnesses.Scope }
     AskSignOut { target: client.harnesses.Target, account: str, scope: client.harnesses.Scope }
@@ -37,6 +37,7 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
         )))
         .Show(id) => .Some(.Show(move id))
         .OpenPage(url) => .Some(.OpenPage(move url))
+        .CopyCommand(command) => { cmds.copy_text(move command); .None }
         .CopyCode { code, url } => {
             cmds.copy_text(move code)
             .Some(.OpenPage(move url))

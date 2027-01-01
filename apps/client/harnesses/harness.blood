@@ -5,9 +5,11 @@ namespace client.harnesses
 @derive(Eq) pub struct Harness {
     pub id: str
     pub name: str
+    pub symbol: str = ""
     /// Counts for all machines.
     pub wanted: Wanted = .On
     pub program: Program
+    pub origin: str = ""
     pub sign_in: SignIn = .NotNeeded
     pub accounts: Vec<Account> = []
     pub accounts_count_for: Scope = .ThisMachine
@@ -43,7 +45,7 @@ namespace client.harnesses
 }
 @derive(Copy, Eq) pub enum Work { Installing, Updating, Uninstalling }
 /// Such as `brew install codex`, which a person can also do by hand.
-@derive(Eq) pub struct Way { pub id: str, pub name: str, pub command: str }
+@derive(Eq) pub struct Way { pub id: str, pub name: str, pub command: str, pub available: bool = true }
 
 @derive(Eq) pub enum SignIn { NotNeeded, Checking, SignedIn, SignedOut, Expired, Unclear(str) }
 /// Nobody can work with it until they sign in.
@@ -90,7 +92,7 @@ pub fn Step.url(s: Step) -> Option<str> {
     Install(str)
     Update
     /// Looks again whether it works.
-    Check
+    Check, CheckUpdates
     /// By the id of an account.
     Use(str), SignOut(str), Remove(str), Rename(str, str)
 }

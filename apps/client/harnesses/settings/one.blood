@@ -64,6 +64,9 @@ priv fn Known.standing_on(k: Known, m: client.workspaces.Machine, id: str) -> St
     if k.harnesses.deed_on(m.id, id) is .Some((deed, .Failed(why))) {
         return Standing { state: .Failed { reason: why.message(), again: .Some(.Act(.Begin(there(m.id, id, deed)))) } }
     }
+    if k.harnesses.deed_on(m.id, id) is .Some((.Check | .CheckUpdates, _)) {
+        return Standing { status: .Busy("Checking…") }
+    }
     match one.program {
         .Missing { ways } => missing(m.id, one.id, ways)
         .Failed { work, reason, again } => Standing { state: .Failed {
@@ -85,10 +88,11 @@ priv fn missing(machine: client.workspaces.MachineId, id: str, ways: Vec<client.
     if ways.is_empty() {
         return Standing { status: .Warning("Not installed"), detail: "Codevisor can’t install it there by itself." }
     }
-    Standing {
-        status: .Words("Not installed"), detail: "With ${ways[0].name}: ${ways[0].command}"
-        buttons: [.new("Install", .Act(.Begin(there(machine, id, .Install(ways[0].id.clone())))))]
-    }
+    let way = ways[0].clone()
+    let out = Standing { status: .Words("Not installed"), detail: "With ${way.name}: ${way.command}" }
+    if way.available { out.buttons.push(.new("Install", .Act(.Begin(there(machine, id, .Install(way.id.clone())))))) }
+    if !way.command.is_empty() { out.buttons.push(.new("Copy Command", .CopyCommand(way.command.clone()))) }
+    out
 }
 priv fn failed_words(work: client.harnesses.Work, reason: str) -> str {
     match work {
@@ -99,11 +103,13 @@ priv fn failed_words(work: client.harnesses.Work, reason: str) -> str {
 priv fn Known.installed(
     k: Known, machine: client.workspaces.MachineId, one: client.harnesses.Harness, version: str, update: Option<str>
 ) -> Standing {
-    let out = Standing { detail: if version.is_empty() { "" } else { "Version $version" } }
+    let out = Standing { detail: if version.is_empty() { "Version unknown" } else { "Version $version" } }
     if update is .Some(newer) {
-        out.detail = "Version $version. Version $newer is there."
+        out.detail = "${out.detail}. Version $newer is available."
         out.buttons.push(.new("Update", .Act(.Begin(there(machine, one.id, .Update)))))
     }
+    else { out.buttons.push(.new("Check for Updates", .Act(.Begin(there(machine, one.id, .CheckUpdates))))) }
+    if !one.origin.is_empty() { out.detail = "${out.detail} · ${one.origin}" }
     let sign_in = client.harnesses.Act.SignIn {
         machine: machine.clone(), harness: one.id.clone(), account: first_account(one)
     }

@@ -1,0 +1,50 @@
+namespace client.harnesses.live
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Preference {
+    name: str
+    symbol_name: str
+    enabled: bool
+    installed: bool
+    uninstall: bool
+}
+
+/// Same namespace and value as ConfigSync on Mac. Offline machines catch up on reconnect.
+pub fn choice(
+    id: str, name: str, symbol: str, wanted: client.harnesses.Wanted, stamp: (str, i64)
+) -> Operation {
+    let value = Preference {
+        name: name.clone(), symbol_name: symbol.clone()
+        enabled: wanted is .On, installed: !(wanted is .No), uninstall: wanted is .No
+    }
+    .Choose(api.SyncEntry {
+        key: id.clone(), value: api.Json.of(value), deleted: .Some(false)
+        timestamp: api.SyncTimestamp { wall_ms: stamp.1, counter: 0, device_id: stamp.0.clone() }
+    })
+}
+
+/// A successful merge can still have kept a newer setting from another machine.
+fn accepted(sent: api.SyncEntry, reply: api.Reply) -> Result<(), api.Failure> {
+    let doc = match move reply.read<api.SyncDocument>() {
+        .Err(why) => return .Err(move why)
+        .Ok(document) => move document
+    }
+    for entry in doc.entries {
+        if entry.key == sent.key && entry.timestamp == sent.timestamp && entry.deleted != .Some(true) {
+            return .Ok(())
+        }
+    }
+    .Err(.Unreadable { reason: "Another machine changed this harness. Check the setting and try again." })
+}
+
+fn wanted(h: api.Harness) -> client.harnesses.Wanted {
+    if h.settings is .Some(settings) && settings.global is .Some(pref) {
+        if pref.installed == .Some(false) { return .No }
+        if pref.installed == .Some(true) { return if pref.enabled ?? h.enabled { .On } else { .Off } }
+    }
+    // The catalog enables many tools by default even if they have never been installed.
+    if h.readiness.state is .Ready || h.readiness.path is .Some(_) {
+        return if h.desired_enabled ?? h.enabled { .On } else { .Off }
+    }
+    if h.lifecycle is .Some(l) && l.phase is .Installing | .Updating | .Failed { return .On }
+    .No
+}

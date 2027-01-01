@@ -28,13 +28,23 @@ previous one in use. Choose Use to switch in that case. After two minutes,
 Check Again looks for confirmation without creating another account or starting
 another login. Cancelling dismisses the prompt and asks the machine to stop that flow.
 
+## Installation and discovery
+
+The switch changes whether new chats offer a harness. It keeps the installation.
+Add and Uninstall use the same synced preference as Swift. A rejected preference
+restores the previous value. Try Again repeats the change the person asked for.
+
+An entry in the server catalog can be enabled by default even if the machine has
+never installed it. Look Again rescans each reachable machine. It sits above the
+catalog because a long list of uninstalled agents hid the action below the fold.
+
 ## Left
 
 - [ ] (S) Cancelling browser sign-in can leave a signed-out New Account. Let me retry without another empty account.
-- [ ] (M) Turn a harness on or off for all my machines, and add one that isn't there yet, also for a machine that is away now.
+- [ ] (M) Add a harness on every machine, including one that reconnects later.
 - [ ] (M) Update a harness and watch it. See when a check fails, when the version is unknown, and when a chat has to finish first.
 - [ ] (S) See the state of each machine change by itself while something is installed or updated. Installing has been tried only from a chat.
-- [ ] (S) Look again for harnesses that I installed myself, and try again when one is installed but doesn't start, with what it said.
+- [ ] (S) Retry a file that fails to start and check that I see the machine’s explanation.
 - [ ] (S) Uninstall a harness everywhere after a question that says that chats and accounts stay.
 - [ ] (S) Know where a harness comes from: part of Codevisor, a desktop app, a package manager or a file, and copy the command when I have to install it myself.
 - [ ] (L) Connect providers to OpenCode and Pi: search the list, choose how to sign in, answer each question, replace or remove a key.
