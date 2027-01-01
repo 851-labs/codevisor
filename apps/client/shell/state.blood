@@ -42,6 +42,7 @@ pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.accepts(s: State, event: client.workspaces.TerminalEvent) -> bool {
     match event {
         .Stream { session, .. } => s.connection is .Live(v) && v.id == session
+        .OpenFailed(id, _) => s.connection is .Attaching(w, _) && w.id() == id
         .Answer(id, _) => {
             if s.connection is .Attaching(w, _) | .Restoring(w, _) { return w.id() == id }
             s.connection is .Live(v) && v.flight is .Pending(key) && key == id

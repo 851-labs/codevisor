@@ -104,10 +104,12 @@ pub fn disable(path: str) needs { Native, std.sys.Fs } {
 
 /// Only a native trace can construct a handled error. It never occupies the crash file.
 pub struct HandledFailure { priv record: str }
-pub enum Failure { Write, ServerStart, Upgrade, Setup }
+@derive(Copy, Eq) pub enum Failure { Write, ServerStart, Upgrade, Setup, TerminalOpen }
 pub fn failure(kind: Failure) -> Option<HandledFailure> needs { Native } {
     let bytes: [u8; 1024] = [0; 1024]
-    let n = Native.failure(match kind { .Write => 6, .ServerStart => 7, .Upgrade => 8, .Setup => 9 }, mut bytes)
+    let n = Native.failure(match kind {
+        .Write => 6, .ServerStart => 7, .Upgrade => 8, .Setup => 9, .TerminalOpen => 10
+    }, mut bytes)
     if n == 0 || n > 1024 { return .None }
     .Some(HandledFailure { record: std.text.from_utf8_lossy(bytes[0..n]) })
 }
@@ -116,7 +118,7 @@ pub fn send_failure(issue: HandledFailure, port: u16, build: Build, allowed: () 
     needs { Symbols, std.sys.Net, std.sys.Poll, std.sys.Random } {
     // Never submit an incomplete native trace.
     let r = std.json.decode<Record>(issue.record) ?? return
-    if r.kind < 6 || r.kind > 9 || !allowed() { return }
+    if r.kind < 6 || r.kind > 10 || !allowed() { return }
     let body = envelope(r, build, { pc => name_for(pc) }) ?? return
     let c = http_client.Connection.open("http://127.0.0.1:$port", 3000) ?? return
     defer c.close()

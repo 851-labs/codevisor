@@ -12,8 +12,65 @@ fn trial(args: [str]) -> Option<Trial> needs { std.sys.Env, errors.live.Native }
 }
 
 enum Recorder { Waiting, Ready, Replaying, Purging, Off, Recording(Handled), Unavailable }
-enum Replay { Prepared }
-enum Handled { Quiet, Pending(errors.live.HandledFailure), Sent }
+priv fn Recorder.take_reports(mut r: Recorder) -> Option<Handled> {
+    if !(r is .Recording(_)) { return .None }
+    let .Recording(h) = std.mem.replace(mut r, .Off) else { return .None }
+    .Some(move h)
+}
+enum Replay { Prepared, Attempted }
+enum Occurrence {
+    Pending(errors.live.Failure, errors.live.HandledFailure)
+    Sending(errors.live.Failure), Attempted(errors.live.Failure)
+}
+struct Handled { entries: Vec<Occurrence> = [] }
+
+/// At most one entry per fixed category. Never compare or remember an error message.
+fn Handled.record(mut h: Handled, kind: errors.live.Failure) needs { errors.live.Native } {
+    for entry in h.entries {
+        match entry {
+            .Pending(old, _) | .Sending(old) | .Attempted(old) => if old == kind { return }
+        }
+    }
+    if errors.live.failure(kind) is .Some(issue) { h.entries.push(.Pending(kind, issue.clone())) }
+}
+
+/// Keep only one request on the worker so checking for cancellation cannot eat another failure.
+fn Handled.next(mut h: Handled, attempted: bool) -> Option<errors.live.HandledFailure> {
+    for i in 0..h.entries.len() {
+        if h.entries[i] is .Sending(kind) {
+            if !attempted { return .None }
+            h.entries[i] = .Attempted(kind)
+        }
+    }
+    for i in 0..h.entries.len() {
+        if h.entries[i] is .Pending(kind, issue) {
+            let out = issue.clone()
+            h.entries[i] = .Sending(kind)
+            return .Some(move out)
+        }
+    }
+    .None
+}
+
+fn terminal_failure(e: api.Failure) -> bool {
+    match e {
+        .Unreadable { .. } => true
+        .Refused { status, .. } => status >= 500 && status < 600
+        .Interrupted { .. } | .Unreachable { .. } => false
+    }
+}
+fn Recorder.notice(mut r: Recorder, m: window.Msg) needs { errors.live.Native } {
+    let kind: errors.live.Failure = if write_failed(m) { .Write }
+    else if m is .Page(_, .Content { msg: .Shell(.Event(.OpenFailed(_, e))), .. })
+        | .Bots(.Talk(_, .Dock(.Content { msg: .Shell(.Event(.OpenFailed(_, e))), .. }))) {
+        if !terminal_failure(e) { return }
+        .TerminalOpen
+    } else { return }
+    if move r.take_reports() is .Some(h) {
+        h.record(kind)
+        r = .Recording(move h)
+    }
+}
 enum ReportJob { Begin, Off, Failed(errors.live.HandledFailure) }
 enum Retry { Idle, After(u64) }
 
@@ -43,6 +100,7 @@ fn send_pending(end: std.sync.Channel<worker.WorkerEnd<ReportJob, Replay>>, fold
             }
             .Job(.Failed(issue)) => {
                 errors.live.send_failure(issue, t.port, t.build, { => line.try_next() is .None })
+                line.post(.Attempted)
                 continue
             }
             .TimedOut => if retry is .After(ms) { delay = if ms < 160000 { ms * 2 } else { ms } }
@@ -61,7 +119,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
     let allow = a.window.may_report()
     // Voice can change from a server reply outside the preference message stream.
     if allow && a.recorder is .Recording(_) { errors.live.Native.flags(a.window.report_flags()) }
-    if allow && a.recorder is .Recording(.Quiet) {
+    if allow && move a.recorder.take_reports() is .Some(h) {
         let failed: Option<errors.live.Failure> = match a.window.launch.gate {
             .Problem(.Server(_)) | .Server(_, .Offline(_)) => .Some(.ServerStart)
             .Problem(.Upgrade(_)) => .Some(.Upgrade)
@@ -70,13 +128,11 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
             | .Health(_, _, _) | .Checking | .Asking(_) | .Setup(_, _) | .Saving | .Writing
             | .Problem(.LocalData(_) | .Save(_)) => .None
         }
-        if failed is .Some(kind) && errors.live.failure(kind) is .Some(issue) {
-            a.recorder = .Recording(.Pending(issue.clone()))
+        if failed is .Some(kind) { h.record(kind) }
+        if move h.next(!line.take_events().is_empty()) is .Some(issue) {
+            line.send_latest(.Failed(move issue), { _ => false })
         }
-    }
-    if allow && a.recorder is .Recording(.Pending(issue)) {
-        line.send_latest(.Failed(issue.clone()), { old => old is .Failed(_) })
-        a.recorder = .Recording(.Sent)
+        a.recorder = .Recording(move h)
     }
     if allow && a.recorder is .Recording(_) | .Unavailable { return }
     if !allow && a.recorder is .Off { return }
@@ -99,7 +155,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
                 errors.live.disable(path)
                 a.recorder = .Purging
             }
-            if line.take_events().is_empty() { return }
+            if !line.take_events().any({ e => e is .Prepared }) { return }
             a.recorder = .Off
         }
         .Recording(_) | .Unavailable => {
@@ -114,7 +170,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
     }
     if allow {
         if errors.live.Native.start(std.bytes.of_str(path), t.build.number) == 1 {
-            a.recorder = .Recording(.Quiet)
+            a.recorder = .Recording(Handled {})
             errors.live.Native.flags(a.window.report_flags())
             errors.live.Native.server(a.report_server)
             errors.Reports.note(.Start)
