@@ -120,8 +120,7 @@ describe("workspace process cleanup", () => {
               id: "chat",
               projectId: "project",
               workspaceId: "work",
-              harnessId: "codex",
-              deferAgentSession: true
+              harnessId: "codex"
             })
           })
         ).body

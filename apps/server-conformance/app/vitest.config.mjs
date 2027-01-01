@@ -11,6 +11,7 @@ const promptQueue = fileURLToPath(new URL("prompt-queue.ts", import.meta.url))
 const pluginCatalog = fileURLToPath(new URL("plugin-catalog.ts", import.meta.url))
 const pluginAppViews = fileURLToPath(new URL("plugin-app-views.ts", import.meta.url))
 const vncDesktops = fileURLToPath(new URL("vnc-desktops.ts", import.meta.url))
+const eagerSqlite = fileURLToPath(new URL("eager-sqlite.mjs", import.meta.url))
 const setup = fileURLToPath(new URL("test-setup.ts", import.meta.url))
 const server = fileURLToPath(new URL("../../server", import.meta.url))
 const asksForServer = /^\.{1,2}\/(?:\.\.\/)*server\.js$/
@@ -43,6 +44,7 @@ const bridged = {
   enforce: "pre",
   resolveId(source, importer) {
     if (importer === undefined) return null
+    if (source === "better-sqlite3") return eagerSqlite
     if (importer.startsWith(conformance)) {
       if (source.startsWith(".")) return null
       return this.resolve(source, `${server}/src/server.ts`, { skipSelf: true })

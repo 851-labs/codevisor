@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
 
 import { queueRestartResumeOnce, restartNotice } from "../restart-notice.js"
-import { defaultServerConfig, makeEventFanout, startCodevisorServer } from "../server.js"
+import { defaultServerConfig, startCodevisorServer } from "../server.js"
 import {
   archiveSessionViaWorkspace,
   jsonRequest,
@@ -20,7 +20,6 @@ import {
   listSubjectEvents,
   waitFor
 } from "../test-support.js"
-import { reconcileOrphanedSessionTurns } from "./prompt-recovery.js"
 
 const isQuestionResolution = (payload: unknown): boolean =>
   typeof payload === "object" &&
@@ -356,13 +355,14 @@ describe("durable session turns", () => {
       })
     )
 
-    const server = await run(
-      startCodevisorServer(
-        services,
-        defaultServerConfig({ bootId: "test-boot", id: "server-a", port: 0 })
+    const startAgain = () =>
+      run(
+        startCodevisorServer(
+          services,
+          defaultServerConfig({ bootId: "test-boot", id: "server-a", port: 0 })
+        )
       )
-    )
-    runningServers.push(server)
+    const server = await startAgain()
 
     const page = await run(services.db.getTranscriptPage(session.id, undefined, 8))
     expect(page.items).toMatchObject([
@@ -391,9 +391,10 @@ describe("durable session turns", () => {
     expect(await run(services.db.listProcessingPromptQueue(dispatchedSession.id))).toEqual([])
     expect(await run(services.db.listProcessingPromptQueue(attachedMissingSession.id))).toEqual([])
 
+    await run(server.close)
     const before = listSubjectEvents(services, session.id)
-    await reconcileOrphanedSessionTurns(services, await run(makeEventFanout), "server-a")
-    expect(listSubjectEvents(services, session.id)).toHaveLength(before.length)
+    await run((await startAgain()).close)
+    expect(listSubjectEvents(services, session.id)).toEqual(before)
   })
 
   it("cancels a setup prompt left waiting when the server restarts", async () => {
