@@ -13,7 +13,7 @@ pub fn fork_session(app: server.app.App, chat: str) -> server.values.Value needs
     errdefer discard_fork(app, fork)
     let marker = server.values.object().with_text("text", "Forked from ${source.said("title")}").with_text("createdAt", server.db.now())
     app.with_store({ mut store => server.chats.copy_transcript(mut store.db, chat, fork, marker)? })?
-    let _ = started_agent(app, fork, Start { fork_from: .Some(agent) })?
+    let _ = started_agent(app, fork, .Fork { from_agent: agent })?
     let session = summary_of(app, fork)?
     let _ = app.say("session.created", fork, session)?
     session

@@ -90,7 +90,7 @@ priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, tu
     let following = app.feed.follow(["session.updated"])
     let problem = try {
         let interrupted = server.values.object().with_text("notice", notice).with("stoppedTasks", server.values.texts(turn.texts_of("stoppedTasks")))
-        let _ = server.sessions.started_agent(app, chat, server.sessions.Start { interrupted_turn: .Some(interrupted) })?
+        let _ = server.sessions.started_agent(app, chat, .Interrupted { turn: interrupted })?
         Option<str>.None
     } catch {
         server.http.Refused { message, .. } => .Some(message),
