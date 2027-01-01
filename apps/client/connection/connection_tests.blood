@@ -7,11 +7,11 @@ priv fn session(id: str, more: str) -> str {
 priv fn pane(id: str, kind: str, more: str) -> str {
     "{\"id\":\"$id\",\"workspaceId\":\"w\",\"providerId\":\"codevisor\",\"paneType\":\"$kind\",\"title\":\"$id\",\"revision\":1,\"createdAt\":\"2026-01-01T00:00:00.000Z\"$more}"
 }
-priv fn workspace(id: str, name: str, more: str) -> str {
+fn workspace(id: str, name: str, more: str) -> str {
     "{\"id\":\"$id\",\"serverId\":\"s\",\"projectId\":\"p\",\"name\":\"$name\",\"handle\":\"$id\",\"hasCustomName\":false,\"isArchived\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\"$more}"
 }
 /// All of one machine, or a change of it.
-priv fn records(cursor: i64, workspaces: Vec<str>, sessions: Vec<str>, panes: Vec<str>, more: str) -> str {
+fn records(cursor: i64, workspaces: Vec<str>, sessions: Vec<str>, panes: Vec<str>, more: str) -> str {
     let project = r#"{"id":"p","name":"emojis","origin":"codevisor","createdAt":"2026-01-01T00:00:00.000Z","locations":[]}"#
     "{\"eventCursor\":$cursor,\"projects\":[$project],\"sessions\":[${std.text.join(sessions, ",")}],\"workspaces\":[${std.text.join(workspaces, ",")}],\"panes\":[${std.text.join(panes, ",")}],\"checkouts\":[]$more}"
 }
@@ -67,12 +67,12 @@ test "a change replaces what it names, adds what is new and takes away what is d
     assert r.event_cursor == 4 && lines(r) == ["After (emojis): ", "New (emojis): "]
 }
 
-priv const INFO: str = r#"{"id":"s","name":"Studio","kind":"local","version":"1","platform":"darwin","bindHost":"127.0.0.1","icon":"macstudio"}"#
-priv fn message(kind: str, id: i64, previous: i64, payload: str) -> str {
+const INFO: str = r#"{"id":"s","name":"Studio","kind":"local","version":"1","platform":"darwin","bindHost":"127.0.0.1","icon":"macstudio"}"#
+fn message(kind: str, id: i64, previous: i64, payload: str) -> str {
     "{\"id\":$id,\"serverId\":\"s\",\"kind\":\"$kind\",\"subjectId\":\"\",\"createdAt\":\"\",\"payload\":$payload,\"previousEventId\":$previous}"
 }
 /// Takes updates in until `is_there`, or for five seconds.
-priv fn wait_for(
+fn wait_for(
     mut known: client.workspaces.Snapshot, is_there: client.workspaces.Snapshot -> bool
 ) -> bool needs { client.workspaces.MachineService, std.sys.Clock } {
     let deadline = worker.now_ms() + 5000

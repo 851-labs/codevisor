@@ -1,0 +1,13 @@
+namespace client.chats
+
+/// A setup stays on its original turn. It never blocks the next message or takes an answer from the composer.
+pub fn plugin_card(
+    id: str, name: str, reason: str, move link: client.workspaces.PluginLink, move outcome: Outcome
+) -> Interaction {
+    let q = Question { id: id.clone(), title: name.clone(), options: [], kind: .Plugin(link) }
+    Interaction { request: Questionnaire { id: id.clone(), questions: [q], message: reason.clone() }, outcome }
+}
+pub fn Interaction.plugin(a: Interaction) -> Option<view client.workspaces.PluginLink> from { a } {
+    for q in a.request.questions { if q.kind is .Plugin(link) { return .Some(link) } }
+    .None
+}
