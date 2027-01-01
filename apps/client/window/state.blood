@@ -39,6 +39,7 @@ pub struct State {
     priv desktop_event: Option<client.workspaces.DesktopEvent> = .Some(.Register)
     priv known: client.workspaces.Snapshot
     /// What the page shows. The sidebar has it selected.
+    priv history: History = History {}
     priv shown: client.sidebar.Selection = .NewChat
     /// The pages of the workspaces that were open in this window. They keep their tabs and panes.
     priv pages: Vec<client.pages.State> = []
@@ -79,6 +80,7 @@ pub fn State.title(s: State) -> str {
 pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
     let .Some(workspace) = s.known.workspace(id) else { return }
     if !s.pages.any({ page => page.id() == id }) { s.pages.push(client.pages.State.new(workspace)) }
+    s.side = .Code
     s.show(.Workspace(id.clone()), now)
 }
 fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
@@ -87,19 +89,12 @@ fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     s.panes.show_page(s.shown is .Workspace(_))
     s.sidebar.select(s.known, s.shown, now)
 }
-/// Opens the workspace after this one in the order of the sidebar, or the one before. At the ends it goes around.
-fn State.step_workspace(mut s: State, back: bool, now: u64) {
-    let ids: Vec<client.workspaces.WorkspaceId> = []
-    for m in s.known.machines {
-        for w in s.known.workspaces { if w.machine == m.id { ids.push(w.id.clone()) } }
+fn State.step_sidebar(mut s: State, back: bool, workspaces: bool, now: u64) {
+    match move s.sidebar.step(s.shown, back, workspaces) {
+        .Some(.NewChat) => s.show(.NewChat, now)
+        .Some(.Workspace(id)) => s.open(id, now)
+        .None => {}
     }
-    if ids.is_empty() { return }
-    let at: Option<u64> = if s.shown is .Workspace(id) { ids.find_index({ one => one == id }) } else { .None }
-    let next = match at {
-        .Some(i) => (i + if back { ids.len() - 1 } else { 1 }) % ids.len()
-        .None => if back { ids.len() - 1 } else { 0 }
-    }
-    s.open(ids[next], now)
 }
 
 pub fn Msg.files() -> Msg { .Inspector(.Show(.Files)) }
