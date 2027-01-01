@@ -30,9 +30,9 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
             v.describe_dialog()
             v.describe_name(title)
             let logo = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0x161616, 1.0)), radius: 15.0
+                bg: .Some(ui.Color.from_rgb(0x008BFF, 1.0)), radius: 15.0
                 border: .Some(kit.white(0.16)), border_w: 0.75
-                shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: p.shadow(0.12)
+                shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: p.shadow(0.21)
             })
             v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0), style: logo }) { mut v =>
                 v.system_symbol("mark", client.icons.MARK, 58.0, 36.0, ui.SYMBOL_REGULAR, .Color { color: kit.white(1.0) })
@@ -42,16 +42,14 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
             v.describe_heading(1)
             match s.gate {
                 .Setup(progress, ask) => {
-                    let panel = v.style(ui.Style {
-                        bg: .Some(p.content_background), radius: p.clamped_radius(18.0)
-                        border: .Some(p.separator), border_w: 0.5
-                        shadow_blur: 20.0, shadow_dy: 5.0, shadow_alpha: p.shadow(0.08)
-                    })
-                    let inset = ui.Insets { top: 16.0, left: 20.0, bottom: 16.0, right: 20.0 }
-                    v.col("progress", ui.Box { w: .Fixed(w), h: .Hug, gap: 10.0, pad: inset, style: panel }) { mut v =>
-                        row(.Harnesses, progress.harnesses, w, p, mut v)
-                        row(.Projects, progress.projects, w, p, mut v)
-                        row(.Models, progress.models, w, p, mut v)
+                    let panel = ui.Box { w: .Fixed(w), h: .Fixed(118.0) }
+                    v.glass_box("progress", p.glass(p.clamped_radius(22.0)), panel) { mut v =>
+                        let pad = ui.Insets.xy(20.0, 16.0)
+                        v.col("steps", ui.Box { h: .Fill, gap: 10.0, pad }) { mut v =>
+                            row(.Harnesses, progress.harnesses, w, p, mut v)
+                            row(.Projects, progress.projects, w, p, mut v)
+                            row(.Models, progress.models, w, p, mut v)
+                        }
                     }
                     question(ask, progress.finished(), p, mut v)
                 }
@@ -112,6 +110,11 @@ fn Stage.summary(stage: Stage, names: Vec<str>, fits: (str) -> bool) -> str {
     best
 }
 
+priv fn mark(mut v: ui.View<client.launch.Msg>, symbol: kit.Symbol, color: ui.Color, p: kit.Palette) {
+    kit.draw_icon(mut v, "mark", symbol, kit.IconStyle { x: 9.0, pt: 15.0, color }, p)
+    v.decorative()
+}
+
 priv fn row(stage: Stage, step: client.launch.Step, w: f32, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     let title = stage.title()
     let available = w - 40.0 - 28.0 - 32.0 - v.measure_text(title, p.font(.Body))
@@ -125,19 +128,23 @@ priv fn row(stage: Stage, step: client.launch.Step, w: f32, p: kit.Palette, mut 
     }
     v.row(title, ui.Box { h: .Fixed(22.0), align: .Center, gap: 10.0 }) { mut v =>
         v.stack("indicator", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
-            if step is .Running(_) { kit.spinner(mut v, "busy", title, 16.0, p) }
-            else {
-                let (symbol, ink): (kit.Symbol, ui.Color) = match step {
-                    .Done(_) => (client.icons.Icon.Done.symbol(), p.green)
-                    .Failed(_) => (client.icons.Icon.Warning.symbol(), p.orange)
-                    .Skipped => (.MinusCircle, p.tertiary)
-                    .Pending | .Running(_) => (.Clock, p.tertiary)
-                }
-                kit.draw_icon(mut v, "mark", symbol, kit.IconStyle { x: 9.0, pt: 15.0, color: ink }, p)
+            match step {
+                .Pending => kit.pending_step(mut v, "waiting", 18.0, p)
+                .Running(_) => kit.spinner(mut v, "busy", title, 16.0, p)
+                .Done(_) => mark(mut v, client.icons.Icon.Done.symbol(), p.green, p)
+                .Failed(_) => mark(mut v, client.icons.Icon.Warning.symbol(), p.orange, p)
+                .Skipped => mark(mut v, .MinusCircle, p.tertiary, p)
             }
         }
         let color = if step is .Pending { p.secondary } else { p.label }
         v.text("name", title, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
+        v.describe(0, match step {
+            .Pending => "Waiting"
+            .Running(_) => "In progress"
+            .Done(_) => "Done"
+            .Skipped => "Skipped"
+            .Failed(_) => "Failed"
+        })
         let ink = ui.Style { color: .Some(p.secondary), font: p.font(.Callout), text_align: .Some(.Right) }
         v.text_box("detail", detail, .Fill, .Fixed(22.0), v.style(ink))
     }

@@ -43,6 +43,22 @@ pub fn progress<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: Option<f3
     }
 }
 
+/// A dotted ring for a step that has not started yet. Its row names the step and its state.
+pub fn pending_step<Msg>(mut v: ui.View<Msg>, key: str, side: f32, p: Palette) {
+    v.canvas(key, ui.Size { w: side, h: side }) { mut c, _ =>
+        let mid = side / 2.0
+        let r = side * 0.38
+        let pen = ui.canvas.StrokeStyle { width: side / 16.0, ink: p.tertiary, caps: ui.CAP_ROUND }
+        for i in 0..18 {
+            let a = i.to_f32() * motion.TAU / 18.0
+            let x = mid + r * std.f32.sin(a)
+            let y = mid - r * std.f32.cos(a)
+            c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + 0.05, y), pen)
+        }
+    }
+    v.decorative()
+}
+
 /// Eight spokes that fade in turn. The renderer moves them; `draw` doesn't run. `label` is what
 /// VoiceOver says is going on.
 pub fn spinner<Msg>(mut v: ui.View<Msg>, key: str, label: str, side: f32, p: Palette) {
