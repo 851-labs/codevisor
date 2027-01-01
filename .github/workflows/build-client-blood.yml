@@ -77,16 +77,19 @@ jobs:
       - name: Open its window
         run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor.app/Contents/MacOS/Codevisor
       - name: Pack it
+        if: github.event_name == 'workflow_dispatch'
         run: |
           rm -f build/packages/*.zip
           ditto -c -k --keepParent build/packages/Codevisor.app build/packages/Codevisor-mac.zip
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - name: Keep the signed app for a day when somebody asked for it, because everybody can download it
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: codevisor-blood-mac
           path: build/packages/Codevisor-mac.zip
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
+          retention-days: 1
   windows:
     runs-on: windows-2025
     timeout-minutes: 60
