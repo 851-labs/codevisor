@@ -3904,6 +3904,7 @@ extern void *ui_shell_test_nscursor(uint32_t kind);
 extern bool ui_shell_test_async_wakes(void);
 extern bool ui_shell_test_icon_ready_wake(void);
 extern bool ui_shell_test_ime_repeat(void);
+extern bool ui_shell_test_raw_keys(void);
 extern bool ui_shell_test_modal_present_no_glyph_budget(void);
 #endif
 
@@ -4893,17 +4894,18 @@ int main(int argc, char **argv) {
             bool async_wakes = ui_shell_test_async_wakes();
             bool icon_wake = ui_shell_test_icon_ready_wake();
             bool ime_repeat = ui_shell_test_ime_repeat();
+            bool raw_keys = ui_shell_test_raw_keys();
             bool modal_budget = ui_shell_test_modal_present_no_glyph_budget();
             bool color_emoji = verify_color_emoji();
             printf("label_changes=%s font_concurrency=%s\n", labels ? "ok" : "FAILED", fonts_mt ? "ok" : "FAILED");
-            printf("metal_trace=%s sym_scale=%s icon_clip=%s img_replay=%s atlas_clear=%s frac_clip=%s async_wakes=%s glyph_budget=%s icon_wake=%s ime_repeat=%s modal_budget=%s color_emoji=%s\n",
+            printf("metal_trace=%s sym_scale=%s icon_clip=%s img_replay=%s atlas_clear=%s frac_clip=%s async_wakes=%s glyph_budget=%s icon_wake=%s ime_repeat=%s raw_keys=%s modal_budget=%s color_emoji=%s\n",
                    trace ? "ok" : "FAILED", sym_scale ? "ok" : "FAILED",
                    icon_clip ? "ok" : "FAILED", img_replay ? "ok" : "FAILED",
                    atlas_clear ? "ok" : "FAILED", frac_clip ? "ok" : "FAILED", async_wakes ? "ok" : "FAILED",
                    glyph_budget ? "ok" : "FAILED", icon_wake ? "ok" : "FAILED",
-                   ime_repeat ? "ok" : "FAILED", modal_budget ? "ok" : "FAILED",
+                   ime_repeat ? "ok" : "FAILED", raw_keys ? "ok" : "FAILED", modal_budget ? "ok" : "FAILED",
                    color_emoji ? "ok" : "FAILED");
-            return shaders && growth && system_mono && labels && fonts_mt && trace && sym_scale && icon_clip && img_replay && atlas_clear && glyph_budget && frac_clip && async_wakes && icon_wake && ime_repeat && modal_budget && color_emoji ? 0 : 1;
+            return shaders && growth && system_mono && labels && fonts_mt && trace && sym_scale && icon_clip && img_replay && atlas_clear && glyph_budget && frac_clip && async_wakes && icon_wake && ime_repeat && raw_keys && modal_budget && color_emoji ? 0 : 1;
         }
     }
 #endif

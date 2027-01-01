@@ -3113,6 +3113,9 @@ static bool is_printable_key_scalar(uint32_t ch);
 // A key as it is on the keyboard, for an app that passes it on. One that types nothing by itself, such as a dead key,
 // still needs a name: the private letter of its place.
 static void push_raw_key(MacShell *s, NSEvent *e, uint32_t kind, uint64_t ts) {
+    // Typed here by a Codevisor that shares this Mac (ScreenSharingInputInjector.eventTag). Two Macs that look at each
+    // other would send it back and forth for ever.
+    if (e.CGEvent && CGEventGetIntegerValueField(e.CGEvent, kCGEventSourceUserData) == 0x435653435245454ELL) return;
     uint32_t mods = translate_mods(e.modifierFlags);
     if (e.modifierFlags & NSEventModifierFlagCapsLock) mods |= UI_MOD_CAPS_LOCK;
     if (e.modifierFlags & NSEventModifierFlagFunction) mods |= UI_MOD_FUNCTION;
@@ -6731,6 +6734,59 @@ bool ui_shell_test_ime_repeat(void) {
             }
         }
         if (!async_wake_clear_inbox(h)) ok = false;
+        blood_ui_close(h);
+        return ok;
+    }
+}
+
+// A view of another computer gets each key by its place, with its repeats and with Caps Lock and fn, and no text. What
+// a Codevisor that shares this Mac has typed never comes back.
+bool ui_shell_test_raw_keys(void) {
+    if (![NSThread isMainThread] || ![NSApplication sharedApplication]) return false;
+    @autoreleasepool {
+        const char title[] = "raw-keys";
+        uint64_t h = blood_ui_open(200, 100, (const uint8_t *)title, sizeof(title) - 1,
+            UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN | UI_WINDOW_SCALE_1X);
+        if (!h) return false;
+        NSWindow *win = nil;
+        {
+            BORROW_SHELL(ms, h);
+            if (ms) win = ms->window;
+        }
+        UiImeCursor raw = { .active = UI_IME_HOLDS_KEYS | UI_IME_RAW_KEYS };
+        bool ok = win != nil && blood_ui_set_ime_cursor(h, &raw, 1u) == 1u;
+        struct { NSEventType type; NSString *chars; NSUInteger flags; BOOL again; unsigned short code; } keys[] = {
+            { NSEventTypeKeyDown, @"a", 0, NO, 0 },
+            { NSEventTypeKeyDown, @"a", 0, YES, 0 },
+            { NSEventTypeKeyDown, @"Q", NSEventModifierFlagCapsLock, NO, 12 },
+            { NSEventTypeKeyDown, @"", 0, NO, 33 },
+            { NSEventTypeKeyUp, @"a", NSEventModifierFlagFunction, NO, 0 },
+        };
+        HostEvent wanted[] = {
+            { .kind = 7u, .a = 'a', .b = 0 }, { .kind = 7u, .mods = UI_MOD_REPEAT, .a = 'a', .b = 0 },
+            { .kind = 7u, .mods = UI_MOD_CAPS_LOCK, .b = 12 }, { .kind = 7u, .b = 33 },
+            { .kind = UI_EV_KEY_UP, .mods = UI_MOD_FUNCTION, .a = 'a', .b = 0 },
+        };
+        for (size_t i = 0; ok && i < sizeof keys / sizeof *keys; ++i) {
+            NSEvent *e = [NSEvent keyEventWithType:keys[i].type location:NSZeroPoint modifierFlags:keys[i].flags
+                timestamp:0.0 windowNumber:win.windowNumber context:nil characters:keys[i].chars
+                charactersIgnoringModifiers:keys[i].chars isARepeat:keys[i].again keyCode:keys[i].code];
+            [NSApp postEvent:e atStart:NO];
+            HostEvent got = { 0 };
+            ok = ime_repeat_find_kind(h, wanted[i].kind, &got) && got.b == wanted[i].b && got.mods == wanted[i].mods &&
+                got.a > 0 && (wanted[i].a == 0 || got.a == wanted[i].a);
+            if (!ok) fprintf(stderr, "raw_keys failed: key %zu came as %u %d %d %u\n", i, got.kind, got.a, got.b, got.mods);
+        }
+        if (ok) {
+            CGEventRef typed = CGEventCreateKeyboardEvent(NULL, 0, true);
+            if (typed) CGEventSetIntegerValueField(typed, kCGEventSourceUserData, 0x435653435245454ELL);
+            NSEvent *e = typed ? [NSEvent eventWithCGEvent:typed] : nil;
+            BORROW_SHELL(ms, h);
+            if (ms && e) push_raw_key(ms, e, 7u, 1u);
+            if (typed) CFRelease(typed);
+        }
+        HostEvent none = { 0 };
+        if (ok && ime_repeat_find_kind(h, 7u, &none)) ok = false;
         blood_ui_close(h);
         return ok;
     }
