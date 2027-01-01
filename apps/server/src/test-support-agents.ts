@@ -1,3 +1,5 @@
+import { basename } from "node:path"
+
 import { AgentRuntimeError, harnessCatalog, placeConfigValue } from "@codevisor/agent-runtime"
 import type {
   AgentRuntimeService,
@@ -127,7 +129,7 @@ export const makeAgents = (): AgentRuntimeService & {
       Effect.sync(() => {
         creations.push([harnessId, cwd])
         startSelections.push(sessionOptions?.configSelections)
-        const sessionId = `agent-${harnessId}-${cwd.split("/").at(-1) ?? "root"}`
+        const sessionId = `agent-${harnessId}-${basename(cwd) || "root"}`
         sinks.set(sessionId, sink)
         sessionHarnesses.set(sessionId, harnessId)
         sessionAccounts.set(sessionId, account?.id)
