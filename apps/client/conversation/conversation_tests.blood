@@ -48,12 +48,13 @@ test "what is typed is sent with Return, shows at once, and its answer comes in"
         assert !d.page.state.known.is_running() && d.page.state.known.items.len() == before + 2
     }
 }
-test "primary Return asks for queue delivery while the agent is working" {
+test "primary Return asks for queue delivery while the agent is working, and otherwise sends" {
     provide { client.samples.Chats } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.click("Message")
         d.type_text("Go on")
-        d.key(.Enter)
+        d.key(.Enter, ui.Mods { cmd: true })
+        assert d.page.state.asks[0] is .Send { delivery: .Automatic, .. }
         for _ in 0..8 { turn(mut d) }
         assert d.page.state.known.is_running()
         d.type_text("After that")

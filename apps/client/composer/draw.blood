@@ -55,7 +55,7 @@ pub fn State.draw(
     if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
     let editing = s.purpose is .Queue(_)
     if editing && !s.composing() { v.key_first(.Escape, ui.Mods {}, .CancelQueueEdit) }
-    if s.purpose is .Message && s.editor.focused && availability.is_working() && !s.composing() {
+    if s.editor.focused && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
     let glass = p.glass(p.clamped_radius(RADIUS))

@@ -5,7 +5,6 @@
 Tried with a real server and an agent that only pretends. Starting a new chat is in [projects](projects.md).
 
 - [ ] (S) Hold a whole conversation with the real Codex and the real Claude Code, with a tool, a stop and a message in the middle of an answer.
-- [ ] (M) Quit right after sending, or lose power, and find the message sent or still waiting at the next start. Waits for client-settings.
 - [ ] (M) See that a message sent in the middle of the work waits for a tool, and send it now or delete it from its menu.
 - [ ] (M) See why an answer ended, with the button that helps: Sign In, Switch Account or Restart.
 - [ ] (M) Send the message of an interrupted answer again, with its files.

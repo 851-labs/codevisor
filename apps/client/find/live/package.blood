@@ -1,9 +1,10 @@
 /// Adapter: look through long conversations off the window thread.
 Package {
     name: "client.find.live"
-    caps: [.Clock, .Net, .Random, .Scheduler]
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
     deps: [
-        Dep { name: "client.chats" }, Dep { name: "client.chats.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.chats" }
+        Dep { name: "client.chats.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "api" }, Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
         Dep { name: "client.workspaces" }, Dep { name: "transcript", allow_ffi: true }
         Dep { name: "core" }, Dep { name: "client.find", allow_ffi: true }, Dep { name: "worker", caps: [.Clock] }

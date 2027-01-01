@@ -13,26 +13,32 @@ test "open eight transcript items and read sixteen at a time before the given cu
 }
 
 /// Follows the chats that are opened, until this task is cancelled.
+/// `folder` is where client.sqlite is, which has what wasn't sent the last time.
 pub fn run_worker(
-    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.chats.ChatEvent>>
+    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.chats.ChatEvent>>, folder: str
 ) needs {
-    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
-    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
+    api.Transport, client.calls.Addresses, worker.Wake, sqlite.Native, std.tasks.Tasks
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
-    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub {})
+    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub.read(folder))
     scope {
         // The tasks that follow, and the number of the chat of each.
         let numbers: Vec<u64> = []
         let following: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let asking: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let request: u64 = 0
-        while jobs.next() is .Some(job) {
+        let first = worker.shared_lock(state).with { mut l => l.state.chats_to_resume() }
+        loop {
+            let job = first.pop() ?? jobs.next() ?? break
             asking = without_finished(move asking)
             match job {
                 .Open { machine, chat } => {
                     if open_chat(state, machine, chat) is .Some(number) {
                         numbers.push(number)
-                        following.push(fork { follow(number, state) })
+                        following.push(fork { follow(number, state, folder) })
+                    }
+                    if resume_sending(state, chat) is .Some(number) {
+                        asking.push(fork { deliver(number, state, folder) })
                     }
                     if close_oldest(state) is .Some(number) && numbers.find_index({ n => n == number }) is .Some(i) {
                         let _ = numbers.try_remove(i)
@@ -50,12 +56,16 @@ pub fn run_worker(
                 .LoadEarlier(chat) => if number_of(state, chat) is .Some(number) {
                     asking.push(fork { load_earlier(number, state) })
                 }
-                .Queue { chat, change } => if change_queue(state, chat, change) is .Some(number) {
-                    asking.push(fork { deliver(number, state) })
+                .Queue { chat, change } => {
+                    let number = change_queue(state, chat, change)
+                    save_unsent(state, folder)
+                    if number is .Some(number) { asking.push(fork { deliver(number, state, folder) }) }
                 }
                 .Stop(chat) => if want_stop(state, chat) is .Some(number) { asking.push(fork { stop(number, state) }) }
-                .Prompt { chat, change } => if change_outgoing(state, chat, change) is .Some(number) {
-                    asking.push(fork { deliver(number, state) })
+                .Prompt { chat, change } => {
+                    let number = change_outgoing(state, chat, change)
+                    save_unsent(state, folder)
+                    if number is .Some(number) { asking.push(fork { deliver(number, state, folder) }) }
                 }
                 .Flush(id) => worker.shared_lock(state).with { mut l =>
                     l.state.flush_id = id
@@ -87,6 +97,7 @@ priv fn open_chat(
         // Whoever opened it again may know nothing of it.
         let f = l.state.followed[l.state.followed.len() - 1]
         if move f.words() is .Some(all) { publish(l, chat, [.Whole(move all)], [], .Some(f.connection.clone())) }
+        else if !f.outgoing.is_empty() { post(l, chat, [.Waiting(words_of(f.outgoing))]) }
         number
     }
 }
@@ -144,14 +155,16 @@ priv enum FollowEnd {
     Over
 }
 /// Follows a chat, again and again, until this task is cancelled.
-priv fn follow(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
-    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
-    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
+priv fn follow(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folder: str
+) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, sqlite.Native, std.tasks.Tasks
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let retry = api.live.Retry.new()
     loop {
         retry.begin()
-        let next: client.chats.Connection = match follow_once(number, state) {
+        let next: client.chats.Connection = match follow_once(number, state, folder) {
             .Over => return
             .Lost => .Recovering(.Reconnecting)
             .Offline => .Offline
@@ -170,9 +183,10 @@ priv fn connection(
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends.
 priv fn follow_once(
-    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folder: str
 ) -> FollowEnd needs {
-    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
+    api.Transport, client.calls.Addresses, worker.Wake, sqlite.Native
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let (machine, chat, known) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return .Over
     let .Ok(at) = client.calls.Addresses.address(machine) else { return .Offline }
@@ -183,9 +197,17 @@ priv fn follow_once(
                 let r = Record.of(page, std.sys.Clock.wall().ns / 1_000_000)
                 let cursor = r.cursor
                 worker.shared_lock(state).with { mut l => take_record(mut l, number, move r) }
+                save_unsent(state, folder)
                 cursor
             }
             .Err(.Refused { status, message }) if status < 500 => {
+                // What was written for a chat that is gone goes with it.
+                if status == 404 {
+                    worker.shared_lock(state).with { mut l =>
+                        if l.state.index_of(number) is .Some(i) { l.state.followed[i].outgoing.clear() }
+                    }
+                    save_unsent(state, folder)
+                }
                 // Opening it again asks again, so it isn't followed any more.
                 worker.shared_lock(state).with { mut l =>
                     l.state.followed.retain { f => f.number != number }
@@ -203,7 +225,10 @@ priv fn follow_once(
     worker.shared_lock(state).with { mut l => connection(mut l, number, .Recovering(.Syncing)) }
     loop {
         match move (try stream.next()) {
-            .Ok(heard) => worker.shared_lock(state).with { mut l => take_heard(mut l, number, heard) }
+            .Ok(heard) => {
+                let has_arrived = worker.shared_lock(state).with { mut l => take_heard(mut l, number, heard) }
+                if has_arrived { save_unsent(state, folder) }
+            }
             .Err(why) => {
                 if why is .Missed { worker.shared_lock(state).with { mut l => forget(mut l, number) } }
                 break
@@ -240,15 +265,16 @@ priv fn take_record(
 priv fn forget(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64) {
     if l.state.index_of(number) is .Some(i) { l.state.followed[i].record = .None }
 }
+/// Whether other prompts wait now than before.
 priv fn take_heard(
     mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64, heard: api.live.Heard
-) needs { worker.Wake } {
-    let i = l.state.index_of(number) ?? return
+) -> bool needs { worker.Wake } {
+    let i = l.state.index_of(number) ?? return false
     let changes: Vec<client.chats.Change> = []
     let messages: Vec<api.BotMessage> = []
     match heard {
         .Event(event) => {
-            let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return }
+            let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return false }
             if event.kind is .BotMessage {
                 if move (try event.payload.read<api.BotMessageEventPayload>()) is .Ok(body) {
                     messages.push(move body.message)
@@ -273,7 +299,9 @@ priv fn take_heard(
     }
     let merged: Vec<client.chats.Change> = []
     for c in move changes { client.chats.add_change(mut merged, move c) }
+    let has_arrived = merged.any({ c => c is .Waiting(_) })
     publish(l, l.state.followed[i].chat, move merged, move messages)
+    has_arrived
 }
 
 priv fn load_earlier(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {

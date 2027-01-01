@@ -1,0 +1,112 @@
+/// What a person wrote, from the end of one run of the program to the next.
+namespace client.chats.live
+
+priv fn with_outgoing(stages: Vec<(str, OutgoingStage)>) -> Hub {
+    let machine = client.workspaces.MachineId { text: "m" }
+    let all = [Outgoing {
+        prompt: client.chats.Prompt { id: id.clone(), text: id.clone() }, stage: stage.clone()
+    } for (id, stage) in stages]
+    Hub { followed: [Followed { number: 1, machine, chat: client.workspaces.ChatId { text: "c" }, outgoing: all }] }
+}
+test "the file has what the machine doesn't, until it has it or the chat is opened again" {
+    let h = with_outgoing([
+        ("a", .Unsent), ("b", .Delayed), ("c", .Refused { reason: "No" }), ("d", .Queued), ("e", .Accepted)
+    ])
+    h.saved = h.unsent()
+    assert ["${u.id} ${u.refused ?? "-"}" for u in h.saved] == ["a -", "b -", "c No"]
+    h.followed.clear()
+    assert h.unsent() == h.saved && h.chats_to_resume().len() == 1
+    let chat = client.workspaces.ChatId { text: "c" }
+    assert h.open(client.workspaces.MachineId { text: "m" }, chat) is .Some(_)
+    assert h.followed[0].outgoing[1].stage is .Unsent && h.followed[0].outgoing[2].stage is .Refused { .. }
+    h.followed[0].outgoing.retain { o => o.stage is .Refused { .. } }
+    let now = h.unsent()
+    assert now.len() == 1 && changes_between(h.saved, now).len() == 2
+    h.saved = move now
+    assert h.chats_to_resume().is_empty()
+}
+test "the program can end when nothing is on its way and the rest is saved" {
+    let h = with_outgoing([("a", .Unsent)])
+    h.saved = h.unsent()
+    assert !h.can_end()
+    h.followed[0].outgoing[0].stage = .Delayed
+    assert h.can_end()
+    h.saving = .Failed("The disk is full.")
+    assert !h.can_end()
+    h.followed[0].outgoing[0].stage = .Accepted
+    h.saving = .Busy
+    assert !h.can_end()
+    h.saving = .Idle
+    assert !h.can_end()
+    h.saved.clear()
+    assert h.can_end()
+}
+
+/// The message ids in the file.
+priv fn ids_in(folder: str) -> Vec<str> needs { sqlite.Native, std.sys.Fs } {
+    [u.id.clone() for u in read_unsent(folder) ?? []]
+}
+@tag("live") test "what wasn't sent when the program ended is sent at the next start, once" {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let temp = std.test.TempDir.with_prefix("unsent")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let folder = temp.path()
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let (machine, chat) = (client.workspaces.MachineId { text: "m" }, client.workspaces.ChatId { text: "c" })
+        let prompt = "/v1/sessions/c/prompt"
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript", .Json(page(4, [answer("t", "Hi", "")], "")))
+            (prompt.clone(), .Refusal(409, r#"{"error":"Not now"}"#))
+            (prompt.clone(), .Refusal(503, r#"{"error":"Starting"}"#))
+        ]))
+        let (one, one_end) = open()
+        let shown = client.chats.Chat {}
+        let (refused, later) = ("", "")
+        let (kept, could_end) = (false, false)
+        provide { LiveChats(one), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(one_end, folder) }
+                client.chats.Chats.open(machine, chat)
+                refused = client.chats.Chats.send(chat, "Refused", [])
+                let _ = wait_for(mut shown, { c => c.waiting.any({ w => w.stage is .Refused { .. } }) })
+                later = client.chats.Chats.queue(chat, "Later", [client.chats.Attachment {
+                    file_id: "f", name: "a.png", mime_type: "image/png", size_bytes: 3, kind: .Image
+                }])
+                kept = wait_for(mut shown, { c => c.waiting.any({ w => w.stage is .Waiting }) })
+                could_end = one.flush(worker.now_ms() + 1000, { id => .Flush(id) })
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+            }
+        }
+        one.close(move one_end)
+        assert kept && could_end && ids_in(folder) == [refused.clone(), later.clone()]
+
+        script.with { mut s => s.add(prompt, .Json(r#"{"accepted":true,"sessionId":"c","delivered":"queued"}"#)) }
+        let (two, two_end) = open()
+        let again = client.chats.Chat {}
+        provide { LiveChats(two), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(two_end, folder) }
+                // Nobody has opened the chat.
+                let sent = wait_for(mut again, { c => c.waiting.any({ w => w.stage is .Queued }) })
+                let saved = two.flush(worker.now_ms() + 5000, { id => .Flush(id) })
+                let left = ids_in(folder)
+                client.chats.Chats.discard(chat, refused)
+                let gone = wait_for(mut again, { c => c.waiting.len() == 1 })
+                let saved_again = two.flush(worker.now_ms() + 5000, { id => .Flush(id) })
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert sent && saved && left == [refused.clone()] && gone && saved_again
+            }
+        }
+        two.close(move two_end)
+        assert ids_in(folder).is_empty()
+        let asked = std.sync.Mutex.into_inner(move script).asked
+        let sent = [a.clone() for a in asked if a.starts_with(prompt) && a.contains(later)]
+        assert sent.len() >= 2 && sent[0] == sent[sent.len() - 1]
+        assert sent[0].contains(r#""delivery":"queue""#) && sent[0].contains(r#""fileId":"f""#)
+    }
+}

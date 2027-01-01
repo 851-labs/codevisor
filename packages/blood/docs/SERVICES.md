@@ -69,7 +69,9 @@ After a lost connection it goes on from its cursor, so only what changed is sent
 3. It waits under the chat until the event with its id says that it is part of it. After three tries in vain it says "Waiting to send", and it goes on trying. One that the machine keeps for later says "Queued".
 4. A no from the machine stays with its reason, and the person can try again or discard it.
 
-When the program ends it waits for what is still to be sent, as long as quitting may take. A prompt that doesn't get there by then is lost.
+**What isn't sent survives the end of the program.** Until the machine has a prompt, or has refused it and the person decides, it is in `client.sqlite` too, under `unsent-message.ID`. The worker compares what it knows with what it has written and writes the difference, so no step of a prompt has to think of it. At the next start it opens those chats by itself and sends again with the same id, whether anybody looks at them or not. The server never forgets an id, so a program that ends between the answer and the writing does no harm. When the program ends it waits two seconds at most for a machine that answers, and not at all for one that is known to be away. If the file can't be written, `Chat.problem` asks the person to keep the program open until the prompt is sent.
+
+A change to the queue that hasn't reached its machine is lost when the program ends.
 
 **What was read.** The window says which chats are in front of the person with `MachineService.look_at`: those on screen with their text, while the window has the keyboard and nothing is over it. What is new in them counts as read. The connection shows that at once, and `POST /v1/sessions/ID/read` tells the server up to where. A change that was on its way before the server heard doesn't bring the dot back. While the machine is away the mark waits, and only the newest of a chat is sent. A person who marks a chat as unread while looking at it is right until something new is said. A mark that waits is lost when the program ends, so the chat is unread again.
 

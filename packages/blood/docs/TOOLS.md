@@ -125,7 +125,7 @@ Add `--also-server DIR` to `--server-data` to try two machines in one window. Us
 
 The server has the data of `bun run dev` in this worktree, in `tmp/.codevisor`, so stop that one first. The client never meets the server of the installed app. With words such as `--samples` or `--light`, `./b client` adds none of its own.
 
-To try sending, run `./b server --fake-agent`. It has a folder of its own, a workspace with a chat, and a Codex that isn't real: whatever you send, it thinks, runs a command and streams the same answer. It needs no account, and it can be stopped and spoken to in the middle of its turn. Never send prompts to a real agent for a trial, because they use the person's account. The client meets it with:
+To try sending, run `./b server --fake-agent`. It has a folder of its own, a workspace with a chat, and a Codex that isn't real: whatever you send, it thinks, runs a command and streams the same answer. It needs no account, and it can be stopped and spoken to in the middle of its turn. After “Take your time” its command runs for 30 seconds. Never send prompts to a real agent for a trial, because they use the person's account. The client meets it with:
 
 ```sh
 ./b drive start --server-data "$(./b server --fake-agent --folder)" --cache build/fake-agent-cache

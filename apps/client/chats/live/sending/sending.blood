@@ -5,11 +5,14 @@ namespace client.chats.live
 fn change_outgoing(
     state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
     chat: client.workspaces.ChatId, change: PromptChange
-) -> Option<u64> needs { worker.Wake } {
+) -> Option<u64> needs { worker.Wake, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns / 1_000_000
     worker.shared_lock(state).with { mut l =>
         let i = l.state.index_of_chat(chat) ?? return .None
         match change {
-            .Send(prompt) => l.state.followed[i].outgoing.push(Outgoing { prompt: prompt.clone(), stage: .Unsent })
+            .Send(prompt) => l.state.followed[i].outgoing.push(Outgoing {
+                prompt: prompt.clone(), stage: .Unsent, sent_at_ms: now
+            })
             .Retry(prompt) => if index_in(l.state.followed[i].outgoing, prompt) is .Some(at) {
                 if l.state.followed[i].outgoing[at].stage is .Refused { .. } {
                     l.state.followed[i].outgoing[at].stage = .Unsent
@@ -23,6 +26,12 @@ fn change_outgoing(
         start_sending(mut l, i)
     }
 }
+/// The same for a chat that was opened, when something of it is left from before.
+fn resume_sending(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, chat: client.workspaces.ChatId
+) -> Option<u64> needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l => start_sending(mut l, l.state.index_of_chat(chat) ?? return .None) }
+}
 /// The number of a chat whose task has to begin, when something is to be sent and none does it yet.
 fn start_sending(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, i: u64) -> Option<u64> {
     let f = l.state.followed[i]
@@ -34,12 +43,16 @@ fn start_sending(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, i: u64)
 enum Outbound { Change(client.chats.QueueChange), Prompt(client.chats.Prompt) }
 /// Sends all of a chat, one after another, until nothing is left. What doesn't get there is sent again. The server
 /// knows a prompt by its id, so it is never there twice.
-fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
-    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Random
+fn deliver(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folder: str
+) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, sqlite.Native
+    std.tasks.Tasks, std.sys.Clock, std.sys.Fs, std.sys.Random
 } {
     let retry = api.live.Retry.new()
     let misses = 0u64
     loop {
+        save_unsent(state, folder)
         let (machine, chat, next) = worker.shared_lock(state).with({ mut l => next_unsent(mut l, number) }) ?? return
         retry.begin()
         let has_answer = match client.calls.Addresses.address(machine) {
@@ -86,7 +99,13 @@ priv fn tell_delay(
     worker.shared_lock(state).with { mut l =>
         let i = l.state.index_of(number) ?? return
         if !note_delay(mut l.state.followed[i].outgoing) { return }
-        post(l, l.state.followed[i].chat.clone(), [.Waiting(words_of(l.state.followed[i].outgoing))])
+        // Only then does it matter that it isn't in the file.
+        if l.state.saving is .Failed(why) {
+            l.state.followed[i].problem = .Some("Keep Codevisor open until this message is sent. $why")
+        }
+        let f = l.state.followed[i]
+        post(l, f.chat, [.Waiting(words_of(f.outgoing)), .Problem(f.problem.clone())])
+        report_flush(l)
     }
 }
 /// Without more to send the task ends.
@@ -102,10 +121,6 @@ priv fn next_unsent(
     l.state.followed[i].is_sending = false
     report_flush(l)
     .None
-}
-/// Tells the app's side that all before a flush is sent, once it is.
-fn report_flush(l: worker.SharedState<Hub, client.chats.ChatEvent>) {
-    if l.state.flush_id > 0 && !l.state.has_unsent() { l.mark_flushed(l.state.flush_id) }
 }
 
 fn references(files: Vec<client.chats.Attachment>) -> Option<Vec<api.AttachmentRef>> {
