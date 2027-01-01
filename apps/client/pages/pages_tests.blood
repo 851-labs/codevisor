@@ -453,3 +453,26 @@ test "the workspace main chat stays docked even if a float request is delivered 
     let _ = s.on(.Card("one", main, .Float), mut cmds)
     assert s.cards.is_empty() && s.tabs[0].panes.tree.docked_count() == 2
 }
+
+test "resetting a missing chat keeps the leaf and its neighbors without adding a reopen entry" {
+    let a = remote_tab("a")
+    a.content = .Chat { id: client.workspaces.ChatId { text: "missing" }, attention: .None }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [a]
+    }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    s.main_chat = .Some(client.workspaces.ChatId { text: "missing" })
+    assert !s.change_content(0, 0, "New Tab", .Empty, false)
+    assert s.removals.is_empty() && s.tabs[0].leaves[0].content is .Chat(_)
+    s.main_chat = .None
+    let _ = s.run(.SplitRight, mut c)
+    let tree = s.tabs[0].panes.tree.store_shares()
+    let id = s.tabs[0].leaves[0].wire_id.clone()
+    assert s.change_content(0, 0, "New Tab", .Empty, false)
+    assert s.tabs[0].panes.tree.store_shares() == tree && s.tabs[0].leaves[0].wire_id == id
+    assert s.tabs[0].leaves[0].content is .NewTab(_) && s.recent.is_empty()
+    assert !s.change_content(0, 0, "New Tab", .Empty, false)
+    assert s.removals.len() == 1 && s.removals[0].id == "a"
+}

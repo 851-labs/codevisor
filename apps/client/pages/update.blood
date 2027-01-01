@@ -179,10 +179,7 @@ priv fn State.on_content(
                 s.entry = .AwaitingSurface(tab.clone(), pane)
             }
             s.tabs[i].lifetime = .Permanent
-            let leaf = s.tabs[i].leaves[j]
-            if leaf.title == title && leaf.descriptor == content && before == edited { return .None }
-            s.tabs[i].leaves[j].title = title
-            s.tabs[i].leaves[j].descriptor = content
+            if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.OpenFile(path)) => s.open_file(path, false)
