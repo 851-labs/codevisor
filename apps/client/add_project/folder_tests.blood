@@ -159,3 +159,25 @@ test "only this Mac opens a system folder panel and a delayed answer cannot chan
     step(mut d, .Browse)
     assert d.state is .Open(remote, .Queued(.List("~", false))) && remote.text == "lab"
 }
+
+test "a late column reply cannot replace a different selection" {
+    let d = Dialog { state: .Choosing }
+    step(mut d, .Host(client.workspaces.MachineId { text: "lab" }))
+    step(mut d, .Browse)
+    step(mut d, .Asked(core.RequestId.new(10)))
+    let entries = [api.FsEntry { name: name.clone(), path: "/$name", is_git_repo: false } for name in ["one", "two"]]
+    let root = api.FsListResponse { path: "/", parent: .None, entries }
+    step(mut d, .Event(client.projects.Event { id: core.RequestId.new(10), answer: .Folder(.Ok(root)) }))
+    step(mut d, .Down)
+    step(mut d, .Asked(core.RequestId.new(11)))
+    step(mut d, .Down)
+    step(mut d, .Asked(core.RequestId.new(12)))
+    for id in [12u64, 11u64] {
+        let path = if id == 12 { "/two" } else { "/one" }
+        let folder = api.FsListResponse { path, parent: .Some("/"), entries: [] }
+        step(mut d, .Event(client.projects.Event { id: core.RequestId.new(id), answer: .Folder(.Ok(folder)) }))
+    }
+    assert d.state is .Open(_, .Browse(f, .Ready)) && f.path == "/two" && f.trail.len() == 1
+    step(mut d, .NewAt(0))
+    assert d.state is .Open(_, .Enter(f, .Name(_))) && f.path == "/"
+}

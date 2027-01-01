@@ -13,7 +13,7 @@ pub enum Page {
     Waiting(Task, core.RequestId)
     Failed(Task, str)
     Recent(kit.ComboMenu, Refresh)
-    Browse(Folder, kit.ComboPanelState)
+    Browse(Folder, Child)
     Enter(Folder, Input)
     Selected(str)
 }
@@ -23,6 +23,8 @@ pub struct Folder {
     priv parent: Option<str>
     priv hidden: bool
     priv menu: kit.ComboMenu
+    priv trail: Vec<Column> = []
+    priv focus: u64 = 0
 }
 pub enum Input { Path(str), Name(str) }
 pub enum Task {
@@ -35,7 +37,8 @@ pub enum Msg {
     Resume, Clone, Git(CloneMsg)
     Machines, Tile(str), Arrived(u64), ConfirmTile
     Open, Cancel, Host(client.workspaces.MachineId), Recent, Browse, Parent, Home, Hidden
-    Pick(kit.ComboPanelMsg), Choose, Go, New, Type(str), Submit, Retry, Back
+    Select(u64, str), Left, Right, Up, Down, Options, Context(u64), NewAt(u64)
+    Choose, Go, New, Type(str), Submit, Retry, Back
     Focus(ui.Id), Asked(core.RequestId), Event(client.projects.Event)
 }
 pub struct Added { pub machine: client.workspaces.MachineId, pub project: api.Project }
@@ -53,6 +56,9 @@ pub fn State.ask(s: State) -> Option<Msg> needs { client.projects.Projects } {
     }
     if s is .Open(machine, .Recent(_, .Queued)) {
         return .Some(.Asked(client.projects.Projects.ask(machine, .Recent)))
+    }
+    if s is .Open(machine, .Browse(f, .Queued(path))) {
+        return .Some(.Asked(client.projects.Projects.ask(machine, .ListFolder(path.clone(), f.hidden))))
     }
     let .Open(machine, .Queued(task)) = s else { return .None }
     let request: client.projects.Request = match task {

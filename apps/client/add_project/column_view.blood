@@ -1,0 +1,99 @@
+namespace client.add_project
+
+fn Folder.columns(f: Folder, child: Child, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Recent)
+    v.key(.Up, ui.Mods { cmd: true }, .Parent)
+    v.key(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
+    v.key(.Char('g'), ui.Mods { cmd: true, shift: true }, .Go)
+    v.key(.Char('n'), ui.Mods { cmd: true, shift: true }, .New)
+    v.key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Home)
+    v.key(.Left, ui.Mods {}, .Left)
+    v.key(.Right, ui.Mods {}, .Right)
+    v.key(.Up, ui.Mods {}, .Up)
+    v.key(.Down, ui.Mods {}, .Down)
+    v.key(.Enter, ui.Mods {}, .Choose)
+    let pad = ui.Insets { left: 16.0, right: 16.0 }
+    let bar = ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, pad }
+    v.col("browser", ui.Box { w: .Fixed(w), h: .Fixed(450.0) }) { mut v =>
+        v.row("top", bar) { mut v =>
+            let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+            v.text("title", "Choose Folder", v.style(ui.Style { font, color: .Some(p.label) }))
+            v.describe_heading(1)
+            v.rect("space", ui.Box { w: .Fill })
+            kit.icon_button(mut v, "options", "Browsing options", .Ellipsis, kit.IconButton {}, p, .Options)
+        }
+        kit.divider(mut v, "above", p)
+        let style = v.style(ui.Style { clip_children: true })
+        v.row("columns", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
+            let n = f.trail.len()
+            let slots = std.num.max(1u64, (w / 224.0).to_u64())
+            let last = if child is .Ready { n } else { n + 1 }
+            let end = std.num.min(f.focus + 1, last)
+            let start = if end + 1 > slots { std.num.min(f.focus, end + 1 - slots) } else { 0 }
+            for i in start..(n + 1) {
+                if i > start + slots { break }
+                column(i, f.at(i), f.focus == i, p, mut v)
+            }
+            if !(child is .Ready) {
+                let box = ui.Box { w: .Fixed(224.0), h: .Fill, align: .Center, justify: .Center, gap: 8.0 }
+                v.col("child", box) { mut v =>
+                    if child is .Failed(_, why) {
+                        note(mut v, "Can’t Open Folder", p)
+                        note(mut v, why, p)
+                        kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
+                    } else { kit.spinner(mut v, "loading", "Opening folder", 16.0, p) }
+                }
+            }
+        }
+        kit.divider(mut v, "below", p)
+        v.row("footer", ui.Box { w: .Fill, h: .Fixed(48.0), pad, align: .Center, gap: 12.0 }) { mut v =>
+            v.rect("space", ui.Box { w: .Fill })
+            kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Recent)
+            primary(mut v, "Choose", child is .Ready, p, .Choose)
+        }
+    }
+}
+
+priv fn column(i: u64, menu: kit.ComboMenu, focus: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let shape = ui.Box { w: .Fixed(223.0), h: .Fill }
+    v.col("directory$i", shape) { mut v =>
+        if menu.options.is_empty() {
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                note(mut v, "No subfolders", p)
+            }
+        } else {
+            let scroll = kit.scroll.ScrollAreaStyle { pad: ui.Insets.all(4.0) }
+            kit.scroll.area(mut v, "rows", p, ui.Box { w: .Fill, h: .Fill }, scroll) { mut v =>
+                for entry in menu.options { entry_row(entry, i, menu.selected == entry.id, focus, p, mut v) }
+            }
+        }
+    }
+    v.on_right_click(.Context(i))
+    v.rect("separator$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.separator) }) })
+}
+
+priv fn entry_row(entry: kit.ComboOption, i: u64, selected: bool, focus: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let id = kit.hit_id(v.scope_id().child(entry.id))
+    let lit = selected && focus
+    let fill = if lit { p.accent } else if selected || v.is_pressed(id) { p.press }
+        else if v.is_hovered(id) { p.hover } else { ui.Color.clear() }
+    let ink = if lit { p.on_accent } else { p.label }
+    let style = v.style(ui.Style { bg: .Some(fill), radius: p.clamped_radius(5.0), focus_for: id })
+    v.stack(entry.id, ui.Box { w: .Fill, h: .Fixed(23.0), style }) { mut v =>
+        kit.draw_symbol(mut v, "folder", entry.symbol, 14.0, 14.0, ui.SYMBOL_REGULAR, if lit { ink } else { p.accent })
+        let font = p.font(.Body)
+        let w: f32 = if entry.detail.is_empty() { 166.0 } else { 136.0 }
+        let name = kit.truncate(mut v, entry.title, font, w, .Middle)
+        kit.place_text(mut v, "name", name, ui.Rect.new(28.0, 0.0, w, 23.0), font, ink, 1)
+        if !entry.detail.is_empty() {
+            let r = ui.Rect.new(168.0, 4.0, 25.0, 15.0)
+            kit.fill_rounded(mut v, r, 7.5, p.fill)
+            let label = p.centered(.Caption, ui.FACE_SEMIBOLD)
+            kit.place_text(mut v, "git", "git", r, label, if lit { ink } else { p.secondary }, 1)
+        }
+        kit.draw_symbol(mut v, "next", .ChevronRight, 204.0, 9.0, ui.SYMBOL_SEMIBOLD, if lit { ink } else { p.tertiary })
+        kit.hit_area(mut v, entry.title, kit.ControlState { takes_focus: true }, .Select(i, entry.id.clone()))
+        v.on_right_click(.Context(i))
+        if selected { v.describe(ui.CHECKED, entry.id) }
+    }
+}

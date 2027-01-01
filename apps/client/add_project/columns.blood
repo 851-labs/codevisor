@@ -1,0 +1,104 @@
+namespace client.add_project
+
+struct Column { path: str, parent: Option<str>, menu: kit.ComboMenu }
+pub enum Child { Ready, Queued(str), Waiting(str, core.RequestId), Failed(str, str) }
+
+fn Folder.listing(move reply: api.FsListResponse, hidden: bool) -> Folder {
+    let items = [kit.ComboOption {
+        id: e.path.clone(), title: e.name.clone(), detail: if e.is_git_repo { "git" } else { "" }
+        symbol: client.icons.Icon.Project.symbol()
+    } for e in reply.entries]
+    Folder { path: move reply.path, parent: move reply.parent, hidden, menu: kit.ComboMenu { options: move items } }
+}
+
+fn Folder.loaded(f: Folder, path: str, move reply: client.projects.Answer) -> Page {
+    if reply is .Folder(.Err(e)) { return .Browse(f.clone(), .Failed(path.clone(), e.message())) }
+    let .Folder(.Ok(data)) = move reply else {
+        return .Browse(f.clone(), .Failed(path.clone(), "The machine returned an unexpected answer."))
+    }
+    let next = Folder.listing(move data, f.hidden)
+    next.trail = f.trail.clone()
+    next.trail.push(Column { path: f.path.clone(), parent: f.parent.clone(), menu: f.menu.clone() })
+    next.focus = f.focus
+    .Browse(move next, .Ready)
+}
+
+fn Folder.at(f: Folder, i: u64) -> view kit.ComboMenu {
+    if i < f.trail.len() { return f.trail[i].menu }
+    f.menu
+}
+
+priv fn Folder.trim(mut f: Folder, i: u64) {
+    if i < f.trail.len() {
+        let c = f.trail[i].clone()
+        f.path = move c.path
+        f.parent = move c.parent
+        f.menu = move c.menu
+        while f.trail.len() > i { let _ = f.trail.pop() ?? break }
+    }
+    f.focus = i
+}
+
+priv fn Folder.select(mut f: Folder, i: u64, path: str) -> Page {
+    if i > f.trail.len() || !f.at(i).options.any({ o => o.id == path }) { return browse(f) }
+    f.trim(i)
+    f.menu.selected = path.clone()
+    .Browse(f.clone(), .Queued(path.clone()))
+}
+
+fn Folder.navigate(mut f: Folder, move state: Child, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
+    let n = f.trail.len()
+    let up = m is .Up
+    match move m {
+        .Asked(id) => if state is .Queued(path) { return .Browse(f.clone(), .Waiting(path.clone(), id)) }
+        .Retry => if state is .Failed(path, _) { return .Browse(f.clone(), .Queued(path.clone())) }
+        .Select(i, path) => return f.select(i, path)
+        .Left => if f.focus > 0 { f.focus -= 1 }
+        .Right => if f.focus < n && !f.at(f.focus + 1).options.is_empty() {
+            f.focus += 1
+            if f.at(f.focus).selected.is_empty() {
+                let first = f.at(f.focus).options[0].id.clone()
+                return f.select(f.focus, first)
+            }
+        }
+        .Up | .Down => {
+            let menu = f.at(f.focus)
+            let count = menu.options.len()
+            let old = menu.options.find_index({ o => o.id == menu.selected })
+            if count > 0 {
+                let index = old ?? 0
+                let before = if index > 0 { index - 1 } else { 0 }
+                let after = if old is .None { 0 } else { std.num.min(index + 1, count - 1) }
+                let path = menu.options[if up { before } else { after }].id.clone()
+                if path != menu.selected { return f.select(f.focus, path) }
+            }
+        }
+        .Options => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("New Folder…", .New)
+            menu.line()
+            menu.item("Go to Folder…", .Go)
+            menu.item("Show Hidden Folders", .Hidden)
+            menu.checked(f.hidden)
+            menu.item("Home", .Home)
+            menu.item("Parent", .Parent)
+            menu.enabled(f.parent is .Some(_))
+            c.pop_up(move menu)
+        }
+        .Context(i) => if i <= n {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("New Folder…", .NewAt(i))
+            c.context_menu(move menu)
+        }
+        .NewAt(i) => if i <= n { f.trim(i); return .Enter(f.clone(), .Name("")) }
+        .New => return .Enter(f.clone(), .Name(""))
+        .Go => return .Enter(f.clone(), .Path(""))
+        .Choose => if state is .Ready { return .Selected(f.path.clone()) }
+        .Home => return .Queued(.List("~", f.hidden))
+        .Parent => if f.parent is .Some(path) { return .Queued(.List(path.clone(), f.hidden)) }
+        .Hidden => return .Queued(.List(f.path.clone(), !f.hidden))
+        .Resume | .Clone | .Git(_) | .Machines | .Tile(_) | .Arrived(_) | .ConfirmTile
+        | .Open | .Cancel | .Host(_) | .Recent | .Browse | .Type(_) | .Submit | .Back | .Focus(_) | .Event(_) => {}
+    }
+    .Browse(f.clone(), move state)
+}

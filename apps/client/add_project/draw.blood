@@ -5,7 +5,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
         .Background(_, _) | .Finished(_) => { s.badge(p, mut v); return }
         .Closed => return
         .Open(_, .Git(_)) => ("Clone Repository", 460.0)
-        .Open(_, .Browse(_, _) | .Enter(_, _)) => ("Choose Folder", 760.0)
+        .Open(_, .Browse(_, _) | .Enter(_, _)) => ("Choose Folder", 640.0)
         .Choosing | .Open(_, _) => ("Add Project", 480.0)
     }
     let width = std.num.min(desired, size.w - 24.0)
@@ -21,7 +21,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
             border: .Some(p.separator), border_w: 0.5, shadow_blur: 8.0, shadow_dy: 3.0, shadow_alpha: p.shadow(0.14)
         })
         let size = ui.Box { w: .Fixed(width), h: .Hug, max_h: size.h - 24.0, style: panel }
-        let pad = ui.Insets.all(20.0)
+        let pad = if s is .Open(_, .Browse(_, _)) { ui.Insets.zero() } else { ui.Insets.all(20.0) }
         kit.scroll.area(mut v, "sheet", p, size, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
             s.contents(known, title, width - 40.0, p, mut v)
         }
@@ -30,6 +30,10 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
 
 priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, width: f32, p: kit.Palette,
     mut v: ui.View<Msg>) {
+    if s is .Open(_, .Browse(f, child)) {
+        f.columns(child, width + 40.0, p, mut v)
+        return
+    }
     if s is .Open(id, .Recent(menu, status)) {
         recent_sheet(id, known, menu, status, width, p, mut v)
         return
@@ -71,12 +75,6 @@ fn primary(mut v: ui.View<Msg>, title: str, enabled: bool, p: kit.Palette, move 
     let look = kit.Button { role: .Primary, state: kit.ControlState { is_enabled: enabled } }
     kit.button(mut v, "primary", title, look, p, move msg)
 }
-priv fn panel(mut v: ui.View<Msg>, s: kit.ComboPanelState, menu: kit.ComboMenu, w: f32, p: kit.Palette) {
-    let field = v.scope_id().child("folders").child("on").child("menu").child("head").child("field")
-    if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
-    let look = kit.ComboPanel { prompt: "Search folders", max_w: w }
-    kit.combo_panel(mut v, "folders", s, menu, look, ui.Size { w, h: 216.0 }, p) { move m => .Pick(move m) }
-}
 priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     match page {
         .Git(state) => state.draw(w, p, mut v)
@@ -95,28 +93,7 @@ priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             } else { kit.button(mut v, "browse", "Choose Folder…", kit.Button {}, p, .Browse) }
         }
         .Recent(_, _) => {}
-        .Browse(f, s) => {
-            v.key(.Up, ui.Mods { cmd: true }, .Parent)
-            v.key(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
-            v.key(.Char('g'), ui.Mods { cmd: true, shift: true }, .Go)
-            v.key(.Char('n'), ui.Mods { cmd: true, shift: true }, .New)
-            v.key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Home)
-            note(mut v, f.path, p)
-            v.row("path", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
-                let up = kit.Button { state: kit.ControlState { is_enabled: f.parent is .Some(_) } }
-                kit.button(mut v, "up", "Parent", up, p, .Parent)
-                kit.button(mut v, "home", "Home", kit.Button {}, p, .Home)
-                kit.button(mut v, "go", "Go to Folder…", kit.Button {}, p, .Go)
-                let hidden = if f.hidden { "Hide Hidden" } else { "Show Hidden" }
-                kit.button(mut v, "hidden", hidden, kit.Button {}, p, .Hidden)
-            }
-            if f.menu.options.is_empty() { note(mut v, "No subfolders", p) } else { panel(mut v, s, f.menu, w, p) }
-            v.row("footer", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
-                kit.button(mut v, "new", "New Folder…", kit.Button {}, p, .New)
-                v.rect("space", ui.Box { w: .Fill })
-                primary(mut v, "Choose", true, p, .Choose)
-            }
-        }
+        .Browse(_, _) => {}
         .Enter(f, input) => {
             let (label, text, accept) = match input {
                 .Name(t) => ("New Folder", t.clone(), "Create"), .Path(t) => ("Go to Folder", t.clone(), "Go")
