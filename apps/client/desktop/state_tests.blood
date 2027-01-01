@@ -5,6 +5,13 @@ priv fn send(mut s: State, move msg: Msg) {
     s.on(move msg, mut c)
 }
 
+/// What the view asks for, without the clipboard that it shares by itself.
+priv fn asks(mut s: State) -> Vec<client.desktops.Request> {
+    let all = s.take_requests()
+    all.retain { r => !(r is .ReceiveCopies(_)) }
+    move all
+}
+
 priv fn click(mut s: State, x: f32, y: f32) {
     let e = ui.InputEvent {
         kind: .Down { button: .Left, clicks: 1 }, x, y, mods: ui.Mods {}, rect: ui.Rect.zero(), time_ns: 0
@@ -100,7 +107,7 @@ test "the Mac clipboard only sends on explicit request while control is granted"
     assert s.take_requests().is_empty() && s.clipboard is .None
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
     send(mut s, .Send)
-    let jobs = s.take_requests()
+    let jobs = asks(mut s)
     assert jobs.len() == 1 && jobs[0] is .SendClipboard
     send(mut s, .Mode(0))
     let _ = s.take_requests()
@@ -127,18 +134,18 @@ test "Mac system taps wait for a grant and never survive a lost session or run o
     let _ = s.take_requests()
     send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
     send(mut s, .System(.Apps))
-    let asks = s.take_requests()
-    assert asks.len() == 1 && asks[0] is .Control
+    let first = asks(mut s)
+    assert first.len() == 1 && first[0] is .Control
     send(mut s, .Connection(.Live { control: .Requesting, since_ms: 0, tries: 0 }))
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
-    let taps = s.take_requests()
+    let taps = asks(mut s)
     assert taps.len() == 1 && taps[0] is .System(.Apps)
     send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
     send(mut s, .System(.MissionControl))
     let _ = s.take_requests()
     send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 12, tries: 1 }))
-    assert s.take_requests().is_empty()
+    assert asks(mut s).is_empty()
 }
 
 test "Get Clipboard requests Mac text only with control and has no effect after release" {
@@ -149,7 +156,7 @@ test "Get Clipboard requests Mac text only with control and has no effect after 
     assert s.take_requests().is_empty()
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
     send(mut s, .Get)
-    let jobs = s.take_requests()
+    let jobs = asks(mut s)
     assert jobs.len() == 1 && jobs[0] is .ReadClipboard
     send(mut s, .Mode(0))
     let _ = s.take_requests()
