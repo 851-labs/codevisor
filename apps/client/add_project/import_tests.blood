@@ -27,7 +27,8 @@ test "discovery only offers chats in this folder and skips duplicate and known s
 test "import retries the same chat and ignores late replies" {
     let i = Imports.new()
     let job = orchard()
-    let body = api.CreateSessionRequest { project_id: "fruit", harness_id: "demo", id: .Some("stable") }
+    let body = api.CreateSessionRequest { project_id: "fruit", harness_id: "demo", agent_session_id: .Some("one")
+        id: .Some("stable") }
     job.state = .Waiting(.Save(body, []), core.RequestId.new(7))
     i.jobs.push(job)
     i.on(.Answer(core.RequestId.new(6), .Saved(.Ok(()))))
@@ -35,7 +36,14 @@ test "import retries the same chat and ignores late replies" {
     i.on(.Answer(core.RequestId.new(7), .Saved(.Err(.Refused { status: 503, message: "Unavailable" }))))
     assert i.jobs[0].state is .Failed(_, _)
     i.on(.Retry)
-    assert i.jobs[0].state is .Next(.Save(r, _)) && r.id == .Some("stable")
+    let .Next(.Reconcile(rows)) = i.jobs[0].state else { return assert false }
+    let again = orchard().receive(.Reconcile(rows.clone()), .Known(.Ok([])))
+    assert again is .Next(.Save(r, _)) && r.id == .Some("stable")
+    let prior = api.SessionSummary {
+        id: "stable", project_id: "fruit", server_id: "laptop", harness_id: "demo", agent_session_id: .Some("one")
+        title: "Known", origin: .Imported, created_at: ""
+    }
+    assert orchard().receive(.Reconcile(rows.clone()), .Known(.Ok([prior]))) is .Done
 }
 
 test "dismissing the import offer never creates a chat" {

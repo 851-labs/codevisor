@@ -10,13 +10,41 @@ priv fn suggestions(host: client.workspaces.MachineId, saved: Vec<Saved>) -> Sta
     .Open(host.clone(), .Recent(kit.ComboMenu { options: move list }, .Queued))
 }
 
-pub struct Dialog { pub state: State = .Closed, priv saved: Vec<Saved> = [] }
+pub struct Dialog {
+    pub state: State = .Closed
+    pub last_machine: Option<str> = .None
+    priv saved: Vec<Saved> = []
+}
 pub fn Dialog.new() -> Dialog { Dialog {} }
+
+pub fn Dialog.show(mut d: Dialog, known: client.workspaces.Snapshot) {
+    if !(d.state is .Closed) { d.state.show(); return }
+    if d.last_machine is .Some(id) {
+        let host = client.workspaces.MachineId { text: id.clone() }
+        if known.machine(host) is .Some(machine) && machine.reach is .Online {
+            d.state = suggestions(host, d.saved)
+            return
+        }
+    }
+    d.state = .Choosing
+}
 
 pub fn Dialog.on(
     mut d: Dialog, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>
 ) -> Option<Added> {
-    d.state.handle(move m, known, mut d.saved, mut c)
+    if m is .Host(host) && d.state is .Choosing | .Open(_, .Recent(_, _)) {
+        if !(known.machine(host) is .Some(machine) && machine.reach is .Online) { return .None }
+        d.last_machine = .Some(host.text.clone())
+    }
+    let result = d.state.handle(move m, known, mut d.saved, mut c)
+    if result is .Some(added) {
+        for item in mut d.saved {
+            if item.machine == added.machine {
+                item.options.retain { o => !added.project.locations.any({ l => l.folder_path == o.id }) }
+            }
+        }
+    }
+    move result
 }
 
 fn State.handle(
@@ -167,4 +195,24 @@ priv fn tile(o: kit.ComboOption, selected: bool, w: f32, p: kit.Palette, mut v: 
         v.describe_role(.Radio)
         v.describe(if selected { ui.CHECKED } else { 0 }, o.detail)
     }
+}
+
+/// Only compare paths within the selected machine. A remote checkout can have the same path.
+pub fn Dialog.exclude(mut d: Dialog, copies: Vec<client.projects.Inventory>) {
+    let .Open(host, .Recent(menu, status)) = d.state else { return }
+    let used: Set<str> = Set.new()
+    for copy in copies {
+        if copy.machine != host.text { continue }
+        for project in copy.projects {
+            for location in project.locations { let _ = used.insert(location.folder_path.clone()) }
+        }
+    }
+    if used.is_empty() { return }
+    let next = menu.clone()
+    next.options.retain { o => !used.contains(o.id) }
+    if used.contains(next.selected) { next.selected = "" }
+    for saved in mut d.saved {
+        if saved.machine == host { saved.options = next.options.clone() }
+    }
+    d.state = .Open(host.clone(), .Recent(move next, status.clone()))
 }

@@ -21,6 +21,7 @@ enum Step {
     Harnesses
     Read(str, Vec<str>, Vec<api.CreateSessionRequest>)
     Known(Vec<api.CreateSessionRequest>)
+    Reconcile(Vec<api.CreateSessionRequest>)
     Save(api.CreateSessionRequest, Vec<api.CreateSessionRequest>)
 }
 pub enum ImportMsg { Answer(core.RequestId, client.projects.HistoryAnswer), Accept, Retry, Dismiss }
@@ -56,7 +57,7 @@ pub fn Imports.ask(mut s: Imports) needs { client.projects.Projects } {
     let task: client.projects.History = match ready {
         .Harnesses => .Harnesses
         .Read(id, _, _) => .Sessions(id.clone())
-        .Known(_) => .Known
+        .Known(_) | .Reconcile(_) => .Known
         .Save(body, _) => .Save(body.clone())
     }
     let id = client.projects.Projects.ask(s.jobs[0].machine, .History(move task))
@@ -67,6 +68,10 @@ pub fn Imports.on(mut s: Imports, move msg: ImportMsg) {
     let state = std.mem.replace(mut s.jobs[0].state, .Done)
     let next: Phase = match (move state, move msg) {
         (.Offer(all), .Accept) => save_next(move all)
+        (.Failed(.Save(body, rest), _), .Retry) => {
+            rest.push(move body)
+            .Next(.Reconcile(move rest))
+        }
         (.Failed(step, _), .Retry) => .Next(move step)
         (.Offer(_) | .Failed(_, _), .Dismiss) => .Done
         (.Waiting(step, id), .Answer(reply, result)) => if id == reply {
@@ -112,10 +117,12 @@ fn Job.receive(j: Job, move step: Step, move answer: client.projects.HistoryAnsw
             read_next(move more, move all)
         }
         .Known(.Ok(known)) => {
-            let .Known(all) = move step else { return .Done }
+            let retry = step is .Reconcile(_)
+            let .Known(all) | .Reconcile(all) = move step else { return .Done }
             all.retain { r =>
                 !known.any({ k => k.harness_id == r.harness_id && k.agent_session_id == r.agent_session_id })
             }
+            if retry { return save_next(move all) }
             if all.is_empty() { .Done } else { .Offer(move all) }
         }
         .Saved(.Ok(())) => {

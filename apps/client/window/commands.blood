@@ -337,7 +337,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }
         .Feed => { s.show_feed(now); s.feed_takes_keyboard(mut cmds) }
-        .NewProject => s.adding.state.show()
+        .NewProject => s.adding.show(s.known)
         .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
         .ShowCommands => {
             let all = [s.command_now(c) for c in Command.values() if c != .ShowCommands]
