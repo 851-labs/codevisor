@@ -10,11 +10,14 @@ const compiler = `#!${process.execPath}
 const { appendFileSync } = require("node:fs")
 const files = process.argv.slice(2).filter((word) => word.endsWith(".blood"))
 appendFileSync("runs", files.map((file) => file.split("/").at(-1)).join(" ") + "\\n")
+const failed = "some.bad (depth 0, Direct) native\\n  fail cases=1: 100% wrong\\n\\n  rerun: blood test some.bad"
 const finish = () => {
-  console.log("ok listed=0 picked=" + files.length + " passed=" + files.length)
   const isBad = process.env.FAILS === "1" || files.some((file) => file.includes("bad"))
-  if (isBad) console.log("some.bad (depth 0, Direct) native\\n  fail cases=1: 100% wrong\\n  rerun: blood test some.bad")
-  process.exit(isBad ? 1 : 0)
+  if (!isBad) return console.log("ok listed=0 picked=" + files.length + " passed=" + files.length + " failed=0")
+
+  console.error(process.env.REFUSES ?? failed)
+  console.error("listed=0 picked=" + files.length + " passed=0 failed=1")
+  process.exitCode = 1
 }
 if (process.env.STOPS) {
   process.kill(process.ppid, "SIGTERM")
@@ -65,7 +68,7 @@ test("many tests run in groups, all of them also after one has failed", (t) => {
   assert.equal(status, 1)
   assert.match(
     stdout,
-    /^ {2}rerun: blood test some.bad\nFAILED 3 groups listed=0 picked=3 passed=3$/m
+    /^ {2}rerun: blood test some.bad\nFAILED 3 groups listed=0 picked=3 passed=2 failed=1$/m
   )
 })
 
@@ -80,6 +83,26 @@ test("GitHub gets the names of failed tests before the other jobs are done", (t)
   assert.equal(lastLine(large, github), told)
   assert.match(lastLine(small, github), /^ok /)
   assert.match(lastLine(large, {}), /^FAILED /)
+})
+
+test("GitHub gets the cause when tests couldn't be built", (t) => {
+  const refusals = [
+    "refused some.first: [lower] rejected emit: cc exit 1: In file included from a.c:1:",
+    "a.h:2:10: fatal error: 'curl/curl.h' file not found",
+    "1 error generated.",
+    "refused some.second: same as above",
+    "refused some.third: [check] rejected untyped_literal"
+  ]
+  const env = { GITHUB_ACTIONS: "true", FAILS: "1", REFUSES: refusals.join("\r\n") }
+  const { stdout } = testFolder(t, { "a_tests.blood": tests(3) }, env)
+
+  const first =
+    "some.first and 1 more couldn't run: a.h:2:10: fatal error: 'curl/curl.h' file not found"
+  const third = "some.third couldn't run: [check] rejected untyped_literal"
+  assert.equal(
+    stdout.trimEnd().split("\n").at(-1),
+    `::error title=Failed tests::2 failed:%0A${first}%0A${third}`
+  )
 })
 
 test("a stopped run starts no other group", { skip: process.platform === "win32" }, (t) => {
