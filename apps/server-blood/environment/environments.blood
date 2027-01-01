@@ -8,19 +8,26 @@ const MOST_FOLDERS: u64 = 200
 pub linear struct Environments {
     priv generation: std.sync.Shared<std.sync.Atomic<u64>>,
     priv shell: std.sync.Shared<std.sync.Mutex<Shell>>,
-    priv resolving: std.sync.Shared<std.sync.Mutex<bool>>,
+    priv resolving: std.sync.Shared<std.sync.Mutex<()>>,
     priv folders: std.sync.Shared<std.sync.Mutex<Folders>>,
 }
 
 pub struct Refresh { folder: str, ticket: u64 }
 
-priv struct Shell { generation: u64, resolved: Option<Environment> }
+priv enum Shell { Empty, Ready { generation: u64, environment: Environment } }
+
+priv fn Shell.since(shell: Shell, minimum: u64) -> Option<Environment> {
+    match shell {
+        .Empty => .None,
+        .Ready { generation, environment } => if generation >= minimum { .Some(environment.clone()) } else { .None },
+    }
+}
 
 pub fn Environments.new() -> Environments {
     Environments {
         generation: std.sync.Shared.new_atomic<u64>(0),
-        shell: std.sync.Shared.new_mutex(Shell { generation: 0, resolved: .None }),
-        resolving: std.sync.Shared.new_mutex(false),
+        shell: std.sync.Shared.new_mutex<Shell>(.Empty),
+        resolving: std.sync.Shared.new_mutex(()),
         folders: std.sync.Shared.new_mutex(Folders {}),
     }
 }
@@ -48,12 +55,10 @@ pub fn Environments.forget(environments: Environments) {
 
 pub fn Environments.of_shell(environments: Environments) -> Environment needs { server.processes.ProcessTable, EnvironmentHost } {
     let generation = environments.current_generation()
-    std.sync.Shared.with_mutex(environments.resolving, { mut is_resolving =>
+    std.sync.Shared.with_mutex(environments.resolving, { mut _lane =>
         if environments.shell_since(generation) is .Some(known) { return known }
-        is_resolving = true
         let resolved = login_environment(Environment.inherited(), "")
-        environments.keep_shell(Shell { generation, resolved: .Some(resolved.clone()) })
-        is_resolving = false
+        environments.keep_shell(.Ready { generation, environment: resolved.clone() })
         resolved
     })
 }
@@ -87,7 +92,7 @@ pub fn Environments.abandon(environments: Environments, refresh: Refresh) {
 }
 
 priv fn Environments.shell_since(environments: Environments, generation: u64) -> Option<Environment> {
-    std.sync.Shared.with_mutex(environments.shell, { mut shell => if shell.generation >= generation { shell.resolved.clone() } else { .None } })
+    std.sync.Shared.with_mutex(environments.shell, { mut shell => shell.since(generation) })
 }
 
 priv fn Environments.keep_shell(environments: Environments, resolved: Shell) {
@@ -96,4 +101,13 @@ priv fn Environments.keep_shell(environments: Environments, resolved: Shell) {
 
 priv fn Environments.current_generation(environments: Environments) -> u64 {
     environments.generation.with { count => count.load(.Acquire) }
+}
+
+test "the last good shell remains readable during invalidation" {
+    let empty: Shell = .Empty
+    assert empty.since(0) is .None
+    let shell: Shell = .Ready { generation: 3, environment: Environment.of(["MODE=sample"]) }
+    assert shell.since(0) is .Some(_)
+    assert shell.since(3) is .Some(_)
+    assert shell.since(4) is .None
 }
