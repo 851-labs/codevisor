@@ -7,13 +7,13 @@ namespace client.errors.live
     frames: Vec<u32>
     build: u64
 }
-struct Build {
-    version: str
-    number: u64
-    channel: str
-    system: str
-    revision: str
-    graphics: str
+pub struct Build {
+    pub version: str
+    pub number: u64
+    pub channel: str
+    pub system: str
+    pub revision: str
+    pub graphics: str
 }
 priv fn version_number(text: str) -> bool {
     let parts = std.text.split(text, ".")
@@ -52,7 +52,7 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     }
     let frames: Vec<str> = []
     for index in r.frames {
-        let name = symbol(index) ?? continue
+        let name = readable(symbol(index) ?? continue) ?? continue
         frames.push("{\"function\":${std.json.encode(name)},\"in_app\":true}")
     }
     frames.reverse()
@@ -66,4 +66,29 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     event.push("\"gpu\":{\"name\":\"${b.graphics}\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
     event.push("\"exception\":{\"values\":[{\"type\":\"$kind\",\"stacktrace\":{\"frames\":[${std.text.join(frames, ",")}]}}]}}")
     .Some("$head$event")
+}
+
+/// Only compiled functions from the client or its engine. Remove the compiler's specialization hash.
+fn readable(symbol: str) -> Option<str> {
+    if symbol == "main" { return .Some(symbol.clone()) }
+    if !["client.", "ui.", "kit.", "std.", "blood_", "cv_"].any({ prefix => symbol.starts_with(prefix) }) {
+        return .None
+    }
+    if symbol.starts_with("cv_report_") || symbol.len() > 256 { return .None }
+    for b in std.bytes.of_str(symbol) {
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '.') {
+            return .None
+        }
+    }
+    let parts = std.text.split(symbol, "_")
+    if parts.len() > 1 {
+        let suffix = parts[parts.len() - 1]
+        if suffix.len() >= 12 {
+            for b in std.bytes.of_str(suffix) {
+                if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { return .Some(symbol.clone()) }
+            }
+            return .Some(symbol[0..symbol.len() - suffix.len() - 1].clone())
+        }
+    }
+    .Some(symbol.clone())
 }

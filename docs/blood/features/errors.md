@@ -22,3 +22,36 @@ Run `./b test apps/client/errors --live`. The socket test uses a made-up build, 
 The server builds its release as `codevisor-server@<version>` in `apps/server-blood/telemetry/events.blood`. Its trap reader takes the function and source location from the log. The client must never forward those log lines, even for a trap.
 
 Before enabling production, check a real trap, native fault and blocked window in each distributed binary against a scratch collector. Check the crash build across an update and inspect the received frames, breadcrumbs and metadata. The first production event is a separate manual check by the release owner.
+
+## Windows rollback and the last process exit
+
+Use a shared file format. The Windows launcher, Blood server and client have separate build roots. A reader in one should not have to link another. The process that observes termination owns the write. Keep one `last-exit.json` in the private diagnostics directory of the process being watched, separate from both the pending report and the server log.
+
+A version 1 example for a Windows access violation follows.
+
+```json
+{
+  "schemaVersion": 1,
+  "build": 42,
+  "pid": 1234,
+  "exitedAtMs": 1700000000000,
+  "exitCode": 3221225477
+}
+```
+
+All fields are required JSON integers. Use the positive build number of the process that exited, taken from its manifest at launch. The PID is a positive unsigned 32-bit process ID. The time is UTC Unix milliseconds. Build and time must fit exactly in a JavaScript safe integer. The exit code is a Windows DWORD from 0 through 4294967295. For example, signed -1073741819 has the bit pattern 0xC0000005 and is stored as 3221225477.
+
+- Observe the process handle becoming signaled before reading its exit code. Even 259 can be a final exit code. Missing status means unknown. Never turn it into zero.
+- Write just those five fields to a sibling temporary file and replace the old record atomically. No paths, arguments, output, account or machine names. Honor disabled reporting by purging the file and skipping new writes.
+- On rollback, match the failed launch's build and PID and require the exit time to fall between launch and observation. Ignore missing, malformed, stale or newer-schema records. This prevents a reused PID or a different build from being blamed.
+- Keep this record local. Never attach it or copy PID or exact time to Sentry. A startup error or an existing Blood trap with frames takes precedence. An exit alone cannot identify a faulting function and should never produce a second crash event.
+
+## Trial recorder
+
+The live adapter provides `client.errors.Reports`. Use `note` for named actions and `report` for an unexpected handled failure. Samples provide a silent layer. Native handlers reserve a single private pending file. The first fault wins until the next start. Use `disable` to disarm and remove even a completed record. Normal shutdown discards an empty reservation and leaves a completed report for the next launch.
+
+Build with `--symbols` for the Linux trial. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
+
+The adapter is not yet enabled in distributed builds. The Linux trials used temporary startup hooks, a synthetic build and a loopback listener. They covered a handled failure, a Blood assertion, a native abort and a deliberate stall. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
+
+A scratch server test using a fixture trap produced the expected server version and a readable caller and faulting function. The server sends a source filename and line, omits dist and defaults to stable without a synced channel. Do not copy its frame fields into client reports.

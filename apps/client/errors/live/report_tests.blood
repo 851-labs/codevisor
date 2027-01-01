@@ -51,6 +51,7 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
             "fake chat text", "FakePerson", "FakeMachine", "FakeProject", "fake.txt", "/private/fake"
             "fake@example.invalid", "https://example.invalid", "Bearer made-up-token", "192.0.2.1"
         ] {
+            assert envelope(sample(), example(), { _ => .Some(secret.clone()) }) is .None
             let b = example()
             b.version = secret.clone()
             assert envelope(sample(), b, lookup) is .None
@@ -78,4 +79,33 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
         r.build += 1
         assert envelope(r, example(), lookup) is .None
     }
+}
+
+@tag("live") test "the native recorder writes only the last eight actions and local frames" {
+    provide { std.sys.Host, Native, Live } {
+        let path = "capture-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer discard(path)
+        assert Native.start(std.bytes.of_str(path), 456) == 1
+        client.errors.Reports.note(.Start)
+        for _ in 0..8 { client.errors.Reports.note(.OpenChat) }
+        client.errors.Reports.report(.RenderFailed)
+        Native.stop()
+        let record = std.json.decode<Record>(std.sys.Fs.read_text(path)?)?
+        assert record.kind == 2 && record.build == 456
+        assert record.steps == [3, 3, 3, 3, 3, 3, 3, 3]
+        assert !record.frames.is_empty()
+        disable(path)
+        assert (try std.sys.Fs.read(path)) is .Err(_)
+        assert Native.start(std.bytes.of_str(path), 456) == 1
+        Native.stop()
+        client.errors.Reports.report(.RenderFailed)
+        assert (try std.sys.Fs.read(path)) is .Err(_)
+    }
+}
+
+test "the reporter hides its own calls and compiler hashes" {
+    assert readable("cv_report_fault") is .None
+    assert readable("std.sys.Clock.Live_3916c552db12eb90") == .Some("std.sys.Clock.Live")
+    assert readable("client.main") == .Some("client.main")
+    assert readable("client.main /fake/secret") is .None
 }

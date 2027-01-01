@@ -26,3 +26,9 @@ pub fn computer() -> client.device.Facts {
         opens_at_login: .Some(true), sounds, version: "1.0 (sample)"
     }
 }
+
+/// Samples, pictures and speed runs have no files and no transport.
+pub layer Reports: client.errors.Reports {
+    fn note(_step: client.errors.Step) {}
+    fn report(_fault: client.errors.Fault) {}
+}
