@@ -8,7 +8,9 @@ namespace client.computer.host
 
 fn Host.update(mut h: Host, c: Callback) {
     if c.kind == "pointer" { h.point(c); return }
+    if c.kind == "accessibility" { h.receipt(c.ticket, "accessibility"); return }
     if c.kind == "delivered" { h.delivered(c.ticket); return }
+    if c.kind == "installed" || c.kind == "launched" { h.observed(c); return }
     if c.kind == "change" || c.kind == "apps" || c.kind == "candidates" || c.kind == "window" || c.kind == "denied" {
         h.observed(c)
         return
@@ -120,7 +122,7 @@ priv fn Host.answer(mut h: Host, index: u64) {
     while i < h.pending.len() {
         let ready = match h.pending[i].reply {
             .Input(_) | .Targets | .Apps | .ChangeCandidates(_, _) | .Change(_, _)
-            | .Candidates(_) | .Window(_, _) => false
+            | .Candidates(_) | .Installed(_) | .Launching(_, _) | .Window(_, _) => false
             .Start => h.pending[i].ticket == ticket && (ended || h.recordings.entries[index].capture is .Running(_))
             .Stop(id) => id == ticket && ended
         }

@@ -1,6 +1,6 @@
 namespace client.computer.host
 
-@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Identity {
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Identity {
     name: str, id: str, path: str, pid: u64, is_running: bool = true
 }
 @derive(std.Json) priv struct Pixels { width: u64, height: u64 }
@@ -39,7 +39,7 @@ struct View {
     bounds: Option<Bounds>
     window: u64, width: u64, height: u64, snapshot: str, app: App, last: u64
 }
-priv fn Host.activate(mut h: Host, peer: u64, ticket: u64, request: Inspection, app: App, w: Window, snapshot: str) {
+fn Host.activate(mut h: Host, peer: u64, ticket: u64, request: Inspection, app: App, w: Window, snapshot: str) {
     let color = h.color(request.session)
     h.active.retain { a => !(a.use is .Control(_)) || a.session != request.session }
     let frame = View {
@@ -96,7 +96,7 @@ fn Host.cancel_reads(mut h: Host, session: str) {
         let belongs = match h.pending[i].reply {
             .ChangeCandidates(chat, _) => chat == session
             .Change(chat, _) => chat == session
-            .Candidates(req) => req.session == session
+            .Candidates(req) | .Installed(req) | .Launching(req, _) => req.session == session
             .Window(req, _) => req.session == session
             .Input(_) | .Apps | .Targets | .Stop(_) | .Start => false
         }

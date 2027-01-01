@@ -21,7 +21,10 @@ final class MovieDevices {
         ComputerUseControlStatusItem.shared.apply([])
         for key in Set(loading.keys).union(sources.keys).union(streams.keys) { clear(key) }
       case 107: streams[ticket]?.measure()
-      case 108: ComputerUseControlStatusItem.shared.apply(try JSONDecoder().decode([ControlItem].self, from: bytes))
+      case 108:
+        let items = try JSONDecoder().decode([ControlItem].self, from: bytes)
+        ControlElements.shared.retain(Set(items.map(\.id)))
+        ComputerUseControlStatusItem.shared.apply(items)
       default: break
       }
     } catch { failed(ticket, error) }

@@ -44,7 +44,7 @@ The requesting turn carries its setup history in `setupRequests`. Its live event
 
 The typed Computer Use question opens a sheet only for the selected interactive chat. The request keeps its chat and question IDs across updates. Not Now and Continue dismiss immediately. A refused answer reopens the same question with the error unless the server has already replaced or cleared it. Closing a chat also closes its request.
 
-The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Only Accessibility gates Continue. A Screen Recording grant that first appeared during this run shows a restart action.
+The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Continue requires Accessibility on the Mac running the chat. A remote request can be declined here, but the permissions on this computer cannot approve it. The sheet and retries stay with the machine and chat where the sheet opened. A Screen Recording grant that first appeared during this run shows a restart action.
 
 A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Not Now available.
 
@@ -109,11 +109,19 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] See two labeled activities in the menu bar. Stop one, check that input to its old window is refused and keep typing in the other after reading its state.
 - [x] Record a window at 540 × 342 and a display at 640 × 400 with the cursor disabled. Stop both through the provider and decode the MP4 files.
 
+### Opening and searching an application
+
+When the requested app is absent, the Mac supplies the installed apps from its application folders. Blood selects one match and checks its path and identifier again after launch. A named window must still exist. A missing window never starts another copy. Waiting for changes also leaves closed apps alone.
+
+A window search accepts text, role or both and returns up to 200 matches. It reports when the time or element budget ran out. The numbers beside controls belong to that read. A press or value change uses the original Accessibility object and checks its window, identity, position and enabled state again. An accepted action still needs a fresh read to confirm the effect.
+
+For a Mac check, quit a disposable sample app, ask for its state by bundle ID and confirm that it opens in the background. Search its window by a button label and by AXButton. Press the button by its index. Change a field by its index, then check its value with a fresh read. Retry the previous index and check that the app stays unchanged. Close the window and repeat with its old window ID. The app should stay closed. Use only a scratch profile and sample content.
+
 ## Left
 
 - [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check the request in its chat turn. The inline card waits for client-transcript.
-- [ ] (L) Ask an agent to open an app, choose the right window and read its controls and screenshot, including long windows and dialogs. A running app already returns a screenshot. Today the app must already be running.
-- [ ] (L) Find controls by name or role, press them or change their values. Refuse an old selection if the control moved, disappeared or became unavailable.
+- [ ] (L) Ask an agent to open an app, choose the right window and read its controls and screenshot, including long windows and dialogs. A running app already returns a screenshot. Check opening a closed app with client-mac.
+- [ ] (L) Check window search by name or role, pressing controls and changing their values with client-mac. Find menu and dialog controls. Refuse an old selection if the control moved, disappeared or became unavailable.
 - [ ] (L) Type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
 - [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Stopping one of two activities works. Check icons, labels and colors, then quit one app and end the other chat.
 - [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-screen-host.

@@ -24,7 +24,14 @@ struct ControlWindow {
         let query = try JSONDecoder().decode(Query.self, from: data)
         let window = try resolve(query)
         let observed = window.frame()
-        var value = window.attributes()
+        let search = try JSONDecoder().decode(SearchRequest.self, from: data)
+        var records = [Int: ControlElements.Record]()
+        var value: [String: Any]
+        if let filter = search.find {
+          value = window.search(filter, &records)
+        } else {
+          value = window.attributes(&records)
+        }
         if query.screenshot, CGPreflightScreenCaptureAccess(), let image = try? await screenshot(query.pid, window.id) {
           value["image"] = image.data
           value["width"] = image.width
@@ -34,6 +41,7 @@ struct ControlWindow {
         guard CFEqual(current.element, window.element), current.frame() == observed else {
           throw MacHostFailure("The selected window changed.")
         }
+        ControlElements.shared.store(records, for: ticket)
         captureReply(ticket, "window", value)
       } catch {
         captureReply(ticket, "failed", ["message": error.localizedDescription])
@@ -75,7 +83,9 @@ struct ControlWindow {
     return window
   }
 
-  func frame() -> CGRect? {
+  func frame() -> CGRect? { Self.frame(of: element) }
+
+  static func frame(of element: AXUIElement) -> CGRect? {
     guard let position = Self.attribute(element, kAXPositionAttribute),
       let size = Self.attribute(element, kAXSizeAttribute),
       CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
@@ -89,7 +99,7 @@ struct ControlWindow {
     return rect
   }
 
-  private func attributes() -> [String: Any] {
+  private func attributes(_ records: inout [Int: ControlElements.Record]) -> [String: Any] {
     var text = [String]()
     let deadline = ProcessInfo.processInfo.systemUptime + 2
     func visit(_ node: AXUIElement, depth: Int) {
@@ -98,18 +108,15 @@ struct ControlWindow {
       let name =
         Self.attribute(node, kAXTitleAttribute) as? String ?? Self.attribute(node, kAXDescriptionAttribute) as? String
         ?? ""
-      text.append(String(repeating: "  ", count: depth) + role + " " + String(name.prefix(256)))
+      let index = ControlElements.shared.index(node, in: &records)
+      text.append(String(repeating: "  ", count: depth) + String(index) + " " + role + " " + String(name.prefix(256)))
       for child in Self.attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
         visit(child, depth: depth + 1)
       }
     }
     visit(element, depth: 0)
     var result: [String: Any] = ["pid": pid, "window": id, "title": title, "text": text.joined(separator: "\n")]
-    if let rect = frame() {
-      result["bounds"] = ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
-      result["width"] = Int(rect.width)
-      result["height"] = Int(rect.height)
-    }
+    addBounds(&result)
     return result
   }
 
@@ -131,5 +138,12 @@ struct ControlWindow {
       png.count < 5 * 1024 * 1024
     else { throw MacHostFailure("The screenshot is too large.") }
     return (png.base64EncodedString(), image.width, image.height)
+  }
+  func addBounds(_ result: inout [String: Any]) {
+    if let rect = frame() {
+      result["bounds"] = ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+      result["width"] = Int(rect.width)
+      result["height"] = Int(rect.height)
+    }
   }
 }

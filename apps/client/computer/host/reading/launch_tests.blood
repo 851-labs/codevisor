@@ -1,0 +1,45 @@
+namespace client.computer.host
+
+priv fn absent() -> Callback {
+    Callback { ticket: 8, kind: "candidates", value: api.Json { text: r#"{"apps":[]}"# } }
+}
+priv fn catalog() -> Callback {
+    let text = r#"{"apps":[{"id":"drawing","name":"Paint","path":"Demo","base":"Paint"}]}"#
+    Callback { ticket: 8, kind: "installed", value: api.Json { text } }
+}
+priv fn opening() -> Host {
+    let h = Host { folder: "demo", now: 1 }
+    let json = r#"{"type":"tool","sessionId":"chat","agentLabel":"Sketch","tool":"get_app_state","arguments":{"app":"Paint"}}"#
+    h.handle(.Request { peer: 3, ticket: 8, json })
+    h.effects = []
+    h.update(absent())
+    assert h.effects[0] is .Device(117, 8, _)
+    h.effects = []
+    move h
+}
+test "read only the launched app, after its first window is ready" {
+    let h = opening()
+    h.update(catalog())
+    assert h.effects[0] is .Device(118, 8, _) && h.active.is_empty()
+    h.effects = []
+    let text = r#"{"pid":13,"id":"drawing","name":"Paint","path":"Demo","base":"Paint"}"#
+    h.update(Callback { ticket: 8, kind: "launched", value: api.Json { text } })
+    assert h.effects[0] is .Device(111, 8, _) && h.active.is_empty()
+    h.update(sample_window())
+    assert h.active.len() == 1
+}
+test "a different copy of the app cannot answer a launch" {
+    let h = opening()
+    h.update(catalog())
+    h.effects = []
+    let text = r#"{"pid":13,"id":"drawing","name":"Paint","path":"Other","base":"Paint"}"#
+    h.update(Callback { ticket: 8, kind: "launched", value: api.Json { text } })
+    assert h.effects[0] is .Answer(8, .Failure { .. }) && h.active.is_empty()
+}
+test "closing the chat before discovery finishes prevents launch" {
+    let h = opening()
+    h.handle(.Request { peer: 3, ticket: 9, json: r#"{"type":"closeSession","sessionId":"chat"}"# })
+    h.effects = []
+    h.update(catalog())
+    assert h.effects.is_empty()
+}
