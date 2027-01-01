@@ -120,3 +120,59 @@ test "a rejected workspace edit removes only its own overlay and retains the rea
     s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [] })
     assert s.saving.is_empty()
 }
+
+/// Only offer controls that can act on this snapshot. The list hides them during a drag.
+fn State.controls(
+    s: State, mut row: kit.navigation.Item, w: client.workspaces.Workspace, known: client.workspaces.Snapshot
+) {
+    if row.is_fixed || s.busy(w.id) { return }
+    if s.groups.sync is .Ready && s.preferences.transfer is .Ready | .Writing(_, _) {
+        if s.groups.parent(w.id.text) == .Some("section:${client.filing.PINNED}") {
+            row.actions.push(kit.navigation.Action {
+                symbol: client.icons.Icon.Unpin.symbol(), label: "Unpin ${row.title}"
+            })
+        } else {
+            row.actions.push(kit.navigation.Action {
+                symbol: client.icons.Icon.Pin.symbol(), label: "Pin ${row.title}"
+            })
+        }
+    }
+    if known.machine(w.machine) is .Some(m) && m.reach is .Online {
+        row.actions.push(kit.navigation.Action {
+            symbol: client.icons.Icon.Archive.symbol(), label: "Archive ${row.title}"
+        })
+    }
+}
+
+fn State.press_control(mut s: State, id: str, action: str, known: client.workspaces.Snapshot) {
+    let .Some(.Workspace(key)) = Selection.of_row(id) else { return }
+    let row = s.list.item(id) ?? return
+    if !row.actions.any({ button => button.label == action }) { return }
+    let w = known.workspace(key) ?? return
+    if action == "Pin ${row.title}" { s.arrange(.Pin(key.text.clone())) }
+    else if action == "Unpin ${row.title}" { s.arrange(.Move(key.text.clone(), "")) }
+    else if action == "Archive ${row.title}" { s.begin(known, edit(w, .Archive)) }
+}
+
+test "a row names its buttons and ignores a stale action after pinning" {
+    let s = State.new()
+    s.preferences.transfer = .Ready
+    s.groups.sync = .Ready
+    let m = client.workspaces.MachineId { text: "m" }
+    let known = client.workspaces.Snapshot {
+        machines: [client.workspaces.Machine { id: m.clone(), name: "Desktop", kind: .Server, reach: .Online }]
+        workspaces: [client.workspaces.Workspace {
+            title: "Notes", machine: m.clone(), id: client.workspaces.WorkspaceId { text: "notes" }
+        }]
+    }
+    s.show(known, .NewChat, 0)
+    let id = "workspace:notes"
+    assert s.list.item(id) is .Some(row) && row.actions.len() == 2 && row.actions[0].label == "Pin Notes"
+    s.press_control(id, "Pin Notes", known)
+    s.show(known, .NewChat, 0)
+    assert s.list.item(id) is .Some(row) && row.actions[0].label == "Unpin Notes"
+    s.press_control(id, "Pin Notes", known)
+    assert s.groups.parent("notes") == .Some("section:${client.filing.PINNED}")
+    s.press_control(id, "Archive Notes", known)
+    assert s.saving.len() == 1
+}

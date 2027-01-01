@@ -281,6 +281,10 @@ pub fn State.on(
         .Some(.ActionPressed { id, action: "Close Tab" }) => if s.tab(id) is .Some(tab) {
             return .Some(.Tab(tab.clone(), .Close))
         }
+        .Some(.ActionPressed { id, action }) => {
+            s.press_control(id, action, known)
+            s.show(known, selection, cmds.now())
+        }
         .Some(.Dropped { id, group, before }) => {
             if s.tab(id) is .Some(tab) {
                 if group != .Some(Selection.Workspace(tab.workspace.clone()).row_id()) { return .None }
