@@ -47,19 +47,35 @@ fn projects(k: Known) -> client.settings.rows.Page<Msg> {
                     if list.any({ r => r.id == group }) { continue }
                     let hosts = [one.name.clone() for one in s.hosts
                         if one.items().any({ item => project_group(item) == group })]
-                    let detail = std.text.join(hosts, ", ")
+                    let source = p.repo_key.clone() ?? location(p)
+                    let detail = "$source · ${std.text.join(hosts, ", ")}"
                     list.push(project_row(group, p.name, [action("Details", .Open(group.clone()))]).about(detail))
                 }
             }
             if list.is_empty() {
                 let pending = k.machines.any { m =>
-                    m.reach is .Online && !s.hosts.any({ h => h.machine == m.id && h.catalog is .Ready(_) | .Failed(_, _) })
+                    m.reach is .Online && !s.hosts.any({ h =>
+                        h.machine == m.id && h.catalog is .Ready(_) | .Failed(_, _)
+                    })
                 }
                 let text = if pending { "Loading projects…" } else { "No projects" }
                 list.push(project_row("empty", text, []))
             }
             let group = section("Projects", move list)
-            group.buttons = [action("Reload Projects", .Refresh)]
+            group.buttons = [action("Reload Projects", .Refresh), action("Add Project", .Add)]
+            sections.push(move group)
+        }
+        .Remove(_, machine, project) => {
+            let group = section("Delete “${project.name}”?", [
+                client.settings.rows.Row.value("folder", "Location", location(project))
+            ])
+            group.note = "Delete Project keeps the folder. Delete Project and Files also removes the folder."
+            group.buttons.push(action("Cancel", .Cancel))
+            for scope in [client.projects.Removal.Project, .Files] {
+                let b = action(removal(scope), .Ask(machine.clone(), project.id.clone(), scope))
+                b.is_enabled = project_online(k.machines, machine)
+                group.buttons.push(move b)
+            }
             sections.push(move group)
         }
         .Confirm(_, machine, project, scope) => {
@@ -89,11 +105,7 @@ fn projects(k: Known) -> client.settings.rows.Page<Msg> {
                     let online = project_online(k.machines, h.machine)
                     let buttons: Vec<client.settings.rows.Button<Msg>> = []
                     if online && !h.busy() {
-                        for scope in [client.projects.Removal.Project, .Files] {
-                            let b = action(removal(scope), .Ask(h.machine.clone(), p.id.clone(), scope))
-                            b.kind = .Destructive
-                            buttons.push(move b)
-                        }
+                        buttons.push(action("Delete…", .Remove(h.machine.clone(), p.id.clone())))
                     }
                     let path = location(p)
                     let detail = if online { path.clone() } else { "Offline · $path" }

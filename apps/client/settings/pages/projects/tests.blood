@@ -21,7 +21,7 @@ priv fn project_page() -> Projects {
 }
 test "a rejected run location restores the prior choice and a late answer cannot undo it" {
     let s = project_page()
-    let machines = [project_machine()]
+    let machines: Vec<client.workspaces.Machine> = [project_machine()]
     let id = core.RequestId.new(5)
     s.on(.Run(.NewWorktree), machines)
     assert s.hosts[0].items()[0].default_run_location is .Some(.NewWorktree)
@@ -34,9 +34,10 @@ test "a rejected run location restores the prior choice and a late answer cannot
 }
 test "a file removal must be confirmed again after a refusal" {
     let s = project_page()
-    let machines = [project_machine()]
+    let machines: Vec<client.workspaces.Machine> = [project_machine()]
     let host = machines[0].id
     let id = core.RequestId.new(3)
+    s.on(.Remove(host.clone(), "local"), machines)
     s.on(.Ask(host.clone(), "local", .Files), machines)
     s.on(.Confirm, [])
     assert !s.hosts[0].items().is_empty()

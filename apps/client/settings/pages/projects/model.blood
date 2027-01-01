@@ -20,6 +20,7 @@ enum Inventory {
 enum ProjectScreen {
     List
     Detail(str, Branches, str)
+    Remove(str, client.workspaces.MachineId, api.Project)
     Confirm(str, client.workspaces.MachineId, api.Project, client.projects.Removal)
 }
 enum Branches {
@@ -35,8 +36,9 @@ enum ProjectSave {
     Failed(client.projects.Manage, str)
 }
 @derive(Eq) pub enum ProjectAction {
-    Open(str), Back, Refresh, Reload
+    Add, Open(str), Back, Refresh, Reload
     Search, Filter(str), Base(Option<api.ProjectWorktreeBase>), Run(api.ProjectRunLocation)
+    Remove(client.workspaces.MachineId, str)
     Ask(client.workspaces.MachineId, str, client.projects.Removal), Confirm, Cancel
     Retry(client.workspaces.MachineId)
 }
