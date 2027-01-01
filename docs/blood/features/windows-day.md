@@ -1,0 +1,31 @@
+# A working day on Windows
+
+Use a per-user trial install, its own loopback Windows server and a temporary project. The trial redirects shell registration, home and data. Never use management credentials. Test with a harness executable in the temporary profile. Keep screenshots and binaries out of the source tree.
+
+The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Display Adapter at 1280 × 800. OpenCode 2.7.0 listed free models in standalone mode with an empty profile.
+
+## Checked
+
+- [x] The x64 installer rehearsal opens from Start, forwards a second launch, follows the numeric build pointer, rolls back and leaves the profile after removal. The production registry locations still need a bare desktop.
+- [x] Media shows the image and both offline workspace titles fit at reference size in light and dark. The Swift sample has an online VPS. Its thumbnail background is also lighter in light mode and darker in dark mode.
+- [x] Windows host tests accepted a workspace link only after the window registered. Eleven notification tests passed with simulated services, including focus, catch-up and read dismissal. Native delivery and playback are separate checks.
+- [x] Start from the trial shortcut. Both process paths, the PID owning the loopback port and the navigation response belong to the installed pair. The original launcher hid Git for Windows. Adding just its registered command directory to the server changed health from missing to ready.
+- [x] OpenCode found ten models. Big Pickle answered BLUE, remembered the color on a follow-up and answered in lowercase. Switching to New Chat marked a completed background turn unread.
+- [x] Ctrl+T → File opened sample.txt. Saved a second line with Ctrl+S, closed the tab and saw both lines after reopening it.
+- [x] Ctrl+T → Terminal focused Windows PowerShell. It printed the expected output and read the same two lines from the scratch project.
+- [x] A focused chat added no banner. Minimizing the app during a turn produced one completion in Windows notification history. Opening the unread chat cleared that entry and left the test alert alone.
+- [x] In an empty client profile, import generated 350 ms WAV, MP3, M4A, CAF and AIFF tones through the file picker. Each Play button responded. All five saved CAFs contained non-silent 44.1 kHz audio and appeared again after restarting. A six-second WAV showed the five-second limit and added no file.
+- [x] Alt+F4 closed the trial client twice. The native host test exercises confirmation buttons and the checkbox.
+
+## Left
+
+- [ ] The inspector Git row reports a missing integer field named number on a repository without a pull request. Reported to client foundation.
+- [ ] Appearance rolls back to Automatic. The shared profile store explicitly refuses Appearance. Reported to client foundation.
+- [ ] The terminal tab shows the full PowerShell executable path.
+- [ ] Change a setting and check that it survives a restart.
+- [ ] Compare Notifications again after the settings changes. In both themes the Windows sample shows an extra permission warning, different section names and a different sidebar order. The custom list starts below the fold.
+- [ ] Click a completion banner and check its destination. The VM exposes notification history but its notification center was inaccessible to the desktop driver. Listen to the previews and test alert on hardware with an audio device.
+- [ ] Work in several windows and check focus, close and reopen.
+- [ ] Check the installed app at 150% and move it across displays of different scales.
+- [ ] On hardware, resume from sleep and continue the chat. On the VM, `powercfg /a` reports no standby state and no hibernation.
+- [ ] Check the fresh install on bare Windows 11 x64 and Arm64 with hardware graphics.

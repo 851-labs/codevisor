@@ -126,6 +126,26 @@ static bool forward(const wstring &program, const wstring &id) {
 
 using Environment = std::map<wstring, wstring>;
 
+// The app must launch with a Windows-only PATH. Only the server and its children
+// need the Git command. Never import the parent shell's directories or credentials.
+static void add_git(Environment &env) {
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        wchar_t folder[32768];
+        DWORD size = sizeof(folder);
+        if (RegGetValueW(hive, L"Software\\GitForWindows", L"InstallPath",
+                         RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, folder, &size) != ERROR_SUCCESS)
+            continue;
+        wstring path(folder);
+        if (path.size() < 3 || path[1] != L':' || path[2] != L'\\' || path.find_first_of(L";\"") != wstring::npos)
+            continue;
+        path += L"\\cmd";
+        DWORD attrs = GetFileAttributesW((path + L"\\git.exe").c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        env[L"PATH"] += L";" + path;
+        return;
+    }
+}
+
 // The unsigned rehearsal must not pick up a management server's profile or sign-ins.
 static Environment isolated(const wstring &base) {
     wchar_t windows[MAX_PATH], system[MAX_PATH];
@@ -133,8 +153,11 @@ static Environment isolated(const wstring &base) {
     if (!a || a >= MAX_PATH || !b || b >= MAX_PATH) return {};
     const wstring home = base + L"\\Profile";
     const wstring temp = home + L"\\Temp";
-    DWORD result = SHCreateDirectoryExW(nullptr, temp.c_str(), nullptr);
-    if (result != ERROR_SUCCESS && result != ERROR_ALREADY_EXISTS) return {};
+    // Common file dialogs start at the profile's Desktop even in a fresh local rehearsal.
+    for (const auto &dir : {temp, home + L"\\Desktop"}) {
+        DWORD result = SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+        if (result != ERROR_SUCCESS && result != ERROR_ALREADY_EXISTS) return {};
+    }
     return {
         {L"APPDATA", home}, {L"CODEVISOR_CLOUD_URL", L"http://127.0.0.1:1"},
         {L"CODEVISOR_DATA_DIR", base + L"\\Data"}, {L"CODEVISOR_LOGS_DIR", base + L"\\Logs"},
@@ -223,6 +246,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     DWORD pid = start(client, args, root, TRUE, env);
     if (!pid) return 5;
     env.erase(L"CODEVISOR_DESKTOP_ID");
+    add_git(env);
     env[L"CODEVISOR_BLOOD_RUNNER"] = root + L"\\libexec\\codevisor-runner.exe";
     DWORD server = start(root + L"\\bin\\codevisor-server.exe",
                  L"serve --host 127.0.0.1 --port 0 --direct-path disabled --app-owned 1 --owner-pid " + std::to_wstring(pid),

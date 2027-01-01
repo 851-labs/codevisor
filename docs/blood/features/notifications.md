@@ -24,7 +24,7 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) Keep archived chats and workspaces quiet, including a finish arriving as I archive. Only hear about an agent owned by another chat while I have that agent open.
 - [ ] (M) Hear just the chosen sound in another chat. In another app, get the banner, sound or both according to my switches, and neither with Chat notifications off.
 - [ ] (M) Get a single Notification Center alert on Mac, open the exact chat from it and clear it when read or replaced. (waits for client-mac-2)
-- [ ] (M) Get a single Windows toast, open the exact chat from it and clear it when read or replaced. (waits for client-windows)
+- [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry.
 - [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot, agent or split pane from a live banner.
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
 - [ ] (M) Keep my three switches and both sound choices after switching from Swift and after relaunch. Start with all three switches on in a new profile.
@@ -32,7 +32,8 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-settings)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test.
 - [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac-2)
-- [ ] (M) Import and preview short WAV, MP3, M4A, AIFF and CAF sounds on Windows. (waits for client-windows)
+- [x] (M) Import short WAV, MP3, M4A, AIFF and CAF sounds on Windows and invoke each preview. All five non-silent files survived relaunch. Settings rejected a six-second WAV.
+- [ ] Listen to each Windows preview on a desktop with an audio output.
 - [ ] (M) Start with no custom sounds, add two with the same name and remove one without losing the other. Check saved CAF files and Mac notification copies after relaunch and removal.
 - [ ] (S) See a useful error for empty, unreadable or over-five-second audio, or a failed save or removal. Keep my previous choice when an operation fails.
 - [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)

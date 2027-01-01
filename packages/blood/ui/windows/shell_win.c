@@ -5887,8 +5887,10 @@ uint64_t blood_ui_set_dock_icon_visible(uint64_t host, uint64_t visible) {
 uint64_t blood_ui_panel_has_key_focus(uint64_t host) {
     BORROW_SHELL(s, host);
     if (!s) return 0uLL;
-    if (s->headless || !s->is_panel || s->hidden || !s->hwnd) return 1uLL;
-    return (GetForegroundWindow() == s->hwnd) ? 1uLL : 0uLL;
+    if (s->headless) return 1uLL;
+    // Chat read receipts and banners also use this query for ordinary windows.
+    return s->hwnd && !s->hidden && IsWindowVisible(s->hwnd) && !IsIconic(s->hwnd)
+        && GetForegroundWindow() == s->hwnd;
 }
 
 // 33. blood_ui_panel_origin
