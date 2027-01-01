@@ -46,7 +46,7 @@ macs_are_free() {
     echo "Build waits for a Mac: ${build//$'\n'/, }"
     return 1
   fi
-  for workflow in check-client-blood-mac.yml check-server-blood-mac.yml check-updater-blood.yml; do
+  for workflow in check-client-blood-mac.yml check-client-pictures.yml check-server-blood-mac.yml check-updater-blood.yml; do
     checks="$(macs_of "$workflow" '"queued", "in_progress"')" || return 1
     if [[ -n "$checks" ]]; then taken=$((taken + $(wc -l <<<"$checks"))); fi
   done

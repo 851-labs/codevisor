@@ -60,13 +60,6 @@ jobs:
           call b.cmd test apps/client || exit /b 1
           call b.cmd test packages/blood/ui/authority packages/blood/ui/doc packages/blood/ui/handoff packages/blood/ui/render_plan packages/blood/ui/tokens || exit /b 1
           call b.cmd style || exit /b 1
-      - if: success() || failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: client-pictures-windows
-          path: build/pictures
-          if-no-files-found: ignore
-          retention-days: 7
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
     needs: [check]
