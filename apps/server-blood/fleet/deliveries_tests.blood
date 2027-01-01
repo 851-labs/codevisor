@@ -1,0 +1,25 @@
+namespace server.fleet
+
+test "requests before completion leave exactly one wakeup for that machine" {
+    let deliveries = Deliveries.new()
+    defer Deliveries.release(move deliveries)
+    let worker = deliveries.share()
+    defer Deliveries.release(move worker)
+    assert deliveries.on("one", .Requested) == .Start
+    assert deliveries.on("one", .Requested) == .Wait
+    assert deliveries.on("one", .Requested) == .Wait
+    assert deliveries.on("two", .Requested) == .Start
+    assert worker.on("two", .Finished) == .Wait
+    assert worker.on("one", .Finished) == .Rescan
+    assert deliveries.on("one", .Requested) == .Start
+    assert worker.on("one", .Finished) == .Wait
+}
+
+test "a request after completion starts its own worker" {
+    let deliveries = Deliveries.new()
+    defer Deliveries.release(move deliveries)
+    assert deliveries.on("one", .Requested) == .Start
+    assert deliveries.on("one", .Finished) == .Wait
+    assert deliveries.on("one", .Requested) == .Start
+    assert deliveries.on("one", .Finished) == .Wait
+}
