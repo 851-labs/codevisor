@@ -95,7 +95,12 @@ fn State.draw_branches(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
                     }
                     .Closed | .Reading(.Quiet(_)) | .Requested => {}
                 }
-                kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .CloseBranches)
+                v.row("actions", ui.Box { gap: kit.SPACE_S, justify: .End }) { mut v =>
+                    if s.branches is .Open { .. } {
+                        kit.button(mut v, "retry", "Reload Branches", kit.Button {}, p, .Branches)
+                    }
+                    kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .CloseBranches)
+                }
             }
         }
     }

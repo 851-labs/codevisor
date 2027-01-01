@@ -80,22 +80,19 @@ pub fn State.draw(
         match s.load {
             .Waiting | .Loading(.Quiet(_)) => {}
             .Loading(.Visible(_)) => kit.spinner(mut v, "loading", "Loading changes", 16.0, p)
-            .Offline(reason) => {
-                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Compare(s.mode))
-                empty("Offline · $reason", p, mut v)
+            .Offline(reason) | .Unavailable(reason) => {
+                let title = if s.load is .Offline(_) { "Offline" } else { "Couldn’t Load Changes" }
+                let page = kit.EmptyState { title, text: reason.clone(), action: "Try Again" }
+                kit.empty_state(mut v, "failed", page, p, .Some(.Compare(s.mode)), .None)
             }
             .NoRepository => empty("Not a Git repository", p, mut v)
             .MissingBranch => {
-                kit.button(mut v, "choose", "Choose Branch", kit.Button {}, p, .Branches)
-                empty("Branch unavailable", p, mut v)
+                let page = kit.EmptyState { title: "Branch unavailable", action: "Choose Branch" }
+                kit.empty_state(mut v, "missing", page, p, .Some(.Branches), .None)
             }
             .NoTurn => {
-                kit.button(mut v, "all", "Show Uncommitted Changes", kit.Button {}, p, .Compare(.Uncommitted))
-                empty("No agent turns yet", p, mut v)
-            }
-            .Unavailable(reason) => {
-                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Compare(s.mode))
-                empty(reason, p, mut v)
+                let page = kit.EmptyState { title: "No agent turns yet", action: "Show Uncommitted Changes" }
+                kit.empty_state(mut v, "turn", page, p, .Some(.Compare(.Uncommitted)), .None)
             }
             .Ready(files, _) => if files.is_empty() { empty("No changes · ${title(s.mode)}", p, mut v) } else {
                 let look = kit.list.RowsView {
