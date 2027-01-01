@@ -38,3 +38,5 @@ Related Swift tests include [PluginSetupModel](../../../packages/swift/Codevisor
 The machine picker scopes the list and switches. Opening a server reads its effective machine state, including the local override. A refused switch restores the previous value. Tools are read-only, as in Swift. The local OAuth handoff uses the server’s browser ticket. The settings page stays available for checking, cancelling or retrying when a browser window goes away without a callback.
 
 A potential extension beyond Swift would allow individual tools to be disabled. That requires enforcement at the gateway and an explicit policy for how a project or session inherits the setting.
+
+The custom server editor applies connection changes together on Save. Swift commits individual fields on blur, which can reconnect a server before the rest of a change is ready. Blood sends only changed fields and shows the names of saved headers and environment variables. Clearing a switch queues a removal until Save. Cancel discards it.

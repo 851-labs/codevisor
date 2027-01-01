@@ -37,7 +37,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
                 .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => "Removing…"
                 .SignIn(_, _) => "Opening browser…", .Detect(_) => "Checking sign-in options…",
                 .SignInOptions(_) => "Checking sign-in options…", .Details(_) => "Loading plugin…"
-                .Install(_, _) | .Create(_) => "Connecting…"
+                .Update(_, _) => "Saving…", .Install(_, _) | .Create(_) => "Connecting…"
                 .Disconnect(_) => "Signing out…", .Enable(_, _) => "Saving…"
             }
             page.body = .Loading(title)
@@ -176,6 +176,9 @@ priv fn server_page(p: Plugins, s: api.McpServer, m: client.workspaces.Machine) 
         row("connection", "Connection", .Buttons { status: status(s), buttons: [] }), enabled
         client.settings.rows.Row.open("tools", "Tools", .Words("${s.tool_count}"), Msg.Plugin(.Ask(.Tools(id.clone()))))
     ])
+    if editable(s) {
+        group.rows.push(client.settings.rows.Row.open("edit", "Connection Settings", .Quiet, Msg.Plugin(.Edit(id.clone()))))
+    }
     if s.catalog_id is .Some(_) {
         group.rows.push(client.settings.rows.Row.open(
             "accounts", "Accounts", .Quiet, Msg.Plugin(.Ask(.Accounts(id.clone())))

@@ -81,3 +81,44 @@ test "an older server returning the same account ID with a new identity asks bef
     p.on(.Ask(.Accounts("notes")))
     assert p.task is .Queued(.Accounts(_)) && p.screen is .Server(_)
 }
+
+priv fn custom_server() -> api.McpServer {
+    api.McpServer {
+        id: "scratch", name: "Scratch", kind: .Managed, can_edit: true, can_remove: true
+        transport: .Http, url: .Some("https://example.invalid/mcp"), args: [], header_names: .Some(["A", "B"])
+        enabled: true, auth_type: .Bearer, connection_state: .Connected, tool_count: 1, created_at: "", updated_at: ""
+    }
+}
+
+test "removing a saved header never resubmits its value or changes authentication" {
+    let p = Plugins.new()
+    p.servers = [custom_server()]
+    p.on(.Edit("scratch"))
+    p.on(.Keep("A", false))
+    p.on(.Keep("B", false))
+    p.on(.Keep("B", true))
+    p.on(.Submit)
+    assert p.task is .Queued(.Update(_, patch)) &&
+        patch == api.UpdateMcpServerRequest { remove_headers: .Some(["A"]) }
+}
+
+test "OAuth settings leave the server location and existing client untouched" {
+    let p = Plugins.new()
+    p.servers = [custom_server()]
+    p.on(.Edit("scratch"))
+    p.on(.Set(.Auth, "oauth"))
+    p.on(.Set(.Scopes, " read write "))
+    p.on(.Submit)
+    assert p.task is .Queued(.Update(_, patch)) &&
+        patch == api.UpdateMcpServerRequest { auth_type: .Some(.Oauth), oauth_scope: .Some("read write") }
+}
+
+test "only custom servers expose connection editing" {
+    let s = custom_server()
+    assert editable(s)
+    s.catalog_id = .Some("notes")
+    assert !editable(s)
+    s.catalog_id = .None
+    s.kind = .BrowserUse
+    assert !editable(s)
+}

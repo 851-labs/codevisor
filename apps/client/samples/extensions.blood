@@ -119,9 +119,30 @@ priv fn PluginQueue.answer(
         .Subscriptions => return .Ok(.Subscriptions(api.PluginEventSubscriptionsResponse { subscriptions: [] }))
         .SignIn(_, _) => return .Ok(.Browser)
         .Detect(_) => return .Ok(.Detected(api.McpAuthDetection { auth_type: .None, detail: "" }))
+        .Update(id, patch) => for item in mut p.items {
+            if item.id != id { continue }
+            if patch.url is .Some(url) { item.url = .Some(url.clone()) }
+            if patch.command is .Some(cmd) { item.command = .Some(cmd.clone()) }
+            if patch.args is .Some(args) { item.args = args.clone() }
+            if patch.auth_type is .Some(auth) { item.auth_type = auth.clone() }
+            if patch.oauth_scope is .Some(scopes) { item.oauth_scope = .Some(scopes.clone()) }
+            return .Ok(.Changed(item.clone()))
+        }
         .Create(d) => {
             let item = server("custom-${p.serial}", d.name, .Managed)
             item.catalog_id = .None
+            match d.target {
+                .Http(url, auth) => {
+                    item.url = .Some(url.clone())
+                    if auth is .OAuth { item.auth_type = .Oauth }
+                    item.oauth_scope = .Some(d.scopes.clone())
+                }
+                .Local(command, args) => {
+                    item.transport = .Stdio
+                    item.command = .Some(command.clone())
+                    item.args = [a.clone() for a in std.text.split(args, "\n") if !a.is_empty()]
+                }
+            }
             p.items.push(item.clone())
             return .Ok(.Changed(item))
         }

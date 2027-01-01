@@ -29,6 +29,7 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
                 account_id: if login is .Again(account, _) { .Some(account.clone()) } else { .None }
             })
             .Detect(url) => api.post_mcps_detect_auth(api.DetectMcpAuthRequest { url: url.clone() })
+            .Update(id, patch) => api.patch_mcp(id, patch)
             .Create(draft) => api.post_mcps(server_body(draft))
         }
     }
@@ -39,6 +40,8 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
 priv fn server_body(d: client.workspaces.ServerDraft) -> api.CreateMcpServerRequest {
     match d.target {
         .Http(url, auth) => api.CreateMcpServerRequest {
+            oauth_scope: if auth is .OAuth && !d.scopes.is_empty() { .Some(d.scopes.clone()) } else { .None }
+            oauth_client_id: if auth is .OAuth && !d.client_id.is_empty() { .Some(d.client_id.clone()) } else { .None }
             name: d.name.clone(), transport: .Http, url: .Some(url.clone())
             auth_type: match auth { .OAuth => .Some(.Oauth), .None => .Some(.None), .Automatic => .None }
         }
@@ -57,7 +60,7 @@ priv fn PluginQuestion.decode(
         .Status(_) | .Enable(_, _) => .Ok(.Enabled(reply.read<api.MachineMcpState>()?))
         .Details(_) => .Ok(.Details(reply.read<api.PluginCatalogEntry>()?))
         .SignInOptions(_) => .Ok(.Options(reply.read<api.PluginCatalogSignIn>()?))
-        .Install(_, _) | .Disconnect(_) | .Create(_) => .Ok(.Changed(reply.read<api.McpServer>()?))
+        .Install(_, _) | .Disconnect(_) | .Create(_) | .Update(_, _) => .Ok(.Changed(reply.read<api.McpServer>()?))
         .Tools(_) => .Ok(.Tools(reply.read<Vec<api.McpTool>>()?))
         .Accounts(_) => .Ok(.Accounts(reply.read<api.PluginAccountsResponse>()?))
         .Subscriptions => .Ok(.Subscriptions(reply.read<api.PluginEventSubscriptionsResponse>()?))

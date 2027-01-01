@@ -28,9 +28,11 @@ pub enum PluginUpdate {
 @derive(Eq) pub enum PluginAction {
     Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
-    Toggle(str), Retry, Add, Submit, Field(PluginField), Set(PluginField, str)
+    Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
 }
-@derive(Copy, Eq) pub enum PluginField { Search, Machine, Name, Transport, Url, Command, Arguments, Auth }
+@derive(Copy, Eq) pub enum PluginField {
+    Search, Machine, Name, Transport, Url, Command, Arguments, Auth, Scopes, ClientId
+}
 
 fn Plugins.machine(
     p: Plugins, machines: Vec<client.workspaces.Machine>
@@ -125,7 +127,10 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             p.screen = .Entry(entry.clone(), .Choose(info.oauth))
         }
         .Ok(.Changed(server)) => {
-            if q is .Install(_, .OAuth) { p.task = .Queued(.SignIn(server.id.clone(), .Server)) }
+            if (q is .Install(_, .OAuth)) || ((q is .Update(_, _) | .Create(_)) &&
+                server.auth_type is .Oauth && server.connection_state is .NeedsAuthorization) {
+                p.task = .Queued(.SignIn(server.id.clone(), .Server))
+            }
             p.screen = .Server(server.id.clone())
             p.servers.retain { s => s.id != server.id }
             p.servers.push(move server)
@@ -209,10 +214,21 @@ pub fn Plugins.on(mut p: Plugins, move a: PluginAction) {
             if q is .Accounts(id) && p.screen is .SignIn(_, _, .Mismatch(_, _)) { p.screen = .Server(id.clone()) }
             p.task = .Queued(q)
         }
+        .Edit(id) => for server in p.servers {
+            if server.id == id && editable(server) { p.screen = .Add(edit_server(server)) }
+        }
+        .Keep(name, keep) => if p.screen is .Add(d) && d.origin is .Existing(server, removed) {
+            let draft = d.clone()
+            let names = removed.clone()
+            names.retain { key => key != name }
+            if !keep { names.push(name) }
+            draft.origin = .Existing(server.clone(), names)
+            p.screen = .Add(draft)
+        }
         .Add => p.screen = .Add(client.workspaces.ServerDraft {})
         .Submit => if p.screen is .Add(draft) {
             let name = std.text.lower(std.text.trim(draft.name))
-            if p.servers.any({ s => std.text.lower(s.name) == name }) {
+            if draft.origin is .New && p.servers.any({ s => std.text.lower(s.name) == name }) {
                 p.task = .Invalid("A server already has that name.")
             } else { p.task = submit(draft) }
         }
@@ -235,6 +251,8 @@ priv fn Plugins.change(mut p: Plugins, field: PluginField, text: str) {
     let .Add(d) = p.screen else { return }
     let body = d.clone()
     match field {
+        .Scopes => body.scopes = std.text.trim(text)
+        .ClientId => body.client_id = std.text.trim(text)
         .Name => body.name = text.clone()
         .Transport => body.target = if text == "local" { .Local("", "") } else { .Http("", .Automatic) }
         .Url => if d.target is .Http(_, auth) { body.target = .Http(text.clone(), auth) }
@@ -257,15 +275,17 @@ priv fn submit(d: client.workspaces.ServerDraft) -> PluginTask {
             if !(url.starts_with("https://") || url.starts_with("http://")) || std.text.contains(url, "@") {
                 return .Invalid("Enter an HTTP or HTTPS address without account information.")
             }
-            if auth is .Automatic { return .Queued(.Detect(url.clone())) }
+            if d.origin is .New && auth is .Automatic { return .Queued(.Detect(url.clone())) }
         }
         .Local(command, _) => if std.text.trim(command).is_empty() { return .Invalid("Enter a command.") }
     }
+    if d.origin is .Existing(server, removed) { return changes(d, server, removed) }
     .Queued(.Create(d.clone()))
 }
 fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match a {
         .Field(field) => [.Plugin(.Set(field, given.text()))]
+        .Keep(name, _) => [.Plugin(.Keep(name.clone(), given.is_on()))]
         .Toggle(id) => [.Plugin(.Ask(.Enable(id.clone(), given.is_on())))]
         .Confirm(q) => {
             let title = if q is .Disconnect(_) {
@@ -285,10 +305,49 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             []
         }
         .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
-        | .Retry | .Submit => [.Plugin(a.clone())]
+        | .Retry | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }
 
 priv fn check_login(id: str, login: client.workspaces.Login) -> PluginTask {
     if login is .Server { .Queued(.Servers) } else { .Queued(.Accounts(id.clone())) }
+}
+
+fn editable(s: api.McpServer) -> bool {
+    s.can_edit && s.kind is .Managed && s.catalog_id is .None && (s.transport is .Http | .Stdio)
+}
+priv fn edit_server(s: api.McpServer) -> client.workspaces.ServerDraft {
+    let auth: client.workspaces.Authentication = match s.auth_type {
+        .None => .None, .Oauth => .OAuth, .Bearer | .Unrecognized(_) => .Automatic
+    }
+    let target: client.workspaces.McpTarget = if s.transport is .Stdio {
+        .Local((s.command ?? "").clone(), std.text.join(s.args, "\n"))
+    } else { .Http((s.url ?? "").clone(), auth) }
+    client.workspaces.ServerDraft {
+        name: s.name.clone(), scopes: (s.oauth_scope ?? "").clone(), origin: .Existing(s.clone(), []), target
+    }
+}
+priv fn changes(d: client.workspaces.ServerDraft, s: api.McpServer, removed: Vec<str>) -> PluginTask {
+    let patch = api.UpdateMcpServerRequest {}
+    match d.target {
+        .Http(url, auth) => {
+            if url != (s.url ?? "") { patch.url = .Some(url.clone()) }
+            if !removed.is_empty() { patch.remove_headers = .Some(removed.clone()) }
+            if auth is .OAuth {
+                if !(s.auth_type is .Oauth) { patch.auth_type = .Some(.Oauth) }
+                if d.scopes != (s.oauth_scope ?? "") { patch.oauth_scope = .Some(d.scopes.clone()) }
+                if !d.client_id.is_empty() { patch.oauth_client_id = .Some(d.client_id.clone()) }
+            }
+            if auth is .None && !(s.auth_type is .None) { patch.auth_type = .Some(.None) }
+        }
+        .Local(command, args) => {
+            if command != (s.command ?? "") { patch.command = .Some(command.clone()) }
+            if args != std.text.join(s.args, "\n") {
+                patch.args = .Some([a.clone() for a in std.text.split(args, "\n") if !a.is_empty()])
+            }
+            if !removed.is_empty() { patch.remove_env = .Some(removed.clone()) }
+        }
+    }
+    if patch == (api.UpdateMcpServerRequest {}) { return .Invalid("No changes to save.") }
+    .Queued(.Update(s.id.clone(), patch))
 }
