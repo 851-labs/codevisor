@@ -5,6 +5,7 @@ import CodevisorUI
 import CodevisorVoice
 import Observation
 import SwiftUI
+import os
 
 @MainActor
 @Observable
@@ -97,6 +98,7 @@ final class AppRuntime {
     do {
       let storage = try await ClientStorageBootstrap.openAsync(
         directory: CodevisorAppVariant.applicationSupportURL())
+      markAsOpened(storage.database)
       let runtime = Self.makeRuntime(
         serverAgent: serverAgent,
         storage: storage,
@@ -126,6 +128,15 @@ final class AppRuntime {
       }
     } catch {
       startupError = error.localizedDescription
+    }
+  }
+
+  private func markAsOpened(_ database: ClientDatabase) {
+    guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return }
+    do {
+      try UpdateGuard.live().markAsOpened(database, by: build)
+    } catch {
+      Log.updates.error("launch: the data has no mark of this version: \(String(describing: error), privacy: .public)")
     }
   }
 

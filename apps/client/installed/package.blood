@@ -7,9 +7,10 @@ Package {
         symbols: ["installed_*"]
         linux: Link { c_sources: ["linux/none.c"], c_flags: ["-std=c23"] }
         macos: Link {
-            c_sources: ["mac/app.m", "mac/crashes.c", "mac/server_agent.m"]
+            c_sources: ["mac/app.m", "mac/crashes.c", "mac/data.c", "mac/server_agent.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Werror"]
             frameworks: ["AppKit", "ServiceManagement"]
+            libs: ["sqlite3"]
         }
         windows: Link { c_sources: ["windows/none.c"], c_flags: ["-std=c23"] }
     }

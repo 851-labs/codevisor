@@ -1,7 +1,7 @@
 /// Codevisor as it is installed on this computer. `main` asks for it before it opens anything of the person:
 ///
 ///     let app = client.installed.App.find()
-///     let launch = client.installed.Launch.begin(move app)
+///     let launch = client.installed.Launch.begin(move app) ?? return 1
 ///
 /// It then runs `launch.run` beside the window, and `launch.close` at the end. A program that runs by itself, as
 /// `./b client` does, isn't installed and does none of it.
@@ -9,6 +9,9 @@ namespace client.installed
 
 /// How macOS answered when it was asked to run the server.
 @derive(Copy, Eq) pub enum AgentAnswer { Pending, Started, TurnedOff, Refused }
+
+/// What a full read of a database showed.
+@derive(Copy, Eq) pub enum Data { Missing, Whole, Damaged, Unreadable }
 
 /// What only the system can say or do about an installed app.
 pub shareable service Computer {
@@ -24,6 +27,9 @@ pub shareable service Computer {
     /// long or never happen. So nobody waits: `agent_answer` says how it went.
     fn start_agent(name: str)
     fn agent_answer() -> AgentAnswer
+    /// Reads all of a database once and changes nothing. Damage in the middle would otherwise show weeks later, when
+    /// the kept copy is gone.
+    fn look_at_data(path: str) -> Data
     /// Whether the app shows something, be it only its icon in the menu bar. The thread of the window answers, so it is
     /// never true for an app that hangs.
     fn has_window() -> bool
@@ -40,6 +46,7 @@ pub shareable extern service Native {
     fn is_own(process: i64) -> i64 = "installed_is_own"
     fn start_agent(name: [u8]) = "installed_start_agent"
     fn agent_answer() -> i64 = "installed_agent_answer"
+    fn look_at_data(path: [u8]) -> i64 = "installed_look_at_data"
     fn has_window() -> i64 = "installed_has_window"
     fn crash_quietly(path: [u8]) = "installed_crash_quietly"
     fn crash_as_usual() = "installed_crash_as_usual"
@@ -58,6 +65,9 @@ pub layer ThisComputer: Computer needs { Native } {
     fn agent_answer() -> AgentAnswer {
         match Native.agent_answer() { 1 => .Started, 2 => .TurnedOff, 3 => .Refused, _ => .Pending }
     }
+    fn look_at_data(path: str) -> Data {
+        match Native.look_at_data(path) { 0 => .Missing, 1 => .Whole, 2 => .Damaged, _ => .Unreadable }
+    }
     fn has_window() -> bool { Native.has_window() == 1 }
     fn crash_quietly(path: str) { Native.crash_quietly(path) }
     fn crash_as_usual() { Native.crash_as_usual() }
@@ -74,6 +84,8 @@ pub fn App.find() -> Option<App> needs { Computer, std.sys.Env } {
 /// Where its server keeps everything.
 pub fn App.data(a: App) -> str { "${a.home}/.codevisor/data" }
 pub fn App.cache(a: App) -> str { "${a.home}/Library/Caches/Codevisor/Client" }
+/// What the app itself keeps: settings, tabs and drafts.
+fn App.own_data(a: App) -> str { "${a.home}/Library/Application Support/Codevisor/client.sqlite" }
 fn App.update(a: App, name: str) -> str { "${a.home}/.codevisor/update/$name" }
 
 /// The Swift app makes this name out of `com.851labs.HerdMan`, its name for macOS.
