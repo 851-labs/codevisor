@@ -3,6 +3,7 @@ import { isoTimestamp } from "@codevisor/api"
 import { revisionRows } from "./common-rows.js"
 import { attempt } from "./errors.js"
 import { canonicalUuid } from "./ids.js"
+import { journaledNavigationChanges } from "./navigation-changes.js"
 import type { ServiceContext } from "./service-context.js"
 import type { CodevisorDatabaseService } from "./service.js"
 import { archiveSession, detachSession } from "./session-archive.js"
@@ -91,7 +92,7 @@ export const makeSessionAttentionService = (
   archiveSession: (rawId) =>
     attempt("archiveSession", () => {
       const id = canonicalUuid(rawId)
-      sqlite.transaction(() => archiveSession(sqlite, id, isoTimestamp()))()
+      return journaledNavigationChanges({ sqlite })((now) => archiveSession(sqlite, id, now))
     }),
   detachSession: (rawId) =>
     attempt("detachSession", () => {

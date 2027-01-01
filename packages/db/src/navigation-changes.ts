@@ -6,7 +6,7 @@ import { eventRows } from "./rows.js"
 import type { ServiceContext } from "./service-context.js"
 
 export const journaledNavigationChanges =
-  ({ sqlite }: ServiceContext) =>
+  ({ sqlite }: Pick<ServiceContext, "sqlite">) =>
   (update: (now: string) => void): ReadonlyArray<EventEnvelope> =>
     sqlite.transaction(() => {
       const cursor = latestEventId(sqlite)
