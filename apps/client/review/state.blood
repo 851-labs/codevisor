@@ -10,7 +10,7 @@ struct Comment { at: Anchor, body: str }
 enum Load {
     Waiting, Loading(client.workspaces.Wait), Offline(str)
     MissingBranch, NoTurn(Turn), NoRepository
-    Ready(Vec<client.workspaces.Change>, client.workspaces.Coverage, Watch), Unavailable(str)
+    Ready(Vec<client.workspaces.Change>, client.workspaces.Extent, Watch), Unavailable(str)
 }
 
 pub struct State {
@@ -178,7 +178,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if diff is .Unchanged { s.unchanged(id, mut cmds); return }
             let position = s.position(cmds.now())
-            let coverage: client.workspaces.Coverage = .Complete
+            let coverage: client.workspaces.Extent = .Complete
             let watch = Watch.Static
             if diff is .Compared(base, _, amount, token) {
                 if s.mode is .Branch { s.base = base.clone() }

@@ -14,9 +14,10 @@ pub struct Change {
     pub path: str, pub fingerprint: str, pub language: str, pub patch: Patch
     pub previous: Option<str> = .None
 }
+@derive(Copy, Eq) pub enum Extent { Complete, Truncated, FirstOf(i64) }
 pub enum Diff {
     Files(Vec<Change>), Unchanged
-    Compared(Option<str>, Vec<Change>, Coverage, str)
+    Compared(Option<str>, Vec<Change>, Extent, str)
     NoRepository, MissingBranch, NoTurn
 }
 

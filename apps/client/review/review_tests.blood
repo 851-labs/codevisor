@@ -211,3 +211,9 @@ test "context opens in steps and a changed rename keeps the previous path" {
     s.open(65, mut c)
     assert s.rows.count() == 91 && s.block(90).kind is .Code(0)
 }
+
+test "the scope counts every path and does not guess totals from older servers" {
+    assert comparison("Branch", 300, .FirstOf(312)) == "Branch · 300 of 312 files"
+    assert comparison("Staged", 300, .Truncated) == "Staged · more files omitted"
+    assert comparison("Staged", 0, .Complete) == "Staged"
+}

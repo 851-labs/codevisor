@@ -201,7 +201,7 @@ export const diffFiles = async (
   oldTree: string,
   newTree: string,
   env: NodeJS.ProcessEnv | undefined
-): Promise<{ readonly files: ReadonlyArray<GitDiffFile>; readonly truncated: boolean }> => {
+): Promise<{ readonly files: ReadonlyArray<GitDiffFile>; readonly totalFiles: number }> => {
   const raw = await gitBytes(
     "diff-tree",
     ["diff-tree", "-r", "-z", "-M", "--raw", oldTree, newTree],
@@ -221,5 +221,5 @@ export const diffFiles = async (
     env
   )
   const files = plans.map(({ change, tooLarge }) => projectReviewFile(change, tooLarge, contents))
-  return { files, truncated: changes.length > maxFiles }
+  return { files, totalFiles: changes.length }
 }

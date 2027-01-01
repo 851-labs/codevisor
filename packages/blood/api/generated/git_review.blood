@@ -102,6 +102,7 @@ impl std.Json for GitDiffFileOmitted {
     @std.Json(omit_empty: true) pub base: Option<str> = .None
     pub files: Vec<GitDiffFile>
     pub truncated: bool
+    @std.Json(omit_empty: true) pub total_files: Option<i64> = .None
     pub revision: str
     @std.Json(omit_empty: true) pub unchanged: Option<bool> = .None
 }

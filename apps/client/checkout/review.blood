@@ -57,7 +57,9 @@ priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure>
             language: text.Language.of_file(file.path).name(), patch: patch(file)
         })
     }
-    let coverage: client.workspaces.Coverage = if result.truncated { .Limited } else { .Complete }
+    let coverage: client.workspaces.Extent = if !result.truncated { .Complete }
+        else if result.total_files is .Some(n) && n > files.len().to_i64() { .FirstOf(n) }
+        else { .Truncated }
     .Ok(.Compared(result.base.clone(), move files, coverage, result.revision.clone()))
 }
 
