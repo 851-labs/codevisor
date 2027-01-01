@@ -1,0 +1,20 @@
+namespace client.pages
+
+test "a folder rename follows the open editor and its recent path without adding another tab" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "test" }, title: "Scratch", root: .Some("/sample")
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "a" }, title: "Terminal", content: .Terminal
+        }]
+    }
+    let s = State.new(w)
+    s.open_file("src/main.ts", true)
+    let _ = s.recent_files.record("src/main.ts")
+    let n = s.tabs.len()
+    s.renamed("src", "source")
+    assert s.focused_file() is .Some(file) && file == "source/main.ts"
+    assert s.recent_files.paths == ["source/main.ts"]
+    s.open_file("source/main.ts", true)
+    assert s.tabs.len() == n
+}

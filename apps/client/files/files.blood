@@ -24,19 +24,19 @@ pub struct State {
 }
 pub enum Msg {
     Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
-    Open(kit.tree.Opening), Upload, Chosen, Download, CopyPath, Dismiss
+    Open(kit.tree.Opening), Upload, Chosen, Download, Rename, CopyPath, Dismiss
     Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
-pub enum Out { Open(str, kit.tree.Opening) }
+pub enum Out { Open(str, kit.tree.Opening), Renamed(str, str) }
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
             shows_status_marks: false, empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
-            can_drag: false, can_rename: false, compacts_folders: true, keeps_order: true, row_height: 23.0
+            can_drag: false, compacts_folders: true, keeps_order: true, row_height: 23.0
         })
         matches: kit.tree.State.new("Matches", kit.tree.Options {
-            shows_status_marks: false, can_drag: false, can_rename: false, keeps_order: true, empty_text: "No Matches"
+            shows_status_marks: false, can_drag: false, keeps_order: true, empty_text: "No Matches"
         })
     }
 }
@@ -102,10 +102,11 @@ fn State.listed(
     }
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
-    if m is .Upload | .Download | .Dismiss {
+    if m is .Rename | .Upload | .Download | .Dismiss {
         if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) { return .None }
     }
     match move m {
+        .Rename => s.begin_name(mut cmds)
         .Open(how) => {
             let paths = s.visible().selected_ids()
             if paths.len() == 1 && !s.visible().is_folder(paths[0]) { return .Some(.Open(paths[0].clone(), how)) }
@@ -121,8 +122,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                         s.reopen.push(move path)
                     } else { s.load = .Waiting(.Directory(.Some(path))) }
                 }
+                .Some(.Renamed { id, name }) => s.request_name(id, name)
                 .Some(.Menu(_)) => s.menu(mut cmds)
                 .Some(.Opened { id, how }) => {
+                    if how is .Preview | .Peek { cmds.focus(s.visible().focus_id()) }
                     s.tree.mark_current(id)
                     return .Some(.Open(id, how))
                 }
@@ -213,6 +216,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Event(.Transferred(id, result)) => {
             if !(s.transfer is .Active(_, w) && w.id() == id) { return .None }
+            if s.transfer is .Active(.Rename(old, next), _) && result is .Ok(_) {
+                let from = old.clone()
+                let to = next.clone()
+                s.transfer = .Idle
+                s.renamed(from, to)
+                return .Some(.Renamed(move from, move to))
+            }
             s.transfer = match move result {
                 .Ok(text) => {
                     s.refresh_marks()
@@ -315,6 +325,7 @@ priv fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
         menu.item("Open in New Tab", .Open(.Keep))
         menu.line()
     }
+    if selected.len() == 1 { menu.item("Rename", .Rename) }
     menu.item("Upload…", .Upload)
     if s.visible().has_selection() {
         menu.item("Download", .Download)

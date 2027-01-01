@@ -4,6 +4,7 @@ namespace client.checkout
 pub enum DraftJob {
     Read(core.RequestId, str, str)
     Keep(core.RequestId, str, str, Option<client.workspaces.FileDraft>)
+    Moved(str, str, str)
     Flush(u64)
 }
 @derive(std.Json) struct Original {
@@ -54,6 +55,7 @@ fn run_drafts(end: std.sync.Channel<worker.WorkerEnd<DraftJob, client.workspaces
                     else { .Err(.Write) }
                 line.post(.Kept(id, move result))
             }
+            .Moved(machine, old, next) => relocate(folder, machine, old, next)
             .Flush(id) => line.mark_flushed(id)
         }
     }
@@ -63,4 +65,30 @@ test "the Swift file draft snapshot decodes with its saved text separate from it
     let json = r#"{"text":"new","base":{"content":"old","path":"a","size":3,"version":"v","writable":true}}"#
     assert (try std.json.decode<StoredDraft>(json)) is .Ok(d) && d.text == "new" && d.base.content == "old"
     assert draft_path("demo", "one", "a") != draft_path("demo", "two", "a")
+}
+
+/// A folder can contain drafts of files with no open pane. Only change keys belonging to this machine.
+priv fn relocate(folder: str, machine: str, old: str, next: str) needs { std.sys.Fs } {
+    let dir = "$folder/FileDrafts"
+    // Without a readable directory there is nothing to move. Leave any inaccessible copies where they are.
+    for entry in std.sys.Fs.list(dir) ?? [] {
+        if !entry.name.ends_with(".json") { continue }
+        let path = "$dir/${entry.name}"
+        // Unreadable or unfamiliar snapshots must stay intact for the app which created them.
+        let json = std.sys.Fs.read_text(path) ?? continue
+        let draft = std.json.decode<StoredDraft>(json) ?? continue
+        if draft_path(folder, machine, draft.base.path) != path { continue }
+        let file = client.workspaces.renamed_path(draft.base.path, old, next)
+        if file == draft.base.path { continue }
+        let to = draft_path(folder, machine, file)
+        // Don't replace an unrelated recovery copy at the destination.
+        if (try std.sys.Fs.exists(to)) is .Ok(false) {
+            draft.base.path = move file
+            let body = std.json.encode(draft)
+            if (try std.sys.Fs.write_atomic(to, std.bytes.of_str(body))) is .Ok(_) {
+                // If cleanup fails both copies contain the original edits.
+                let _ = try std.sys.Fs.remove(path)
+            }
+        }
+    }
 }

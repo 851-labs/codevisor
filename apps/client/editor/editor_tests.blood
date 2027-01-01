@@ -320,3 +320,19 @@ test "a recovered local draft and a newer disk version stay separate until the u
     s.on(.Adopt, mut c)
     assert s.buffer.to_str() == "theirs" && s.backup is .Due && !s.has_edits()
 }
+
+test "a file rename keeps the live cursor and undo stack while it checks the new path" {
+    let s = State.new("a")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("abc"))))), mut c)
+    s.on(.Place(1, ui.Mods {}), mut c)
+    s.on(.Insert("x"), mut c)
+    s.relocated("b")
+    assert s.path() == "b" && s.buffer.to_str() == "axbc" && s.carets[0].head == 2
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("abc"))))), mut c)
+    s.on(.Undo, mut c)
+    assert s.buffer.to_str() == "abc" && s.carets[0].head == 1
+}

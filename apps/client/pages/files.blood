@@ -50,3 +50,41 @@ fn State.reuse_editor(mut s: State, i: u64, j: u64, path: str) -> bool {
     s.open_file(path, true)
     true
 }
+
+/// A folder rename can change several open panes, plus files in the reopen and recent menus.
+pub fn State.renamed(mut s: State, old: str, next: str) {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if leaf.descriptor is .File { path } {
+                let target = client.workspaces.renamed_path(path, old, next)
+                if path == target { continue }
+                let parts = target.split("/")
+                let title = parts[parts.len() - 1]
+                leaf.content.relocated(target)
+                leaf.title = title.clone()
+                leaf.descriptor = .File { path: target.clone() }
+                if leaf.origin is .Shared(key) { s.edits.queue(key, .File(title.clone(), target.clone())) }
+            }
+        }
+    }
+    for item in mut s.recent {
+        if item.descriptor is .File { path } {
+            let target = client.workspaces.renamed_path(path, old, next)
+            if target == path { continue }
+            let parts = target.split("/")
+            item.title = parts[parts.len() - 1].clone()
+            item.descriptor = .File { path: move target }
+        }
+    }
+    for item in mut s.closed {
+        if item.file() is .Some(path) {
+            let target = client.workspaces.renamed_path(path, old, next)
+            if target != path { item.relocated(target) }
+        }
+    }
+    for i in 0..s.recent_files.paths.len() {
+        s.recent_files.paths[i] = client.workspaces.renamed_path(s.recent_files.paths[i], old, next)
+    }
+    s.device.changed()
+    s.refresh_strip()
+}

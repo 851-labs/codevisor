@@ -25,3 +25,10 @@ pub service Files {
     fn transfer(machine: MachineId, root: Option<str>, operation: Operation) -> core.RequestId
     fn take_events() -> Vec<FileEvent>
 }
+
+/// Only a complete path component moves. Renaming src must leave src-old alone.
+pub fn renamed_path(path: str, old: str, next: str) -> str {
+    if path == old { return next.clone() }
+    if path.starts_with("$old/") { return "$next${path[old.len()..]}" }
+    path.clone()
+}

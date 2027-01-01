@@ -99,7 +99,7 @@ pub fn main() -> u8 {
                     bot_server.Live(workers.bots)
                     checkout.LiveReview(workers.review)
                     checkout.LiveDocuments(workers.documents.drafts, workers.documents.requests)
-                    checkout.LiveFiles(workers.files, workers.transfers)
+                    checkout.LiveFiles(workers.files, workers.transfers, workers.documents.drafts)
                     mac_viewer.live.Live(workers.mac)
                     simulators.live.Live(workers.devices)
                     simulators.capture.Live(workers.shots)

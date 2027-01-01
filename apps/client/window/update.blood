@@ -285,13 +285,16 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.visit_child(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds)
             }
             if out is .Some(.Preview(items, at, from)) { s.on_preview(.Open(items.clone(), at, from), mut cmds) }
+            if out is .Some(.Renamed(old, next)) && s.page_index() is .Some(i) {
+                s.pages[i].renamed(old, next)
+            }
             if out is .Some(.Open(path, how)) && s.page_index() is .Some(i) {
                 if s.known.workspace(s.pages[i].id()) is .Some(w)
                     && move s.inspector.preview(w, path) is .Some((items, at, from)) {
                     return s.on_preview(.Open(move items, at, from), mut cmds)
                 }
                 s.pages[i].open_file(path, how is .Keep)
-                if !(how is .Peek) { s.go_to(.Page, mut cmds) }
+                if how is .Keep || s.panes.placement(.Inspector) is .Drawer { s.go_to(.Page, mut cmds) }
             }
         }
         .Panes(m) => s.panes.on(m, now)

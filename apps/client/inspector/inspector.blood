@@ -36,7 +36,8 @@ pub enum Out {
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
-    Open(str, kit.tree.Opening), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
+    Renamed(str, str), Open(str, kit.tree.Opening)
+    Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
     priv dots: AgentDots = .Idle(0)
     priv reader: history.State = .Closed
@@ -144,6 +145,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let out = cmds.scope({ (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut c =>
                 s.files.on(move msg, mut c)
             }
+            if out is .Some(.Renamed(old, next)) { return .Some(.Renamed(old.clone(), next.clone())) }
             if out is .Some(.Open(path, how)) { return .Some(.Open(path.clone(), how)) }
         }
     }

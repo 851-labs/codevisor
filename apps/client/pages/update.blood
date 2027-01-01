@@ -146,7 +146,8 @@ priv fn State.on_content(
     let tab = s.tabs[i].id.text.clone()
     let pane = s.tabs[i].leaves[j].pane
     // Loading a file removes the picker before its source field exists.
-    if m is .Editor(.Mounted(source, _, _)) && i == s.selected && j == s.tabs[i].focused_leaf() {
+    if m is .Editor(.Mounted(source, _, _)) && i == s.selected && j == s.tabs[i].focused_leaf()
+        && !(s.tabs[i].lifetime is .Preview) {
         cmds.focus(source)
     }
     if m is .Chat(.OpenRun(tool, title, placement)) {
