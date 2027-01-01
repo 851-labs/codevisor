@@ -88,7 +88,7 @@ pub fn State.new(chat: client.workspaces.ChatId) -> State {
     s.transcript.page.top = 28.0
     s.transcript.page.side_margins = 48.0
     s.transcript.page.column_width = 832.0
-    s.transcript.bottom_margin = 33.0
+    s.transcript.bottom_margin = 31.0
     s.transcript.has_browser_tab = false
     s
 }
