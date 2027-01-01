@@ -476,3 +476,26 @@ test "resetting a missing chat keeps the leaf and its neighbors without adding a
     assert !s.change_content(0, 0, "New Tab", .Empty, false)
     assert s.removals.len() == 1 && s.removals[0].id == "a"
 }
+
+test "the split header follows the matching chat through unread, waiting and idle" {
+    let chat = client.workspaces.ChatId { text: "side" }
+    let item = remote_tab("side")
+    item.harness = "codex"
+    item.content = .Chat { id: chat.clone(), attention: .Unread }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [item]
+    }
+    let s = State.new(w)
+    let p = kit.standard_palette(false)
+    let unread = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    assert unread.color == p.blue && unread.status == ", unread"
+    w.tabs[0].content = .Chat { id: chat.clone(), attention: .Approval }
+    s.reconcile(w, 1)
+    let waiting = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    assert waiting.color == p.red && waiting.status == ", waiting for approval"
+    w.tabs[0].content = .Chat { id: chat.clone(), attention: .None }
+    s.reconcile(w, 2)
+    let idle = s.tabs[0].leaves[0].header_icon(s.remote, p)
+    assert idle.status.is_empty() && idle.symbol == client.icons.for_harness("codex")
+}
