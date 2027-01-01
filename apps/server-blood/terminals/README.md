@@ -65,3 +65,14 @@ Tree shutdown can finish before either child exit or end of output. Repeated exi
 | Resuming           | Program restoration requested                    | Launch the integrated shell                                      |
 
 A Windows cursor position controls the terminal display independently. The stored resume format stays unchanged.
+
+## Watching shell resumes
+
+| State                       | Input                                             | Next state and effect                                                                 |
+| --------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| New terminal or shell ended | Initialize without integration or discard reports | Disabled. Ignore output and return no record                                          |
+| Either                      | Start an integrated shell                         | Watching with a fresh scanner and empty history                                       |
+| Watching                    | Shell output                                      | Decode reports. Ignore older messages and keep the existing process membership checks |
+| Watching                    | Valid record                                      | Replace that owner's record and retain up to 16 records                               |
+| Watching                    | Clear, rejection or invalid owner                 | Remove that owner's record under the existing ordering rules                          |
+| Watching                    | Save                                              | Select the latest live or recently exited owner without consuming its record          |
