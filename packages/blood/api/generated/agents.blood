@@ -124,6 +124,7 @@ impl std.Json for AgentState {
 }
 
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartAgentRequest {
+    @std.Json(omit_empty: true) pub client_action_id: Option<str> = .None
     pub prompt: str
     pub title: str
     @std.Json(omit_empty: true) pub checkout: Option<AgentCheckout> = .None

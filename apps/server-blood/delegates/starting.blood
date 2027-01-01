@@ -8,6 +8,28 @@ priv struct Placement { workspace: Option<str> = .None, worktree: Option<str> = 
 
 fn started_agent(app: server.app.App, request: server.values.Value, verified: Option<server.chats.AgentRef>) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let caller = caller_in(app, request, verified)?
+    let .Some(action) = request.owned("clientActionId") else { return start_for(app, request, caller)? }
+    let machine = if caller.creator is .Some(origin) { origin.machine.clone() } else { app.settings.id.clone() }
+    let agent = if caller.creator is .Some(origin) { origin.agent.clone() } else { "" }
+    app.in_lane("agent-start:$machine:$agent:$action", { =>
+        let key: Vec<sql.Val> = [sql.text(machine), sql.text(agent), sql.text(action)]
+        let saved = app.with_store({ mut store => store.db.row(READ_START, key)? })?
+        if saved is .Some(row) {
+            let result = server.values.parse_json_text(row.said("response")) ?? fail server.http.refused(500, "Invalid agent start receipt")
+            return Started { status: (result.number_of("status") ?? 201.0).to_u64().to_u16(), body: result.record("body") }
+        }
+        let started = start_for(app, request, caller)?
+        let record = server.values.object().with_number("status", started.status.to_u64()).with("body", started.body.clone())
+        key.push(sql.text(record.to_json()))
+        let _ = app.with_store({ mut store => store.db.run(SAVE_START, key)? })?
+        started
+    })?
+}
+
+priv const READ_START: str = "select response from agent_start_receipts where machine = ? and caller = ? and action = ?"
+priv const SAVE_START: str = "insert into agent_start_receipts(machine, caller, action, response) values (?, ?, ?, ?)"
+
+priv fn start_for(app: server.app.App, request: server.values.Value, caller: Caller) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let harness = server.text.either(request.owned("harness"), caller.harness) ?? fail server.http.refused(422, "Pass harness: a harness id from harnesses.list")
     let plan = sandbox_plan(harness, caller)
     if server.sandboxes.delegate_from_bot(app, request, plan)? is .Some(answer) { return started_elsewhere(answer) }

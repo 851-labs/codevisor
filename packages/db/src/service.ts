@@ -37,6 +37,7 @@ import type { SyncEntryRecord } from "@codevisor/sync"
 import Database from "better-sqlite3"
 import { Effect } from "effect"
 
+import type { AgentStartReceipts } from "./agent-start-receipts.js"
 import type { OpenAssistantText } from "./assistant-texts.js"
 import type { AutoResumeService } from "./auto-resume-service.js"
 import type { BotsService } from "./bot-rows.js"
@@ -110,6 +111,7 @@ export interface CodevisorDatabaseService
     McpServerRemovalService,
     AutoResumeService,
     FileStorageService,
+    AgentStartReceipts,
     FleetOutboxService,
     EventLogService,
     RunnerEventReceiptsService,

@@ -43,6 +43,7 @@ pub fn all_migrations() -> Vec<Migration> {
     steps.append_cloned(steps_122_122())
     steps.append_cloned(steps_123_123())
     steps.append_cloned(steps_124_124())
+    steps.append_cloned(steps_125_125())
     steps
 }
 

@@ -126,7 +126,7 @@ priv fn definition_2(name: str) -> str {
         "Skill" => r##"["o",["name","s"],["directoryName","s"],["description?","s"],["path","s"],["invalid?","b"]]"##,
         "SkillContent" => r##"["o",["content","s"]]"##,
         "SkillsList" => r##"["o",["dir","s"],["skills",["a","@Skill"]]]"##,
-        "StartAgentRequest" => r##"["o",["prompt","s"],["title","s"],["checkout?","@AgentCheckout"],["standalone?","b"],["harness?","s"],["model?","s"],["project?","s"],["labels?","@Labels"],["callerAgentId?","s"],["callerAgentMachineId?","s"],["callerDefaults?","@AgentCallerDefaults"],["sandbox?","s"]]"##,
+        "StartAgentRequest" => r##"["o",["clientActionId?","s"],["prompt","s"],["title","s"],["checkout?","@AgentCheckout"],["standalone?","b"],["harness?","s"],["model?","s"],["project?","s"],["labels?","@Labels"],["callerAgentId?","s"],["callerAgentMachineId?","s"],["callerDefaults?","@AgentCallerDefaults"],["sandbox?","s"]]"##,
         "StartGitAuthRequest" => r##"["o",["host","s"]]"##,
         "StartHarnessLoginRequest" => r##"["o",["methodId?","s"],["apiKey?","s"]]"##,
         "StartOpenCodeAuthRequest" => r##"["o",["methodId","s"],["inputs?",["r","s"]],["apiKey?","s"]]"##,

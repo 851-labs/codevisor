@@ -73,7 +73,8 @@ describe("starting a cloud sandbox's agent from the machine of the agent that as
           title: "Fix flake",
           checkout: "project",
           harness: "codex",
-          project: "remote-project"
+          project: "remote-project",
+          clientActionId: "sandbox:remote-project"
         },
         sessionId: "parent-agent"
       }

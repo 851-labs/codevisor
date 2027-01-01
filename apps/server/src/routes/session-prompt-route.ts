@@ -10,6 +10,7 @@ import type {
   PromptSource
 } from "@codevisor/api"
 import { PromptRequest } from "@codevisor/api"
+import type { CodevisorDatabaseService } from "@codevisor/db"
 
 import { cancelDeferredArchivesFor } from "../deferred-archives.js"
 import { archivedChatRefusal, HttpFailure, readSchema, run, writeJson } from "../server-context.js"
@@ -34,27 +35,49 @@ import {
 type EnqueuePrompt = (text: string, origin: PromptOrigin) => Promise<PromptQueueItem>
 
 export const sendPrompt = async (route: RouteContext, sessionId: string): Promise<boolean> => {
-  const { services, routeState, request, response } = route
+  const { services, request, response } = route
   const summary = await run(services.db.getSessionSummary(sessionId))
   refuseArchivedSession(await archivedChatRefusal(services, summary, "sending a prompt"))
 
   const payload = await readSchema(request, PromptRequest)
+  const sentByAgent = verifiedSender(route, payload)
   const actionKey = actionIdKey(sessionId, payload.clientActionId)
+  const send = () => deliverOnce(route, sessionId, payload, sentByAgent, actionKey)
+  if (actionKey === undefined) return writeAccepted(response, await send())
+
+  const active = sending.get(services.db) ?? new Map<string, Promise<unknown>>()
+  sending.set(services.db, active)
+  const running = active.get(actionKey)
+  if (running !== undefined) return writeAccepted(response, await running)
+  const pending = send().finally(() => active.delete(actionKey))
+  active.set(actionKey, pending)
+  return writeAccepted(response, await pending)
+}
+
+const sending = new WeakMap<CodevisorDatabaseService, Map<string, Promise<unknown>>>()
+
+const deliverOnce = async (
+  route: RouteContext,
+  sessionId: string,
+  payload: PromptRequestBody,
+  sentByAgent: AgentRef | undefined,
+  actionKey: string | undefined
+): Promise<unknown> => {
+  const { services, routeState } = route
   if (payload.clientActionId !== undefined) {
     const existing = await savedActionResult(services, sessionId, payload.clientActionId)
-    if (existing !== undefined) return writeAccepted(response, existing)
+    if (existing !== undefined) return existing
   }
 
   await refuseWhileUpdating(services, routeState, sessionId)
   /* v8 ignore next 3 */
   if (promptActionPending(routeState, actionKey)) {
-    return writeAccepted(response, { accepted: true, sessionId })
+    return { accepted: true, sessionId }
   }
 
   const attachments = payload.attachments ?? []
   await requireKnownAttachments(services, attachments)
   const attribution = await verifiedAttribution(services, sessionId, payload.attribution)
-  const sentByAgent = verifiedSender(route, payload)
   const bot = await botForChat(services, sessionId)
   refuseAgentMessageToBot(bot, sentByAgent, sessionId)
   markPromptActionPending(routeState, actionKey)
@@ -73,11 +96,10 @@ export const sendPrompt = async (route: RouteContext, sessionId: string): Promis
     await saveActionResult(services, sessionId, payload.clientActionId, "prompt", result)
   }
 
-  writeJson(response, 202, result)
   void drainQueueQuietly(route, sessionId).finally(() =>
     clearPromptActionPending(routeState, actionKey)
   )
-  return true
+  return result
 }
 
 const refuseArchivedSession = (refusal: string | undefined): void => {

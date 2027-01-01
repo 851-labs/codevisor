@@ -63,6 +63,20 @@ const callerIn = async (
 }
 
 describe("POST /v1/agents with a sandbox profile", () => {
+  it("returns one sandbox for concurrent starts and a retry after the answer was lost", async () => {
+    const { harness, startAgent } = await sandboxServer()
+    const start = () => startAgent({ sandbox: "profile-1", clientActionId: "first" })
+    const responses = await Promise.all([start(), start(), start(), start()])
+    await harness.machines.settled()
+    const retry = await start()
+    expect(retry.status).toBe(202)
+    expect(responses.map((response) => response.body)).toEqual(Array(4).fill(retry.body))
+    expect(await harness.machines.list()).toHaveLength(1)
+    expect(harness.toolCalls.filter((call) => call.tool === "codevisor.agents.start")).toHaveLength(
+      1
+    )
+  })
+
   it("answers at once with the new sandbox, then starts the agent on it for the caller", async () => {
     const { harness, caller, startAgent } = await sandboxServer()
 

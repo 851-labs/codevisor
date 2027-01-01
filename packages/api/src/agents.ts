@@ -121,6 +121,7 @@ export const AgentCallerDefaults = Schema.Struct({
 export type AgentCallerDefaults = typeof AgentCallerDefaults.Type
 
 export const StartAgentRequest = Schema.Struct({
+  clientActionId: Schema.optional(Schema.String),
   prompt: Schema.String,
   title: Schema.String,
   checkout: Schema.optional(AgentCheckout),

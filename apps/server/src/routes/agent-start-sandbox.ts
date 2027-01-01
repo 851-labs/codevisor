@@ -7,8 +7,9 @@ import type {
 
 import { CloudSandboxError } from "../infra/cloud-sandbox-client.js"
 import type { SandboxSettings } from "../infra/sandbox-settings.js"
-import { HttpFailure, run, writeJson } from "../server-context.js"
+import { HttpFailure, run } from "../server-context.js"
 import { matchesProject } from "./agent-start-project.js"
+import type { StartResult } from "./agent-start-result.js"
 import type { RouteContext } from "./route-context.js"
 import { setupPublisher } from "./sandbox-creation.js"
 
@@ -23,7 +24,7 @@ export const startAgentOnSandbox = async (
   route: RouteContext,
   request: StartAgentRequest & { readonly sandbox: string },
   plan: SandboxAgentPlan
-): Promise<boolean> => {
+): Promise<StartResult> => {
   const service = route.services.sandboxes
   if (service === undefined) throw new HttpFailure(501, "Sandboxes are unavailable here")
 
@@ -44,8 +45,7 @@ export const startAgentOnSandbox = async (
     profileId: profile.id,
     state: sandbox.state
   }
-  writeJson(route.response, 202, started)
-  return true
+  return { status: 202, body: started }
 }
 
 const profileMatching = (
@@ -107,7 +107,7 @@ export const startAgentOnCloudSandbox = async (
   route: RouteContext,
   request: StartAgentRequest,
   plan: CloudSandboxAgentPlan
-): Promise<boolean> => {
+): Promise<StartResult> => {
   const cloud = route.services.sandboxes?.cloud
   if (cloud === undefined) throw new HttpFailure(501, "Sandboxes are unavailable here")
   const model = request.model ?? plan.callerModel
@@ -136,8 +136,7 @@ export const startAgentOnCloudSandbox = async (
   if (plan.callerSessionId !== undefined && typeof sandboxId === "string") {
     cloud.startAgentWhenReady?.(sandboxId)
   }
-  writeJson(route.response, answer.status, answer.body)
-  return true
+  return { status: answer.status, body: answer.body }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

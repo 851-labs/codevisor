@@ -4,6 +4,13 @@ pub const DEFAULT_DELIVERY: str = "steer"
 priv const NOT_ITS_VIEW: str = "That app view doesn't belong to this chat"
 
 fn send_prompt(app: server.app.App, chat: str, payload: server.values.Value, caller: Option<server.chats.AgentRef>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if payload.owned("clientActionId") is .Some(action) {
+        return app.in_lane("prompt:$chat:$action", { => offer_prompt(app, chat, payload, caller)? })?
+    }
+    offer_prompt(app, chat, payload, caller)?
+}
+
+priv fn offer_prompt(app: server.app.App, chat: str, payload: server.values.Value, caller: Option<server.chats.AgentRef>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let session = server.sessions.summary_of(app, chat)?
     if server.sessions.archived_refusal(app, session, "sending a prompt")? is .Some(reason) { fail server.http.refused(409, reason) }
     let action = payload.owned("clientActionId")
