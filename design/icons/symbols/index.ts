@@ -1,7 +1,7 @@
 import type { Draw, Drawings, Icon } from "../source/icon.ts"
 import { penOf } from "../source/pen.ts"
 import { actions } from "./actions.ts"
-import { agents } from "./agents.ts"
+import { agents, claudeCode } from "./agents.ts"
 import { arrows } from "./arrows.ts"
 import { messages } from "./chats.ts"
 import { connections } from "./connections.ts"
@@ -40,7 +40,8 @@ const drawings: ReadonlyArray<Icon> = [
   ...keys,
   ...pointers,
   ...agents,
-  ...things
+  ...things,
+  claudeCode
 ]
 
 const withStroke =

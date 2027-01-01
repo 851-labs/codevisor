@@ -3,8 +3,8 @@ namespace client.composer
 
 priv const PAD: f32 = 12.0
 priv const INSET: f32 = 6.0
-priv const GAP: f32 = 10.0
-priv const SIDE: f32 = 26.0
+priv const GAP: f32 = 12.0
+const SIDE: f32 = 26.0
 priv const RADIUS: f32 = PAD + SIDE / 2.0
 priv const TOP: f32 = PAD + INSET
 priv const CHROME: f32 = TOP * 2.0 + GAP + SIDE
@@ -84,14 +84,16 @@ pub fn State.draw(
             }
             let left = PAD
             if s.host is .Connected(_) {
-                let attach = kit.IconButton { side: SIDE, role: .Ghost, opens_menu: true }
+                let attach = kit.IconButton {
+                    side: SIDE, role: .Ghost, opens_menu: true, symbol_size: 14.0, symbol_weight: ui.SYMBOL_MEDIUM
+                }
                 kit.place(mut v, "attach", ui.Rect.new(PAD, y, SIDE, SIDE)) { mut v =>
-                    kit.icon_button(mut v, "add", "Attach", .Paperclip, attach, p, .File(.Open))
+                    kit.icon_button(mut v, "add", "Attach", client.icons.Icon.Add.symbol(), attach, p, .File(.Open))
                 }
                 room = std.num.max(0.0, room - SIDE - 4.0)
                 left += SIDE + 4.0
             }
-            let config = ui.Rect.new(left, y + 3.0, room, SIDE)
+            let config = ui.Rect.new(left, y, room, SIDE)
             kit.place(mut v, "configuration", config) { mut v =>
                 s.draw_picker(room, p, mut v)
             }
@@ -113,7 +115,7 @@ pub fn State.draw(
 priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let text = c.text_rect(h)
     if s.editor.text.is_empty() && !s.composing() {
-        let _ = v.paint_text(PROMPT, ui.PaintText { at: text, font: c.look.font, color: p.on_glass().secondary })
+        let _ = v.paint_text(PROMPT, ui.PaintText { at: text, font: c.look.font, color: p.tertiary })
     }
     kit.place(mut v, "text", text) { mut v =>
         let field = v.scope_id().child("editor").child("text")
@@ -127,9 +129,10 @@ priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui
 priv fn draw_main_button(action: MainAction, p: kit.Palette, mut v: ui.View<Msg>) {
     let is_enabled = action != .None
     let on = ui.clamp01(v.spring("on", if is_enabled { 1.0 } else { 0.0 }, p.scaled_motion(motion.SNAP)))
-    let fill = ui.Color.mix_srgb(p.ink(0.12), p.accent, on)
+    let fill = ui.Color.mix_srgb(p.secondary.scale_alpha(0.08), p.accent.scale_alpha(0.9), on)
     let style = v.style(ui.Style {
         corners: .Circle, bg: .Some(fill), focus_for: v.scope_id().child("main")
+        hover_bg: if is_enabled { .Some(p.accent) } else { .None }
         pressed_bg: .Some(ui.Color.mix_srgb(fill, p.ink(1.0), if is_enabled { 0.15 } else { 0.0 }))
     })
     v.stack("main", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE), style }) { mut v =>
@@ -138,9 +141,10 @@ priv fn draw_main_button(action: MainAction, p: kit.Palette, mut v: ui.View<Msg>
         v.describe_name(if action is .Stop { "Stop" } else { "Send" })
         v.describe(if is_enabled { 0 } else { ui.DISABLED }, "")
         let icon = if action is .Stop { client.icons.Icon.Stop } else { client.icons.Icon.Send }
-        let ink = ui.Color.mix_srgb(p.ink(0.35), ui.Color.srgb(255, 255, 255, 1.0), on)
+        let disabled = p.disabled_label(p.secondary, fill, 0.375)
+        let ink = ui.Color.mix_srgb(disabled, ui.Color.srgb(255, 255, 255, 1.0), on)
         v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.system_symbol("symbol", icon.symbol().name(), 20.0, 13.0, ui.SYMBOL_SEMIBOLD, .Color { color: ink })
+            v.system_symbol("symbol", icon.symbol().name(), 20.0, 12.0, ui.SYMBOL_BOLD, .Color { color: ink })
         }
     }
 }
