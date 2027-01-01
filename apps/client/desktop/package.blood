@@ -3,6 +3,7 @@ Package {
     name: "client.desktop"
     caps: []
     deps: [
+        Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "client.mac_viewer" }
         Dep { name: "client.mac_viewer.controls", allow_ffi: true }
         Dep { name: "client.desktops" }, Dep { name: "client.workspaces" }

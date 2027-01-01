@@ -26,12 +26,16 @@ test "View only, letterboxes and stale pixels never pass a click to the host" {
     click(mut s, 300.0, 150.0)
     let requests = s.take_requests()
     assert requests.len() == 1 && requests[0] is .Pointer(1, 400, 300)
+    send(mut s, .Clipboard("first"))
+    send(mut s, .Clipboard("second"))
+    assert s.clipboard == .Some("second")
     send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 0 }))
     click(mut s, 300.0, 150.0)
     assert s.take_requests().is_empty()
     send(mut s, .Connection(.Failed(.TakenOver(.None))))
     click(mut s, 300.0, 150.0)
-    assert s.picture is .Some(_) && s.take_requests().is_empty()
+    send(mut s, .Clipboard("late"))
+    assert s.picture is .None && s.clipboard is .None && s.take_requests().is_empty()
 }
 
 test "retry on another machine preserves the selected Mac display" {

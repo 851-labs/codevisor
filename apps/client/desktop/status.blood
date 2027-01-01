@@ -1,0 +1,61 @@
+namespace client.desktop
+
+fn State.draw_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let label = v.style(ui.Style { font: p.centered(.Body), color: .Some(p.label) })
+    let quiet = v.style(ui.Style { font: p.centered(.Body), color: .Some(p.secondary) })
+    let style = v.style(ui.Style { bg: .Some(p.content_background) })
+    let pad = ui.Insets { left: 24.0, right: 24.0, top: 24.0, bottom: 24.0 }
+    let box = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad, style }
+    let button = kit.Button { size: .Regular }
+    v.col("desktop", box) { mut v =>
+        v.col("status", ui.Box { w: .Fill, max_w: 380.0, gap: 12.0, align: .Center }) { mut v =>
+            match s.connection {
+                .Off => kit.button(mut v, "open", "Connect", button, p, .Connect)
+                .Connecting { .. } | .Reconnecting { .. } => {
+                    let status = match s.connection {
+                        .Reconnecting { tries, .. } => "Reconnecting… (attempt $tries)"
+                        .Connecting { stage: .StartingHost, .. } => "Starting screen sharing…"
+                        .Connecting { stage: .ConnectingMedia, .. } => "Connecting to video…"
+                        .Connecting { stage: .WaitingForVideo, .. } => "Waiting for video…"
+                        .Connecting { stage: .Handshake, .. } => "Negotiating…"
+                        .Connecting { stage: .ReachingHost, .. } => "Connecting…"
+                        .Live { .. } | .Off | .Failed(_) => ""
+                    }
+                    kit.spinner(mut v, "progress", status, 16.0, p)
+                    v.text("status", status, label)
+                    kit.button(mut v, "cancel", "Cancel", button, p, .Stop)
+                }
+                .Failed(reason) => {
+                    let takeover = reason is .TakenOver(_) | .InUse(_)
+                    let why = match reason {
+                        .TakenOver(.Some(name)) => "Now viewing on $name."
+                        .StoppedOnHost => "Sharing was stopped on this computer."
+                        .NoVideo => "Connected, but no picture arrived."
+                        .KeptDropping => "The connection keeps dropping."
+                        .InUse(.Some(name)) => "In use on $name."
+                        .TakenOver(.None) | .InUse(.None) => "In use on another device."
+                        .DisplayAsleep => "The display is asleep."
+                        .SessionSwitched => "Another user is logged in."
+                        .NoDisplay => "There’s no display to share."
+                        .NothingToView(message) => message.clone() ?? "There’s nothing to show yet."
+                        .PermissionMissing => "Screen recording permission is missing."
+                        .UpdateNeeded => "Update Codevisor on the remote computer."
+                        .UnsupportedOnThisDevice => "This device can’t show the desktop."
+                        .NetworkBlocked => "Couldn’t open a video connection."
+                        .CantReach => "Couldn’t reach screen sharing."
+                        .Unclassified(message) => message.clone() ?? "Couldn’t connect to the desktop."
+                    }
+                    let icon = client.icons.Icon.Warning.symbol().name()
+                    v.system_symbol("warning", icon, 26.0, 26.0, ui.SYMBOL_REGULAR, .Color { color: p.secondary })
+                    v.decorative()
+                    v.text("reason", why, quiet)
+                    if s.transport is .Vnc { kit.button(mut v, "manage", "Desktop Setup", button, p, .Stop) }
+                    let action = if takeover { "View Here" }
+                        else if reason is .StoppedOnHost { "Connect" } else { "Retry" }
+                    kit.button(mut v, "retry", action, button, p, .Connect)
+                }
+                .Live { .. } => {}
+            }
+        }
+    }
+}

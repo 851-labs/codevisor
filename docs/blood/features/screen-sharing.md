@@ -22,13 +22,11 @@
 - [ ] (M) Copy text both ways automatically when I enable Shared Clipboard. Today Receive Copies only listens for Mac changes. Keep private items out and stop on loss of control.
 - [ ] (M) Send and get text between separate machines, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
 - [ ] (L) Copy images and formatted content as well as text up to 32 MiB, without copying local file references. Check a large transfer with a Mac. waits for client-mac
-- [ ] (S) Check manual Send and Get against the clipboard inside a running Linux desktop, including changes made there.
 - [ ] (M) Fit a Mac display to my window, follow window resizes and tell me why resizing is unavailable or refused. waits for client-mac
 - [ ] (S) Use Apps, Mission Control and Show Desktop on a real Mac, including when I first need to request control. waits for client-mac
 - [ ] (M) Honor my customized screenshot shortcuts and check local and remote capture on Mac and Windows. waits for client-mac and client-windows
 - [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it.
 - [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
-- [ ] (S) Check the Linux reconnect, View Here and stopped screens against Swift after a real interruption, takeover and stop.
 - [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
 - [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-mac
 - [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-mac
@@ -103,6 +101,14 @@ The test measures key send to the first changed decoded picture. The viewer meas
 | Linux, view only                     | Linux, control                                            |
 | ------------------------------------ | --------------------------------------------------------- |
 | ![View only](screens/linux-view.png) | ![Controlling a test terminal](screens/linux-control.png) |
+
+### Linux connection and clipboard checks
+
+Use a private VNC socket and two viewers with separate profiles. Break the socket twice during a control session. The reconnect view shows progress and the attempt number, then returns to View Only after a fresh frame. Request control on both viewers in turn. The displaced viewer offers View Here. Stop sharing on the host while the other viewer is connected. It offers Connect and stays stopped until asked. No previous picture, cursor or clipboard text should survive these transitions.
+
+The status pane follows Swift’s 24-point inset, 12-point spacing and 380-point text width. It keeps Cancel while waiting and Desktop Setup on Linux errors so a user can back out or repair the host without closing the window.
+
+For manual clipboard checks, run the viewer and the remote X11 desktop on separate disposable displays. With Control granted, copy text on the viewer and choose Send Clipboard. Read the remote CLIPBOARD selection with `xclip -selection clipboard -out`. Change it on the remote display, choose Get Clipboard and check the local selection for the new value. Use the windowed client so the test reads both real selections.
 
 ### Switching tabs
 
