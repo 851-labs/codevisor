@@ -48,11 +48,19 @@ After relaunch, opening the pending transcript entry returned focus to the same 
 
 Starting or resuming a goal waits for confirmation that the harness left plan mode. This happens on submission so cancelling an edit leaves the previous mode alone. Refusing the mode change sent no goal. Retry changed mode and then sent the objective once. Offline, reconnect and update guards are covered by tests. Bot conversations use a separate composer without the model commands.
 
+## Setup in a turn
+
+A Computer Use or Chrome request with a transcript entry offers Set Up and Not Now there. Only the matching chat, machine and pending request can open its sheet or decline. A request without an entry still opens its sheet when the chat becomes visible. Completed and declined entries no longer offer actions.
+
+On Linux, a test agent and the scratch server’s automation broker exercised both sheets, Escape, declining directly from the turn and reloading the resulting history. The broker returned false for Computer Use and dismissed for Chrome. The Chrome prompt was simulated on a machine without Chrome. The client showed the missing browser and Check Again. A second scratch server emitted plugin requests and connection changes. The matching card changed to Connected and stayed connected on reload. A missing catalog entry showed an error in Settings.
+
+The server’s current `plugin_setup` event is a nonblocking offer. Its broker reports requested immediately and later notifies the original chat on connection. The protocol exposes pending and connected, with no decline call. Sending a question cancellation for a setup ID could affect the wrong interaction.
+
 ## Left
 
-- [ ] (M) Allow or decline Computer Use from the requesting turn, see which permissions are missing and return the actual result to the agent. This waits for client-control.
-- [ ] (M) Connect Chrome from the question, open Extensions, the extension folder or the Web Store, and see how to remove a conflicting extension. Report connection, refusal or unavailability back to the turn. This waits for client-control.
-- [ ] (L) Set up or connect a requested plugin, choose Not Now or see why it’s unavailable. Show an existing connection and send the outcome to the right turn. This waits for client-plugins.
+- [ ] (S) Grant Accessibility and Screen Recording from the requesting chat on a Mac and see the agent continue. (waits for client-control on a Mac)
+- [ ] (M) Finish connecting Chrome through Extensions, the extension folder or the Web Store. Remove a conflicting copy and see the requesting turn change to connected. (waits for a machine with Chrome)
+- [ ] (M) Finish a requested plugin connection from its setup page and see the reply in the requesting chat. Choose Not Now to decline a plugin request. (waits for client-plugins and server support for declining)
 
 ## Swift references
 
