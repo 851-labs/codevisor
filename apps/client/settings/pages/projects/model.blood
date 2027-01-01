@@ -131,6 +131,17 @@ pub fn Projects.sources(s: Projects, picking: Option<client.workspaces.MachineId
     move copies
 }
 
+/// Search one detail page per repository, including the folder paths on every linked machine.
+fn Projects.add_places(s: Projects, mut out: Vec<client.settings.places.Place>) {
+    let seen: Set<str> = Set.new()
+    for h in s.hosts {
+        for p in h.items() {
+            let group = project_group(p)
+            if seen.insert(group.clone()) { out.push(.Project(move group)) }
+        }
+    }
+}
+
 fn Projects.detail_title(s: Projects, group: str) -> str {
     for h in s.hosts {
         if h.items().find({ p => project_group(p) == group }) is .Some(p) { return p.name.clone() }

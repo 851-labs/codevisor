@@ -57,3 +57,17 @@ test "choose another machine’s project for setup without moving the draft" {
         assert !d.shows("Set Up Project…") && d.shows("Run location")
     }
 }
+
+test "settings search follows a folder and the copy action to the project detail" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Projects }))
+        for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.send_msg(.Settings(.Search("code/emojis")))
+        rest(mut d)
+        assert title(d) == "emojis" && d.shows("Copy Folder Path on This Mac")
+        d.send_msg(.Settings(.Search("copy folder ledger")))
+        rest(mut d)
+        assert title(d) == "ledger"
+    }
+}
