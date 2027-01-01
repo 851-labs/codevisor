@@ -39,7 +39,12 @@ Without a window there are no traffic lights, and nothing of the desktop comes t
 
 Only what is listed here may look different. Add a line with the reason when you decide on one.
 
-| Where             | Difference                                           | Reason                                                                      |
-| ----------------- | ---------------------------------------------------- | --------------------------------------------------------------------------- |
-| Without a window  | no traffic lights and no round corners of the window | macOS draws them                                                            |
-| Sidebar side tabs | A disclosure can fold the side tabs of a workspace.  | People with many open workspaces can shorten the list without closing tabs. |
+On Windows, use the same Swift pictures to check layout, sizes and order in both themes. Until the dark pictures are replaced, read dark colors from the Swift view. If a picture is missing, read sizes and colors from the view too.
+
+| Where             | Difference                                                       | Reason                                                                      |
+| ----------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Without a window  | no traffic lights and no round corners of the window             | macOS draws them                                                            |
+| Sidebar side tabs | A disclosure can fold the side tabs of a workspace.              | People with many open workspaces can shorten the list without closing tabs. |
+| Windows fonts     | Letter shapes and ink can differ. Keep line heights and spacing. | DirectWrite draws Inter and JetBrains Mono.                                 |
+| Windows title bar | Minimize, maximize or restore, and close sit at the top right.   | Windows users expect them there and use maximize for Snap Layouts.          |
+| Windows glass     | Blur and tint can differ within the same bounds.                 | Windows and macOS blend the backdrop differently.                           |
