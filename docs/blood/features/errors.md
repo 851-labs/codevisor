@@ -30,6 +30,12 @@ General uses Swift’s two switch titles and order. The sample starts with both 
 
 Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest timestamp so an existing opt-out wins. `ErrorReporter.swift` suppresses a repeated error, keeps at most three entries and dismisses errors after ten seconds. `ReportedError.swift` separates expected interruptions from failures. `Diagnostics.swift` names the storage, terminal and relaunch errors. The Swift SDK disables automatic hang tracking. Blood adds a five-second window check to diagnose stalls without collecting input.
 
+## Failed writes
+
+A local write failure is different from a refusal. Only a supported local preference that fails to persist, or a failure to save onboarding, can trigger this report. Reject unsupported choices, system refusals and errors saving consent. Never forward the reason or the setting. If opening the profile fails, consent is unknown and reporting stays off.
+
+During a reporting session the window captures one write failure trace in memory and leaves the crash file free. The worker sends it to the trial receiver after checking for revocation. It drops a failed attempt because the store itself may be unavailable. Repeated write failures do not produce more events in that session. The user can retry the failed save independently.
+
 ## What can travel
 
 - Use fixed action names and failure types. Never pass a message, key press, URL, log line, request, thread name, file, memory dump, user or machine identifier to the reporter. Swift also disables automatic breadcrumbs, tracing, network capture, logging and default personal information.
