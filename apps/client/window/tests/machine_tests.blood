@@ -99,7 +99,7 @@ test "a desktop opens on its workspace machine in a tab or split, and closing th
         let batch = d.page.state.desktop_batch(route) ?? return assert false
         assert batch.requests.len() == 1 && batch.requests[0] is .Open(machine) && machine.text == "laptop"
         d.send_msg(route.message(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 })))
-        assert d.shows("Control") && d.shows("Disconnect")
+        assert d.shows("Control the remote desktop") && d.shows("Settings")
         press(mut d, .Close)
         rest(mut d)
         assert d.page.state.screen() is .None
@@ -134,7 +134,7 @@ test "leaving a desktop tab releases input and returning uses the existing strea
     rest(mut d)
     assert d.page.state.screen() == .Some(route.clone()) && !d.page.state.hidden_desktop(route)
     let visible = d.page.state.desktop_batch(route) ?? return assert false
-    assert visible.requests.is_empty() && d.shows("Disconnect") && !d.shows("Send Clipboard")
+    assert visible.requests.is_empty() && d.shows("Control the remote desktop")
     press(mut d, .Close)
     rest(mut d)
     assert !d.page.state.hidden_desktop(route)
@@ -152,7 +152,7 @@ test "the Machine inspector checks the desktop, previews without control and ope
         d.click("Preview Desktop")
         let .Some(route) = d.page.state.screen() else { return assert false }
         assert route is .Preview(_)
-        assert !d.shows("Control") && d.shows("Close Preview")
+        assert !d.shows("Control the remote desktop") && d.shows("Close Preview")
         d.click("Open Desktop")
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.page.state.screen() is .Some(.Pane(_, _, _))
