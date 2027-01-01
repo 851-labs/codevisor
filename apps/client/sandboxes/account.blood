@@ -51,6 +51,7 @@ pub fn Size.cost(size: Size) -> str {
 }
 @derive(Copy, Eq) pub enum Power { Running, Paused, Waking }
 @derive(Eq) pub struct Account {
+    pub eligible_hosts: Vec<str> = []
     pub access: Access = .Disabled
     pub providers: Vec<Provider> = []
     pub instances: Vec<Instance> = []

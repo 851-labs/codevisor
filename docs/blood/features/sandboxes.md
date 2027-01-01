@@ -104,3 +104,8 @@ simulates a refused save and preserves existing sign-ins.
 
 A client attached to a scratch server starts with consent and an empty simulated
 account. The preconfigured Orchard account is part of the sample app.
+
+When a provider reports success but the workspace has not appeared after 30 seconds,
+New Chat offers Check Connection. It keeps watching for the same workspace and chat
+even if the original host disappears. This avoids starting another machine or sending
+the first message twice when the device list arrives late.

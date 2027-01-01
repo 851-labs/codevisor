@@ -131,3 +131,7 @@ fn State.profile_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 pub fn State.reload_sandboxes(mut s: State) {
     if s.progress is .Editing { s.profiles = .Initial }
 }
+
+fn State.can_choose_checkout(s: State, known: client.workspaces.Snapshot) -> bool {
+    s.place is .Host && !(s.host(known) is .Some(m) && m.kind is .Sandbox)
+}

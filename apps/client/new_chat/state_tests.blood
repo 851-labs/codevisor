@@ -212,3 +212,19 @@ test "checkout failure suggests a remedy without repeating remote output" {
     assert checkout_error("No space left on device").contains("disk space")
     assert checkout_error("Permission denied").contains("access")
 }
+
+test "waiting for a reported workspace follows only its own chat after the source goes away" {
+    let known = client.samples.snapshot()
+    let s = State.new()
+    let w = known.workspaces[0].id.clone()
+    let .Chat { id, .. } = known.workspaces[0].tabs[0].content else { return assert false }
+    let chat = id.clone()
+    s.machine = .Some(client.workspaces.MachineId { text: "removed" })
+    provide { client.samples.Everything } {
+        s.progress = .Remote(Prompt { text: "Hello" }, w.clone(), client.workspaces.ChatId { text: "other" })
+        assert s.ask(known, true) is .None
+        s.progress = .Unlinked(Prompt { text: "Hello" }, w.clone(), chat.clone())
+        assert s.ask(known, true) is .Some(.Sent(space, agent)) && space == w && agent == chat
+        assert client.chats.Chats.take_events().is_empty()
+    }
+}

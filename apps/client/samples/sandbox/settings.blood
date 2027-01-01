@@ -7,6 +7,7 @@ fn initial_account() -> client.sandboxes.Account {
     } for p in orchard_profiles()]
     client.sandboxes.Account {
         access: .Enabled
+        eligible_hosts: ["laptop", "studio"]
         providers: [client.sandboxes.Provider { id: "orchard", name: "Orchard", host: .Cloud, profiles }]
         instances: [client.sandboxes.Instance {
             id: "demo", workspace: "Review search results", provider: "orchard", profile: "small"
