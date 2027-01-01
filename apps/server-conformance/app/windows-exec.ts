@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from "node:fs"
-import { basename, dirname } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { expect } from "vitest"
 
@@ -19,6 +19,7 @@ export const checkLongCommands = async (url: string, home: string) => {
     expect(request.status).toBe(200)
     const result = shaped<{ outputPath: string }>(await request.json())
     expect(existsSync(result.outputPath + ".ps1")).toBe(false)
+    expect(readdirSync(join(home, "tmp")).filter((file) => file.endsWith(".ps1"))).toEqual([])
     return result
   }
   const ran = await execute('[Console]::Write("long \u2713 " + $text.Length)\nexit 7', 30000)

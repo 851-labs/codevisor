@@ -2,9 +2,9 @@ namespace server.tasks
 
 priv const INLINE_LIMIT_BYTES: u64 = 14000
 
-fn windows_script(task: Task) -> Option<str> {
+fn windows_script(task: Task) -> Option<str> needs { std.sys.ProcSys, std.sys.Random } {
     if task.command.text.len <= INLINE_LIMIT_BYTES { return .None }
-    .Some("${task.output_path}.ps1")
+    .Some(server.files.join(server.files.temporary_folder(), "codevisor-exec-${server.files.unique_name()}.ps1"))
 }
 
 fn windows_script_command(path: str, text: str) -> str needs { server.files.Access, std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
