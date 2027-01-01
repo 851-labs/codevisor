@@ -126,3 +126,30 @@ test "a patch after a step changes only its own message" {
     assert after.parts.len() == 3 && after.parts[1] is .Did(step) && step.id == "c"
     assert said_text(after) == ["First", "Second"]
 }
+
+test "parallel calls finish out of order without duplicating a call or dropping its input" {
+    let h = hearing(page(1, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let call = r#"{"sessionUpdate":"tool_call","kind":"execute","toolCallId":"a","rawInput":{"command":"ls"},"title":"List files","status":"in_progress","stateRevision":2}"#
+    let _ = h.hear("session.output", call)
+    let _ = h.hear("session.output", call.replace("\"a\"", "\"b\""))
+    let end = r#"{"sessionUpdate":"tool_call_update","toolCallId":"a","rawOutput":"missing","status":"failed","exitCode":2,"stateRevision":3}"#
+    let _ = h.hear("session.output", end)
+    let _ = h.hear("session.output", call)
+    let .Turn(turn) = h.shown.items[0] else { assert false; return }
+    assert turn.parts.len() == 2 && turn.progress is .Running(.Working(_))
+    let .Did(step) = turn.parts[0] else { assert false; return }
+    assert step.summary == "ls" && step.output == "missing" && step.stage is .Failed { exit: .Some(2), .. }
+}
+
+test "a child that arrives first waits under its parent and ignores stale updates" {
+    let t = client.chats.Turn { id: "t", progress: .Running(.Thinking) }
+    let child = Said {
+        tool_call_id: .Some("a"), parent_tool_call_id: .Some("p"), state_revision: .Some(3), title: .Some("List files")
+    }
+    assert child.apply_tool(mut t)
+    let parent = Said { tool_call_id: .Some("p"), title: .Some("Inspect"), kind: .Some("agent") }
+    assert parent.apply_tool(mut t)
+    child.state_revision = .Some(2)
+    assert !child.apply_tool(mut t)
+    assert t.parts.len() == 1 && t.parts[0] is .Did(step) && step.title == "Inspect" && step.children.len() == 1
+}

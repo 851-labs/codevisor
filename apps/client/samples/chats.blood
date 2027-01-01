@@ -6,6 +6,12 @@ pub layer Chats: client.chats.Chats {
     fn open(_machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
         desk.with { mut d => d.tell(chat, .Whole(sample_chat(chat.text))) }
     }
+    fn load_details(chat: client.workspaces.ChatId, item: str) {
+        let all = sample_chat(chat.text)
+        for one in move all.items {
+            if one.id() == item { desk.with { mut d => d.tell(chat, .Item(move one)) }; return }
+        }
+    }
     fn load_earlier(chat: client.workspaces.ChatId) {
         let older = [turn("older $i", [SEARCH.clone()], .Ended { seconds: 30 }) for i in 0..20]
         desk.with { mut d => d.tell(chat, .Earlier { items: move older, has_earlier: false }) }

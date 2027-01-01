@@ -1,0 +1,113 @@
+/// A turn gets its older steps in one change, even if several pages were needed.
+namespace client.chats.live
+
+fn load_details(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, item: str
+) needs { api.Transport, client.calls.Addresses, worker.Wake } {
+    let place = worker.shared_lock(state).with {
+        (mut l) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, Option<i64>)> =>
+        let place = l.state.place_of(number)
+        if !apply_details(mut l, number, item, .Start) { return .None }
+        place
+    }
+    let (machine, chat, _) = place ?? return
+    let result = match client.calls.Addresses.address(machine) {
+        .Err(reason) => ChangeOfDetails.Failed(reason.message())
+        .Ok(at) => read_details(at, chat.text, item)
+    }
+    worker.shared_lock(state).with { mut l => let _ = apply_details(mut l, number, item, move result) }
+}
+
+priv enum ChangeOfDetails { Start, Failed(str), Ready(i64, Vec<Said>) }
+
+priv fn read_details(at: api.Address, chat: str, item: str) -> ChangeOfDetails needs { api.Transport } {
+    let query = api.GetSessionTranscriptDetailsQuery {}
+    let entries: Vec<Said> = []
+    let seen: Set<str> = Set.new()
+    let cursor: i64 = 0
+    loop {
+        let request = api.get_session_transcript_details(chat, item, query)
+        let page = match api.Transport.send(at, request).read<api.TranscriptItemDetails>() {
+            .Err(e) => return .Failed(e.message())
+            .Ok(page) => move page
+        }
+        if page.item_id != item { return .Failed("These steps belong to another turn.") }
+        if query.after is .None { cursor = page.event_cursor }
+        for entry in page.entries {
+            let said = entry.payload.read<Said>() ?? continue
+            said.state_position = .Some(entry.position)
+            said.state_revision = .Some(entry.revision)
+            entries.push(move said)
+        }
+        let .Some(next) = page.next_after else { break }
+        if !seen.insert(next.clone()) { return .Failed("The machine repeated a page of steps.") }
+        query.after = .Some(next.clone())
+    }
+    .Ready(cursor, move entries)
+}
+
+/// Closing and reopening a chat gives it a new number. Refreshing its transcript drops the loading state.
+priv fn apply_details(
+    mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64, item: str, move change: ChangeOfDetails
+) -> bool needs { worker.Wake } {
+    let i = l.state.index_of(number) ?? return false
+    let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return false }
+    let changed = r.apply_details(item, move change)
+    l.state.followed[i].record = .Some(move r)
+    if move changed is .Some(next) {
+        post(l, l.state.followed[i].chat, [.Item(move next)])
+        return true
+    }
+    false
+}
+
+priv fn Record.apply_details(mut r: Record, item: str, move change: ChangeOfDetails) -> Option<client.chats.Item> {
+    let i = r.items.find_index({ one => one.id() == item }) ?? return .None
+    let .Turn(old) = r.items[i] else { return .None }
+    let turn = old.clone()
+    match move change {
+        .Start => {
+            if turn.details is .Loading | .Here { return .None }
+            turn.details = .Loading
+        }
+        .Failed(reason) => {
+            if !(turn.details is .Loading) { return .None }
+            turn.details = .Failed(move reason)
+        }
+        .Ready(cursor, entries) => {
+            if !(turn.details is .Loading) { return .None }
+            merge_entries(mut turn, entries, r.cursor > cursor)
+            turn.details = .Here
+        }
+    }
+    r.items[i] = .Turn(move turn)
+    .Some(r.items[i].clone())
+}
+
+fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
+    for said in entries {
+        match said.session_update ?? "" {
+            "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
+            "agent_message_patch" | "agent_message_chunk" => {
+                if said.parent_tool_call_id is .Some(_) { continue }
+                let id = said.message_id ?? continue
+                let revision = said.state_revision ?? 0
+                let message = client.chats.Message {
+                    id: id.clone(), revision, position: said.state_position ?? 0, text: (said.text ?? "").clone()
+                }
+                let at = turn.parts.find_index({ p => p is .Said(m) && m.id == id })
+                if at is .Some(i) && turn.parts[i] is .Said(old) {
+                    if old.revision > revision || newer && old.revision == revision { continue }
+                    message.attachments = old.attachments.clone()
+                    turn.parts[i] = .Said(move message)
+                } else { turn.parts.push(.Said(move message)) }
+            }
+            _ => {}
+        }
+    }
+    turn.parts.sort_by({ a, b => position(a).cmp(position(b)) })
+}
+
+priv fn position(part: client.chats.Part) -> i64 {
+    match part { .Said(m) => m.position, .Did(step) => step.position }
+}

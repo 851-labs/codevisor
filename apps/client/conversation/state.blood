@@ -32,7 +32,7 @@ pub struct State {
 }
 enum Ask {
     Send { text: str, attachments: Vec<client.chats.Attachment>, from: Option<transcript.TypedPosition> }
-    Stop, LoadEarlier, Retry(str), Discard(str)
+    Stop, LoadEarlier, Details(str), Retry(str), Discard(str)
 }
 
 pub enum Msg {
@@ -79,6 +79,7 @@ pub fn State.ask(
         .Send { text, attachments, .. } =>
             return .Some(.Sent { id: client.chats.Chats.send(s.chat, text, attachments) })
         .Stop => client.chats.Chats.stop(s.chat), .LoadEarlier => client.chats.Chats.load_earlier(s.chat)
+        .Details(item) => client.chats.Chats.load_details(s.chat, item)
         .Retry(prompt) => client.chats.Chats.retry(s.chat, prompt)
         .Discard(prompt) => client.chats.Chats.discard(s.chat, prompt)
     }

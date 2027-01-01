@@ -30,6 +30,9 @@ pub fn run_worker(
                         if move following.try_remove(i) is .Some(task) { std.tasks.Task.cancel(move task) }
                     }
                 }
+                .LoadDetails(chat, item) => if number_of(state, chat) is .Some(number) {
+                    asking.push(fork { load_details(number, state, item) })
+                }
                 .LoadEarlier(chat) => if number_of(state, chat) is .Some(number) {
                     asking.push(fork { load_earlier(number, state) })
                 }

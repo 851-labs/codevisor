@@ -9,8 +9,6 @@ struct Record {
     cursor: i64 = 0
     /// The messages that can still grow.
     growing: Vec<Written> = []
-    /// The tool call that the turn is at, by its id.
-    step: str = ""
     /// When the turn began, in milliseconds, or 0.
     began: i64 = 0
 }
@@ -46,7 +44,10 @@ priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
     }
     let parts: Vec<client.chats.Part> = []
     if !i.text.is_empty() || !attachments.is_empty() {
-        parts.push(.Said(client.chats.Message { id: message_id(i), text: i.text.clone(), attachments }))
+        parts.push(.Said(client.chats.Message {
+            id: message_id(i), text: i.text.clone(), attachments
+            revision: i.text_revision ?? 0, position: i.text_position ?? 0
+        }))
     }
     let seconds = match (i.started_at, i.ended_at) {
         (.Some(from), .Some(to)) => seconds_between(milliseconds(from), milliseconds(to)), _ => 0
@@ -82,7 +83,7 @@ priv fn end_of(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds
 priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
 
 /// The fields of an event about a chat that show here.
-@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Said {
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Said {
     chat_item_id: Option<str> = .None
     /// The turn that goes on after a prompt that came in the middle.
     assistant_item_id: Option<str> = .None
@@ -95,6 +96,13 @@ priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
     generation: Option<i64> = .None
     parent_tool_call_id: Option<str> = .None
     tool_call_id: Option<str> = .None
+    kind: Option<str> = .None
+    raw_input: Option<api.Json> = .None
+    raw_output: Option<api.Json> = .None
+    exit_code: Option<i64> = .None
+    state_revision: Option<i64> = .None
+    state_position: Option<i64> = .None
+    detail_resource: Option<api.TranscriptBodyResource> = .None
     title: Option<str> = .None
     status: Option<str> = .None
     turn_state: Option<str> = .None
@@ -141,7 +149,6 @@ priv fn Record.turn_index(mut r: Record, said: Said) -> Option<u64> {
 }
 priv fn Record.begin_turn(mut r: Record, id: str) {
     r.growing = []
-    r.step = ""
     r.items.push(.Turn(client.chats.Turn { id: id.clone(), progress: .Running(.Thinking) }))
 }
 priv fn Record.end_turn(
@@ -201,18 +208,25 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
 }
 /// Something that the agent says or does.
 priv fn Record.take_output(mut r: Record, said: Said, mut changes: Vec<client.chats.Change>) {
-    // What a subagent does is in the details of its call.
+    let tool = said.session_update is .Some("tool_call" | "tool_call_update")
+    if tool {
+        let i = r.turn_index(said) ?? return
+        let .Turn(turn) = r.items[i] else { return }
+        let next = turn.clone()
+        if !said.apply_tool(mut next) { return }
+        if next.progress is .Running(activity) && said.parent_tool_call_id is .None {
+            let active = active_tool(next)
+            if active is .Some(title) { next.progress = .Running(.Working(title)) }
+            else if activity is .Working(_) { next.progress = .Running(.Thinking) }
+        }
+        r.items[i] = .Turn(move next)
+        changes.push(.Item(r.items[i].clone()))
+        return
+    }
     if said.parent_tool_call_id is .Some(_) { return }
     let activity: client.chats.Activity = match said.session_update ?? "" {
         "agent_message_patch" | "agent_message_chunk" => .Writing
         "agent_thought_chunk" => .Thinking
-        "tool_call" | "tool_call_update" => {
-            let id = said.tool_call_id ?? return
-            match said.status ?? "in_progress" {
-                "pending" | "in_progress" => { r.step = id.clone(); .Working((said.title ?? "Working").clone()) }
-                _ => if r.step == id { .Thinking } else { return }
-            }
-        }
         "question" => .WaitingForAnswer, "question_resolved" => .Thinking
         _ => return
     }
@@ -234,6 +248,11 @@ priv fn Record.write(mut r: Record, mut turn: client.chats.Turn, said: Said) -> 
     let .Said(current) = std.mem.replace(mut turn.parts[at], .Said(move message)) else { return false }
     let known = r.growing.find_index({ w => w.message == current.id }) ?? r.growing.len()
     if known == r.growing.len() { r.growing.push(Written.of(id, current.text, 0)) }
+    if said.state_revision is .Some(revision) {
+        if revision < current.revision { turn.parts[at] = .Said(move current); return false }
+        current.revision = revision
+    }
+    if said.state_position is .Some(position) { current.position = position }
     current.id = id.clone()
     r.growing[known].message = id.clone()
     // A server before patches sends only what is new.

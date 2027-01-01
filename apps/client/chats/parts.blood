@@ -17,6 +17,9 @@ namespace client.chats
     pub title: str
     pub kind: StepKind
     pub stage: StepStage
+    pub revision: i64 = 0
+    pub position: i64 = 0
+    pub output: str = ""
     pub summary: str = ""
     pub bodies: Vec<Body> = []
     pub children: Vec<Step> = []

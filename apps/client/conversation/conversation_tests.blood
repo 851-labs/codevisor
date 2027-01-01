@@ -300,3 +300,26 @@ test "add to chat inserts the source at the caret after marked text commits and 
         assert d.page.state.composer.text() == "ab"
     }
 }
+
+test "the work and the command have independent disclosures" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let t = client.chats.Turn { id: "result", progress: .Ended { seconds: 8 }, parts: [
+            .Did(client.chats.Step {
+                id: "command", title: "Run tests", kind: .Command, stage: .Failed { reason: "", exit: .Some(1) }
+                summary: "test", output: "Expected 2"
+            })
+            .Said(client.chats.Message { id: "end", text: "One test failed." })
+        ] }
+        say(mut d, .Item(.Turn(t)))
+        d.advance_ms(1000)
+        d.press_with_keyboard("Worked for 8s")
+        d.advance_ms(500)
+        d.press_with_keyboard("Run tests")
+        d.advance_ms(500)
+        assert d.page.state.transcript.visible_ids().contains(row_id("result", "tool command"))
+        d.click("Worked for 8s")
+        d.advance_ms(500)
+        assert !d.page.state.transcript.visible_ids().contains(row_id("result", "tool command"))
+    }
+}
