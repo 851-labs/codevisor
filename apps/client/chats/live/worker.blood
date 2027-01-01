@@ -17,6 +17,7 @@ pub fn run_worker(
         let numbers: Vec<u64> = []
         let following: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let asking: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let request: u64 = 0
         while jobs.next() is .Some(job) {
             asking = without_finished(move asking)
             match job {
@@ -31,7 +32,12 @@ pub fn run_worker(
                     }
                 }
                 .LoadDetails(chat, item) => if number_of(state, chat) is .Some(number) {
-                    asking.push(fork { load_details(number, state, item) })
+                    request += 1
+                    let ticket = request
+                    let started = worker.shared_lock(state).with { mut l =>
+                        start_details(mut l, number, item, ticket)
+                    }
+                    if started { asking.push(fork { load_details(number, state, ticket) }) }
                 }
                 .LoadEarlier(chat) => if number_of(state, chat) is .Some(number) {
                     asking.push(fork { load_earlier(number, state) })

@@ -83,7 +83,7 @@ priv fn work_row(t: client.chats.Turn, seconds: u64) -> Option<transcript.Row> {
     let notes: Vec<transcript.WorkStep> = []
     match t.details {
         .Here => {}
-        .OnServer | .Loading => notes.push(transcript.WorkStep { note: "Loading steps…" })
+        .OnServer | .Loading(_) => notes.push(transcript.WorkStep { note: "Loading steps…" })
         .Failed(reason) => notes.push(transcript.WorkStep { detail: "$reason\nReopen to try again." })
     }
     for part in t.parts[..earlier] {

@@ -1,24 +1,42 @@
 /// A turn gets its older steps in one change, even if several pages were needed.
 namespace client.chats.live
 
-fn load_details(
-    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, item: str
-) needs { api.Transport, client.calls.Addresses, worker.Wake } {
-    let place = worker.shared_lock(state).with {
-        (mut l) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, Option<i64>)> =>
-        let place = l.state.place_of(number)
-        if !apply_details(mut l, number, item, .Start) { return .None }
-        place
+fn start_details(
+    mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64, item: str, ticket: u64
+) -> bool needs { worker.Wake } {
+    apply_details(mut l, number, item, .Start(ticket))
+}
+
+priv fn destination(
+    hub: Hub, number: u64, ticket: u64
+) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, str)> {
+    let chat = hub.followed[hub.index_of(number) ?? return .None]
+    let .Some(r) = chat.record else { return .None }
+    for item in r.items {
+        if item is .Turn(turn) && turn.details == .Loading(ticket) {
+            return .Some((chat.machine.clone(), chat.chat.clone(), turn.id.clone()))
+        }
     }
-    let (machine, chat, _) = place ?? return
+    .None
+}
+
+fn load_details(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, ticket: u64
+) needs { api.Transport, client.calls.Addresses, worker.Wake } {
+    let place = worker.shared_lock(state).with { l => destination(l.state, number, ticket) }
+    let (machine, chat, item) = place ?? return
     let result = match client.calls.Addresses.address(machine) {
         .Err(reason) => ChangeOfDetails.Failed(reason.message())
         .Ok(at) => read_details(at, chat.text, item)
     }
-    worker.shared_lock(state).with { mut l => let _ = apply_details(mut l, number, item, move result) }
+    worker.shared_lock(state).with { mut l =>
+        if destination(l.state, number, ticket) is .Some(_) {
+            let _ = apply_details(mut l, number, item, move result)
+        }
+    }
 }
 
-priv enum ChangeOfDetails { Start, Failed(str), Ready(i64, Vec<Said>) }
+priv enum ChangeOfDetails { Start(u64), Failed(str), Ready(i64, Vec<Said>) }
 
 priv fn read_details(at: api.Address, chat: str, item: str) -> ChangeOfDetails needs { api.Transport } {
     let query = api.GetSessionTranscriptDetailsQuery {}
@@ -66,16 +84,16 @@ priv fn Record.apply_details(mut r: Record, item: str, move change: ChangeOfDeta
     let .Turn(old) = r.items[i] else { return .None }
     let turn = old.clone()
     match move change {
-        .Start => {
-            if turn.details is .Loading | .Here { return .None }
-            turn.details = .Loading
+        .Start(ticket) => {
+            if turn.details is .Loading(_) | .Here { return .None }
+            turn.details = .Loading(ticket)
         }
         .Failed(reason) => {
-            if !(turn.details is .Loading) { return .None }
+            if !(turn.details is .Loading(_)) { return .None }
             turn.details = .Failed(move reason)
         }
         .Ready(cursor, entries) => {
-            if !(turn.details is .Loading) { return .None }
+            if !(turn.details is .Loading(_)) { return .None }
             merge_entries(mut turn, entries, r.cursor > cursor)
             turn.details = .Here
         }
@@ -84,7 +102,7 @@ priv fn Record.apply_details(mut r: Record, item: str, move change: ChangeOfDeta
     .Some(r.items[i].clone())
 }
 
-fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
+priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
     for said in entries {
         match said.session_update ?? "" {
             "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
@@ -110,4 +128,35 @@ fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
 
 priv fn position(part: client.chats.Part) -> i64 {
     match part { .Said(m) => m.position, .Did(step) => step.position }
+}
+
+test "steps fetched during streaming cannot roll a newer message or a tool back" {
+    let r = Record { cursor: 15, items: [.Turn(client.chats.Turn {
+        id: "turn", progress: .Running(.Writing), details: .OnServer, parts: [
+            .Did(client.chats.Step {
+                id: "c", title: "Test", kind: .Command, stage: .Done { exit: .Some(0) }, position: 2, revision: 14
+            })
+            .Said(client.chats.Message { id: "m", text: "Ready", position: 3, revision: 15 })
+        ]
+    })] }
+    assert r.apply_details("turn", .Start(1)) is .Some(_)
+    assert r.apply_details("turn", .Start(1)) is .None
+    let early = Said {
+        session_update: .Some("agent_message_patch"), message_id: .Some("first"), text: .Some("Checking")
+        state_position: .Some(1), state_revision: .Some(1)
+    }
+    let old = Said {
+        session_update: .Some("agent_message_patch"), message_id: .Some("m"), text: .Some("Re")
+        state_position: .Some(3), state_revision: .Some(10)
+    }
+    let call = Said {
+        session_update: .Some("tool_call"), tool_call_id: .Some("c"), status: .Some("in_progress")
+        state_position: .Some(2), state_revision: .Some(8)
+    }
+    let .Some(.Turn(turn)) = r.apply_details("turn", .Ready(10, [early, call, old])) else { assert false; return }
+    assert turn.parts.len() == 3 && turn.details is .Here
+    assert turn.parts[0] is .Said(first) && first.text == "Checking"
+    assert turn.parts[1] is .Did(step) && step.stage is .Done { exit: .Some(0) }
+    assert turn.parts[2] is .Said(last) && last.text == "Ready"
+    assert r.apply_details("turn", .Failed("late")) is .None
 }
