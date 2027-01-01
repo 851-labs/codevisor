@@ -79,6 +79,9 @@ pub struct Row<M> {
     pub control: Control<M>
     /// For a full document, the heading of its section labels it and the row title is spoken.
     pub editor_layout: EditorLayout = .Below
+    /// The label may open details independently of controls on the right.
+    pub title_action: Option<Button<M>> = .None
+    pub indent: f32 = 0.0
     pub accessory: Option<Button<M>> = .None
     pub submit: SubmitPlacement = .Beside
     pub state: RowState<M> = .Ready
@@ -152,7 +155,7 @@ pub fn Status.words(s: Status) -> str {
         | .Progress { words: text, .. } => text.clone()
     }
 }
-@derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Link, Primary, Destructive, Removal }
+@derive(Copy, Eq, Show) pub enum ButtonKind { Toggle(bool), Plain, Link, Primary, Destructive, Removal }
 /// Independent: how it is drawn, and whether it does something now.
 pub struct Button<M> {
     pub title: str, pub msg: M, pub kind: ButtonKind = .Plain

@@ -4,6 +4,9 @@ namespace client
 layer MachineHarnesses(
     line: view Mutex<calls.Line<harnesses.live.Operation, harnesses.Event>>
 ): harnesses.HarnessService needs { workspaces.Filing } {
+    fn update_run(machine: workspaces.MachineId) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .Run) }
+    }
     fn list(machine: workspaces.MachineId) -> core.RequestId {
         line.with { mut l => l.ask(machine, .List) }
     }

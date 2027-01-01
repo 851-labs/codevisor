@@ -3,7 +3,11 @@ namespace client.remote
 
 /// In the order of the machines.
 pub struct OnMachines<T: std.Storable> { priv all: Vec<OnMachine<T>> = [] }
-pub struct OnMachine<T: std.Storable> { pub id: client.workspaces.MachineId, pub load: Load<T> }
+pub struct OnMachine<T: std.Storable> {
+    pub id: client.workspaces.MachineId, pub load: Load<T>
+    /// A cached answer may outlive the connection that supplied it.
+    pub reach: client.workspaces.Reach
+}
 
 pub fn no_machines<T: std.Storable>() -> OnMachines<T> { OnMachines { all: [] } }
 /// These are the machines now. One that is gone takes its answer with it.
@@ -14,7 +18,7 @@ pub fn OnMachines.follow<T: std.Storable>(mut o: OnMachines<T>, machines: Vec<cl
         if o.all.find_index({ one => one.id == m.id }) is .Some(i) {
             load = move std.mem.replace(mut o.all[i].load, .First(.Rest))
         }
-        next.push(OnMachine { id: m.id.clone(), load: move load })
+        next.push(OnMachine { id: m.id.clone(), load: move load, reach: m.reach.clone() })
     }
     o.all = move next
 }

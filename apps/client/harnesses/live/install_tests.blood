@@ -48,3 +48,24 @@ test "a file that cannot start keeps the machine's explanation" {
     let event = Operation.List.event(core.RequestId.new(1), .Answered(api.Json { text: json }))
     assert event is .Listed(_, .Ok(rows)) && rows[0].program is .Broken { reason: "Permission denied" }
 }
+
+test "the source of an executable and a missing version are independent" {
+    let meta = r#""id":"demo","name":"Demo","source":"demo","symbolName":"demo","launchKind":"executable""#
+    let ready = r#""enabled":true,"readiness":{"state":"ready","path":"/demo"}"#
+    for (kind, label) in [
+        ("npm", "npm"), ("brew", "Homebrew"), ("appBundle", "Desktop app")
+        ("standalone", "Standalone file"), ("curl", "Installer script")
+    ] {
+        let info = api.HarnessUpdateInfo { update_available: false, install_origin: .Some(kind.clone()) }
+        let json = "[{$meta,$ready,\"updateInfo\":${std.json.encode(info)}}]"
+        let event = Operation.List.event(core.RequestId.new(1), .Answered(api.Json { text: json }))
+        let .Listed(_, .Ok(rows)) = move event else { assert false; return }
+        assert rows[0].origin == label && rows[0].binary == "/demo"
+        assert rows[0].program is .Installed { update: .Unknown, .. }
+    }
+    let missing = r#""enabled":false,"readiness":{"state":"unavailable"},"installHint":"demo install""#
+    let reply = api.Json { text: "[{$meta,$missing}]" }
+    let event = Operation.List.event(core.RequestId.new(2), .Answered(reply))
+    assert event is .Listed(_, .Ok(rows)) && rows[0].program is .Missing { ways }
+        && ways[0].command == "demo install" && !ways[0].available
+}

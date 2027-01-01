@@ -10,6 +10,7 @@ namespace client.harnesses
     pub wanted: Wanted = .On
     pub program: Program
     pub origin: str = ""
+    pub binary: str = ""
     pub sign_in: SignIn = .NotNeeded
     pub accounts: Vec<Account> = []
     pub accounts_count_for: Scope = .ThisMachine
@@ -32,11 +33,11 @@ namespace client.harnesses
 /// Some harnesses share one sign-in among all machines, and others need one on each.
 @derive(Copy, Eq) pub enum Scope { AllMachines, ThisMachine }
 @derive(Copy, Eq) pub enum AccountLimit { Single, Several }
+@derive(Eq) pub enum VersionCheck { Unchecked, Unknown, Current, Available(str) }
 @derive(Eq) pub enum Program {
     /// It isn't there. `ways` are how it can be installed, the best one first.
     Missing { ways: Vec<Way> }
-    /// `update` is the newer version, if there is one.
-    Installed { version: str, update: Option<str> }
+    Installed { version: str, update: VersionCheck }
     Working(Work)
     /// `again` is what tries it once more.
     Failed { work: Work, reason: str, again: Deed }
@@ -116,7 +117,7 @@ pub fn Harness.needs(h: Harness) -> Need {
 test "what is missing is said one at a time, the program before the account" {
     let h = Harness { id: "codex", name: "Codex", program: .Missing { ways: [] }, sign_in: .SignedOut }
     assert h.needs() == .Install
-    h.program = .Installed { version: "1", update: .None }
+    h.program = .Installed { version: "1", update: .Current }
     assert h.needs() == .SignIn
     h.sign_in = .SignedIn
     assert h.needs() == .Nothing
@@ -130,3 +131,7 @@ pub fn Flow.new(id: str, account: str, move step: Step) -> Flow {
 
 pub struct SharedFile { pub harness: str, pub report: FileReport }
 pub enum FileReport { Found(Vec<(str, str)>), Invalid, OnMachine }
+
+@derive(Eq) pub enum Inspection {
+    Closed, Add, Details(str), Accounts(str, client.workspaces.MachineId)
+}

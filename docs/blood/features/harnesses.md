@@ -60,19 +60,29 @@ the page.
 After saving an installation preference, Settings asks each reachable machine to
 apply the synced catalog. Its response can explain why a chat needs to finish.
 The machine row stays visible during removal and refreshes until the program
-has gone. A machine that is offline still needs a reconnect check.
+has gone. While this window is open, each offline machine keeps the last saved
+choice for each harness. When the machine answers again, Settings asks it to
+apply the synced catalog. Reading progress never repeats the installation.
+
+## Checking a machine
+
+Open the harness title for details or shared accounts. Manage opens the full
+page. It keeps repair, sign-out and uninstall separate from the switch, which
+only changes what appears in New Chat. Select a machine to see the actions for
+its harness. An account with an expired sign-in can sign in again without
+creating a new account.
+
+The built-in integration and the executable it finds are separate. Details
+shows the executable path and how it was installed when the machine provides
+them. Settings also offers Copy Command for a manual installation hint.
+A missing version or an unanswered check cannot mean “Up to date”. While the
+server is pausing chats for an update, only the affected harness and machine
+show that wait. Try again rescans a repaired executable.
 
 Project import lives in [Projects](projects.md). The project flow offers earlier
 sessions in that folder and lets the person skip importing.
 
 ## Left
-
-- [ ] (M) Check that a machine that was offline also installs or removes a harness after reconnecting.
-- [ ] (M) Update a harness and watch it. See when a check fails, when the version is unknown, and when a chat has to finish first.
-- [ ] (S) Check that each machine shows live progress during updates. Installation and removal now refresh automatically.
-- [ ] (S) Retry a file that fails to start and check that I see the machine’s explanation.
-- [ ] (S) Know where a harness comes from: part of Codevisor, a desktop app, a package manager or a file, and copy the command when I have to install it myself.
-- [ ] (M) The page beside the Swift one in light and dark: the list, one harness and its accounts.
 
 ## Parity check
 

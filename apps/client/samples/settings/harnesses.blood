@@ -5,7 +5,8 @@ namespace client.samples
 priv const PAGE: str = "https://example.com/sign-in"
 priv fn installed(id: str, name: str, version: str) -> client.harnesses.Harness {
     client.harnesses.Harness {
-        id: id.clone(), name: name.clone(), program: .Installed { version: version.clone(), update: .None }
+        id: id.clone(), name: name.clone()
+        program: .Installed { version: version.clone(), update: .Current }
         methods: [client.harnesses.Method { id: "browser", name: "In the browser", kind: .Browser }]
     }
 }
@@ -15,7 +16,7 @@ priv fn claude(is_signed_in: bool) -> client.harnesses.Harness {
         sign_in: if is_signed_in { .SignedIn } else { .SignedOut }
     }
     client.harnesses.Harness {
-        sign_in: account.sign_in.clone(), accounts: [account]
+        new_scope: .AllMachines, sign_in: account.sign_in.clone(), accounts: [account]
         methods: [
             client.harnesses.Method { id: "claude", name: "With a Claude subscription", kind: .Browser }
             client.harnesses.Method { id: "key", name: "With an API key", kind: .Key }
@@ -45,7 +46,7 @@ pub fn harnesses_of(machine: client.workspaces.MachineId) -> Result<Vec<client.h
         "laptop" => .Ok([
             claude(true), codex()
             client.harnesses.Harness {
-                program: .Installed { version: "1.8.2", update: .Some("1.9.0") }, ..installed("cursor", "Cursor", "")
+                program: .Installed { version: "1.8.2", update: .Available("1.9.0") }, ..installed("cursor", "Cursor", "")
             }
             installed("gemini", "Gemini CLI", "0.30.1"), opencode, pi
         ])
@@ -73,6 +74,7 @@ priv struct HarnessWorld {
 }
 /// What happens at a turn.
 priv enum HarnessEvent {
+    Run(core.RequestId)
     List(core.RequestId, client.workspaces.MachineId)
     Tell(client.harnesses.Event)
     Finish { machine: client.workspaces.MachineId, harness: str, work: client.harnesses.Work }
@@ -101,6 +103,13 @@ priv fn HarnessWorld.change(
 }
 pub layer Harnesses: client.harnesses.HarnessService {
     let world: std.sync.Mutex<HarnessWorld> = std.sync.Mutex.new(HarnessWorld {})
+    fn update_run(machine: client.workspaces.MachineId) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            w.at(ANSWER_TURNS, .Run(id))
+            id
+        }
+    }
     fn list(machine: client.workspaces.MachineId) -> core.RequestId {
         world.with { mut w =>
             let id = w.ask()
@@ -239,6 +248,7 @@ priv fn HarnessWorld.run_turn(mut w: HarnessWorld) -> Vec<client.harnesses.Event
             continue
         }
         match move event {
+            .Run(id) => out.push(.Run(id, .Ok(.Other)))
             .List(id, machine) => out.push(.Listed(id, w.list(machine)))
             .Tell(event) => out.push(move event)
             .Finish { machine, harness, work } => {
@@ -249,7 +259,7 @@ priv fn HarnessWorld.run_turn(mut w: HarnessWorld) -> Vec<client.harnesses.Event
                         })
                     }
                     h.program = if work is .Uninstalling { .Missing { ways: [] } } else {
-                        .Installed { version: "1.9.0", update: .None }
+                        .Installed { version: "1.9.0", update: .Current }
                     }
                 }
                 out.push(.Changed(machine))

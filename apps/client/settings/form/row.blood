@@ -15,11 +15,13 @@ fn State.draw_row<M: std.Clone + std.Storable>(
     let opens: Option<Msg<M>> = if r.control is .Open { msg, .. } {
         .Some(.Send(msg.clone(), .Press))
     } else { .None }
-    let look = ui.Style { bg: s.row_color(r.id, at, opens is .Some(_) && place.is_enabled, p, mut v) }
+    let clickable = opens is .Some(_) || r.title_action is .Some(_)
+    let look = ui.Style { bg: s.row_color(r.id, at, clickable && place.is_enabled, p, mut v) }
     look.radius = p.metrics.radii.group
     if opens is .Some(_) { look.focus_for = kit.hit_id(at) }
+    if r.title_action is .Some(_) { look.focus_for = kit.hit_id(at.child("label")) }
     v.stack(r.id, ui.Box { h: .Hug, style: v.style(look) }) { mut v =>
-        v.col("all", ui.Box {}) { mut v =>
+        v.col("all", ui.Box { pad: ui.Insets { left: r.indent } }) { mut v =>
             if r.editor_layout is .Document(_) {
                 let inset = ui.Insets { top: kit.SPACE_M, left: ROW_INSET, right: ROW_INSET }
                 v.col("under", ui.Box { pad: inset }) { mut v =>
@@ -52,6 +54,13 @@ fn State.draw_row<M: std.Clone + std.Storable>(
             v.col("under", ui.Box { pad: ui.Insets { left: ROW_INSET, right: ROW_INSET } }) { mut v =>
                 s.draw_wide_control(r, place, p, mut v)
                 draw_problems(r, place.w - ROW_INSET * 2.0, p, mut v)
+            }
+        }
+        if r.title_action is .Some(b) {
+            let room = std.num.max(1.0, place.w - kit.max_form_control_width(place.w) - ROW_INSET)
+            v.stack("label", ui.Box { w: .Fixed(room), h: .Fill }) { mut v =>
+                let state = kit.ControlState { is_enabled: place.is_enabled && b.is_enabled }
+                kit.hit_area(mut v, b.title, state, Msg.Send(b.msg.clone(), .Press))
             }
         }
         // The button says the same.

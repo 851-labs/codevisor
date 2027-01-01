@@ -92,7 +92,10 @@ pub fn sheet(
         .Machines => .Some(
             client.machines.settings.sheet(known.for_machines(), typed)?.map({ move m => Msg.Machines(move m) })
         )
-        .Projects | .Sandboxes | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Harnesses | .Plugins
+        .Harnesses => .Some(
+            client.harnesses.settings.sheet(known.for_harnesses())?.map({ move m => Msg.Harness(move m) })
+        )
+        .Projects | .Sandboxes | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Plugins
         | .Skills | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) | .Project(_) | .LinkedAccounts
         | .ConnectedAgents => .None
     }
@@ -240,14 +243,16 @@ priv fn on_harness(
         .Some(.Act(act)) => {
             let next: Option<client.settings.places.Link> = match act {
                 .SignIn { harness, .. } | .ChooseMethod { harness, .. } => .Some(sign_in_row(harness))
-                .Files | .Provider(_) | .Rescan | .Begin(_) | .Give { .. } | .SignInAgain { .. }
+                .Inspect(_) | .Files | .Provider(_) | .Rescan | .Begin(_) | .Give { .. } | .SignInAgain { .. }
                 | .CancelSignIn { .. } | .Look(_) => .None
             }
             let out: Vec<Out> = [.Harness(move act)]
             if next is .Some(link) { out.push(.Go(link.clone())) }
             out
         }
-        .Some(.Show(.Some(id))) => [.Go(client.settings.places.Link { place: .Harness(id) })]
+        .Some(.Show(.Some(id))) => [
+            .Harness(.Inspect(.Closed)), .Go(client.settings.places.Link { place: .Harness(id) })
+        ]
         .Some(.Show(.None)) => [.Go(client.settings.places.Link { place: .Harnesses })]
         .Some(.OpenPage(url)) => [.Begin(.OpenWebPage(url))]
         .None => []

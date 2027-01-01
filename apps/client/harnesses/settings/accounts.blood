@@ -27,7 +27,7 @@ priv fn Known.accounts(
 ) -> client.settings.rows.Section<Msg> {
     let rows: Vec<client.settings.rows.Row<Msg>> = []
     for a in one.accounts {
-        rows.push(k.account_row(a, one, m))
+        rows.push(k.account_row(a, one, m, .Page))
         if a.can_remove && a.is_used {
             let key = "label ${m.id.text} ${a.id}"
             let msg = Msg.Label(m.id.clone(), one.id.clone(), a.id.clone())
@@ -44,8 +44,10 @@ priv fn Known.accounts(
     if one.capacity is .Several { group.buttons.push(move add) }
     group
 }
-priv fn Known.account_row(
+enum AccountView { Page, Sheet }
+fn Known.account_row(
     k: Known, a: client.harnesses.Account, one: client.harnesses.Harness, m: client.workspaces.Machine
+    layout: AccountView
 ) -> client.settings.rows.Row<Msg> {
     let scope: client.harnesses.Scope = if a.scope is .AllMachines { .AllMachines } else { one.accounts_count_for }
     let sign_in: Msg = .Act(.SignIn { machine: m.id.clone(), harness: one.id.clone(), account: .Some(a.id.clone()) })
@@ -59,10 +61,26 @@ priv fn Known.account_row(
             (.Done("In use"), [.new("Sign Out…", .AskSignOut { target, account: a.name.clone(), scope })])
         } else { (.Quiet, [.new("Use", .Act(.Begin(there(m.id, one.id, .Use(a.id.clone())))))]) }
     }
+    if layout is .Sheet {
+        if a.sign_in is .Expired { status = .Quiet }
+        if a.sign_in is .SignedIn | .NotNeeded {
+            if a.is_used {
+                status = .Quiet
+                buttons.clear()
+            } else if a.can_logout {
+                let target = there(m.id, one.id, .SignOut(a.id.clone()))
+                buttons.push(.new("Sign Out…", .AskSignOut { target, account: a.name.clone(), scope }))
+            }
+        }
+        if a.sign_in.is_missing() && one.methods.len() == 1 && one.id == "codex"
+            && one.methods[0].kind is .Browser && !buttons.is_empty() {
+            buttons[0].title = "Sign in with ChatGPT"
+        }
+    }
     // One at a time, and that is right above.
     if k.harnesses.sign_in_of(m.id, one.id) is .Some(_) { buttons.clear() }
     if !a.can_login && a.sign_in.is_missing() { buttons.clear() }
-    if !a.can_logout && a.is_used { buttons.clear() }
+    if !a.can_logout && a.is_used && !a.sign_in.is_missing() { buttons.clear() }
     if a.can_remove && !a.is_used && k.harnesses.sign_in_of(m.id, one.id) is .None {
         let target = there(m.id, one.id, .Remove(a.id.clone()))
         buttons.push(.with_icon("Remove ${a.name}", .Remove, .AskRemove { target, account: a.name.clone(), scope }))

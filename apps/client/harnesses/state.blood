@@ -9,6 +9,8 @@ pub struct Harnesses {
     pub providers: Providers = .Closed
     priv provider_cancels: Vec<(Site, str)> = []
     pub files: client.remote.Load<Vec<SharedFile>> = .First(.Rest)
+    pub inspection: Inspection = .Closed
+    priv runs: client.remote.OnMachines<Run> = client.remote.no_machines()
     priv watch: Watch = .Idle
     /// Sign-ins that the person gave up, for the machine to forget too.
     priv cancelled: Vec<(client.workspaces.MachineId, str, Flow)> = []
@@ -26,6 +28,7 @@ pub struct Harnesses {
 pub enum Update { Poll, Sent(Question, core.RequestId), Cancelled, Event(Event) }
 pub enum Question {
     Files, Provider
+    Run(client.workspaces.MachineId)
     List(client.workspaces.MachineId)
     Deed(Target)
     SignIn(client.workspaces.MachineId, str)
@@ -35,6 +38,7 @@ pub enum Question {
 /// What the person does.
 @derive(Eq) pub enum Act {
     Provider(ProviderAction)
+    Inspect(Inspection)
     Files, Rescan
     Begin(Target)
     SignIn { machine: client.workspaces.MachineId, harness: str, account: Option<str> }
@@ -52,6 +56,10 @@ pub fn Harnesses.new() -> Harnesses { Harnesses {} }
 /// These are the machines now.
 pub fn Harnesses.follow(mut h: Harnesses, machines: Vec<client.workspaces.Machine>) {
     h.machines.follow(machines)
+    h.runs.follow(machines)
+    h.deeds.drop_where { t =>
+        t is .Do { machine, .. } | .Scan(machine) && !machines.any({ m => m.id == machine })
+    }
     h.unfinished.retain { one => machines.any({ m => m.id == one.machine }) }
     h.sign_ins.retain { one => machines.any({ m => m.id == one.machine }) }
 }
@@ -99,14 +107,23 @@ pub fn Harnesses.deed_on(
 
 pub fn Harnesses.run(mut h: Harnesses, move act: Act) {
     match move act {
+        .Inspect(viewing) => h.inspection = move viewing
         .Provider(act) => h.provider_action(act)
         .Files => h.files.want()
         .Rescan => {
+            let retry = [m.id.clone() for m in h.machines.each() if m.load.problem() is .Some(_)]
             let ids = [m.id.clone() for m in h.machines.each() if m.load.problem() is .None]
+            for machine in retry { h.machines.want(.Some(machine.clone())) }
             for machine in ids { h.begin(.Scan(machine.clone())) }
         }
-        .Begin(target) => h.begin(move target)
-        .SignIn { machine, harness, account } => h.sign_in(machine, harness, account)
+        .Begin(target) => {
+            if h.inspection is .Add && target is .Want { .. } { h.inspection = .Closed }
+            h.begin(move target)
+        }
+        .SignIn { machine, harness, account } => {
+            h.inspection = .Closed
+            h.sign_in(machine, harness, account)
+        }
         .ChooseMethod { machine, harness, method } => h.choose_method(machine, harness, method)
         .Give { machine, harness, text } => h.give(machine, harness, text)
         .SignInAgain { machine, harness } => h.set_sign_in_ask(machine, harness, .Wanted)
@@ -130,8 +147,9 @@ priv fn Harnesses.begin(mut h: Harnesses, move target: Target) {
 pub fn Harnesses.take_updates(h: Harnesses) -> Vec<Update> needs { HarnessService } {
     let out: Vec<Update> = []
     if h.files.is_wanted() { out.push(.Sent(.Files, HarnessService.files())) }
+    for id in h.runs.wanted() { out.push(.Sent(.Run(id.clone()), HarnessService.update_run(id))) }
     for id in h.machines.wanted() { out.push(.Sent(.List(id.clone()), HarnessService.list(id))) }
-    for t in h.deeds.wanted() {
+    for t in h.ready_deeds() {
         let id = match t {
             .Scan(machine) => HarnessService.rescan(machine)
             .Want { harness, name, wanted } => {
@@ -165,6 +183,8 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
         .Event(.Provider(id, answer)) => h.provider_reply(id, answer)
         .Sent(.Files, id) => h.files.sent(id)
         .Event(.Files(id, answer)) => h.files.take(id, move answer)
+        .Sent(.Run(machine), id) => h.runs.sent(machine, id)
+        .Event(.Run(id, answer)) => { let _ = h.runs.take(id, move answer) }
         .Sent(.List(machine), id) => h.machines.sent(machine, id)
         .Sent(.Deed(target), id) => h.deeds.sent(target, id)
         .Sent(.SignIn(machine, harness), id) => h.set_sign_in_ask(machine, harness, .Sent(id))
@@ -176,6 +196,10 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
         }
         .Event(.Done(id, answer)) => match h.deeds.take(id, answer) {
             .Some(.Want { harness, wanted, .. }) => h.apply_choice(harness, wanted)
+            .Some(.Do { machine, deed: .Update, .. }) => {
+                h.runs.want(.Some(machine.clone()))
+                h.machines.want(.Some(machine))
+            }
             .Some(.Do { machine, deed: .Remove(account), .. }) => {
                 h.unfinished.retain { one => one.machine != machine || one.account != account }
                 h.machines.want(.Some(machine))
@@ -194,12 +218,23 @@ pub fn Harnesses.take_notices(mut h: Harnesses) -> Vec<Notice> { std.mem.take(mu
 /// It counts here at once, and the machines say later how far they are with it.
 priv fn Harnesses.apply_choice(mut h: Harnesses, id: str, wanted: Wanted) {
     h.machines.change { mut all => for one in mut all { if one.id == id { one.wanted = wanted } } }
-    // A successful merge only records intent. Each online machine runs its
-    // own reconciler and reports the resulting lifecycle on the next list.
-    let online = [m.id.clone() for m in h.machines.each() if m.load.problem() is .None]
-    for machine in online {
+    // Keep an offline machine's latest choice until its first successful list after reconnect.
+    let ids = [m.id.clone() for m in h.machines.each()]
+    for machine in ids {
         h.begin(.Do { machine: machine.clone(), harness: id.clone(), deed: .Apply(wanted) })
     }
+}
+
+fn Harnesses.ready_deeds(h: Harnesses) -> Vec<Target> {
+    let ready: Vec<Target> = []
+    for t in h.deeds.wanted() {
+        if t is .Do { machine, deed: .Apply(_), .. } {
+            let .Some(m) = h.machines.each().find({ m => m.id == machine }) else { continue }
+            if !(m.reach is .Online(_)) || !(m.load is .Known(_, .Rest)) { continue }
+        }
+        ready.push(t.clone())
+    }
+    ready
 }
 
 pub fn Harnesses.last_choice(h: Harnesses, id: str) -> Wanted {
