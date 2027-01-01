@@ -8,8 +8,23 @@ pub layer Preferences: client.preferences.Store {
     ) -> client.preferences.Answer { .Saved }
 }
 pub layer Computer: client.device.Host {
-    fn facts_after(number: u64) -> Option<client.device.Facts> { if number == 0 { .Some(computer()) } else { .None } }
-    fn run(id: core.RequestId, task: client.device.Task) -> client.device.Answer { .Done }
+    let facts: std.sync.Mutex<client.device.Facts> = std.sync.Mutex.new(computer())
+    fn facts_after(number: u64) -> Option<client.device.Facts> {
+        facts.with { mut f => if number == 0 || f.number > number { .Some(f.clone()) } else { .None } }
+    }
+    fn run(id: core.RequestId, task: client.device.Task) -> client.device.Answer {
+        if task is .Ask(.Accessibility) | .Ask(.ScreenRecording) | .Restart {
+            facts.with { mut f =>
+                for entry in mut f.access {
+                    if task is .Ask(.Accessibility) && entry.0 is .Accessibility { entry.1 = .Granted }
+                    if task is .Ask(.ScreenRecording) && entry.0 is .ScreenRecording { entry.1 = .AfterRestart }
+                    if task is .Restart && entry.1 is .AfterRestart { entry.1 = .Granted }
+                }
+                f.number += 1
+            }
+        }
+        .Done
+    }
 }
 /// Every permission is in another state, to see them all.
 pub fn computer() -> client.device.Facts {

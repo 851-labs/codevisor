@@ -36,11 +36,16 @@ fn State.observe(mut s: State, chat: client.workspaces.ChatId, mut request: Opti
 }
 pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
     for change in mut e.changes {
-        if !(change is .Whole(_) | .Request(_) | .Closed | .Failed { .. }) { continue }
+        if change is .Earlier { .. } | .Goal(_) | .Waiting(_) | .Item(_) { continue }
         change = match move std.mem.replace(mut change, .Closed) {
             .Whole(chat) => { s.observe(e.chat, mut chat.request); .Whole(move chat) }
             .Request(request) => { s.observe(e.chat, mut request); .Request(move request) }
-            other => { s.prompts.retain { x => x.chat != e.chat }; move other }
+            .Closed => { s.prompts.retain { x => x.chat != e.chat }; .Closed }
+            .Failed { reason } => { s.prompts.retain { x => x.chat != e.chat }; .Failed { reason } }
+            .Item(item) => .Item(move item)
+            .Earlier { items, has_earlier } => .Earlier { items: move items, has_earlier }
+            .Waiting(waiting) => .Waiting(move waiting)
+            .Goal(goal) => .Goal(move goal)
         }
     }
 }
@@ -78,7 +83,7 @@ pub fn State.on(mut s: State, move msg: Msg, target: Option<client.computer.Targ
     let .Some(t) = target else { return }
     for x in mut s.prompts {
         if x.chat != t.chat || x.id != id { continue }
-        if !(x.stage is .Open(_) | .Refused(_, _)) { return }
+        let dialog = x.stage.dialog() ?? return
         if t.machine.text == "local" && !(device.access(.Accessibility) is .NotNeeded)
             && action is .Sheet(.Shown { .. }) | .Poll {
             if action is .Poll { s.refresh = .Requested }
@@ -95,7 +100,6 @@ pub fn State.on(mut s: State, move msg: Msg, target: Option<client.computer.Targ
             }
             .Sheet(m) => {
                 if m is .Close(.Confirm) && !can_continue(t, device) { return }
-                let dialog = match x.stage { .Open(d) | .Refused(d, _) => d, _ => return }
                 if dialog.on(m, mut cmds) is .Some(choice) { x.stage = .Sending(t.clone(), reply(id, choice)) }
                 else if x.stage is .Refused(_, reason) { x.stage = .Refused(dialog, reason.clone()) }
                 else { x.stage = .Open(dialog) }
@@ -125,4 +129,11 @@ pub fn State.answered(mut s: State, e: client.answers.Event) -> bool {
         }
     }
     false
+}
+
+fn Stage.dialog(s: Stage) -> Option<kit.DialogState> {
+    match s {
+        .Open(d) | .Refused(d, _) => .Some(d)
+        .Ready | .Sending(_, _) | .Waiting(_) | .Answered => .None
+    }
 }

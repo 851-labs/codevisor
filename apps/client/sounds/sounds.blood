@@ -28,7 +28,8 @@ priv fn catalog(folder: str, own: bool) -> Vec<client.device.Sound> needs { std.
     out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)).then(a.path.cmp(b.path)) }
     out
 }
-priv fn facts(folder: str, number: u64) -> client.device.Facts needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
+priv fn facts(folder: str, number: u64) -> client.device.Facts
+    needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
     let sounds = catalog("/System/Library/Sounds", false)
     if sounds.is_empty() {
         sounds.push(client.device.Sound { path: "/System/Library/Sounds/Glass.aiff", name: "Glass" })
@@ -41,7 +42,8 @@ priv fn facts(folder: str, number: u64) -> client.device.Facts needs { client.co
     readings.push((.Notifications, access))
     client.device.Facts { number, sounds, access: readings }
 }
-priv fn add(folder: str, path: str) -> client.device.Answer needs { Audio, std.sys.Fs } {
+priv fn add(folder: str, path: str) -> client.device.Answer
+    needs { Audio, std.sys.Fs } {
     std.sys.Fs.make_dir_all(folder) catch { _ => return .Failed("Couldn’t open the sounds folder.") }
     let base = stem(path)
     for i in 1..1001 {
@@ -58,7 +60,8 @@ priv fn add(folder: str, path: str) -> client.device.Answer needs { Audio, std.s
     }
     .Failed("Choose a different file name.")
 }
-priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
+priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
+    needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
     let result = client.computer.permissions.perform(task)
     if result is .Some(answer) { return answer.clone() }
     match task {

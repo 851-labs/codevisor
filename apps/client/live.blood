@@ -155,7 +155,8 @@ fn Workers.open() -> Workers {
 @inline
 fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, body: () -> ()) needs {
     screen_media.channel.Native, screen_media.decode.Native
-    computer.permissions.Privacy, sounds.Audio, profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
+    computer.permissions.Privacy, sounds.Audio
+    profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
     worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {

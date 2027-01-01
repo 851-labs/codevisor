@@ -5,10 +5,10 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, device: clie
     let .Some(t) = target else { return }
     for x in s.prompts {
         if x.chat != t.chat { continue }
-        let dialog = match x.stage { .Open(d) | .Refused(d, _) => d, _ => return }
+        let dialog = x.stage.dialog() ?? return
         let o = kit.Dialog {
             title: "Allow Computer Use", confirm_title: "Continue", w: 460.0
-            can_confirm: can_continue(t, device), symbol: .Macwindow, position: .Top
+            can_confirm: can_continue(t, device), symbol: client.icons.Icon.Desktop.symbol(), position: .Top
         }
         let local = t.machine.text == "local"
         if !local { o.text = "Turn on Accessibility for Codevisor on the Mac running this chat." }
@@ -18,18 +18,18 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, device: clie
         let id = x.id.clone()
         kit.dialog(mut v, id, dialog, o, p, { m => .Act(id.clone(), .Sheet(m)) }) { mut v, w =>
             if local && !(device.access(.Accessibility) is .NotNeeded) {
-                row(id, .Accessibility, "Accessibility", "Reads on-screen text and controls", .PersonCropCircle,
-                    device, w, p, mut v)
+                row(id, .Accessibility, device, w, p, mut v)
                 divider("screen", p, mut v)
-                row(id, .ScreenRecording, "Screen Recording", "Sees app windows", .Display, device, w, p, mut v)
+                row(id, .ScreenRecording, device, w, p, mut v)
                 if device.access(.ScreenRecording) is .AfterRestart {
                     divider("again", p, mut v)
                     let state = kit.ControlState { is_enabled: device.progress(.Restart) != .Some(.Pending) }
                     let b = kit.Button { state }
                     let box = ui.Box { w: .Fill, h: .Fixed(54.0), align: .Center, gap: 12.0 }
                     v.row("restart", box) { mut v =>
-                        badge(.ArrowClockwise, p, mut v)
-                        v.text("title", "Restart to finish Screen Recording", v.style(ui.Style { color: .Some(p.label) }))
+                        badge(client.icons.Icon.Again.symbol(), p, mut v)
+                        let label = v.style(ui.Style { color: .Some(p.label) })
+                        v.text("title", "Restart to finish Screen Recording", label)
                         v.space()
                         kit.button(mut v, "again", "Restart", b, p, .Act(id.clone(), .Restart))
                     }
@@ -41,38 +41,45 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, device: clie
         return
     }
 }
-fn row(id: str, permission: client.device.Permission, title: str, detail: str, symbol: kit.Symbol,
-    device: client.device.Device, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn row(id: str, permission: client.device.Permission, device: client.device.Device,
+    w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (title, detail, icon) = match permission {
+        .Accessibility => ("Accessibility", "Reads on-screen text and controls", client.icons.Icon.Person)
+        .ScreenRecording => ("Screen Recording", "Sees app windows", client.icons.Icon.Desktop)
+        .Notifications | .FullDiskAccess => return
+    }
     let access = device.access(permission)
     let progress = device.progress(.Ask(permission))
     v.col(title, ui.Box { w: .Fixed(w) }) { mut v =>
         v.row("permission", ui.Box { w: .Fill, h: .Fixed(54.0), align: .Center, gap: 12.0 }) { mut v =>
-            badge(symbol, p, mut v)
+            badge(icon.symbol(), p, mut v)
             v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                v.text("title", title, v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_MEDIUM), color: .Some(p.label) }))
+                let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+                v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
                 v.text("detail", detail, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
             }
             if access is .Granted | .AfterRestart {
-                v.system_symbol("ok", kit.Symbol.CheckmarkCircleFill.name(), 12.0, 11.0, ui.SYMBOL_MEDIUM,
+                v.system_symbol("ok", client.icons.Icon.Done.symbol().name(), 12.0, 11.0, ui.SYMBOL_MEDIUM,
                     .Color { color: p.green })
                 v.text("granted", "Granted", v.style(ui.Style { font: p.font(.Callout), color: .Some(p.green) }))
             } else {
                 let pending = progress == .Some(.Pending) || access is .Unknown
-                let b = kit.Button { accessibility_label: "Allow $title", state: kit.ControlState { is_enabled: !pending } }
+                let state = kit.ControlState { is_enabled: !pending }
+                let b = kit.Button { accessibility_label: "Allow $title", state }
                 kit.button(mut v, "allow", if pending { "Waiting…" } else { "Allow…" }, b, p,
                     .Act(id.clone(), .Ask(permission)))
             }
         }
-        if !(access is .Granted | .AfterRestart) { problem(progress, "problem", p, mut v) }
+        if access is .Unknown | .NotAsked | .Denied | .NotNeeded { problem(progress, "problem", p, mut v) }
     }
 }
-fn problem(answer: Option<client.device.Answer>, key: str, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn problem(answer: Option<client.device.Answer>, key: str, p: kit.Palette, mut v: ui.View<Msg>) {
     if answer is .Some(.Failed(reason)) { error_line(key, reason, p, mut v) }
 }
-fn error_line(key: str, reason: str, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn error_line(key: str, reason: str, p: kit.Palette, mut v: ui.View<Msg>) {
     v.text(key, reason, v.style(ui.Style { color: .Some(p.red), font: p.font(.Callout) }))
 }
-fn badge(symbol: kit.Symbol, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn badge(symbol: kit.Symbol, p: kit.Palette, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style { bg: .Some(p.secondary.with_alpha(0.12)), radius: p.clamped_radius(8.0) })
     let box = ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: bg }
     v.row("icon", box) { mut v =>
@@ -80,7 +87,7 @@ fn badge(symbol: kit.Symbol, p: kit.Palette, mut v: ui.View<Msg>) {
         v.decorative()
     }
 }
-fn divider(key: str, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn divider(key: str, p: kit.Palette, mut v: ui.View<Msg>) {
     v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
     v.decorative()
 }
