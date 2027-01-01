@@ -57,10 +57,11 @@ priv fn Browser.state(b: Browser) -> client.answers.Chrome {
 }
 
 test "the browser offer respects a conflicting unpacked extension" {
-    let b = Browser { chrome_available: true, chrome_connected: false, extension_setup_mode: "webStore" }
-    assert b.state() == .Store
-    let unpacked = Browser { unpacked_extension_installed: true, ..b }
-    assert unpacked.state() == .Replace
-    let connected = Browser { chrome_connected: true, ..unpacked }
-    assert connected.state() == .Connected
+    let store = r#"{"chromeAvailable":true,"chromeConnected":false,"extensionSetupMode":"webStore"}"#
+    assert std.json.decode<Browser>(store)?.state() == .Store
+    let unpacked = r#"{"chromeAvailable":true,"chromeConnected":false,"extensionSetupMode":"webStore","#
+    unpacked.push(r#""unpackedExtensionInstalled":true}"#)
+    assert std.json.decode<Browser>(unpacked)?.state() == .Replace
+    let connected = r#"{"chromeAvailable":true,"chromeConnected":true,"unpackedExtensionInstalled":true}"#
+    assert std.json.decode<Browser>(connected)?.state() == .Connected
 }
