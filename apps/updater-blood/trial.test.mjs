@@ -39,7 +39,7 @@ let server
 let running
 
 before(async () => {
-  for (const folder of ["update", "versions", "network"]) mkdirSync(join(root, folder))
+  for (const folder of ["update", "network"]) mkdirSync(join(root, folder))
   const given = process.env.CODEVISOR_UPDATER
   if (given === undefined) buildUpdater()
   else copyFileSync(given, updater)

@@ -49,6 +49,8 @@ fn Attempt.swap(attempt: Attempt) needs { Machine, std.sys.Fs } fails { Refusal 
             let folder = version_folder(versions, attempt.new_build)
             if attempt.waiting_place() != folder {
                 Machine.remove(folder)
+                // The first newer version on this computer. Without the folder the next line fails and says so.
+                let _ = try std.sys.Fs.make_dir_all(versions)
                 Machine.move_folder(attempt.staged, folder)?
             }
             point(path, installed, attempt.new_build)?
