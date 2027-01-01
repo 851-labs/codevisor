@@ -63,20 +63,29 @@ priv fn inspected(app: server.app.App, look: Look) -> server.values.Value needs 
     if problem is .Some(message) { return failed_look_for(look.harness, message) }
 
     let key = key_of(look, account)
+    let settled = app.abilities.settled(key)
+    app.in_lane("abilities:$key", { =>
+        let answer = app.abilities.answer_since(key, settled, std.sys.Clock.now()) ?? checked(app, look, account, key)
+        answer.with("harness", look.harness.clone())
+    })
+}
+
+priv fn checked(app: server.app.App, look: Look, account: Option<server.link.Account>, key: str) -> server.values.Value needs { server.app.AppHost } {
+    let id = look.harness.said("id")
     let params = server.values.object().with_text("harnessId", id).with_text("cwd", look.folder).with_some("configSelections", look.selections.clone())
-    match try app.runner.ask(server.link.Request { method: "inspectHarness", params, account }) {
-        .Ok(seen) => {
-            let shown = shown_abilities(look.harness, seen)
-            app.abilities.keep(key, shown)
-            shown
-        },
-        .Err(failure) => {
-            let kept: Option<server.values.Value> = if failure.timed_out { app.abilities.find(key) } else { .None }
-            let .Some(remembered) = kept else { return failed_look_for(look.harness, failure.message) }
-            std.sys.Stdio.eprintln("[harnesses] inspecting $id failed; showing its last known models: ${failure.message}")
-            remembered.with("harness", look.harness.clone()).with_flag("inspectionFailed", true)
-        },
+    let (answer, outcome) = match try app.runner.ask(server.link.Request { method: "inspectHarness", params, account: account.clone() }) {
+        .Ok(seen) => (shown_abilities(look.harness, seen), Outcome.Seen),
+        .Err(failure) => (last_known(app, look, key, failure), if failure.timed_out { Outcome.TimedOut } else { Outcome.Failed }),
     }
+    app.abilities.settle(key, answer, outcome, std.sys.Clock.now())
+    answer
+}
+
+priv fn last_known(app: server.app.App, look: Look, key: str, failure: server.link.Failure) -> server.values.Value needs { std.sys.Stdio } {
+    let kept: Option<server.values.Value> = if failure.timed_out { app.abilities.known(key) } else { .None }
+    let .Some(remembered) = kept else { return failed_look_for(look.harness, failure.message) }
+    std.sys.Stdio.eprintln("[harnesses] inspecting ${look.harness.said("id")} failed; showing its last known models: ${failure.message}")
+    remembered.with_flag("inspectionFailed", true)
 }
 
 fn active_account(app: server.app.App, harness: str) -> Option<server.link.Account> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } { if app.settings.has_sign_ins { server.signins.active_link(app, harness)? } else { .None } }

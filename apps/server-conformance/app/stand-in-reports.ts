@@ -29,7 +29,8 @@ export const openReports = async (): Promise<ReadonlyArray<Report>> => {
     JSON.stringify({
       faults: `http://key@127.0.0.1:${port}/42`,
       counts: `http://127.0.0.1:${port}`,
-      countsToken: "stand-in"
+      countsToken: "stand-in",
+      reportingChannel: "stable"
     })
   )
   return reports
@@ -54,5 +55,5 @@ export const trialEnvironment = (faults: string, logs: string) => ({
   CODEVISOR_SENTRY_DSN: faults,
   CODEVISOR_LOGS_DIR: logs,
   CODEVISOR_VERSION: "1.2.3-blood-trial",
-  SENTRY_ENVIRONMENT: "windows-trial"
+  CODEVISOR_ENABLE_DIAGNOSTICS: "1"
 })

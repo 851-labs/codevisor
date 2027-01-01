@@ -1,0 +1,43 @@
+/// After a crash the runner of the old server is still ending its agents when the new one starts. Only one may have the
+/// journal, because the old one deletes what was confirmed while the new one reads what waits.
+namespace server.journal
+
+pub linear struct Ownership { priv lock: Option<server.sqlite.Connection> }
+
+priv const LOCK_FILE: str = "owner.lock"
+priv const LOOK_NS: u64 = 50_000_000
+priv const BUSY: [str; 2] = ["SQLITE_BUSY", "SQLITE_LOCKED"]
+
+priv enum Try { Taken { lock: server.sqlite.Connection }, Busy, Impossible }
+
+/// Waits for the other owner to end. Where there are no locks, and after `patience_ns`, it goes on without one.
+pub fn take_ownership(directory: str, patience_ns: u64) -> Ownership needs { server.sqlite.Engine, std.sys.Clock, std.sys.Stdio } {
+    let until = std.sys.Clock.now() + patience_ns
+    loop {
+        match move try_lock("$directory/$LOCK_FILE") {
+            .Taken { lock } => return Ownership { lock: .Some(move lock) },
+            .Impossible => return Ownership { lock: .None },
+            .Busy => {},
+        }
+        if std.sys.Clock.now() >= until {
+            std.sys.Stdio.eprintln("[runner] Another runner still has the journal. Going on without waiting for it")
+            return Ownership { lock: .None }
+        }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+pub fn Ownership.release(move ownership: Ownership) needs { server.sqlite.Engine } {
+    let Ownership { lock } = move ownership
+    if move lock is .Some(held) { server.sqlite.close_connection(move held) }
+}
+
+fn Ownership.is_held(ownership: Ownership) -> bool { ownership.lock is .Some(_) }
+
+priv fn try_lock(path: str) -> Try needs { server.sqlite.Engine } {
+    let .Ok(lock) = move try server.sqlite.open_connection(path, .Lease) else { return .Impossible }
+    if (try server.sqlite.run_script(mut lock, "pragma journal_mode = MEMORY; begin exclusive")) is .Ok(_) { return .Taken { lock: move lock } }
+    let is_busy = BUSY.to_vec().contains(lock.failure_code())
+    server.sqlite.close_connection(move lock)
+    if is_busy { .Busy } else { .Impossible }
+}

@@ -157,8 +157,10 @@
           "POST /v1/agents with a sandbox profile > leaves no folder behind when a no-project sandbox chat can't start",
           "POST /v1/agents with a sandbox profile > names the profiles there are when none matches",
           "POST /v1/agents with a sandbox profile > passes the caller's model along for the same harness, and a chosen model as is",
+          "POST /v1/agents with a sandbox profile > returns one sandbox for concurrent starts and a retry after the answer was lost",
           "POST /v1/agents with a sandbox profile > starts a no-project chat in an empty folder on the sandbox",
-          "POST /v1/agents with a sandbox profile > starts an agent with no caller as a plain chat on the sandbox"
+          "POST /v1/agents with a sandbox profile > starts an agent with no caller as a plain chat on the sandbox",
+          "POST /v1/agents with a sandbox profile > times a failed sandbox step without logging the request or error"
         ]
       }
     },

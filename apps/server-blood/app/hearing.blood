@@ -63,7 +63,8 @@ priv fn App.start_git_watch(app: App) needs { AppHost } {
 
 fn App.recover(app: App, waits: () -> bool) needs { AppHost } fails { server.db.Failure } {
     let until = std.sys.Clock.now() + BACKLOG_PATIENCE_NS
-    while !app.runner.has_caught_up() && waits() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+    // In a sandbox the cloud confirms events, and it's reached only after this.
+    while !server.managed.is_managed(app) && !app.runner.has_caught_up() && waits() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
     app.with_store({ mut store => store.tell(server.workspaces.clear_terminal_statuses(mut store.db)?) })?
     server.delivery.capture_leftovers(app)?
     server.prompts.settle_earlier_turns(app)?
