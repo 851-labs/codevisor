@@ -100,9 +100,13 @@ pub fn Pages.chat_events(p: Pages, event: client.chats.ChatEvent) -> Vec<(str, M
     out
 }
 
-pub fn Pages.ask_upload(p: Pages) -> Option<(str, Msg)> needs { client.uploads.Uploads } {
+pub fn Pages.ask_composer(p: Pages) -> Option<(str, Msg)> needs { client.uploads.Uploads, client.answers.Answers } {
     for item in p.pages {
         for pane in item.state.panes {
+            if !(pane.page is .Conversation) { continue }
+            if move pane.chat.ask_answer(item.state.machine) is .Some(m) {
+                return .Some((item.key.clone(), .Chat(.Conversation, move m)))
+            }
             if move pane.chat.ask_upload(item.state.machine) is .Some(m) {
                 return .Some((item.key.clone(), .Chat(pane.page.clone(), move m)))
             }
@@ -117,6 +121,16 @@ pub fn Pages.uploaded(p: Pages, e: client.uploads.Event) -> Option<(str, Msg)> {
             if !pane.chat.accepts_upload(e) { continue }
             let m = client.conversation.Msg.Composer(.Uploaded(e.clone()))
             return .Some((item.key.clone(), .Chat(pane.page.clone(), move m)))
+        }
+    }
+    .None
+}
+
+pub fn Pages.answered(p: Pages, e: client.answers.Event) -> Option<(str, Msg)> {
+    for item in p.pages {
+        for pane in item.state.panes {
+            if !pane.chat.accepts_answer(e) { continue }
+            return .Some((item.key.clone(), .Chat(.Conversation, .Questions(.Finished(e.clone())))))
         }
     }
     .None

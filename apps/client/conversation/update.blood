@@ -179,7 +179,9 @@ fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
 
 /// A conversation with its own history source still uses the normal composer, delivery queue and transcript.
 pub fn State.present(mut s: State, move items: Vec<client.chats.Item>, now: u64) {
-    let chat = client.chats.Chat { items, waiting: std.mem.take(mut s.known.waiting) }
+    let chat = client.chats.Chat {
+        items, waiting: std.mem.take(mut s.known.waiting), request: s.known.request.clone()
+    }
     s.hear(client.chats.ChatEvent { chat: s.chat.clone(), changes: [.Whole(move chat)] }, now)
 }
 
@@ -187,8 +189,12 @@ pub fn State.present(mut s: State, move items: Vec<client.chats.Item>, now: u64)
 pub fn State.delivery(s: State, event: client.chats.ChatEvent) -> Vec<client.chats.Change> {
     let out: Vec<client.chats.Change> = []
     for change in event.changes {
+        if change is .Request(request) { out.push(.Request(bot_question(request))) }
         if change is .Waiting(queue) { out.push(.Waiting(s.own_queue(queue))) }
-        if change is .Whole(chat) { out.push(.Waiting(s.own_queue(chat.waiting))) }
+        if change is .Whole(chat) {
+            out.push(.Waiting(s.own_queue(chat.waiting)))
+            out.push(.Request(bot_question(chat.request)))
+        }
         if change is .Item(.Prompt(p)) && s.known.waiting.any({ w => w.prompt.id == p.id }) {
             out.push(change.clone())
         }
@@ -219,4 +225,9 @@ priv fn State.advance_plan(mut s: State) {
     }
     s.questions.proceeded()
     s.asks.push(.Send { text: move words, attachments: [], from: .None })
+}
+
+priv fn bot_question(request: Option<client.chats.Request>) -> Option<client.chats.Request> {
+    if request is .Some(.Question(q)) { return .Some(.Question(q.clone())) }
+    .None
 }
