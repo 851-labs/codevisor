@@ -74,7 +74,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
         a.first.push(.Simulator(.Device(.Show)))
     } else if !viewer && a.source is .Machines(_) { let _ = a.window.launch.on(.Begin) }
     if args.any({ x => x == "--menu-bar" }) { a.window.start_in_menu_bar() }
-    if args.any({ x => x == "--feed" }) { a.first.push(has_feed()) }
+    if args.any({ x => x == "--feed" }) { a.first.push(turned_on_feed()) }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
     match move open {
@@ -137,6 +137,9 @@ fn finish_erasure(args: [str], installed: Option<erasure.Scope>) -> Vec<str> nee
 /// `server_data` is where the server of this machine keeps its things, and `cache` where the window keeps what it saw
 /// last. Without a cache it starts empty each time.
 struct Folders { server_data: str, second: str, cache: str, profile: str, downloads: str }
+/// The feed as somebody has it who turned it on.
+fn turned_on_feed() -> window.Msg { .Learned(.Preference(.Changed(.Feed, .On(true)))) }
+
 fn Folders.project_folder(f: Folders) -> str {
     if f.cache.is_empty() { f.profile.clone() } else { f.cache.clone() }
 }

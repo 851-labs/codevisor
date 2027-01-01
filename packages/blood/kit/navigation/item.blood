@@ -101,7 +101,7 @@ pub fn Item.heading(id: str, title: str) -> Item {
 }
 /// Room between two groups, `height` high.
 pub fn Item.gap(id: str, height: f32) -> Item { Item { id: id.clone(), title: "", role: .Gap, height } }
-pub fn Item.spoken(i: Item) -> view str {
+fn Item.spoken(i: Item) -> view str {
     if i.accessibility_label.is_empty() { i.title[0..] } else { i.accessibility_label[0..] }
 }
 

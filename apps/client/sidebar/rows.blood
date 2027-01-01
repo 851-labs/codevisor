@@ -9,7 +9,7 @@ const LIST_TOP: f32 = kit.TOOLBAR_HEIGHT + 8.0
 /// How far a row is moved in under the one it belongs to.
 const NESTING: f32 = 8.0
 /// The size of the symbol whose dot is ten points wide.
-const UNREAD_DOT: f32 = 23.0
+const UNREAD_DOT: f32 = 25.3
 
 fn Selection.row_id(s: Selection) -> str {
     match s {
@@ -100,7 +100,6 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         let heading = kit.navigation.Item.heading(key, title)
         heading.can_move = id != client.filing.PINNED
         heading.is_expanded = .Some(!closed)
-        if closed { heading.accessibility_label = "$title, ${members.len()}" }
         out.push(move heading)
         if closed { continue }
         for i in members {
@@ -136,7 +135,6 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
                 let id = group.id.clone()
                 let members = children.lookup(id) ?? continue
                 let closed = group.is_expanded == .Some(false)
-                if closed { group.accessibility_label = "${group.spoken()}, ${members.len()}" }
                 out.push(move group)
                 if closed { continue }
                 for i in members {
@@ -199,13 +197,15 @@ fn State.workspace_row(
     row.trailing_gap = 7.0
     row.parent = move parent
     row.truncates_middle = false
-    let status = if is_archived { "" } else if w.attention() is .Working { s.clock.status(w) } else if w.attention() is .Question {
-        "Needs Input"
-    } else if w.attention() is .Approval {
-        "Needs Approval"
-    } else if w.attention() is .Failed { reason } {
-        if reason == "the usage limit is reached" { "Usage Limit" } else { "Failed" }
-    } else { "" }
+    let status = if is_archived { "" } else {
+        match w.attention() {
+            .Working => s.clock.status(w)
+            .Question => "Needs Input"
+            .Approval => "Needs Approval"
+            .Failed { reason } => if reason == "the usage limit is reached" { "Usage Limit" } else { "Failed" }
+            .Unread | .None => ""
+        }
+    }
     s.decorate(mut row, w, known, mode, status)
     let (symbol, tint, said) = leading(w)
     if w.attention() is .Unread { row.symbol_size = UNREAD_DOT }
@@ -223,7 +223,7 @@ priv fn leading(w: client.workspaces.Workspace) -> (kit.Symbol, kit.navigation.T
         .Working => (.Running, .Secondary, "working")
         .Question => (.NeedsAnswer, .Orange, "waits for your answer")
         .Approval => (.NeedsApproval, .Orange, "waits for your approval")
-        .Unread => (.Unread, .Accent, "unread")
+        .Unread => (.Unread, .VibrantAccent, "unread")
         .Failed { reason } => (.ChatFailed, .Red, "failed: $reason")
         .None => return (resting_symbol(w), .Secondary, "")
     }
