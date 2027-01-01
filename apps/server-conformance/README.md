@@ -28,7 +28,11 @@ the whole kit. It uses the `-dev` programs in `tmp/blood-server/bin`. Set `CODEV
 | `browser`  | `browser` | Runs the Chrome tests of `packages/automation` through `codevisor-tooldesk`         |
 | `sandbox`  | `sandbox` | Runs the agent-code tests of `packages/automation` against Blood's sandbox          |
 
-On Windows, the `database` kit uses a worker to drain the Blood desk?s standard output. The database
+Before running the full `sandbox` kit on Windows, run `node scripts/build-windows-helpers.mjs` from
+the repository root and put Python 3 on PATH as `python3`. The browser host test launches the
+Windows executable with a temporary manifest. The Linux helper test uses a simulated desktop.
+
+On Windows, the `database` kit uses a worker to drain the Blood desk's standard output. The database
 API is synchronous, so the worker keeps reading while the caller waits, including during migration
 progress callbacks.
 

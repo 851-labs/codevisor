@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 
 static class BrowserHost
 {
-    static int Main()
+    static int Main(string[] args)
     {
         try
         {
@@ -16,6 +16,7 @@ static class BrowserHost
             var start = new ProcessStartInfo(config[0], WindowsArguments.Quote(config[1]) + " " + WindowsArguments.Quote(config[2])) {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true
             };
+            foreach (var arg in args) start.Arguments += " " + WindowsArguments.Quote(arg);
             using (var child = Process.Start(start))
             {
                 var input = child.StandardInput.BaseStream;

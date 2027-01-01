@@ -9,7 +9,7 @@ SOURCE = Path(__file__).parents[1] / "resources/computer-use-linux.py"
 
 
 def helper():
-    tree = ast.parse(SOURCE.read_text())
+    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
     tree.body = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.Assign))]
     namespace = {"json": json}
     exec(compile(tree, str(SOURCE), "exec"), namespace)
