@@ -39,18 +39,18 @@
 A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The new tab checks the Mac’s advertised simulator support. Compared `simulator-device`, `simulator-picker` and `simulator-settings` in light and dark. Blood has Swift’s margins, shadow, title bar and glass bar, and a searchable picker where Swift shows a native menu. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
 
 - [ ] (S) Keep my previous choice if the server refuses a switch. waits for client-mac-2
-- [ ] (M) Pinch with Option on iPhone and iPad. waits for client-mac-2
+- [x] (M) Pinch with Option on iPhone and iPad.
 - [ ] (M) Release held keys and touches when one of two panes closes or hides. waits for client-mac-2
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
 - [ ] (L) Match Swift’s bezel artwork and screen masks at different pane sizes. waits for client-mac-2
-- [ ] (S) Hold a side button and release it, including after dragging off it. waits for client-mac-2
+- [x] (S) Hold a side button and release it, including after dragging off it. A short press locks an iPhone, and a long one calls Siri.
 - [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
 - [ ] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. waits for client-mac-2
 - [ ] (S) Try each color vision filter and grayscale, then turn the filter off. waits for client-mac-2
 - [ ] (S) Change Reduce Motion, Reduce Transparency, Show Borders and VoiceOver and see the changes on the device. waits for client-mac-2
 - [ ] (M) Set volume and choose audio input and output, including the system default. Recognize a disconnected audio device in the list. waits for client-mac-2
 - [ ] (S) After a refused change, see the Mac’s current value and retry without losing other edits. waits for client-mac-2
-- [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-desktops to handle crown input in the native host, then client-mac-2
+- [x] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. The watch ignores fractions of a step, so the host keeps what is left of one turn for the next.
 - [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. waits for client-mac-2 to capture a folding simulator and its display changes
 
 ## Manage and drive

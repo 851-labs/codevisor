@@ -59,7 +59,8 @@ final class SimulatorLiveDevice: SimulatorStreamDevice {
     case .key(let usage, let down): control.key(usage, down: down)
     case .rotate(let orientation): control.rotate(to: orientation)
     case .posture(let posture): control.setPosture(posture)
-    case .crown, .state: break
+    case .crown(let delta): control.crown(delta)
+    case .state: break
     }
   }
 

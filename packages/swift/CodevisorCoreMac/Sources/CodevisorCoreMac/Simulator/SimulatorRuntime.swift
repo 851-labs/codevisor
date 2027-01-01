@@ -270,9 +270,11 @@ enum SimulatorRuntime {
       ) -> UnsafeMutableRawPointer?
     typealias Arbitrary = @convention(c) (UInt32, UInt32, UInt32, UInt32) -> UnsafeMutableRawPointer?
     typealias Keyboard = @convention(c) (UInt32, UInt32) -> UnsafeMutableRawPointer?
+    typealias Crown = @convention(c) (Double) -> UnsafeMutableRawPointer?
     private let mouse: Mouse
     private let arbitrary: Arbitrary
     private let keyboard: Keyboard
+    private let digitalCrown: Crown?
     private let client: NSObject
     private let queue = DispatchQueue(label: "codevisor.simulator.legacy-hid")
 
@@ -287,6 +289,7 @@ enum SimulatorRuntime {
       self.mouse = unsafeBitCast(mouse, to: Mouse.self)
       self.arbitrary = unsafeBitCast(arbitrary, to: Arbitrary.self)
       self.keyboard = unsafeBitCast(keyboard, to: Keyboard.self)
+      digitalCrown = dlsym(handle, "IndigoHIDMessageForDigitalCrownEvent").map { unsafeBitCast($0, to: Crown.self) }
       typealias Initialize =
         @convention(c) (AnyObject, Selector, AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>)
         -> NSObject?
@@ -330,6 +333,7 @@ enum SimulatorRuntime {
       send(arbitrary(target.rawValue, page, usage, down ? 1 : 2))
     }
     func key(_ usage: UInt32, down: Bool) { send(keyboard(usage, down ? 1 : 2)) }
+    func crown(_ delta: Double) { send(digitalCrown?(delta)) }
   }
 
   static func sendOrientationEvent(device: NSObject, value: UInt32) {
