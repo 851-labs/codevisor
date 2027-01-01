@@ -46,6 +46,7 @@ fn Availability.can_change_goal(a: Availability) -> bool { a is .Ready | .Runnin
 fn Availability.is_working(a: Availability) -> bool { a is .Running | .Stopping }
 pub enum Msg {
     Tip(kit.TooltipMsg)
+    CancelQueueEdit
     Search(SearchMsg)
     Streaming, ReadUsage(core.RequestId)
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
@@ -81,6 +82,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
         .Streaming => s.usage = .Streaming(s.usage.current())
         .ReadUsage(id) => s.usage = .Reading(id, s.usage.current())
+        .CancelQueueEdit => { s.leave_queue(); cmds.focus(s.field) }
         .CheckSession(id) => s.session = .Checking(id)
         .Located(place) => {
             s.location = place
@@ -141,13 +143,13 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.find_suggestions()
             if out is .Submit { return s.submit(availability) }
         }
-        .QueuePressed => if availability.is_working() && s.editor.focused && !s.editing_goal() {
+        .QueuePressed => if availability.is_working() && s.editor.focused && s.purpose is .Message {
             if move s.submit(availability) is .Some(.Submit(words, files)) {
                 return .Some(.Queue(move words, move files))
             }
         }
         .SendPressed => return s.submit(availability)
-        .StopPressed => if availability == .Running && !s.composing() { return .Some(.Stop) }
+        .StopPressed => if s.purpose is .Message && availability == .Running && !s.composing() { return .Some(.Stop) }
     }
     .None
 }
@@ -171,5 +173,5 @@ pub fn State.accepted(mut s: State) {
 }
 
 pub fn State.allows_answer_keys(s: State) -> bool {
-    !s.editing_goal() && !s.composing() && (!s.editor.focused || (s.editor.text.is_empty() && s.files.is_empty()))
+    s.purpose is .Message && !s.composing() && (!s.editor.focused || (s.editor.text.is_empty() && s.files.is_empty()))
 }

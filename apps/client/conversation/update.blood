@@ -14,6 +14,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let _ = changed.insert(s.known.items[s.known.items.len() - 1].id().to_owned())
             s.sync_rows(.Items(move changed), now)
         }
+        .Queue(action) => s.queue_action(move action, mut cmds)
         .Children(event) => s.children.panel.on(event, mut cmds)
         .VisitChild(_, _) => s.children.panel = .Closed
         .InstallPressed(_, _) => {}
@@ -105,6 +106,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 .Some(.Compact) => s.asks.push(.Send {
                     delivery: .Queue, text: "/compact", attachments: [], from: .None
                 })
+                .Some(.Submit(text, attachments)) | .Some(.Queue(text, attachments))
+                    if s.composer.queued_id().is_some() => {
+                    let .Some(id) = s.composer.queued_id() else { return .None }
+                    s.asks.push(.ChangeQueue(.Edit { id: id.clone(), text: move text, attachments: move attachments }))
+                    s.composer.leave_queue()
+                    cmds.focus(s.composer.surface_id())
+                }
                 .Some(.Queue(text, attachments)) => {
                     s.asks.push(.Send {
                         delivery: .Queue, text: move text, attachments: move attachments, from: s.typed

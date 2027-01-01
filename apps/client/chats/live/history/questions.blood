@@ -44,6 +44,7 @@ fn resolved(request: client.chats.Questionnaire, outcome: api.QuestionOutcome,
 fn goal(g: api.SessionGoal) -> client.chats.Goal {
     client.chats.Goal {
         objective: g.objective.clone(), status: g.status.clone(), budget: g.token_budget, used: g.tokens_used
+        seconds: g.time_used_seconds
     }
 }
 

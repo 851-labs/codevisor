@@ -1,0 +1,62 @@
+namespace client.composer
+
+pub fn State.goal_space(s: State) -> f32 {
+    if s.purpose is .Message && s.goal is .Known(.Some(_)) { return 64.0 }
+    0.0
+}
+
+priv fn progress(g: client.chats.Goal) -> str {
+    let count = "${g.used}"
+    if g.used >= 1000 {
+        let n = (g.used / 10 + 5) / 10
+        count = if n % 10 == 0 { "${n / 10}k" } else { "${n / 10}.${n % 10}k" }
+    }
+    let time = if g.seconds < 60 { "${g.seconds}s" } else { "${g.seconds / 60}m" }
+    let prefix = if g.status is .Active { "" } else { "${status_label(g.status)} · " }
+    "${prefix}${count} tokens · $time"
+}
+
+pub fn State.draw_goal(who: State, w: f32, a: Availability, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Known(.Some(g)) = who.goal else { return }
+    let controls: Vec<(str, kit.Symbol, GoalMsg)> = []
+    if g.status is .Active { controls.push(("Pause goal", .PauseFill, .Pause)) }
+    else if !(g.status is .Complete) { controls.push(("Resume goal", .PlayFill, .Resume)) }
+    controls.push(("Edit goal", .Pencil, .Edit))
+    controls.push(("Clear goal", .Xmark, .Clear))
+    let words = std.num.max(0.0, w - 120.0)
+    v.glass_box("goal", p.glass(p.clamped_radius(25.0)), ui.Box { w: .Fixed(w), h: .Fixed(56.0) }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            kit.place(mut v, "target", ui.Rect.new(12.0, 12.0, 14.0, 18.0)) { mut v =>
+                kit.draw_symbol(mut v, "mark", client.icons.Icon.Goal.symbol(), 14.0, 11.0, 0, p.secondary)
+            }
+            kit.place(mut v, "title", ui.Rect.new(34.0, 10.0, words, 18.0)) { mut v =>
+                let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+                let short = kit.truncate(mut v, g.objective, font, words, .Tail)
+                v.text("objective", short, v.style(ui.Style { font, color: .Some(p.label) }))
+            }
+            kit.place(mut v, "usage", ui.Rect.new(34.0, 30.0, words, 16.0)) { mut v =>
+                let font = p.font(.Caption)
+                let short = kit.truncate(mut v, progress(g), font, words, .Tail)
+                v.text("status", short, v.style(ui.Style { font, color: .Some(p.tertiary) }))
+            }
+            kit.place(mut v, "actions", ui.Rect.new(w - 87.0, 6.0, 78.0, 26.0)) { mut v =>
+                v.row("buttons", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    let b = kit.IconButton {
+                        role: .Ghost, side: 26.0, symbol_size: 10.0,
+                        state: kit.ControlState { is_enabled: a.can_change_goal() }
+                    }
+                    for (label, icon, action) in controls {
+                        kit.icon_button(mut v, label, label, icon, b, p, .Goal(action.clone()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "active goal shows tokens and elapsed minutes" {
+    let g = client.chats.Goal { objective: "Check", status: .Active, budget: .None, used: 1400, seconds: 95 }
+    assert progress(g) == "1.4k tokens · 1m"
+    g.status = .Paused
+    assert progress(g) == "Paused · 1.4k tokens · 1m"
+}

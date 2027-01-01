@@ -4,7 +4,7 @@ enum Recall { Writing, Browsing { entries: Vec<str>, index: u64 } }
 
 /// A selection, a marked word and a modified arrow all belong to the editor.
 pub fn State.history_keys<M>(s: State, c: Layout, move up: M, move down: M, mut v: ui.View<M>) {
-    if s.editing_goal() { return }
+    if !(s.purpose is .Message) { return }
     if !s.files.is_empty() || !s.editor.focused || s.composing() || s.editor.anchor != s.editor.head { return }
     if s.recall is .Writing && !s.editor.text.is_empty() { return }
     let line = c.flow.line_of(ui.FlowSpot { at: s.editor.head })
@@ -14,11 +14,11 @@ pub fn State.history_keys<M>(s: State, c: Layout, move up: M, move down: M, mut 
     }
 }
 pub fn State.needs_history(s: State) -> bool {
-    !s.editing_goal() && s.files.is_empty() && s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
+    s.purpose is .Message && s.files.is_empty() && s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
 }
 pub fn State.recall(mut s: State, older: bool, move fresh: Vec<str>) {
     s.sync = .Changed
-    if s.editing_goal() || !s.files.is_empty() || s.composing() || s.editor.anchor != s.editor.head { return }
+    if !(s.purpose is .Message) || !s.files.is_empty() || s.composing() || s.editor.anchor != s.editor.head { return }
     if s.needs_history() && older && !fresh.is_empty() {
         let index = fresh.len()
         s.recall = .Browsing { entries: move fresh, index }

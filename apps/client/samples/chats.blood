@@ -244,6 +244,9 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
             "work", ["Flags are two letters each. I can match the letters, or the names of the countries."]
             .Running(.WaitingForAnswer)
         )
+        "rotate-the-tls-certificates" => turn(
+            "work", ["I’ll check which certificates expire first."], .Running(.Working(""))
+        )
         "add-rate-limiting-to-the-api" => turn(
             "work", ["I’ve drafted a plan for the API limits."], .Ended { seconds: 16 }
         )
@@ -269,6 +272,15 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
         chat.items[0] = prompt("ask", "Add rate limiting to the API.")
         chat.items[1] = .Turn(move proposal)
         chat.request = .Some(.PlanApproval(rate_limit_plan()))
+    }
+    if name == "rotate-the-tls-certificates" {
+        chat.goal = .Some(client.chats.Goal {
+            objective: "Rotate the TLS certificates", status: .Active, budget: .Some(8000), used: 1400, seconds: 95
+        })
+        chat.waiting = [client.chats.WaitingPrompt {
+            prompt: client.chats.Prompt { id: "staging", text: "Check the staging server too.", delivery: .Queue }
+            stage: .Queued
+        }]
     }
     if name == "fix-search-for-flag-emoji" {
         chat.request = .Some(.Question(flag_question()))

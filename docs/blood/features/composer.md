@@ -16,6 +16,8 @@ The server may supply a text resource alongside even a short prompt. Up and Down
 
 Send and Return check the same conditions. The tooltip and accessible help explain a blocked action, including a missing model in New Chat. A chat already using the agent’s default can keep it.
 
+Queued messages sit above the editor in machine order. Select the text to edit it, Return to save or Escape to cancel. The original editor keeps its selection, undo stack, files and quotes. The draft database keeps that message even during a queue edit. Reordering also works with tab stops so a keyboard user can move a message without dragging. Send now takes the selected message out of line. Delete removes it. While Stop is pending its button becomes a spinner.
+
 On Linux, Return that completes a marked syllable leaves the message in the field. Press Return again to send. The composer checks for confirmation before accepting a suggestion or queueing a message. Other editors still receive the key.
 
 While an input method is converting a selection, the draft keeps the original text. Cancelling leaves the selection where it was. Undo after confirmation restores both ends of the selection, including which end the caret was on. Redo puts the caret after the converted text.
@@ -71,7 +73,7 @@ Return sent the four files to a scratch chat. During a streaming reply I replace
 - [ ] (S) Use /plan, /goal, /persistent, /compact and /fork only where supported. Restore my previous effort, keep a side chat from forking and keep commands out of bot chats.
 - [ ] (S) Move focus with Tab and Shift-Tab without disturbing a selection. Reach every control by keyboard and hear its name, availability and progress with a screen reader.
 - [ ] (S) Hide the field when I open read-only history.
-- [ ] (M) Edit or cancel a queued message separately from my current draft, goal or answer. This waits for client-foundation.
+- [ ] (S) Check a queue edit with attachments while a question arrives, and show why a queue change was refused. Check the narrowest split and a queue longer than three messages.
 
 ## Swift references
 

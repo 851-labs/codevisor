@@ -33,4 +33,5 @@ namespace client.chats
     pub status: api.GoalStatus
     pub budget: Option<i64>
     pub used: i64
+    pub seconds: i64 = 0
 }

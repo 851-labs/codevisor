@@ -23,7 +23,12 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         || v.focus_within(v.scope_id().child("chat"))
     let above = if ask > 0.0 { ask + 8.0 } else { 0.0 }
     if s.known.gate is .Some(_) || s.install_notice() { above += 32.0 }
+    let queue = queued(s.known)
+    let strip = queue_space(queue.len())
+    let goal = s.composer.goal_space()
+    above += goal + strip
     let above_questions = above
+    if s.known.problem is .Some(_) { above += 28.0 }
     let progress = s.progress_height(column, y, p, mut v)
     if progress > 0.0 { above += progress + 8.0 }
     let progress_y = y - above
@@ -39,7 +44,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
     let running = s.availability(v.now_ns) == .Running
     if s.search is .Open(_) {
         if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, .Find(.Close)) }
-    } else if running && !s.children.panel.is_open() && !s.questions.showing() && !s.composer.composing() {
+    } else if !s.children.panel.is_open() && !s.questions.showing() && running && !s.composer.composing()
+        && s.composer.queued_id().is_none() {
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 
@@ -82,9 +88,31 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
                 s.draw_progress(column, progress, p, mut v)
             }
         }
+        if strip > 0.0 {
+            let at = ui.Rect.new(x, y - above_questions + goal, column, strip - 8.0)
+            kit.place(mut v, "queued", at) { mut v =>
+                s.draw_queue(queue, column, at.h, p, mut v)
+            }
+        }
+        s.queue_drag.on_drop_outside(mut v, .Queue(.Drag(.Cancel))) { move m => .Queue(.Drag(move m)) }
+        if goal > 0.0 {
+            kit.place(mut v, "objective", ui.Rect.new(x, y - above_questions, column, goal - 8.0)) { mut v =>
+                v.scope("goal", { (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut v =>
+                    s.composer.draw_goal(column, s.availability(v.now_ns), p, mut v)
+                }
+            }
+        }
+        if s.known.problem is .Some(reason) {
+            kit.place(mut v, "problem", ui.Rect.new(x, y - above_questions - 28.0, column, 20.0)) { mut v =>
+                let font = p.font(.Callout)
+                let words = kit.truncate(mut v, reason, font, column, .Tail)
+                v.text("why", words, v.style(ui.Style { font, color: .Some(p.secondary) }))
+                v.describe_help(reason, reason)
+            }
+        }
         if accessory { s.children.draw_count(x + 12.0, y - above, p, mut v) }
         if ask > 0.0 {
-            kit.place(mut v, "questions", ui.Rect.new(x, y - above_questions, column, ask)) { mut v =>
+            kit.place(mut v, "questions", ui.Rect.new(x, y - above_questions + goal + strip, column, ask)) { mut v =>
                 let revision = s.questions.revision()
                 v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>
                     let permits = owns_keys && s.composer.allows_answer_keys() && s.search is .Closed

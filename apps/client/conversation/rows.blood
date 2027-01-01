@@ -276,7 +276,7 @@ const DELETE: str = "delete"
 /// A prompt on its way has the row that it keeps when its turn begins.
 priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile>, now: u64) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
-    if !shown {
+    if !shown && !(w.stage is .Queued) {
         let prompt = prompt_row(w.prompt, [], tiles)
         if w.stage is .Sending { prompt.delivery = .Sending(now) }
         out.push(move prompt)
@@ -285,7 +285,7 @@ priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile
     let line = match w.stage {
         .Sending | .Accepted => return out
         .Waiting => transcript.Row.delivery("Waiting to send", waits)
-        .Queued => transcript.Row.delivery("Queued", waits)
+        .Queued => return out
         .AwaitingStep => {
             let row = transcript.Row.delivery("Waiting on tool", waits)
             row.extra_actions = [row_action(SEND_NOW, "Send Now", .Send), row_action(DELETE, "Delete", .Remove)]
@@ -311,12 +311,16 @@ test "how long a turn took reads short" {
     assert text == "7s, 1m 0s, 1m 15s, 1h 0m, 1h 23m, 1d 1h"
 }
 
-test "a queued message that already arrived has one prompt and a queue label" {
+test "a queued message that already arrived appears once in history and leaves the strip" {
     let prompt = client.chats.Prompt { id: "one", text: "Review" }
     let chat = client.chats.Chat {
         items: [.Prompt(prompt.clone())], waiting: [client.chats.WaitingPrompt { prompt, stage: .Queued }]
     }
-    assert rows_of(chat, .All, []).len() == 2
+    assert rows_of(chat, .All, []).len() == 1
+    assert queued(chat).is_empty()
+    chat.items = []
+    assert rows_of(chat, .All, []).is_empty()
+    assert queued(chat) == [0]
 }
 
 test "reusing a turn preserves every row id and its order" {

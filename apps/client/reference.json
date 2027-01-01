@@ -141,6 +141,7 @@
     "move 600 22"
   ],
   "chat-todo": ["press Redesign the pricing page", "press Progress", "move 620 110"],
+  "chat-goal": ["press Rotate the TLS certificates", "move 620 110"],
   "chat-plan": ["press Add rate limiting to the API", "move 620 110"],
   "chat-archived": [
     "press Archive Add an RSS feed to the blog",
