@@ -5,6 +5,7 @@ namespace client.samples
 pub bundle Everything = {
     Search, Browser, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
     Models
+    Uploads
     Plugins, Skills, Preferences, Computer
 }
 
