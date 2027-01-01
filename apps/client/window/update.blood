@@ -26,7 +26,11 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.sidebar.on(move m, s.known, s.shown, mut c)
             }
             match move out {
-                .Some(.NewChat) => s.show(.NewChat, now), .Some(.Open(id)) => s.open(id, now), .None => return
+                .Some(.Updates) => {
+                    s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
+                    return
+                }
+                .Some(.NewChat) | .Some(.NewChatIn { .. }) => s.show(.NewChat, now), .Some(.Open(id)) => s.open(id, now), .None => return
             }
             // What was chosen in a drawer shows under it.
             if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }

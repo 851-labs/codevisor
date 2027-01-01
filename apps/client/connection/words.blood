@@ -28,6 +28,20 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
             let session = if chat is .Some(x) { r.sessions[x..x + 1] } else { r.sessions[..0] }
             if move tab_of(pane, session, w) is .Some(tab) { tabs.push(move tab) }
         }
+        let harness = ""
+        if w.main_session_id is .Some(main) && sessions.lookup(main) is .Some(at) {
+            harness = r.sessions[at].harness_id.clone()
+        } else {
+            for tab in tabs {
+                if tab.content is .Chat { id, .. } && sessions.lookup(id.text) is .Some(at) {
+                    harness = r.sessions[at].harness_id.clone()
+                    break
+                }
+            }
+        }
+        let repository: Option<str> = if projects.lookup(w.project_id) is .Some(at) {
+            r.projects[at].repo_key.clone()
+        } else { .None }
         let project = if projects.lookup(w.project_id) is .Some(at) && !(r.projects[at].is_scratch ?? false) {
             r.projects[at].name.clone()
         } else { "" }
@@ -39,7 +53,7 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
             }
         }
         out.push(client.workspaces.Workspace {
-            root: move root
+            root: move root, project_id: w.project_id.clone(), repository, harness
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs
         })
