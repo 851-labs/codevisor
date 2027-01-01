@@ -61,3 +61,10 @@ pub fn State.observe(mut s: State, update: client.workspaces.MachineUpdate) {
     }
     if check { s.progress = .Next(prompt.clone(), .CheckTree(project.clone(), id.clone())) }
 }
+
+/// Only the timer for the disconnected operation may resume it. Edit and newer requests invalidate it.
+fn State.resume(mut s: State, request: core.RequestId) {
+    if s.progress is .Disconnected(prompt, step, active) && active == request {
+        s.progress = .Next(prompt.clone(), step.clone())
+    }
+}

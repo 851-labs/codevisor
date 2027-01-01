@@ -7,7 +7,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
     let was_connecting = s.progress is .Remote(_, _, _)
     let refresh = m is .ConnectionLimit(_, _) | .Reconnect
-        | .Asked(_, _) | .Event(_) | .Retry | .SandboxChanged | .Connected(_)
+        | .Asked(_, _) | .Event(_) | .Resume(_) | .Retry | .SandboxChanged | .Connected(_)
     match move m {
         .Typed(at) => s.typed = .Some(at)
         .Transcript(m) => {
@@ -115,8 +115,16 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         .Loading(machine, id) => s.loading(move machine, id)
         .Reload => s.catalog = .Initial
         .Event(e) => {
+            let reply = e.id
             s.hear(move e)
+            if s.progress is .Disconnected(_, _, request) && request == reply {
+                c.after(std.time.millis(1200), .Resume(request))
+            }
             if s.progress is .Building(_, _, id) { c.after(std.time.millis(350), .CheckTree(id.clone())) }
+        }
+        .Resume(request) => if s.progress is .Disconnected(_, _, active) && active == request {
+            if s.host(known) is .Some(host) && host.reach is .Online { s.resume(request) }
+            else { c.after(std.time.millis(1500), .Resume(request)) }
         }
         .CheckTree(id) => if s.progress is .Building(text, project, active) && active == id {
             s.progress = .Next(text.clone(), .CheckTree(project.clone(), id.clone()))
@@ -197,6 +205,13 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
     }
     let .Waiting(text, step, id) = s.progress else { return }
     if e.id != id { return }
+    // Only replay operations that already have a stable ID. A broken connection can lose a successful reply.
+    if e.answer is .Worktree(.Err(why)) | .Started(.Err(why))
+        && why is .Unreachable { .. } | .Interrupted { .. }
+        && step is .CheckTree(_, _) | .Worktree(_, _) | .Start(_) {
+        s.progress = .Disconnected(text.clone(), step.clone(), id)
+        return
+    }
     s.progress = match move e.answer {
         .Sandbox(.Ok(box)) => received(text, box)
         .Sandbox(.Err(why)) => .Failed(text.clone(), step.clone(), why.message())

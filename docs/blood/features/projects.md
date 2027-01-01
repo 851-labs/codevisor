@@ -45,7 +45,7 @@ Right-click a machine, sandbox profile, project or No project and choose Add to 
 
 Each machine remembers its most recent project or No project. When the selected project has a linked Git checkout, the run location follows the draft to that checkout. Switching machines alone does not write a new default there. For a missing checkout, choose the run location before cloning. The choice applies when the matching copy arrives. A machine heading always starts with No project. A project heading passes its server ID, even when the editor already contains text.
 
-The pending prompt uses the conversation transcript. Retrying session creation reuses both IDs. A sandbox that starts its own agent receives the first prompt as part of that request, so opening the resulting chat must not send it again.
+The pending prompt uses the conversation transcript. When a connection drops during checkout, New Chat shows the prompt and waits for that machine. It repeats the same setup request or checks the existing worktree ID. Retrying session creation reuses both IDs. Edit Message cancels the pending retry. A refusal from the server still needs an explicit choice. A sandbox that starts its own agent receives the first prompt as part of that request, so opening the resulting chat must not send it again.
 
 In Add Project, Go to Folder and New Folder keep the exact input on error. Use Edit to correct it or Try Again to repeat the operation. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.
 
@@ -59,7 +59,7 @@ Changing a destination or a project default queues a local write immediately. Th
 
 After building the server, client and drive tool, run `node packages/blood/scripts/project-recovery.mjs` on Linux or macOS. It pauses a disposable server, kills the client without shutdown, restarts both and checks the recovered choice. It also forces a disk error and checks that retry releases the remote change.
 
-The project list opens a group from the entire row. Each group has a Settings link, so Back returns to the list and Forward reopens that project. Type directly in the Base branch menu to filter remote branches. Default and Unavailable appear beside branch names. Escape returns to the picker. The same menu offers Reload Branches and a shortcut to change the default run location. Keeping the preference here as well as in New Chat lets someone change it without starting a draft. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup.
+The project list opens a group from the entire row. Each group has a Settings link, so Back returns to the list and Forward reopens that project. Type directly in the Base branch menu to filter remote branches. Default and Unavailable appear beside branch names. Escape returns to the picker. The same menu offers Reload Branches and a shortcut to change the default run location. Keeping the preference here as well as in New Chat lets someone change it without starting a draft. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup. The project list shows offline machines. A project detail marks only its own disconnected copies as offline, beside their paths. Base branch and run location changes reach a disconnected copy after it reconnects.
 
 Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
 
@@ -82,8 +82,6 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
-- [ ] (S) Check that losing the connection during checkout resumes the same worktree and first message.
-- [ ] (M) Check that each online copy offers its branches and an offline copy picks up the new base and run location when it reconnects.
 - [ ] (M) Add a folder on this Mac with the system folder chooser.
 - [ ] (M) Browse a remote folder in columns, move left and right with the keyboard and create a folder in the column I choose.
 - [ ] (S) See the last recent folders while suggestions refresh, without mixing folders from two machines.
