@@ -19,12 +19,14 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 On macOS 26.6.2, a disposable Swift-format profile kept its notification grant through a packaged Blood update. Testing a signed Swift-to-Blood upgrade is still open.
 
-- [x] Launch before the server is ready, then retry when it starts. Typing and ⌘, stayed out of the covered window. After setup, the first keystroke reached New Chat.
+- [x] Launch before the server is ready, then retry when it starts. Typing and ⌘, stayed out of the covered window.
 - [x] Allow two recent projects together in Documents. Not Now skipped Downloads and Desktop. The answers survived a server restart.
 
 - [x] Open a Swift-format client database with completed onboarding directly in the workspace, and skip setup again after restarting.
 
-- [x] See the native Mac window buttons on the first launch screen and open New Chat with Get Started on a fresh profile.
+- [x] See the native Mac window buttons on first launch. After clicking Get Started, typing “hello” went straight into New Chat without clicking the composer.
+
+![The first message after setup](screens/launch-first-message.png)
 
 ## Verified on Linux
 
