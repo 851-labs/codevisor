@@ -107,7 +107,9 @@ static CGContextRef render_page(CGPDFPageRef page) {
     CGRect bounds = CGRectMake(0, 0, w, h);
     CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
     CGContextFillRect(ctx, bounds);
-    CGContextConcatCTM(ctx, CGPDFPageGetDrawingTransform(page, kCGPDFCropBox, bounds, 0, true));
+    CGContextScaleCTM(ctx, w / width, h / height);
+    CGRect points = CGRectMake(0, 0, width, height);
+    CGContextConcatCTM(ctx, CGPDFPageGetDrawingTransform(page, kCGPDFCropBox, points, 0, true));
     CGContextDrawPDFPage(ctx, page);
     return ctx;
 }
