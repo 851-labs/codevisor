@@ -1,0 +1,101 @@
+/// What was read, over a restart and on other devices.
+namespace client.feed
+
+priv const LAST_SEEN: str = "feed.lastSeen"
+/// What the machines say was read, `minutes` before the newest post of the samples.
+priv fn kept(newest_ms: i64, minutes: i64, written_ms: i64) -> api.SyncDocument {
+    let text = posts.time_text(newest_ms - minutes * 60_000)
+    let timestamp = api.SyncTimestamp { wall_ms: written_ms, device_id: "other", counter: 0 }
+    let entry = api.SyncEntry { key: LAST_SEEN, value: api.Json.of(text), timestamp }
+    api.SyncDocument { namespace_: "client-preferences", entries: [entry] }
+}
+priv fn answer(mut choices: client.filing.Preferences, doc: api.SyncDocument) {
+    let id = core.RequestId.new(choices.generation + 100)
+    choices.transfer = .Reading(id)
+    choices.answer(id, .Ok(doc.clone()))
+}
+priv fn last_seen(choices: client.filing.Preferences) -> str {
+    let value = choices.get(LAST_SEEN) ?? return ""
+    value.read<str>() ?? ""
+}
+/// The feed while another page shows, with everything that the machines have.
+priv fn beside(choices: client.filing.Preferences) -> kit.testing.TestWindow<Reader, Msg> needs { News } {
+    let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
+    d.page.state.set_machines([machine("laptop", .Online(.Relay)), machine("studio", .Online(.Relay))], 0)
+    let mine = choices.clone()
+    d.page.state.share_read(mut mine, 0)
+    hear(mut d)
+    d
+}
+
+test "nothing is new or asked before the account says what was read" {
+    provide { Samples } {
+        let choices = client.filing.Preferences.new()
+        let d = beside(choices)
+        assert d.page.state.timeline.newest_ms() == 0 && d.page.state.unread_count() == 0
+        // On a page that shows already, nothing counts as read before that either.
+        d.page.state.open(0)
+        d.page.state.share_read(mut choices, 0)
+        assert choices.get(LAST_SEEN) is .None
+        answer(mut choices, api.SyncDocument { namespace_: "client-preferences", entries: [] })
+        d.page.state.share_read(mut choices, 0)
+        hear(mut d)
+        d.page.state.share_read(mut choices, 0)
+        assert last_seen(choices) == posts.time_text(d.page.state.timeline.newest_ms())
+    }
+}
+test "after a restart only what came since is new, and reading it tells the other devices" {
+    provide { Samples } {
+        let first = open_feed()
+        let newest = first.page.state.timeline.newest_ms()
+        let choices = client.filing.Preferences.new()
+        answer(mut choices, kept(newest, 0, 10))
+        assert beside(choices).page.state.unread_count() == 0
+        answer(mut choices, kept(newest, 10, 10))
+        let d = beside(choices)
+        assert d.page.state.unread_count() > 0
+        // Nothing was read here yet, so there is nothing to tell.
+        d.page.state.share_read(mut choices, 0)
+        assert !choices.pending()
+        d.page.state.open(0)
+        d.page.state.share_read(mut choices, 0)
+        assert choices.pending() && last_seen(choices) == posts.time_text(newest) && d.page.state.unread_count() == 0
+    }
+}
+test "what was read on another device counts here at once, and one that was away takes nothing back" {
+    provide { Samples } {
+        let newest = open_feed().page.state.timeline.newest_ms()
+        let choices = client.filing.Preferences.new()
+        answer(mut choices, kept(newest, 10, 10))
+        let d = beside(choices)
+        d.page.state.share_read(mut choices, 0)
+        assert d.page.state.unread_count() > 0
+        answer(mut choices, kept(newest, 0, 20))
+        d.page.state.share_read(mut choices, 0)
+        assert d.page.state.unread_count() == 0 && !choices.pending()
+        // It was read there before, and is only told now.
+        answer(mut choices, kept(newest, 10, 30))
+        d.page.state.share_read(mut choices, 0)
+        assert d.page.state.unread_count() == 0 && choices.pending()
+        assert last_seen(choices) == posts.time_text(newest)
+    }
+}
+test "a thread that was opened by itself stays read" {
+    provide { Samples } {
+        let newest = open_feed().page.state.timeline.newest_ms()
+        let choices = client.filing.Preferences.new()
+        answer(mut choices, kept(newest, 10, 10))
+        let d = beside(choices)
+        let before = d.page.state.unread_count()
+        let i: u64 = 0
+        while d.page.state.unread_count() == before {
+            let root = d.page.state.timeline.at(i).id.clone()
+            d.page.state.timeline.see_thread(root)
+            i += 1
+        }
+        d.page.state.share_read(mut choices, 0)
+        assert d.page.state.unread_count() == before - 1
+        let again = beside(choices)
+        assert again.page.state.unread_count() == before - 1
+    }
+}

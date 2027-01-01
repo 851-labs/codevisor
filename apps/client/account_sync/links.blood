@@ -61,7 +61,7 @@ pub fn Book.answer(
     for e in doc.entries {
         if list == "workspace-sections" || list == "client-preferences" {
             if list == "workspace-sections" && (e.key.starts_with("section:") || e.key.starts_with("member:"))
-                || list == "client-preferences" && e.key.starts_with("sidebar.") {
+                || list == "client-preferences" && (e.key.starts_with("sidebar.") || e.key.starts_with("feed.")) {
                 let _ = b.adopt(list, e)
             }
             continue

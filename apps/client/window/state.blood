@@ -145,8 +145,9 @@ pub struct State {
     priv settings: Option<client.settings.State> = .None
     priv quitting: Quitting = .No
 }
-/// `known` is what was seen last, so that the first frame has it. Posts after `read_until_ms` are new.
-pub fn State.new(move known: client.workspaces.Snapshot, read_until_ms: i64 = 0) -> State {
+/// `known` is what was seen last, so that the first frame has it. Posts after `read_until_ms` are
+/// new. Without one, the machines of the account say what was read.
+pub fn State.new(move known: client.workspaces.Snapshot, read_until_ms: Option<i64> = .None) -> State {
     let s = State { known, feed: client.feed.State.new(read_until_ms) }
     s.feed.set_machines(s.known.machines, 0)
     s.show(.NewChat, 0)

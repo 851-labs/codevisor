@@ -2,7 +2,7 @@
 namespace client.window
 
 test "New Chat accepts typing as soon as setup uncovers it" {
-    let state = State.new(client.samples.snapshot(), client.samples.READ_UNTIL_MS)
+    let state = State.new(client.samples.snapshot(), .Some(client.samples.READ_UNTIL_MS))
     state.launch.gate = .Writing
     let d = kit.testing.TestWindow.open(1280.0, 820.0, Page { state: move state })
     d.send_msg(.Start)

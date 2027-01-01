@@ -13,7 +13,7 @@ Package {
         Dep { name: "client.feed.compose", allow_ffi: true }
         Dep { name: "client.feed.column", allow_ffi: true }, Dep { name: "client.feed.post", allow_ffi: true }
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.links" }, Dep { name: "client.workspaces" }
-        Dep { name: "client.media" }
+        Dep { name: "client.media" }, Dep { name: "client.filing", allow_ffi: true }
     ]
     test_deps: [Dep { name: "client.samples" }]
 }

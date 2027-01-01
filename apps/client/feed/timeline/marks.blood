@@ -1,0 +1,72 @@
+/// What was read, as the devices of one account tell each other. It only grows, so that news from a device that was
+/// away for long never makes an old post new again.
+namespace client.feed.timeline
+
+/// The Swift app has it under this name and as the same text, so either app goes on where the other one was.
+priv const LAST_SEEN: str = "feed.lastSeen"
+/// The Swift app forgets these when it quits.
+priv const SEEN_THREADS: str = "feed.seenThreads"
+pub const MARKS: [str; 2] = [LAST_SEEN, SEEN_THREADS]
+
+@derive(std.Json) priv struct SeenThread { root: str, at: str }
+
+@derive(Eq, Show) pub struct Marks {
+    /// Everything up to here was on screen. Without one, nothing ever was.
+    priv until_ms: i64 = 0
+    /// Threads that were opened by themselves, up to their last news then.
+    priv threads: std.BTreeMap<str, i64> = std.BTreeMap.new()
+}
+pub fn Marks.until(ms: i64) -> Marks { Marks { until_ms: ms } }
+/// Says whether that was news. What can't be read says nothing.
+pub fn Marks.learn(mut m: Marks, name: str, value: api.Json) -> bool {
+    let before = m.clone()
+    if name == LAST_SEEN { m.see(client.feed.posts.read_time(value.read<str>() ?? "")) }
+    if name == SEEN_THREADS {
+        let all: Vec<SeenThread> = value.read<Vec<SeenThread>>() ?? []
+        for one in all { m.see_thread(one.root, client.feed.posts.read_time(one.at)) }
+    }
+    m != before
+}
+/// What the other devices get under this name. There is none when nothing was read.
+pub fn Marks.value(m: Marks, name: str) -> Option<api.Json> {
+    if name == LAST_SEEN && m.until_ms > 0 {
+        return .Some(api.Json.of(client.feed.posts.time_text(m.until_ms)))
+    }
+    if name != SEEN_THREADS || m.threads.is_empty() { return .None }
+    let all: Vec<SeenThread> = []
+    for root in m.threads.keys_cloned() {
+        let at = client.feed.posts.time_text(m.threads.get_cloned(root) ?? 0)
+        all.push(SeenThread { root: root.clone(), at })
+    }
+    .Some(api.Json.of(all))
+}
+fn Marks.has(m: Marks, root: str, news_ms: i64) -> bool {
+    news_ms <= m.until_ms || news_ms <= (m.threads.get_cloned(root) ?? 0)
+}
+fn Marks.see(mut m: Marks, until_ms: i64) {
+    if until_ms <= m.until_ms { return }
+    m.until_ms = until_ms
+    for root in m.threads.keys_cloned() {
+        if (m.threads.get_cloned(root) ?? 0) <= until_ms { let _ = m.threads.remove(root) }
+    }
+}
+fn Marks.see_thread(mut m: Marks, root: str, news_ms: i64) {
+    if !m.has(root, news_ms) { let _ = m.threads.insert(root.clone(), news_ms) }
+}
+
+test "what was read is told in the words of the Swift app, and only grows" {
+    let m = Marks.until(1_767_323_045_500)
+    assert m.value(LAST_SEEN) == .Some(api.Json { text: r#""2026-01-02T03:04:05.500Z""# })
+    assert m.value(SEEN_THREADS) is .None
+    m.see_thread("a", 1_767_323_045_600)
+    m.see_thread("old", 5)
+    assert m.value(SEEN_THREADS) == .Some(api.Json { text: r#"[{"root":"a","at":"2026-01-02T03:04:05.600Z"}]"# })
+    // Another device read less, and then more.
+    assert !m.learn(LAST_SEEN, api.Json.of("2026-01-01T00:00:00.000Z"))
+    assert !m.learn(LAST_SEEN, api.Json { text: "12" }) && !m.learn(SEEN_THREADS, api.Json.of("nothing"))
+    let other = Marks {}
+    for name in MARKS { if m.value(name) is .Some(value) { assert other.learn(name, value) } }
+    assert other == m
+    assert m.learn(LAST_SEEN, api.Json.of("2026-01-02T03:04:06.000Z")) && m.value(SEEN_THREADS) is .None
+    assert !m.learn(SEEN_THREADS, other.value(SEEN_THREADS) ?? api.Json { text: "" })
+}

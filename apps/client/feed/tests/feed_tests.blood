@@ -40,7 +40,7 @@ priv fn news(d: kit.testing.TestWindow<Reader, Msg>) -> Vec<Msg> needs { News } 
     out
 }
 fn open_feed(drafts: Vec<client.drafts.Draft> = []) -> kit.testing.TestWindow<Reader, Msg> needs { News } {
-    let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
+    let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new(.Some(0)) })
     d.page.state.restore_drafts(drafts)
     d.page.state.set_machines([machine("laptop", .Online(.Relay)), machine("studio", .Online(.Relay))], 0)
     d.page.state.open(0)
@@ -123,7 +123,7 @@ test "a click on words waits for a second one, and that selects a word instead" 
 }
 test "a page without posts says why" {
     provide { Samples } {
-        let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
+        let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new(.Some(0)) })
         d.page.state.open(0)
         d.page.state.set_machines([machine("laptop", .Connecting)], 0)
         d.redraw()

@@ -69,6 +69,9 @@ struct Page { place: Place, list: List }
 /// Whether everybody is called what they are called elsewhere in the window.
 @derive(Copy, Eq) enum PeopleState { Wanted, Known }
 
+/// What the other devices and this one have told each other of what was read, as of these changes of both.
+@derive(Copy, Eq) enum SharedRead { NotYet, At(u64, u64) }
+
 pub struct State {
     // Independent: words stay selected while the pointer is on a link of another post.
     priv timeline: timeline.Timeline = timeline.Timeline.new()
@@ -76,6 +79,7 @@ pub struct State {
     priv pages: Vec<Page> = [Page { place: .Timeline, list: List {} }]
     priv presence: Presence = .Away
     priv reading: Reading = .Latest
+    priv shared_read: SharedRead = .NotYet
     /// The words of the posts that are in the rows, by `text_key`.
     priv texts: std.BTreeMap<u64, post.PostText> = std.BTreeMap.new()
     priv text_tools: post.TextTools = post.TextTools.new()
@@ -103,10 +107,10 @@ pub struct State {
     priv complaints: Vec<Complaint> = []
     priv tips: kit.TooltipState = kit.TooltipState.new()
 }
-/// Everything up to `read_until_ms` was read before.
-pub fn State.new(read_until_ms: i64 = 0) -> State {
+/// Everything up to `read_until_ms` was read before. Without one, `share_read` says what was.
+pub fn State.new(read_until_ms: Option<i64> = .None) -> State {
     let s = State {}
-    s.timeline.set_seen(read_until_ms)
+    if read_until_ms is .Some(ms) { s.timeline.set_marks(timeline.Marks.until(ms)) }
     s
 }
 /// After the start of the app. `all` are the drafts of every feature.
@@ -121,6 +125,27 @@ pub fn State.keep_drafts(mut s: State) needs { client.drafts.Drafts } {
     s.outbox.keep()
 }
 
+/// Takes in what was read before this start or on another device, and tells them what was read here. `choices` go to
+/// every machine of the account. Call it after every message.
+pub fn State.share_read(mut s: State, mut choices: client.filing.Preferences, now: u64) {
+    if !choices.is_known() || s.shared_read == .At(choices.generation, s.timeline.marks_serial()) { return }
+    let kept = timeline.Marks.until(0)
+    let all = s.timeline.marks() ?? timeline.Marks.until(0)
+    for name in timeline.MARKS {
+        if choices.get(name) is .Some(value) { let _ = kept.learn(name, value) }
+        for value in choices.versions(name) { let _ = all.learn(name, value) }
+    }
+    if kept != all {
+        for name in timeline.MARKS {
+            if all.value(name) is .Some(value) && kept.value(name) != .Some(value.clone()) {
+                choices.set(name, .Some(move value))
+            }
+        }
+    }
+    s.timeline.set_marks(move all)
+    s.shared_read = .At(choices.generation, s.timeline.marks_serial())
+    s.settle(now)
+}
 /// For the sidebar.
 pub fn State.unread_count(s: State) -> u64 { s.timeline.unread_count() }
 pub fn State.shows_thread(s: State) -> bool { s.place() is .Thread(_) }

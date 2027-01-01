@@ -70,6 +70,7 @@ priv fn shown_one(t: Timeline, one: Listed) -> str { "${t.at(one.thread).id}+${o
 /// With everything of both machines: `a` and `b` are on both, `c` only on the studio.
 priv fn filled() -> Timeline {
     let t = Timeline.new()
+    t.set_marks(Marks {})
     t.set_machines(machines(.Online(.Relay)))
     let asked = ask(mut t, 0)
     t.take_page(asked[0].0, page([post("b", "b", 20), post("a", "a", 10)], .None))
@@ -138,6 +139,7 @@ test "a reply whose thread isn't here brings the thread" {
 }
 test "older threads wait until no machine can have something between them" {
     let t = Timeline.new()
+    t.set_marks(Marks {})
     t.set_machines(machines(.Online(.Relay)))
     assert t.emptiness() == .Some(Emptiness.Loading)
     let asked = ask(mut t, 0)
@@ -173,6 +175,7 @@ test "a machine that comes back is asked until the gap is closed" {
 }
 test "an answer that is late or from a server without a feed changes nothing" {
     let t = Timeline.new()
+    t.set_marks(Marks {})
     t.set_machines(machines(.Online(.Relay)))
     let asked = ask(mut t, 0)
     t.take_page(asked[1].0, .Err(.Refused { status: 404, message: "Not found" }))

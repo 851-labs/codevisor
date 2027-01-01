@@ -28,8 +28,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
         known.workspaces.push(samples.chrome_workspace())
     }
     if source is .Samples && args.any({ arg => arg == "review-the-palette" }) { samples.add_computer_setup(mut known) }
-    // What came before the window opened doesn't count as new. What was read isn't kept yet.
-    let read_until_ms = if source is .Samples { samples.READ_UNTIL_MS } else { std.time.wall_ns() / 1_000_000 }
+    let read_until_ms: Option<i64> = if source is .Samples { .Some(samples.READ_UNTIL_MS) } else { .None }
     let a = App { window: window.State.new(move known, read_until_ms), source: move source }
     if a.source is .Machines(folders) { a.window.restore_bots(connection.last_bots(folders.cache)) }
     let display: Option<str> = .None

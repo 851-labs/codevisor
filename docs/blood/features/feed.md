@@ -4,7 +4,8 @@
 
 Reading, posting, replying and mentioning work with real servers. A line goes when it does too, and matches its picture of the Swift app.
 
-- [ ] (S) Keep what I have read after a restart and on my other devices, so that only new posts count as new.
+- [ ] (S) See how much of a large photo or video has gone up, as a share of the whole.
+- [ ] (S) The feed stays as fast with thousands of posts as with ten. Measure it.
 - [ ] (S) Every state looks like its picture of the Swift app: the feed, a thread, no posts, and the row with new posts in the sidebar. waits for client-look
 
 ## Read and respond
@@ -24,7 +25,7 @@ Reading, posting, replying and mentioning work with real servers. A line goes wh
 
 ## State and wire
 
-Server machines own posts, likes, deletion and files. Client syncs `feed.lastSeen`. Composer and media staging are temporary. GET `/v1/feed`, `/v1/feed/people`, `/v1/feed/posts/{id}`, POST `/v1/feed/posts`, DELETE `/v1/feed/posts/{id}`, PUT `/like` on a post with the desired liked state, upload/read `/v1/files`. Refresh on `feed.changed` and machine reconnect. Resolve media against available copies.
+Server machines own posts, likes, deletion and files. Client syncs `feed.lastSeen`. The new client also syncs `feed.seenThreads`, the threads that were opened by themselves, which the Swift app forgets when it quits. Both are in the `client-preferences` list and only grow: a device that was away and read less takes nothing back. Until the account or this computer says what was read, nothing is called new and nothing is asked. Composer and media staging are temporary. GET `/v1/feed`, `/v1/feed/people`, `/v1/feed/posts/{id}`, POST `/v1/feed/posts`, DELETE `/v1/feed/posts/{id}`, PUT `/like` on a post with the desired liked state, upload/read `/v1/files`. Refresh on `feed.changed` and machine reconnect. Resolve media against available copies.
 
 A reply notifies the author of the post it answers, everyone it mentions, and every agent mentioned earlier in the thread. An agent that only posted there hears direct replies.
 

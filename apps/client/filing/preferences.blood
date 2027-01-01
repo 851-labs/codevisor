@@ -30,6 +30,17 @@ pub fn Preferences.get(p: Preferences, key: str) -> Option<api.Json> {
     for e in p.saved { if e.key == key && !(e.deleted ?? false) { return .Some(e.value.clone()) } }
     .None
 }
+/// Whether the machines of the account, now or before, said what there is.
+pub fn Preferences.is_known(p: Preferences) -> bool {
+    !p.saved.is_empty() || p.transfer is .Ready | .Writing(_, _) | .Failed(_)
+}
+/// Everything that somebody said about it and that no later word has replaced on the machines yet.
+pub fn Preferences.versions(p: Preferences, key: str) -> Vec<api.Json> {
+    let out: Vec<api.Json> = []
+    for e in p.saved { if e.key == key && !(e.deleted ?? false) { out.push(e.value.clone()) } }
+    for one in p.unsent() { if one.key == key && one.value is .Some(value) { out.push(value.clone()) } }
+    out
+}
 pub fn Preferences.pending(p: Preferences) -> bool { p.transfer is .Ready && !p.queued.is_empty() }
 pub fn Preferences.needs_stamp(p: Preferences) -> bool { p.queued.any({ one => one.date is .New }) }
 
