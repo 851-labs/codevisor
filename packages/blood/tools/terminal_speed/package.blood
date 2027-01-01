@@ -2,6 +2,6 @@
 Package {
     name: "tools.terminal_speed"
     entry: "tools.terminal_speed.main"
-    caps: [.Clock, .Stdio]
+    caps: [.Clock, .Stdio, .Env, .Fs]
     deps: [Dep { name: "terminal" }]
 }

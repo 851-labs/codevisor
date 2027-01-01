@@ -32,7 +32,7 @@ pub enum Msg {
     Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.TerminalEvent)
     Restart, Retry, Flush(u64)
-    Input(str), Key(ui.KeyIn, ui.Mods, terminal.KeyPhase), Marked(str)
+    Input(str, ui.Mods), Key(ui.KeyIn, ui.Mods, terminal.KeyPhase), Marked(str)
     Paste(str), AskPaste, Pasted, Copy, All, Clear, Reset, ReadOnly, Menu, Allow, Cancel
     Find, Query(str), Step(bool), Done
     Pointer(terminal.MouseKind, terminal.Place, ui.Mods), Wheel(f32, terminal.Place, ui.Mods)

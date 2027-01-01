@@ -94,7 +94,18 @@ priv fn App.run_turn(
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
-    for m in move a.window.take_news() { a.send(mut w, move m) }
+    let news = a.window.take_news()
+    let sent = news.any({ m => m.starts_terminal_request() })
+    for m in move news {
+        if m.has_echo() { a.window.tools.response() }
+        a.send(mut w, move m)
+    }
+    if sent {
+        for m in move a.window.echo() {
+            if m.has_echo() { a.window.tools.response() }
+            a.send(mut w, move m)
+        }
+    }
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
 }

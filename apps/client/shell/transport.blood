@@ -80,7 +80,7 @@ test "a terminal with pending input ignores unrelated answers and keeps the last
         s.on(.Started(core.RequestId.new(n)), mut c)
         s.on(.Event(.Answer(core.RequestId.new(n), .Ok(.Ready))), mut c)
     }
-    s.on(.Input("x"), mut c)
+    s.on(.Input("x", ui.Mods {}), mut c)
     s.on(.Started(core.RequestId.new(4)), mut c)
     assert s.connection is .Live(v) && v.sent.len() == 1
     s.on(.Event(.Answer(id, .Ok(.Exit(0)))), mut c)

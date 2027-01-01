@@ -5157,7 +5157,8 @@ uint32_t blood_mac_register_material(
 
 static void finish_close_shell(MacShell *s) {
     if (!s) return;
-    if (s->headless && !s->headless_daemon) {
+    // The app host has no frame. Its statistics would trail the benchmark JSON on stdout.
+    if (!s->is_app && s->headless && !s->headless_daemon) {
         if (s->png_path) {
             @autoreleasepool {
                 bool ok = ui_metal_save_png(s->metal, s->png_path);

@@ -11,8 +11,12 @@ namespace dev_tools.report
     pub is_settled: bool
 }
 
+/// The frame count at the reply, then elapsed nanoseconds from the mark through the next submission.
+pub enum Response { None, Waiting(u64), Submitted(u64) }
+
 /// What a script does from one `mark` to the next.
 pub struct Part {
+    pub response: Response = .None
     pub name: str
     /// The last frame before it.
     pub from: u64
@@ -68,6 +72,9 @@ priv fn parts(all: [Part], log: dev_tools.hud.FrameLog) -> str {
             all[i].name
         )}, \"ms\": ${num(took)}, \"came_to_rest\": ${all[i].is_settled}"
         let work = "\"frames\": ${cpu.len()}, \"million_instructions\": ${num(ran)}, \"cpu_sum\": ${num(sum)}"
+        if all[i].response is .Submitted(ns) {
+            head.push(", \"response_ms\": ${num(ns.to_f64() / 1000000.0)}")
+        }
         out.push("{$head, $work, ${stats_line("cpu_ms", cpu)}}")
     }
     std.text.join(out, ",\n    ")

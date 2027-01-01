@@ -3,6 +3,8 @@ namespace tools.terminal_speed
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
+        let files = std.os.args()
+        if !files.is_empty() { return replay(files) }
         let t = terminal.Terminal.new(120, 36)
         let text = ""
         for _ in 0..256 { text.push("src/picker.ts:18  compiling filter and generating the search index\r\n") }
@@ -25,6 +27,37 @@ pub fn main() -> u8 {
         }
         samples.sort()
         std.sys.Stdio.eprintln("key, echo and read, ns p50 ${samples[500]} p95 ${samples[950]}")
+    }
+    0
+}
+
+/// Real PTY captures stay local. Only counts leave the probe. No clipboard operations or terminal replies.
+priv fn replay(files: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    for i in 0..files.len() {
+        let bytes = std.sys.Fs.read(files[i]) catch { e => return 1 }
+        let t = terminal.Terminal.new(100, 36)
+        let (sync, marks, keys): (u64, u64, u64) = (0, 0, 0)
+        let plain = t.key(.Letter('a'), terminal.KeyMods { ctrl: true })
+        let previous = plain.clone()
+        for j in 0..bytes.len() {
+            let held = t.modes().synchronized
+            t.feed(bytes[j..j + 1])
+            if !held && t.modes().synchronized { sync += 1 }
+            if bytes[j] == 'u' {
+                let key = t.key(.Letter('a'), terminal.KeyMods { ctrl: true })
+                if previous != key && key != plain { keys += 1 }
+                previous = move key
+            }
+        }
+        for event in move t.take_events() { if event is .Shell(_) { marks += 1 } }
+        let all = terminal.Terminal.new(100, 36)
+        all.feed(bytes)
+        if all.serialized().view_of() != t.serialized().view_of() {
+            std.sys.Stdio.eprintln("Trace $i changed with chunk boundaries")
+            return 1
+        }
+        let screens = t.screen_switches()
+        std.sys.Stdio.eprintln("Trace $i: ${bytes.len()} bytes, $screens switches, $sync sync, $keys Kitty, $marks marks")
     }
     0
 }

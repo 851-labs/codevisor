@@ -729,6 +729,13 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, host: u64, w: ui.Scene<Ms
     k.drive_request = .Some(move asked)
 }
 
+/// Record the first reply after a benchmark mark. Wait for a frame submitted after the reply.
+pub fn DevTools.response(mut k: DevTools) needs { ui.ProbeHost } {
+    if k.bench.is_empty() || k.parts.is_empty() { return }
+    let i = k.parts.len() - 1
+    if k.parts[i].response is .None { k.parts[i].response = .Waiting(ui.ProbeHost.count()) }
+}
+
 /// Runs after every turn of the main window. Gives whether to time the next one, and how long it may sleep.
 pub fn run_after_turn<Msg>(mut k: DevTools, sh: ui.Window, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
     needs {
@@ -798,6 +805,9 @@ priv fn run_tools<Msg>(mut k: DevTools, host: u64, mut w: ui.Scene<Msg>, t: ui.T
         k.last_change_ns = now
         let n = k.parts.len()
         if n > 0 {
+            if k.parts[n - 1].response is .Waiting(before) && ui.ProbeHost.count() > before {
+                k.parts[n - 1].response = .Submitted(now.saturating_sub(k.parts[n - 1].began))
+            }
             k.parts[n - 1].rested = now
             k.parts[n - 1].ran = ui.ProbeHost.instructions()
         }
