@@ -1,6 +1,4 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
-minus apps/server-blood/http/tunnel.blood FOREVER
-minus apps/server-blood/managed/activation.blood NO_LIMIT
 minus apps/server-blood/migrations/early_followups.blood keep_session_plans
 minus apps/server-blood/plugins/clock/clock.blood amount
 minus apps/server-blood/processes/child_output.blood FOREVER
@@ -15,7 +13,6 @@ minus apps/server-blood/terminals/pump.blood FOREVER
 minus apps/server-blood/transfers/archive_parts.blood download_file
 minus apps/server-blood/tunnel/endpoint.blood OVER
 minus apps/server-blood/vnc/entries.blood rank_of
-minus apps/server-blood/vnc/hands.blood FOREVER
 minus apps/server-blood/webp/prefix_codes.blood LEAF
 minus apps/server-blood/webpages/icon_choice.blood largest_side
 opposites apps/server-blood/oauth/web.blood Trouble
