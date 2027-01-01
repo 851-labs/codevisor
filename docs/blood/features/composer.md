@@ -14,6 +14,8 @@ Return accepts a suggestion or submits, ⌘Return queues during work, ⇧Return 
 
 On Linux with X11, Return that completes a marked syllable leaves the message in the field. Press Return again to send. The composer checks for confirmation before accepting a suggestion or queueing a message. Other editors still receive the key.
 
+While an input method is converting a selection, the draft keeps the original text. Cancelling leaves the selection where it was. Undo after confirmation restores both ends of the selection, including which end the caret was on. Redo puts the caret after the converted text.
+
 ## Relaunch and service
 
 Client SQLite `composer-drafts` and `composer-pane-drafts` retain text, project/server, staged attachment references, harness configuration, mode, goal edit and previous text. `composer-defaults` v7 stores new-workspace choices by machine. Preserve newer payloads. `composer.favoriteModels` stores favorites. Popup highlight and upload progress are ephemeral.
@@ -34,8 +36,8 @@ Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift
 
 - [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and input methods on Wayland, Mac and Windows, including Return to confirm text.
 - [ ] (S) Let a long message grow and scroll as I type. Keep focus when I paste, undo, redo or insert a line with Shift or Option and Return.
-- [ ] (L) Reopen each chat, side chat and New Chat with its own unsent text, files, project, machine, model, mode and goal edit. Keep a refused draft and clear only the one I sent. This waits for client-feed.
-- [ ] (M) Bring my Swift drafts across once, including older attachments stored in the database. Leave newer drafts alone and never bring back one I cleared. This waits for client-feed.
+- [ ] (L) Reopen each chat, side chat and New Chat with its own unsent text, files, project, machine, model, mode and goal edit. Keep a refused draft and clear only the one I sent.
+- [ ] (M) Bring my Swift drafts across once, including older attachments stored in the database. Leave newer drafts alone and never bring back one I cleared.
 - [ ] (M) Send with Return, queue with the primary modifier and Return, or stop the running answer without losing the next message. Check all three with a busy agent.
 - [ ] (S) Distinguish an empty message from a send in progress, a missing model, a connection in progress and a sandbox that is being checked, full or unavailable.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
