@@ -10,13 +10,16 @@ public func macBridgeCall(
       return computerUseCall(op, ticket, input, count, output, capacity)
     }
   #endif
-  if op == 221 || op == 222 {
+  if op == 221 {
     guard Thread.isMainThread else { return 0 }
-    return MainActor.assumeIsolated {
-      if op == 221 { return ScreenClipboard.shared.read(automatic: ticket == 1, into: output, capacity) }
-      guard let input, count > 0 else { return 0 }
-      return ScreenClipboard.shared.write(Data(bytes: input, count: Int(count))) ? 1 : 0
-    }
+    let archive = MainActor.assumeIsolated { ScreenClipboard.shared.read(automatic: ticket == 1, size: capacity) }
+    if let output, capacity == UInt64(archive.count) { archive.copyBytes(to: output, count: archive.count) }
+    return UInt64(archive.count)
+  }
+  if op == 222 {
+    guard Thread.isMainThread, let input, count > 0 else { return 0 }
+    let archive = Data(bytes: input, count: Int(count))
+    return MainActor.assumeIsolated { ScreenClipboard.shared.write(archive) } ? 1 : 0
   }
   guard count <= 32 * 1024 * 1024, capacity <= 8 * 1024 * 1024 + 16,
     input != nil || count == 0, output != nil || capacity == 0

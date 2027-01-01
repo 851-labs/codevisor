@@ -17,11 +17,11 @@ struct ScreenClipboardTests {
     source.writeObjects([item])
     var from = ScreenClipboard(pasteboard: .init(source))
 
-    let size = from.read(automatic: true, into: nil, 0)
-    var bytes = [UInt8](repeating: 0, count: Int(size))
-    #expect(from.read(automatic: true, into: &bytes, size) == size)
+    let size = from.read(automatic: true, size: 0).count
+    source.clearContents()
+    let archive = from.read(automatic: true, size: UInt64(size))
 
-    #expect(ScreenClipboard(pasteboard: .init(target)).write(Data(bytes)))
+    #expect(ScreenClipboard(pasteboard: .init(target)).write(archive))
     #expect(target.string(forType: .string) == "bold")
     #expect(target.string(forType: .html) == "<b>bold</b>")
     #expect(target.data(forType: .png) == Data([1, 2, 3]))

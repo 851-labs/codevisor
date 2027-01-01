@@ -9,14 +9,13 @@ struct ScreenClipboard {
 
   init(pasteboard: ScreenSharingPasteboard = .init()) { self.pasteboard = pasteboard }
 
-  mutating func read(automatic: Bool, into output: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64) -> UInt64 {
-    if let output, !archive.isEmpty, capacity == UInt64(archive.count) {
-      archive.copyBytes(to: output, count: archive.count)
-      archive = Data()
-      return capacity
+  mutating func read(automatic: Bool, size: UInt64) -> Data {
+    if !archive.isEmpty, size == UInt64(archive.count) {
+      defer { archive = Data() }
+      return archive
     }
     archive = contents(automatic: automatic) ?? Data()
-    return UInt64(archive.count)
+    return archive
   }
 
   func contents(automatic: Bool) -> Data? {
