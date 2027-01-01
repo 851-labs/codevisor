@@ -13,6 +13,14 @@
 - [x] Turn Safari left and right with ⌘← and ⌘→. Both pages stayed upright, taps landed and swiping from the bottom opened Home.
 - [x] Toggle the keyboard with ⌘K and go Home with ⇧⌘H. In New Chat, ⌘K opened the command palette again.
 - [x] Open the same save panel with the camera and ⌘S. Cancelling each left no screenshot in Documents.
+- [x] Start, restart and shut down an iPhone. The pane showed progress and followed an external shutdown and boot back to Home.
+- [x] Choose Apple Park, City Run, City Bicycle Ride and Freeway Drive. Returning to None stopped travel.
+- [x] Reopen Device Settings after changing appearance, text size and contrast. The iPhone reported Dark, accessibility medium and increased contrast. Xcode 26 hid unsupported controls.
+- [x] On Apple TV, Back returned to Settings, TV and ⇧⌘H went Home and a test app received Play/Pause. The menu omitted keyboard and rotation commands.
+
+![Play/Pause reaching a tvOS test app](screens/simulator-tv.png)
+
+![Location presets on a live iPhone](screens/simulator-travel.png)
 
 ![Safari and the keyboard after a right turn](screens/simulator-keyboard.png)
 
@@ -25,19 +33,16 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (S) Return to the picker if the saved device was removed. Keep my previous choice if the server refuses a switch. waits for client-mac-2
 - [ ] (M) Drag, swipe from an edge and pinch with Option on iPhone. Check tapping, typing, dragging and pinching on iPad. waits for client-mac-2
 - [ ] (S) Return to an editor after using the simulator and save an edit with ⌘S. waits for client-mac-2
-- [ ] (M) Start, shut down or restart a device, see progress and get a fresh picture when it is ready. Notice power changes made elsewhere. waits for client-mac-2
 - [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac-2
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
 - [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. waits for client-mac-2 for device dimensions and the Swift comparison
 - [ ] (S) Press and hold the side buttons in their correct positions. waits for client-mac-2
 - [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
-- [ ] (S) Switch between Light and Dark, adjust Liquid Glass and see the saved values when I reopen Device Settings. waits for client-mac-2
-- [ ] (S) Choose a fixed location, simulate a run, bike ride or freeway drive, then stop simulated travel. waits for client-mac-2
-- [ ] (S) Adjust text size, try each color vision filter and grayscale, then turn the filter off. waits for client-mac-2
-- [ ] (S) Change Reduce Motion, Reduce Transparency, Increase Contrast, Show Borders and VoiceOver and see the changes on the device. waits for client-mac-2
+- [ ] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. waits for client-mac-2
+- [ ] (S) Try each color vision filter and grayscale, then turn the filter off. waits for client-mac-2
+- [ ] (S) Change Reduce Motion, Reduce Transparency, Show Borders and VoiceOver and see the changes on the device. waits for client-mac-2
 - [ ] (M) Set volume and choose audio input and output, including the system default. Recognize a disconnected audio device in the list. waits for client-mac-2
-- [ ] (S) See only supported settings. After a refused change, see the Mac’s current value and retry without losing other edits. waits for client-mac-2
-- [ ] (S) Drive Apple TV with Back, TV, ⇧⌘H and Play/Pause, without phone keyboard or rotation commands. waits for client-mac-2
+- [ ] (S) After a refused change, see the Mac’s current value and retry without losing other edits. waits for client-mac-2
 - [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-desktops to handle crown input in the native host, then client-mac-2
 - [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. waits for client-mac-2 to capture a folding simulator and its display changes
 

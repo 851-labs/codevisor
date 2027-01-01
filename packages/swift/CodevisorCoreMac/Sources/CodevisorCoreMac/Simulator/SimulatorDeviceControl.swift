@@ -124,7 +124,7 @@ final class SimulatorDeviceControl {
       xpc_dictionary_set_uint64(payload, "target", touchTarget)
       service.send("IndigoDigitizerEvent", payload)
     } else if let legacy = legacyHID() {
-      legacy.touch(first, second, down: phase != 2, edge: UInt32(edge))
+      legacy.touch(first, second, phase: phase, edge: UInt32(edge))
     }
   }
 
