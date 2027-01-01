@@ -99,3 +99,15 @@ Classification is supplied separately. A PDF may be embedded and an image may be
 ## Bug
 
 A contradictory runner input could cause both a warning that data was left out and an embedded block. Honor explicit omission. Valid messages from the existing producer are unchanged. Added coverage for the contradiction and for incomplete blocks.
+
+## Cancellable reply waits
+
+| From                       | Event                          | Result                                                |
+| -------------------------- | ------------------------------ | ----------------------------------------------------- |
+| Companion request          | Start waiting                  | Unlimited                                             |
+| Companion housekeeping     | Start waiting                  | Within 30 seconds                                     |
+| Browser or harness request | Start waiting                  | Within the caller's supplied duration, including zero |
+| Either                     | Reply or refusal               | Return value or propagate refusal                     |
+| Either                     | Closed channel or cancellation | Forget the pending ID and return no reply             |
+| Within                     | Deadline reached               | Forget the pending ID and return no reply             |
+| Either                     | Poll interval expires          | Check cancellation and any deadline again             |

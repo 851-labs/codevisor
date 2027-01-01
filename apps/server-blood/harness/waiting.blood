@@ -101,11 +101,20 @@ pub fn Pending.receive_within(move awaited: Pending, waiting: Waiting, timeout_n
     }
 }
 
-pub fn Pending.receive_unless(move awaited: Pending, waiting: Waiting, timeout_ns: u64, is_stopped: () -> bool) -> Option<server.values.Value> needs { std.sys.Clock } fails { Refusal } {
+pub enum ReplyLimit { Unlimited, Within { ns: u64 } }
+
+priv fn ReplyLimit.allows(limit: ReplyLimit, began: u64, now: u64) -> bool {
+    match limit {
+        .Unlimited => true,
+        .Within { ns } => now < began.saturating_add(ns),
+    }
+}
+
+pub fn Pending.receive_unless(move awaited: Pending, waiting: Waiting, limit: ReplyLimit, is_stopped: () -> bool) -> Option<server.values.Value> needs { std.sys.Clock } fails { Refusal } {
     let Pending { id, replies } = move awaited
-    let deadline = std.sys.Clock.now().saturating_add(timeout_ns)
+    let began = std.sys.Clock.now()
     let reply: Option<Reply> = .None
-    while reply is .None && !is_stopped() && std.sys.Clock.now() < deadline {
+    while reply is .None && !is_stopped() && limit.allows(began, std.sys.Clock.now()) {
         match replies.recv_timeout(STOP_LOOK_NS) {
             .Ok(known) => { reply = .Some(known.clone()) },
             .Err(.Closed) => break,
@@ -181,4 +190,14 @@ priv fn Entry.settle(move entry: Entry, move reply: Reply) {
 priv fn Entry.release(move entry: Entry) {
     let Entry { id, reply } = move entry
     std.sync.Sink.release(move reply)
+}
+
+test "an unlimited reply remains open at a finite deadline" {
+    let forever: ReplyLimit = .Unlimited
+    let immediate: ReplyLimit = .Within { ns: 0 }
+    let short: ReplyLimit = .Within { ns: 10 }
+    assert forever.allows(5, 15)
+    assert !immediate.allows(5, 5)
+    assert short.allows(5, 14)
+    assert !short.allows(5, 15)
 }

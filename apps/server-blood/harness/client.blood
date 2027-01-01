@@ -75,7 +75,7 @@ pub fn Client.request_within(client: Client, method: str, move params: server.va
 }
 
 pub fn Client.wait_unless(client: Client, move pending: Pending, timeout_ns: u64, is_stopped: () -> bool) -> Option<server.values.Value> needs { std.sys.Clock } fails { Refusal } {
-    Pending.receive_unless(move pending, client.waiting, timeout_ns, is_stopped)?
+    Pending.receive_unless(move pending, client.waiting, .Within { ns: timeout_ns }, is_stopped)?
 }
 
 pub fn Client.notify(client: Client, method: str, params: Option<server.values.Value>) {
