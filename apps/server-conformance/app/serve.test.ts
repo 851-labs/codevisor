@@ -424,8 +424,9 @@ test("moves data, worktrees and skills over from the former app", { timeout: 40_
   mkdirSync(join(shared, "codevisor"))
   writeFileSync(join(shared, "codevisor/.codevisor-managed-skill"), "codevisor-managed-skill-v1\n")
   mkdirSync(join(home, ".claude/skills"), { recursive: true })
-  symlinkSync(join(shared, "codevisor"), join(home, ".claude/skills/codevisor"))
-  symlinkSync(join(shared, "mine"), join(home, ".claude/skills/mine"))
+  const link = process.platform === "win32" ? "junction" : "dir"
+  for (const skill of ["codevisor", "mine"])
+    symlinkSync(join(shared, skill), join(home, ".claude/skills", skill), link)
 
   const moved = start(home, ["--port", String(await freePort())])
   await vi.waitFor(() => expect(moved.output()).toContain("listening at"), patience)

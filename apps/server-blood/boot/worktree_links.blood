@@ -42,7 +42,7 @@ priv fn Roots.submodule_repairs(roots: Roots, link: str) -> Vec<Repair> needs { 
     for config in configs_below(modules, 0)? {
         let .Some(given) = git(["config", "--file", config.clone(), "--get", "core.worktree"])? else { continue }
         let place = server.files.resolved(server.files.folder_of(config), std.text.trim(given))
-        if place != roots.former && !place.starts_with("${roots.former}/") { continue }
+        if !in_folder(place, roots.former) { continue }
         repairs.push(Repair { config: config.clone(), worktree: "${roots.current}${place[roots.former.len()..]}" })
     }
     repairs

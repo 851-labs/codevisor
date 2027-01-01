@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -23,6 +24,7 @@ describe("file documents", () => {
     tempDirs.push(root)
     const path = join(root, "example.ts")
     writeFileSync(path, "const café = 1\r\n", { mode: 0o755 })
+    const mode = process.platform === "win32" ? statSync(path).mode & 0o777 : 0o755
     const endpoint = `${server.url}/v1/fs/document?path=${encodeURIComponent(path)}`
     const original = await (await fetch(endpoint)).json()
     expect(original).toMatchObject({ path, content: "const café = 1\r\n", writable: true })
@@ -35,7 +37,7 @@ describe("file documents", () => {
     const saved = await save("const café = 2\r\n", original.version)
     expect(saved.status).toBe(200)
     expect(readFileSync(path, "utf8")).toBe("const café = 2\r\n")
-    expect(statSync(path).mode & 0o777).toBe(0o755)
+    expect(statSync(path).mode & 0o777).toBe(mode)
     const stale = await save("stale contents", original.version)
     expect(stale.status).toBe(409)
     expect(await stale.json()).toMatchObject({ code: "file_conflict" })
@@ -50,17 +52,22 @@ describe("file documents", () => {
     const { server } = await start()
     const root = realpathSync(mkdtempSync(join(tmpdir(), "codevisor-document-links-")))
     tempDirs.push(root)
-    const path = join(root, "notes.md")
-    const link = join(root, "linked.md")
+    const windows = process.platform === "win32"
+    const target = join(root, windows ? "notes" : "notes.md")
+    const alias = join(root, windows ? "linked" : "linked.md")
+    if (windows) mkdirSync(target)
+    const path = windows ? join(target, "notes.md") : target
+    const link = windows ? join(alias, "notes.md") : alias
     writeFileSync(path, "# Notes")
     writeFileSync(join(root, ".hidden"), "hidden")
-    symlinkSync(path, link)
+    if (windows) symlinkSync(target, alias, "junction")
+    else symlinkSync(path, link)
     const listing = await (
       await fetch(`${server.url}/v1/fs/entries?path=${encodeURIComponent(root)}`)
     ).json()
     expect(listing.entries.map((entry: { name: string }) => entry.name)).toEqual([
-      "linked.md",
-      "notes.md"
+      windows ? "linked" : "linked.md",
+      windows ? "notes" : "notes.md"
     ])
     const endpoint = `${server.url}/v1/fs/document?path=${encodeURIComponent(link)}`
     const original = await (await fetch(endpoint)).json()
@@ -73,7 +80,7 @@ describe("file documents", () => {
     expect(response.status).toBe(200)
     expect(readFileSync(path, "utf8")).toBe("# Updated")
     expect(readFileSync(link, "utf8")).toBe("# Updated")
-    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(lstatSync(alias).isSymbolicLink()).toBe(true)
   })
 
   it("protects binary and read-only files and reports missing paths", async () => {

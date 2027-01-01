@@ -76,8 +76,12 @@ priv fn former_data_folders(places: Places) -> Vec<str> {
     let folders: Vec<str> = []
     if server.files.name_of(places.data) == "Codevisor" { folders.push(server.files.join(server.files.folder_of(places.data), "HerdMan")) }
     let current = server.files.join(places.home, ".codevisor")
-    if places.data == current || places.data.starts_with("$current/") { folders.push("${places.home}/.herdman${places.data[current.len()..]}") }
+    if in_folder(places.data, current) { folders.push("${server.files.join(places.home, ".herdman")}${places.data[current.len()..]}") }
     folders
+}
+
+fn in_folder(path: str, folder: str) -> bool {
+    path == folder || path.starts_with("$folder/") || std.os.target() == .Windows && path.starts_with("$folder\\")
 }
 
 priv fn note(step: server.values.Value) needs { server.migrations.Watcher } fails { server.thrown.Thrown } {
