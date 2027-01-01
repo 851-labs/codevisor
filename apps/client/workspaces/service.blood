@@ -29,6 +29,7 @@ pub enum MachineUpdate {
 }
 /// Takes an update in. Gives it back when it is for others.
 pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<MachineUpdate> {
+    let relink = !(update is .Sessions { .. })
     match move update {
         .Sessions { .. } => {}
         .Machines(machines) => {
@@ -51,6 +52,7 @@ pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<Mac
         .Event { machine, event } => return .Some(.Event { machine: move machine, event: move event })
         .Missed { machine } => return .Some(.Missed { machine: move machine })
     }
+    if relink { s.link_agents() }
     .None
 }
 

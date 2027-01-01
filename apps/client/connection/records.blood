@@ -41,3 +41,22 @@ fn shown_records(all: api.NavigationSnapshot) -> api.NavigationSnapshot {
         sessions: [x.clone() for x in all.sessions if x.workspace_id is .Some(id) && shown.contains(id)]
     }
 }
+
+/// Only change the creator. Navigation still owns read marks, ordering and the replay cursor.
+fn Known.moved_agent(mut k: Known, chat: api.SessionSummary) -> bool {
+    if chat.created_by_agent_id is .None { return false }
+    let .Some(all) = move std.mem.replace(mut k.records, .None) else { return false }
+    let changed = false
+    for old in mut all.sessions {
+        if old.id != chat.id { continue }
+        if old.created_by_agent_id != chat.created_by_agent_id
+            || old.created_by_agent_machine_id != chat.created_by_agent_machine_id {
+            old.created_by_agent_id = chat.created_by_agent_id.clone()
+            old.created_by_agent_machine_id = chat.created_by_agent_machine_id.clone()
+            changed = true
+        }
+        break
+    }
+    k.records = .Some(move all)
+    changed
+}

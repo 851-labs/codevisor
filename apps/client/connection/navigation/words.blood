@@ -222,7 +222,7 @@ fn bot_sessions(
             }
         }
         rows.push(client.workspaces.BotSession {
-            workspace, position, revision, panes: move parts
+            workspace, position, revision, panes: move parts, server_id: x.server_id.clone()
             machine: machine.clone(), id: x.id.clone(), attention: attention_of(x), preview
         })
     }

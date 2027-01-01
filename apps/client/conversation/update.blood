@@ -18,6 +18,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .ClockDue(at) => if s.resume_clock is .Read { until_ms, .. } && until_ms == at { s.note_resume() }
         .Queue(action) => s.queue_action(move action, mut cmds)
         .OpenRun(_, _, _) => {}
+        .ArchiveChild(_) => s.children.panel = .Closed
         .AnimateChildren => if s.children.dots is .Idle(i) {
             s.children.dots = .Scheduled(i)
             cmds.after(std.time.millis(125), .ChildFrame)

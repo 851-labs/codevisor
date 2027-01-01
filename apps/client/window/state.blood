@@ -30,6 +30,7 @@ struct Between {
     adds_in: WindowId = .Main
 }
 pub enum Msg {
+    ArchiveChild(client.conversation.Child)
     SaveDrafts(u64)
     LayoutReadFailed(str), LayoutFailed(str), RetryLayouts, ChoicesFailed(str), RetryChoices
     Recorded(client.projects.Receipt)

@@ -39,6 +39,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
+        .ArchiveChild(child) => s.request_archive(move child, mut cmds)
         .LayoutReadFailed(reason) => {
             let alert = ui.Alert.new<Msg>("Could not load your workspace layouts", reason)
             alert.cancel("OK")
@@ -254,6 +255,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Feed(m) => s.on_feed(move m, mut cmds)
         .Inspector(m) => {
+            if m is .ArchiveRemote(child) { return s.confirm_archive(child, mut cmds) }
+            if m is .Answer(e) && s.archive_answer(e, mut cmds) { return }
             let choice = m is .Tabs(_) | .Fold(_)
             let previous = s.inspector.tab()
             let folded = if choice { s.inspector.collapsed() } else { "" }
@@ -324,6 +327,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
             let count = s.pages[i].strip().len()
             let child = child_target(m)
+            if m is .Content { msg: .Chat(.ArchiveChild(agent)), .. } {
+                s.confirm_archive(agent, mut cmds)
+            }
             let host: client.preview.Host = if m is .Content { tab, pane, .. }
                 && s.pages[i].window_of(tab, pane) is .Some(key) { .Pane(key) } else { .Main }
             if m is .Content { msg: .Chat(.InstallPressed(chat, previous)), .. } {

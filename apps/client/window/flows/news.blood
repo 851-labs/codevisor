@@ -7,8 +7,7 @@ pub bundle News = {
     client.launch.Setup, client.launch.Local
     client.computer.Preview, client.control.Control, client.sandboxes.BotHosts
     client.simulators.Simulators, client.simulators.Video, client.simulators.Screenshots
-    client.desktop_setup.Setup
-    client.desktops.Desktops
+    client.desktop_setup.Setup, client.desktops.Desktops
     client.projects.ProjectStore
     client.projects.Projects, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
@@ -37,13 +36,14 @@ pub fn Msg.has_echo(m: Msg) -> bool {
 /// All that is new since the last turn. Each service has a line here, and none of them waits.
 pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
+    s.send_archive()
     s.launch.poll()
     s.phone_news(mut out)
     if s.history.alert_link is .Directory(target, from) {
         if s.destination() != from || !s.controls_workspace()
             || !(s.known.machine(target.machine) is .Some(m) && m.reach is .Online(_)) {
             s.history.alert_link = .Idle
-        } else if !s.bots.loading_directory(target.machine) {
+        } else if !(s.bot_owner(target) is .Some(owner) && s.bots.loading_directory(owner)) {
             out.push(.OpenAlert(target.clone()))
             s.history.alert_link = .Idle
         }

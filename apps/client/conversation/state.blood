@@ -71,6 +71,7 @@ pub enum Msg {
     ToggleProgress
     Queue(QueueAction)
     AnimateChildren, ChildFrame
+    ArchiveChild(Child)
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str), RevealConnection(u64), ResetTab

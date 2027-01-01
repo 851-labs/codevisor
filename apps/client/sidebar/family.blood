@@ -31,13 +31,17 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
         let _ = hidden.insert(Creator { machine: bot.machine.clone(), chat: root })
         for agent in bot.agents {
             let chat = client.workspaces.ChatId { text: agent.session.clone() }
-            let _ = hidden.insert(Creator { machine: bot.machine.clone(), chat })
+            let _ = hidden.insert(Creator { machine: agent.machine(bot.machine), chat })
         }
     }
     for w in known.archived {
         for t in w.tabs {
             if t.content is .Chat { id, .. } {
                 let _ = hidden.insert(Creator { machine: w.machine.clone(), chat: id.clone() })
+                if !t.server_id.is_empty() {
+                    let machine = client.workspaces.MachineId { text: t.server_id.clone() }
+                    let _ = hidden.insert(Creator { machine, chat: id.clone() })
+                }
             }
         }
     }
@@ -45,6 +49,10 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
         for t in known.workspaces[i].tabs {
             if t.content is .Chat { id, .. } {
                 let _ = chats.insert(Creator { machine: known.workspaces[i].machine.clone(), chat: id.clone() }, i)
+                if !t.server_id.is_empty() {
+                    let machine = client.workspaces.MachineId { text: t.server_id.clone() }
+                    let _ = chats.insert(Creator { machine, chat: id.clone() }, i)
+                }
             }
         }
     }
@@ -232,4 +240,37 @@ fn State.keep_selected(
         insert += 1
     }
     s.family.revealed = .Some(key.clone())
+}
+
+test "a pinned child follows the creator server across aliases while a pinned fork remains separate" {
+    let owner = client.workspaces.ChatId { text: "owner" }
+    let source = client.workspaces.MachineId { text: "origin" }
+    let parent = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "parent" }, title: "Owner"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [client.workspaces.Tab {
+            title: "Owner", id: client.workspaces.TabId { text: "a" }, server_id: source.text.clone()
+            content: .Chat { id: owner.clone(), attention: .None }
+        }]
+    }
+    let child = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "child" }, title: "Child"
+        machine: client.workspaces.MachineId { text: "second" }
+        tabs: [client.workspaces.Tab {
+            title: "Child", id: client.workspaces.TabId { text: "b" }
+            parent: .Created { chat: owner.clone(), machine: source.clone() }
+            content: .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .None }
+        }]
+    }
+    let known = client.workspaces.Snapshot { workspaces: [child.clone(), parent.clone()] }
+    let groups = client.filing.Groups.new()
+    groups.workspace_pins(["child"])
+    assert pinned(groups, child)
+    assert family(known, groups, .NewChat).links == [.Created(1), .Root]
+    known.workspaces[0].tabs[0].parent = .Fork { chat: owner.clone(), machine: source.clone() }
+    assert family(known, groups, .NewChat).links == [.Root, .Root]
+    known.workspaces[0] = move child
+    known.workspaces = [known.workspaces[0].clone()]
+    known.archived = [move parent]
+    assert family(known, groups, .NewChat).links == [.Hidden]
 }

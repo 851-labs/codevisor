@@ -25,14 +25,15 @@ Open an active run, reload its parent and receive a follow-up. Keep one continuo
 
 A run opens on the right with one click. Use the context menu for a separate tab. The viewer follows the parent’s chat and fetches paged replies through the same body service as the transcript. Only the local layout stores the parent and call IDs, so opening a viewer does not create another session.
 
+The child list has a named archive button on each row. On Linux, a second menu over the popover swallowed the right click. The button and the row’s context action now both open a confirmation, with Cancel focused. A refused archive restores the row and explains why. The inspector still has its context menu.
+
+Creator links may carry a server’s persistent ID while its local connection has a shorter name. Both names must identify the same chat for a child to attach to that parent. The child keeps its own machine for visits and archiving.
+
+A bot can move to a second machine while its agent stays where it started. The window follows the new creator in the session update and opens the agent on its original machine. Checked with two linked scratch servers by opening the same child before the move and from the new bot after the move, without restarting.
+
 ## Left
 
 - [ ] See a child that is still being set up and follow it into its chat when it is ready. (M) waits for client-sandboxes to expose pending agents by creator
-- [ ] Read a live run beside its parent without a second composer. Keep earlier messages through refreshes and include follow-ups and later runs in the same conversation. (L)
-- [ ] See when the viewer is still fetching details and when the agent is unavailable. Stop looking after 12 detail requests or eight older pages. Read already loaded or cached work offline. (M)
-- [ ] Visit a child from the inspector, archive an eligible child from either list, see it disappear everywhere and get an explanation if archiving fails. (M)
-- [ ] Keep children on their original machines when their parent moves and follow changes made in another window. (M) waits for a second scratch machine
-- [ ] Keep unselected children of known, archived and bot parents out of the sidebar even when pinned. Find forks separately and open bot agents on their own pages. (M) waits for a scratch bot with an agent
 
 ## Swift references
 

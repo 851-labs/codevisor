@@ -115,24 +115,30 @@ fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
                     if !child.project.is_empty() { parts.push(child.project.clone()) }
                     if !child.branch.is_empty() { parts.push(child.branch.clone()) }
                     let detail = std.text.join(parts, " · ")
-                    let title = kit.truncate(mut v, child.title, p.font(.Body), w - 45.0, .Tail)
-                    let sub = kit.truncate(mut v, detail, p.font(.Caption), w - 45.0, .Tail)
+                    let title = kit.truncate(mut v, child.title, p.font(.Body), w - 69.0, .Tail)
+                    let sub = kit.truncate(mut v, detail, p.font(.Caption), w - 69.0, .Tail)
                     let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(true) }
                     kit.ghost_button(mut v, child.key(), w, 51.0, colors) { mut v, words =>
                         let open = Msg.VisitChild(child.machine.clone(), child.chat.clone())
                         kit.ghost_button_action(mut v, label, true, move open)
+                        v.on_menu(.ArchiveChild(child.clone()))
                         v.describe_help(label, if detail.is_empty() { "Open child chat" } else { detail })
                         if child.attention is .Working {
                             let frame = match c.dots { .Idle(i) | .Scheduled(i) => i }
                             client.icons.working_dots(mut v, 19.0, 51.0, frame, p)
                         } else { kit.draw_symbol(mut v, "icon", icon, 19.0, 16.0, 0, p.secondary) }
                         let top = if sub.is_empty() { 17.0 } else { 10.0 }
-                        kit.place(mut v, "primary", ui.Rect.new(35.0, top, w - 45.0, 16.0)) { mut v =>
+                        kit.place(mut v, "primary", ui.Rect.new(35.0, top, w - 69.0, 16.0)) { mut v =>
                             v.text_box("title", title, .Fill, .Fixed(16.0), words)
                         }
-                        kit.place(mut v, "secondary", ui.Rect.new(35.0, 27.0, w - 45.0, 14.0)) { mut v =>
+                        kit.place(mut v, "secondary", ui.Rect.new(35.0, 27.0, w - 69.0, 14.0)) { mut v =>
                             let style = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
                             v.text_box("subtitle", sub, .Fill, .Fixed(14.0), style)
+                        }
+                        kit.place(mut v, "archive", ui.Rect.new(w - 32.0, 12.5, 26.0, 26.0)) { mut v =>
+                            let label = "Archive ${child.title}"
+                            kit.icon_button(mut v, "action", label, client.icons.Icon.Archive.symbol(),
+                                kit.IconButton { side: 26.0 }, p, .ArchiveChild(child.clone()))
                         }
                     }
                 }
@@ -151,3 +157,12 @@ fn Children.destination(c: Children, chat: str) -> Option<Msg> {
     }
     move target
 }
+
+pub fn State.hide_child(mut s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
+    if s.children.items.find_index({ c => c.machine == machine && c.chat == chat }) is .Some(i) {
+        let _ = s.children.items.remove(i) catch { std.NotFound => return }
+        if s.children.items.is_empty() { s.children.panel = .Closed }
+    }
+}
+
+pub fn State.child_rows(s: State) -> view Vec<Child> { s.children.items }

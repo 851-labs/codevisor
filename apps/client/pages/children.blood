@@ -9,7 +9,10 @@ pub fn State.observe_children(mut s: State, spaces: Vec<client.workspaces.Worksp
     for w in spaces {
         for t in w.tabs {
             let .Created { chat, machine } = t.parent else { continue }
-            if machine != s.machine { continue }
+            if machine != s.machine && !s.remote.any({ parent =>
+                !parent.server_id.is_empty() && parent.server_id == machine.text
+                    && parent.content is .Chat { id, .. } && id == chat
+            }) { continue }
             let .Chat { id, attention } = t.content else { continue }
             if id == chat && w.machine == machine { continue }
             if !seen.insert(ChildKey { machine: w.machine.clone(), chat: id.clone() }) { continue }
@@ -46,4 +49,22 @@ pub fn State.observe_children(mut s: State, spaces: Vec<client.workspaces.Worksp
             leaf.content = .Chat(move part)
         }
     }
+}
+
+pub fn State.hide_child(mut s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if !(leaf.content is .Chat(_)) { continue }
+            let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
+            let .Chat(part) = move old else { continue }
+            part.hide_child(machine, chat)
+            leaf.content = .Chat(move part)
+        }
+    }
+}
+
+pub fn State.focused_conversation(s: State) -> Option<view client.conversation.State> {
+    let tab = s.tabs[s.selected]
+    if tab.leaves[tab.focused_leaf()].content is .Chat(part) { return .Some(part) }
+    .None
 }

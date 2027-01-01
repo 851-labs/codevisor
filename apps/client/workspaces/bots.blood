@@ -1,9 +1,11 @@
 namespace client.workspaces
 
 @derive(Eq, Show) pub struct BotAgent {
+    pub host: AgentHost = .Home
     pub session: str, pub title: str, pub project: Option<str>, pub harness: str, pub attention: Attention
 }
 @derive(Eq, Show) pub struct BotSession {
+    pub server_id: str = ""
     pub panes: Vec<Tab> = []
     pub agents: Vec<BotAgent> = []
     pub workspace: str = "", pub position: str = "", pub revision: Option<i64> = .None
@@ -67,4 +69,63 @@ pub service Bots {
     fn stamp() -> (str, i64)
     fn ask(machine: MachineId, question: BotRequest) -> core.RequestId
     fn take_events() -> Vec<BotEvent>
+}
+
+@derive(Eq, Show) pub enum AgentHost { Home, Remote(MachineId) }
+pub fn BotAgent.machine(a: BotAgent, home: MachineId) -> MachineId {
+    match a.host { .Home => home.clone(), .Remote(id) => id.clone() }
+}
+
+@derive(Eq, Hash) priv struct BotParent { machine: MachineId, chat: str }
+
+/// Moving a bot changes the creator link on the original machine. Either snapshot may arrive first.
+pub fn Snapshot.link_agents(mut s: Snapshot) {
+    if s.sessions.is_empty() { return }
+    let homes = Map.new<BotParent, u64>()
+    for i in 0..s.sessions.len() {
+        s.sessions[i].agents.retain { a => a.host is .Home }
+        let b = s.sessions[i]
+        let _ = homes.insert(BotParent { machine: b.machine.clone(), chat: b.id.clone() }, i)
+        if !b.server_id.is_empty() {
+            let machine = MachineId { text: b.server_id.clone() }
+            let _ = homes.insert(BotParent { machine, chat: b.id.clone() }, i)
+        }
+    }
+    for w in s.workspaces {
+        for t in w.tabs {
+            let .Created { chat, machine } = t.parent else { continue }
+            let .Chat { id, attention } = t.content else { continue }
+            let i = homes.lookup(BotParent { machine: machine.clone(), chat: chat.text.clone() }) ?? continue
+            if s.sessions[i].machine == w.machine { continue }
+            if s.sessions[i].agents.any({ a => a.session == id.text }) { continue }
+            s.sessions[i].agents.push(BotAgent {
+                host: .Remote(w.machine.clone()), session: id.text.clone(), attention: attention.clone()
+                title: if t.title.is_empty() { w.title.clone() } else { t.title.clone() }
+                project: .Some(w.project.clone()), harness: t.harness.clone()
+            })
+        }
+    }
+}
+
+test "a transferred bot keeps its agent on the original connection until that chat leaves" {
+    let source = MachineId { text: "local" }
+    let target = MachineId { text: "peer" }
+    let tab = Tab {
+        id: TabId { text: "tab" }, title: "Check labels"
+        content: .Chat { id: ChatId { text: "child" }, attention: .Working }
+        parent: .Created { chat: ChatId { text: "parent" }, machine: MachineId { text: "second" } }
+    }
+    let s = Snapshot { workspaces: [Workspace {
+        id: WorkspaceId { text: "folder" }, title: "Icons", machine: source.clone(), tabs: [tab]
+    }] }
+    let bot = BotSession {
+        machine: target.clone(), server_id: "second", id: "parent", attention: .None, preview: ""
+    }
+    let _ = s.apply(.BotSessions { machine: target.clone(), sessions: [bot] })
+    s.link_agents()
+    assert s.sessions[0].agents.len() == 1
+    assert s.sessions[0].agents[0].machine(target) == source
+    assert s.sessions[0].agents[0].attention is .Working
+    let _ = s.apply(.Workspaces { machine: source, workspaces: [], archived: [] })
+    assert s.sessions[0].agents.is_empty()
 }

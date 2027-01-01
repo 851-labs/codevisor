@@ -321,6 +321,7 @@ fn App.next_picture(
     if picture is .AgentRun {
         for w in mut snapshot.workspaces {
             if w.id.text != "chart-token-spend-per-model" { continue }
+            w.tabs[0].children.clear()
             w.tabs[0].parent = .Root
             w.tabs[0].content = .Chat { id: workspaces.ChatId { text: "check-totals-chat" }, attention: .Working }
         }
