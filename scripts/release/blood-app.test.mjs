@@ -14,18 +14,33 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
 
+import { buildIdOf } from "./blood-app/build-id.mjs"
 import { bundleApp, clientLibraries } from "./blood-app/bundle.mjs"
 import { checkRelease, missingParts, PARTS, updateProblems } from "./blood-app/check.mjs"
 import { signApp, unsignedPrograms } from "./blood-app/sign.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
 
+function machO(id) {
+  const file = Buffer.alloc(72)
+  file.writeUInt32LE(0xfeedfacf, 0)
+  file.writeUInt32LE(2, 16)
+  file.writeUInt32LE(0x2, 32)
+  file.writeUInt32LE(16, 36)
+  file.writeUInt32LE(0x1b, 48)
+  file.writeUInt32LE(24, 52)
+  file.fill(id, 56)
+  return file
+}
+
 function bundled(t, serverFolder = "server/darwin-arm64", libraries) {
   const root = mkdtempSync(join(tmpdir(), "blood-app-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  for (const name of ["program", "updater", "AppIcon.icns", "Assets.car"])
+  for (const name of ["updater", "AppIcon.icns", "Assets.car"])
     writeFileSync(join(root, name), name)
+  writeFileSync(join(root, "program"), machO("c"))
   mkdirSync(join(root, serverFolder, "bin"), { recursive: true })
+  writeFileSync(join(root, serverFolder, "bin/codevisor-server"), machO("s"))
   writeFileSync(join(root, serverFolder, "main.js"), "")
   const folder = join(root, "app")
   bundleApp({
@@ -77,6 +92,16 @@ test("the server's agent finds everything where it was", onMac, (t) => {
   assert.ok(existsSync(join(contents, "Resources/server/darwin-arm64/bin")))
   for (const program of ["MacOS/Codevisor", "Helpers/codevisor-update"])
     assert.equal(statSync(join(contents, program)).mode & 0o777, 0o755)
+})
+
+test("macOS takes the server for the app when it asks for the local network", onMac, (t) => {
+  const contents = bundled(t)
+  const client = buildIdOf(join(contents, "MacOS/Codevisor"))
+  assert.equal(client, "63".repeat(16))
+  assert.equal(
+    buildIdOf(join(contents, "Resources/server/darwin-arm64/bin/codevisor-server")),
+    client
+  )
 })
 
 test("an app without its server isn't packed", onMac, (t) => {
@@ -196,11 +221,14 @@ test("an app that could not update itself is refused", onMac, (t) => {
       join(contents, "Resources/server/darwin-arm64/BUILD.json"),
       JSON.stringify({ version: "2.0.0", buildNumber })
     )
-  copyFileSync("/bin/ls", join(contents, "MacOS/Codevisor"))
   server(6)
   assert.deepEqual(updateProblems(folder, about), [
     "the key of the update feed isn't the published one"
   ])
+  writeFileSync(join(contents, "Resources/server/darwin-arm64/bin/codevisor-server"), machO("s"))
+  assert.match(updateProblems(folder, about)[1], /asks for the local network twice/)
+  writeFileSync(join(contents, "MacOS/Codevisor"), "")
+  assert.match(updateProblems(folder, about)[1], /the client has no LC_UUID/)
   server(5)
   assert.match(updateProblems(folder, about)[0], /the server is 2\.0\.0 \(5\), not 2\.0\.0 \(6\)/)
 })
