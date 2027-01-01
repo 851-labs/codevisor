@@ -118,7 +118,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
                 v.describe_help(reason, reason)
             }
         }
-        if accessory { s.children.draw_count(x + 12.0, y - above, p, mut v) }
+        if accessory { s.children.draw_count(x, y - above, p, mut v) }
         if ask > 0.0 {
             let inline = s.questions.in_turn()
             let width = if inline { std.num.min(column, 620.0) } else { column }

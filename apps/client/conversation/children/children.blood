@@ -61,12 +61,14 @@ fn Children.draw_count(c: Children, x: f32, y: f32, p: kit.Palette, mut v: ui.Vi
                 let frame = c.frame(p, mut v)
                 client.icons.working_dots(mut v, 15.0, 28.0, frame, p)
             } else if c.harness() is .Some(id) {
-                kit.draw_symbol(mut v, "logo", client.icons.for_harness(id), 15.0, 16.0, 0, p.secondary)
+                kit.draw_symbol(mut v, "logo", client.icons.for_harness(id), 15.0, 12.0, 0, p.secondary)
             } else {
                 kit.draw_symbol(mut v, "dot", .CircleFill, 15.0, 6.0, 0, p.secondary)
             }
-            kit.place(mut v, "name", ui.Rect.new(28.0, 5.0, w - 26.0, 18.0)) { mut v =>
-                v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
+            kit.place(mut v, "name", ui.Rect.new(28.0, 0.0, w - 26.0, 28.0)) { mut v =>
+                v.row("line", ui.Box { align: .Center, h: .Fill }) { mut v =>
+                    v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
+                }
             }
             v.decorative()
         }

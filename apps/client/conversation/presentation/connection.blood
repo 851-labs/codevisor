@@ -67,6 +67,6 @@ fn State.connection_position(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
     let title = s.connection_title() ?? return .Hidden
     if s.children.items.is_empty() { return .Above }
     let font = p.font(.Callout)
-    let dx = 12.0 + v.measure_text(s.children.title(), font).ceil() + 38.0 + 8.0
+    let dx = v.measure_text(s.children.title(), font).ceil() + 38.0 + 8.0
     if dx + v.measure_text(title, font).ceil() + 38.0 + 8.0 < (w - 28.0) / 2.0 { .Beside(dx) } else { .Above }
 }
