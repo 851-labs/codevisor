@@ -85,7 +85,7 @@ priv fn State.add_row_stops<M>(
     let under = at.child("all").child("under")
     if !r.is_off() {
         match r.control {
-            .Switch { .. } | .Choice { .. } => out.push(Stop { id: kit.hit_id(end), line })
+            .Switch { .. } | .Choice { .. } | .Copyable { .. } => out.push(Stop { id: kit.hit_id(end), line })
             .Pictures { options, .. } => for k in 0..options.len() {
                 out.push(Stop { id: kit.hit_id(under.child("control").child("picture $k")), line })
             }

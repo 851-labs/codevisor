@@ -121,6 +121,7 @@ priv fn map_row<A, B>(move r: Row<A>, wrap: (move A) -> B) -> Row<B> {
 }
 priv fn map_control<A, B>(move c: Control<A>, wrap: (move A) -> B) -> Control<B> {
     match move c {
+        .Copyable { display, value, label } => .Copyable { display, value, label }
         .Switch { is_on, msg } => .Switch { is_on, msg: wrap(move msg) }
         .Choice { options, selected, msg, more, picker } => .Choice {
             options, selected, picker, msg: wrap(move msg), more: [map_button(move b, wrap) for b in move more]

@@ -16,6 +16,7 @@ pub enum Msg<M> {
     /// A row that failed is tried once more.
     Again(str)
     Shortcut(str, kit.ShortcutListMsg)
+    CopyValue(str)
     Tooltip(kit.TooltipMsg)
     /// The arrow keys go on to this control.
     Focus(ui.Id)
@@ -122,6 +123,11 @@ pub fn State.on<M: std.Clone + std.Storable>(
     mut s: State, move m: Msg<M>, page: client.settings.rows.Page<M>, mut cmds: ui.Cmds<Msg<M>>
 ) -> Option<Out<M>> {
     match move m {
+        .CopyValue(id) => {
+            if page.row(id) is .Some(r) && !r.is_off() && r.control is .Copyable { value, .. } {
+                cmds.copy_text(value.clone())
+            }
+        }
         .Send(msg, given) => return .Some(.Sent(move msg, move given))
         .Picker(id, m) => return s.on_picker(id, move m, page, mut cmds)
         .OpenMenu(id) => if page.row(id) is .Some(r) { open_menu(r, mut cmds) }
@@ -222,7 +228,7 @@ priv fn State.arrive<M: std.Clone + std.Storable>(
 priv fn typed_msg<M: std.Clone + std.Storable>(r: client.settings.rows.Row<M>) -> Option<M> {
     match r.control {
         .Field { msg, .. } | .LongField { msg, .. } | .Secret { msg, .. } | .Keys { msg, .. } => .Some(msg.clone())
-        .Switch { .. } | .Choice { .. } | .Pictures { .. } | .Buttons { .. } | .Open { .. } => .None
+        .Switch { .. } | .Choice { .. } | .Pictures { .. } | .Buttons { .. } | .Open { .. } | .Copyable { .. } => .None
     }
 }
 priv fn again_msg<M: std.Clone + std.Storable>(r: client.settings.rows.Row<M>) -> Option<M> {

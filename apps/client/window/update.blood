@@ -137,14 +137,21 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
                 s.adding.on(move m, mut c)
             }
-            if !s.adding.modal() && dismissed && s.side is .Code && s.shown is .NewChat { s.draft.focus(mut cmds) }
+            if !s.adding.modal() && dismissed && s.settings is .None && s.side is .Code && s.shown is .NewChat {
+                s.draft.focus(mut cmds)
+            }
             if move added is .Some(a) {
                 s.chosen.projects.refresh()
                 if s.known.machine(a.machine) is .Some(host) { s.chosen.projects.added(host, a.project) }
                 s.chosen.project_disk.changed()
                 s.imports.discover(a)
-                s.draft.added(move a.machine, move a.project)
-                s.run(.NewChat, mut cmds)
+                if s.settings is .Some(settings) && settings.place() is .Projects {
+                    let link = client.settings.places.Link { place: .Project(client.projects.group(a.project)) }
+                    s.on_settings(.Go(move link), mut cmds)
+                } else {
+                    s.draft.added(move a.machine, move a.project)
+                    s.run(.NewChat, mut cmds)
+                }
             }
         }
         .Draft(.Compose(.DraftAction(.Manage))) => {

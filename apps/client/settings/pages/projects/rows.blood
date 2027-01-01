@@ -13,11 +13,20 @@ priv fn removal(scope: client.projects.Removal) -> str {
 priv fn location(p: api.Project) -> str {
     if p.locations.is_empty() { "Folder unavailable" } else { p.locations[0].folder_path.clone() }
 }
-priv fn repository(p: api.Project) -> str {
-    if p.repo_key is .Some(key) && !key.is_empty() { return key.clone() }
-    let url = p.repo_url.clone() ?? return "Local project"
-    if url.contains("?") || url.contains("#") || url.contains("@") { return "Git repository" }
-    url
+fn repository(p: api.Project) -> Option<str> {
+    if p.repo_url is .Some(url) && !url.contains("?") && !url.contains("#") && !url.contains("@")
+        && (url.starts_with("https://") || url.starts_with("http://") || url.starts_with("ssh://")) {
+        return .Some(url.clone())
+    }
+    if p.repo_key is .Some(key) && !key.is_empty() && !key.contains("@") && !key.contains("?")
+        && !key.contains("#") { return .Some(key.clone()) }
+    .None
+}
+priv fn unavailable_project() -> client.settings.rows.Section<Msg> {
+    let back = Msg.Go(client.settings.places.Link { place: .Projects })
+    let button = client.settings.rows.Button.new("Back to Projects", move back)
+    let missing = project_row("missing", "Project Unavailable", [move button])
+    section("", [missing.with_icon(.Project).about("This project may have been removed.")])
 }
 fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
     let s = k.projects
@@ -102,7 +111,11 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                 for p in h.items() {
                     if project_group(p) != group { continue }
                     if copies.is_empty() && (p.repo_key is .Some(_) || p.repo_url is .Some(_)) {
-                        info.rows.push(client.settings.rows.Row.value("repository", "Repository", repository(p)))
+                        if repository(p) is .Some(url) {
+                            info.rows.push(row("repository", "Repository", .Copyable {
+                                display: url.clone(), value: url.clone(), label: "Copy Repository Address"
+                            }))
+                        }
                     }
                     let online = project_online(k.machines, h.machine)
                     let button = action("Delete…", .Remove(h.machine.clone(), p.id.clone()))
@@ -111,7 +124,11 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     let path = location(p)
                     let detail = if online { path.clone() } else { "Offline · $path" }
                     let id = "${h.machine.text}-${p.id}"
-                    let item = client.settings.rows.Row.value(id, h.name, detail)
+                    let item = if p.locations.is_empty() || path.is_empty() {
+                        client.settings.rows.Row.value(id, h.name, detail)
+                    } else {
+                        row(id, h.name, .Copyable { display: detail, value: path, label: "Copy Folder Path on ${h.name}" })
+                    }
                     if k.machines.find({ m => m.id == h.machine }) is .Some(m) {
                         copies.push(item.with_icon(client.icons.for_machine(m.kind)))
                     } else { copies.push(move item) }
@@ -119,7 +136,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                 }
             }
             if copies.is_empty() {
-                sections.push(section("", [project_row("missing", "This project is no longer available.", [])]))
+                sections.push(unavailable_project())
             } else {
                 for h in s.hosts {
                     let p = h.items().find({ p => project_group(p) == group && project_git(p) }) ?? continue

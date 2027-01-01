@@ -240,3 +240,20 @@ test "a searchable choice filters in place, cancels and sends a stable value or 
     d.key(.Enter)
     assert d.page.sent == ["base 2", "reload"]
 }
+
+test "copy a truncated location without the offline description, by mouse and keyboard" {
+    let path = "/sample/orchard/folders/with/a/long/name/that/does/not/fit/inside/the/available/space"
+    let r: client.settings.rows.Row<str> = .new("folder", "Desktop", .Copyable {
+        display: "Offline · $path", value: path.clone(), label: "Copy Folder Path on Desktop"
+    })
+    let rows = client.settings.rows.Page.new([client.settings.rows.Section.new("Location", [move r])])
+    let d = kit.testing.TestWindow.open(560.0, 700.0, Page { rows })
+    d.click("Copy Folder Path on Desktop")
+    assert d.scene.clipboard == path
+    d.scene.clipboard = ""
+    d.key(.Char('c'), ui.Mods { cmd: true })
+    assert d.scene.clipboard == path
+    d.scene.clipboard = ""
+    d.press_with_keyboard("Copy Folder Path on Desktop")
+    assert d.scene.clipboard == path && d.page.sent.is_empty()
+}

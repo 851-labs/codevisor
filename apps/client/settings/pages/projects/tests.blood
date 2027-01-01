@@ -264,3 +264,16 @@ test "the branch menu validates a choice against the current checkout and listin
     s.follow(.Project(group.clone()))
     assert s.screen is .Detail(_, .Initial)
 }
+
+test "copy the repository address in full, falling back to the public key for a private URL" {
+    let s = project_page()
+    let p = s.hosts[0].items()[0].clone()
+    p.repo_url = .Some("https://example.invalid/team/orchard.git")
+    assert repository(p) == p.repo_url
+    for url in ["https://user@example.invalid/team/orchard", "https://example.invalid/orchard?private"] {
+        p.repo_url = .Some(url.clone())
+        assert repository(p) == p.repo_key
+    }
+    p.repo_key = .None
+    assert repository(p) is .None
+}
