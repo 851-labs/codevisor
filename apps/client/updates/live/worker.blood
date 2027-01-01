@@ -6,11 +6,19 @@ priv const LOOK_AROUND_EVERY_MS: i64 = 5 * 60_000
 /// Looks, updates and follows, until this task is cancelled.
 pub fn run_worker(
     worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.updates.Overview>>
-) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
-    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub {})
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
+    let hub = Hub {
+        updates_itself: client.updates.OwnUpdates.is_possible()
+        notice: if client.updates.OwnUpdates.claim_return() is .Some(_) { .CameBack } else { .None }
+    }
+    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, move hub)
     let own_jobs = jobs.job_sender()
     scope {
-        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = [fork { remind(own_jobs) }]
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = [
+            fork { remind(own_jobs) }, fork { watch_requests(own_jobs) }
+        ]
         while jobs.next() is .Some(job) {
             tasks = without_finished(move tasks)
             let tickets = worker.shared_lock(state).with { mut l =>
@@ -29,7 +37,9 @@ pub fn run_worker(
 }
 priv fn carry_out(
     ticket: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
-) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
     let order = worker.shared_lock(state).with({ mut l => l.state.take_order(ticket) }) ?? return
     match move order {
         .LookAround => look_around(state, own_jobs)
@@ -37,6 +47,7 @@ priv fn carry_out(
         .Server { machine, start } => update_server(state, own_jobs, machine, move start)
         .Harness { machine, id } => update_harness(state, own_jobs, machine, id)
         .Cancel(machine) => cancel(state, own_jobs, machine)
+        .Own => update_own(state)
         .All(plans) => update_all(state, own_jobs, plans)
     }
 }

@@ -98,7 +98,7 @@ Values in `client.sqlite` are Swift `JSONEncoder` output. Dates are seconds sinc
 
 ## First launch of the Blood version
 
-For everyone building the client. `apps/client/installed` does steps 1, 2, 4, 7 and 9 today, and its tests show how. [What is missing](#what-the-client-doesnt-do-yet) is below. In this order:
+For everyone building the client. `apps/client/installed` does steps 1, 2, 4, 7, 9 and 10 today, and its tests show how. [What is missing](#what-the-client-doesnt-do-yet) is below. In this order:
 
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
 2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data`, for at most 30 seconds. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
@@ -122,15 +122,15 @@ While the way back is open: no server migrations, no new formats, no removed fil
 
 The rehearsal shows that these things survive, because nothing touches them. The client has to read them before people can cross:
 
-| Missing                                                                                 | Where it stands                                                                                                         | Step | Who builds it, in [the areas](features/README.md) |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
-| Taking the last Swift version first when its mark is missing                            | Not built                                                                                                               | 3    | Updates                                           |
-| The update channel, how long archived chats are kept, and “Connect over LAN”            | The other settings come across, each from the place where today's app has it. The client opens the same `client.sqlite` | 5    | Settings, Updates (channel)                       |
-| Sign-in, this device's key and the list of machines                                     | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                     | 5    | Cloud account                                     |
-| The open tabs                                                                           | Splits come across. Taking over the tabs is next, now that the client writes the same storage                           | 6    | Layout                                            |
-| Starting in the menu bar, the window's place, and drafts                                | On main, tried in tests. Not yet tried with the installed app                                                           | 6    | Menu bar, Dock and app lifetime, window, composer |
-| Updating the app with the Blood updater, “Go back to the previous version”, and step 10 | The page for the servers and harnesses of all machines is on main                                                       | 10   | Updates                                           |
-| Ending without a question when macOS or the guard asks                                  | On main: only the Quit command asks. Not yet tried with the installed app                                               | -    | Menu bar, Dock and app lifetime                   |
+| Missing                                                                      | Where it stands                                                                                                           | Step | Who builds it, in [the areas](features/README.md) |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
+| Taking the last Swift version first when its mark is missing                 | Not built                                                                                                                 | 3    | Updates                                           |
+| The update channel, how long archived chats are kept, and “Connect over LAN” | The other settings come across, each from the place where today's app has it. The client opens the same `client.sqlite`   | 5    | Settings, Updates (channel)                       |
+| Sign-in, this device's key and the list of machines                          | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                       | 5    | Cloud account                                     |
+| The open tabs                                                                | Splits come across. Taking over the tabs is next, now that the client writes the same storage                             | 6    | Layout                                            |
+| Drafts                                                                       | The draft of a new chat comes across. Those of other chats are tried in tests only                                        | 6    | Composer                                          |
+| “Go back to the previous version”                                            | The guard can do it. Settings has no row for it yet                                                                       | -    | Updates                                           |
+| Ending when macOS or the Dock asks                                           | Works without a window. With the window open the installed app says no and goes on, which would stop a restart of the Mac | -    | Menu bar, Dock and app lifetime                   |
 
 ## The way back
 
@@ -212,7 +212,9 @@ Fetching and installing are two state machines, because fetching may fail and st
 
 From miso we take the tools behind an interface with fakes for tests, the check of the app against a requirement, the second check right before the swap and the refusal to update from a read-only place. We add the signed feed, channels, the kept version, the health check, and Linux and Windows.
 
-The app also keeps answering `app-update-request.json` in the data folder. Phones and other Macs start its update that way.
+**In the app** the updater is the same program as the guard, `codevisor-update`, and the app only calls it: `check` and `fetch` with the address, the key and the channel in `source.json`, then `prepare` with `plan.json`, which starts the guard. The key is the one in the app's own `Info.plist`, and the download waits on the disk of the app, because exchanging folders works only there. Before the app ends, its server pauses the chats and the page says for how many it waits. If that or anything before it fails, the pause ends and nothing has changed.
+
+The app also keeps answering `app-update-request.json` in the data folder. Phones and other Macs start its update that way, and read in `app-update-status.json` how far it is.
 
 Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScript version.
 
@@ -282,6 +284,20 @@ Before and after are compared by database rows, stored values, preferences, file
 | Power cut while it starts for the first time               | After the restart the change finished by itself. Healthy when the desktop was there               |
 | Going back from a healthy version                          | Old app back after 12 seconds. 10 of them are the question whether to quit, which nobody answered |
 
+**From one Blood version to the next**, with the app's own updater. Nothing was lost here either.
+
+| Case                                                            | What happened                                                                                                                   |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Works                                                           | Healthy 6 to 8 seconds after clicking Update. About one second of them without a window                                         |
+| A chat works meanwhile                                          | The page says “Pausing 1 chat for the update…”. Afterwards the same chat is open and has gone on by itself                      |
+| Menu bar mode                                                   | The same, without a window before and after                                                                                     |
+| Another device asks for it                                      | The same, and it can read how far the update is                                                                                 |
+| Crashes                                                         | The version before is back one second later and says so once                                                                    |
+| Crashes before it can say anything                              | Back after 46 seconds and two starts. Only here macOS shows “quit unexpectedly”: nothing can catch a crash in the first instant |
+| Hangs                                                           | Back after 65 seconds                                                                                                           |
+| Damage to the server's database or to what the app itself keeps | Back 1 to 3 seconds later                                                                                                       |
+| Going back from a healthy version                               | Back after one second                                                                                                           |
+
 Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, local network, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 
 **Servers without the app** went the same way from the real published server (0.1.120): the last TypeScript version after 9 seconds, Blood healthy 3 seconds after asking, and back by hand after 2. They came back by themselves after 4 seconds from each of the three kinds of damage, with what the old server had written at its very end, and after 45 seconds from a version that ends without a word. Each of its two starts gets 20 seconds to appear. On Linux with systemd it takes a few seconds more.
@@ -294,7 +310,7 @@ On Windows x64 the same test passed three times in a row, also from the publishe
 
 1. ~~Stand-in app, bundle packaging and signing, first crossing.~~
 2. ~~The guard, with the failures above, and the switched-off hook in the Swift app.~~
-3. ~~The Blood updater for Mac, Linux and Windows, and the signed feed.~~ Not used by a client or server yet.
+3. ~~The Blood updater for Mac, Linux and Windows, and the signed feed.~~ The Mac app uses it. The server, and the app on Linux and Windows, don't yet.
 4. ~~The switched-off hook in the last TypeScript server.~~
 5. ~~The question of who is responsible for the server's folder access.~~ The app is.
 6. ~~The rehearsal again with the real Blood server, and with the real client.~~

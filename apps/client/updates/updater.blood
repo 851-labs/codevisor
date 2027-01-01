@@ -1,0 +1,59 @@
+/// Bringing this app to a newer version. The worker of the updates asks for it, and `client.installed` does it with the
+/// updater that comes with the app.
+namespace client.updates
+
+/// A newer version.
+@derive(Eq, Show) pub struct Release {
+    pub version: str, pub build: u64
+    /// Where it waits once it was fetched, and empty before.
+    pub folder: str = ""
+}
+/// Why a newer version couldn't be looked for, or not be fetched.
+@derive(Copy, Eq, Show) pub enum Trouble {
+    Unreachable
+    /// What came isn't from us, or was damaged on its way.
+    NotGenuine
+    NoRoom
+    /// The download ended early. The next one goes on from there.
+    Interrupted
+    /// This account may not change the folder that the app is in.
+    NotAllowed
+    /// The updater itself didn't do its work.
+    Broken
+}
+@derive(Eq, Show) pub enum Found { Nothing, Newer(Release), Failed(Trouble) }
+/// How far a download is. Its share is there as soon as its size is known.
+@derive(Copy, Eq, Show) pub enum Fetching { Looking, Downloading { share: Option<f32> }, Verifying }
+/// What became of the last change to another version.
+@derive(Copy, Eq, Show) pub enum Outcome {
+    /// It went well, isn't over, or there was none.
+    Nothing
+    /// This version didn't end, so the guard left everything as it was.
+    NotReplaced
+    /// The version with this number didn't work, and the one before is back.
+    CameBack { build: u64 }
+}
+
+/// What another device hears about the update of this app, which its server passes on.
+@derive(Eq, Show) pub enum Report { Installing(Work), Failed { reason: str } }
+
+/// Each of the first three takes its time, and ends early when its task is cancelled.
+pub shareable service OwnUpdates {
+    /// False for a program that isn't installed, or that something else updates.
+    fn is_possible() -> bool
+    /// Whether there is a newer version in this channel: "stable" or "alpha".
+    fn look(channel: str) -> Found
+    fn fetch(channel: str) -> Found
+    /// Keeps this version and leaves the guard behind, which puts the new one in place as soon as the app has ended. If
+    /// that fails nothing changes, and it says why.
+    fn prepare(release: Release) -> Option<str>
+    /// How far `fetch` is while it runs.
+    fn fetching() -> Fetching
+    fn outcome() -> Outcome
+    /// The version that gave its place back, once for each.
+    fn claim_return() -> Option<u64>
+    /// Whether another device asked for the update since the last call.
+    fn take_request() -> bool
+    /// Nothing once there is nothing to say any more.
+    fn report(what: Option<Report>, release: Option<Release>)
+}

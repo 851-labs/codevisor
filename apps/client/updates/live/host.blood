@@ -8,6 +8,8 @@ struct Host {
     /// Why its version couldn't be read when that was asked for last, or empty.
     trouble: str = ""
     server: Server = .Rest
+    /// The app on this computer, which its server belongs to.
+    own: Own = .Elsewhere
     harnesses: Vec<api.Harness> = []
     run: Option<api.UpdateRunState> = .None
     pause: Pause = .OfAll
@@ -39,6 +41,7 @@ fn Host.begin(mut h: Host, harness: str, move how: Option<Begun>) {
 /// The person looks again, so what failed is offered again.
 fn Host.dismiss_failures(mut h: Host) {
     if h.server is .Failed(_) { h.server = .Rest }
+    h.own.dismiss_failure()
     h.begun.retain { one => one.1 is .Waiting }
     h.dismissed = []
     for one in h.harnesses {
@@ -46,15 +49,21 @@ fn Host.dismiss_failures(mut h: Host) {
     }
 }
 
-fn Host.overview(h: Host) -> client.updates.OnMachine {
+fn Host.overview(h: Host, channel: str) -> client.updates.OnMachine {
     let harnesses: Vec<client.updates.Component> = []
     for one in h.harnesses { if h.harness(one) is .Some(c) { harnesses.push(move c) } }
     client.updates.OnMachine {
-        id: h.machine.id.clone(), name: h.machine.name.clone(), codevisor: h.codevisor(), harnesses
+        id: h.machine.id.clone(), name: h.machine.name.clone(), codevisor: h.codevisor(channel), harnesses
     }
 }
-priv fn Host.codevisor(h: Host) -> Option<client.updates.Component> {
-    let state: client.updates.State = match h.server {
+priv fn Host.codevisor(h: Host, channel: str) -> Option<client.updates.Component> {
+    let state: client.updates.State = if h.own.is_here() { h.own.state(channel) } else { h.server_state() }
+    if h.info is .None && state is .Current { return .None }
+    let installed = if h.info is .Some(info) { installed_version(info) } else { "" }
+    .Some(client.updates.Component { subject: .Codevisor, name: "Codevisor", installed, state })
+}
+priv fn Host.server_state(h: Host) -> client.updates.State {
+    match h.server {
         .Updating(work) => .Working(work.clone())
         .Failed(reason) => .Failed { reason: reason.clone() }
         .Rest => if !h.trouble.is_empty() { .Unchecked { reason: h.trouble.clone() } }
@@ -63,9 +72,6 @@ priv fn Host.codevisor(h: Host) -> Option<client.updates.Component> {
             }
             else { .Current }
     }
-    if h.info is .None && state is .Current { return .None }
-    let installed = if h.info is .Some(info) { installed_version(info) } else { "" }
-    .Some(client.updates.Component { subject: .Codevisor, name: "Codevisor", installed, state })
 }
 /// Nothing for one that is current, as there are many.
 priv fn Host.harness(h: Host, one: api.Harness) -> Option<client.updates.Component> {
@@ -123,15 +129,19 @@ fn Host.is_running(h: Host) -> bool {
 
 /// Everything that Update All does on one machine.
 struct Plan { machine: client.workspaces.MachineId, harnesses: Vec<str>, server: ServerPart }
-enum ServerPart { Stays, Updates }
+/// The app comes after everything else, because it ends then.
+@derive(Copy, Eq) enum ServerPart { Stays, Updates, ComesWithApp }
 /// Nothing if all of it is current. What a person has to know something about stays out.
 fn Host.plan(h: Host) -> Option<Plan> {
-    if !h.is_online() { return .None }
+    if !h.is_online() && !h.own.is_here() { return .None }
     let harnesses: Vec<str> = []
     let server: ServerPart = .Stays
-    for c in h.overview().each() {
+    for c in h.overview("").each() {
         if c.is_working() || !c.is_behind() || !c.warning.is_empty() { continue }
-        match c.subject { .Codevisor => server = .Updates, .Harness(id) => harnesses.push(id.clone()) }
+        match c.subject {
+            .Codevisor => server = if h.own.is_here() { .ComesWithApp } else { .Updates }
+            .Harness(id) => if h.is_online() { harnesses.push(id.clone()) }
+        }
     }
     if harnesses.is_empty() && server is .Stays { return .None }
     .Some(Plan { machine: h.machine.id.clone(), harnesses, server })

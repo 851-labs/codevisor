@@ -1,0 +1,257 @@
+/// Codevisor on this computer. It brings its server along, so both are updated as one: a newer version is fetched, the
+/// chats pause, a guard keeps this version, and the app ends. The guard then does the rest and opens the new one. What
+/// runs the updater is `client.updates.OwnUpdates`.
+namespace client.updates.live
+
+/// The connection calls the server of this computer so.
+const THIS_COMPUTER: str = "local"
+
+/// What the feeds have for this app, and how far it is on its way there.
+enum Own {
+    /// Nothing updates this program, or this isn't its computer. Then the server speaks for itself.
+    Elsewhere
+    /// There is nothing newer, as far as anybody looked.
+    Current
+    /// Nobody could look when the person asked for it.
+    Unchecked
+    Offered(client.updates.Release)
+    Updating { release: Option<client.updates.Release>, work: client.updates.Work }
+    Failed { release: Option<client.updates.Release>, reason: str }
+    /// The guard waits for this app to end.
+    Leaving
+}
+fn Own.is_here(own: Own) -> bool { !(own is .Elsewhere) }
+/// Whether its row says more than that there is nothing newer.
+fn Own.has_news(own: Own) -> bool {
+    match own {
+        .Elsewhere | .Current => false
+        .Unchecked | .Offered(_) | .Updating { .. } | .Failed { .. } | .Leaving => true
+    }
+}
+/// Whether nothing else may be done with it.
+fn Own.is_busy(own: Own) -> bool { own is .Updating { .. } | .Leaving }
+
+/// What a look at the feeds changes. One that only runs every few minutes never brings bad news.
+fn Own.take(mut own: Own, found: client.updates.Found, is_new: bool) {
+    if !own.is_here() || own.is_busy() { return }
+    let known = own.release()
+    match found {
+        .Nothing => own = .Current
+        .Newer(release) => {
+            let is_known = known is .Some(old) && old.build == release.build
+            if !(own is .Failed { .. }) || !is_known { own = .Offered(release.clone()) }
+        }
+        .Failed(_) => if is_new && known is .None { own = .Unchecked }
+    }
+}
+/// The person looks again, so what failed is offered again.
+fn Own.dismiss_failure(mut own: Own) {
+    let .Failed { release, .. } = own else { return }
+    own = if release is .Some(r) { .Offered(r.clone()) } else { .Current }
+}
+fn Own.release(own: Own) -> Option<client.updates.Release> {
+    match own {
+        .Offered(release) => .Some(release.clone())
+        .Updating { release, .. } | .Failed { release, .. } => release.clone()
+        .Elsewhere | .Current | .Unchecked | .Leaving => .None
+    }
+}
+/// Begins with these words, unless it is at it already.
+fn Own.begin(mut own: Own, words: str) { own = .Updating { release: own.release(), work: work(words) } }
+fn Own.state(own: Own, channel: str) -> client.updates.State {
+    match own {
+        .Elsewhere | .Current => .Current
+        .Unchecked => .Unchecked { reason: NOT_CHECKED }
+        .Offered(release) => .Available { version: version_of(release, channel) }
+        .Updating { work, .. } => .Working(work.clone())
+        .Failed { reason, .. } => .Failed { reason: reason.clone() }
+        .Leaving => .Working(work(RESTARTING))
+    }
+}
+/// An Alpha has the version of the next release, so its build tells them apart.
+priv fn version_of(release: client.updates.Release, channel: str) -> str {
+    if channel != "alpha" || std.text.contains(release.version, "-") { return release.version.clone() }
+    "${release.version}-alpha.${release.build}"
+}
+
+fn look_for_own(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, is_new: bool
+) needs { client.updates.OwnUpdates, worker.Wake } {
+    let wanted = worker.shared_lock(state).with { mut l =>
+        let host = l.state.this_computer() ?? return Option<str>.None
+        if host.own.is_here() && !host.own.is_busy() { .Some(l.state.channel.clone()) } else { .None }
+    }
+    let .Some(channel) = wanted else { return }
+    let found = client.updates.OwnUpdates.look(channel)
+    worker.shared_lock(state).with { mut l =>
+        // What another channel has is no answer any more.
+        if l.state.channel != channel { return }
+        l.state.change_own { mut own => own.take(found, is_new) }
+        publish(mut l)
+    }
+}
+
+priv const STEP_MS: i64 = 1000
+/// How long the chats have to come to a point where they can go on later.
+priv const LONGEST_PAUSING_MS: u64 = 60_000
+/// Longer than the guard waits for this app to end.
+priv const LONGEST_LEAVING_MS: u64 = 150_000
+
+/// Returns when this app ends, or when it doesn't get that far. Then everything is as before, and its row says why.
+fn update_own(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
+    let machine = client.workspaces.MachineId { text: THIS_COMPUTER }
+    let release = match fetch_own(state) {
+        .Newer(release) => release
+        .Nothing => { fail_own(state, NOTHING_NEWER); return }
+        .Failed(why) => { fail_own(state, reason_for(why)); return }
+    }
+    // It can be newer than the one that was offered.
+    worker.shared_lock(state).with { mut l =>
+        l.state.change_own { mut own => own = .Updating { release: .Some(release.clone()), work: work("Preparing…") } }
+    }
+    show_own(state, work("Waiting for the server…"))
+    let server = (client.calls.Addresses.address(machine)).ok()
+    let refusal = pause_chats(state, server)
+    if refusal is .None {
+        show_own(state, work("Installing…"))
+        refusal = client.updates.OwnUpdates.prepare(release)
+        if refusal is .Some(why) { refusal = .Some("$NOT_KEPT $why") }
+    }
+    if refusal is .None {
+        show_own(state, work(RESTARTING))
+        worker.shared_lock(state).with { mut l =>
+            l.state.change_own { mut own => own = .Leaving }
+            publish(mut l)
+        }
+        refusal = await_end() ?? return
+        // A failure belongs to the version that it was about.
+        worker.shared_lock(state).with { mut l => l.state.change_own { mut own => own = .Offered(release.clone()) } }
+    }
+    // The chats go on with this version.
+    if server is .Some(at) { let _ = api.Transport.send(at, api.delete_restart_drain()) }
+    fail_own(state, refusal ?? "")
+}
+/// Fetches while another task shows how far it is.
+priv fn fetch_own(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>
+) -> client.updates.Found needs { client.updates.OwnUpdates, worker.Wake, std.tasks.Tasks } {
+    let channel = worker.shared_lock(state).with { mut l => l.state.channel.clone() }
+    scope {
+        let showing = fork { show_fetching(state) }
+        let found = client.updates.OwnUpdates.fetch(channel)
+        std.tasks.Task.cancel(move showing)
+        found
+    }
+}
+priv fn show_fetching(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>
+) needs { client.updates.OwnUpdates, worker.Wake, std.tasks.Tasks } {
+    loop {
+        // The first look would still find what the last download said.
+        std.tasks.sleep(std.time.millis(STEP_MS / 2)) ?? return
+        show_own(state, match client.updates.OwnUpdates.fetching() {
+            .Looking => work(LOOKING)
+            .Downloading { share } => client.updates.Work { share, ..work("Downloading…") }
+            .Verifying => work("Preparing…")
+        })
+    }
+}
+/// Says why not, if the chats don't come to rest. A server that doesn't answer has none that run.
+priv fn pause_chats(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, server: Option<api.Address>
+) -> Option<str> needs {
+    client.updates.OwnUpdates, api.Transport, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
+    let .Some(at) = server else { return .None }
+    let first = api.Transport.send(at, api.post_restart_drain()).read<api.RestartDrainState>()
+    let .Ok(pause) = first else { return .None }
+    let until = worker.now_ms() + LONGEST_PAUSING_MS
+    while !(pause.state is .Drained) {
+        let next = api.Transport.send(at, api.get_restart_drain()).read<api.RestartDrainState>()
+        pause = next.ok() ?? return .Some(NOT_PAUSED)
+        match pause.remaining {
+            0 => {}
+            1 => show_own(state, work("Pausing 1 chat for the update…"))
+            n => show_own(state, work("Pausing $n chats for the update…"))
+        }
+        if pause.state is .Drained { break }
+        std.tasks.sleep(std.time.millis(STEP_MS)) ?? return .Some(NOT_PAUSED)
+        if worker.now_ms() >= until { return .Some(NOT_PAUSED) }
+    }
+    .None
+}
+/// The app ends meanwhile, and this task with it. Says why, if that doesn't happen.
+priv fn await_end() -> Option<Option<str>> needs { client.updates.OwnUpdates, std.tasks.Tasks, std.sys.Clock } {
+    let until = worker.now_ms() + LONGEST_LEAVING_MS
+    while worker.now_ms() < until && !(client.updates.OwnUpdates.outcome() is .NotReplaced) {
+        std.tasks.sleep(std.time.millis(STEP_MS)) ?? return .None
+    }
+    .Some(.Some(NOT_ENDED))
+}
+
+priv fn show_own(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, now: client.updates.Work
+) needs { client.updates.OwnUpdates, worker.Wake } {
+    let release = worker.shared_lock(state).with { mut l =>
+        let release: Option<client.updates.Release> = .None
+        l.state.change_own { mut own =>
+            release = own.release()
+            own = .Updating { release: release.clone(), work: now.clone() }
+        }
+        publish(mut l)
+        release
+    }
+    client.updates.OwnUpdates.report(.Some(.Installing(now.clone())), release)
+}
+fn fail_own(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, reason: str
+) needs { client.updates.OwnUpdates, worker.Wake } {
+    let release = worker.shared_lock(state).with { mut l =>
+        let release: Option<client.updates.Release> = .None
+        l.state.change_own { mut own =>
+            release = own.release()
+            own = .Failed { release: release.clone(), reason: reason.clone() }
+        }
+        publish(mut l)
+        release
+    }
+    client.updates.OwnUpdates.report(.Some(.Failed { reason: reason.clone() }), release)
+}
+
+/// So long an update from another device can wait here. Its server waits for half a minute.
+priv const REQUEST_EVERY_MS: i64 = 3000
+fn watch_requests(own_jobs: std.sync.Sink<Job>) needs { client.updates.OwnUpdates, std.tasks.Tasks } {
+    if !client.updates.OwnUpdates.is_possible() { return }
+    // What the version before said is over.
+    client.updates.OwnUpdates.report(.None, .None)
+    loop {
+        if client.updates.OwnUpdates.take_request() {
+            let machine = client.workspaces.MachineId { text: THIS_COMPUTER }
+            let update = client.updates.Act.Update(client.updates.Target { machine, subject: .Codevisor })
+            if own_jobs.send(.Do(move update)) is .Err(_) { return }
+        }
+        std.tasks.sleep(std.time.millis(REQUEST_EVERY_MS)) ?? return
+    }
+}
+
+priv const RESTARTING: str = "Restarting…"
+const LOOKING: str = "Checking for the update…"
+const NOT_CHECKED: str = "Couldn’t check for updates."
+priv const NOTHING_NEWER: str = "There is no newer version any more. Check the channel of your updates in Settings."
+priv const NOT_PAUSED: str = "Your chats couldn’t be paused safely. Wait until they are done, then update again."
+priv const NOT_KEPT: str = "Codevisor could not keep a copy of this version, so it did not update."
+priv const NOT_ENDED: str = "Codevisor didn’t close, so it wasn’t updated. Quit Codevisor, open it and try again."
+priv fn reason_for(why: client.updates.Trouble) -> str {
+    match why {
+        .Unreachable => "The update couldn’t be reached. Check your connection, then try again."
+        .NotGenuine => "The update didn’t arrive as Codevisor published it, so it wasn’t installed. Try again."
+        .NoRoom => "There isn’t enough room on the disk for the update. Make some room, then try again."
+        .Interrupted => "The download stopped. Try again, and it goes on from there."
+        .NotAllowed => "Codevisor may not be replaced where it is. Move it to your own Applications folder, then try again."
+        .Broken => "Codevisor’s updater doesn’t work. Download Codevisor again."
+    }
+}

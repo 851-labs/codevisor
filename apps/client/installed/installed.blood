@@ -24,6 +24,10 @@ pub shareable service Computer {
     /// Whether the person runs a server of their own on this computer. Then the app starts none. On a Mac a setting
     /// says so. On Linux it is the server that uses this data and that they installed or started themselves.
     fn has_own_server(data: str) -> bool
+    /// What the app says about itself under this name, or nothing. The signature of the app covers it.
+    fn info(name: str) -> str
+    /// Whether this account may put something else in the place of this folder.
+    fn can_replace(folder: str) -> bool
     /// Whether this process is a program inside this version of the app.
     fn is_own(process: i64) -> bool
     /// Has the system start the server, in place of one that it runs already. That one has to end first, which can take
@@ -46,6 +50,8 @@ pub shareable extern service Native {
     fn build() -> i64 = "installed_build"
     fn claim(lock: [u8]) -> i64 = "installed_claim"
     fn has_own_server(data: [u8]) -> i64 = "installed_has_own_server"
+    fn info(name: [u8], mut out: [u8]) -> u64 = "installed_info"
+    fn can_replace(folder: [u8]) -> i64 = "installed_can_replace"
     fn is_own(process: i64) -> i64 = "installed_is_own"
     fn start_agent(name: [u8]) = "installed_start_agent"
     fn agent_answer() -> i64 = "installed_agent_answer"
@@ -63,6 +69,12 @@ pub layer ThisComputer: Computer needs { Native } {
     }
     fn claim(lock: str) -> bool { Native.claim(lock) == 1 }
     fn has_own_server(data: str) -> bool { Native.has_own_server(data) == 1 }
+    fn info(name: str) -> str {
+        let out: [u8; 256] = [0; 256]
+        let length = Native.info(name, mut out)
+        (try std.text.from_utf8(out[..length].to_vec())).ok() ?? ""
+    }
+    fn can_replace(folder: str) -> bool { Native.can_replace(folder) == 1 }
     fn is_own(process: i64) -> bool { Native.is_own(process) == 1 }
     fn start_agent(name: str) { Native.start_agent(name) }
     fn agent_answer() -> AgentAnswer {
@@ -109,7 +121,9 @@ pub fn App.data(a: App) -> str { a.places.data.clone() }
 pub fn App.cache(a: App) -> str { a.places.cache.clone() }
 /// What the app itself keeps: settings, tabs and drafts.
 fn App.own_data(a: App) -> str { "${a.places.own}/client.sqlite" }
-fn App.update(a: App, name: str) -> str { "${a.home}/.codevisor/update/$name" }
+/// Where the guard keeps everything about updates.
+fn App.update_folder(a: App) -> str { "${a.home}/.codevisor/update" }
+fn App.update(a: App, name: str) -> str { "${a.update_folder()}/$name" }
 
 /// The Swift app makes this name out of `com.851labs.HerdMan`, its name for macOS.
 priv const LOCK: str = "app-instance-21420c993e2ae1a3.lock"
