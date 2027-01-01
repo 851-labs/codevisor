@@ -8,8 +8,10 @@ pub fn State.take_simulators(mut s: State, shown: bool, mut out: Vec<client.simu
         index += 1
         for leaf in mut tab.leaves {
             let .Simulator { udid } = leaf.descriptor else { continue }
-            let visible = shown && (current && !tab.panes.tree.is_hidden(leaf.pane)
-                || s.cards.any({ c => c.tab == tab.id.text && c.pane == leaf.pane }))
+            let visible = shown && current && !tab.panes.tree.is_hidden(leaf.pane)
+                || s.cards.any({ c =>
+                    c.tab == tab.id.text && c.pane == leaf.pane && (shown || c.frame is .Window(_, _))
+                })
             let state = if leaf.content is .Placeholder(_) {
                 if !visible { continue }
                 client.simulator.State.workspace(s.machine, udid)

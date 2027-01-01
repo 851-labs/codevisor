@@ -34,3 +34,28 @@ test "a pane window keeps its identity, stays live and returns to its slot after
     let _ = back.on(.ReturnWindow(key), mut c)
     assert back.cards.len() == 1 && back.windows().is_empty()
 }
+
+test "only a separate simulator window remains visible when leaving the workspace" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "example" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "device" }, title: "Simulator", content: .Simulator { udid: .None }
+        }]
+    }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let first = s.tabs[0].panes.focused()
+    let _ = s.run(.SplitRight, mut c)
+    let _ = s.on(.Card("device", first, .Window), mut c)
+    let key = s.windows()[0].key
+    let mounts: Vec<client.simulator.Mount> = []
+    s.take_simulators(false, mut mounts)
+    assert mounts.len() == 1 && mounts[0].visible
+    for part in move mounts { s.put_simulator("device", first, move part.state) }
+    let _ = s.on(.ReturnWindow(key), mut c)
+    let _ = s.on(.FloatFocused, mut c)
+    let hidden: Vec<client.simulator.Mount> = []
+    s.take_simulators(false, mut hidden)
+    assert hidden.len() == 1 && !hidden[0].visible
+}
