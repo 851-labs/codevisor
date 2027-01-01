@@ -4,8 +4,6 @@ priv linear struct Keeping { app: server.app.App, generation: u64 }
 
 pub enum Parting { Stopped, Revoked, Unsupported, Lost }
 
-priv struct Pulse { is_welcomed: bool, welcome_by: u64, ping_at: u64, pong_by: Option<u64>, reason: str }
-
 pub const CONNECTED: str = "connected"
 const CONNECTING: str = "connecting"
 priv const RECONNECTING: str = "reconnecting"
@@ -14,9 +12,6 @@ priv const UNSUPPORTED: str = "unsupported-protocol"
 priv const FEATURES: [str; 2] = ["machine-peers-v1", "connected-agents-v1"]
 priv const DIAL_MS: u64 = 15000
 priv const TICK_MS: u64 = 1000
-priv const WELCOME_NS: u64 = 15000000000
-priv const PING_NS: u64 = 30000000000
-priv const PONG_NS: u64 = 10000000000
 priv const RECHECK_MS: f64 = 300000.0
 priv const FIRST_DELAY_MS: f64 = 500.0
 priv const LONGEST_DELAY_MS: f64 = 30000.0
@@ -169,58 +164,39 @@ priv fn Keeping.converse(keeping: Keeping, identity: Identity, hub: server.relay
     if !app.cloud.hold_line(keeping.generation, outbox) { return .Stopped }
     outbox.send_json(keeping.hello(identity, hub))
     let now = std.sys.Clock.now()
-    let pulse = std.sync.Shared.new_mutex(Pulse { is_welcomed: false, welcome_by: now + WELCOME_NS, ping_at: now, pong_by: .None, reason: "" })
+    let pulse = std.sync.Shared.new_mutex(Pulse.begin(now))
     conversation.hold(mut connection, TICK_MS, { moment, mut connection =>
         match moment {
             .Heard { message: .Text { text } } => {
                 let frame = server.values.parse_json_text(text) ?? server.values.missing()
                 if frame.is_text("t", "welcome") {
                     attempt.with { count => count.store(0, .Relaxed) }
-                    pulse.with_mutex({ mut pulse => pulse.settle() })
+                    pulse.with_mutex({ mut pulse => pulse.receive(.Welcome, outbox) })
                     keeping.welcome(identity, hub, receiver, outbox, frame)
-                } else if frame.is_text("t", "pong") { pulse.with_mutex({ mut pulse => pulse.settle() }) } else { keeping.hear(receiver, frame) }
+                } else if frame.is_text("t", "pong") { pulse.with_mutex({ mut pulse => pulse.receive(.Pong, outbox) }) } else { keeping.hear(receiver, frame) }
             },
             .Heard { message: .Binary { bytes } } => keeping.hear_envelopes(receiver, bytes),
             .Woken => hub.flush(),
             .Quiet => {
                 app.cloud.keep_roles()
-                pulse.with_mutex({ mut pulse => pulse.beat(outbox) })
+                pulse.with_mutex({ mut pulse => pulse.receive(.Tick, outbox) })
             },
         }
     })
-    let reason = pulse.with_mutex({ mut pulse => pulse.reason.clone() })
+    let last = pulse.with_mutex({ mut pulse => pulse.clone() })
     std.sync.Shared.release_mutex(move pulse)
     if !keeping.is_wanted() { return .Stopped }
-    if reason == "" { return closed_with(conversation.ending) }
-    log(reason)
+    let .Expired { timeout } = last else { return closed_with(conversation.ending) }
+    log(timeout.reason())
     .Lost
 }
 
-priv fn Pulse.settle(mut pulse: Pulse) needs { std.sys.Clock } {
-    if pulse.is_welcomed && pulse.pong_by is .None { return }
-    pulse.is_welcomed = true
-    pulse.pong_by = .None
-    pulse.ping_at = std.sys.Clock.now() + PING_NS
-}
-
-priv fn Pulse.beat(mut pulse: Pulse, outbox: server.http.Outbox) needs { std.sys.Clock } {
-    let now = std.sys.Clock.now()
-    if !pulse.is_welcomed {
-        if now >= pulse.welcome_by { pulse.give_up(outbox, "Cloud: relay handshake timed out; replacing the socket") }
-        return
+priv fn Pulse.receive(mut pulse: Pulse, signal: Signal, outbox: server.http.Outbox) needs { std.sys.Clock } {
+    match pulse.on(signal, std.sys.Clock.now()) {
+        .Wait => {},
+        .Ping => outbox.send_json(server.values.object().with_text("t", "ping")),
+        .Cut => outbox.cut(),
     }
-    if pulse.pong_by is .Some(until) {
-        if now >= until { pulse.give_up(outbox, "Cloud: relay heartbeat timed out; replacing the socket") }
-        return
-    }
-    if now < pulse.ping_at { return }
-    outbox.send_json(server.values.object().with_text("t", "ping"))
-    pulse.pong_by = .Some(now + PONG_NS)
-}
-
-priv fn Pulse.give_up(mut pulse: Pulse, outbox: server.http.Outbox, reason: str) {
-    pulse.reason = reason.clone()
-    outbox.cut()
 }
 
 priv fn Keeping.hello(keeping: Keeping, identity: Identity, hub: server.relay.Hub) -> server.values.Value needs { server.app.AppHost } {
