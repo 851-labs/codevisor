@@ -6,7 +6,7 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 pub bundle News = {
     client.projects.Projects
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
-    client.workspaces.Filing
+    client.workspaces.Filing, client.pane_sync.Panes
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
     client.find.Search, client.links.Browser, client.chats.Chats
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
@@ -59,6 +59,10 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
+    for a in move client.pane_sync.Panes.take_events() { out.push(.Page(a.workspace.clone(), .Written(move a))) }
+    for page in s.pages {
+        if move page.publish() is .Some(m) { out.push(.Page(page.id().to_owned(), move m)) }
+    }
     for event in move client.workspaces.Filing.take_events() { out.push(.Sidebar(.Answer(move event))) }
     if move s.sidebar.ask(s.known) is .Some(m) { out.push(.Sidebar(move m)) }
     if s.side is .Code && move s.sidebar.ask_reader() is .Some(m) { out.push(.Sidebar(move m)) }

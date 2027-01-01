@@ -6,8 +6,7 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
     s.main_chat = w.main_chat.clone()
     let old = s.selected_id().to_owned()
     for before in s.remote {
-        let i = s.index_of(before.id.text) ?? continue
-        let j = s.tabs[i].leaves.find_index({ l => l.pane.n == 1 }) ?? continue
+        let (i, j) = s.locate(before.id.text) ?? continue
         if w.tabs.find_index({ item => item.id == before.id }) is .Some(k) {
             let item = w.tabs[k]
             if item == before { continue }
@@ -29,9 +28,14 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
             if s.selected > i { s.selected -= 1 }
         }
     }
+    s.removals.retain { r => !(r.progress is .Accepted) || w.tabs.any({ t => t.id.text == r.id }) }
     for item in w.tabs {
-        if s.remote.any({ t => t.id == item.id }) || s.index_of(item.id.text) is .Some(_) { continue }
-        let tab = Tab.new(item.id, item.title, item.content)
+        if s.removals.any({ r => r.id == item.id.text }) { continue }
+        if s.locate(item.id.text) is .Some((i, j)) {
+            s.tabs[i].leaves[j].origin = .Shared(item.id.text.clone())
+            continue
+        }
+        let tab = Tab.remote(item)
         if s.tabs.find_index({ t => t.lifetime is .Initial }) is .Some(i) {
             s.tabs[i] = move tab
         } else { s.tabs.push(move tab) }
@@ -51,4 +55,130 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
 fn State.placeholder(mut s: State) {
     s.open_tab()
     s.tabs[s.selected].lifetime = .Initial
+}
+
+/// The tab ID is local and stable even after a second, shared pane is inserted beside its first.
+enum Origin { Local, Publishing(str, core.RequestId), Shared(str), Failed { id: str, reason: str }, Retry(str) }
+enum Progress { Queued, Sending(core.RequestId), Accepted }
+struct Removal { id: str, index: u64, progress: Progress }
+
+fn Tab.remote(item: client.workspaces.Tab) -> Tab {
+    let tab = Tab.new(item.id, item.title, item.content)
+    tab.leaves[0].origin = .Shared(item.id.text.clone())
+    tab
+}
+priv fn Origin.matches(o: Origin, key: str) -> bool {
+    match o {
+        .Shared(id) | .Publishing(id, _) | .Failed { id, .. } | .Retry(id) => id == key
+        .Local => false
+    }
+}
+priv fn State.locate(s: State, key: str) -> Option<(u64, u64)> {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].leaves.find_index({ l => l.origin.matches(key) }) is .Some(j) { return .Some((i, j)) }
+    }
+    .None
+}
+
+fn State.remove_shared(mut s: State, index: u64, leaf: Leaf) {
+    let id = match leaf.origin {
+        .Shared(id) | .Publishing(id, _) => id.clone()
+        .Local | .Failed { .. } | .Retry(_) => return
+    }
+    s.removals.push(Removal { id, index, progress: .Queued })
+}
+
+/// Computed on structural changes so polling an idle workspace doesn't walk its hidden tabs.
+enum NextWrite { Idle, Close(u64), Open(u64, u64) }
+fn State.next_change(s: State) -> NextWrite {
+    if s.removals.find_index({ r => r.progress is .Queued }) is .Some(i) { return .Close(i) }
+    for i in 0..s.tabs.len() {
+        let tab = s.tabs[i]
+        if !(tab.lifetime is .Permanent) { continue }
+        for j in 0..tab.leaves.len() {
+            let l = tab.leaves[j]
+            if l.descriptor is .Empty | .NewChat { continue }
+            if l.origin is .Local | .Retry(_) { return .Open(i, j) }
+        }
+    }
+    .Idle
+}
+
+pub fn State.publish(s: State) -> Option<Msg> needs { client.pane_sync.Panes } {
+    match s.next_write {
+        .Idle => .None
+        .Close(i) => {
+            let r = s.removals[i]
+            let change = client.pane_sync.Change { workspace: s.id.clone(), pane: r.id.clone(), write: .Close }
+            .Some(.Removing(r.id.clone(), client.pane_sync.Panes.submit(s.machine, change)))
+        }
+        .Open(i, j) => {
+            let tab = s.tabs[i]
+            let leaf = tab.leaves[j]
+            let pane = if leaf.origin is .Retry(id) { id.clone() } else { client.pane_sync.Panes.new_id() }
+            let change = client.pane_sync.Change {
+                workspace: s.id.clone(), pane: pane.clone()
+                write: .Open {
+                    title: leaf.title.clone(), content: leaf.descriptor.clone()
+                    resource: "${s.id.text}:${tab.id.text}:${leaf.pane.n}"
+                }
+            }
+            let request = client.pane_sync.Panes.submit(s.machine, change)
+            .Some(.Publishing(tab.id.text.clone(), leaf.pane, pane, request))
+        }
+    }
+}
+fn State.publishing(mut s: State, tab: str, pane: kit.dock.PaneId, id: str, request: core.RequestId) {
+    if s.index_of(tab) is .Some(i) && s.tabs[i].leaves.find_index({ l => l.pane == pane }) is .Some(j) {
+        s.tabs[i].leaves[j].origin = .Publishing(id.clone(), request)
+    } else { s.removals.push(Removal { id: id.clone(), index: 0, progress: .Queued }) }
+}
+
+priv fn refused(message: str, mut cmds: ui.Cmds<Msg>) {
+    let alert = ui.Alert.new<Msg>("Could not save this pane", message)
+    alert.cancel("OK")
+    cmds.alert(move alert)
+}
+
+fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg>) {
+    if a.workspace != s.id { return }
+    if s.removals.find_index({ r => r.progress is .Sending(id) && id == a.id }) is .Some(i) {
+        if a.result is .Ok(_) {
+            s.removals[i].progress = .Accepted
+            return
+        }
+        let r = s.removals.remove(i) catch { std.NotFound => return }
+        if s.remote.find_index({ t => t.id.text == r.id }) is .Some(k) && s.locate(r.id) is .None {
+            let at = std.num.min(s.tabs.len(), r.index)
+            s.recent.retain { e => !e.source.matches(r.id) }
+            let tab = Tab.remote(s.remote[k])
+            if s.index_of(tab.id.text) is .Some(_) {
+                s.opened += 1
+                tab.id.text = "new-${s.opened}"
+            }
+            kit.reorder.insert_item(mut s.tabs, at, tab)
+            if at <= s.selected { s.selected += 1 }
+        }
+        if a.result is .Err(why) { refused(why.message(), mut cmds) }
+        return
+    }
+    for t in mut s.tabs {
+        for leaf in mut t.leaves {
+            if leaf.origin is .Publishing(id, request) && request == a.id {
+                if a.result is .Err(why) {
+                    let alert = ui.Alert.new<Msg>("Could not save this pane", why.message())
+                    alert.button("Try Again", .Normal, .RetryPane(id.clone()))
+                    alert.cancel("Keep Open")
+                    cmds.alert(move alert)
+                    leaf.origin = .Failed { id: id.clone(), reason: why.message() }
+                } else { leaf.origin = .Shared(id.clone()) }
+                return
+            }
+        }
+    }
+}
+
+fn State.retry_pane(mut s: State, key: str) {
+    let (i, j) = s.locate(key) ?? return
+    if s.tabs[i].leaves[j].origin is .Failed { .. } { s.tabs[i].leaves[j].origin = .Retry(key.clone()) }
 }

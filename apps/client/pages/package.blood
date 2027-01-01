@@ -4,6 +4,8 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.find", allow_ffi: true }
+        Dep { name: "client.pane_sync" }
+        Dep { name: "core" }, Dep { name: "api" }
         Dep { name: "client.links" }
         Dep { name: "client.models" }
         Dep { name: "client.icons", allow_ffi: true }

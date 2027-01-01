@@ -27,6 +27,7 @@ struct Workers {
     documents: std.sync.Mutex<calls.Line<checkout.DocumentQuestion, workspaces.DocumentEvent>>
     priv docs_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.DocumentQuestion>, workspaces.DocumentEvent>>
     filing: std.sync.Mutex<calls.Line<sidebar_server.Question, workspaces.FilingEvent>>
+    layouts: std.sync.Mutex<calls.Line<pane_sync.live.Question, pane_sync.Answer>>
     bots: std.sync.Mutex<calls.Line<bot_server.Question, workspaces.BotEvent>>
     plugins: std.sync.Mutex<calls.Line<library.PluginQuestion, workspaces.PluginEvent>>
     models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
@@ -38,6 +39,7 @@ struct Workers {
     priv starts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<projects.live.Question>, projects.Event>>
     review: std.sync.Mutex<calls.Line<checkout.ReviewQuestion, workspaces.ReviewEvent>>
     priv filing_end: std.sync.Channel<worker.WorkerEnd<calls.Job<sidebar_server.Question>, workspaces.FilingEvent>>
+    priv layouts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<pane_sync.live.Question>, pane_sync.Answer>>
     priv bots_end: std.sync.Channel<worker.WorkerEnd<calls.Job<bot_server.Question>, workspaces.BotEvent>>
     priv review_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.ReviewQuestion>, workspaces.ReviewEvent>>
     transfers: worker.ClientEnd<checkout.Transfer, workspaces.FileEvent>
@@ -59,6 +61,7 @@ fn Workers.open() -> Workers {
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
     let (filing, filing_end) = calls.Line.open<sidebar_server.Question, workspaces.FilingEvent>()
+    let (layouts, layouts_end) = calls.Line.open<pane_sync.live.Question, pane_sync.Answer>()
     let (bots, bots_end) = calls.Line.open<bot_server.Question, workspaces.BotEvent>()
     let (plugins, plugins_end) = calls.Line.open<library.PluginQuestion, workspaces.PluginEvent>()
     let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
@@ -75,6 +78,7 @@ fn Workers.open() -> Workers {
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
         filing: std.sync.Mutex.new(move filing), filing_end: move filing_end
+        layouts: std.sync.Mutex.new(move layouts), layouts_end: move layouts_end
         bots: std.sync.Mutex.new(move bots), bots_end: move bots_end
         plugins: std.sync.Mutex.new(move plugins), plugins_end: move plugins_end
         models: std.sync.Mutex.new(move models), models_end: move models_end
@@ -108,6 +112,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         let copying = fork { checkout.transfers(k.transfers_end) }
         defer std.tasks.Task.cancel(move copying)
         let filing = fork { calls.run_worker<sidebar_server.Question, workspaces.FilingEvent>(k.filing_end) }
+        let layouts = fork { calls.run_worker<pane_sync.live.Question, pane_sync.Answer>(k.layouts_end) }
         let bots = fork { calls.run_worker<bot_server.Question, workspaces.BotEvent>(k.bots_end) }
         let plugins = fork {
             provide { library.PluginTransport } {
@@ -123,6 +128,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         defer std.tasks.Task.cancel(move starts)
         let review = fork { calls.run_worker<checkout.ReviewQuestion, workspaces.ReviewEvent>(k.review_end) }
         defer std.tasks.Task.cancel(move filing)
+        defer std.tasks.Task.cancel(move layouts)
         defer std.tasks.Task.cancel(move bots)
         defer std.tasks.Task.cancel(move review)
         let documents = fork { calls.run_worker<checkout.DocumentQuestion, workspaces.DocumentEvent>(k.docs_end) }
@@ -138,6 +144,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         let _ = k.terminals.flush(deadline, { id => .Flush(id) })
         let _ = k.documents.with { mut l => l.flush(deadline) }
         let _ = k.filing.with { mut l => l.flush(deadline) }
+        let _ = k.layouts.with { mut l => l.flush(deadline) }
         let _ = k.bots.with { mut l => l.flush(deadline) }
         let _ = k.plugins.with { mut l => l.flush(deadline) }
         let _ = k.models.with { mut l => l.flush(deadline) }
@@ -154,11 +161,13 @@ fn Workers.close(move k: Workers) {
         machines, chats, chats_end
         documents, docs_end,
         filing, filing_end,
+        layouts, layouts_end,
         bots, bots_end,
         plugins, plugins_end, skills, skills_end, models, models_end,
         starts, starts_end,
         review, review_end, machines_end, files, files_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move layouts), move layouts_end)
     calls.Line.close(std.sync.Mutex.into_inner(move bots), move bots_end)
     calls.Line.close(std.sync.Mutex.into_inner(move plugins), move plugins_end)
     calls.Line.close(std.sync.Mutex.into_inner(move models), move models_end)
