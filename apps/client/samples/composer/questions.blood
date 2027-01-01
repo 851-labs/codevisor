@@ -1,0 +1,38 @@
+namespace client.samples
+
+fn flag_question() -> client.chats.Questionnaire {
+    client.chats.Questionnaire {
+        id: "flag-matching", questions: [
+            client.chats.Question {
+                id: "search", title: "What should flag search match?", other: true
+                options: [
+                    client.chats.AnswerOption { label: "Country names", detail: "For example, Japan" }
+                    client.chats.AnswerOption { label: "Two-letter codes", detail: "For example, JP" }
+                    client.chats.AnswerOption { label: "Both" }
+                ]
+            }
+            client.chats.Question {
+                id: "places", title: "Where should the change apply?", multiple: true, other: true
+                options: [
+                    client.chats.AnswerOption { label: "Emoji picker" }
+                    client.chats.AnswerOption { label: "Quick search" }
+                ]
+            }
+        ]
+    }
+}
+
+priv struct AnswerDesk { serial: u64 = 0, events: Vec<client.answers.Event> = [] }
+pub layer Answers: client.answers.Answers {
+    let desk: std.sync.Mutex<AnswerDesk> = std.sync.Mutex.new(AnswerDesk {})
+    fn send(_machine: client.workspaces.MachineId, _chat: client.workspaces.ChatId,
+        _reply: client.answers.Reply) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            d.events.push(client.answers.Event { id, result: .Ok(()) })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.answers.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}

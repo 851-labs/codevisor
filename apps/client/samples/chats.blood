@@ -194,25 +194,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     }
     let chat = client.chats.Chat { items: [prompt("ask", "$first${ask[1..]}."), move last] }
     if name == "fix-search-for-flag-emoji" {
-        chat.request = .Some(.Question(client.chats.Questionnaire {
-            id: "flag-matching", questions: [
-                client.chats.Question {
-                    id: "search", title: "What should flag search match?", other: true
-                    options: [
-                        client.chats.AnswerOption { label: "Country names", detail: "For example, Japan" }
-                        client.chats.AnswerOption { label: "Two-letter codes", detail: "For example, JP" }
-                        client.chats.AnswerOption { label: "Both" }
-                    ]
-                }
-                client.chats.Question {
-                    id: "places", title: "Where should the change apply?", multiple: true, other: true
-                    options: [
-                        client.chats.AnswerOption { label: "Emoji picker" }
-                        client.chats.AnswerOption { label: "Quick search" }
-                    ]
-                }
-            ]
-        }))
+        chat.request = .Some(.Question(flag_question()))
     }
     move chat
 }
@@ -328,24 +310,6 @@ pub layer Bodies: client.chats.Bodies {
     fn take_events() -> Vec<client.chats.BodyEvent> { desk.with { mut d => std.mem.take(mut d.events) } }
 }
 priv struct BodyDesk { serial: u64 = 0, events: Vec<client.chats.BodyEvent> = [] }
-priv struct UploadDesk { serial: u64 = 0, events: Vec<client.uploads.Event> = [] }
-pub layer Uploads: client.uploads.Uploads {
-    let desk: std.sync.Mutex<UploadDesk> = std.sync.Mutex.new(UploadDesk {})
-    fn paste_path() -> Option<str> { .None }
-    fn start(_machine: client.workspaces.MachineId, _path: str, name: str) -> core.RequestId {
-        desk.with { mut d =>
-            d.serial += 1
-            let id = core.RequestId.new(d.serial)
-            let file = client.chats.Attachment {
-                file_id: "file-${d.serial}", name: name.clone(), mime_type: "application/octet-stream"
-                size_bytes: 12, kind: .File
-            }
-            d.events.push(client.uploads.Event { id, result: .Ok(move file) })
-            id
-        }
-    }
-    fn take_events() -> Vec<client.uploads.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
-}
 
 priv struct Measurements { serial: u64 = 0, events: Vec<client.inspections.Event> = [] }
 pub layer Inspections: client.inspections.Inspections {
@@ -418,19 +382,4 @@ pub layer Inspections: client.inspections.Inspections {
         }
     }
     fn take_events() -> Vec<client.inspections.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
-}
-
-priv struct AnswerDesk { serial: u64 = 0, events: Vec<client.answers.Event> = [] }
-pub layer Answers: client.answers.Answers {
-    let desk: std.sync.Mutex<AnswerDesk> = std.sync.Mutex.new(AnswerDesk {})
-    fn send(_machine: client.workspaces.MachineId, _chat: client.workspaces.ChatId,
-        _reply: client.answers.Reply) -> core.RequestId {
-        desk.with { mut d =>
-            d.serial += 1
-            let id = core.RequestId.new(d.serial)
-            d.events.push(client.answers.Event { id, result: .Ok(()) })
-            id
-        }
-    }
-    fn take_events() -> Vec<client.answers.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
 }
