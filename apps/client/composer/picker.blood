@@ -69,8 +69,11 @@ fn State.hear(mut s: State, move e: client.models.Event) {
         .Chosen(result) => {
             if !(s.picker is .Saving(_, _, _)) { return }
             let .Saving(_, h, pick) = std.mem.replace(mut s.picker, .Initial) else { return }
-            match result {
-                .Ok(_) => s.picker = .Ready(move h)
+            match move result {
+                .Ok(confirmation) => {
+                    apply_confirmation(mut h, move confirmation)
+                    s.picker = .Ready(move h)
+                }
                 .Err(why) => {
                     for opt in mut h.options {
                         if opt.id == pick.option { opt.current = pick.previous.clone() }
@@ -123,13 +126,15 @@ fn State.open_picker(mut s: State, mut cmds: ui.Cmds<Msg>) {
         | .Saving(_, _, _) => {}
     }
 }
-priv fn selected_title(h: client.models.Harness) -> str {
+fn selected_title(h: client.models.Harness) -> str {
     let text = h.title.clone()
     if h.options.is_empty() { return "$text · No models" }
     for opt in h.options {
+        let name = opt.current.clone()
         for item in opt.choices {
-            if item.value == opt.current { text = "$text · ${item.title}"; break }
+            if item.value == opt.current { name = item.title.clone(); break }
         }
+        if !name.is_empty() { text = "$text · $name" }
     }
     text
 }
@@ -151,4 +156,17 @@ fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     }
     o.w = std.num.min(room, kit.pop_up_button_width(mut v, s.picker_title, o, p.metrics))
     kit.pop_up_button(mut v, "models", "Harness and model", s.picker_title, o, p, .OpenPicker)
+}
+
+/// A model change can also replace the effort options. The mode has its own endpoint.
+fn apply_confirmation(mut h: client.models.Harness, move confirmation: client.models.Confirmation) {
+    match move confirmation {
+        .Accepted => {}
+        .Mode(value) => for opt in mut h.options { if opt.id is .Mode { opt.current = value.clone() } }
+        .Options(options) => {
+            if options.is_empty() { return }
+            for opt in h.options { if opt.id is .Mode { options.push(opt.clone()) } }
+            h.options = move options
+        }
+    }
 }

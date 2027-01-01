@@ -13,8 +13,9 @@ pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
     Session(Result<Session, api.Failure>)
     Catalog(Result<Vec<Harness>, api.Failure>)
-    Chosen(Result<(), api.Failure>)
+    Chosen(Result<Confirmation, api.Failure>)
 }
+pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Session {
     pub harness_id: str
     pub usage: Option<api.SessionUsage> = .None
