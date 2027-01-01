@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it } from "vitest"
@@ -86,7 +86,8 @@ describe("native host installation", () => {
     expect(installation.launcher).toBe(
       join(dataDir, "browser", "native-host", "com.codevisor.host")
     )
-    expect((await stat(installation.launcher)).mode & 0o777).toBe(0o700)
+    if (process.platform !== "win32")
+      expect((await stat(installation.launcher)).mode & 0o777).toBe(0o700)
     expect(readNativeHostSecret(dataDir)).toMatch(/^[0-9a-f]{64}$/)
   })
 
@@ -98,6 +99,7 @@ describe("native host installation", () => {
 
     const { launcher } = installBrowserNativeHost({
       ...options(root, dataDir, []),
+      windows: process.platform === "win32",
       hostScript: script
     })
     const { stdout } = await promisify(execFile)(launcher, [
@@ -164,7 +166,7 @@ describe("server native host installation", () => {
       platform: "linux"
     })
     const pointed = installServerNativeHost(join(home, "data"), {
-      env: { CODEVISOR_DEV_WORKTREE: "fudge", CODEVISOR_NATIVE_MESSAGING_DIRS: `${throwaway}:` },
+      env: { CODEVISOR_DEV_WORKTREE: "fudge", CODEVISOR_NATIVE_MESSAGING_DIRS: `${throwaway}${delimiter}` },
       home,
       platform: "linux"
     })

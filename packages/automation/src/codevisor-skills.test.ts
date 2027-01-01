@@ -13,7 +13,10 @@ import {
 const skillsRoot = join(import.meta.dirname, "..", "resources", "automation-skills")
 const codevisorSkills = readdirSync(skillsRoot)
   .filter((name) => name.startsWith("codevisor"))
-  .map((name) => ({ name, text: readFileSync(join(skillsRoot, name, "SKILL.md"), "utf8") }))
+  .map((name) => ({
+    name,
+    text: readFileSync(join(skillsRoot, name, "SKILL.md"), "utf8").replaceAll("\r\n", "\n")
+  }))
 
 const sandboxGlobals = ["machines.list", "machines.get", "clients.list", "agents.get"]
 const toolName = "[a-z_]+(?:\\.[a-z_]+)+"

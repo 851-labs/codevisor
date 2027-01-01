@@ -37,7 +37,7 @@ describe("native host secret", () => {
     expect(ensureNativeHostSecret(dataDir)).toBe(secret)
     expect(readNativeHostSecret(dataDir)).toBe(secret)
     const file = join(dataDir, "browser", "native-host", "secret")
-    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600)
   })
 
   it("treats a missing or empty secret file as no secret", async () => {

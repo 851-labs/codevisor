@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -223,7 +224,10 @@ describe("native Screen Sharing bridge", () => {
     "authenticates and closes its one-shot socket on %s",
     async (outcome) => {
       const dataDir = mkdtempSync(join(tmpdir(), "codevisor-sharing-bridge-"))
-      const socketPath = macComputerUseSocketPath(dataDir)
+      const socketPath =
+        process.platform === "win32"
+          ? String.raw`\\.\pipe\codevisor-sharing-${randomUUID()}`
+          : macComputerUseSocketPath(dataDir)
       const requests: Record<string, unknown>[] = []
       const sockets = new Set<import("node:net").Socket>()
       let acknowledgeClose!: () => void
