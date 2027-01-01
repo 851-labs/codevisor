@@ -70,14 +70,19 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
         && strip.items.len() > 1 {
         selected = strip.selected(key)
     }
-    let rows = s.rows(known)
+    let rows = s.rows(known, selection)
+    if selection is .Workspace(key) && !s.folded.is_empty() && !rows.any({ r => r.id == selected }) {
+        s.keep_selected(mut rows, key, selected, known)
+    }
     s.git.index(rows)
     s.list.apply(move rows, .Some(selected.clone()), .Some(selected), now)
 }
 /// Changing pages normally only moves the highlight. Rebuild only to reveal a folded destination.
 pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
     if selection is .Archived(key) { return s.reveal_archive(known, key, now) }
+    let left_archive = s.reader.is_some() && s.archive is .Closed
     s.reader = .None
+    if left_archive { s.show(known, selection, now) }
     let id = selection.row_id()
     if s.family.revealed is .Some(old) && selection != .Workspace(old.clone()) {
         s.show(known, selection, now)
@@ -133,8 +138,11 @@ pub fn State.on(
         }
         .RepaintGit => {
             s.git.paint = .Idle
-            if !s.saving.is_empty() { s.show(known, selection, cmds.now()); return .None }
-            let rows = s.rows(known)
+            if !s.saving.is_empty() || s.family.revealed.is_some() {
+                s.show(known, selection, cmds.now())
+                return .None
+            }
+            let rows = s.rows(known, selection)
             let selected: Option<str> = if s.list.selected() is .Some(id) { .Some(id.to_owned()) } else { .None }
             s.git.index(rows)
             s.list.apply(move rows, move selected, .None, cmds.now())

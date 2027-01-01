@@ -2,14 +2,30 @@ namespace client.sidebar
 
 enum Archive { Closed, Open(u64) }
 
-fn State.append_archive(s: State, mut rows: Vec<kit.navigation.Item>, known: client.workspaces.Snapshot) {
-    if known.archived.is_empty() { return }
+priv fn listed(w: client.workspaces.Workspace) -> bool {
+    !w.tabs.any({ t => t.parent is .Created { .. } })
+}
+
+fn State.append_archive(
+    s: State, mut rows: Vec<kit.navigation.Item>, known: client.workspaces.Snapshot, selection: Selection
+) {
+    if !known.archived.any({ w => listed(w) }) { return }
     let heading = kit.navigation.Item.heading("archive", "Archived")
     heading.is_expanded = .Some(s.archive is .Open(_))
     rows.push(move heading)
-    let .Open(limit) = s.archive else { return }
-    for i in 0..std.num.min(limit, known.archived.len()) {
-        let w = known.archived[i]
+    if s.archive is .Closed && !(selection is .Archived(_)) { return }
+    let count = 0u64
+    for w in known.archived {
+        if !listed(w) { continue }
+        if s.archive is .Closed && !(selection is .Archived(key) && w.id == key) { continue }
+        if s.archive is .Open(limit) && count == limit {
+            let more = kit.navigation.Item.new("archive-more", "Show More", client.icons.Icon.Expand.symbol())
+            more.is_fixed = true
+            more.parent = .Some("archive")
+            rows.push(move more)
+            break
+        }
+        count += 1
         let row = s.workspace_row(w, known, .None, .Some("archive"))
         row.id = Selection.Archived(w.id.clone()).row_id()
         row.is_fixed = true
@@ -21,12 +37,6 @@ fn State.append_archive(s: State, mut rows: Vec<kit.navigation.Item>, known: cli
             row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Again.symbol(), label: "Restore" }]
         }
         rows.push(move row)
-    }
-    if limit < known.archived.len() {
-        let more = kit.navigation.Item.new("archive-more", "Show More", client.icons.Icon.Expand.symbol())
-        more.is_fixed = true
-        more.parent = .Some("archive")
-        rows.push(move more)
     }
 }
 
@@ -80,10 +90,13 @@ fn State.reveal_archive(mut s: State, known: client.workspaces.Snapshot, key: cl
         s.read(w, main)
     }
     let selection = Selection.Archived(key.clone())
-    if !(s.archive is .Open(limit) && i < limit) {
-        s.archive = .Open((i / 10 + 1) * 10)
+    let at = 0u64
+    for j in 0..i { if listed(known.archived[j]) { at += 1 } }
+    if !(s.archive is .Open(limit) && at < limit) {
+        s.archive = .Open((at / 10 + 1) * 10)
         s.show(known, selection, now)
-    } else { s.list.select(selection.row_id(), now) }
+    } else if s.family.revealed.is_some() { s.show(known, selection, now) }
+    else { s.list.select(selection.row_id(), now) }
 }
 
 pub fn State.ask_reader(s: State) -> Option<Msg> needs { client.chats.Chats } {
@@ -174,4 +187,31 @@ test "the archive reveals ten at a time and stepping skips Show More" {
     assert s.step(last, false, false) is .Some(.NewChat)
     s.select(known, .Archived(client.workspaces.WorkspaceId { text: "20" }), 0)
     assert s.list.item("archive-more").is_none() && s.list.item("archived:20").is_some()
+}
+
+test "archived quiet work does not take a place in a page and folding keeps the selection" {
+    let machine = client.workspaces.MachineId { text: "m" }
+    let known = client.workspaces.Snapshot {}
+    for i in 0..11 {
+        let w = client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: "$i" }, title: "Work $i", machine: machine.clone()
+        }
+        if i == 0 {
+            w.tabs.push(client.workspaces.Tab {
+                title: "Agent", id: client.workspaces.TabId { text: "agent" }
+                content: .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .None }
+                parent: .Created { chat: client.workspaces.ChatId { text: "root" }, machine: machine.clone() }
+            })
+        }
+        known.archived.push(move w)
+    }
+    let s = State.new()
+    let last = Selection.Archived(client.workspaces.WorkspaceId { text: "10" })
+    s.select(known, last, 0)
+    assert s.list.item("archive-more").is_none() && s.list.item("archived:0").is_none()
+    s.archive = .Closed
+    s.show(known, last, 0)
+    assert s.list.item("archived:10").is_some() && s.list.item("archived:1").is_none()
+    s.select(known, .NewChat, 0)
+    assert s.list.item("archived:10").is_none()
 }
