@@ -1,0 +1,95 @@
+namespace client.shell
+
+priv const INPUT_BYTES: u64 = 65536
+priv const UNACKNOWLEDGED_BYTES: u64 = 262144
+const OUTPUT_BYTES: u64 = 4194304
+struct Frame { serial: u64, data: str }
+enum Flight { Ready, Pending(core.RequestId) }
+struct Session {
+    flight: Flight = .Ready
+    id: str, sequence: u64, next: u64
+    pending: Vec<Frame> = [], sent: Vec<Frame> = []
+    commands: Vec<client.workspaces.TerminalRequest> = []
+}
+enum Connection {
+    Opening(client.workspaces.Attach), Attaching(client.workspaces.Wait, client.workspaces.Attach)
+    Resuming(Session), Restoring(client.workspaces.Wait, Session), Live(Session), Disconnected(Session), Offline(str)
+    Failed(str), Ended(str, i32), Archived
+}
+fn Session.enqueue(mut s: Session, move data: str) -> bool {
+    if data.is_empty() { return true }
+    let count = data.len()
+    for frame in s.pending { count += frame.data.len() }
+    if count > INPUT_BYTES { return false }
+    s.pending.push(Frame { serial: s.next, data })
+    s.next += 1
+    true
+}
+fn Session.confirm(mut s: Session, through: u64) {
+    s.sent.retain { f => f.serial > through }
+    s.pending.retain { f => f.serial > through }
+    s.next = std.num.max(s.next, through + 1)
+}
+fn Session.request(s: Session) -> Option<client.workspaces.TerminalRequest> {
+    if s.flight is .Pending(_) { return .None }
+    if !s.commands.is_empty() { return .Some(s.commands[0].clone()) }
+    if s.pending.is_empty() { return .None }
+    let count = s.pending[0].data.len()
+    for f in s.sent { count += f.data.len() }
+    if count > UNACKNOWLEDGED_BYTES { return .None }
+    .Some(.Write(s.id.clone(), s.pending[0].serial, s.pending[0].data.clone()))
+}
+fn Session.submitted(mut s: Session) {
+    if !s.commands.is_empty() {
+        let _ = s.commands.remove(0) catch { std.NotFound => return }
+    } else if !s.pending.is_empty() {
+        let f = s.pending.remove(0) catch { std.NotFound => return }
+        s.sent.push(move f)
+    }
+}
+fn Session.resume(mut s: Session, through: u64) {
+    s.confirm(through)
+    s.sent.append_move(std.mem.take(mut s.pending))
+    s.pending = std.mem.take(mut s.sent)
+    s.commands = []
+}
+test "resume resends only input the machine has not acknowledged" {
+    let s = Session { id: "sample", sequence: 12, next: 1 }
+    assert s.enqueue("a") && s.enqueue("b")
+    s.submitted()
+    s.submitted()
+    assert s.enqueue("c")
+    s.resume(1)
+    assert s.pending.len() == 2 && s.pending[0].serial == 2 && s.pending[1].data == "c"
+}
+
+test "a terminal with pending input ignores unrelated answers and keeps the last screen offline" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Slow(core.RequestId.new(2)), mut c)
+    assert s.connection is .Attaching(.Quiet(_), _)
+    let update = client.workspaces.TerminalUpdate.Attached {
+        session: "shell", acknowledged: 0, sequence: 1, replay: "hello"
+    }
+    s.on(.Event(.Answer(id, .Ok(update))), mut c)
+    assert s.connection is .Live(_) && s.visible[0].strip.text.starts_with("hello")
+    s.on(.Input("x"), mut c)
+    s.on(.Started(core.RequestId.new(2)), mut c)
+    s.on(.Event(.Answer(id, .Ok(.Exit(0)))), mut c)
+    assert s.connection is .Live(_)
+    s.on(.Event(.Answer(core.RequestId.new(2), .Err(.Interrupted { reason: "Offline" }))), mut c)
+    assert s.connection is .Disconnected(_) && s.visible[0].strip.text.starts_with("hello")
+}
+
+test "restart opens a new shell after exit and replaces only a running session" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.connection = .Live(Session { id: "old", sequence: 4, next: 2 })
+    s.on(.Restart, mut c)
+    assert s.connection is .Opening(.Replace("old"))
+    s.connection = .Ended("old", 0)
+    s.on(.Restart, mut c)
+    assert s.connection is .Opening(.Open)
+}

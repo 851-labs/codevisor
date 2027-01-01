@@ -28,7 +28,7 @@ pub fn main() -> u8 {
         }
         defer dev_tools.tools.close_headless()
         let r = dev_tools.start.runner<window.WindowId, window.Msg>(a.window.tools)
-        provide { samples.SampleMachines, samples.Documents, samples.Files, samples.Review } {
+        provide { samples.SampleMachines, samples.Documents, samples.Files, samples.Review, samples.Terminals } {
             while r.next(mut a, windows, draw_window, on, { (mut a, _id, mut sh, mut w, move t) -> (bool, u64) =>
                 a.run_turn(mut sh, mut w, t)
             }) {}
@@ -52,7 +52,7 @@ priv fn App.run_turn(
     mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
-        workspaces.MachineService, workspaces.Documents, workspaces.Files, workspaces.Review
+        workspaces.MachineService, workspaces.Documents, workspaces.Files, workspaces.Review, workspaces.Terminals
         ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
     } {

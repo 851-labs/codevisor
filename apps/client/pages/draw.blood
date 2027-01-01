@@ -32,7 +32,9 @@ priv fn Tab.draw_leaf(
             v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
                 tab: t.id.text.clone(), pane, msg: move m
             } }) { mut v =>
-                leaf.content.draw(leaf.title, keys, ui.Size { w: one.w, h: one.h }, p, mut v)
+                let top = if several { kit.dock.HEADER_HEIGHT } else { 0.0 }
+                let size = ui.Size { w: one.w, h: std.num.max(1.0, one.h - top) }
+                leaf.content.draw(leaf.title, keys, size, p, mut v)
             }
         }
     }

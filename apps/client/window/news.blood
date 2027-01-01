@@ -4,6 +4,7 @@ namespace client.window
 /// All that is new since the last turn. Each service has a line here, and none of them waits.
 pub fn State.take_news(s: State) -> Vec<Msg> needs {
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
+    client.workspaces.Terminals
 } {
     let out: Vec<Msg> = []
     let updates = client.workspaces.MachineService.take_updates()
@@ -11,6 +12,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs {
     let events: Vec<client.workspaces.PaneEvent> = []
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
+    for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
     for page in s.pages {
         if events.is_empty() { break }

@@ -1,0 +1,144 @@
+namespace client.shell
+
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let is_reset = msg is .Reset
+    match move msg {
+        .Mount(surface, field, grid) => {
+            let fresh = surface != s.surface
+            s.surface = surface
+            s.field = field
+            if fresh { cmds.focus(surface) }
+            if s.grid == grid { return }
+            s.grid = grid
+            s.screen.resize(grid.cols, grid.rows)
+            s.control { id => .Resize(id.clone(), grid) }
+            s.selection = .None
+            s.refresh()
+        }
+        .Presence(value) => {
+            if s.presence == value { return }
+            s.presence = value
+            s.control { id => .Presence(id.clone(), value) }
+            let reply = s.screen.focus(value is .Focused)
+            if !reply.is_empty() { s.control { id => .Reply(id.clone(), reply.clone()) } }
+        }
+        .Started(id) => s.started(id, mut cmds)
+        .Slow(id) => s.slow(id)
+        .Event(event) => s.receive(move event, mut cmds)
+        .Flush(ticket) => if s.display is .Held(id) && id == ticket { s.display = .Current; s.refresh() }
+        .Restart => {
+            let intent: client.workspaces.Attach = match s.connection {
+                .Ended(_, _) => .Open, .Live(v) => .Replace(v.id.clone())
+                .Opening(_) | .Resuming(_) | .Disconnected(_) | .Archived | .Failed(_)
+                | .Offline(_) | .Attaching(_, _) | .Restoring(_, _) => return
+            }
+            s.epoch += 1
+            s.connection = .Opening(move intent)
+            s.panel_reset()
+            cmds.focus(s.surface)
+        }
+        .Retry => {
+            let old = std.mem.replace(mut s.connection, .Archived)
+            s.connection = match move old {
+                .Disconnected(session) => .Resuming(move session), .Failed(_) | .Offline(_) => .Opening(.Open)
+                .Opening(x) => .Opening(move x)
+                .Attaching(w, x) => .Attaching(w, move x)
+                .Resuming(x) => .Resuming(move x)
+                .Restoring(w, x) => .Restoring(w, move x)
+                .Live(x) => .Live(move x)
+                .Ended(x, code) => .Ended(move x, code)
+                .Archived => .Archived
+            }
+            cmds.focus(s.surface)
+        }
+        .Input(text) => {
+            s.marked = ""
+            let bytes = ""
+            for ch in text.chars() {
+                let point = ch.to_u64().to_u32()
+                let code = std.text.from_scalar(point)
+                bytes.push(s.screen.key_event(.Letter(point), terminal.KeyMods {}, .Press, code))
+            }
+            s.send(move bytes)
+        }
+        .Marked(text) => s.marked = text
+        .Key(k, mods, phase) => s.keystroke(k, mods, phase)
+        .Copy => if s.selected() is .Some(r) { cmds.copy_text(s.screen.text_between(r.from, r.to)) }
+        .All => s.selection = .Selected(
+            terminal.Place { line: s.screen.first(), col: 0 }
+            terminal.Place { line: s.screen.end() - 1, col: s.grid.cols }
+        )
+        .AskPaste => cmds.read_clipboard(.Pasted)
+        .Pasted => s.paste(cmds.clipboard_text())
+        .Paste(value) => s.paste(move value)
+        .Allow => {
+            let prompt = std.mem.replace(mut s.prompt, .None)
+            match move prompt {
+                .Clipboard(text) | .Link(text) => cmds.copy_text(move text)
+                .Paste(text) => { let data = s.screen.paste(text); s.send(move data) }
+                .Error(_) | .None => {}
+            }
+            cmds.focus(s.surface)
+        }
+        .Cancel => { s.prompt = .None; cmds.focus(s.surface) }
+        .Clear | .Reset => {
+            if is_reset { s.screen.feed(b"\x1bc") }
+            s.screen.feed(b"\x1b[H\x1b[2J\x1b[3J")
+            s.control { id => .Clear(id.clone()) }
+            s.panel_reset()
+            s.refresh()
+        }
+        .ReadOnly => s.access = if s.access is .ReadOnly { .Interactive } else { .ReadOnly }
+        .Menu => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Copy", .Copy)
+            menu.enabled(s.selected() is .Some(_))
+            menu.item("Paste", .AskPaste)
+            menu.enabled(s.access is .Interactive)
+            menu.item("Select All", .All)
+            menu.item("Find…", .Find)
+            menu.line()
+            menu.item("Clear", .Clear)
+            menu.item("Reset Terminal", .Reset)
+            menu.item("Terminal Read-only", .ReadOnly)
+            menu.checked(s.access is .ReadOnly)
+            menu.item("Restart Terminal", .Restart)
+            cmds.context_menu(move menu)
+        }
+        .Find => { s.search = .Open("", [], 0); cmds.focus(s.field) }
+        .Query(value) => {
+            let hits = s.screen.find(value, s.screen.first(), s.screen.end())
+            let i = hits.len().saturating_sub(1)
+            if !hits.is_empty() { s.reveal(hits[i].from.line) }
+            s.search = .Open(value, hits, i)
+        }
+        .Step(back) => {
+            let old = std.mem.replace(mut s.search, .Closed)
+            if move old is .Open(q, hits, i) {
+                let n = hits.len()
+                if n > 0 { i = (i + if back { n - 1 } else { 1 }) % n; s.reveal(hits[i].from.line) }
+                s.search = .Open(q, hits, i)
+            }
+        }
+        .Done => { s.search = .Closed; cmds.focus(s.surface) }
+        .Pointer(kind, at, mods) => s.pointer(kind, at, mods)
+        .Wheel(delta, at, mods) => s.wheel(delta, at, mods)
+    }
+}
+priv fn State.panel_reset(mut s: State) {
+    s.search = .Closed
+    s.selection = .None
+    s.prompt = .None
+    s.display = .Current
+    s.position = .Bottom
+    s.marked = ""
+}
+priv fn State.paste(mut s: State, move value: str) {
+    if s.access is .ReadOnly { return }
+    if value.contains("\n") || value.contains("\r") || value.contains("\u{1b}") {
+        s.prompt = .Paste(move value)
+    } else {
+        let data = s.screen.paste(value)
+        s.send(move data)
+    }
+}

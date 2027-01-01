@@ -67,7 +67,11 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
     let count = s.tabs.len()
     match a {
         .Save => s.send(client.contents.Msg.save(), mut cmds)
-        .ShowFind => s.send(client.contents.Msg.showfind(), mut cmds)
+        .ShowFind => {
+            let tab = s.tabs[s.selected]
+            let msg = tab.leaves[tab.focused_leaf()].content.showfind()
+            s.send(move msg, mut cmds)
+        }
         .Jump => s.send(client.contents.Msg.jump(), mut cmds)
         .Undo => s.send(client.contents.Msg.undo(), mut cmds)
         .Redo => s.send(client.contents.Msg.redo(), mut cmds)
@@ -102,7 +106,7 @@ pub fn State.deliver(s: State, mut events: Vec<client.workspaces.PaneEvent>) -> 
     let out: Vec<Msg> = []
     for tab in s.tabs {
         for l in tab.leaves {
-            if events.find_index({ e => l.content.accepts(e) }) is .Some(i) {
+            while events.find_index({ e => l.content.accepts(e) }) is .Some(i) {
                 let event = events.remove(i) catch { std.NotFound => continue }
                 let msg = client.contents.Msg.event(move event)
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move msg })
@@ -135,11 +139,11 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
 }
 
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
-    needs { client.workspaces.Documents, client.workspaces.Review } {
+    needs { client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals } {
     let out: Vec<Msg> = []
     for tab in s.tabs {
         for l in tab.leaves {
-            if move l.content.ask(space) is .Some(m) {
+            if move l.content.ask(space, tab.id.text, l.pane.n) is .Some(m) {
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move m })
             }
         }

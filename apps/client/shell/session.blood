@@ -1,0 +1,146 @@
+namespace client.shell
+
+fn State.started(mut s: State, id: core.RequestId, mut cmds: ui.Cmds<Msg>) {
+    let old = std.mem.replace(mut s.connection, .Archived)
+    s.connection = match move old {
+        .Opening(intent) => {
+            cmds.after(std.time.millis(100), .Slow(id))
+            .Attaching(.Quiet(id), move intent)
+        }
+        .Resuming(v) => {
+            cmds.after(std.time.millis(100), .Slow(id))
+            .Restoring(.Quiet(id), move v)
+        }
+        .Live(v) => { v.submitted(); v.flight = .Pending(id); .Live(move v) }
+        .Attaching(w, x) => .Attaching(w, move x)
+        .Restoring(w, x) => .Restoring(w, move x)
+        .Disconnected(x) => .Disconnected(move x)
+        .Offline(x) => .Offline(move x)
+        .Failed(x) => .Failed(move x)
+        .Ended(x, code) => .Ended(move x, code)
+        .Archived => .Archived
+    }
+}
+fn State.slow(mut s: State, id: core.RequestId) {
+    let old = std.mem.replace(mut s.connection, .Archived)
+    s.connection = match move old {
+        .Attaching(w, intent) => .Attaching(w.reveal(id), move intent)
+        .Restoring(w, v) => .Restoring(w.reveal(id), move v)
+        .Opening(x) => .Opening(move x)
+        .Resuming(x) => .Resuming(move x)
+        .Live(x) => .Live(move x)
+        .Disconnected(x) => .Disconnected(move x)
+        .Offline(x) => .Offline(move x)
+        .Failed(x) => .Failed(move x)
+        .Ended(x, code) => .Ended(move x, code)
+        .Archived => .Archived
+    }
+}
+fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut cmds: ui.Cmds<Msg>) {
+    if !s.accepts(event) { return }
+    let old = std.mem.replace(mut s.connection, .Archived)
+    let session = match move old {
+        .Live(v) => move v, .Restoring(_, v) => move v
+        .Attaching(_, _) => Session { id: "", sequence: 0, next: 1 }
+        .Opening(x) => { s.connection = .Opening(move x); return }
+        .Resuming(x) => { s.connection = .Resuming(move x); return }
+        .Disconnected(x) => { s.connection = .Disconnected(move x); return }
+        .Offline(x) => { s.connection = .Offline(move x); return }
+        .Failed(x) => { s.connection = .Failed(move x); return }
+        .Ended(x, code) => { s.connection = .Ended(move x, code); return }
+        .Archived => { s.connection = .Archived; return }
+    }
+    let update = match move event {
+        .Answer(_, .Ok(value)) => { session.flight = .Ready; move value }
+        .Answer(_, .Err(e)) => {
+            session.flight = .Ready
+            s.connection = if e is .Unreachable { .. } | .Interrupted { .. } {
+                if session.id.is_empty() { .Offline(e.message()) } else { .Disconnected(move session) }
+            } else { .Failed(e.message()) }
+            return
+        }
+        .Stream { update, .. } => move update
+    }
+    s.epoch += 1
+    match move update {
+        .Attached { session: id, acknowledged, sequence, replay } => {
+            if replay.len() > OUTPUT_BYTES { s.connection = .Failed("Replay exceeds 4 MiB"); return }
+            if !session.id.is_empty() && session.id != id { s.connection = .Failed("Session changed"); return }
+            session.id = id
+            session.sequence = sequence
+            session.resume(acknowledged)
+            s.screen = terminal.Terminal.restored(s.screen, s.grid.cols, s.grid.rows, replay)
+            s.visible.clear()
+            s.events(false)
+            s.selection = .None
+            s.position = .Bottom
+            session.commands.push(.Resize(session.id.clone(), s.grid))
+            session.commands.push(.Presence(session.id.clone(), s.presence))
+            s.connection = .Live(move session)
+            s.refresh()
+            return
+        }
+        .Archived => { s.connection = .Archived; return }
+        .Exit(code) => { s.connection = .Ended(session.id, code); return }
+        .Pong | .Ready => {}
+        .Ack(through) => session.confirm(through)
+        .Output { sequence, data, acknowledged } => {
+            session.confirm(acknowledged)
+            if sequence > session.sequence + 1 || data.len() > OUTPUT_BYTES {
+                s.connection = .Disconnected(move session)
+                return
+            }
+            if sequence > session.sequence {
+                session.sequence = sequence
+                let screen = s.screen.screen_switches()
+                s.screen.feed(data)
+                if screen != s.screen.screen_switches() { s.position = .Bottom; s.selection = .None }
+                s.events(true)
+                let replies = s.screen.take_replies()
+                if replies.len() > 0 {
+                    session.commands.push(.Reply(session.id.clone(), std.text.from_utf8_lossy(replies.view_of())))
+                }
+                if s.screen.modes().synchronized {
+                    if s.display is .Current {
+                        s.display = .Held(s.epoch)
+                        cmds.after(std.time.millis(1000), .Flush(s.epoch))
+                    }
+                } else { s.display = .Current }
+                s.refresh()
+            }
+        }
+    }
+    s.connection = .Live(move session)
+}
+priv fn State.events(mut s: State, live: bool) {
+    for event in move s.screen.take_events() {
+        match move event {
+            .Title(name) => s.title = if name.is_empty() { "Terminal" } else { name }
+            .Folder(path) => s.folder = path
+            .Copy(value) => if live && s.prompt is .None { s.prompt = .Clipboard(value) }
+            .Shell(mark) => s.shell = .Some(mark)
+            .Notify { .. } | .Bell => {}
+        }
+    }
+}
+fn State.control(mut s: State, make: str -> client.workspaces.TerminalRequest) {
+    let old = std.mem.replace(mut s.connection, .Archived)
+    s.connection = match move old {
+        .Live(session) => {
+            let message = make(session.id)
+            if message is .Resize(_, _) { session.commands.retain { c => !(c is .Resize(_, _)) } }
+            if message is .Presence(_, _) { session.commands.retain { c => !(c is .Presence(_, _)) } }
+            session.commands.push(move message)
+            .Live(move session)
+        }
+        .Opening(x) => .Opening(move x)
+        .Attaching(w, x) => .Attaching(w, move x)
+        .Resuming(x) => .Resuming(move x)
+        .Restoring(w, x) => .Restoring(w, move x)
+        .Disconnected(x) => .Disconnected(move x)
+        .Offline(x) => .Offline(move x)
+        .Failed(x) => .Failed(move x)
+        .Ended(x, code) => .Ended(move x, code)
+        .Archived => .Archived
+    }
+}
