@@ -10,6 +10,7 @@ struct Media {
     number: u64 = 0
     displays: Displays = Displays {}
     lease: Lease = .ViewOnly
+    clipboard: Clipboard = .Idle
 }
 
 fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream needs {
@@ -98,6 +99,10 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
     match packet[0] {
         0 => return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
         1 => if packet.len() <= 4097 { m.verdict(std.text.from_utf8_lossy(packet[1..]), now) }
+        2 => if m.lease is .Granted(_) && packet.len() <= 81921 {
+            let action = m.clipboard.receive(std.text.from_utf8_lossy(packet[1..]), now)
+            m.clip(move action)
+        }
         6 => if packet.len() >= 9 {
             let r = std.bytes.Reader.new(packet[1..])
             let width = r.u16_be() ?? return .None

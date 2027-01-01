@@ -1,0 +1,46 @@
+namespace client.mac_viewer.live
+
+priv fn ack(index: u64) -> str {
+    "{\"version\":1,\"message\":{\"ack\":{\"id\":\"ABC\",\"nextIndex\":$index}}}"
+}
+
+test "Clipboard sends one acknowledged chunk at a time even across a UTF-8 boundary" {
+    let c = Clipboard.Idle
+    let text = "a".repeat(2047)
+    text.push("λ")
+    assert c.begin("abc", text, 0) is .Send(start) && start.contains(r#""bytes":2049"#)
+    assert c.begin("other", "busy", 1) is .Notice(_)
+    assert c.receive(r#"{"version":1,"message":{"ack":{"id":"other","nextIndex":0}}}"#, 2) is .Ignore
+    let bytes = std.bytes.of_str(text)
+    let first = std.enc.base64_str(bytes[0..2048], .Standard)
+    assert c.receive(ack(0), 3) is .Send(chunk) && chunk.contains(first)
+    assert c.receive(ack(1), 4) is .Send(last) && last.contains("uw==")
+    assert c.receive(ack(2), 5) is .Send(end) && end.contains(r#""end""#)
+    assert c.receive(r#"{"version":1,"message":{"result":{"id":"ABC"}}}"#, 6) is .Notice("Clipboard sent to the host.")
+    assert c is .Idle
+}
+
+test "Invalid acknowledgments, expiry and host refusal finish a clipboard send" {
+    let c = Clipboard.Idle
+    assert c.begin("abc", "x".repeat(65537), 0) is .Notice(_) && c is .Idle
+    assert c.begin("abc", "x".repeat(65536), 0) is .Send(_)
+    assert c.receive(ack(1), 2) is .Cancel(_, _) && c is .Idle
+    assert c.begin("abc", "", 4) is .Send(_)
+    assert c.receive(ack(0), 5) is .Send(end) && end.contains(r#""end""#)
+    assert c.check(10004) is .Ignore
+    assert c.check(10005) is .Cancel(_, _) && c is .Idle
+    assert c.begin("abc", "example", 20000) is .Send(_)
+    let refused = r#"{"version":1,"message":{"result":{"id":"ABC","error":"Busy"}}}"#
+    assert c.receive(refused, 20001) is .Notice("Busy") && c is .Idle
+}
+
+test "Revoking control discards pending clipboard bytes before a late acknowledgment" {
+    let m = Media {
+        handle: 0, heartbeat: 8000, first_frame: 0
+        connection: .Live { since_ms: 0, control: .Granted, tries: 0 }
+        lease: .Granted(Input { lease: "scratch", heartbeat: 1000 })
+    }
+    assert m.clipboard.begin("abc", "example", 0) is .Send(_)
+    m.verdict(r#"{"version":1,"message":{"revoked":{"lease":"scratch","reason":"expired"}}}"#, 1)
+    assert m.clipboard.receive(ack(0), 2) is .Ignore && m.clipboard is .Idle
+}
