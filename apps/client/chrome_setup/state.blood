@@ -1,10 +1,11 @@
 namespace client.chrome_setup
 
 enum Probe { Resting, Due, Waiting(core.RequestId) }
+@derive(Copy, Eq) enum Guide { Unavailable, Unsupported, Connected, Development, Opened, Store, Replace }
 enum Work {
     Queued(client.answers.BrowserAction)
     Opening(core.RequestId, client.answers.BrowserAction)
-    Ready(client.answers.Chrome, Probe)
+    Ready(Guide, Probe)
     Failed(client.answers.BrowserAction, str)
 }
 enum Stage {
@@ -76,7 +77,7 @@ fn Work.permits(s: Work, action: client.answers.BrowserAction) -> bool {
     match s {
         .Queued(_) | .Opening(_, _) => false
         .Failed(failed, _) => action == failed || action == .Check
-        .Ready(.Development, _) => action is .Check | .Extensions | .Folder | .Install
+        .Ready(.Development | .Opened, _) => action is .Check | .Extensions | .Folder | .Install
         .Ready(.Replace, _) => action is .Check | .Extensions | .Store
         .Ready(.Store, _) => action is .Check | .Store
         .Ready(.Unavailable | .Unsupported, _) => action == .Check
@@ -98,7 +99,7 @@ pub fn State.on(mut s: State, move m: Msg, target: Option<client.computer.Target
             .Poll => if work is .Ready(status, .Resting) && status != .Connected {
                 x.stage = .Open(t.clone(), d, .Ready(status, .Due))
             }
-            .Drag(at) => if work is .Ready(.Development, _) && x.file.clone() is .Ready(bundle) {
+            .Drag(at) => if work is .Ready(.Development | .Opened, _) && x.file.clone() is .Ready(bundle) {
                 let parcel = ui.Parcel {
                     kind: .Other, source: "file:${bundle.file}", name: "Codevisor Chrome Extension.zip"
                 }
@@ -140,8 +141,10 @@ pub fn State.answered(mut s: State, e: client.answers.Event) -> bool {
             }
             return true
         }
-        if x.stage.clone() is .Open(t, d, .Ready(_, .Waiting(id))) && e.id == id {
-            x.stage = .Open(t.clone(), d, result(e, .Check))
+        if x.stage.clone() is .Open(t, d, .Ready(previous, .Waiting(id))) && e.id == id {
+            let next = result(e, .Check)
+            if previous is .Opened && next is .Ready(.Development, _) { next = .Ready(.Opened, .Resting) }
+            x.stage = .Open(t.clone(), d, move next)
             return true
         }
         if x.stage.clone() is .Open(t, d, .Opening(id, action)) && e.id == id {
@@ -154,7 +157,14 @@ pub fn State.answered(mut s: State, e: client.answers.Event) -> bool {
 }
 priv fn result(e: client.answers.Event, action: client.answers.BrowserAction) -> Work {
     match e.result {
-        .Ok(.Browser(status)) => .Ready(status, .Resting)
+        .Ok(.Browser(status)) => {
+            let guide: Guide = match status {
+                .Development => if action is .Extensions | .Install { .Opened } else { .Development }
+                .Unavailable => .Unavailable, .Unsupported => .Unsupported
+                .Connected => .Connected, .Store => .Store, .Replace => .Replace
+            }
+            .Ready(guide, .Resting)
+        }
         .Ok(.Sent) => .Failed(.Check, "Couldn’t read the Chrome connection status.")
         .Err(why) => .Failed(action, why.message())
     }

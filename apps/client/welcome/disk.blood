@@ -43,14 +43,14 @@ pub fn Disk.draw(d: Disk, device: client.device.Device, p: kit.Palette, mut v: u
     if !d.is_open() { return }
     let restart = device.access(.FullDiskAccess) is .AfterRestart
     let opts = kit.Dialog {
-        title: "Allow Full Disk Access", confirm_title: if restart { "Restart" } else { "Done" }
-        cancel_title: "Not Now", can_confirm: allowed(device), position: .Top, w: 460.0
+        header: .Setup, symbol: client.icons.Icon.CheckoutSize.symbol(), title: "Allow Full Disk Access"
+        confirm_title: if restart { "Restart" } else { "Done" }
+        cancel_title: "Not Now", can_confirm: allowed(device), w: kit.SETUP_WIDTH
     }
     let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     let muted = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
     kit.dialog(mut v, "disk", d.sheet, opts, p, { m => .Sheet(m) }) { mut v, w =>
-        let card = v.style(ui.Style { bg: .Some(p.content_background), radius: p.clamped_radius(12.0) })
-        v.col("steps", ui.Box { h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: card }) { mut v =>
+        kit.setup_card(mut v, "steps", w, p) { mut v =>
             let task = device.progress(.Ask(.FullDiskAccess))
             v.row("settings", ui.Box { h: .Fixed(54.0), align: .Center, gap: 12.0 }) { mut v =>
                 badge(.General, p, mut v)

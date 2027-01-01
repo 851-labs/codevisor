@@ -14,7 +14,7 @@ pub fn State.files(mut s: State) -> bool needs { client.answers.Archives } {
         }
     }
     for x in mut s.prompts {
-        if x.file is .Idle && x.stage is .Open(target, _, .Ready(.Development, _)) {
+        if x.file is .Idle && x.stage is .Open(target, _, .Ready(.Development | .Opened, _)) {
             let machine = target.machine.clone()
             x.file = .Downloading(client.answers.Archives.prepare(machine))
             changed = true
@@ -26,7 +26,8 @@ pub fn State.files(mut s: State) -> bool needs { client.answers.Archives } {
 fn File.draw(file: File, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
     let box = ui.Box { h: .Hug, pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: 12.0 }
     v.row("archive", box) { mut v =>
-        let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+        badge(.Plugins, p, mut v)
+        let ink = v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_MEDIUM), color: .Some(p.label) })
         let text = if file is .Ready(_) { "Drag the extension into Chrome" } else { "Load the extension folder" }
         v.text_box("instruction", text, .Fill, .Hug, ink)
         if file is .Ready(asset) {
