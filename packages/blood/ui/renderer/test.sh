@@ -25,6 +25,15 @@ esac
 "$clang" -std=c23 -O1 -g -Wall -Wextra -Werror ${CFLAGS:-} "-I$wgpu/include" "$here/renderer.c" "$here/renderer_test.c" -o "$folder/test.exe" $libraries
 "$folder/test.exe" "$@"
 
+case "$system" in
+linux-*)
+    # Without any driver the client says so, and goes on without a window.
+    "$clang" -std=c23 -Wall -Wextra -Werror -shared -fPIC "$here/refusing_egl.c" -o "$folder/libEGL.so.1"
+    said=$(LD_LIBRARY_PATH="$folder" UI_GPU=opengl "$folder/test.exe" 2>&1) && code=0 || code=$?
+    case "$code $said" in "2 "*"no renderer") ;; *) echo "renderer: with a driver that refuses: $code $said" >&2; exit 1 ;; esac
+    ;;
+esac
+
 # The Windows client check runs this script after fetching wgpu. Exercise the whole window on WARP too.
 if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$#" = 0 ]; then
     case "$system" in windows-*) (cd "$root" && sh packages/blood/scripts/ci.sh run pictures) ;; esac

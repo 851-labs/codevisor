@@ -28,6 +28,10 @@ pub fn System.name(s: System) -> str {
 pub fn System.settings(s: System) -> str {
     match s { .Mac => "System Settings", .Windows => "Windows Settings", .Linux => "your desktop’s settings" }
 }
+/// In the middle of a sentence.
+pub fn System.computer(s: System) -> str { if s is .Mac { "this Mac" } else { "this computer" } }
+/// The command that shows a file in its folder.
+pub fn System.show_in_folder(s: System) -> str { if s is .Mac { "Show in Finder" } else { "Show in Folder" } }
 /// Where the icon of an app without windows is. Nothing where there may be no such place, as then nobody could reach
 /// the app any more.
 pub fn System.icon_place(s: System) -> Option<str> {

@@ -12,7 +12,7 @@
 #define WAIT_NS 5000000000uLL
 // Keys of an American keyboard. Each makes the input method do something else.
 enum { KEY_RETURN = 36, KEY_NEXT = 104 /* keypad Enter */,
-       KEY_MARKS = 38 /* a */, KEY_TYPES = 10 /* 1 */, KEY_REFUSED = 53 /* x */, KEY_LATE = 40 /* d */, KEY_HANGS = 43 /* h */ };
+       KEY_MARKS = 38 /* a */, KEY_TYPES = 10 /* 1 */, KEY_REFUSED = 53 /* x */, KEY_LATE = 40 /* d */, KEY_HANGS = 43 /* h */, KEY_MENU = 135 };
 
 // ---- The input method, on a thread of its own
 
@@ -165,7 +165,7 @@ static void hear(void) {
     for (uint64_t i = 0; i < n; i++) {
         const HostEvent e = all[i];
         if (e.kind == UI_INBOX_EV_TEXT) { text[0] = (uint8_t)e.b; text[1] = 0; tell("%s", (const char *)text, 0, 0); }
-        if (e.kind == UI_INBOX_EV_KEY) tell("{%s%d}", e.mods & UI_MOD_CONFIRMED ? "confirmed " : "", e.a, 0);
+        if (e.kind == UI_INBOX_EV_KEY) tell("{%s%d}", e.mods & UI_MOD_CONFIRMED ? "confirmed " : e.mods & UI_MOD_SHIFT ? "shift " : "", e.a, 0);
         if (e.kind == UI_EV_PREEDIT) { text[blood_ui_ime_preedit(app, text, sizeof text - 1u)] = 0; tell("[%s|%d|%d]", (const char *)text, e.a, e.b); }
         if (e.kind == UI_EV_COMMIT) { text[blood_ui_ime_commit(app, text, sizeof text - 1u)] = 0; tell("<%s>", (const char *)text, 0, 0); }
     }
@@ -236,6 +236,8 @@ int main(void) {
     // Without a text nobody asks it.
     press(w, KEY_MARKS);
     expect(has_heard, "a");
+    press(w, KEY_MENU);
+    expect(has_heard, "{shift 63245}");
     put_caret(1u, 1u, 30.0f);
     expect(was_told, " CreateInputContext SetCapabilities Set=0 FocusIn SetCursorLocation=30,5,1,20");
 

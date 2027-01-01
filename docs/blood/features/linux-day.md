@@ -8,6 +8,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 
 - [x] The window opens on Wayland and X11 with the same glass, materials and letters as on a Mac. `apps/client/docs/REFERENCE.md` lists what is different on purpose.
 - [x] GNOME: start from the app menu, a second start that brings the window forward, dark mode, tiling, full screen, 150 % scaling and the file dialog.
+- [x] KDE Plasma 5.27 on Wayland: window frame, shadow, dark mode, maximize, tiling, 125 % and 150 %, KDE's file dialog, Korean with Fcitx5, and a notification with our name and icon whose click comes back.
 - [x] Typing with dead keys, and Korean and Chinese with ibus and Fcitx5. Return confirms marked text and doesn't send the message.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
 - [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
@@ -18,11 +19,9 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 What people see every day comes first.
 
 - [ ] (S) Ask for an update of the app on this computer from another device. The app does it, but its server still says that it has none. waits for the signed feed in the Blood server
-- [ ] (M) KDE: a whole session. Window frame, shadow, blur behind the window, file dialog, input methods and notifications. Only GNOME, sway and Openbox were tried.
+- [ ] (S) KDE Plasma 6. Only 5.27 was tried.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
-- [ ] (S) Words for a PC in Settings and elsewhere. It still says "Menu bar mode", "Open System Settings" and "Full Disk Access".
 - [ ] (M) An icon in the tray (StatusNotifierItem) for menu bar mode. GNOME needs an extension for any tray.
-- [ ] (S) Keys that PC users expect: F10 for the app's menu, and the menu key.
 - [ ] (M) Hebrew and Arabic, and both directions in one line. HarfBuzz shapes each run, but runs aren't ordered by direction.
 - [ ] (M) Smooth scrolling with a touchpad on X11. There it goes by the steps of a wheel. Wayland has it.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.

@@ -182,8 +182,10 @@ void keys_enter(Window *w, Key key) {
     const bool repeats = key.how == KEY_REPEATS;
     if (composed(w, key.sym, key.mods, repeats)) return;
     const xkb_keysym_t sym = key.mods & (UI_MOD_CMD | UI_MOD_CTRL) ? key.chord : key.sym;
-    const uint32_t mods = key.mods, all = mods | (repeats ? UI_MOD_REPEAT : 0u);
-    const int32_t name = named(sym);
+    // The menu key asks for what ⇧F10 asks for.
+    const bool menu = sym == XKB_KEY_Menu;
+    const uint32_t mods = key.mods | (menu ? UI_MOD_SHIFT : 0u), all = mods | (repeats ? UI_MOD_REPEAT : 0u);
+    const int32_t name = menu ? UI_KEY_F10 : named(sym);
     const bool ours = !(w->caret.active & CARET_HOLDS_KEYS);
     if (ours && name == UI_KEY_F11 && !mods) {
         if (!repeats) (void)blood_ui_toggle_fullscreen(w->handle);
