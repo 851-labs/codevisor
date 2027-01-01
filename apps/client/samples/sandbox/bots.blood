@@ -1,0 +1,31 @@
+namespace client.samples
+
+pub layer SandboxBots: client.sandboxes.BotHosts needs { Catalog } {
+    fn choices() -> Vec<api.SandboxProfile> { Catalog.profiles() }
+    fn reserve(profile: str, title: str) -> client.sandboxes.Reservation { Catalog.bot(profile, title) }
+}
+fn Orchard.reserve(
+    mut s: Orchard, profile: str, title: str, mut updates: Vec<client.workspaces.MachineUpdate>
+) -> client.sandboxes.Reservation {
+    if !s.account.providers.any({ p => p.profiles.any({ f => f.id == profile }) }) {
+        return .Refused(.Unavailable)
+    }
+    s.serial += 1
+    let id = core.RequestId.new(s.serial)
+    let target = client.sandboxes.Target {
+        host: "orchard", project: "bots", profile: profile.clone(), channel: .Stable
+    }
+    // Drain only this request. A preparation in New Chat can be in flight on the same host.
+    s.allocate(id, target, .Bot(title.clone()))
+    let result = client.sandboxes.Reservation.Refused(.Unavailable)
+    let mine = [e.change.clone() for e in s.events if e.id == id]
+    for change in mine {
+        if change is .Ready(box, space) {
+            s.publish(box, space, mut updates)
+            result = .Ready(box.clone())
+        } else if change is .Failed(_, why) { result = .Refused(why) }
+    }
+    s.events.retain { e => e.id != id }
+    if result is .Refused(_) { s.machines.retain { m => m.request != id } }
+    result
+}

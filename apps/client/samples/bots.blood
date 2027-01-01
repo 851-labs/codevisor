@@ -1,6 +1,7 @@
 namespace client.samples
 
 priv struct BotQueue {
+    sandboxes: Map<str, Vec<api.Bot>> = Map.new()
     groups: Vec<api.SyncEntry> = []
     serial: u64 = 0, pending: Vec<client.workspaces.BotEvent> = []
     laptop: Vec<api.Bot>, studio: Vec<api.Bot>
@@ -27,6 +28,11 @@ pub layer Bots: client.workspaces.Bots {
                 client.workspaces.BotAnswer.Sections(.Ok(api.SyncDocument {
                     namespace_: "bot-sections", entries: q.groups.clone()
                 }))
+            } else if machine.text.starts_with("orchard-") {
+                let records = q.sandboxes.get(machine.text) ?? []
+                let answer = sample_answer(mut records, question, serial)
+                let _ = q.sandboxes.insert(machine.text.clone(), move records)
+                answer
             } else if machine.text == "laptop" {
                 sample_answer(mut q.laptop, question, serial)
             } else { sample_answer(mut q.studio, question, serial) }

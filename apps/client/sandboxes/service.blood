@@ -22,3 +22,10 @@ pub service Sandboxes {
     fn ask(request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }
+
+/// In the sample client, reserve a host before posting a bot to its machine.
+pub enum Reservation { Ready(str), Refused(Problem) }
+pub service BotHosts {
+    fn choices() -> Vec<api.SandboxProfile>
+    fn reserve(profile: str, title: str) -> Reservation
+}

@@ -80,3 +80,24 @@ test "two messages to a paused machine wait for one reconnect on the same machin
         assert answers[0].reply is .Snapshot(a) && a.instances.len() == 2
     }
 }
+
+test "the bot gets its own host and an unrelated prewarm still completes" {
+    provide { Everything } {
+        let target = client.sandboxes.Target { host: "host", profile: "small", project: "ledger", channel: .Stable }
+        let pending = client.sandboxes.Sandboxes.ask(.Prepare(target))
+        assert client.sandboxes.BotHosts.reserve("full", "Reed") is .Refused(.Full)
+        let result = client.sandboxes.BotHosts.reserve("small", "Reed")
+        let .Ready(box) = result else { return assert false }
+        let machine = client.workspaces.MachineId { text: box.clone() }
+        let _ = client.workspaces.Bots.ask(machine, .List)
+        let replies = client.workspaces.Bots.take_events()
+        assert replies[0].answer is .Listed(.Ok(all)) && all.is_empty()
+        let prepared: Vec<str> = []
+        for _ in 0..15 {
+            for event in move client.sandboxes.Sandboxes.take_events() {
+                if event.id == pending && event.change is .Prepared(id) { prepared.push(id.clone()) }
+            }
+        }
+        assert prepared.len() == 1 && prepared[0] != box
+    }
+}

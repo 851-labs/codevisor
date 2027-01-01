@@ -7,6 +7,7 @@ struct Directory {
     records: Vec<api.Bot> = []
 }
 pub enum Msg {
+    Host(HostChange)
     Sheet(kit.DialogMsg), Call, More, Manage(str)
     Talk(str, client.bot_pages.Msg)
     Project(client.bot_projects.Msg)
@@ -27,6 +28,7 @@ pub struct State {
     priv pages: client.bot_pages.Pages = client.bot_pages.Pages.new()
     priv groups: client.filing.Groups = client.filing.Groups.new()
     priv sheet: kit.DialogState = kit.DialogState.new()
+    priv profiles: ProfileList = .Needed
     priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
@@ -140,11 +142,13 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             s.begin(action)
         }
         .Editor(.Begin(.New)) => { s.new_bot(known); return false }
+        .Host(change) => { s.host_changed(move change); return false }
         .Editor(.Machines) => {
             let menu = ui.Menu.new<Msg>()
             for m in known.machines {
                 if m.reach is .Online { menu.item(m.name, .Editor(.Target(m.id.clone()))) }
             }
+            s.add_profiles(mut menu)
             cmds.pop_up(move menu)
             return false
         }
