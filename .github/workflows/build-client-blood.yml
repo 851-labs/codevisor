@@ -1,31 +1,22 @@
 name: Build the Blood app
+run-name: Build the Blood app (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 8 * * *"
-  push:
-    branches: [main]
-    paths:
-      - apps/macos/ChromiumHelper/**
-      - packages/blood/scripts/browser/*.sh
-      - packages/blood/scripts/mac-host.mjs
-      - packages/blood/scripts/package-desktop.mjs
-      - packages/blood/scripts/screen-channel.mjs
-      - packages/blood/scripts/windows-runtime.mjs
-      - packages/devtools/src/chromium-artifact.ts
-      - scripts/embed-chromium.mjs
-      - scripts/release/*.plist
-      - scripts/release/blood-app/**
-      - .github/workflows/build-client-blood.yml
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: build-client-blood-${{ github.ref }}
-  cancel-in-progress: false
+  group: build-client-blood-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   VERSION: 0.0.1
@@ -34,10 +25,11 @@ env:
 
 jobs:
   turn:
+    if: inputs.scope == 'all'
     uses: ./.github/workflows/_wait-for-macs.yml
   mac:
     needs: turn
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !failure() && !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -77,12 +69,12 @@ jobs:
       - name: Open its window
         run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor.app/Contents/MacOS/Codevisor
       - name: Pack it
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.scope == 'all'
         run: |
           rm -f build/packages/*.zip
           ditto -c -k --keepParent build/packages/Codevisor.app build/packages/Codevisor-mac.zip
       - name: Keep the signed app for a day when somebody asked for it, because everybody can download it
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.scope == 'all'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: codevisor-blood-mac

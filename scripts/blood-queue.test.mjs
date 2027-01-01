@@ -1,0 +1,122 @@
+import assert from "node:assert/strict"
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { test } from "node:test"
+
+import { dueAfterMerges, dueDaily, nextRuns, pathsOf, queue, runFrom } from "./blood-queue.mjs"
+
+const settings = {
+  jobs: 6,
+  macs: 2,
+  first: ["build"],
+  never: ["**/*.md"],
+  checks: {
+    large: { jobs: 4, macs: 0, daily: true, paths: ["apps/**"], except: ["apps/pictures/**"] },
+    mac: { jobs: 2, macs: 2, daily: true, paths: ["apps/**"] },
+    small: { jobs: 1, macs: 0, daily: false, paths: ["tools/**"] },
+    smallMac: { jobs: 1, macs: 1, daily: false, paths: ["tools/**"] }
+  }
+}
+const due = (check, since, scope = "merges") => ({ check, scope, since })
+const running = (check, scope = "merges", isOnMain = true) => ({ check, scope, isOnMain })
+const smallRun = (sha, conclusion, started) => ({
+  check: "small",
+  scope: "merges",
+  sha,
+  conclusion,
+  started
+})
+const dailyAt = (now, last) =>
+  dueDaily({ settings, now, lastOf: () => last }).map(({ check }) => check)
+const names = (input) =>
+  nextRuns({ settings, active: [], isReleaseWaiting: false, ...input }).map(({ check }) => check)
+
+test("nothing starts while Build or a release waits for a machine", () => {
+  assert.deepEqual(names({ due: [due("small", 1)], isReleaseWaiting: true }), [])
+})
+
+test("whoever waited longest goes first, as long as there is room", () => {
+  const waiting = [due("small", 3), due("large", 1), due("mac", 2)]
+  assert.deepEqual(names({ due: waiting }), ["large", "mac"])
+  assert.deepEqual(names({ due: waiting, active: [running("mac", "daily")] }), ["large"])
+})
+
+test("a large check that has no room isn't overtaken for ever", () => {
+  const waiting = [due("large", 1), due("small", 2)]
+  assert.deepEqual(names({ due: waiting, active: [running("mac"), running("small", "all")] }), [])
+})
+
+test("a check that waits for a Mac holds up the others with Macs, and no one else", () => {
+  const waiting = [due("mac", 1), due("smallMac", 2), due("small", 3)]
+  const active = [running("smallMac", "all", false)]
+  assert.deepEqual(names({ due: waiting, active }), ["small"])
+})
+
+test("a check runs once at a time on main, and a branch doesn't stand in for it", () => {
+  assert.deepEqual(names({ due: [due("small", 1)], active: [running("small")] }), [])
+  const onBranch = [running("small", "merges", false)]
+  assert.deepEqual(names({ due: [due("small", 1)], active: onBranch }), ["small"])
+})
+
+test("merges count since the last run that wasn't cancelled", () => {
+  const asked = []
+  const found = dueAfterMerges({
+    settings: { ...settings, checks: { small: settings.checks.small } },
+    runs: [smallRun("c", "cancelled", 3), smallRun("b", "failure", 2), smallRun("a", "success", 1)],
+    changedSince: (sha, paths) => asked.push([sha, paths]) > 0
+  })
+  assert.deepEqual(found, [due("small", 2)])
+  assert.deepEqual(asked, [["b", [":(glob)tools/**", ":(exclude,glob)**/*.md"]]])
+})
+
+test("documents and approved pictures start nothing", () => {
+  assert.ok(pathsOf(settings, "large").includes(":(exclude,glob)apps/pictures/**"))
+  assert.ok(pathsOf(settings, "small").includes(":(exclude,glob)**/*.md"))
+})
+
+test("a daily run is due once a night", () => {
+  const night = Date.parse("2027-01-02T08:00:00Z")
+  const yesterday = night - 24 * 3_600_000
+  assert.deepEqual(dailyAt(night, yesterday), ["large", "mac"])
+  assert.deepEqual(dailyAt(night, undefined), ["large", "mac"])
+  assert.deepEqual(dailyAt(night, night - 3_600_000), [])
+  assert.deepEqual(dailyAt(night + 9 * 3_600_000, yesterday), [])
+})
+
+test("a run says what it covers in its title", () => {
+  const run = runFrom({
+    id: 1,
+    path: ".github/workflows/check-client-pictures.yml",
+    display_title: "Check client pictures (daily)",
+    head_sha: "a",
+    head_branch: "main",
+    conclusion: null,
+    created_at: "2027-01-01T00:00:00Z"
+  })
+  assert.deepEqual([run.check, run.scope, run.isOnMain], ["check-client-pictures", "daily", true])
+})
+
+const folder = join(import.meta.dirname, "../.github/workflows")
+const usesMac = (text) => /\b(macos|xcode)-\d/.test(text.replaceAll(/^\s*key:.*$/gm, ""))
+const textOf = (name) => readFileSync(join(folder, `${name}.yml`), "utf8")
+
+test("only the queue starts the checks it knows, and it hears when one ends", () => {
+  const starter = textOf("start-blood-checks")
+  for (const check of Object.keys(queue.checks)) {
+    const text = textOf(check)
+    const title = /^name: (.*)$/m.exec(text)[1]
+    assert.doesNotMatch(text, /^ {2}(push|pull_request|schedule):/m, check)
+    assert.match(text, /options: \[all, merges, daily\]/, check)
+    assert.ok(text.includes(`run-name: ${title} (\${{ inputs.scope }})`), check)
+    assert.ok(starter.includes(`- ${title}\n`), check)
+  }
+})
+
+test("no other workflow takes one of GitHub's Macs by itself", () => {
+  const byHand = ["release-blood-mac"]
+  const unknown = readdirSync(folder)
+    .map((name) => name.replace(".yml", ""))
+    .filter((name) => usesMac(textOf(name)))
+    .filter((name) => !(queue.checks[name]?.macs > 0))
+  assert.deepEqual(unknown, ["build", "nightly", ...byHand])
+})

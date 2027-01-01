@@ -1,33 +1,22 @@
 name: Rehearse a server's change to Blood
+run-name: Rehearse a server's change to Blood (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: &paths
-      - apps/server-blood/boot/**
-      - apps/server-blood/release/**
-      - apps/server-blood/updates/**
-      - apps/server/src/serve-self-updater.ts
-      - apps/server/src/serve-update-guard.ts
-      - apps/update-rehearsal/server.test.mjs
-      - apps/update-rehearsal/scripts/feed.mjs
-      - apps/updater-blood/**
-      - packages/updater/**
-      - scripts/release/blood-app/build-updater.mjs
-      - scripts/release/build-server-runtime.sh
-      - scripts/release/cross-server-feed.mjs
-      - .github/workflows/rehearse-server-update.yml
-  pull_request:
-    paths: *paths
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: rehearse-server-update-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: rehearse-server-update-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   linux:

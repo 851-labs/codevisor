@@ -1,23 +1,14 @@
 name: Check Blood client on Mac
+run-name: Check Blood client on Mac (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 9 * * *"
-  push:
-    branches: [main]
-    paths:
-      - apps/client/**
-      - packages/blood/**
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - scripts/blood-checks.sh
-      - workspace.blood
-      - package.lock
-      - b
-      - .github/actions/check-client-blood/**
-      - .github/workflows/check-client-blood-mac.yml
-      - .github/workflows/_check-client-blood-mac-part.yml
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
@@ -25,12 +16,12 @@ permissions:
 
 env:
   CLIENT_SYSTEM: mac
-  CLIENT_TEST_PARTS: ${{ github.event_name == 'push' && 3 || 8 }}
-  CLIENT_TESTS: ${{ github.event_name == 'push' && 'live' || 'all' }}
+  CLIENT_TEST_PARTS: ${{ inputs.scope == 'merges' && 3 || 8 }}
+  CLIENT_TESTS: ${{ inputs.scope == 'merges' && 'live' || 'all' }}
 
 concurrency:
-  group: check-client-blood-mac-${{ github.ref }}-${{ github.event_name == 'push' && 'merges' || 'everything' }}
-  cancel-in-progress: false
+  group: check-client-blood-mac-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   parts:
@@ -67,8 +58,9 @@ jobs:
       part: ${{ matrix.part }}
       base: ${{ needs.parts.outputs.base }}
       runner: ${{ needs.parts.outputs.runner }}
-      tests: ${{ github.event_name == 'push' && 'live' || 'all' }}
-      test-parts: ${{ github.event_name == 'push' && 3 || 8 }}
+      waits: ${{ inputs.scope == 'all' }}
+      tests: ${{ inputs.scope == 'merges' && 'live' || 'all' }}
+      test-parts: ${{ inputs.scope == 'merges' && 3 || 8 }}
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
     needs: [parts, check]

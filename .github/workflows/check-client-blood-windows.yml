@@ -1,30 +1,22 @@
 name: Check Blood client on Windows
+run-name: Check Blood client on Windows (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 11 * * *"
-  push:
-    branches: [main]
-    paths:
-      - apps/client/**
-      - packages/blood/**
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - workspace.blood
-      - package.lock
-      - b
-      - b.cmd
-      - .gitattributes
-      - .github/workflows/check-client-blood-windows.yml
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: check-client-blood-windows-${{ github.ref }}-${{ github.event_name == 'push' && 'merges' || 'everything' }}
-  cancel-in-progress: false
+  group: check-client-blood-windows-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   parts:

@@ -1,0 +1,207 @@
+{
+  "jobs": 12,
+  "macs": 3,
+  "first": [
+    "build",
+    "release-alpha",
+    "release-beta",
+    "release-stable",
+    "nightly",
+    "deploy-cloud",
+    "deploy-relays",
+    "deploy-www"
+  ],
+  "never": ["**/*.md"],
+  "checks": {
+    "check-client-blood-linux": {
+      "jobs": 4,
+      "macs": 0,
+      "daily": true,
+      "paths": [
+        "apps/client/**",
+        "apps/server-blood/**",
+        "apps/updater-blood/**",
+        "packages/blood/**",
+        "packages/devtools/src/blood-*.ts",
+        "scripts/blood.lock.json",
+        "workspace.blood",
+        "package.lock",
+        "b",
+        ".github/workflows/check-client-blood-linux.yml"
+      ],
+      "except": ["apps/client/pictures/**"]
+    },
+    "check-client-blood-mac": {
+      "jobs": 2,
+      "macs": 2,
+      "daily": true,
+      "paths": [
+        "apps/client/**",
+        "packages/blood/**",
+        "packages/devtools/src/blood-*.ts",
+        "scripts/blood.lock.json",
+        "scripts/blood-checks.sh",
+        "workspace.blood",
+        "package.lock",
+        "b",
+        ".github/actions/check-client-blood/**",
+        ".github/workflows/check-client-blood-mac.yml",
+        ".github/workflows/_check-client-blood-mac-part.yml"
+      ],
+      "except": ["apps/client/pictures/**"]
+    },
+    "check-client-blood-windows": {
+      "jobs": 2,
+      "macs": 0,
+      "daily": true,
+      "paths": [
+        "apps/client/**",
+        "packages/blood/**",
+        "packages/devtools/src/blood-*.ts",
+        "scripts/blood.lock.json",
+        "workspace.blood",
+        "package.lock",
+        "b",
+        "b.cmd",
+        ".gitattributes",
+        ".github/workflows/check-client-blood-windows.yml"
+      ],
+      "except": ["apps/client/pictures/**"]
+    },
+    "check-client-pictures": {
+      "jobs": 3,
+      "macs": 1,
+      "daily": false,
+      "paths": [
+        "apps/client/**",
+        "packages/blood/**",
+        "packages/devtools/src/blood-*.ts",
+        "scripts/blood.lock.json",
+        "workspace.blood",
+        "package.lock",
+        "b",
+        "b.cmd",
+        ".gitattributes",
+        ".github/actions/check-client-blood/**",
+        ".github/actions/set-up-blood-linux/**",
+        ".github/workflows/check-client-pictures.yml"
+      ]
+    },
+    "check-server-blood-linux": {
+      "jobs": 2,
+      "macs": 0,
+      "daily": true,
+      "paths": [
+        "apps/server-blood/**",
+        "apps/server-conformance/runner/**",
+        "apps/server-conformance/sandbox/**",
+        "apps/server-conformance/app/serve.test.ts",
+        "packages/blood/relay_wire/**",
+        "packages/blood/relay_channel/**",
+        "workspace.blood",
+        "package.lock",
+        "packages/devtools/src/blood-*.ts",
+        "scripts/blood.lock.json",
+        ".github/workflows/check-server-blood-linux.yml"
+      ]
+    },
+    "check-server-blood-windows": {
+      "jobs": 1,
+      "macs": 0,
+      "daily": true,
+      "paths": [
+        "apps/server-blood/**",
+        "apps/server-conformance/runner/**",
+        "apps/server-conformance/sandbox/**",
+        "apps/server-conformance/app/serve.test.ts",
+        "apps/server-conformance/app/windows-logs.test.ts",
+        "packages/blood/relay_wire/**",
+        "packages/blood/relay_channel/**",
+        "workspace.blood",
+        "package.lock",
+        "packages/devtools/src/blood-*.ts",
+        "scripts/blood.lock.json",
+        ".github/workflows/check-server-blood-windows.yml"
+      ]
+    },
+    "check-server-blood-mac": {
+      "jobs": 1,
+      "macs": 1,
+      "daily": true,
+      "paths": [
+        "apps/server-blood/native/*macos*",
+        "apps/server-blood/native/machine_load.c",
+        "apps/server-blood/shared/keychain*.blood",
+        "apps/server-blood/companion/**",
+        "apps/server-blood/hands/**",
+        "apps/server-blood/vms/tart*.blood",
+        ".github/workflows/check-server-blood-mac.yml"
+      ]
+    },
+    "check-updater-blood": {
+      "jobs": 3,
+      "macs": 1,
+      "daily": false,
+      "paths": [
+        "apps/updater-blood/**",
+        "scripts/release/blood-app/update-feed.mjs",
+        "scripts/blood.lock.json",
+        ".github/workflows/check-updater-blood.yml"
+      ]
+    },
+    "rehearse-server-update": {
+      "jobs": 1,
+      "macs": 0,
+      "daily": false,
+      "paths": [
+        "apps/server-blood/boot/**",
+        "apps/server-blood/release/**",
+        "apps/server-blood/updates/**",
+        "apps/server/src/serve-self-updater.ts",
+        "apps/server/src/serve-update-guard.ts",
+        "apps/update-rehearsal/server.test.mjs",
+        "apps/update-rehearsal/scripts/feed.mjs",
+        "apps/updater-blood/**",
+        "packages/updater/**",
+        "scripts/release/blood-app/build-updater.mjs",
+        "scripts/release/build-server-runtime.sh",
+        "scripts/release/cross-server-feed.mjs",
+        ".github/workflows/rehearse-server-update.yml"
+      ]
+    },
+    "build-client-blood": {
+      "jobs": 4,
+      "macs": 1,
+      "daily": true,
+      "paths": [
+        "apps/macos/ChromiumHelper/**",
+        "packages/blood/scripts/browser/*.sh",
+        "packages/blood/scripts/mac-host.mjs",
+        "packages/blood/scripts/package-desktop.mjs",
+        "packages/blood/scripts/screen-channel.mjs",
+        "packages/blood/scripts/windows-runtime.mjs",
+        "packages/devtools/src/chromium-artifact.ts",
+        "scripts/embed-chromium.mjs",
+        "scripts/release/*.plist",
+        "scripts/release/blood-app/**",
+        ".github/workflows/build-client-blood.yml"
+      ]
+    },
+    "release-blood": {
+      "jobs": 3,
+      "macs": 1,
+      "daily": false,
+      "paths": [
+        ".github/workflows/release-blood.yml",
+        ".node-version",
+        "LICENSE",
+        "scripts/release/codesign-with-timestamp-retry.sh",
+        "apps/blood/**",
+        "packages/devtools/src/blood-release.ts",
+        "scripts/blood.lock.json",
+        "packages/swift/CodeHighlighter/**",
+        "packages/swift/CodevisorTheming/Sources/CodevisorTheming/Resources/Themes/**"
+      ]
+    }
+  }
+}

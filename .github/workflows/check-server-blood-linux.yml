@@ -1,63 +1,60 @@
 name: Check Blood server on Linux
+run-name: Check Blood server on Linux (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - apps/server-blood/**
-      - apps/server-conformance/runner/**
-      - apps/server-conformance/sandbox/**
-      - apps/server-conformance/app/serve.test.ts
-      - packages/blood/relay_wire/**
-      - packages/blood/relay_channel/**
-      - workspace.blood
-      - package.lock
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - .github/workflows/check-server-blood-linux.yml
-  pull_request:
-    paths:
-      - apps/server-blood/dev.mjs
-      - apps/server-blood/**/package.blood
-      - apps/server-blood/native/**
-      - apps/server-blood/release/**
-      - apps/server-blood/updates/**
-      - packages/blood/relay_wire/**
-      - packages/blood/relay_channel/**
-      - workspace.blood
-      - package.lock
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - .github/workflows/check-server-blood-linux.yml
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: check-server-blood-linux-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: check-server-blood-linux-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runners: ${{ steps.plan.outputs.differs == 'true' && '["ubuntu-24.04", "ubuntu-24.04-arm"]' || '["ubuntu-24.04"]' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - id: since
+        uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-server-blood-linux.yml
+      - id: plan
+        run: scripts/blood-checks.sh server-differs linux
+        env:
+          BASE_COMMIT: ${{ steps.since.outputs.base }}
   check:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: ${{ fromJSON(needs.plan.outputs.runners) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-node
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - run: echo "BLOOD_CACHE_MAX_GB=2" >> "$GITHUB_ENV"
+      - id: restored
+        uses: ./.github/actions/set-up-blood-linux
         with:
-          bun-version-file: package.json
-      - uses: ./.github/actions/setup-rust
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19
-      - run: bun install --frozen-lockfile
+          part: server
       - run: node apps/server-blood/dev.mjs test
       - run: node apps/server-blood/dev.mjs programs
       - run: bunx turbo run build --filter=@codevisor/server
@@ -80,9 +77,17 @@ jobs:
       - name: Refuse states without a name
         if: ${{ !cancelled() && matrix.runner == 'ubuntu-24.04' }}
         run: ./b style --server
+      - if: (success() || failure()) && github.ref == 'refs/heads/main' && steps.restored.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.codevisor-development/artifacts/blood/cache
+            ~/.codevisor-development/artifacts/blood/libraries
+            ~/.codevisor-development/artifacts/blood/linux-system
+          key: ${{ steps.restored.outputs.key }}
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
-    needs: [check]
+    needs: [plan, check]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
