@@ -1,0 +1,42 @@
+namespace client.composer
+
+priv fn remote_file(id: str) -> SavedFile {
+    let a = client.chats.Attachment {
+        file_id: id.clone(), name: "$id.png", mime_type: "image/png", size_bytes: 20, kind: .Image
+    }
+    SavedFile { name: a.name.clone(), path: .None, uploaded: .Some(UploadedFile { machine: "one", file: a }) }
+}
+
+test "a remote attachment survives a restart and opens on the correct page among unfinished files" {
+    let saved = SavedDraft {
+        text: "Check this", files: [
+            remote_file("first"), SavedFile { name: "notes", path: .Some("notes") }, remote_file("last")
+        ]
+    }
+    let before = State.from_draft(move saved)
+    let s = State.from_draft(before.snapshot())
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.File(.Connect(client.workspaces.MachineId { text: "one" })), .Ready, mut c)
+    let id = s.files[2].id
+    let out = s.on(.File(.Preview(id)), .Ready, mut c)
+    let .Some(.Preview(g)) = move out else { assert false; return }
+    assert g.machine.text == "one" && g.index == 1 && g.files.len() == 2 && g.files[1].file_id == "last"
+    assert s.editor.text == "Check this" && !s.files_ready()
+    let _ = s.on(.File(.Remove(id)), .Ready, mut c)
+    assert s.on(.File(.Preview(id)), .Ready, mut c) is .None
+}
+
+test "moving a draft never submits a file id or a late completion from the old machine" {
+    let s = State.from_draft(SavedDraft { text: "Draft", files: [remote_file("image")] })
+    let job = core.RequestId.new(10)
+    s.files.push(File {
+        id: 2, name: "notes", source: "file:notes", image: .None
+        stage: .Sending(client.workspaces.MachineId { text: "one" }, job)
+    })
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.File(.Connect(client.workspaces.MachineId { text: "two" })), .Ready, mut c)
+    assert s.files[0].stage is .Unreadable(_) && s.files[1].stage is .Local
+    s.uploaded(client.uploads.Event { id: job, result: .Err(.Unreadable { reason: "Too late" }) })
+    assert s.files[1].stage is .Local && s.submission(.Ready) is .FailedFile
+    assert s.on(.File(.Preview(1)), .Ready, mut c) is .None
+}

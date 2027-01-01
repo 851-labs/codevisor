@@ -31,12 +31,12 @@ fn State.file_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         }
         let side = if room > 68.0 { std.num.min(s.bar_height() - 12.0, room - 30.0) } else { 0.0 }
         let width = room
-        if f.image is .Some(dim) && side > 0.0 {
+        if f.image is .Some(dim) && side > 0.0 && !f.source.is_empty() {
             let image = kit.images.Image {
                 source: f.source.clone(), name: f.name.clone(), width: dim.w.to_u64(), height: dim.h.to_u64()
             }
             let size = ui.Size { w: side, h: side }
-            kit.images.thumbnail(mut v, "thumbnail", image, size, p, .File(.Preview))
+            kit.images.thumbnail(mut v, "thumbnail", image, size, p, .File(.Preview(f.id)))
             width -= side
         }
         let label = "$prefix${f.name} · $status"

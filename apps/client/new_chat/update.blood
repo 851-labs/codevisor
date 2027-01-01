@@ -81,6 +81,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
                 s.composer.on(move m, available, mut cmds)
             }
+            if text is .Some(.Preview(g)) { return .Some(.Preview(g.clone())) }
             if move text is .Some(.Submit(words, attachments)) {
                 s.landing = transcript.State.new()
                 let row = transcript.Row.prompt(words).with_id(transcript.RowId.from_key(1))

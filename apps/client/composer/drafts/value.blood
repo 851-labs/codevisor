@@ -30,8 +30,9 @@ pub fn State.snapshot(s: State) -> SavedDraft {
             files.push(SavedFile { name: f.name.clone(), path: .None })
             continue
         }
-        if !f.source.starts_with("file:") { continue }
-        let saved = SavedFile { name: f.name.clone(), path: .Some(f.source[5..].clone()) }
+        let path: Option<str> = if f.source.starts_with("file:") { .Some(f.source[5..].clone()) } else { .None }
+        if path.is_none() && !(f.stage is .Ready(_, _)) { continue }
+        let saved = SavedFile { name: f.name.clone(), path: move path }
         if f.image is .Some(size) { saved.image = .Some(Dimensions { width: size.w, height: size.h }) }
         if f.stage is .Ready(at, remote) {
             saved.uploaded = .Some(UploadedFile { machine: at.text.clone(), file: remote.clone() })
@@ -57,21 +58,16 @@ pub fn State.from_draft(move draft: SavedDraft) -> State {
     s.quotes.refresh(s.editor.text)
     for saved in move draft.files {
         s.serial += 1
-        let .Some(path) = move saved.path else {
-            s.files.push(File {
-                id: s.serial, name: move saved.name, source: "", image: .None
-                stage: .Unreadable("Remove this attachment and choose the file again.")
-            })
-            continue
-        }
+        let source = if saved.path is .Some(path) && !path.is_empty() { "file:$path" } else { "" }
         let image: Option<ui.Size> = .None
         if saved.image is .Some(d) { image = .Some(ui.Size { w: d.width, h: d.height }) }
         let stage: Upload = match move saved.uploaded {
+            .None if source.is_empty() => .Unreadable("Remove this attachment and choose the file again.")
             .None => .Local
             .Some(upload) => .Ready(client.workspaces.MachineId { text: move upload.machine }, move upload.file)
         }
         s.files.push(File {
-            id: s.serial, name: move saved.name, source: "file:$path", image, stage: move stage
+            id: s.serial, name: move saved.name, source, image, stage: move stage
         })
     }
     if draft.editing_goal is .Some(goal) {
