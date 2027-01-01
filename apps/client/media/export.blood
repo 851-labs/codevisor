@@ -8,7 +8,7 @@ pub struct Line {
     pub points: Vec<f32>
 }
 @derive(Copy, Eq) pub enum Panel { Share, QuickLook }
-pub enum Destination { Picked(str), Downloads(str), Reveal, Panel(Panel, str) }
+pub enum Destination { Picked(str), Downloads(str), Reveal, Panel(Panel, str), Attachment(str) }
 pub struct Export { pub source: str, pub content: Representation, pub to: Destination }
 pub enum ResultOfSave { Saved(str), Failed(str) }
 pub struct Saved { pub id: core.RequestId, pub result: ResultOfSave }

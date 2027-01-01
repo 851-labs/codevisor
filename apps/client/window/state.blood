@@ -226,8 +226,16 @@ pub fn Msg.preview(move items: Vec<client.media.Source>, at: i64, from: ui.Id) -
     .Preview(.Open(move items, at, from))
 }
 fn State.on_preview(mut s: State, move m: client.preview.Msg, mut cmds: ui.Cmds<Msg>) {
+    let opening = m is .Open(_, _, _)
     cmds.scope({ (move part: client.preview.Msg) -> Msg => .Preview(move part) }) { mut c =>
         s.preview.on(move m, mut c)
+    }
+    if opening {
+        let target = s.preview_receiver()
+        s.preview.offer(move target)
+    }
+    if move s.preview.attachment() is .Some((target, file)) {
+        s.add_preview(target, move file, mut cmds)
     }
 }
 

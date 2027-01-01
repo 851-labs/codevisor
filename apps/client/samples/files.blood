@@ -145,7 +145,7 @@ pub layer Exports: client.media.Exports {
             q.next += 1
             let path = match request.to {
                 .Picked(path) => path.clone(), .Downloads(name) => "Downloads/$name"
-                .Panel(_, name) => name.clone(), .Reveal => request.source.clone()
+                .Panel(_, name) | .Attachment(name) => name.clone(), .Reveal => request.source.clone()
             }
             q.events.push(client.media.Saved { id, result: .Saved(move path) })
             id
