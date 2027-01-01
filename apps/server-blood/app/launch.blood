@@ -15,7 +15,7 @@ pub fn main() -> u8 {
         server.terminals.PtyDevice,
         server.conpty.Host, server.clocks.WindowsZones,
         server.secrets.Sealing,
-        server.crypto.Locks,
+        server.crypto.Locks, server.crypto.Backend,
         server.http.Dialler,
         server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
         server.https.Https,

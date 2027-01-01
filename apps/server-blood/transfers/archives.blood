@@ -116,7 +116,7 @@ priv fn inline_files(root: str, paths: Vec<str>) -> Vec<server.values.Value> nee
     files
 }
 
-priv fn sealed_payload(identity: server.cloud.Identity, recipients: Vec<server.crypto.Recipient>, payload: server.values.Value) -> str needs { server.crypto.Crypto } fails { server.http.Refused } {
+priv fn sealed_payload(identity: server.cloud.Identity, recipients: Vec<server.crypto.Recipient>, payload: server.values.Value) -> str needs { relay_channel.Crypto } fails { server.http.Refused } {
     let sealed = server.crypto.seal_for(identity.secret_key, recipients, std.bytes.of_str(payload.to_json())) catch { broken => fail server.http.refused(500, broken.message) }
     let text = sealed.to_json()
     refuse_too_large(text.len().to_f64())?

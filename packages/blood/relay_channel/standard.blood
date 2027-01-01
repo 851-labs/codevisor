@@ -1,0 +1,53 @@
+namespace relay_channel
+
+/// The desktop client uses the standard library. The server supplies the same operations from its native library.
+pub layer Standard: Locks {
+    fn public_key(secret: [u8], mut out: [u8]) -> i32 {
+        let key = key_bytes(secret) ?? return FAILED
+        if out.len != KEY_BYTES { return FAILED }
+        let public = std.crypto.x25519_public(key)
+        for i in 0..KEY_BYTES { out[i] = public[i] }
+        DONE
+    }
+    fn shared_secret(secret: [u8], public: [u8], mut out: [u8]) -> i32 {
+        let key = key_bytes(secret) ?? return FAILED
+        let peer = key_bytes(public) ?? return FAILED
+        if out.len != KEY_BYTES { return FAILED }
+        std.crypto.x25519_shared_into(key, peer, mut out) catch { _ => return FAILED }
+        DONE
+    }
+    fn derive(material: [u8], salt: [u8], about: [u8], mut out: [u8]) -> i32 {
+        if out.len != KEY_BYTES { return FAILED }
+        let key = std.crypto.hkdf_sha256_extract(salt, material)
+        std.crypto.hkdf_sha256_expand_into(key, about, mut out) catch { _ => return FAILED }
+        DONE
+    }
+    fn seal(key: [u8], nonce: [u8], about: [u8], text: [u8], mut out: [u8]) -> i32 {
+        let k = key_bytes(key) ?? return FAILED
+        let n = nonce_bytes(nonce) ?? return FAILED
+        if out.len < SEAL_BYTES || out.len - SEAL_BYTES != text.len { return FAILED }
+        std.crypto.chacha20_poly1305_seal_into(k, n, about, text, mut out) catch { _ => return FAILED }
+        DONE
+    }
+    fn unseal(key: [u8], nonce: [u8], about: [u8], hidden: [u8], mut out: [u8]) -> i32 {
+        let k = key_bytes(key) ?? return FAILED
+        let n = nonce_bytes(nonce) ?? return FAILED
+        if hidden.len < SEAL_BYTES || out.len != hidden.len - SEAL_BYTES { return FAILED }
+        std.crypto.chacha20_poly1305_open_into(k, n, about, hidden, mut out) catch { _ => return FAILED }
+        DONE
+    }
+}
+
+priv const FAILED: i32 = 0
+priv fn key_bytes(bytes: [u8]) -> Option<[u8; 32]> {
+    if bytes.len != KEY_BYTES { return .None }
+    let key: [u8; 32] = [0; 32]
+    for i in 0..KEY_BYTES { key[i] = bytes[i] }
+    .Some(key)
+}
+priv fn nonce_bytes(bytes: [u8]) -> Option<[u8; 12]> {
+    if bytes.len != 12 { return .None }
+    let nonce: [u8; 12] = [0; 12]
+    for i in 0..12 { nonce[i] = bytes[i] }
+    .Some(nonce)
+}

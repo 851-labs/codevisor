@@ -40,7 +40,7 @@ priv fn unwrapped_key(app: server.app.App, chat: str, raw: str) -> str needs { s
     saved.owned("key") ?? fail trouble(0, "This sealed package has no key")
 }
 
-priv fn opened_package(assignment: Assignment, raw: str) -> Vec<u8> needs { server.crypto.Locks } fails { server.crypto.Broken } {
+priv fn opened_package(assignment: Assignment, raw: str) -> Vec<u8> needs { relay_channel.Locks } fails { relay_channel.Broken } {
     let sealed = server.crypto.package_in(raw)?
     server.crypto.open_package(assignment.secret_key, assignment.device, sealed.said("sender"), sealed)?
 }

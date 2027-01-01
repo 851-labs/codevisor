@@ -1,6 +1,7 @@
 Package {
     name: "server"
     deps: [
+        Dep { name: "relay_channel", caps: [.Random] }
         Dep { name: "relay_wire", caps: [] }
         Dep { name: "cbor", source: .Blood, caps: [] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

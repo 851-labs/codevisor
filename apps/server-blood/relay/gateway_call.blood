@@ -23,7 +23,7 @@ priv const REFUSALS: [str; 3] = ["unsupported", "rejected", "crypto-error"]
 
 pub fn not_sent(reason: str, close_reason: Option<str>) -> ChannelFailure { ChannelFailure { is_sent: false, reason: reason.clone(), close_reason: close_reason.clone(), is_stopped: false } }
 
-pub fn Opener.ask_gateway(opener: Opener, target: Target, body: str, is_stopped: () -> bool) -> Exchange needs { std.sys.Stdio, server.crypto.Crypto, std.sys.Clock } fails { ChannelFailure } {
+pub fn Opener.ask_gateway(opener: Opener, target: Target, body: str, is_stopped: () -> bool) -> Exchange needs { std.sys.Stdio, relay_channel.Crypto, std.sys.Clock } fails { ChannelFailure } {
     if body.len > MOST_BODY_TEXT { fail not_sent("request too large", .None) }
     let call = opener.open(target, GATEWAY, .None) catch { changed => fail not_sent(changed.message, .None) }
     for piece in text_pieces(body) { call.send(said("chunk").with_text("data", piece)) }
@@ -40,7 +40,7 @@ fn passed(answer: Result<Exchange, ChannelFailure>) -> Exchange fails { ChannelF
     }
 }
 
-priv fn Call.answer(call: Call, is_stopped: () -> bool) -> Exchange needs { server.crypto.Crypto, std.sys.Clock } fails { ChannelFailure } {
+priv fn Call.answer(call: Call, is_stopped: () -> bool) -> Exchange needs { relay_channel.Crypto, std.sys.Clock } fails { ChannelFailure } {
     let grace = call.peer_grace()
     let missed_limit = MOST_UNANSWERED + grace / PROBE_NS
     let watch = Watch { standing: .Offered, answers_probes: false, unanswered: 0, next_at: std.sys.Clock.now() + ACCEPT_NS + grace, answer: "" }

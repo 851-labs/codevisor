@@ -46,7 +46,7 @@ priv fn Passage.next_part(passage: Passage) -> Part {
     if value.is_text("kind", "end") { return .End }
     if !value.is_text("kind", "chunk") { return .Wrong }
     let .Some(data) = value.owned("data") else { return .Wrong }
-    let bytes: Option<Vec<u8>> = try server.crypto.decoded(data)
+    let bytes: Option<Vec<u8>> = try relay_channel.decoded(data)
     if bytes is .Some(chunk) { .Chunk { bytes: chunk.clone(), cost } } else { .Wrong }
 }
 

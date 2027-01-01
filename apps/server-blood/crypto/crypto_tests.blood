@@ -1,23 +1,23 @@
 namespace server.crypto
 
 test "both sides of a channel read what the other sealed" {
-    provide { std.sys.Host, Locks } {
-        let opener = new_key_pair()?
-        let responder = new_key_pair()?
-        let opened = open_channel(opener.secret_key, responder.public_key)?
-        let accepted = accept_channel(responder.secret_key, opener.public_key, opened.ephemeral_key)?
-        let hidden = opened.cipher.seal("channel", .FromOpener, 0, std.bytes.of_str("{\"a\":1}").view_of())
-        assert accepted.open_value("channel", .FromOpener, 0, hidden)?.number_of("a") == .Some(1.0)
+    provide { std.sys.Host, Locks, Backend } {
+        let opener = relay_channel.new_key_pair()?
+        let responder = relay_channel.new_key_pair()?
+        let opened = relay_channel.open_channel(opener.secret_key, responder.public_key)?
+        let accepted = relay_channel.accept_channel(responder.secret_key, opener.public_key, opened.ephemeral_key)?
+        let hidden = opened.cipher.seal("channel", .FromOpener, 0, std.bytes.of_str("{\"a\":1}").view_of())?
+        assert server.crypto.open_value(accepted, "channel", .FromOpener, 0, hidden)?.number_of("a") == .Some(1.0)
         assert (try accepted.open("channel", .FromResponder, 0, hidden)) is .Err(_)
         assert (try accepted.open("channel", .FromOpener, 1, hidden)) is .Err(_)
     }
 }
 
 test "a sealed package opens for each recipient and nobody else" {
-    provide { std.sys.Host, Locks } {
-        let sender = new_key_pair()?
-        let first = new_key_pair()?
-        let second = new_key_pair()?
+    provide { std.sys.Host, Locks, Backend } {
+        let sender = relay_channel.new_key_pair()?
+        let first = relay_channel.new_key_pair()?
+        let second = relay_channel.new_key_pair()?
         let sealed = seal_for(sender.secret_key, [Recipient { device: "one", public_key: first.public_key }], std.bytes.of_str("secret").view_of())?
         let read = package_in(sealed.to_json())?
         assert std.text.from_utf8_lossy(open_package(first.secret_key, "one", sender.public_key, read)?) == "secret"
@@ -28,5 +28,25 @@ test "a sealed package opens for each recipient and nobody else" {
         recipients.append_cloned(added)
         let shared = read.clone().with("recipients", server.values.list(recipients))
         assert std.text.from_utf8_lossy(open_package(second.secret_key, "two", sender.public_key, shared)?) == "secret"
+    }
+}
+
+test "the desktop and native server agree on both directions of an encrypted byte stream" {
+    provide { std.sys.Host, Locks } {
+        let peer = provide { Backend } { relay_channel.new_key_pair()? }
+        let (device, opened, request) = provide { relay_channel.Standard } {
+            let app = relay_channel.new_key_pair()?
+            let channel = relay_channel.open_channel(app.secret_key, peer.public_key)?
+            let body = channel.cipher.seal("stream", .FromOpener, 0, [1, 2, 3])?
+            (app.public_key, channel, body)
+        }
+        let reply = provide { Backend } {
+            let cipher = relay_channel.accept_channel(peer.secret_key, device, opened.ephemeral_key)?
+            assert cipher.open("stream", .FromOpener, 0, request)? == [1u8, 2, 3].to_vec()
+            cipher.seal("stream", .FromResponder, 1, [4, 5])?
+        }
+        provide { relay_channel.Standard } {
+            assert opened.cipher.open("stream", .FromResponder, 1, reply)? == [4u8, 5].to_vec()
+        }
     }
 }

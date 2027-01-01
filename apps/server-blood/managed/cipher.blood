@@ -8,10 +8,10 @@ priv const TAG_BYTES: u64 = 16
 pub const WRONG_KEY: str = "This chat's key doesn't open its stored rows"
 priv const NO_RANDOM: str = "This machine could not make a random number"
 
-pub fn seal(key: str, address: str, text: str) -> str needs { Sealer } fails { Trouble } { server.crypto.encoded(sealed_with(key_bytes(key)?, address, std.bytes.of_str(text))?) }
+pub fn seal(key: str, address: str, text: str) -> str needs { Sealer } fails { Trouble } { relay_channel.encoded(sealed_with(key_bytes(key)?, address, std.bytes.of_str(text))?) }
 
 pub fn open(key: str, address: str, sealed: str) -> server.values.Value needs { server.secrets.Sealing } fails { Trouble } {
-    let whole = server.crypto.decoded(sealed) catch { _ => fail trouble(0, WRONG_KEY) }
+    let whole = relay_channel.decoded(sealed) catch { _ => fail trouble(0, WRONG_KEY) }
     let text = opened_with(key_bytes(key)?, address, whole) ?? fail trouble(0, WRONG_KEY)
     server.values.parse_json(text) ?? fail trouble(0, "The sealed text isn't JSON")
 }
@@ -37,7 +37,7 @@ pub fn opened_with(key: Vec<u8>, address: str, whole: Vec<u8>) -> Option<Vec<u8>
 }
 
 pub fn key_bytes(key: str) -> Vec<u8> fails { Trouble } {
-    let bytes = server.crypto.decoded(key) catch { _ => fail trouble(0, WRONG_KEY) }
+    let bytes = relay_channel.decoded(key) catch { _ => fail trouble(0, WRONG_KEY) }
     if bytes.len() != KEY_BYTES { fail trouble(0, WRONG_KEY) }
     bytes
 }

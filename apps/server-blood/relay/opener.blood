@@ -12,7 +12,7 @@ pub linear struct Opener { priv calls: std.sync.Shared<std.sync.Mutex<Vec<Outgoi
 
 pub linear struct Call { priv opener: Opener, priv key: str, priv heard: std.sync.Channel<Heard> }
 
-priv linear struct Outgoing { key: str, operation: str, target: Target, channel: str, cipher: server.crypto.Cipher, next_send: u64, next_receive: u64, heard: std.sync.Sink<Heard> }
+priv linear struct Outgoing { key: str, operation: str, target: Target, channel: str, cipher: relay_channel.Cipher, next_send: u64, next_receive: u64, heard: std.sync.Sink<Heard> }
 
 pub fn Opener.new(move carrier: Carrier, pins: Pins, secret: str) -> Opener { Opener { calls: std.sync.Shared.new_mutex(Vec.new_linear<Outgoing>()), carrier: move carrier, pins: pins.share(), secret: secret.clone() } }
 
@@ -25,17 +25,17 @@ pub fn Opener.release(move opener: Opener) {
     Pins.release(move pins)
 }
 
-pub fn Opener.open(opener: Opener, target: Target, kind: str, params: Option<server.values.Value>) -> Call needs { server.crypto.Crypto, std.sys.Clock, std.sys.Stdio } fails { KeyChanged } {
+pub fn Opener.open(opener: Opener, target: Target, kind: str, params: Option<server.values.Value>) -> Call needs { relay_channel.Crypto, std.sys.Clock, std.sys.Stdio } fails { KeyChanged } {
     if opener.pins.differs(target.device, target.public_key) {
         std.sys.Stdio.eprintln("[log] Cloud: REFUSED channel to machine ${target.device}: its key changed (pinned ${opener.pins.of(target.device) ?? ""}, presented ${target.public_key}).")
         fail KeyChanged { message: "the key for machine ${target.device} changed" }
     }
     let channel = server.db.new_id()
-    let opened = server.crypto.open_channel(opener.secret, target.public_key) catch { broken => fail KeyChanged { message: broken.message } }
+    let opened = relay_channel.open_channel(opener.secret, target.public_key) catch { broken => fail KeyChanged { message: broken.message } }
     let key = key_of(target.device, channel)
-    let heard = std.sync.Channel.unbounded<Heard>()
     let opening = server.values.object().with_text("channelType", kind).with_some("params", params.clone())
-    let sealed = opened.cipher.seal(channel, .FromOpener, 0, std.bytes.of_str(opening.to_json()))
+    let sealed = opened.cipher.seal(channel, .FromOpener, 0, std.bytes.of_str(opening.to_json())) catch { broken => fail KeyChanged { message: broken.message } }
+    let heard = std.sync.Channel.unbounded<Heard>()
     opener.calls.with_mutex({ mut calls =>
         calls.push_linear(Outgoing { key: key.clone(), operation: kind.clone(), target: target.clone(), channel: channel.clone(), cipher: opened.cipher.clone(), next_send: 1, next_receive: 0, heard: heard.sink() })
         opener.carrier.ask(target.device, Frame { channel: channel.clone(), seq: 0, kind: .Open { ephemeral_key: opened.ephemeral_key.clone() } }, sealed)
@@ -51,7 +51,7 @@ pub fn Opener.operation(opener: Opener, machine: str, channel: str) -> str {
     })
 }
 
-pub fn Opener.hear(opener: Opener, machine: str, frame: Frame, payload: Vec<u8>) needs { std.sys.Stdio, server.crypto.Locks, std.sys.Clock, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {
+pub fn Opener.hear(opener: Opener, machine: str, frame: Frame, payload: Vec<u8>) needs { std.sys.Stdio, relay_channel.Locks, std.sys.Clock, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {
     let key = key_of(machine, frame.channel)
     if frame.kind is .Close { reason } { return opener.end(key, .Closed { reason: reason.clone() }) }
     let taken = opener.calls.with_mutex({ mut calls =>
@@ -59,7 +59,7 @@ pub fn Opener.hear(opener: Opener, machine: str, frame: Frame, payload: Vec<u8>)
         if frame.kind is .Open { .. } || frame.seq != calls[at].next_receive { return Taking.Wrong { reason: "protocol-error" } }
         calls[at].next_receive += 1
         if frame.kind is .Credit { .. } { return Taking.Fine }
-        let .Ok(value) = try calls[at].cipher.open_value(frame.channel, .FromResponder, frame.seq, payload) else { return Taking.Wrong { reason: "crypto-error" } }
+        let .Ok(value) = try server.crypto.open_value(calls[at].cipher, frame.channel, .FromResponder, frame.seq, payload) else { return Taking.Wrong { reason: "crypto-error" } }
         let _ = calls[at].heard.try_send(.Said { value })
         Taking.Trusted { target: calls[at].target.clone() }
     })
@@ -80,15 +80,20 @@ pub fn Opener.drop_machine(opener: Opener, machine: str) { opener.end_all(.Some(
 
 pub fn Opener.drop_all(opener: Opener) { opener.end_all(.None, .Lost) }
 
-pub fn Call.send(call: Call, value: server.values.Value) needs { server.crypto.Locks, std.sys.Clock } {
-    call.opener.calls.with_mutex({ mut calls =>
-        let .Some(at) = calls.find_index({ known => known.key == call.key }) else { return }
+pub fn Call.send(call: Call, value: server.values.Value) needs { relay_channel.Locks, std.sys.Clock } {
+    let sent = call.opener.calls.with_mutex({ mut calls =>
+        let .Some(at) = calls.find_index({ known => known.key == call.key }) else { return true }
         let seq = calls[at].next_send
         if seq == 1 && calls[at].operation == GATEWAY { calls[at].operation = gateway_operation(value) }
         calls[at].next_send += 1
-        let sealed = calls[at].cipher.seal(calls[at].channel, .FromOpener, seq, std.bytes.of_str(value.to_json()))
+        let sealed = calls[at].cipher.seal(calls[at].channel, .FromOpener, seq, std.bytes.of_str(value.to_json())) ?? return false
         call.opener.carrier.ask(calls[at].target.device, Frame { channel: calls[at].channel.clone(), seq, kind: .Data }, sealed)
+        true
     })
+    if !sent {
+        call.opener.close(call.key, "crypto-error")
+        call.opener.end(call.key, .Broken)
+    }
 }
 
 pub fn Call.next(call: Call, patience_ns: u64) -> Option<Heard> {

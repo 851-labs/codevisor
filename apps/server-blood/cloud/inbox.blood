@@ -46,9 +46,9 @@ priv fn settle(app: server.app.App, item: server.values.Value, outcome: Option<s
     acknowledge(app, id, outcome)
 }
 
-pub fn opened_item(secret: str, item: server.values.Value) -> server.values.Value needs { server.crypto.Locks } fails { server.crypto.Broken } {
-    let cipher = server.crypto.accept_channel(secret, item.said("sender"), item.said("ephemeralKey"))?
-    cipher.open_value(item.said("itemId"), .FromOpener, 0, server.crypto.decoded(item.said("sealed"))?)?
+pub fn opened_item(secret: str, item: server.values.Value) -> server.values.Value needs { relay_channel.Locks } fails { relay_channel.Broken } {
+    let cipher = relay_channel.accept_channel(secret, item.said("sender"), item.said("ephemeralKey"))?
+    server.crypto.open_value(cipher, item.said("itemId"), .FromOpener, 0, relay_channel.decoded(item.said("sealed"))?)?
 }
 
 priv fn finish_sign_in(app: server.app.App, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {

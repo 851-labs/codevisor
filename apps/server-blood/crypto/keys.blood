@@ -9,46 +9,24 @@ pub shareable extern service Locks {
     fn is_signed(message: [u8], signature: [u8], key: [u8]) -> i32 = "codevisor_net_is_signed"
 }
 
-pub bundle Crypto = { Locks, std.sys.Random }
-
-pub struct Broken { pub message: str }
-
-pub struct KeyPair { pub public_key: str, pub secret_key: str }
-
-const KEY_BYTES: u64 = 32
-pub const DONE: i32 = 1
-priv const NO_RANDOM: str = "This machine could not make a random number"
-priv const NOT_A_KEY: str = "invalid device key"
-
-pub fn new_key_pair() -> KeyPair needs { Crypto } fails { Broken } {
-    let secret = new_secret()?
-    KeyPair { public_key: encoded(public_key_of(secret)?), secret_key: encoded(secret) }
+pub layer Backend: relay_channel.Locks needs { Locks } {
+    fn public_key(secret: [u8], mut out: [u8]) -> i32 {
+        Locks.public_key(secret, mut out)
+    }
+    fn shared_secret(secret: [u8], public: [u8], mut out: [u8]) -> i32 {
+        Locks.shared_secret(secret, public, mut out)
+    }
+    fn derive(material: [u8], salt: [u8], about: [u8], mut out: [u8]) -> i32 {
+        Locks.derive(material, salt, about, mut out)
+    }
+    fn seal(key: [u8], nonce: [u8], about: [u8], text: [u8], mut out: [u8]) -> i32 {
+        Locks.seal(key, nonce, about, text, mut out)
+    }
+    fn unseal(key: [u8], nonce: [u8], about: [u8], hidden: [u8], mut out: [u8]) -> i32 {
+        Locks.unseal(key, nonce, about, hidden, mut out)
+    }
 }
 
-pub fn public_key_for(secret_key: str) -> str needs { Locks } fails { Broken } { encoded(public_key_of(decoded(secret_key)?)?) }
-
-pub fn encoded(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
-
-pub fn decoded(text: str) -> Vec<u8> fails { Broken } {
-    let is_whole = text.len % 4 != 1 && server.text.matches(text, "^[A-Za-z0-9_-]*$$")
-    if !is_whole { fail Broken { message: "invalid base64url input" } }
-    std.enc.base64_decode_vec_with(std.bytes.of_str(text), .UrlNoPad, .Lenient) catch { _ => fail Broken { message: "invalid base64url input" } }
-}
-
-fn new_secret() -> Vec<u8> needs { std.sys.Random } fails { Broken } { random_bytes(KEY_BYTES)? }
-
-fn random_bytes(count: u64) -> Vec<u8> needs { std.sys.Random } fails { Broken } {
-    std.sys.Random.bytes(count) catch { _ => fail Broken { message: NO_RANDOM.clone() } }
-}
-
-fn public_key_of(secret: Vec<u8>) -> Vec<u8> needs { Locks } fails { Broken } {
-    let out: Vec<u8> = Vec.filled(KEY_BYTES, 0)
-    if Locks.public_key(secret, mut out) != DONE { fail Broken { message: NOT_A_KEY.clone() } }
-    out
-}
-
-fn shared_secret(secret: Vec<u8>, public: Vec<u8>) -> Vec<u8> needs { Locks } fails { Broken } {
-    let out: Vec<u8> = Vec.filled(KEY_BYTES, 0)
-    if Locks.shared_secret(secret, public, mut out) != DONE { fail Broken { message: NOT_A_KEY.clone() } }
-    out
+pub fn open_value(cipher: relay_channel.Cipher, channel: str, direction: relay_channel.Direction, seq: u64, hidden: [u8]) -> server.values.Value needs { relay_channel.Locks } fails { relay_channel.Broken } {
+    server.values.parse_json(cipher.open(channel, direction, seq, hidden)?) ?? fail relay_channel.Broken { message: "malformed channel message" }
 }

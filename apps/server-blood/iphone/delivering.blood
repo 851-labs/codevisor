@@ -31,12 +31,12 @@ fn Delivery.upload(delivery: Delivery, app: server.app.App, build: server.values
     let id = ask_cloud(app, "POST", RELEASES, wish)?.said("id")
     if !server.text.matches(id, RELEASE_ID) { fail trouble("Cloud did not accept the build.") }
     if server.http.allowed(try server.attachments.digest_of_file(build.said("file")))? != build.said("digest") { fail trouble("The signed build changed. Rebuild it.") }
-    let ends = delivery.send_parts(app, build, id, server.crypto.cipher_of(key))?
+    let ends = delivery.send_parts(app, build, id, relay_channel.cipher_of(key))?
     delivery.require(app)?
     server.values.object().with_text("url", "${origin_of(delivery.address)}$INSTALLS/${std.enc.hex_str(key)}/install").with_real("expiresAt", ends)
 }
 
-priv fn Delivery.send_parts(delivery: Delivery, app: server.app.App, build: server.values.Value, id: str, cipher: server.crypto.Cipher) -> f64 needs { server.app.AppHost } fails { server.http.Refused } {
+priv fn Delivery.send_parts(delivery: Delivery, app: server.app.App, build: server.values.Value, id: str, cipher: relay_channel.Cipher) -> f64 needs { server.app.AppHost } fails { server.http.Refused } {
     let file = server.files.open_file(build.said("file")) catch { thrown => fail trouble(thrown.message) }
     defer std.sys.Fs.close_quiet(move file)
     let held = std.bytes.Bytes.new()
@@ -47,7 +47,7 @@ priv fn Delivery.send_parts(delivery: Delivery, app: server.app.App, build: serv
     while sent < size {
         delivery.require(app)?
         let part = next_part(file, mut held, std.num.min(PART_BYTES, size - sent))?
-        let hidden = cipher.seal(id, .FromOpener, index, part)
+        let hidden = cipher.seal(id, .FromOpener, index, part) catch { broken => fail trouble(broken.message) }
         let answer = ask_cloud(app, "PUT", "$RELEASES/$id/$index", server.values.object().with_text("bytes", std.enc.base64_str(hidden, .UrlNoPad)))?
         ends = answer.number_of("expiresAt") ?? 0.0
         if ends <= server.text.now_ms() { fail trouble("The iOS upload expired.") }
