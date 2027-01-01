@@ -54,7 +54,7 @@ priv fn space(mut v: ui.View<Msg>) {
     v.end(move g)
 }
 pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let pad = ui.Insets { right: kit.SPACE_S }
+    let pad = ui.Insets { left: if size.w < 300.0 { kit.SPACE_S } else { 0.0 } }
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad }
     v.row("options", bar) { mut v =>
         v.arrow_keys()
@@ -158,14 +158,14 @@ priv fn State.header(
     let viewed = s.viewed.contains(revision(f))
     let tint = p.separator
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, HEADER_HEIGHT - 1.0, w, 1.0), fill: tint })
-    let pad = ui.Insets { left: 6.0, right: 8.0 }
+    let pad = ui.Insets { left: 6.0, right: 6.0 }
     v.row("header", ui.Box { h: .Fixed(HEADER_HEIGHT), align: .Center, gap: kit.SPACE_XS, pad }) { mut v =>
         let button = kit.IconButton { role: .Ghost, side: 24.0, symbol_size: 11.0 }
         let toggle = if folded { client.icons.Icon.Expand } else { client.icons.Icon.Collapse }
         let action = if folded { "Expand" } else { "Collapse" }
         kit.icon_button(mut v, "fold", "$action ${f.path}", toggle.symbol(), button, p, .Toggle(i))
-        let g = v.open_stack("icon", ui.Box { w: .Fixed(20.0), h: .Fixed(24.0) })
-        let style = kit.IconStyle { x: 10.0, pt: 13.0, color: p.secondary }
+        let g = v.open_stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(24.0) })
+        let style = kit.IconStyle { x: 7.0, pt: 13.0, color: p.secondary }
         kit.draw_icon(mut v, "kind", client.icons.for_file(f.path), style, p)
         v.end(move g)
         let font = p.font_with_face(.Callout, ui.FACE_SEMIBOLD)
@@ -223,12 +223,13 @@ priv fn State.draw_row(
             let words = ui.Rect.new(38.0, 0.0, r.w - 38.0, r.h)
             let at = in_middle(words, .Caption, p)
             if s.hunk_label(b, hunks) is .Some(title) {
-                kit.place_text(mut v, "gap", title, at, ui.Font.sized(10.0, ui.FACE_MONO), p.secondary)
+                kit.place_text(mut v, "gap", title, at, ui.Font.sized(10.0, ui.FACE_MONO), p.accent.scale_alpha(0.55))
             } else { kit.place_text(mut v, "gap", label, at, p.font(.Caption), p.accent) }
         }
         .Notice => {
             let label = match f.patch {
-                .Binary => "Binary file not shown.", .TooLarge => "Too large to display", .Renamed(from) => "Renamed from $from"
+                .Binary => "Binary file not shown.", .TooLarge => "Too large to display"
+                .Renamed(from) => "Renamed from $from"
                 .CreatedEmpty => "Empty file added", .DeletedEmpty => "Empty file deleted", .Text(_) => "No text changes"
             }
             r.describe(mut v, label, "")
@@ -240,12 +241,14 @@ priv fn State.draw_row(
             let index = r.row - b.start + b.offset
             let pair = lines_at(h, index, s.layout)
             let y = if r.row == b.start && !(s.block(r.row - 1).kind is .Code(_)) { CODE_PAD } else { 0.0 }
+            let last = r.row + 1 == s.rows.count() || !(s.block(r.row + 1).kind is .Code(_))
+            let band = ROW_HEIGHT + y + if last { CODE_PAD } else { 0.0 }
             let w = if s.layout is .Split { r.w / 2.0 } else { r.w }
             let digits = s.files[b.file].digits
             let counts = s.files[b.file].counts
-            let syntax: Syntax = if counts.added + counts.removed >= 50_000 { .Plain } else { .Colored }
-            let old = Cell { rect: ui.Rect.new(0.0, y, w, ROW_HEIGHT), pair, digits, syntax, mark: .Deleted }
-            let new = Cell { rect: ui.Rect.new(r.w - w, y, w, ROW_HEIGHT), pair, digits, syntax, mark: .Added }
+            let syntax = counts.syntax()
+            let old = Cell { rect: ui.Rect.new(0.0, y, w, ROW_HEIGHT), pair, digits, syntax, band, mark: .Deleted }
+            let new = Cell { rect: ui.Rect.new(r.w - w, y, w, ROW_HEIGHT), pair, digits, syntax, band, mark: .Added }
             match h.body {
                 .Context(words) => {
                     let line = words[index]
@@ -276,31 +279,38 @@ priv fn in_middle(r: ui.Rect, t: kit.TextStyle, p: kit.Palette) -> ui.Rect {
     ui.Rect { y: r.y + std.f32.floor((r.h - p.line_height(t)) / 2.0), ..r }
 }
 @derive(Copy) enum Syntax { Plain, Colored }
-@derive(Copy) priv struct Cell { rect: ui.Rect, pair: Pair, digits: u64, mark: kit.GutterMark, syntax: Syntax }
+/// Very large patches use the plain text path, including while scrolling.
+fn Counts.syntax(c: Counts) -> Syntax {
+    if c.added + c.removed >= 50_000 { .Plain } else { .Colored }
+}
+@derive(Copy) priv struct Cell {
+    rect: ui.Rect, pair: Pair, digits: u64, mark: kit.GutterMark, syntax: Syntax, band: f32
+}
 priv fn State.cell(
     s: State, c: Cell, f: client.workspaces.Change, line: str, other: str, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let Cell { rect, pair, digits, mark, .. } = c
     let tint = if mark is .Added { p.green } else if mark is .Deleted { p.red } else { ui.Color.clear() }
-    let look = ui.Style { bg: .Some(tint.scale_alpha(0.12)), clip_children: true }
+    let face = kit.cells.CodeFont { size: 10.0, line_height: ROW_HEIGHT }
+    let char_width = face.char_width(mut v)
+    let col = digits.to_f32() * std.f32.ceil(char_width) + 6.0
+    let x = if s.layout is .Unified { col * 2.0 + 22.0 } else { col + 22.0 }
+    let margin = ui.Rect.new(rect.x, 0.0, x - 6.0, c.band)
+    let _ = v.paint_rect(ui.PaintRect { at: margin, fill: kit.white(0.08) })
+    if mark is .Added | .Deleted {
+        let fill = tint.scale_alpha(0.12)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rect.x, 0.0, rect.w, c.band), fill })
+        let _ = v.paint_rect(ui.PaintRect { at: margin, fill })
+    }
     let key = if rect.x > 0.0 { "right" } else { "left" }
-    kit.place_styled(mut v, key, rect, look) { mut v =>
-        let face = kit.cells.CodeFont { size: 10.0, line_height: ROW_HEIGHT }
-        let char_width = face.char_width(mut v)
-        let col = digits.to_f32() * char_width + 8.0
-        let width = if s.layout is .Unified { col * 2.0 } else { col }
-        let x = width + 22.0
-        if mark is .Added | .Deleted {
-            let at = ui.Rect.new(0.0, 0.0, x - 6.0, rect.h)
-            let _ = v.paint_rect(ui.PaintRect { at, fill: tint.scale_alpha(0.12) })
-        }
+    kit.place_styled(mut v, key, rect, ui.Style { clip_children: true }) { mut v =>
         let ink = if mark is .None { p.tertiary } else { tint }
         let gutter = kit.GutterRow {
-            y: 0.0, w: col, h: rect.h, number: pair.before, font: face.font(), color: ink
+            x: 2.0, y: 0.0, w: col, h: rect.h, number: pair.before, font: face.font(), color: ink
         }
         if s.layout is .Unified {
             kit.gutter_row(mut v, gutter, p)
-            gutter.x = col
+            gutter.x += col
             gutter.number = pair.after
         } else if rect.x > 0.0 { gutter.number = pair.after }
         kit.gutter_row(mut v, gutter, p)
@@ -327,7 +337,8 @@ priv fn State.cell(
                 let _ = v.paint_rect(ui.PaintRect { at, fill: tint.scale_alpha(0.24), radius: 3.0 })
             }
         }
-        kit.cells.paint_code(mut v, line, spans, seen, area, p)
+        let palette = kit.Palette { foreground: p.label, ..p }
+        kit.cells.paint_code(mut v, line, spans, seen, area, palette)
     }
     if s.comments.is_empty() { return }
     let side: Side = if mark is .Deleted { .Before(pair.before ?? 0) } else { .After(pair.after ?? 0) }

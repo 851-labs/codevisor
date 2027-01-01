@@ -252,7 +252,7 @@ test "a gap keeps three context lines on both sides and describes the following 
     let f = client.workspaces.Change { path: "a", fingerprint: "a", language: "ts", patch: .Text(hunks) }
     s.on(.Started(id), mut c)
     s.on(.Event(.Loaded(id, .Ok(.Files([f])))), mut c)
-    for i in [6, 5] {
+    for i in [6u64, 5] {
         let gap = s.block(i)
         assert gap.kind is .Gap(1) && gap.offset == 3
         assert s.rows.top(i + 1, 0) - s.rows.top(i, 0) == GAP_HEIGHT
@@ -266,4 +266,11 @@ test "a gap keeps three context lines on both sides and describes the following 
     assert s.rows.count() == 20
     assert s.block(6).kind is .Code(1)
     assert grouped(50003) == "50,003"
+}
+
+test "large patches skip per-line syntax colors in either layout" {
+    let small = Counts { added: 12, removed: 2 }
+    let large = Counts { added: 50_000 }
+    assert small.syntax() is .Colored
+    assert large.syntax() is .Plain
 }
