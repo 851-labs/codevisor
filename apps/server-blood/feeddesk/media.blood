@@ -102,7 +102,7 @@ priv fn captured_item(app: server.app.App, input: server.values.Value) -> server
 priv fn file_for(app: server.app.App, input: server.values.Value) -> str needs { server.app.AppHost } fails { server.http.Refused } {
     if input.owned("fileId") is .Some(id) && !input.has("path") { return id }
     let path = input.said("path")
-    if !path.starts_with("/") { fail server.http.refused(422, "Media paths must be absolute: $path") }
+    if !server.files.is_absolute(path) { fail server.http.refused(422, "Media paths must be absolute: $path") }
     let kept = server.delivery.capture_file(app, .Path { path: path.clone() }, [], .None) catch { thrown => fail server.http.refused(422, "Could not attach $path: ${thrown.message}") }
     kept.said("fileId")
 }

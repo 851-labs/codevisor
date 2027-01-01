@@ -25,7 +25,7 @@ priv fn last_touched(row: server.values.Value) -> str { row.owned("updatedAt") ?
 priv fn ensure_project(mut db: server.db.Database, snapshot: server.values.Value, local: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
     let project = snapshot.items_of("projects")[0].clone()
     let location = project.items_of("locations")[0].clone()
-    if !location.said("folderPath").starts_with("/") { fail server.db.failed_with("Invalid managed project location") }
+    if !server.files.is_absolute(location.said("folderPath")) { fail server.db.failed_with("Invalid managed project location") }
     check_folder_owner(local, location)?
 
     let id = std.text.lower(project.said("id"))

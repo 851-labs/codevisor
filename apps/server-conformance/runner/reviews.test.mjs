@@ -5,7 +5,7 @@ import { describe, it } from "node:test"
 
 import { nodeCheckouts } from "./node-checkouts.mjs"
 import { clone, commitAll, git, gitIn, inside, repository } from "./repositories.mjs"
-import { all, file, folder, mode, nothing, startComparing, timed } from "./same.mjs"
+import { all, file, folder, hardLink, mode, nothing, startComparing, timed } from "./same.mjs"
 
 const { same } = startComparing("checkouts", nodeCheckouts)
 const together = { concurrency: true }
@@ -21,7 +21,11 @@ const remove = (name) => (root) => fs.rmSync(join(root, name))
 const move = (from, to) => (root) => fs.renameSync(join(root, from), join(root, to))
 const lines = (count) => Array.from({ length: count }, (_, at) => `line ${at}\n`).join("")
 
-const names = ["b", "B", "é", "z z", "\u{1f600}", "\uffee", "a\tb", 'q"q', "sub/x"]
+const windows = process.platform === "win32"
+const capital = windows ? "BB" : "B"
+const unusual = windows ? "a&b" : "a\tb"
+const quoted = windows ? "q'q" : 'q"q'
+const names = ["b", capital, "é", "z z", "\u{1f600}", "\uffee", unusual, quoted, "sub/x"]
 const committed = all(
   folder("work/sub"),
   file("work/.gitignore", "ignored\n"),
@@ -47,7 +51,7 @@ const changed = inside(
     file("binary", Buffer.from([0, 1, 3])),
     file("latin", Buffer.from([0xe8, 10])),
     mode("mode", 0o755),
-    (root) => fs.symlinkSync("kept", join(root, "linked")),
+    windows ? hardLink("kept", "linked") : (root) => fs.symlinkSync("kept", join(root, "linked")),
     git("add", "kept", "empty"),
     file("kept", lines(6))
   )
@@ -170,11 +174,11 @@ describe("branches", together, () => {
 const changes = (checkouts, root) => caught(checkouts.checkoutChanges(work(root)))
 
 describe("working changes", together, () => {
-  const plain = ["b", "B", "é", "z z", "sub/x", "empty", "no-newline", "bom", "renamed", "kept"]
-  const others = ["binary", "latin", "mode", "\u{1f600}", "\uffee", 'q"q']
+  const plain = ["b", capital, "é", "z z", "sub/x", "empty", "no-newline", "bom", "renamed", "kept"]
+  const others = ["binary", "latin", "mode", "\u{1f600}", "\uffee", quoted]
   const dated = all(
     changed,
-    inside("work", all(remove("a\tb"), ...plain.map(timed), ...others.map(timed)))
+    inside("work", all(remove(unusual), ...plain.map(timed), ...others.map(timed)))
   )
 
   it("are listed alike", async () => {

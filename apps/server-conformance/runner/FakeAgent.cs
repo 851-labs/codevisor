@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 
 static class FakeAgent
@@ -10,7 +11,13 @@ static class FakeAgent
     {
         var node = Environment.GetEnvironmentVariable("FAKE_AGENT_NODE");
         var script = Environment.GetEnvironmentVariable("FAKE_AGENT_PROGRAM");
-        if (String.IsNullOrEmpty(node) || String.IsNullOrEmpty(script)) return 1;
+        if (String.IsNullOrEmpty(script))
+        {
+            var program = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            node = File.ReadAllText(Path.Combine(Path.GetDirectoryName(program), "node.txt"));
+            script = Path.ChangeExtension(program, "mjs");
+        }
+        if (String.IsNullOrEmpty(node)) return 1;
         var words = new string[args.Length + 3];
         words[0] = "node";
         words[1] = WindowsArguments.Quote(script);

@@ -15,6 +15,7 @@ import { makeServices, startWithApp } from "@codevisor/server/src/test-support.j
 import { onTestFinished } from "vitest"
 
 import { removeSoon } from "./removing.js"
+import { windowsEnvironment, windowsStandIn } from "./windows-stand-ins.js"
 
 export interface StandInServer {
   readonly server: RunningCodevisorServer
@@ -72,6 +73,17 @@ export const homeWithStandIns = (
   prepare(home)
   const programs = join(home, ".local/bin")
   mkdirSync(programs, { recursive: true })
+  if (process.platform === "win32") {
+    for (const name of names)
+      windowsStandIn(
+        programs,
+        name,
+        new URL(`stand-ins/${name.toLowerCase()}.mjs`, import.meta.url)
+      )
+    for (const [key, value] of Object.entries(windowsEnvironment(home, programs)))
+      setForTest(key, value)
+    return home
+  }
   for (const name of names) installStandIn(programs, name)
   setForTest("HOME", home)
   setForTest("SHELL", quietShell(home))

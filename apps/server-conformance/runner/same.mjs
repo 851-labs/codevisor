@@ -20,8 +20,13 @@ export const file =
   (root) =>
     fs.writeFileSync(join(root, name), content)
 export const folder = (name) => (root) => fs.mkdirSync(join(root, name), { recursive: true })
-export const link = (to, name, type) => (root) =>
-  fs.symlinkSync(join(root, to), join(root, name), type)
+export const link = (to, name, type) => (root) => {
+  const source = join(root, to)
+  const target = join(root, name)
+  if (process.platform !== "win32") return fs.symlinkSync(source, target, type)
+  if (fs.statSync(source, { throwIfNoEntry: false })?.isFile()) return fs.linkSync(source, target)
+  return fs.symlinkSync(source, target, "junction")
+}
 export const hardLink = (to, name) => (root) => fs.linkSync(join(root, to), join(root, name))
 export const mode = (name, bits) => (root) => fs.chmodSync(join(root, name), bits)
 export const timed = (name) => (root) =>
@@ -107,7 +112,7 @@ export const startComparing = (service = "files", inNode = localFiles) => {
     if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES
     else process.env.GIT_CEILING_DIRECTORIES = ceiling
     started.runner.close()
-    fs.rmSync(started.base, { recursive: true, force: true })
+    fs.rmSync(started.base, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 })
   })
 
   const same = async (prepare, act) => {

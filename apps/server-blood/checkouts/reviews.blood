@@ -17,7 +17,7 @@ priv const TURN_START_REF: str = "refs/worktree/codevisor/turn-start"
 
 pub fn review(git: server.git.Git, scans: Scans, request: ReviewRequest, at: server.git.Place) -> Review needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
     require_work_tree(git, at.folder)?
-    let root = std.path.normalize(git.query("toplevel", ["rev-parse", "--show-toplevel"], at)?)
+    let root = server.files.normalized(git.query("toplevel", ["rev-parse", "--show-toplevel"], at)?)
     let trees = compared_trees(git, scans, request, at)?
     let revision = "${trees.old}..${trees.new}"
     let is_unchanged = (request.known_revision ?? "") == revision

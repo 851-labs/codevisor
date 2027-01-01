@@ -30,8 +30,17 @@ const removeForGood = async (path) => {
 
 const withSsh = (script) => ({
   ...process.env,
+  GIT_ALLOW_PROTOCOL: "ssh",
   GIT_SSH_COMMAND: `sh -c '${script}' fake`
 })
+const slowRemote = () =>
+  process.platform === "win32"
+    ? {
+        ...withSsh('exec "$TEST_NODE" -e "setTimeout(()=>{},30000)" --'),
+        TEST_NODE: process.execPath,
+        GIT_SSH_VARIANT: "ssh"
+      }
+    : withSsh("sleep 30")
 const complaining = (text) => withSsh(`echo "${text}" >&2; exit 1`)
 const remote = "ssh://nobody@example.invalid/a/b.git"
 
@@ -64,7 +73,7 @@ describe("remotes", together, () => {
   })
 
   it("time out alike", async () => {
-    const slow = withSsh("sleep 30")
+    const slow = slowRemote()
     const { value } = await same(nothing, (checkouts) =>
       checkouts.probeRemote(remote, slow, undefined, 300)
     )
@@ -73,7 +82,7 @@ describe("remotes", together, () => {
 
   it("stop being probed alike", async () => {
     const { value } = await same(nothing, (checkouts) =>
-      checkouts.probeRemote(remote, withSsh("sleep 30"), AbortSignal.timeout(300))
+      checkouts.probeRemote(remote, slowRemote(), AbortSignal.timeout(300))
     )
     assert.equal(value.code, "cancelled")
   })
@@ -123,7 +132,7 @@ describe("clones", together, () => {
   it("stop alike", async () => {
     const { value } = await same(nothing, async (checkouts, root) => {
       const signal = AbortSignal.timeout(300)
-      const slow = withSsh("sleep 30")
+      const slow = slowRemote()
       const copy = join(root, "copy")
       const failure = await caught(checkouts.cloneRepository(remote, copy, undefined, slow, signal))
       await removeForGood(copy)
