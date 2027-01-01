@@ -1,0 +1,77 @@
+namespace client.desktops
+
+@derive(Copy, Eq, Show) pub enum Stage { ReachingHost, StartingHost, ConnectingMedia, Handshake, WaitingForVideo }
+@derive(Eq, Show) pub enum Failure {
+    CantReach, TakenOver(Option<str>), InUse(Option<str>), StoppedOnHost, DisplayAsleep, SessionSwitched,
+    NoDisplay, NothingToView(Option<str>), UnsupportedOnThisDevice, PermissionMissing, UpdateNeeded,
+    NetworkBlocked, NoVideo, KeptDropping, Unclassified(Option<str>)
+}
+@derive(Copy, Eq, Show) pub enum Control { ViewOnly, Requesting, Granted }
+@derive(Eq, Show) pub enum Connection {
+    Off
+    Connecting { stage: Stage, since_ms: u64 }
+    Live { control: Control, since_ms: u64, tries: u64 }
+    Reconnecting { tries: u64, retry_at_ms: u64 }
+    Failed(Failure)
+}
+pub enum Change {
+    Open, Enter(Stage), FirstFrame(Control), ControlChanged(Control), Dropped(Failure), Refused(Failure), Stop
+}
+pub enum Action { Stay, Start, ReleaseAndRetry(u64), Close }
+
+pub fn Connection.accepts_input(c: Connection) -> bool { c is .Live { control: .Granted, .. } }
+pub fn Connection.still_connecting(c: Connection, now_ms: u64) -> bool {
+    c is .Connecting { since_ms, .. } && now_ms >= since_ms + 4000
+}
+
+priv const RETRY_MS: [u64; 5] = [0, 1000, 2000, 4000, 8000]
+
+/// A refusal stays on screen until the viewer acts. Even a late picture cannot reopen it.
+pub fn Connection.on(mut c: Connection, move change: Change, now_ms: u64) -> Action {
+    match change {
+        .Stop => { c = .Off; return .Close }
+        .Open => {
+            if c is .Off | .Failed(_) {
+                c = .Connecting { stage: .ReachingHost, since_ms: now_ms }
+                return .Start
+            }
+        }
+        .Enter(stage) => {
+            if c is .Connecting { stage: old, .. } && old != stage {
+                c = .Connecting { stage, since_ms: now_ms }
+            }
+        }
+        .FirstFrame(control) => {
+            let tries = match c {
+                .Connecting { .. } => 0u64
+                .Reconnecting { tries, retry_at_ms } if now_ms >= retry_at_ms => tries
+                .Off | .Failed(_) | .Reconnecting { .. } | .Live { .. } => return .Stay
+            }
+            c = .Live { control, since_ms: now_ms, tries }
+        }
+        .ControlChanged(control) => {
+            if c is .Live { since_ms, tries, .. } { c = .Live { control, since_ms, tries } }
+        }
+        .Refused(reason) => {
+            if c is .Off | .Failed(_) { return .Stay }
+            c = .Failed(move reason)
+            return .Close
+        }
+        .Dropped(reason) => {
+            let used = match c {
+                .Off | .Failed(_) => return .Stay
+                .Connecting { .. } => { c = .Failed(move reason); return .Close }
+                .Live { tries, since_ms, .. } => if now_ms >= since_ms + 30000 { 0 } else { tries }
+                .Reconnecting { tries, .. } => tries
+            }
+            if used >= RETRY_MS.len() {
+                c = .Failed(if reason is .CantReach { .CantReach } else { .KeptDropping })
+                return .Close
+            }
+            let delay = RETRY_MS[used]
+            c = .Reconnecting { tries: used + 1, retry_at_ms: now_ms + delay }
+            return .ReleaseAndRetry(delay)
+        }
+    }
+    .Stay
+}

@@ -1,0 +1,2 @@
+/// Words: the stages and outcomes of viewing a desktop.
+Package { name: "client.desktops", caps: [] }

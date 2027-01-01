@@ -1,0 +1,49 @@
+namespace client.desktops.live
+
+/// Run only with an isolated test terminal under the pointer on the scratch desktop.
+@tag("live") test "The scratch desktop sends pixels, grants control and yields to another viewer" {
+    provide { std.sys.Host } {
+        let port = std.sys.Env.var("SCRATCH_VNC_PORT") ?? return
+        let address = api.Address { url: "http://127.0.0.1:$port" }
+        let v = Viewer.open(address)?
+        defer Viewer.close(move v)
+        while !(v.next(5000)? is .Picture) {}
+        assert v.decoder.picture.width > 0
+        assert !v.connection.accepts_input()
+        v.control()?
+        while !(v.next(5000)? is .Control) {}
+        assert v.connection.accepts_input()
+        v.input(rfb.pointer(0, 130, 130))?
+        v.input(rfb.pointer(1, 130, 130))?
+        v.input(rfb.pointer(0, 130, 130))?
+        let before = v.decoder.picture.rgba.clone()
+        let start = std.sys.Clock.now()
+        v.input(rfb.key(97, true))?
+        v.input(rfb.key(97, false))?
+        let received = 0u64
+        while v.decoder.picture.rgba == before {
+            if v.next(5000)? is .Picture { received += 1 }
+            assert std.sys.Clock.now() - start < 5000000000
+        }
+        let ms = (std.sys.Clock.now() - start) / 1000000
+        std.sys.Stdio.eprintln("Key to decoded change: $ms ms, $received updates")
+        let clip = rfb.clipboard("Scratch clipboard") ?? return assert false
+        v.input(clip)?
+        let id = v.decoder.display ?? return assert false
+        let width = v.decoder.picture.width
+        let height = v.decoder.picture.height
+        v.input(rfb.resize(id, width + 32, height))?
+        while v.decoder.picture.width == width { assert !(v.next(5000)? is .ResizeRefused(_)) }
+        assert v.decoder.picture.width == width + 32
+        v.input(rfb.resize(id, width, height))?
+        while v.decoder.picture.width != width { assert !(v.next(5000)? is .ResizeRefused(_)) }
+        let other = Viewer.open(address)?
+        defer Viewer.close(move other)
+        while !(other.next(5000)? is .Picture) {}
+        other.control()?
+        while !(other.next(5000)? is .Control) {}
+        while (try v.next(5000)) is .Ok(_) {}
+        assert v.connection is .Failed(.TakenOver(_))
+        assert (try v.input(rfb.key(98, true))) is .Err(.Refused)
+    }
+}

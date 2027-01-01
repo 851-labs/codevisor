@@ -1,0 +1,2 @@
+/// Tool: the RFB 3.8 byte stream on a desktop connection.
+Package { name: "rfb", caps: [] }
