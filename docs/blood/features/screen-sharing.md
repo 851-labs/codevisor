@@ -8,6 +8,8 @@
 - Use Shared Clipboard or Send/Get manually. Handle denied, unavailable, oversized, interrupted and canceled transfers. Distinguish 64 KiB plain-text protocol from chunked transfer up to 32 MiB. Sound and volume, dynamic resolution, HDR and display support are machine-specific. Explain when resolution cannot change.
 - Connection Details includes route, engine, RTT, recovery, connect time, streams, dimensions, receiving/presented frames, decode and frame-stage latency percentiles. Keep connection-only metrics empty until ready.
 
+The Machine card checks status as soon as it opens. Preview starts only when requested, because even a view-only VNC connection may displace someone already watching. The preview has no remote input surface. Opening a second machine parks the earlier window until its viewer explicitly resumes.
+
 ## Share this Mac
 
 Indicate Screen Sharing active, display and viewer, control state and Stop Sharing in menu bar. Validate requesting session before capture, arbitrate ownership, follow attached displays, support virtual display sizing and Retina, cursor and audio streams. Recover stalled capture and relinquish input, sleep assertions and temporary displays on end. No global viewer chord.

@@ -125,8 +125,8 @@ pub fn State.change_workspace(mut s: State) {
 }
 
 /// The workspace in the window and the machine it is on, which can be gone from the list.
+// Independent: the viewer can be busy on a different machine regardless of this workspace’s machine.
 @derive(Copy) pub struct Subject {
-    // Independent: preview depends on the viewer in another window or pane, even for a known machine.
     pub can_preview: bool = true
     pub workspace: view client.workspaces.Workspace, pub machine: Option<view client.workspaces.Machine>
 }
