@@ -1,4 +1,9 @@
-import { findKnownModel, highestThinkingLevel, sanitizeModelValue } from "@codevisor/agent-runtime"
+import {
+  findKnownModel,
+  highestThinkingLevel,
+  offeredConfigValues,
+  sanitizeModelValue
+} from "@codevisor/agent-runtime"
 import type { CanonicalModeId, SessionConfigOption, SessionModeState } from "@codevisor/api"
 
 import type { CodexModel, CodexSession } from "./session.js"
@@ -102,6 +107,40 @@ export const configOptionsFor = (session: CodexSession): ReadonlyArray<SessionCo
     })
   }
   return options
+}
+
+export const applyCodexChoice = (session: CodexSession, configId: string, value: string): void => {
+  if (configId === "model") {
+    session.currentModel = value
+    const model = currentCodexModelFor(session)
+    if (
+      model !== undefined &&
+      (session.currentEffort === undefined || !model.efforts.includes(session.currentEffort))
+    ) {
+      session.currentEffort = model.defaultEffort
+    }
+    session.currentSpeed = undefined
+  } else if (configId === "effort") {
+    session.currentEffort = value
+  } else if (configId === "speed") {
+    session.currentSpeed = value === "fast" ? "fast" : "standard"
+  } else {
+    throw new Error(`Unknown config option: ${configId}`)
+  }
+}
+
+export const restoreCodexChoices = (
+  session: CodexSession,
+  saved: Readonly<Record<string, string>>
+): void => {
+  for (const id of ["model", "effort", "speed"]) {
+    const value = saved[id]
+    if (value === undefined) continue
+    const option = configOptionsFor(session).find((candidate) => candidate.id === id)
+    if (option !== undefined && offeredConfigValues(option).has(value)) {
+      applyCodexChoice(session, id, value)
+    }
+  }
 }
 
 export const effectiveSpeed = (session: CodexSession): "standard" | "fast" | undefined => {

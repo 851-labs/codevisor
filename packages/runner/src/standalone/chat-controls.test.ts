@@ -151,7 +151,6 @@ it.each([true, false])(
     expect(recover).toHaveBeenCalledExactlyOnceWith("chat", "first")
     expect(agent.calls).toEqual([
       "create codex " + cwd,
-      "config agent-1 model selected",
       "mode agent-1 plan",
       "goal agent-1 paused",
       ...(edit ? ["mode agent-1 agent"] : []),

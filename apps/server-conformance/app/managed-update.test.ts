@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { expect, it, onTestFinished, vi } from "vitest"
 
-import { interruptible } from "../runner/codex-scripts.mjs"
+import { interruptible, models } from "../runner/codex-scripts.mjs"
 import {
   calling,
   environmentOf,
@@ -142,33 +142,72 @@ it("refuses updates that aren't meant for it and leaves everything running", asy
   expect((await calling(() => machine.first.url).get("/v1/health")).status).toBe(200)
 })
 
-it("carries a running turn across an update", async () => {
-  const machine = await updatableSandbox({
-    ...greeting(),
-    turns: { ...greeting().turns, ...interruptible.turns }
-  })
-  const chat = machine.chats.newChat()
-  await machine.send(chat, chat.start)
-  await machine.prompt(chat, "long")
-  await vi.waitFor(
-    () => expect(machine.logOf("codex").some(({ method }) => method === "turn/start")).toBe(true),
-    PATIENCE
-  )
+const low = { model: "gpt-a", effort: "low", serviceTier: "default" }
+const fast = { model: "gpt-a", effort: "medium", serviceTier: "priority" }
+const remaining = models.filter(({ model }) => model !== "gpt-a")
+const withoutLow = models.map((model) =>
+  model.model === "gpt-a"
+    ? { ...model, supportedReasoningEfforts: [{ reasoningEffort: "medium" }] }
+    : model
+)
 
-  const answered = await machine.activate(machine.stage())
-  expect(answered).toEqual({ code: 0, output: "" })
-  await turnsEnded(chat)
-  const asked = machine
-    .logOf("codex")
-    .flatMap(({ method, params }) => (method === "turn/start" ? [params.input] : []))
-  expect(asked).toEqual([[expect.objectContaining({ text: "long" })], []])
-  const turns = chat.events.flatMap(({ payload }) =>
-    payload["turnState"] === undefined
-      ? []
-      : [[payload["turnId"], payload["turnState"], payload["stopReason"]]]
-  )
-  expect(turns).toEqual([
-    ["turn-1", "started", undefined],
-    ["turn-1", "ended", "end_turn"]
-  ])
-})
+it.each([
+  { name: "Low", picks: { effort: "low" }, before: low, after: low, offered: models },
+  { name: "Fast", picks: { speed: "fast" }, before: fast, after: fast, offered: models },
+  {
+    name: "removed effort",
+    picks: { effort: "low" },
+    before: low,
+    after: { ...low, effort: "medium" },
+    offered: withoutLow
+  },
+  {
+    name: "removed model",
+    picks: { effort: "low" },
+    before: low,
+    after: { model: "gpt-b", effort: "high", serviceTier: undefined },
+    offered: remaining
+  }
+])(
+  "carries a running turn across an update with $name",
+  async ({ picks, before, after, offered }) => {
+    const script = {
+      ...greeting(),
+      model: "gpt-b",
+      turns: { ...greeting().turns, ...interruptible.turns }
+    }
+    const machine = await updatableSandbox(script)
+    const chat = machine.chats.newChat({ configSelections: { ...picks, model: "gpt-a" } })
+    chat.modeId = "agent"
+    await machine.send(chat, chat.start)
+    await machine.prompt(chat, "long")
+    await vi.waitFor(
+      () => expect(machine.logOf("codex").some(({ method }) => method === "turn/start")).toBe(true),
+      PATIENCE
+    )
+
+    writeFileSync(join(machine.base, "codex.json"), JSON.stringify({ ...script, models: offered }))
+    const answered = await machine.activate(machine.stage())
+    expect(answered).toEqual({ code: 0, output: "" })
+    await turnsEnded(chat)
+    const asked = machine
+      .logOf("codex")
+      .flatMap(({ method, params }) => (method === "turn/start" ? [params] : []))
+    expect(asked.map(({ input }) => input)).toEqual([
+      [expect.objectContaining({ text: "long" })],
+      []
+    ])
+    expect(
+      asked.map(({ model, effort, serviceTier }) => ({ model, effort, serviceTier }))
+    ).toStrictEqual([before, after])
+    const turns = chat.events.flatMap(({ payload }) =>
+      payload["turnState"] === undefined
+        ? []
+        : [[payload["turnId"], payload["turnState"], payload["stopReason"]]]
+    )
+    expect(turns).toEqual([
+      ["turn-1", "started", undefined],
+      ["turn-1", "ended", "end_turn"]
+    ])
+  }
+)
