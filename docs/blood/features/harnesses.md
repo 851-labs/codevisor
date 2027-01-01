@@ -38,6 +38,17 @@ An entry in the server catalog can be enabled by default even if the machine has
 never installed it. Look Again rescans each reachable machine. It sits above the
 catalog because a long list of uninstalled agents hid the action below the fold.
 
+## Providers and profiles
+
+Manage Providers opens on the selected machine. In OpenCode it also belongs to the
+active profile. Each profile keeps its own sign-ins. Search by name or provider ID,
+choose a method, then answer the questions the provider asks. Entering a new key
+for an existing connection replaces the saved key. Removal needs confirmation.
+
+Some versions of OpenCode repeat the code prompt while checking the answer.
+Settings checks that attempt again until it finishes. A late reply cannot replace
+the provider list for another profile.
+
 ## Left
 
 - [ ] (S) Cancelling browser sign-in can leave a signed-out New Account. Let me retry without another empty account.
@@ -47,8 +58,6 @@ catalog because a long list of uninstalled agents hid the action below the fold.
 - [ ] (S) Retry a file that fails to start and check that I see the machine’s explanation.
 - [ ] (S) Uninstall a harness everywhere after a question that says that chats and accounts stay.
 - [ ] (S) Know where a harness comes from: part of Codevisor, a desktop app, a package manager or a file, and copy the command when I have to install it myself.
-- [ ] (L) Connect providers to OpenCode and Pi: search the list, choose how to sign in, answer each question, replace or remove a key.
-- [ ] (M) Keep several profiles of OpenCode: add, rename, switch and remove one, each with its own providers.
 - [ ] (S) See sign-ins that came from a file and count on all machines beside those of one machine, and why a file didn't work.
 - [ ] (S) Be offered the chats that I had with an agent before Codevisor when I add a project, with Import or Not Now. This waits for client-projects.
 - [ ] (M) The page beside the Swift one in light and dark: the list, one harness and its accounts.

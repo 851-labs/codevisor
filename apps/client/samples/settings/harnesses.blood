@@ -65,6 +65,7 @@ pub fn harnesses_of(machine: client.workspaces.MachineId) -> Result<Vec<client.h
 priv const WORK_TURNS: u64 = 90
 priv const ANSWER_TURNS: u64 = 1
 priv struct HarnessWorld {
+    connected: Vec<client.harnesses.Site> = []
     last_id: u64 = 0
     turn: u64 = 0
     machines: Vec<(client.workspaces.MachineId, Vec<client.harnesses.Harness>)> = []
@@ -107,6 +108,33 @@ pub layer Harnesses: client.harnesses.HarnessService {
             id
         }
     }
+    fn provider(site: client.harnesses.Site, request: client.harnesses.ProviderRequest) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            if request is .Remove(_) { w.connected.retain { one => one != site } }
+            if request is .BeginOpenCode(_, _) | .Answer(_, _) && !w.connected.contains(site) {
+                w.connected.push(site.clone())
+            }
+            let saved: client.harnesses.Credential = if w.connected.contains(site) { .Saved("Connected") } else { .Missing }
+            let reply: client.harnesses.ProviderReply = match request {
+                .List => .Providers([client.harnesses.Provider {
+                    id: "sample", name: "Sample", credential: saved
+                    methods: [if site.catalog is .Pi { client.harnesses.Route.Pi(.ApiKey) }
+                        else { client.harnesses.Route.OpenCode(api.OpenCodeAuthMethod {
+                            id: "key", type_: .Api, label: "API Key", prompts: []
+                        }) }]
+                }])
+                .BeginPi(_, _) => .Pi(api.PiAuthProviderFlow {
+                    id: "demo", provider_id: "sample", state: .Waiting
+                    prompt: .Some(api.PiAuthPrompt { id: "key", type_: .Secret, message: "API Key", options: [] })
+                })
+                .Stop(_) => .Stopped
+                .Check(_, _) | .Answer(_, _) | .BeginOpenCode(_, _) | .Remove(_) => .Changed
+            }
+            w.at(ANSWER_TURNS, .Tell(.Provider(id, .Ok(move reply))))
+            id
+        }
+    }
     fn rescan(_machine: client.workspaces.MachineId) -> core.RequestId {
         world.with { mut w =>
             let id = w.ask()
@@ -137,6 +165,9 @@ pub layer Harnesses: client.harnesses.HarnessService {
             let id = w.ask()
             w.change(machine, harness) { mut h => match deed {
                 .Install(_) => h.program = .Working(.Installing), .Update => h.program = .Working(.Updating)
+                .AddProfile(label) => h.accounts.push(client.harnesses.Account {
+                    name: label.clone(), id: "profile ${h.accounts.len()}", can_remove: true
+                })
                 .Check | .CheckUpdates => {}
                 .Rename(account, name) => for a in mut h.accounts { if a.id == account { a.name = name.clone() } }
                 .Use(account) => for a in mut h.accounts { a.is_used = a.id == account }
@@ -204,6 +235,11 @@ priv fn HarnessWorld.run_turn(mut w: HarnessWorld) -> Vec<client.harnesses.Event
             .Tell(event) => out.push(move event)
             .Finish { machine, harness, work } => {
                 w.change(machine, harness) { mut h =>
+                    if harness == "opencode" && h.accounts.is_empty() && !(work is .Uninstalling) {
+                        h.accounts.push(client.harnesses.Account {
+                            id: "default", name: "Default", is_used: true, can_remove: false
+                        })
+                    }
                     h.program = if work is .Uninstalling { .Missing { ways: [] } } else {
                         .Installed { version: "1.9.0", update: .None }
                     }

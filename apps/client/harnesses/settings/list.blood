@@ -104,7 +104,7 @@ fn Known.work_on(
     if ask is .Failed(_) { return .None }
     match deed {
         .Install(_) => .Some(.Installing), .Update => .Some(.Updating)
-        .Check | .CheckUpdates | .Rename(_, _) | .Use(_) | .SignOut(_) | .Remove(_) => .None
+        .AddProfile(_) | .Check | .CheckUpdates | .Rename(_, _) | .Use(_) | .SignOut(_) | .Remove(_) => .None
     }
 }
 fn work_words(work: client.harnesses.Work) -> str {
