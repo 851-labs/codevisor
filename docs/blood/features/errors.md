@@ -15,7 +15,6 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
 - [ ] (M) On Linux, show where the released app crashed, including on machines without optional debugging libraries.
 - [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory.
-- [ ] (M) If I was offline at restart, retry the report when I reconnect without losing a later crash.
 - [ ] (M) On Mac and Windows, show support where a window stopped responding for five seconds. Leave an idle window alone. (waits for client-mac and Windows testing)
 - [ ] (M) Keep the trace readable if I install an update before reopening the app.
 - [ ] (S) Report a failure to relaunch after an update. (waits for updater)
