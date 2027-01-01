@@ -24,16 +24,20 @@
 5.6 key escape
 5.7 settle
 5.7 press Earlier work 0
-5.8 settle
-5.8 press Message
-5.8 type Does search find them?
-# The last character arrives at 6.43, 30 ms per character.
-6.5 settle
-6.5 mark stream
-6.5 key enter
-8.5 settle
-8.5 move 600 400
-8.5 mark read
-8.5 wheel 0 3000 1.0
+# Let the working indicators leave the screen so the final idle measurement has no ongoing activity.
+5.9 move 130 400
+6.0 wheel 0 -1200 0.2
+6.4 settle
+6.4 press Message
+6.4 type Does search find them?
+# The last character arrives at 7.03, 30 ms per character.
+7.1 settle
+7.1 mark stream
+7.1 key enter
+# The sample writes four bytes per turn. Leave room for all 89 turns on software rendering.
+11.1 settle
+11.1 move 600 400
+11.1 mark read
+11.1 wheel 0 3000 1.0
 # The scroller fades a moment after the last movement.
-11.6 settle
+14.2 settle
