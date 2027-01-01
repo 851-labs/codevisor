@@ -6,6 +6,7 @@ pub enum State {
     Open(client.workspaces.MachineId, Page)
 }
 pub enum Page {
+    Git(Clone)
     Queued(Task)
     Waiting(Task, core.RequestId)
     Failed(Task, str)
@@ -30,6 +31,7 @@ pub enum Task {
     Add(str)
 }
 pub enum Msg {
+    Clone, Git(CloneMsg)
     Open, Cancel, Host(client.workspaces.MachineId), Recent, Browse, Parent, Home, Hidden
     Pick(kit.ComboPanelMsg), Choose, Go, New, Type(str), Submit, Retry, Back
     Focus(ui.Id), Asked(core.RequestId), Event(client.projects.Event)
@@ -37,6 +39,9 @@ pub enum Msg {
 pub struct Added { pub machine: client.workspaces.MachineId, pub project: api.Project }
 
 pub fn State.ask(s: State) -> Option<Msg> needs { client.projects.Projects } {
+    if s is .Open(machine, .Git(.Queued(_, request))) {
+        return .Some(.Asked(client.projects.Projects.ask(machine, .Git(request.clone()))))
+    }
     let .Open(machine, .Queued(task)) = s else { return .None }
     let request: client.projects.Request = match task {
         .Recent => .Recent

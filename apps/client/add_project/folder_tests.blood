@@ -16,3 +16,12 @@ test "an unreadable path keeps the exact input and parent for editing" {
     let state = task.answer(.Folder(.Err(.Refused { status: 403, message: "Permission denied" })))
     assert state is .Failed(.Go(before, text), _) && text == "/work/private" && before.hidden && before.path == "/work"
 }
+
+test "the repository URL determines the sign-in host and never takes an embedded password" {
+    assert host("https://example.com/team/project.git") == .Some("example.com")
+    assert host("git@example.com:team/project.git") == .Some("example.com")
+    assert host("ssh://git@example.com/team/project.git") == .Some("example.com")
+    assert host("https://user:password@example.com/team/project.git") is .None
+    assert host("https://example.com/team/project.git?token=sample") is .None
+    assert host("relative") is .None
+}

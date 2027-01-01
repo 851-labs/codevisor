@@ -31,10 +31,10 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
         kit.button(mut v, "cancel", "Cancel", kit.Button { role: .Ghost }, p, .Cancel)
     }
 }
-priv fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
+fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
     v.text(text, text, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
 }
-priv fn primary(mut v: ui.View<Msg>, title: str, enabled: bool, p: kit.Palette, move msg: Msg) {
+fn primary(mut v: ui.View<Msg>, title: str, enabled: bool, p: kit.Palette, move msg: Msg) {
     let look = kit.Button { role: .Primary, state: kit.ControlState { is_enabled: enabled } }
     kit.button(mut v, "primary", title, look, p, move msg)
 }
@@ -46,6 +46,7 @@ priv fn panel(mut v: ui.View<Msg>, s: kit.ComboPanelState, menu: kit.ComboMenu, 
 }
 priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     match page {
+        .Git(state) => state.draw(w, p, mut v)
         .Queued(task) | .Waiting(task, _) => {
             let text = match task {
                 .Recent => "Finding recent folders…", .List(_, _) | .Go(_, _) => "Opening folder…"
@@ -64,6 +65,7 @@ priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             if menu.options.is_empty() { note(mut v, "No Recent Folders", p) } else { panel(mut v, s, menu, w, p) }
             v.row("footer", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
                 kit.button(mut v, "browse", "Choose Folder…", kit.Button {}, p, .Browse)
+                kit.button(mut v, "clone", "Clone Repository…", kit.Button {}, p, .Clone)
                 v.rect("space", ui.Box { w: .Fill })
                 primary(mut v, "Add", !menu.selected.is_empty(), p, .Submit)
             }

@@ -1,0 +1,123 @@
+namespace client.add_project
+
+pub struct Repository { priv url: str = "", priv name: str = "" }
+pub enum Clone {
+    Editing(Repository)
+    Queued(Repository, client.projects.Git)
+    Waiting(Repository, client.projects.Git, core.RequestId)
+    SignIn(Repository, str)
+    Authorizing(Repository, api.GitAuthFlow)
+    Copying(Repository, str, Option<api.ProjectCloneProgress>)
+    Failed(Repository, str)
+}
+pub enum CloneMsg { Url(str), Name(str), Start, Login, Copy, Check(str), Edit }
+
+fn host(url: str) -> Option<str> {
+    let source = std.text.trim(url)
+    let path = source.strip_prefix("https://") ?? source.strip_prefix("ssh://git@") ?? source.strip_prefix("git@")
+        ?? return .None
+    let sep = if source.starts_with("git@") { ":" } else { "/" }
+    let at = path.find(sep) ?? return .None
+    if at == 0 || at + 1 == path.len() || path.contains("@") || path.contains("?") || path.contains("#")
+        || path.contains(" ") || path.contains("\n") { return .None }
+    let host = path[..at]
+    if host.contains("/") || host.contains(":") { return .None }
+    .Some(host.clone())
+}
+fn Repository.begin(r: Repository) -> Clone {
+    if host(r.url) is .None { return .Failed(r.clone(), "Enter an HTTPS or SSH repository URL without credentials.") }
+    if !r.name.is_empty() && !valid(.Name(r.name.clone())) {
+        return .Failed(r.clone(), "Use a single folder name for the clone.")
+    }
+    .Queued(r.clone(), .Access(std.text.trim(r.url).clone()))
+}
+priv fn Repository.clone_request(r: Repository) -> Clone {
+    let name = std.text.trim(r.name)
+    let body = api.CreateProjectFromGitRequest {
+        url: std.text.trim(r.url).clone(), name: if name.is_empty() { .None } else { .Some(name.clone()) }
+    }
+    .Queued(r.clone(), .Clone(move body))
+}
+fn clone_step(move s: Clone, move m: CloneMsg, mut c: ui.Cmds<Msg>) -> Clone {
+    match (move s, move m) {
+        (.Editing(r), .Url(t)) => { r.url = move t; .Editing(move r) }
+        (.Editing(r), .Name(t)) => { r.name = move t; .Editing(move r) }
+        (.Editing(r), .Start) | (.Failed(r, _), .Start) => r.begin()
+        (.SignIn(r, host), .Login) => .Queued(move r, .Login(move host))
+        (.Authorizing(r, flow), .Copy) => {
+            if flow.user_code is .Some(code) { c.copy_text(code.clone()) }
+            .Authorizing(move r, move flow)
+        }
+        (.Authorizing(r, flow), .Check(id)) => {
+            if flow.id == id { .Queued(move r, .Attempt(move id)) } else { .Authorizing(move r, move flow) }
+        }
+        (.Copying(r, job, progress), .Check(id)) => {
+            if id == job { .Queued(move r, .Check(move id)) } else { .Copying(move r, move job, move progress) }
+        }
+        (.Failed(r, _), .Edit) | (.SignIn(r, _), .Edit) => .Editing(move r)
+        (old, _) => move old
+    }
+}
+fn Repository.receive(r: Repository, answer: client.projects.GitAnswer, mut c: ui.Cmds<Msg>) -> Clone {
+    match answer {
+        .Access(.Ok(access)) => {
+            if access.ok { return r.clone_request() }
+            if access.code is .Some(.AuthFailed) | .Some(.RepoNotFound) {
+                return .Queued(r.clone(), .Status(host(r.url) ?? ""))
+            }
+            if access.code is .Some(.DiskFull) { return .Failed(r.clone(), "The machine is out of disk space.") }
+            .Failed(r.clone(), "Couldn’t access the repository. Check the URL and the machine’s connection.")
+        }
+        .Status(.Ok(status)) => {
+            if !status.supported { return .Failed(r.clone(), "Sign-in isn’t supported on this Git host.") }
+            if status.signed_in { return .Failed(r.clone(), "Check the repository name and your access to it.") }
+            .SignIn(r.clone(), status.host.clone())
+        }
+        .Login(.Ok(flow)) => match flow.state {
+            .Complete => r.clone_request()
+            .Starting | .Waiting => {
+                c.after(std.time.millis(1000), .Git(.Check(flow.id.clone())))
+                .Authorizing(r.clone(), flow.clone())
+            }
+            .Cancelled | .Error | .Unrecognized(_) => .Failed(r.clone(), "Sign-in didn’t finish. Try again.")
+        }
+        .Clone(.Ok(.Running(id, progress))) => {
+            c.after(std.time.millis(1000), .Git(.Check(id.clone())))
+            .Copying(r.clone(), id.clone(), progress.clone())
+        }
+        .Clone(.Err(why)) => {
+            // Never quote output from Git. It can contain credentials.
+            let error = std.text.lower(why.message())
+            let reason = if error.contains("disk") || error.contains("no space") { "The machine is out of disk space." }
+                else if error.contains("exists") { "The target already exists. Choose the folder or change the name." }
+                else { "Couldn’t clone this repository. Check the address and permissions." }
+            .Failed(r.clone(), reason)
+        }
+        .Login(.Err(_)) | .Status(.Err(_)) => .Failed(r.clone(), "Couldn’t sign in on this machine.")
+        .Access(.Err(_)) => .Failed(r.clone(), "Couldn’t check access to this repository.")
+        .Clone(.Ok(.Done(_))) => .Editing(r.clone())
+    }
+}
+
+/// Only structured progress leaves the adapter. Git's output can contain credentials.
+pub fn State.observe(mut s: State, update: client.workspaces.MachineUpdate) {
+    let .Open(machine, .Git(.Copying(r, id, _))) = s else { return }
+    if update is .Missed { machine: changed } && changed == machine {
+        s = .Open(machine.clone(), .Git(.Queued(r.clone(), .Check(id.clone()))))
+        return
+    }
+    let .Event { machine: changed, event } = update else { return }
+    if changed != machine { return }
+    if event.kind is .ProjectCreated && event.subject_id == id {
+        s = .Open(machine.clone(), .Git(.Queued(r.clone(), .Check(id.clone()))))
+        return
+    }
+    if !(event.kind is .ProjectSetup) { return }
+    let progress = event.payload.read<api.ProjectSetupUpdate>() ?? return
+    if progress.project_id != id { return }
+    if progress.state is .Completed | .Failed {
+        s = .Open(machine.clone(), .Git(.Queued(r.clone(), .Check(id.clone()))))
+    } else if progress.progress is .Some(amount) {
+        s = .Open(machine.clone(), .Git(.Copying(r.clone(), id.clone(), .Some(amount.clone()))))
+    }
+}

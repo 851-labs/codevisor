@@ -6,6 +6,15 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added>
     if m is .Host(host) { s = .Open(host.clone(), .Queued(.Recent)); return .None }
     if m is .Cancel { s = .Closed; return .None }
     if m is .Event(e) {
+        if s is .Open(machine, .Git(.Waiting(r, _, id))) && e.id == id && e.answer is .Git(answer) {
+            if answer is .Clone(.Ok(.Done(p))) {
+                let result = Added { machine: machine.clone(), project: p.clone() }
+                s = .Closed
+                return .Some(result)
+            }
+            s = .Open(machine.clone(), .Git(r.receive(answer, mut c)))
+            return .None
+        }
         let .Open(machine, .Waiting(task, id)) = s else { return .None }
         if id != e.id { return .None }
         if e.answer is .Added(.Ok(p)) {
@@ -18,7 +27,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added>
     }
     if s is .Open(_, _) {
         let old = std.mem.replace(mut s, .Closed)
-        if move old is .Open(machine, page) { s = .Open(move machine, page.next(move m, mut c)) }
+        if move old is .Open(machine, page) { s = .Open(move machine, next_page(move page, move m, mut c)) }
     }
     .None
 }
@@ -48,13 +57,16 @@ fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
         }
         .Added(.Err(why)) | .Recent(.Err(why)) | .Created(.Err(why)) | .Folder(.Err(why)) =>
             .Failed(task.clone(), why.message())
-        .Added(.Ok(_)) | .Listed(_) | .Scratch(_) | .Worktree(_) | .Started(_) =>
+        .Git(_) | .Added(.Ok(_)) | .Listed(_) | .Scratch(_) | .Worktree(_) | .Started(_) =>
             .Failed(task.clone(), "The machine returned an unexpected answer.")
     }
 }
 priv fn browse(f: Folder) -> Page { .Browse(f.clone(), kit.ComboPanelState.new()) }
-priv fn Page.next(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
+priv fn next_page(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
     match (move page, move m) {
+        (_, .Clone) => .Git(.Editing(Repository {}))
+        (.Git(state), .Git(m)) => .Git(clone_step(state.clone(), m.clone(), mut c))
+        (.Git(.Queued(r, g)), .Asked(id)) => .Git(.Waiting(move r, move g, id))
         (.Queued(task), .Asked(id)) => .Waiting(move task, id)
         (.Failed(task, _), .Retry) => .Queued(move task)
         (.Failed(.Go(f, text), _), .Back) => .Enter(move f, .Path(move text))

@@ -563,3 +563,25 @@ test "adding a folder on the selected machine keeps the draft" {
         assert d.shows("Message") && d.shows("Send")
     }
 }
+
+test "clone access, a sign-in code and a background result all keep the same target" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Run("project.new"))
+    d.click("This Mac")
+    provide { client.samples.Everything } {
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.click("Clone Repository…")
+        d.type_text("https://example.com/team/private.git")
+        d.click("Clone")
+        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.click("Sign In")
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Copy Code") && d.shows("DEMO-CODE")
+        d.advance_ms(1200)
+        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Cloning repository…")
+        d.advance_ms(1200)
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Message") && d.shows("Project")
+    }
+}

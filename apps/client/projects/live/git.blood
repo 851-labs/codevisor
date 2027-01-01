@@ -1,0 +1,36 @@
+namespace client.projects.live
+
+fn git_request(q: client.projects.Git) -> api.Request {
+    match q {
+        .Access(url) => api.post_projects_clone_access(api.CheckProjectCloneAccessRequest { url: url.clone() })
+        .Status(host) => {
+            let r = api.get_git_auth_status()
+            r.add_query("host", host)
+            r
+        }
+        .Login(host) => api.post_git_auth_login(api.StartGitAuthRequest { host: host.clone() })
+        .Attempt(id) => api.get_git_auth_login(id)
+        .Clone(body) => api.post_projects_from_git(body, api.PostProjectsFromGitQuery { background: .Some("1") })
+        .Check(id) => api.get_projects_from_git(id)
+    }
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Running {
+    clone_id: str
+    @std.Json(omit_empty: true) progress: Option<api.ProjectCloneProgress> = .None
+}
+fn git_answer(q: client.projects.Git, reply: api.Reply) -> client.projects.GitAnswer {
+    match q {
+        .Access(_) => .Access(reply.read())
+        .Status(_) => .Status(reply.read())
+        .Login(_) | .Attempt(_) => .Login(reply.read())
+        .Clone(_) | .Check(_) => {
+            let running: Result<Running, api.Failure> = reply.read()
+            if move running is .Ok(job) { return .Clone(.Ok(.Running(move job.clone_id, move job.progress))) }
+            let project: Result<api.Project, api.Failure> = reply.read()
+            match move project {
+                .Ok(p) => .Clone(.Ok(.Done(move p)))
+                .Err(why) => .Clone(.Err(move why))
+            }
+        }
+    }
+}

@@ -120,6 +120,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
+                .Git(g) => .Git(sample_git(g, machine.text))
                 .Recent => .Recent(.Ok([api.ProjectRecommendation {
                     name: "orchard", path: "/sample/orchard", session_count: 2
                 }]))
@@ -167,4 +168,26 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
         result
     }
     fn take_events() -> Vec<client.projects.Event> { queue.with { mut q => std.mem.take(mut q.events) } }
+}
+
+priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitAnswer {
+    match g {
+        .Access(url) => {
+            let private_repo = url.contains("private")
+            .Access(.Ok(api.ProjectCloneAccess {
+                ok: !private_repo, code: if private_repo { .Some(.AuthFailed) } else { .None }
+            }))
+        }
+        .Status(host) => .Status(.Ok(api.GitHostAuthStatus {
+            host: host.clone(), cli_installed: true, supported: true, signed_in: false
+        }))
+        .Login(host) => .Login(.Ok(api.GitAuthFlow {
+            id: "sample", host: host.clone(), provider: .Github, state: .Waiting, user_code: .Some("DEMO-CODE")
+        }))
+        .Attempt(id) => .Login(.Ok(api.GitAuthFlow {
+            id: id.clone(), host: "example.com", provider: .Github, state: .Complete
+        }))
+        .Clone(body) => .Clone(.Ok(.Running(body.id.clone() ?? "sample", .None)))
+        .Check(_) => .Clone(.Ok(.Done(project("garden", machine))))
+    }
 }

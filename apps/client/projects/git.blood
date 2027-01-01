@@ -1,0 +1,14 @@
+/// A background clone can be checked again after a break in the event stream.
+namespace client.projects
+
+pub enum Git {
+    Access(str), Status(str), Login(str), Attempt(str)
+    Clone(api.CreateProjectFromGitRequest), Check(str)
+}
+pub enum Clone { Running(str, Option<api.ProjectCloneProgress>), Done(api.Project) }
+pub enum GitAnswer {
+    Access(Result<api.ProjectCloneAccess, api.Failure>)
+    Status(Result<api.GitHostAuthStatus, api.Failure>)
+    Login(Result<api.GitAuthFlow, api.Failure>)
+    Clone(Result<Clone, api.Failure>)
+}

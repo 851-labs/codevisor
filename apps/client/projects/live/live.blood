@@ -4,6 +4,7 @@ pub struct Question { priv request: client.projects.Request }
 impl client.calls.Question<client.projects.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.request {
+            .Git(g) => git_request(g)
             .List => api.get_projects()
             .Recent => api.get_projects_recommendations()
             .ListFolder(path, hidden) => {
@@ -29,6 +30,7 @@ impl client.calls.Question<client.projects.Event> for Question {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.projects.Event {
         let answer: client.projects.Answer = match q.request {
+            .Git(g) => .Git(git_answer(g, reply))
             .List => .Listed(reply.read())
             .Recent => .Recent(reply.read())
             .ListFolder(_, _) => .Folder(reply.read())
