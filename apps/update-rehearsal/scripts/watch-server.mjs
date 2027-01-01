@@ -128,5 +128,5 @@ function longestAndShortest() {
   const db = new DatabaseSync(join(data, "codevisor-server.sqlite"), { readOnly: true })
   const rows = db.prepare(CHATS_BY_LENGTH).all()
   db.close()
-  return { shortest: rows[0].id, longest: rows.at(-1).id }
+  return { shortest: String(rows[0].id), longest: String(rows.at(-1).id) }
 }
