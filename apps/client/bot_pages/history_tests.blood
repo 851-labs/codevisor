@@ -71,3 +71,36 @@ test "the page controls live preview even when two panes share the bot session" 
     s.page = .Thread("topic")
     assert s.visible_chat() is .None
 }
+
+test "attachment-only messages retain their files on both sides of the bot conversation" {
+    let image = api.AttachmentRef {
+        file_id: "image", name: "map.png", mime_type: "image/png", size_bytes: 42, kind: .Image
+    }
+    let m = api.BotMessage {
+        id: "m", session_id: "one", sequence: 4, sender: .User, text: "", created_at: "", attachments: .Some([image])
+    }
+    let .Prompt(prompt) = published_item(m) else { assert false; return }
+    assert prompt.attachments.len() == 1 && prompt.attachments[0].file_id == "image"
+    m.sender = .Bot
+    let .Turn(turn) = published_item(m) else { assert false; return }
+    assert turn.parts[0] is .Said(answer) && answer.attachments == prompt.attachments
+}
+
+test "refresh bridges a gap between the cache and the latest page while another reply arrives" {
+    let h = History<i64> { messages: [1, 2, 7], cursor: .Older(1) }
+    let first = core.RequestId.new(11)
+    h.sent(first)
+    h.insert(9, { n => n })
+    h.page(first, [7, 8, 9], true, { n => n })
+    assert h.request() is .Some(.Before(7))
+    let second = core.RequestId.new(12)
+    h.sent(second)
+    h.insert(10, { n => n })
+    h.page(second, [4, 5, 6], true, { n => n })
+    assert h.request() is .Some(.Before(4))
+    let last = core.RequestId.new(13)
+    h.sent(last)
+    h.page(last, [1, 2, 3], false, { n => n })
+    assert h.messages == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    assert h.read is .Ready && h.cursor is .End
+}

@@ -129,7 +129,7 @@ priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit
         kit.setup_card(mut v, "identity", w, p) { mut v =>
             let first = kit.FormRow { title: "Name", is_first: true, w }
             kit.form_row(mut v, "name", first, p) { mut v =>
-                let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name" }
+                let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name", is_plain: true }
                 kit.text_field(mut v, "value", "Bot name", f.name, field, p) { move t => .Editor(.Name(move t)) }
             }
             let row = kit.FormRow { title: "Machine", w }

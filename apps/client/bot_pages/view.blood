@@ -23,9 +23,9 @@ pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             let project = a.project ?? "Loading project…"
             note(mut v, "project", "$project · ${a.harness}", p)
             let status = match a.attention {
-                .Working => "Working…", .Question => "Needs your answer", .Approval => "Needs your approval"
+                .Working => "Working…", .Question => "Needs your input", .Approval => "Needs your approval"
                 .None => "Ready"
-                .Failed { reason } => "Failed · $reason", .Unread => "Unread"
+                .Failed { .. } => "Something went wrong", .Unread => "Unread"
             }
             note(mut v, "status", status, p)
         }

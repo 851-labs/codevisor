@@ -39,20 +39,8 @@ fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
 fn items_of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Vec<client.chats.Item> {
     [item_of(i, page.pending_question, wall_ms) for i in page.items]
 }
-fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment> {
-    let attachments: Vec<client.chats.Attachment> = []
-    if refs is .Some(files) {
-        for file in files {
-            attachments.push(client.chats.Attachment {
-                file_id: file.file_id.clone(), name: file.name.clone(), mime_type: file.mime_type.clone()
-                size_bytes: file.size_bytes, kind: file.kind.clone()
-            })
-        }
-    }
-    attachments
-}
 priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wall_ms: i64) -> client.chats.Item {
-    let attachments = files_of(i.attachments)
+    let attachments = client.chats.files_of(i.attachments)
     let more = remaining_text(i.text, i.text_resource)
     if i.role is .User {
         return .Prompt(client.chats.Prompt {
@@ -234,7 +222,7 @@ priv fn Record.take_prompt(
     let n = r.items.len()
     let splits = !next.is_empty() && n > 0 && r.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.id != next
     if splits { r.end_turn(n - 1, .Ended { seconds: 0 }, mut changes) }
-    let attachments = files_of(said.attachments)
+    let attachments = client.chats.files_of(said.attachments)
     if said.attachments is .None && index_in(outgoing, id) is .Some(i) {
         attachments = outgoing[i].prompt.attachments.clone()
     }
@@ -345,7 +333,7 @@ priv fn Record.write(mut r: Record, mut turn: client.chats.Turn, said: Said) -> 
     })
     let changed = false
     if said.attachments is .Some(_) {
-        let files = files_of(said.attachments)
+        let files = client.chats.files_of(said.attachments)
         changed = current.attachments != files
         current.attachments = move files
     }

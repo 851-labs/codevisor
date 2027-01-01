@@ -31,8 +31,11 @@ pub fn State.draw(
 
 fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>) {
     let .Mounted(w, page) = move std.mem.replace(mut s.deck, .Cached) else { return }
-    let _ = cmds.scope({ (move x: client.pages.Msg) -> Msg => .Dock(move x) }) { mut c =>
+    let out = cmds.scope({ (move x: client.pages.Msg) -> Msg => .Dock(move x) }) { mut c =>
         page.on(move m, mut c)
+    }
+    if move out is .Some(.Preview(files, at, focus)) {
+        cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
     }
     s.deck = .Mounted(move w, move page)
 }
@@ -70,12 +73,23 @@ pub fn Pages.focus_toward(mut p: Pages, key: str, side: kit.dock.Side, mut cmds:
 }
 
 pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>, known: client.workspaces.Snapshot)
-    -> Vec<(str, Msg)> needs { client.pages.Services } {
+    -> Vec<(str, Msg)> needs { client.pages.Services, client.media.Library } {
     let out: Vec<(str, Msg)> = []
+    if selected is .Some(key) && p.current(key) is .Some(state) {
+        for pane in state.panes {
+            if pane.page != state.page { continue }
+            if move pane.chat.thumbnail(state.machine) is .Some(m) {
+                out.push((key.clone(), .Chat(pane.page.clone(), move m)))
+            }
+        }
+    }
     for item in mut p.pages {
         let shows = selected is .Some(key) && item.key == key && item.state.home()
         if !shows && !(item.state.deck is .Mounted(_, d) && d.pending_content()) { continue }
         let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        if shows {
+            for m in move page.thumbnails(w.machine) { out.push((item.key.clone(), .Dock(move m))) }
+        }
         let options = known.tab_options(w.machine, .Bot)
         for m in move page.ask(w, shows, options) { out.push((item.key.clone(), .Dock(move m))) }
         item.state.deck = .Mounted(move w, move page)
@@ -87,6 +101,17 @@ pub fn Pages.deliver_docks(p: Pages, mut events: Vec<client.contents.PaneEvent>)
     let out: Vec<(str, Msg)> = []
     for item in p.pages {
         if events.is_empty() { break }
+        for pane in item.state.panes {
+            let i: u64 = 0
+            while i < events.len() {
+                if events[i] is .Image(e) && pane.chat.expects_image(e.id) {
+                    let event = events.remove(i) catch { std.NotFound => break }
+                    if move event is .Image(image) {
+                        out.push((item.key.clone(), .Chat(pane.page.clone(), .Image(move image))))
+                    }
+                } else { i += 1 }
+            }
+        }
         if item.state.deck is .Mounted(_, page) {
             for m in move page.deliver(mut events) { out.push((item.key.clone(), .Dock(move m))) }
         }

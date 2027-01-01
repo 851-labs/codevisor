@@ -12,11 +12,11 @@ test "bot rows distinguish an unread preview, typing and the two ways a bot wait
     assert row.preview is .Some(.Typing) && row.subtitle == "Working…"
     session.attention = .Question
     describe(mut row, session)
-    assert row.preview is .Some(.Notice(.Orange)) && row.subtitle == "Needs your answer"
+    assert row.preview is .Some(.Notice(.Orange)) && row.subtitle == "Needs your input"
     session.attention = .Approval
     describe(mut row, session)
     assert row.preview is .Some(.Notice(.Orange)) && row.subtitle == "Needs your approval"
     session.attention = .Failed { reason: "Disconnected" }
     describe(mut row, session)
-    assert row.preview is .Some(.Notice(.Red)) && row.subtitle == "Failed · Disconnected"
+    assert row.preview is .Some(.Notice(.Red)) && row.subtitle == "Something went wrong"
 }

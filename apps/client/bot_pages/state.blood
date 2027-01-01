@@ -2,6 +2,7 @@ namespace client.bot_pages
 
 pub enum Msg {
     Dock(client.pages.Msg)
+    Preview(str, Vec<client.chats.Attachment>, i64, ui.Id)
     Published(Vec<api.BotMessage>), Refresh
     Chat(Page, client.conversation.Msg), Pick, Full, Agent(str), Open(str), Conversation, Older, Retry
     Sent(Target, core.RequestId)
@@ -32,6 +33,7 @@ pub fn State.new(machine: client.workspaces.MachineId, b: api.Bot) -> State {
 }
 fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Preview(_, _, _, _) => {} // The window owns Preview.
         .Dock(m) => s.on_dock(move m, mut cmds)
         .Published(messages) => {
             for message in move messages {

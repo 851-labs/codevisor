@@ -27,14 +27,12 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) Drag bots between groups and see an earlier order restored if a move is refused.
 - [ ] (M) See a request for input, an approval or a failure as it arrives, and a still working face with reduced motion.
-- [ ] (M) Retry a turn and scroll into older history without duplicates as new messages arrive.
+- [ ] (M) Retry a failed turn without sending the same request twice.
 - [ ] (S) See the bot’s face and name in the toolbar when the sidebar is hidden, with the same spacing and shadow as on Mac.
 - [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
 - [ ] (M) Set and change the instructions my bot follows.
 - [ ] (M) Rename my bot even when its harness is offline and keep my edits if saving fails.
-- [ ] (M) Preview and change the face, hat, glasses and their colors, remove accessories or cancel without losing other edits.
 - [ ] (M) Choose whether to move my agents when I fork a bot.
 - [ ] (S) See what deleting a bot loses, including unpushed work, and recover if deletion fails.
 - [ ] (M) Split, move and resize my bot chat and get my layout back after opening a thread or agent.
@@ -47,7 +45,9 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 On Linux a scratch server exercised creating a bot without projects, saving model options, renaming it and changing its hat, forking with a different model, archiving and restoring it, reopening the last bot, switching with the keyboard and returning to an open thread. The same run covered pinning, grouping, reordering, sending, stopping and reading. A reply sent through the server’s session messages route appeared as unread and cleared on opening. Like Swift the preview shows the most recent bot reply, even after a newer outgoing message.
 
-Swift comparisons cover the list, conversation, thread, New Bot, Edit Bot and Edit Mascot in both appearances. The sample model catalog differs by harness. The shared chat controls, mascot artwork and sheet spacing still differ.
+Dragging a bot between groups persisted after restart. The server returned the selected face, hat, glasses and colors after a save, and the accessories were gone after choosing None. Cancel restored the earlier selections. A reply with a picture loaded a thumbnail and opened the window’s Preview. A refresh after 52 messages caught up across a missing page while keeping the older cached rows. Refused moves and retrying failed saves still need fault testing.
+
+Swift comparisons cover the list, conversation, thread, New Bot, Edit Bot and Edit Mascot in both appearances. The sample model catalog differs by harness. The shared chat controls, accessory shapes and sheet spacing still differ. The 2× Linux pictures check the body against light and dark backgrounds. A working bot moves only while visible and with motion enabled.
 
 ## Swift references
 

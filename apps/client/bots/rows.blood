@@ -137,9 +137,9 @@ priv fn describe(mut row: kit.navigation.Item, x: client.workspaces.BotSession) 
     if !x.preview.is_empty() { row.subtitle = x.preview.clone() }
     match x.attention {
         .Working => { row.subtitle = "Working…"; row.preview = .Some(.Typing) }
-        .Question => { row.subtitle = "Needs your answer"; row.preview = .Some(.Notice(.Orange)) }
+        .Question => { row.subtitle = "Needs your input"; row.preview = .Some(.Notice(.Orange)) }
         .Approval => { row.subtitle = "Needs your approval"; row.preview = .Some(.Notice(.Orange)) }
-        .Failed { reason } => { row.subtitle = "Failed · $reason"; row.preview = .Some(.Notice(.Red)) }
+        .Failed { .. } => { row.subtitle = "Something went wrong"; row.preview = .Some(.Notice(.Red)) }
         .Unread => { row.preview = .Some(.Unread) }
         .None => {}
     }

@@ -220,6 +220,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .MoveCall(e, rect, size) => s.move_call(e, rect, size)
         .Voice(m) => s.voice_update(move m, cmds.now())
+        .Bots(.Talk(_, .Preview(machine, files, at, focus))) => s.preview_files(machine, files, at, focus, mut cmds)
         .Bots(.Call) => s.dial(cmds.now())
         .Bots(m) => {
             if m is .Answers(_) { s.feed.people_changed() }
