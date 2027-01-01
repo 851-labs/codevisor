@@ -8,6 +8,13 @@ pub struct Question { priv action: client.models.Request }
 impl client.calls.Question<client.models.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.action {
+            .Goal(chat, .Clear) => api.delete_session_goal(chat)
+            .Goal(chat, .Set(text)) => api.post_session_goal(chat, api.SetGoalRequest {
+                objective: .Some(text.clone()), status: .Some(.Active)
+            })
+            .Goal(chat, .Status(status)) => api.post_session_goal(chat, api.SetGoalRequest {
+                status: .Some(status.clone())
+            })
             .Skills(chat) => {
                 let request = api.Request.new(.Get, "/v1/composer-skills")
                 if chat is .Some(id) { request.add_query("sessionId", id) }
@@ -27,6 +34,7 @@ impl client.calls.Question<client.models.Event> for Question {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.models.Event {
         let answer: client.models.Answer = match q.action {
+            .Goal(_, _) => .Goal(reply.done())
             .Skills(_) => .Skills(reply.read<api.ComposerSkills>())
             .Session(_) => .Session(match move reply.read<Detail>() {
                 .Ok(detail) => .Ok(session_from(move detail)), .Err(why) => .Err(move why)
@@ -83,6 +91,7 @@ priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Fail
         }
         out.push(client.models.Harness {
             skills: cap.skills.clone()
+            goals: if cap.supports_goals == .Some(true) { .Supported } else { .Unavailable }
             id: h.id.clone(), title: h.name.clone(), options: move options
             accounts: move accounts, account: move account
         })

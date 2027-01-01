@@ -17,12 +17,14 @@ pub struct Layout {
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
     let look = ui.AreaLook {
         font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret: p.accent, bar: p.ink(0.4)
-        selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key, label: "Message"
-        hint: PROMPT.clone(), tabs_on: true, selection_text: s.copy_selection()
+        selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key
+        label: if s.editing_goal() { "Goal" } else { "Message" }
+        hint: if s.editing_goal() { "Describe the goal" } else { PROMPT.clone() }, tabs_on: true
+        selection_text: s.copy_selection()
     }
     let flow = s.editor.flow(look, w - PAD * 2.0, mut v)
-    let extra = if s.files.is_empty() { 0.0 } else { s.bar_height() }
-    extra += s.menu_height()
+    let extra = if s.files.is_empty() || s.editing_goal() { 0.0 } else { s.bar_height() }
+    extra += s.menu_height() + s.goal_height()
     if !s.quotes.shown.is_empty() { extra += 30.0 }
     Layout { w, extra, look: move look, flow: move flow }
 }
@@ -39,31 +41,39 @@ pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.hei
 pub fn State.draw(
     s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    if s.editor.focused && availability == .Running && !s.composing() {
+    if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
+    if !s.editing_goal() && s.editor.focused && availability == .Running && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
     v.glass_box("glass", p.glass(p.clamped_radius(RADIUS)), ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.on_drop { move event =>
-                if s.host is .Detached { return .Pass }
+                if s.host is .Detached || s.editing_goal() { return .Pass }
                 if event.items.any({ item => item.kind is .Words }) { return .Pass }
                 if event.phase is .Land { return .Send(.File(.Dropped(move event.items))) }
                 .Take
             }
+            let goal = s.goal_height()
+            if goal > 0.0 {
+                let w = c.w - PAD * 2.0
+                kit.place(mut v, "goal bar", ui.Rect.new(PAD, PAD + c.notice, w, 26.0)) { mut v =>
+                    s.goal_bar(w, availability, p, mut v)
+                }
+            }
             let menu = s.menu_height()
             if menu > 0.0 {
                 let w = c.w - PAD * 2.0
-                kit.place(mut v, "hints", ui.Rect.new(PAD, PAD + c.notice, w, menu)) { mut v =>
+                kit.place(mut v, "hints", ui.Rect.new(PAD, PAD + c.notice + goal, w, menu)) { mut v =>
                     s.menu_rows(w, p, mut v)
                 }
             }
             if !s.quotes.shown.is_empty() {
                 let w = c.w - PAD * 2.0
-                kit.place(mut v, "quotes", ui.Rect.new(PAD, PAD + c.notice + menu, w, 26.0)) { mut v =>
+                kit.place(mut v, "quotes", ui.Rect.new(PAD, PAD + c.notice + goal + menu, w, 26.0)) { mut v =>
                     s.draw_quotes(w, p, mut v)
                 }
             }
-            if !s.files.is_empty() {
+            if !s.editing_goal() && !s.files.is_empty() {
                 let w = c.w - PAD * 2.0
                 let box = ui.Rect.new(PAD, PAD + c.extra - s.bar_height(), w, s.bar_height())
                 kit.place(mut v, "attachments", box) { mut v =>
@@ -73,7 +83,7 @@ pub fn State.draw(
             s.draw_editor(c, h, p, mut v)
             let x = c.w - SIDE - PAD
             let y = h - SIDE - PAD
-            let words = !s.files.is_empty() || !std.text.trim(s.editor.text).is_empty()
+            let words = (!s.editing_goal() && !s.files.is_empty()) || !std.text.trim(s.editor.text).is_empty()
             let send = availability != .Running || words
             let room = x - PAD - 4.0 - if availability == .Running && send { SIDE + 4.0 } else { 0.0 }
             if s.usage is .Some(share) && room > 100.0 {
@@ -83,7 +93,7 @@ pub fn State.draw(
                 }
             }
             let left = PAD
-            if s.host is .Connected(_) {
+            if !s.editing_goal() && s.host is .Connected(_) {
                 let attach = kit.IconButton {
                     side: SIDE, role: .Ghost, opens_menu: true, symbol_size: 14.0, symbol_weight: ui.SYMBOL_MEDIUM
                 }
@@ -105,7 +115,8 @@ pub fn State.draw(
             }
             if send {
                 kit.place(mut v, "send", ui.Rect.new(x, y, SIDE, SIDE)) { mut v =>
-                    let enabled = words && s.files_ready() && availability != .Unavailable && !s.composing()
+                    let ready = s.editing_goal() || s.files_ready()
+                    let enabled = words && ready && availability != .Unavailable && !s.composing()
                     draw_main_button(if enabled { .Send } else { .None }, p, mut v)
                 }
             }
@@ -115,7 +126,8 @@ pub fn State.draw(
 priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let text = c.text_rect(h)
     if s.editor.text.is_empty() && !s.composing() {
-        let _ = v.paint_text(PROMPT, ui.PaintText { at: text, font: c.look.font, color: p.tertiary })
+        let prompt = if s.editing_goal() { "Describe the goal" } else { PROMPT }
+        let _ = v.paint_text(prompt, ui.PaintText { at: text, font: c.look.font, color: p.tertiary })
     }
     kit.place(mut v, "text", text) { mut v =>
         let field = v.scope_id().child("editor").child("text")

@@ -1,0 +1,72 @@
+namespace client.composer
+
+priv fn goal() -> client.chats.Goal {
+    client.chats.Goal { objective: "Run the suite", status: .Active, budget: .Some(200), used: 15 }
+}
+
+test "accepting slash goal parks the editor and Escape restores its text, caret and selection" {
+    let s = State.new()
+    let h = example("demo")
+    h.goals = .Supported
+    s.picker = .Ready(move h)
+    let c = ui.Cmds.new<Msg>()
+    s.observe_goal(.Some(goal()))
+    s.editor.focused = true
+    s.editor.reset("Before /go after")
+    s.editor.head = 10
+    s.editor.anchor = 10
+    s.find_suggestions()
+    assert s.suggestions is .Open(_, rows, _) && rows[0].title == "/goal"
+    s.suggest(.Accept, mut c)
+    assert s.editing_goal() && s.text() == "Run the suite"
+    s.editor.reset("New objective")
+    s.goal_msg(.Back, .Ready, mut c)
+    assert s.text() == "Before  after" && s.editor.head == 7
+    s.editor.anchor = 1
+    s.goal_msg(.Edit, .Ready, mut c)
+    s.goal_msg(.Back, .Ready, mut c)
+    assert s.editor.head == 7 && s.editor.anchor == 1
+}
+
+test "saving an objective never sends a prompt and a refusal leaves both editors intact" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.editor.reset("A draft")
+    s.edit_goal()
+    s.editor.reset("    ")
+    assert s.on(.SendPressed, .Ready, mut c) is .None && s.editing_goal()
+    s.editor.reset("Fix the tests")
+    assert s.on(.SendPressed, .Unavailable, mut c) is .None && s.editing_goal()
+    assert s.on(.SendPressed, .Ready, mut c) is .None && !s.editing_goal()
+    assert s.text() == "A draft" && s.goal is .Pending(change) && change.action is .Set("Fix the tests")
+    let id = core.RequestId.new(1)
+    let _ = s.on(.AskedGoal(id), .Ready, mut c)
+    s.editor.reset("Later draft")
+    s.goal_result(id, .Err(.Refused { status: 409, message: "Busy" }))
+    assert s.text() == "Later draft" && s.goal is .Failed(_, _)
+    s.goal_msg(.Edit, .Ready, mut c)
+    assert s.text() == "Fix the tests"
+    s.goal_msg(.Back, .Ready, mut c)
+    assert s.text() == "Later draft"
+}
+
+test "clear requires confirmation and a late pause cannot replace a different goal" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.observe_goal(.Some(goal()))
+    s.goal_msg(.Clear, .Ready, mut c)
+    assert s.goal is .Confirm(_)
+    s.goal_msg(.Cancel, .Ready, mut c)
+    s.goal_msg(.Pause, .Ready, mut c)
+    assert s.goal is .Pending(change) && change.preview() is .Some(g) && g.status is .Paused
+    let id = core.RequestId.new(3)
+    let _ = s.on(.AskedGoal(id), .Ready, mut c)
+    let other = goal()
+    other.objective = "Different"
+    s.observe_goal(.Some(other.clone()))
+    s.goal_result(id, .Ok(()))
+    assert s.goal is .Known(.Some(g)) && g == other
+    s.goal_msg(.Clear, .Ready, mut c)
+    s.goal_msg(.Confirm, .Ready, mut c)
+    assert s.goal is .Pending(change) && change.action is .Clear
+}

@@ -4,7 +4,9 @@ pub service Models {
     fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }
+pub enum GoalAction { Set(str), Status(api.GoalStatus), Clear }
 pub enum Request {
+    Goal(str, GoalAction)
     Skills(Option<str>)
     Session(str)
     Catalog { harness: Option<str>, cwd: Option<str> }
@@ -12,6 +14,7 @@ pub enum Request {
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
+    Goal(Result<(), api.Failure>)
     Skills(Result<api.ComposerSkills, api.Failure>)
     Session(Result<Session, api.Failure>)
     Catalog(Result<Vec<Harness>, api.Failure>)
@@ -25,7 +28,9 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
     pub cwd: Option<str> = .None
     pub config_selections: Option<std.Map<str, str>> = .None
 }
+@derive(Copy, Eq) pub enum GoalSupport { Unavailable, Supported }
 pub struct Harness {
+    pub goals: GoalSupport = .Unavailable
     pub skills: Option<api.SessionSkills> = .None
     pub id: str, pub title: str, pub options: Vec<Parameter>
     pub account: Option<str> = .None

@@ -206,6 +206,7 @@ pub layer Models: client.models.Models {
             d.serial += 1
             let id = core.RequestId.new(d.serial)
             let answer: client.models.Answer = match request {
+                .Goal(_, _) => .Goal(.Ok(()))
                 .Skills(_) => .Skills(.Ok(api.ComposerSkills { skills: [
                     api.ComposerSkill { name: "review", description: .Some("Review the current changes"), builtin: false }
                     api.ComposerSkill { name: "test", description: .Some("Check the tests"), builtin: false }
@@ -214,6 +215,7 @@ pub layer Models: client.models.Models {
                     harness_id: "claude-code"
                 }))
                 .Catalog { harness, .. } => .Catalog(.Ok([client.models.Harness {
+                    goals: .Supported
                     id: "claude-code", title: "Claude Code", account: .Some("default")
                     accounts: [
                         client.models.Account { id: "default", name: "Default", available: true }
