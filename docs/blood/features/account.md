@@ -2,16 +2,16 @@
 
 ## Left
 
-- [ ] (L) Stay signed in when the Swift app updates itself into this one, and when I restart.
-- [ ] (L) Sign in with GitHub or Apple in the browser and return to the app. Handle wrong, late, cancelled and duplicate answers.
-- [ ] (M) Sign in with email and password, create an account, type the code from the email and have it sent again.
-- [ ] (M) Set a new password with a code from the email when I forgot mine. Go back a step without losing what I typed.
-- [ ] (M) See Settings check my session, show who is signed in or offline, and let me sign in again after expiry.
-- [ ] (M) Sign out, and have this computer leave my account. Explain what stays here and which machines I lose access to.
-- [ ] (M) See the sign-ins of my account, add another one and try again when the list can’t be read. Linking must keep me in the same account.
-- [ ] (M) With Connected agents on, copy the MCP address, see which agents are connected and disconnect one after a question.
+- [x] (L) Stay signed in when the Swift app updates itself into this one, and when I restart.
+- [x] (L) Sign in with GitHub or Apple in the browser and return to the app. Handle wrong, late, cancelled and duplicate answers.
+- [x] (M) Sign in with email and password, create an account, type the code from the email and have it sent again.
+- [x] (M) Set a new password with a code from the email when I forgot mine. Go back a step without losing what I typed.
+- [x] (M) See Settings check my session, show who is signed in or offline, and let me sign in again after expiry.
+- [x] (M) Sign out, and have this computer leave my account. Explain what stays here and which machines I lose access to.
+- [x] (M) See the sign-ins of my account, add another one and try again when the list can’t be read. Linking must keep me in the same account.
+- [x] (M) With Connected agents on, copy the MCP address, see which agents are connected and disconnect one after a question.
 - [ ] (S) Approve a device that asks to join, with its name and where it asks from.
-- [ ] (S) Delete my cloud account for good after a clear question, and see that it is being deleted or why it wasn't.
+- [x] (S) Delete my cloud account for good after a clear question, and see that it is being deleted or why it wasn't.
 
 ## Identify the user
 

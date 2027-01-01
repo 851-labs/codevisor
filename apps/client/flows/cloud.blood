@@ -31,3 +31,9 @@ test "a development launch needs its own instance and loopback port and cannot s
         is .Scratch { instance: "test", port: 8123 }
     assert cloud_mode([], true) is .Installed
 }
+
+fn open_callbacks(line: worker.ClientEnd<cloud.live.Job, cloud.live.Event>) needs { mac_host.Native } {
+    while move mac_host.opened_url() is .Some(url) {
+        if url.contains("://cloud-auth?") { line.send_latest(.Callback(move url), { _ => false }) }
+    }
+}

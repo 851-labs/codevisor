@@ -72,3 +72,48 @@ fn email_step(
         .ResetPassword { .. } => .Ok(.PasswordSet)
     }
 }
+
+fn State.launch(
+    mut s: State, id: core.RequestId, provider: client.account.Provider, linking: bool
+) -> Result<str, api.Failure> needs { Web, std.sys.Random, client.cloud.vault.Items } {
+    s.pending = .None
+    let ticket: Option<str> = .None
+    let link: Option<str> = .None
+    if linking {
+        let .SignedIn(who) = s.account.session else { return .Err(denied(401)) }
+        link = .Some(who.id.clone())
+        let .Ok(session) = s.token() else { return .Err(locked()) }
+        let r = Web.get("/api/auth/one-time-token/generate", session) ?? return .Err(unavailable())
+        if r.status != 200 { return .Err(denied(r.status)) }
+        let data = std.json.decode<AuthReply>(r.body) ?? return .Err(invalid())
+        ticket = data.token
+    }
+    let a = client.cloud.browser.begin(id, s.scheme, link) ?? return .Err(invalid())
+    let url = a.page(s.origin, provider, ticket) ?? return .Err(invalid())
+    s.pending = .Some(a)
+    .Ok(url)
+}
+
+@derive(std.Json) priv struct Ticket { token: str }
+fn State.finish(
+    s: State, reply: client.cloud.browser.Reply
+) -> Result<client.account.After, api.Failure> needs { Web, https.Client, client.cloud.vault.Items } {
+    let ott = reply.token ?? return .Err(denied(401))
+    let request = https.Request {
+        url: "${s.origin}/api/auth/one-time-token/verify", method: "POST", headers: ["Content-Type: application/json"]
+        body: std.json.encode(Ticket { token: ott.clone() }), response_header: .Some("set-auth-token")
+    }
+    let r = https.Client.send(request) ?? return .Err(unavailable())
+    if r.status != 200 { return .Err(denied(r.status)) }
+    let token = if r.header is .Some(value) { value.clone() } else {
+        let data = std.json.decode<AuthReply>(r.body) ?? return .Err(invalid())
+        data.token ?? return .Err(invalid())
+    }
+    if reply.link is .Some(id) {
+        if !(s.account.session is .SignedIn(now) && now.id == id) { return .Err(denied(401)) }
+        let .SignedIn(user) = move validate(token, .None) else { return .Err(unavailable()) }
+        if user.id != id { return .Err(denied(401)) }
+        return .Ok(.SignedIn(person(user)))
+    }
+    accept(s.store, token)
+}

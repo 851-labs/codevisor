@@ -89,4 +89,25 @@ test "another way to sign in is connected in the browser" {
     let _ = a.on(.Sent(.Deed(.Link(.Apple)), id(1)))
     assert a.on(.Event(.Done(id(1), .Ok(.Page("https://example.com"))))) == .Some("https://example.com")
     assert a.progress(.Link(.Apple)) is .Rest
+    let why = api.Failure.Unreadable { reason: "Cancelled" }
+    let _ = a.on(.Event(.Done(id(1), .Err(why))))
+    assert a.progress(.Link(.Apple)) is .Failed(_)
+    let _ = a.on(.Event(.Done(id(1), .Ok(.Done))))
+    assert a.progress(.Link(.Apple)) is .Failed(_)
+}
+
+test "a browser failure belongs to the page that opened it" {
+    let a = known(.SignedOut)
+    a.run(.SignIn(.Apple))
+    assert answer(mut a, 1, .Ok(.Page("first"))) == .Some("first")
+    let why = api.Failure.Unreadable { reason: "Cancelled" }
+    let _ = a.on(.Event(.Stepped(id(1), .Err(why.clone()))))
+    assert a.entry is .Browser { ask: .Failed(_), .. }
+    a.run(.Again)
+    assert answer(mut a, 2, .Ok(.Page("second"))) == .Some("second")
+    let _ = a.on(.Event(.Stepped(id(1), .Err(why.clone()))))
+    assert a.entry is .Browser { ask: .Rest, .. }
+    a.run(.Cancel)
+    let _ = a.on(.Event(.Stepped(id(2), .Ok(.SignedIn(Person { email: "test" })))))
+    assert a.entry is .Rest && a.person() is .None
 }

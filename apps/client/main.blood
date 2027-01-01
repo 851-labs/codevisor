@@ -160,6 +160,7 @@ pub fn main() -> u8 {
                                 (mut a, id, mut sh, mut w, move t) -> (bool, u64) => {
                                     let active = w.slab.v.look.active
                                     let refresh = a.window.computer_setup.take_refresh()
+                                    open_callbacks(account_line)
                                     let resumed = active && a.activation is .Away
                                     for e in move account_line.take_events_if({ e => e is .Peers(_) }) {
                                         if move e is .Peers(rows) {
@@ -199,7 +200,10 @@ pub fn main() -> u8 {
                                     }
                                     result
                                 }
-                            }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
+                            }, { (mut a, app, mut w) -> u64 => {
+                                open_callbacks(account_line)
+                                a.run_without_window(app, mut w)
+                            } }) {
                                 a.window.tools.look(r)
                             }
                             a.window.finish_layout_drags()

@@ -7,6 +7,8 @@ pub struct Account {
     pub ways: client.remote.Load<Vec<Provider>> = .First(.Rest)
     pub agents: client.remote.Load<ConnectedAgents> = .First(.Rest)
     pub entry: Entry = .Rest
+    priv linking: Option<(core.RequestId, Provider)> = .None
+    priv browser: Option<core.RequestId> = .None
     priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
     /// A sign-in was given up, for the cloud to forget too.
     priv dropped: Dropped = .Nothing
@@ -44,6 +46,7 @@ pub fn Account.open(mut a: Account) {
 pub fn Account.open_agents(mut a: Account) { a.agents.want() }
 
 pub fn Account.run(mut a: Account, move act: Act) {
+    if act is .SignIn(_) | .Again | .Cancel { a.browser = .None }
     match move act {
         .SignIn(.Email) => a.entry = .Email(EmailEntry { email: a.last_email() })
         .SignIn(provider) => a.entry = .Browser { provider, page: "", ask: .Wanted }
@@ -62,7 +65,10 @@ pub fn Account.run(mut a: Account, move act: Act) {
             a.entry = .Rest
             a.dropped = .SignIn
         }
-        .Begin(deed) => a.deeds.begin(deed)
+        .Begin(deed) => {
+            if deed is .Link(_) | .SignOut | .DeleteAccount { a.linking = .None }
+            a.deeds.begin(deed)
+        }
         .Look => { a.standing.want(); a.ways.want() }
         .LookForAgents => a.agents.want()
     }
@@ -124,25 +130,37 @@ pub fn Account.on(mut a: Account, move u: Update) -> Option<str> {
         .Event(.Providers(id, answer)) => a.ways.take(id, move answer)
         .Event(.Agents(id, answer)) => a.agents.take(id, move answer)
         .Event(.Stepped(id, answer)) => return a.take_step(id, answer)
-        .Event(.Done(id, .Ok(.Page(url)))) => if a.deeds.take(id, .Ok(())) is .Some(_) { return .Some(url.clone()) }
-        .Event(.Done(id, answer)) => match a.deeds.take(id, finished(answer)) {
-            .Some(.SignOut | .DeleteAccount) => {
-                a.standing.change { mut now => now = .SignedOut }
-                a.standing.want()
-                a.agents = .First(.Rest)
-            }
-            .Some(.Link(_)) => a.standing.want()
-            .Some(.DisconnectAgent(gone)) => {
-                a.agents.change { mut now => now.all.retain { one => one.id != gone } }
-                a.agents.want()
-            }
-            .None => {}
+        .Event(.Done(id, .Ok(.Page(url)))) => if a.deeds.take(id, .Ok(())) is .Some(.Link(provider)) {
+            a.linking = .Some((id, provider))
+            return .Some(url.clone())
         }
+        .Event(.Done(id, answer)) => a.done(id, answer)
         .Event(.Changed) => a.standing.want()
     }
     .None
 }
-/// The cloud does some things only for whoever signed in a moment ago.
+
+priv fn Account.done(mut a: Account, id: core.RequestId, answer: Result<Outcome, api.Failure>) {
+    if a.linking is .Some((sent, provider)) && sent == id {
+        let deed = Deed.Link(provider)
+        a.linking = .None
+        a.deeds.begin(deed)
+        a.deeds.sent(deed, id)
+    }
+    match a.deeds.take(id, finished(answer)) {
+        .Some(.SignOut | .DeleteAccount) => {
+            a.standing.change { mut now => now = .SignedOut }
+            a.standing.want()
+            a.agents = .First(.Rest)
+        }
+        .Some(.Link(_)) => a.standing.want()
+        .Some(.DisconnectAgent(gone)) => {
+            a.agents.change { mut now => now.all.retain { one => one.id != gone } }
+            a.agents.want()
+        }
+        .None => {}
+    }
+}
 priv fn finished(answer: Result<Outcome, api.Failure>) -> Result<(), api.Failure> {
     match answer {
         .Ok(.Done | .Page(_)) => .Ok(())
@@ -164,10 +182,11 @@ priv fn Account.set_entry_ask(mut a: Account, move ask: client.remote.Ask) {
 priv fn Account.take_step(mut a: Account, id: core.RequestId, answer: Result<After, api.Failure>) -> Option<str> {
     let is_awaited = match a.entry {
         .Rest => false
-        .Browser { ask, .. } => ask.awaits(id)
+        .Browser { ask, .. } => ask.awaits(id) || a.browser == .Some(id)
         .Email(e) => e.ask().awaits(id)
     }
     if !is_awaited { return .None }
+    a.browser = .None
     match answer {
         .Err(why) => a.set_entry_ask(.Failed(why.clone()))
         .Ok(.SignedIn(who)) => {
@@ -176,6 +195,7 @@ priv fn Account.take_step(mut a: Account, id: core.RequestId, answer: Result<Aft
             a.entry = .Rest
         }
         .Ok(.Page(url)) => if a.entry is .Browser { provider, .. } {
+            a.browser = .Some(id)
             a.entry = .Browser { provider, page: url.clone(), ask: .Rest }
             return .Some(url.clone())
         }
