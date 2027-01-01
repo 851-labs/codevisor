@@ -80,11 +80,23 @@ priv fn open_at_login(on: bool) -> client.device.Answer needs { login_item.Login
         .Off | .Unavailable => if on { .Failed("Couldn’t change what opens at login.") } else { .Done }
     }
 }
-priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
-    needs { client.computer.permissions.Privacy, login_item.LoginItem, Audio, std.sys.Fs } {
+/// The next start does it, before it opens anything.
+priv fn delete_all(profile: str) -> client.device.Answer
+    needs { client.computer.permissions.Privacy, client.erasure.System, std.sys.Fs } {
+    client.erasure.begin(profile) catch { problem => return match problem {
+        .NotOurs => .Failed("Only the installed Codevisor can delete its data.")
+        .Unwritable => .Failed("Nothing was deleted. Check that your disk isn’t full.")
+    } }
+    if client.computer.permissions.perform(.Restart) is .Some(.Done) { return .Done }
+    .Failed("Quit Codevisor and open it again to delete its data.")
+}
+priv fn perform(profile: str, folder: str, task: client.device.Task) -> client.device.Answer needs {
+    client.computer.permissions.Privacy, client.erasure.System, login_item.LoginItem, Audio, std.sys.Fs
+} {
     let result = client.computer.permissions.perform(task)
     if result is .Some(answer) { return answer.clone() }
     match task {
+        .DeleteAppData => delete_all(profile)
         .AddSound(request) => add(folder, request.source)
         .RemoveSound(path) => {
             if !catalog(folder, true).any({ s => s.path == path }) { return .Failed("Sound not found.") }
@@ -113,13 +125,16 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
         .OpenSystemSettings(.Notifications) => {
             if Audio.permission(2) == 2 { .Done } else { .Failed("Couldn’t open System Settings.") }
         }
-        .Ask(_) | .OpenSystemSettings(_) | .OpenNetworkSettings | .Restart | .DeleteAppData
+        .Ask(_) | .OpenSystemSettings(_) | .OpenNetworkSettings | .Restart
         | .OpenWebPage(_) | .PlaySound(_) => .Failed("This action isn’t available here.")
     }
 }
 /// `version` is the one of the installed app, or empty for a program of a developer.
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str, version: str)
-    needs { client.computer.permissions.Privacy, login_item.LoginItem, Audio, worker.Wake, std.sys.Fs } {
+pub fn run(
+    end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str, version: str
+) needs {
+    client.computer.permissions.Privacy, client.erasure.System, login_item.LoginItem, Audio, worker.Wake, std.sys.Fs
+} {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     let folder = "$profile/sounds"
@@ -129,7 +144,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, p
         match job {
             .Flush(id) => { line.mark_flushed(id); continue }
             .Refresh => {}
-            .Task(id, task) => line.post(.Answer(id, perform(folder, task)))
+            .Task(id, task) => line.post(.Answer(id, perform(profile, folder, task)))
         }
         number += 1
         line.post(.Facts(facts(folder, version, number)))

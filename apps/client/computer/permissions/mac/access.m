@@ -40,9 +40,16 @@ static bool startAgain(void) {
     [command addObjectsFromArray:given];
     NSTask *helper = [NSTask new];
     helper.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+    NSString *script =
+        @"owner=$1; program=$2; shift 2\n"
+        @"while /bin/kill -0 \"$owner\" 2>/dev/null; do /bin/sleep 0.1; done\n"
+        @"[ \"$1\" = /usr/bin/open ] || exec \"$@\"\n"
+        @"for pause in 0.5 1 2 4; do\n"
+        @"  \"$@\"; /bin/sleep $pause\n"
+        @"  /usr/bin/pgrep -qf \"^$program\" && exit\n"
+        @"done";
     NSArray *wait = @[
-        @"-c", @"owner=$1; shift; while /bin/kill -0 \"$owner\" 2>/dev/null; do /bin/sleep 0.1; done; exec \"$@\"",
-        @"start-again", @(info.processIdentifier).stringValue
+        @"-c", script, @"start-again", @(info.processIdentifier).stringValue, bundle.executablePath
     ];
     helper.arguments = [wait arrayByAddingObjectsFromArray:command];
     return [helper launchAndReturnError:nil];

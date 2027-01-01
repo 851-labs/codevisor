@@ -94,6 +94,8 @@ pub layer ThisComputer: Computer needs { Native } {
 }
 
 const MAC_OS: u8 = 1
+/// The name of the app for macOS.
+priv const IDENTITY: str = "com.851labs.HerdMan"
 
 /// The folders of an installed app: its server's data, its own, what can be made again, and what belongs to one run.
 struct Places { data: str = "", own: str = "", cache: str = "", runtime: str = "" }
@@ -131,6 +133,31 @@ pub fn App.data(a: App) -> str { a.places.data.clone() }
 pub fn App.cache(a: App) -> str { a.places.cache.clone() }
 /// What the app itself keeps: settings, tabs and drafts.
 fn App.own_data(a: App) -> str { "${a.places.own}/client.sqlite" }
+/// What of the app is on this computer, to delete it. The server's data isn't the app's.
+pub fn App.belongings(a: App) -> client.erasure.Scope needs { std.sys.Env } {
+    let p = a.places
+    let kept = "${p.runtime}/$LOCK"
+    if std.os.target_os() != MAC_OS {
+        return client.erasure.Scope { own: p.own.clone(), others: [p.cache.clone()], kept: [move kept] }
+    }
+    let library = "${a.home}/Library"
+    // The Swift app had these, and macOS makes some of them for any app.
+    let others: Vec<str> = [
+        "$library/Caches/Codevisor", "$library/Caches/transcripts", "$library/Application Support/HerdMan"
+        "$library/Saved Application State/$IDENTITY.savedState"
+    ]
+    for folder in ["Application Support", "Caches", "HTTPStorages", "WebKit"] {
+        others.push("$library/$folder/$IDENTITY")
+    }
+    // `T` for what is temporary, and beside it `C` for what can be made again.
+    let temporary = std.sys.Env.var_non_empty("TMPDIR") ?? ""
+    if temporary.ends_with("/") { temporary = temporary[..temporary.len() - 1].clone() }
+    if temporary.ends_with("/T") {
+        others.push("$temporary/$IDENTITY")
+        others.push("${temporary[..temporary.len() - 1]}C/$IDENTITY")
+    }
+    client.erasure.Scope { own: p.own.clone(), others: move others, kept: [move kept] }
+}
 /// Where the guard keeps everything about updates.
 fn App.update_folder(a: App) -> str { "${a.home}/.codevisor/update" }
 fn App.update(a: App, name: str) -> str { "${a.update_folder()}/$name" }

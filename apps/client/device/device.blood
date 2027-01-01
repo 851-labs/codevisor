@@ -175,7 +175,7 @@ test "only success on the current removal retires a sound" {
 /// Whether the app starts again as soon as it has ended, so that it can end now.
 pub fn Device.starts_again(d: Device, u: Update) -> bool {
     let .Answer(id, .Done) = u else { return false }
-    d.runs.any({ run => run.id == id && run.task is .Restart })
+    d.runs.any({ run => run.id == id && (run.task is .Restart | .DeleteAppData) })
 }
 
 @derive(Copy, Eq) pub struct TestReceipt { priv id: core.RequestId }
