@@ -62,6 +62,8 @@ A copied quote carries the source item and text, even when two passages have ide
 
 Tab and Shift-Tab keep the selection and its direction. Activating Send or Stop returns focus to Message, so typing can continue when the button disappears. Escape can stop a turn from elsewhere without moving focus. On Linux the accessibility tree exposes the controls, availability and context progress.
 
+When an uploaded file has no local copy, changing machines keeps its original reference through a restart. The card says “On another machine” and blocks sending until you return to that machine or replace the file.
+
 ## Left
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.

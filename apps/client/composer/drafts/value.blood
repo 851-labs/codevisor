@@ -42,12 +42,11 @@ priv fn State.snapshot_of(s: State, move text: str, source: Vec<File>) -> SavedD
             continue
         }
         let path: Option<str> = if f.source.starts_with("file:") { .Some(f.source[5..].clone()) } else { .None }
-        if path.is_none() && !(f.stage is .Ready(_, _)) { continue }
         let saved = SavedFile { name: f.name.clone(), path: move path }
         if f.image is .Some(size) { saved.image = .Some(Dimensions { width: size.w, height: size.h }) }
-        if f.stage is .Ready(at, remote) {
+        if f.stage is .Ready(at, remote) | .Elsewhere(at, remote) {
             saved.uploaded = .Some(UploadedFile { machine: at.text.clone(), file: remote.clone() })
-        }
+        } else if saved.path.is_none() { continue }
         files.push(move saved)
     }
     let selection = s.remembered_selection()
