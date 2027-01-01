@@ -145,7 +145,7 @@ priv fn run(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { 
             mpath, "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
             "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore",
             "-framework", "CoreText", "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers",
-            "-framework", "Carbon", "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility",
+            "-framework", "Carbon", "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-framework", "UserNotifications",
             "-o", bpath.clone(),
         ])?
         assert built.status is std.sys.Exit.Code { code: 0 }

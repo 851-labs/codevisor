@@ -118,7 +118,7 @@ test "round21 encode_gpu sanitizes NaN and Inf clip rects to the explicit empty 
             src.clone(), "packages/blood/ui/mac/shell_mac.m", "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
             "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "CoreText",
             "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-framework", "Carbon",
-            "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-o", bin.clone(),
+            "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-framework", "UserNotifications", "-o", bin.clone(),
         ])?
         assert built.status is std.sys.Exit.Code { code: 0 }
         let out = run([bin.clone()])?
@@ -153,7 +153,7 @@ test "round21 encode_gpu sanitizes NaN and Inf clip rects to the explicit empty 
             src.clone(), "packages/blood/ui/mac/shell_mac.m", "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
             "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "CoreText",
             "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-framework", "Carbon",
-            "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-o", bin.clone(),
+            "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-framework", "UserNotifications", "-o", bin.clone(),
         ])?
         assert built.status is std.sys.Exit.Code { code: 0 }
         let out = run([bin.clone()])?

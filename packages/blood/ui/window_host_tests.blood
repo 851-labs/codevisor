@@ -2290,7 +2290,7 @@ int main(void) {
                 src.clone(), "packages/blood/ui/mac/shell_mac.m", "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
                 "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "CoreText",
                 "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-framework", "Carbon",
-                "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-o", bin.clone(),
+                "-framework", "CoreVideo", "-framework", "IOSurface", "-framework", "Accessibility", "-framework", "UserNotifications", "-o", bin.clone(),
             ] { std.sys.arg(mut cmd, a) }
             let built = std.sys.Process.run_status(cmd)?
             assert built.status is std.sys.Exit.Code { code: 0 }
