@@ -29,13 +29,17 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
         v.col("setup", ui.Box { h: .Hug, gap: 22.0, align: .Center }) { mut v =>
             v.describe_dialog()
             v.describe_name(title)
+            let blue = ui.Gradient {
+                from: ui.Color.from_rgb(0x009AFF, 1.0), to: ui.Color.from_rgb(0x007FFF, 1.0), vertical: true
+            }
             let logo = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0x008BFF, 1.0)), radius: 15.0
+                gradient: .Some(blue), radius: 15.0
                 border: .Some(kit.white(0.16)), border_w: 0.75
-                shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: p.shadow(0.21)
+                shadow_blur: 16.0, shadow_dy: 5.0, shadow_alpha: p.shadow(0.18)
             })
             v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0), style: logo }) { mut v =>
-                v.system_symbol("mark", client.icons.MARK, 58.0, 36.0, ui.SYMBOL_REGULAR, .Color { color: kit.white(1.0) })
+                let ink = kit.white(0.94)
+                v.system_symbol("mark", client.icons.MARK, 58.0, 39.0, ui.SYMBOL_REGULAR, .Color { color: ink })
             }
             let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
             v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
@@ -43,7 +47,8 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
             match s.gate {
                 .Setup(progress, ask) => {
                     let panel = ui.Box { w: .Fixed(w), h: .Fixed(118.0) }
-                    v.glass_box("progress", p.glass(p.clamped_radius(22.0)), panel) { mut v =>
+                    let glass = ui.GlassLook { lift: 0.6, ..p.glass(p.clamped_radius(22.0)) }
+                    v.glass_box("progress", glass, panel) { mut v =>
                         let pad = ui.Insets.xy(20.0, 16.0)
                         v.col("steps", ui.Box { h: .Fill, gap: 10.0, pad }) { mut v =>
                             row(.Harnesses, progress.harnesses, w, p, mut v)

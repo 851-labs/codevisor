@@ -31,6 +31,10 @@ The account and folder sheets keep the pending choice through repeated status ev
 
 Three fresh profiles on a new scratch server reached New Chat with Get Started, Return and keypad Enter. Each wrote the Swift completion field in client.sqlite. The two keyboard profiles opened directly in the workspace on relaunch. The server discovered a simulated harness and no recent projects. A server that had finished discovery on an earlier run returned only its completion marker and skipped the landing.
 
+On Linux, two more fresh profiles used real scratch servers with a simulated harness. One harness delayed model responses by 24 seconds and the other returned a model error. Both reached Get Started, opened New Chat once and skipped setup after restart. Both runs showed the skipped indicator. A third fresh profile found three projects and loaded its models. Selecting ledger by keyboard started a chat in that project and the simulated harness replied. The client also tests its own deadline independently of the server.
+
+Setup remembers answered folder and login questions for the current launch so a late broadcast cannot reopen them. A refused answer remains available for retry.
+
 The four samples pause on the same names and stages as Swift. Run the client with `--samples --open launch-harnesses`, `launch-projects`, `launch-models` or `launch-ready`. The glass card uses the shared theme. Each row exposes its progress to screen readers, including the distinction between waiting and skipped.
 
 Two scratch servers exercised slow and unavailable local startup. While the local server was paused, setup blocked typing and the Settings shortcut. Continue Anyway selected the other machine with no project. The late local response did not replace the remote workspace. With the local data folder empty, the remote chat still opened and the folder stayed empty. Restoring the local server let Try Again proceed. A fresh server on relaunch still offered setup.
@@ -48,7 +52,6 @@ Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise th
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Open the app with a fast or delayed server and see one startup screen until my workspace is ready. Keep typing and shortcuts out of covered windows and keep focus when setup closes. (waits for app-life)
 - [ ] (S) See the same app icon finish and card shadows as Swift in both themes.
-- [ ] (M) See setup finish once when an installed harness takes a long time to return models or fails.
 - [ ] (M) See which projects need the same folder, allow access or choose Not Now, wait for the Mac prompt and keep the answer after restart, including denial. (waits for client-mac)
 - [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)
 - [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.
