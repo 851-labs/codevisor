@@ -82,8 +82,12 @@ pub fn Window.begin(mut w: Window, host: u64) {
     w.host = host
     w.previous = std.mem.take(mut w.current)
 }
-pub fn Window.open(mut w: Window, address: str, proxy: str = "") -> Option<Page> needs { Pages } {
+/// Start while the first page waits for its route. No page or machine profile is opened here.
+pub fn Window.prepare(mut w: Window) needs { Pages } {
     if w.runtime is .Cold { w.runtime = if Pages.start() { .Running } else { .Unavailable } }
+}
+pub fn Window.open(mut w: Window, address: str, proxy: str = "") -> Option<Page> needs { Pages } {
+    w.prepare()
     if !(w.runtime is .Running) { return .None }
     w.serial += 1
     let page = Page { slot: w.serial }

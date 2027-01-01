@@ -9,8 +9,8 @@ pub fn State.draw(
                 kit.Button { size: .Small }, p, .TakeOver)
         }
         s.dimensions(size.w, p, mut v)
-        s.find_bar(size.w, active, p, mut v)
         if controls { s.toolbar(size.w, p, mut v, active) }
+        s.find_bar(size.w, active, p, mut v)
         if s.field is .Invalid(_, reason) { kit.field_error(mut v, "problem", reason, size.w, p) }
         match s.load {
             .Unavailable(code) | .Failed(_, code) | .Diagnosing(_, code, _) => {

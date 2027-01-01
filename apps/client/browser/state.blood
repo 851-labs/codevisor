@@ -126,6 +126,7 @@ pub fn State.turn(
             s.address = url.clone()
         }
         s.load = .Connecting(client.web.Routes.connect(machine))
+        window.prepare()
         return true
     }
     let .Some(page) = s.load.page() else { return changed }
@@ -299,11 +300,13 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Percent(n) => s.percent = n
         .Matches(n) => if s.find is .Open(old) {
             let at = if old is .Matches { index, .. } { index } else { 0 }
-            s.find = .Open(.Matches { index: at, count: n })
+            // Chromium can report the count before giving the selected match its ordinal.
+            let current = if n == 0 { 0 } else if at == 0 || at > n { 1 } else { at }
+            s.find = .Open(.Matches { index: current, count: n })
         }
         .Index(n) => if s.find is .Open(old) {
             let total = if old is .Matches { count, .. } { count } else { 0 }
-            s.find = .Open(.Matches { index: n, count: total })
+            if n > 0 { s.find = .Open(.Matches { index: n, count: total }) }
         }
         .Icon(_) | .Changed | .Pressure => {}
         .Fetched(r) => s.completed_search(r)

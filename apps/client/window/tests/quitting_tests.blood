@@ -42,6 +42,29 @@ priv layer Chromium(kind: Kind): webview.Pages {
     }
 }
 
+test "a browser beside the focused pane stays live at its new width and yields to the palette" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    d.send_msg(.Run("tab.select-9"))
+    let web = webview.Window.new()
+    provide { client.samples.Pages, Chromium(.Agrees) } {
+        for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
+        rest(mut d)
+        assert d.scene.surfaces().len == 1
+        let full = d.scene.surfaces()[0]
+        press(mut d, .SplitRight)
+        rest(mut d)
+        assert d.scene.surface(full.slot_id) is .Some(page) && page.visible && !page.covered
+            && page.rect.w < full.rect.w
+        d.key(.Char('k'), ui.Mods { cmd: true })
+        rest(mut d)
+        assert d.scene.surface(full.slot_id) is .Some(page) && page.covered
+        d.key(.Escape)
+        rest(mut d)
+        assert d.scene.surface(full.slot_id) is .Some(page) && page.visible && !page.covered
+    }
+}
+
 /// What the person is asked after Quit, with the page of the samples open. `asks` is the setting.
 priv fn asked_at_quit(kind: Kind, asks: bool) -> str {
     let d = open_window(1280.0, client.samples.snapshot())

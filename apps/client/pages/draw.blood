@@ -42,7 +42,8 @@ fn Tab.draw_leaf(
                 let layout = client.contents.PaneLayout { header: bar, placement, selected: one.is_focused }
                 leaf.content.draw(leaf.title, keys, size, p, mut v, layout)
             }
-            if several && !one.is_focused {
+            // A tint covering a native page would hide it and leave its last snapshot under the divider.
+            if several && !one.is_focused && !(leaf.content is .Browser(_)) {
                 let tint = ui.Style { bg: .Some(p.window_background.with_alpha(0.3)), blocks_input: false }
                 v.rect("inactive", ui.Box { w: .Fill, h: .Fill, style: v.style(tint) })
                 v.decorative()
