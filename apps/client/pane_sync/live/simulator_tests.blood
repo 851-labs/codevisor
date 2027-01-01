@@ -1,7 +1,7 @@
 namespace client.pane_sync.live
 
 test "a shared simulator saves its selection without the stream" {
-    let r = record("Simulator", .Simulator { udid: .Some("one") }, "local")
+    let r = client.pane_sync.record("Simulator", .Simulator { udid: .Some("one") }, "local")
     assert r.provider_id == "codevisor" && r.pane_type == "simulator"
     assert r.resource_id is .None && r.resource_kind is .None
     assert r.metadata == .Some(r#"{"schemaVersion":1,"udid":"one"}"#)

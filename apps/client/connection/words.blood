@@ -126,7 +126,7 @@ priv fn tab_of(
     let tab = client.workspaces.Tab {
         position: (p.position ?? "").clone(), stored_title: p.title.clone()
         id: client.workspaces.TabId { text: p.id.clone() }, title: move title, content: move content
-        resource: p.resource_id.clone()
+        resource: p.resource_id.clone(), terminal_activity: p.terminal_activity.clone()
     }
     if tab.content is .Chat { .. } && !session.is_empty() {
         tab.harness = session[0].harness_id.clone()

@@ -11,10 +11,11 @@ struct Session {
     pending: Vec<Frame> = [], sent: Vec<Frame> = []
     commands: Vec<client.workspaces.TerminalRequest> = []
 }
+@derive(Copy) enum End { Exited(i32), Gone }
 enum Connection {
     Opening(client.workspaces.Attach), Attaching(client.workspaces.Wait, client.workspaces.Attach)
     Resuming(Session), Restoring(client.workspaces.Wait, Session), Live(Session), Disconnected(Session), Offline(str)
-    Failed(str), Ended(str, i32), Archived
+    Failed(str), Ended(str, End), Archived
 }
 fn Session.enqueue(mut s: Session, move data: str) -> bool {
     if data.is_empty() { return true }
@@ -96,7 +97,7 @@ test "restart opens a new shell after exit and replaces only a running session" 
     s.connection = .Live(Session { id: "old", sequence: 4, next: 2 })
     s.on(.Restart, mut c)
     assert s.connection is .Opening(.Replace("old"))
-    s.connection = .Ended("old", 0)
+    s.connection = .Ended("old", .Exited(0))
     s.on(.Restart, mut c)
     assert s.connection is .Opening(.Open)
 }

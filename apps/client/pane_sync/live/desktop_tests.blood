@@ -1,7 +1,7 @@
 namespace client.pane_sync.live
 
 test "a shared desktop saves presentation preferences without a session or lease" {
-    let r = record("Desktop", .Desktop { display: .Some("wide") }, "local")
+    let r = client.pane_sync.record("Desktop", .Desktop { display: .Some("wide") }, "local")
     assert r.provider_id == "codevisor" && r.pane_type == "screen-sharing"
     assert r.resource_id is .None && r.resource_kind is .None
     assert r.metadata == .Some(r#"{"schemaVersion":1,"preferredDisplayId":"wide"}"#)

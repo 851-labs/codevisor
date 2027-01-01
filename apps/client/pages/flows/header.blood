@@ -29,6 +29,26 @@ fn Leaf.header_icon(l: Leaf, tabs: Vec<client.workspaces.Tab>, p: kit.Palette) -
             }
         }
     }
+    if l.descriptor is .Terminal {
+        for tab in tabs {
+            if !l.origin.matches(tab.id.text) { continue }
+            match tab.terminal_activity {
+                .Some(.Working) => return HeaderIcon {
+                    symbol: client.icons.Icon.Running.symbol(), color: p.secondary, status: ", working"
+                }
+                .Some(.Done) => return HeaderIcon {
+                    symbol: client.icons.Icon.Unread.symbol(), color: p.blue, size: 23.0, status: ", done"
+                }
+                .Some(.Blocked) => return HeaderIcon {
+                    symbol: client.icons.Icon.NeedsAnswer.symbol(), color: p.red, status: ", waiting for input"
+                }
+                .Some(.Error) => return HeaderIcon {
+                    symbol: client.icons.Icon.ChatFailed.symbol(), color: p.red, status: ", failed"
+                }
+                .Some(.Idle | .Unrecognized(_)) | .None => break
+            }
+        }
+    }
     if l.descriptor is .File { .. } {
         return HeaderIcon { symbol: client.icons.Icon.File.symbol(), color: p.secondary, size: 11.0 }
     }

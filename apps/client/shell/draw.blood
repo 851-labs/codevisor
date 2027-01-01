@@ -31,7 +31,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 v.text("error", reason, style)
                 kit.button(mut v, "retry", "Try Again", small, p, .Retry)
             }
-            .Ended(_, code) => kit.button(mut v, "restart", "Exited $code · Restart", small, p, .Restart)
+            .Ended(_, .Gone) => kit.button(mut v, "restart", "Terminal no longer available · Restart", small, p, .Restart)
+            .Ended(_, .Exited(code)) => kit.button(mut v, "restart", "Exited $code · Restart", small, p, .Restart)
             .Archived => v.text("archive", "Archived terminal", style)
         }
         if s.access is .ReadOnly { kit.button(mut v, "access", "Read-only · Enable Input", small, p, .ReadOnly) }

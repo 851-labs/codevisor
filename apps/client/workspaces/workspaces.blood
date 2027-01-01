@@ -99,6 +99,7 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     /// The server stores this pane title. A terminal shows its live title and the main chat shows the workspace name.
     pub stored_title: str = ""
     pub harness: str = ""
+    pub terminal_activity: Option<api.TerminalActivity> = .None
     pub parent: Parent = .Root
     pub created: str = ""
     /// Session timing, in milliseconds since the epoch. Attention determines whether to show it.
