@@ -72,3 +72,6 @@ The machine stays in the sidebar with a hint to send a message. Wake in Settings
 and sending from the conversation both reconnect the same machine. Messages stay
 in the sending queue until it answers. The first message starts the wake, and
 more messages join the same queue.
+
+Remove Sandbox is under Details. Keeping permanent removal away from Pause and
+Archive avoids a row of five controls and makes room to explain the missing backup.
