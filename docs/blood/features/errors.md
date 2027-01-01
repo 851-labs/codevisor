@@ -10,7 +10,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
 - [ ] (S) Include which optional features I had enabled without sending any of my settings text. (waits for client-settings)
 - [ ] (M) Include the version, build and update channel I was using, my operating system and its version, and my graphics hardware. Keep test builds out of customer reports.
-- [ ] (M) Tell support whether my saved data was damaged, its folder was unavailable or a change could not be saved.
+- [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable.
 - [ ] (S) Report when a terminal cannot open. (waits for client-files)
 - [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
 - [ ] (M) On Linux ARM64, show where the installed app crashed. (waits for Linux ARM64 testing)
@@ -29,6 +29,13 @@ A missing or unreadable store must leave the reporter off. The default value dis
 General uses Swift’s two switch titles and order. The sample starts with both switches off, as in the Swift pictures. The footer lists the excluded content but omits the account-wide promise until remote changes are honored.
 
 Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest timestamp so an existing opt-out wins. `ErrorReporter.swift` suppresses a repeated error, keeps at most three entries and dismisses errors after ten seconds. `ReportedError.swift` separates expected interruptions from failures. `Diagnostics.swift` names the storage, terminal and relaunch errors. The Swift SDK disables automatic hang tracking. Blood adds a five-second window check to diagnose stalls without collecting input.
+
+## Failed writes
+
+A local write failure is different from a refusal. Only a supported local preference that fails to persist, or a failure to save onboarding, can trigger this report. Reject unsupported choices, system refusals and errors saving consent. Never forward the reason or the setting. If opening the profile fails, consent is unknown and reporting stays off.
+
+During a reporting session the window captures one write failure trace in memory and leaves the crash file free. The worker sends it to the trial receiver after checking for revocation. It drops a failed attempt because the store itself may be unavailable. Repeated write failures do not produce more events in that session. The user can retry the failed save independently.
+On Linux, two rejected database writes in a scratch profile produced one report. A native crash in the same process produced a second readable report at restart. Neither contained the database error. Repeating the write with sharing disabled produced no request or pending file.
 
 ## What can travel
 

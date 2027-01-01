@@ -13,9 +13,7 @@ static LONG64 steps;
 static uint64_t build;
 static HANDLE window, timer;
 
-static void save(CONTEXT context, unsigned kind) {
-    HANDLE fd = InterlockedExchangePointer(&pending, INVALID_HANDLE_VALUE);
-    if (fd == INVALID_HANDLE_VALUE) return;
+static size_t trace(char record[1024], CONTEXT context, unsigned kind) {
     uint32_t frames[64];
     unsigned count = 0;
     uintptr_t base = (uintptr_t)GetModuleHandleW(NULL);
@@ -46,8 +44,19 @@ static void save(CONTEXT context, unsigned kind) {
 #endif
         }
     }
+    return encode(record, kind, build, InterlockedCompareExchange64(&steps, 0, 0), frames, count);
+}
+uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
+    if (room < 1024 || pending == INVALID_HANDLE_VALUE) return 0;
+    CONTEXT context;
+    RtlCaptureContext(&context);
+    return trace((char *)out, context, 6);
+}
+static void save(CONTEXT context, unsigned kind) {
+    HANDLE fd = InterlockedExchangePointer(&pending, INVALID_HANDLE_VALUE);
+    if (fd == INVALID_HANDLE_VALUE) return;
     char record[1024];
-    DWORD length = (DWORD)encode(record, kind, build, InterlockedCompareExchange64(&steps, 0, 0), frames, count);
+    DWORD length = (DWORD)trace(record, context, kind);
     DWORD written;
     WriteFile(fd, record, length, &written, NULL);
     CloseHandle(fd);

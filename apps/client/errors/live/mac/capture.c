@@ -27,9 +27,7 @@ static unsigned installed;
 static dispatch_source_t timer;
 static pthread_t window;
 
-static void save(unsigned kind, uintptr_t pc, uintptr_t fp) {
-    int fd = atomic_exchange(&pending, -1);
-    if (fd < 0) return;
+static size_t trace(char record[1024], unsigned kind, uintptr_t pc, uintptr_t fp) {
     uint32_t frames[64];
     unsigned count = 0;
     for (unsigned i = 0; i < 64; i++) {
@@ -41,8 +39,17 @@ static void save(unsigned kind, uintptr_t pc, uintptr_t fp) {
         fp = pair[0];
         pc = (pair[1] & 0x0000ffffffffffffULL) - 1;
     }
+    return encode(record, kind, build, atomic_load(&steps), frames, count);
+}
+uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
+    if (room < 1024 || atomic_load(&pending) < 0) return 0;
+    return trace((char *)out, 6, (uintptr_t)__builtin_return_address(0), (uintptr_t)__builtin_frame_address(0));
+}
+static void save(unsigned kind, uintptr_t pc, uintptr_t fp) {
+    int fd = atomic_exchange(&pending, -1);
+    if (fd < 0) return;
     char record[1024];
-    size_t length = encode(record, kind, build, atomic_load(&steps), frames, count);
+    size_t length = trace(record, kind, pc, fp);
     ssize_t written = write(fd, record, length);
     (void)written;
     close(fd);
