@@ -44,3 +44,21 @@ Unknown modes fail without a change. Selecting plan then switching away before t
 | Either                  | Selection absent from nonempty catalog | Choose first, use highest available effort or default and clear speed override                           |
 | Either                  | Pick a model                           | Resolve as above, reset unsupported effort to default and clear speed override                           |
 | Any                     | Choose effort or speed                 | Store effort or Fast / Standard. StandardOnly omits tier. Selectable uses override or advertised default |
+
+## Automatic titles
+
+| From                | Input                               | To and effect                                                                                           |
+| ------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| New                 | Fresh chat                          | Waiting                                                                                                 |
+| Waiting             | First nonblank ordinary prompt      | Ready with trimmed and capped prompt. Ignore later prompts                                              |
+| Waiting or Ready    | Resume, fork or known name          | Settled without a title thread                                                                          |
+| Ready               | Successful turn triggers title work | Starting, consume prompt once                                                                           |
+| Starting            | Temporary thread opens              | Writing with an answer channel, waiting for turn ID                                                     |
+| Writing             | Turn start returns                  | Record the running turn ID. A late ID cannot reopen a completed request                                 |
+| Writing             | Bounded agent message               | Replace the candidate response. Ignore other items and retry notices                                    |
+| Writing             | Completion or nonretrying error     | Settled, send the response only on success. A valid title still requires an unnamed chat                |
+| Any                 | Close or connection loss            | Stopped. Wake a waiting writer with an empty answer. Retain the thread ID even when setup finishes late |
+| Starting or Writing | Cleanup after timeout or failure    | Settled, finish outstanding channel and interrupt a known running turn                                  |
+| Settled or Stopped  | Cleanup                             | Stay put, unsubscribe a known thread and retain its ID to filter late notices                           |
+
+Cleanup also unsubscribes a thread when it settles during cleanup. Other threads always pass through to normal notice handling.

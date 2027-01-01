@@ -22,46 +22,59 @@ priv const DISABLED_FEATURES: [str; 13] = [
     "features.image_generation",
 ]
 
-pub linear struct Titling {
-    priv prompt: str = "",
-    priv is_settled: bool = false,
-    priv is_stopped: bool = false,
-    priv thread: str = "",
-    priv turn: str = "",
-    priv response: str = "",
-    priv done: Option<std.sync.Sink<str>>,
+pub linear enum Titling {
+    Waiting,
+    Ready { prompt: str },
+    Starting,
+    Writing { thread: str, turn: TitleTurn, response: Option<str>, done: std.sync.Sink<str> },
+    Settled { thread: Option<str> },
+    Stopped { thread: Option<str> },
 }
 
-pub fn Titling.new() -> Titling { Titling { done: .None } }
+enum TitleTurn { AwaitingId, Running { id: str } }
+
+pub fn Titling.new() -> Titling { .Waiting }
 
 pub fn Titling.release(move titling: Titling) {
-    let Titling { prompt, is_settled, is_stopped, thread, turn, response, done } = move titling
-    if move done is .Some(sink) { std.sync.Sink.release(move sink) }
+    match move titling {
+        .Writing { done, .. } => std.sync.Sink.release(move done),
+        .Waiting | .Ready { .. } | .Starting | .Settled { .. } | .Stopped { .. } => {},
+    }
 }
 
-pub fn Titling.leave_alone(mut titling: Titling) { titling.is_settled = true }
+fn Titling.thread(titling: Titling) -> Option<str> {
+    match titling {
+        .Waiting | .Ready { .. } | .Starting => .None,
+        .Writing { thread, .. } => .Some(thread.clone()),
+        .Settled { thread } | .Stopped { thread } => thread.clone(),
+    }
+}
+
+pub fn Titling.leave_alone(mut titling: Titling) { titling.on(.Named) }
 
 pub fn Titling.remember(mut titling: Titling, text: str) {
-    let trimmed = std.text.trim(text)
-    if titling.prompt == "" { titling.prompt = first_letters(trimmed, LONGEST_PROMPT) }
+    if !(titling is .Waiting) { return }
+    let prompt = first_letters(std.text.trim(text), LONGEST_PROMPT)
+    if prompt != "" { titling.on(.Prompt { prompt }) }
 }
 
-pub fn Titling.observe_name(mut titling: Titling, name: Option<str>) { if name is .Some(_) { titling.is_settled = true } }
+pub fn Titling.observe_name(mut titling: Titling, name: Option<str>) { if name is .Some(_) { titling.leave_alone() } }
 
-pub fn Titling.stop(mut titling: Titling) {
-    titling.is_stopped = true
-    titling.complete("")
-}
+pub fn Titling.stop(mut titling: Titling) { titling.on(.Stop) }
 
 pub fn Titling.hear(mut titling: Titling, method: str, notice: server.values.Value) -> bool {
-    if titling.thread == "" || !notice.is_text("threadId", titling.thread) { return false }
+    let .Some(thread) = titling.thread() else { return false }
+    if thread == "" || !notice.is_text("threadId", thread) { return false }
     if method == "item/completed" {
-        titling.note_response(server.harness.field_of(notice, "item") ?? server.values.null())
+        let item = server.harness.field_of(notice, "item") ?? server.values.null()
+        if item.is_text("type", "agentMessage") && item.text_of("text") is .Some(text) && server.text.unit_length(text) <= LONGEST_RESPONSE {
+            titling.on(.Text { text: text.to_owned() })
+        }
     } else if method == "turn/completed" {
-        let has_completed = (server.harness.field_of(notice, "turn") ?? server.values.null()).is_text("status", "completed")
-        titling.complete(if has_completed { titling.response.clone() } else { "" })
+        let turn = server.harness.field_of(notice, "turn") ?? server.values.null()
+        titling.on(if turn.is_text("status", "completed") { .Complete } else { .Failed })
     } else if method == "error" && !notice.is_on("willRetry") {
-        titling.complete("")
+        titling.on(.Failed)
     }
     true
 }
@@ -74,20 +87,11 @@ pub fn Session.write_title(session: Session) needs { server.harness.HarnessHost 
     session.drop_title_thread()
 }
 
-priv fn Titling.begin(mut titling: Titling) -> Option<str> {
-    if titling.is_settled || titling.is_stopped || titling.prompt == "" { return .None }
-    titling.is_settled = true
-    .Some(titling.prompt.clone())
-}
-
-priv fn Titling.note_response(mut titling: Titling, item: server.values.Value) {
-    if !item.is_text("type", "agentMessage") { return }
-    let .Some(text) = item.text_of("text") else { return }
-    if server.text.unit_length(text) <= LONGEST_RESPONSE { titling.response = text.to_owned() }
-}
-
-priv fn Titling.complete(mut titling: Titling, response: str) {
-    if std.mem.replace(mut titling.done, .None) is .Some(sink) { finish_prompt(move sink, response) }
+fn Titling.begin(mut titling: Titling) -> Option<str> {
+    let .Ready { prompt } = titling else { return .None }
+    let text = prompt.clone()
+    titling.on(.Start)
+    .Some(text)
 }
 
 priv fn Session.compose_title(session: Session, prompt: str, deadline: u64) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
@@ -97,15 +101,14 @@ priv fn Session.compose_title(session: Session, prompt: str, deadline: u64) need
     let .Some(thread) = nested_id(started, "thread") else { return }
     let written = std.sync.Channel.unbounded<str>()
     defer std.sync.Channel.release(move written)
-    session.change { mut state => state.titling.await_response(thread, written.sink()) }
+    session.change { mut state => state.titling.on(.Open { thread: thread.clone(), done: written.sink() }) }
 
     session.freshen_sign_in()?
     let turn = nested_id(session.ask_by(deadline, "turn/start", title_turn(thread, prompt))?, "turn")
     let .Some(id) = turn else { return }
-    session.change { mut state => state.titling.turn = id.clone() }
+    session.change { mut state => state.titling.on(.Running { id: id.clone() }) }
     let answer = written.recv_timeout(time_left(deadline))
     let .Ok(response) = answer else { return }
-    session.change { mut state => state.titling.turn = "" }
 
     let .Some(title) = title_in(response) else { return }
     if session.last_name_is_set() { return }
@@ -114,13 +117,8 @@ priv fn Session.compose_title(session: Session, prompt: str, deadline: u64) need
 
 priv fn Session.last_name_is_set(session: Session) -> bool { session.change({ mut state => state.last_title != "" }) || session.current_name() is .Some(_) }
 
-priv fn Titling.await_response(mut titling: Titling, thread: str, move done: std.sync.Sink<str>) {
-    titling.thread = thread.clone()
-    if std.mem.replace(mut titling.done, .Some(move done)) is .Some(earlier) { finish_prompt(move earlier, "") }
-}
-
 priv fn Session.ask_by(session: Session, deadline: u64, method: str, move params: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
-    let is_stopped = session.change { mut state => state.titling.is_stopped }
+    let is_stopped = session.change { mut state => state.titling is .Stopped { .. } }
     if is_stopped { fail title_stopped() }
     match try session.client.request_within(method, move params, time_left(deadline)) {
         .Ok(.Some(result)) => result.clone(),
@@ -131,11 +129,14 @@ priv fn Session.ask_by(session: Session, deadline: u64, method: str, move params
 
 priv fn Session.drop_title_thread(session: Session) {
     session.change { mut state =>
-        state.titling.complete("")
-        if state.titling.thread == "" { return }
-        let asked = server.values.object().with_text("threadId", state.titling.thread)
-        if state.titling.turn != "" {
-            server.harness.Pending.drop(state.client.ask("turn/interrupt", .Some(asked.clone().with_text("turnId", state.titling.turn))))
+        let thread = state.titling.thread()
+        let interrupt: Option<str> = if state.titling is .Writing { turn: .Running { id }, .. } { .Some(id.clone()) } else { .None }
+        state.titling.on(.Cleanup)
+        let .Some(known) = thread else { return }
+        if known == "" { return }
+        let asked = server.values.object().with_text("threadId", known)
+        if interrupt is .Some(turn) && turn != "" {
+            server.harness.Pending.drop(state.client.ask("turn/interrupt", .Some(asked.clone().with_text("turnId", turn))))
         }
         server.harness.Pending.drop(state.client.ask("thread/unsubscribe", .Some(asked)))
     }

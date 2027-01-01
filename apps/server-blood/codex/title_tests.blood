@@ -1,0 +1,38 @@
+namespace server.codex
+
+test "only the first nonblank prompt can start one title request" {
+    let title = Titling.new()
+    title.remember("  ")
+    assert title.begin() is .None
+    title.remember("  sample one ")
+    title.remember("sample two")
+    assert title.begin() == .Some("sample one")
+    assert title.begin() is .None
+    Titling.release(move title)
+}
+
+test "a supplied title and a stopped session both prevent generation" {
+    let title = Titling.new()
+    title.remember("sample")
+    title.observe_name(.Some("existing"))
+    assert title.begin() is .None
+    title.stop()
+    title.remember("later")
+    assert title.begin() is .None
+    Titling.release(move title)
+}
+
+test "completion before the turn ID is returned cannot reopen a title request" {
+    let title: Titling = .Starting
+    let answers = std.sync.Channel.unbounded<str>()
+    defer std.sync.Channel.release(move answers)
+    title.on(.Open { thread: "sample", done: answers.sink() })
+    title.on(.Text { text: "answer" })
+    title.on(.Complete)
+    title.on(.Running { id: "late" })
+    assert title is .Settled { .. }
+    assert title.thread() == .Some("sample")
+    Titling.release(move title)
+    let .Ok(answer) = answers.recv_timeout(1000000) else { assert false; return }
+    assert answer == "answer"
+}
