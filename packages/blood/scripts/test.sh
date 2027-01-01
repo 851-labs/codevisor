@@ -52,13 +52,13 @@ case " $* " in *" --tag "* | *" --tag="* | *" --last "*) ;; *)
 esac
 # Blood runs one test command at a time in a store. While another one runs, this one takes a store of its own, which
 # makes the first run there slower and costs disk: 100 MB for a small package. With all of them taken it waits.
-store=
+store= is_held=no
 take_store() {
     mkdir -p build/test-stores
     for name in main side-1 side-2; do
         exec 9>>"build/test-stores/$name"
-        if command -v lockf >/dev/null; then lockf -s -t 0 9 || continue
-        elif command -v flock >/dev/null; then flock -n 9 || continue
+        if command -v lockf >/dev/null; then lockf -s -t 0 9 || continue; is_held=yes
+        elif command -v flock >/dev/null; then flock -n 9 || continue; is_held=yes
         fi
         store=$name
         break
@@ -77,6 +77,12 @@ result=0
 reach=own
 if [ "$has_callers" = yes ]; then reach=callers; fi
 node "$scripts/test-groups.mjs" "$blood" "$reach" "$@" 9>&- || result=$?
+# The finished test programs, up to 600 MB for a package. No other worktree can use them and the next run hardly does, but
+# they push compile results out of the shared cache. Results of tests stay. This run still holds the store, so nobody
+# uses them.
+if [ "$is_held" = yes ]; then
+    node "$scripts/drop-test-programs.mjs" "$BLOOD_CACHE_DIR" "$(pwd -P)" "$store" 9>&- || true
+fi
 if [ "$result" != 0 ] && [ "$which" = ordinary ]; then
     echo "test: live tests were left out. --live runs those, and --all both." >&2
 fi
