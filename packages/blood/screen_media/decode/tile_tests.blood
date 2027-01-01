@@ -21,7 +21,11 @@ namespace screen_media.decode
         assert (try t.picture([0,0,0,2], 64, 64, mut pixels)) is .Err(.Malformed)
         t.picture(data.clone(), 64, 64, mut pixels)?
         assert pixels.len() == 16384
-        assert pixels[0] > 230 && pixels[1] < 20 && pixels[2] < 20 && pixels[3] == 255
+        std.sys.Stdio.eprintln("Red tile RGBA ${pixels[0]}, ${pixels[1]}, ${pixels[2]}, ${pixels[3]}")
+        for i in 0..4096 {
+            let at = i * 4
+            assert pixels[at] > 230 && pixels[at + 1] < 20 && pixels[at + 2] < 20 && pixels[at + 3] == 255
+        }
         assert (try t.picture(move data, 32, 64, mut pixels)) is .Err(.LostSession)
     }
 }

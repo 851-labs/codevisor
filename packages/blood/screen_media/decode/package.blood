@@ -2,7 +2,7 @@
 Package {
     name: "screen_media.decode"
     caps: []
-    test_caps: [.Env]
+    test_caps: [.Env, .Stdio]
     deps: [Dep { name: "screen_media" }]
     ffi: Ffi {
         symbols: ["cv_tile_*"]
