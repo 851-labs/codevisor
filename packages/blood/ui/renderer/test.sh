@@ -33,8 +33,3 @@ linux-*)
     case "$code $said" in "2 "*"no renderer") ;; *) echo "renderer: with a driver that refuses: $code $said" >&2; exit 1 ;; esac
     ;;
 esac
-
-# The Windows client check runs this script after fetching wgpu. Exercise the whole window on WARP too.
-if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$#" = 0 ]; then
-    case "$system" in windows-*) (cd "$root" && sh packages/blood/scripts/ci.sh run pictures) ;; esac
-fi

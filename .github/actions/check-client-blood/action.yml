@@ -5,7 +5,7 @@ description: >-
   a pull request saves is of no use to another one.
 inputs:
   part:
-    description: A name from `ci.sh plan`
+    description: A name from `ci.sh plan`, or pictures
     required: true
 runs:
   using: composite
@@ -29,7 +29,7 @@ runs:
       run: sh packages/blood/scripts/ci.sh run "$PART"
       env:
         PART: ${{ inputs.part }}
-    - if: (success() || failure()) && inputs.part == 'check'
+    - if: (success() || failure()) && inputs.part == 'pictures'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
         name: client-pictures-mac

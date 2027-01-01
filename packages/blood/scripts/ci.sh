@@ -1,12 +1,12 @@
 #!/bin/sh
-# What CI does for the client, for .github/workflows/check-client-blood-mac.yml and -linux.yml. It is here because GitHub
-# refuses a release's tag when the files of the workflows differ from main.
+# What CI does for the client, for check-client-blood-mac.yml, -linux.yml and check-client-pictures.yml in
+# .github/workflows. It is here because GitHub refuses a release's tag when the files of the workflows differ from main.
 #
 # ci.sh plan: the parts, each of them a job, and the runner they need.
 # ci.sh run PART: does one.
 # ci.sh files PART: the files with the tests of one.
 # ci.sh run linux: what only Linux can say, and the packages, which ci.sh run linux-package makes alone.
-# ci.sh run pictures: the pictures of the window, which both of them draw, and Windows too.
+# ci.sh run pictures: the pictures of the window, on each of the three systems.
 set -eu
 cd "$(dirname "$0")/../../.."
 # ci-tests.mjs says which tests the changes since BASE_COMMIT can affect, or takes all without it, and splits them into
@@ -38,13 +38,12 @@ case "${1:-} ${2:-}" in
     failed=
     timed ./b style || failed="$failed style"
     timed ./b check --all || failed="$failed check"
-    pictures || failed="$failed pictures"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
 "run linux")
     failed=
     timed ./b check --all || failed="$failed check"
-    # A build brings wgpu, which the two after it need.
+    # The two after it need wgpu, which a build brings. The jobs that install the package expect these pictures.
     pictures || failed="$failed pictures"
     timed sh packages/blood/ui/renderer/test.sh || failed="$failed renderer"
     timed sh packages/blood/ui/linux/test.sh || failed="$failed desktop"
