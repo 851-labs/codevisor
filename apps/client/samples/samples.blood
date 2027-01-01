@@ -173,6 +173,16 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
 
 priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitAnswer {
     match g {
+        .Source(id) => .Source(.Ok(api.ProjectSetupSource {
+            project_id: id.clone(), folder_path: "/sample/$id", env_files: [api.ProjectEnvFile { path: ".env", size: 2 }]
+            needs_initial_commit: false
+        }))
+        .Publish(id, body) => {
+            let p = project(id, machine)
+            p.repo_url = .Some(body.url.clone())
+            .Published(.Ok(move p))
+        }
+        .Read(_, _) => .Files(.Ok(api.ReadProjectEnvFilesResponse { files: [] }))
         .Access(url) => {
             let private_repo = url.contains("private")
             .Access(.Ok(api.ProjectCloneAccess {

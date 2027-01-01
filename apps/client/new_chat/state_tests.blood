@@ -45,3 +45,17 @@ test "the chosen checkout changes immediately and a refusal restores the old cho
     assert s.target is .Project { location: .Directory, .. }
     assert s.choices[0].save is .Refused(_, _)
 }
+
+test "changing machine never chooses an unrelated folder with the same name" {
+    let source = api.Project {
+        id: "local", name: "ledger", repo_key: .Some("example.com/project"), origin: .Codevisor
+        locations: [], created_at: ""
+    }
+    let s = State.new()
+    s.target = .Missing(Source { machine: client.workspaces.MachineId { text: "laptop" }, project: source.clone() })
+    let other = api.Project { id: "other", repo_key: .None, ..source.clone() }
+    let copy = api.Project { id: "copy", ..source.clone() }
+    assert s.resolve([other.clone()]) is .None
+    assert s.resolve([other.clone(), copy.clone()]) == .Some("copy")
+    assert s.resolve([copy.clone(), api.Project { id: "second", ..source }]) is .None
+}

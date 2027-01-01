@@ -1,8 +1,11 @@
 namespace client.new_chat
 
 pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>)
-    -> Option<client.workspaces.WorkspaceId> {
+    -> Option<Out> {
     match move m {
+        .Setup => if s.target is .Missing(source) && s.machine is .Some(machine) {
+            return .Some(.Setup(machine.clone(), source.clone()))
+        }
         .Saving(i, id) => if s.choices[i].save is .Changed(before, to) {
             s.choices[i].save = .Saving(id, before, to)
         }
@@ -17,14 +20,18 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         .Machine(m) => {
             let menu = s.machine_menu(known)
             if s.machines.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+                if s.machine is .Some(current) && s.project() is .Some(project) {
+                    s.target = .Missing(Source { machine: current.clone(), project: project.to_owned() })
+                }
                 s.machine = .Some(client.workspaces.MachineId { text: pick.id.clone() })
                 s.catalog = .Initial
-                s.target = .Scratch
             }
         }
         .Project(m) => {
             let menu = s.project_menu()
-            if s.projects.on(move m, menu, mut c) is .Some(pick) { s.choose(pick.id) }
+            if s.projects.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+                s.choose(pick.id)
+            }
         }
         .Location(m) => {
             let menu = s.location_menu()
@@ -45,7 +52,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         .Sent(id) => {
             s.progress = .Editing
             s.composer = client.composer.State.new()
-            return .Some(move id)
+            return .Some(.Open(move id))
         }
     }
     .None
@@ -57,9 +64,9 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         match move e.answer {
             .Listed(.Ok(all)) => {
                 all.retain { p => !(p.is_bot ?? false) && !(p.is_scratch ?? false) }
-                let first = if all.is_empty() { "" } else { all[0].id.clone() }
+                let first = s.resolve(all)
                 s.catalog = .Ready(move all)
-                s.choose(first)
+                if first is .Some(id) { s.choose(id) }
             }
             .Listed(.Err(why)) => { s.catalog = .Failed(why.message()); s.progress = .Editing }
             _ => {}
@@ -93,4 +100,22 @@ pub fn State.added(mut s: State, move machine: client.workspaces.MachineId, move
     s.machine = .Some(move machine)
     s.catalog = .Ready(move all)
     s.choose(id)
+}
+
+/// Only an ID or a shared repository can identify a copy. Folder names can collide.
+fn State.resolve(s: State, all: Vec<api.Project>) -> Option<str> {
+    match s.target {
+        .Default => .Some(if all.is_empty() { "" } else { all[0].id.clone() })
+        .Scratch => .Some("")
+        .Project { id, .. } => .Some(id.clone())
+        .Missing(source) => {
+            for p in all {
+                if p.id == source.project.id { return .Some(p.id.clone()) }
+            }
+            let key = source.project.repo_key.clone()?
+            if key.is_empty() { return .None }
+            let matches = [p.id.clone() for p in all if p.repo_key is .Some(k) && k == key]
+            if matches.len() == 1 { .Some(matches[0].clone()) } else { .None }
+        }
+    }
 }

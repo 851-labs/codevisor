@@ -19,10 +19,18 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Draft(m) => {
-            let id = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
+            let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
                 s.draft.on(move m, s.known, mut c)
             }
-            if s.side is .Code && s.shown is .NewChat && id is .Some(space) { s.open(space, now) }
+            if s.side is .Code && s.shown is .NewChat {
+                match move out {
+                    .Some(.Open(space)) => s.open(space, now)
+                    .Some(.Setup(machine, source)) => {
+                        s.adding.setup(move machine, move source.machine, move source.project)
+                    }
+                    .None => {}
+                }
+            }
         }
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)

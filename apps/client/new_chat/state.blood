@@ -7,7 +7,8 @@ enum Catalog {
     Ready(Vec<api.Project>)
 }
 @derive(Copy, Eq) enum Location { Directory, Worktree }
-enum Target { Scratch, Project { id: str, location: Location } }
+enum Target { Default, Scratch, Project { id: str, location: Location }, Missing(Source) }
+pub struct Source { pub machine: client.workspaces.MachineId, pub project: api.Project }
 pub enum Step { Scratch, Worktree(str), Start(client.projects.Start) }
 enum Progress {
     Editing
@@ -21,7 +22,7 @@ pub struct State {
     priv composer: client.composer.State = client.composer.State.new()
     priv machine: Option<client.workspaces.MachineId> = .None
     priv catalog: Catalog = .Initial
-    priv target: Target = .Scratch
+    priv target: Target = .Default
     priv choices: Vec<Choice> = []
     priv progress: Progress = .Editing
     priv machines: kit.ComboBox = kit.ComboBox.new()
@@ -29,7 +30,9 @@ pub struct State {
     priv locations: kit.ComboBox = kit.ComboBox.new()
 }
 pub fn State.new() -> State { State {} }
+pub enum Out { Open(client.workspaces.WorkspaceId), Setup(client.workspaces.MachineId, Source) }
 pub enum Msg {
+    Setup
     Saving(u64, core.RequestId)
     Compose(client.composer.Msg)
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
@@ -95,6 +98,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         .Preparing(text) => {
             if !(s.catalog is .Ready(_)) { return .None }
             match s.target {
+                .Default | .Missing(_) => return .None
                 .Scratch => .Scratch
                 .Project { id, location: .Worktree } => .Worktree(id.clone())
                 .Project { id, .. } => start(text, id, .None) ?? return .Some(.Failed("Couldn’t create a chat ID."))
@@ -120,5 +124,6 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
 }
 fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.composer.Availability {
     if s.catalog is .Failed(_) { return .Unavailable }
+    if s.target is .Missing(_) { return .Unavailable }
     if s.host(known) is .Some(m) && m.reach is .Online { .Ready } else { .Unavailable }
 }

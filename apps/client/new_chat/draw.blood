@@ -16,6 +16,12 @@ fn State.project_menu(s: State) -> kit.ComboMenu {
             })
         }
     }
+    if s.target is .Missing(source) {
+        menu.selected = source.project.id.clone()
+        menu.options.push(kit.ComboOption {
+            id: source.project.id.clone(), title: source.project.name.clone(), detail: "Setup needed"
+        })
+    }
     if s.target is .Project { id, .. } { menu.selected = id.clone() }
     menu
 }
@@ -46,6 +52,10 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
                 s.composer.draw(layout, layout.height(), s.availability(known), p, mut v)
             }
             s.pickers(known, w, p, mut v)
+            if s.target is .Missing(source) && s.catalog is .Ready(_) {
+                note(mut v, "${source.project.name} isn’t on this machine.", p)
+                kit.button(mut v, "setup", "Set Up Project…", kit.Button {}, p, .Setup)
+            }
             if s.target is .Project { id, .. } && s.choice(id) is .Some(i)
                 && s.choices[i].save is .Refused(_, reason) { note(mut v, reason, p) }
         }

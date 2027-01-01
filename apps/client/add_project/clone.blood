@@ -1,6 +1,6 @@
 namespace client.add_project
 
-pub struct Repository { priv url: str = "", priv name: str = "" }
+pub struct Repository { priv url: str = "", priv name: str = "", priv source: Source = .New }
 pub enum Clone {
     Editing(Repository)
     Queued(Repository, client.projects.Git)
@@ -10,7 +10,7 @@ pub enum Clone {
     Copying(Repository, str, Option<api.ProjectCloneProgress>)
     Failed(Repository, str)
 }
-pub enum CloneMsg { Url(str), Name(str), Start, Login, Copy, Check(str), Edit }
+pub enum CloneMsg { Publish, Toggle(str), Url(str), Name(str), Start, Login, Copy, Check(str), Edit }
 
 fn host(url: str) -> Option<str> {
     let source = std.text.trim(url)
@@ -25,21 +25,33 @@ fn host(url: str) -> Option<str> {
     .Some(host.clone())
 }
 fn Repository.begin(r: Repository) -> Clone {
+    if r.source is .Inspect(_, p) { return .Queued(r.clone(), .Source(p.id.clone())) }
     if host(r.url) is .None { return .Failed(r.clone(), "Enter an HTTPS or SSH repository URL without credentials.") }
     if !r.name.is_empty() && !valid(.Name(r.name.clone())) {
         return .Failed(r.clone(), "Use a single folder name for the clone.")
     }
+    if r.source is .Copy(_, project, _, _) && project.repo_url is .None {
+        return .Failed(r.clone(), "Publish a remote first, or clone a different repository.")
+    }
     .Queued(r.clone(), .Access(std.text.trim(r.url).clone()))
 }
-priv fn Repository.clone_request(r: Repository) -> Clone {
+fn Repository.with_files(r: Repository, files: Vec<api.ProjectEnvFileContent>) -> Clone {
     let name = std.text.trim(r.name)
     let body = api.CreateProjectFromGitRequest {
         url: std.text.trim(r.url).clone(), name: if name.is_empty() { .None } else { .Some(name.clone()) }
+    }
+    if r.source is .Copy(_, project, source, _) {
+        body.worktree_base = project.worktree_base.clone()
+        body.default_run_location = project.default_run_location.clone()
+        body.home_relative_path = source.home_relative_path.clone()
+        if !files.is_empty() { body.env_files = .Some(files.clone()) }
     }
     .Queued(r.clone(), .Clone(move body))
 }
 fn clone_step(move s: Clone, move m: CloneMsg, mut c: ui.Cmds<Msg>) -> Clone {
     match (move s, move m) {
+        (.Editing(r), .Publish) => r.publish()
+        (.Editing(r), .Toggle(path)) => r.toggle(path)
         (.Editing(r), .Url(t)) => { r.url = move t; .Editing(move r) }
         (.Editing(r), .Name(t)) => { r.name = move t; .Editing(move r) }
         (.Editing(r), .Start) | (.Failed(r, _), .Start) => r.begin()
@@ -60,6 +72,12 @@ fn clone_step(move s: Clone, move m: CloneMsg, mut c: ui.Cmds<Msg>) -> Clone {
 }
 fn Repository.receive(r: Repository, answer: client.projects.GitAnswer, mut c: ui.Cmds<Msg>) -> Clone {
     match answer {
+        .Source(.Ok(source)) => r.review(source)
+        .Published(.Ok(p)) => r.published(p)
+        .Files(.Ok(files)) => r.with_files(files.files)
+        .Source(.Err(_)) => .Failed(r.clone(), "The source project can’t be read on its machine.")
+        .Files(.Err(_)) => .Failed(r.clone(), "Couldn’t read the chosen environment files.")
+        .Published(.Err(_)) => .Failed(r.clone(), "Couldn’t publish. Check the URL and Git access on the source.")
         .Access(.Ok(access)) => {
             if access.ok { return r.clone_request() }
             if access.code is .Some(.AuthFailed) | .Some(.RepoNotFound) {

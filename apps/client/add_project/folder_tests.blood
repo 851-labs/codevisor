@@ -25,3 +25,22 @@ test "the repository URL determines the sign-in host and never takes an embedded
     assert host("https://example.com/team/project.git?token=sample") is .None
     assert host("relative") is .None
 }
+
+test "setup reads only environment files the person selected on the source machine" {
+    let p = api.Project {
+        id: "repo", name: "orchard", repo_url: .Some("https://example.com/team/orchard.git")
+        origin: .Codevisor, created_at: "", locations: []
+    }
+    let source = api.ProjectSetupSource {
+        project_id: "repo", folder_path: "/sample", needs_initial_commit: false
+        env_files: [api.ProjectEnvFile { path: ".env", size: 2 }]
+    }
+    let from = client.workspaces.MachineId { text: "source" }
+    let to = client.workspaces.MachineId { text: "destination" }
+    let repo = Repository { source: .Copy(from.clone(), p, source, []) }
+    assert repo.clone_request() is .Queued(_, .Clone(body)) && body.env_files is .None
+    let .Editing(selected) = repo.toggle(".env") else { return assert false }
+    let .Queued(_, request) = selected.clone_request() else { return assert false }
+    assert request is .Read(_, paths) && paths == [".env"]
+    assert selected.host_for(to, request) == from
+}

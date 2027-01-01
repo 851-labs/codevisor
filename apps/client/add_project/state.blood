@@ -39,8 +39,8 @@ pub enum Msg {
 pub struct Added { pub machine: client.workspaces.MachineId, pub project: api.Project }
 
 pub fn State.ask(s: State) -> Option<Msg> needs { client.projects.Projects } {
-    if s is .Open(machine, .Git(.Queued(_, request))) {
-        return .Some(.Asked(client.projects.Projects.ask(machine, .Git(request.clone()))))
+    if s is .Open(machine, .Git(.Queued(repo, request))) {
+        return .Some(.Asked(client.projects.Projects.ask(repo.host_for(machine, request), .Git(request.clone()))))
     }
     let .Open(machine, .Queued(task)) = s else { return .None }
     let request: client.projects.Request = match task {

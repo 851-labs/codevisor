@@ -2,6 +2,9 @@ namespace client.projects.live
 
 fn git_request(q: client.projects.Git) -> api.Request {
     match q {
+        .Source(id) => api.get_project_setup_source(id)
+        .Read(id, paths) => api.post_project_env_files_read(id, api.ReadProjectEnvFilesRequest { paths: paths.clone() })
+        .Publish(id, body) => api.post_project_remote(id, body)
         .Access(url) => api.post_projects_clone_access(api.CheckProjectCloneAccessRequest { url: url.clone() })
         .Status(host) => {
             let r = api.get_git_auth_status()
@@ -20,6 +23,9 @@ fn git_request(q: client.projects.Git) -> api.Request {
 }
 fn git_answer(q: client.projects.Git, reply: api.Reply) -> client.projects.GitAnswer {
     match q {
+        .Source(_) => .Source(reply.read())
+        .Publish(_, _) => .Published(reply.read())
+        .Read(_, _) => .Files(reply.read())
         .Access(_) => .Access(reply.read())
         .Status(_) => .Status(reply.read())
         .Login(_) | .Attempt(_) => .Login(reply.read())
