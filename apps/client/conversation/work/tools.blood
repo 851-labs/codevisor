@@ -73,6 +73,9 @@ priv fn shell_text(command: str, output: str, stage: client.chats.StepStage) -> 
 }
 
 priv fn tool_text(step: client.chats.Step, summary: str, output: str, status: str) -> str {
+    if step.patch is .Some(_) && step.stage is .Done { .. } && summary.is_empty() && output.is_empty() {
+        return ""
+    }
     let detail = ""
     if !summary.is_empty() { detail.push("Input\n$summary\n\n") }
     if !output.is_empty() { detail.push("Output\n$output\n\n") }

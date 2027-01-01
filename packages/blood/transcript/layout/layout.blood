@@ -3,6 +3,7 @@
 namespace transcript
 /// A line of work, and how far its children have opened. `y` is from the section it is in.
 @derive(Copy) struct LineLayout {
+    gutter: f32 = 0.0
     line: u64
     y: f32
     h: f32

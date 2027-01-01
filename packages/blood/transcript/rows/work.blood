@@ -98,12 +98,14 @@ priv fn draw_side_rule(mut v: ui.View<Msg>, g: DrawContext, x: f32, y: f32, h: f
 priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32) {
     if spot.bodies_end <= spot.first_body { return }
     let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
+    let gutter = spot.gutter
     if !(line.output_style is .Plain) {
-        let at = ui.Rect.new(r.x + first.x - 8.0, top, first.w + 16.0, spot.h)
+        let at = ui.Rect.new(r.x + first.x - 8.0 - gutter, top, first.w + 16.0 + gutter, spot.h)
         let _ = v.paint_rect(ui.PaintRect {
             at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
         })
     }
+    if line.output_style is .Patch { paint_patch(mut v, g, r, first, top, gutter) }
     let a = g.text_drawing(r)
     for k in spot.first_body..spot.bodies_end {
         let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]
@@ -161,10 +163,13 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     let words = if link is .Some(link) { draw_line_link(mut v, g, link, x, base, w) } else {
         draw_line_title(mut v, g, line, x, base, w - x - kit.SPACE_XS - if has { 18.0 } else { 0.0 })
     }
+    let end = if line.edits is .Some(edits) {
+        edits.draw(mut v, g.p, words.1, base, w - 19.0)
+    } else { words.1 }
     if has {
-        let look: Chevron = if lit || line.symbol.is_none() { .Trailing } else { .TrailingOnHover }
+        let look: Chevron = if lit || line.symbol.is_none() || line.is_in_group { .Trailing } else { .TrailingOnHover }
         let arrow_space: f32 = 13.0
-        let arrow = std.num.min(w - arrow_space, words.1 + 7.5)
+        let arrow = std.num.min(w - arrow_space, end + 7.5)
         let progress: f32 = if line.opens_message && line.open { 1.0 } else { spot.open_progress }
         look.draw(mut v, progress, ink, arrow, spot.h / 2.0 - 6.0)
         if lit { draw_focus_ring(mut v, g, arrow + arrow_space, spot.h) }

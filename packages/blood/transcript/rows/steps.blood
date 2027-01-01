@@ -43,9 +43,10 @@ fn Line.link_text(l: Line) -> Option<LinkText> {
 
 @derive(Copy, Eq) enum Placement { Plain, Header, Entry, Thinking }
 /// Byte length of the command before the output, in the same selectable block.
-@derive(Copy, Eq) pub enum OutputStyle { Plain, Terminal(u32), Source }
+@derive(Copy, Eq) pub enum OutputStyle { Plain, Terminal(u32), Source, Patch }
 /// One line of work. Its children follow it, up to `children_end`.
 struct Line {
+    edits: Option<EditCount> = .None
     output_style: OutputStyle = .Plain
     placement: Placement = .Plain
     id: Option<RowId> = .None
@@ -85,7 +86,7 @@ fn Line.is_text(l: Line) -> bool { l.blocks_end > l.first_block }
 @budget(max_heap_allocs: 0)
 fn Line.is_strip(l: Line) -> bool { !l.images.is_empty() }
 fn Line.has_same_content(a: Line, b: Line) -> bool {
-    a.output_style == b.output_style
+    a.output_style == b.output_style && a.edits == b.edits
         && a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
@@ -144,18 +145,21 @@ priv fn add_step(
         let leads = step.has_leading_arrow || led
         lines.push(
             Line {
-                title: "", children_end: lines.len() + 1, is_in_group: child, first_block: first, blocks_end: first + 1
+                title: "", children_end: lines.len() + 1, is_in_group: child
+                first_block: first, blocks_end: first + 1
                 output_style: step.output_style, has_leading_arrow: leads
             }
         )
     }
     if step.patch is .Some(patch) {
         let first = doc.blocks.len()
+        if !step.title.is_empty() { lines[me].edits = .Some(edit_count(patch)) }
         let code = kit.markdown.Doc.code_file("changes.diff", patch)
         code.blocks[0].kind = .ToolOutput
         doc.add(move code)
         lines.push(Line {
-            title: "", children_end: lines.len() + 1, is_in_group: child, first_block: first, blocks_end: first + 1
+            title: "", children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
+            first_block: first, blocks_end: first + 1
         })
     }
     if !step.images.is_empty() {
