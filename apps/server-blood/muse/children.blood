@@ -1,7 +1,6 @@
 namespace server.muse
 
 priv const LOOK_EVERY_NS: u64 = 2000000000
-priv const FOREVER_NS: u64 = 9000000000000000000
 priv const PAGE_SIZE: u64 = 1000
 priv const THREAD_UPDATES: [str; 4] = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"]
 
@@ -56,23 +55,44 @@ priv fn State.child_at(mut state: State, id: str, is_settled: bool) -> u64 {
     state.children.len() - 1
 }
 
+priv enum Polling { Idle, Scheduled { at: u64 } }
+
+priv fn Polling.update(mut polling: Polling, following: bool, now: u64) {
+    if !following { polling = .Idle } else if polling is .Idle { polling = .Scheduled { at: now + LOOK_EVERY_NS } }
+}
+
 priv fn Reader.run(reader: Reader) needs { server.harness.EmitHost } {
-    let next_look: u64 = 0
+    let polling: Polling = .Idle
     loop {
-        let is_following = reader.session.change { mut state => state.followed.len() > 0 }
-        if !is_following { next_look = 0 }
-        if is_following && next_look == 0 { next_look = std.sys.Clock.now() + LOOK_EVERY_NS }
-        let patience = if is_following { next_look.saturating_sub(std.sys.Clock.now()) } else { FOREVER_NS }
-        match reader.errands.recv_timeout(patience) {
-            .Ok(errand) => reader.session.run_errand(errand),
-            .Err(.Timeout) => {
-                next_look = std.sys.Clock.now() + LOOK_EVERY_NS
-                let followed = reader.session.change { mut state => state.followed.clone() }
-                for id in followed { reader.session.read_child(id) }
+        let following = reader.session.change { mut state => state.followed.len() > 0 }
+        polling.update(following, std.sys.Clock.now())
+        match polling {
+            .Idle => {
+                let errand = reader.errands.recv() ?? return
+                reader.session.run_errand(errand)
             },
-            .Err(.Closed) => return,
+            .Scheduled { at } => match reader.errands.recv_timeout(at.saturating_sub(std.sys.Clock.now())) {
+                .Ok(errand) => reader.session.run_errand(errand),
+                .Err(.Timeout) => {
+                    polling = .Scheduled { at: std.sys.Clock.now() + LOOK_EVERY_NS }
+                    let followed = reader.session.change { mut state => state.followed.clone() }
+                    for id in followed { reader.session.read_child(id) }
+                },
+                .Err(.Closed) => return,
+            },
         }
     }
+}
+
+test "child polling retains its deadline across errands and starts afresh after idle" {
+    let polling: Polling = .Idle
+    polling.update(true, 0)
+    polling.update(true, 10)
+    assert polling is .Scheduled { at } && at == LOOK_EVERY_NS
+    polling.update(false, 20)
+    assert polling is .Idle
+    polling.update(true, 30)
+    assert polling is .Scheduled { at } && at == LOOK_EVERY_NS + 30
 }
 
 priv fn Session.run_errand(session: Session, errand: Errand) needs { server.harness.EmitHost } {
