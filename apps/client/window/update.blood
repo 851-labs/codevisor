@@ -123,10 +123,11 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if m is .Edit(change) && change.edit is .Unread(chat) {
                 s.alerts.hold(client.notifications.Target { machine: change.machine.clone(), chat: chat.clone() })
             }
+            let visible = s.shows_code_sidebar()
             let enter = m is .List(.Press(_)) | .List(.Key(.Enter)) | .List(.Key(.Space))
             let browse = !enter && m is .List(.Key(_))
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
-                s.sidebar.on(move m, s.known, s.shown, mut c)
+                s.sidebar.on(move m, s.known, s.shown, mut c, visible)
             }
             let old = s.destination()
             let .Some(target) = move out else { return }

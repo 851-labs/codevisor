@@ -1,21 +1,24 @@
 namespace client.sidebar
 
 /// The pane, `w` by `h`.
-pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>, animate: bool) {
     let p = page.on_pane()
-    if s.draw_prompt(w, p, mut v) { return }
+    let prompt = s.draw_prompt(w, p, mut v)
+    let calm = !animate || prompt || p.reduce_motion || !(v.springs.pref is .Full)
+    if calm && s.spinner is .Scheduled(_) { v.tell(.Pause) }
+    if prompt { return }
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
         let height = std.num.max(0.0, h - bottom)
         let offset = s.list.offset(v.now_ns)
         if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
-        if s.spinner is .Idle(_) && !p.reduce_motion && v.springs.pref is .Full && s.working_in_view() {
+        if s.spinner is .Idle(_) && !calm && s.working_in_view() {
             v.tell(.Animate)
         }
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
             s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
                 if s.family.working.contains(row.id) {
-                    let frame = if motion { s.spinner.frame() } else { 0 }
+                    let frame = if motion && !calm { s.spinner.frame() } else { 0 }
                     working_dots(mut v, row.indentation + 6.0, h, frame, p)
                 }
             }
@@ -26,10 +29,27 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
 }
 
 /// One timer per visible list. Offscreen rows and reduced motion never start another frame.
-enum Spinner { Idle(u64), Scheduled(u64) }
-fn Spinner.frame(spin: Spinner) -> u64 { match spin { .Idle(i) | .Scheduled(i) => i } }
+enum Spinner { Idle(u64), Scheduled(u64), Stopping(u64) }
+fn Spinner.frame(spin: Spinner) -> u64 { match spin { .Idle(i) | .Scheduled(i) | .Stopping(i) => i } }
 
-priv fn State.working_in_view(s: State) -> bool {
+// Rearm on the tick itself. Going through Idle here makes draw send Animate and paints each step twice.
+fn Spinner.advance(spin: Spinner, visible: bool) -> Spinner {
+    if visible && spin is .Scheduled(frame) { return .Scheduled((frame + 1) % 10) }
+    .Idle(spin.frame())
+}
+fn State.schedule(mut s: State, frame: u64, mut cmds: ui.Cmds<Msg>) {
+    s.spinner = .Scheduled(frame)
+    cmds.after(std.time.millis(125), .Frame)
+}
+
+test "only visible moving dots renew the timer" {
+    assert Spinner.Scheduled(9).advance(true) is .Scheduled(0)
+    assert Spinner.Scheduled(3).advance(false) is .Idle(3)
+    assert Spinner.Stopping(4).advance(true) is .Idle(4)
+    assert Spinner.Idle(5).advance(true) is .Idle(5)
+}
+
+fn State.working_in_view(s: State) -> bool {
     if s.family.working.is_empty() { return false }
     let items = s.list.items()
     for (_, at) in s.git.visible {
