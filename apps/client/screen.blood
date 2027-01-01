@@ -106,6 +106,7 @@ fn App.transfer_screen(
                 saved.receive_copies = .Some(false)
                 saved.share_text = .Some(false)
             }
+            if a.window.machine_name(key) is .Some(name) { a.send_screen(mut w, route.message(.Named(name.clone()))) }
             a.send_screen(mut w, route.message(.Restore(move saved)))
         } else if target is .Native(_) { mac_viewer.MacViewer.send(move job) }
         else if route is .Window(id) { desktops.Desktops.send_window(id, move job) }

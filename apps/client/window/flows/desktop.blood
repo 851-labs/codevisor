@@ -31,6 +31,10 @@ pub fn State.hidden_desktop(s: State, route: Screen) -> bool {
     s.pages[i].id() == space && s.pages[i].hidden_desktop(tab, pane)
 }
 
+pub fn State.machine_name(s: State, id: client.workspaces.MachineId) -> Option<str> {
+    let machine = s.known.machine(id)?
+    .Some(machine.name.clone())
+}
 pub fn State.desktop_batch(mut s: State, route: Screen) -> Option<client.desktop.Batch> {
     if route is .Window(id) { return s.viewer_batch(id) }
     if route is .Preview(_) { return s.inspector.desktop_batch() }

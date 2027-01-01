@@ -7,7 +7,7 @@ pub enum Msg {
     LocalScreenshots, ClipboardMenu, Settings(SettingsMsg)
     Dynamic, Room(u16, u16), Resized(u16, u16), Restore(Choices)
     System(client.desktops.SystemKey)
-    StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
+    Named(str), StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
 }
@@ -25,7 +25,12 @@ pub struct State {
     pub controls: client.mac_viewer.controls.State = client.mac_viewer.controls.State.new()
     pub transport: Transport
     pub machine: client.workspaces.MachineId
+    /// What the person calls it. Empty until the window has said so.
+    priv machine_name: str = ""
     priv connection: client.desktops.Connection = .Off
+    priv pace: Pace = .Usual
+    /// Counts what the person opened, for a timer that belongs to one of them.
+    priv opened: u64 = 0
     priv picture: Option<kit.video.Surface> = .None
     priv shape: Option<(kit.video.Surface, u16, u16)> = .None
     priv held: Vec<u32> = []
@@ -66,6 +71,8 @@ priv fn State.clear_screen(mut s: State) {
 }
 priv fn State.connect(mut s: State) {
     s.tap = .Idle
+    s.pace = .Usual
+    s.opened += 1
     s.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
     s.clear_screen()
     s.pointer = .Away
@@ -73,6 +80,7 @@ priv fn State.connect(mut s: State) {
     s.timing = Timing {}
     s.requests.push(.Open(s.machine.clone()))
 }
+fn State.name(s: State) -> str { if s.machine_name.is_empty() { "this machine" } else { s.machine_name.clone() } }
 pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.mem.take(mut s.requests) }
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
@@ -186,13 +194,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }
         .Toast(m) => { let _ = s.toasts.on(m, mut c) { m => .Toast(m) } }
-        .StillConnecting(began) => if s.connection is .Connecting { since_ms, .. } && since_ms == began {
-            s.toasts.show(kit.Toast { text: "Still connecting…" }, mut c) { m => .Toast(m) }
-        }
+        .Named(name) => s.machine_name = move name
+        .StillConnecting(opened) => if s.connection is .Connecting { .. } && s.opened == opened { s.pace = .Slow }
         .Connection(state) => {
             if s.connection is .Off && !(state is .Off) { return }
-            if state is .Connecting { since_ms, .. } {
-                c.after(std.time.millis(4000), .StillConnecting(since_ms))
+            if state is .Connecting { stage: .ReachingHost | .Handshake, .. } && s.pace is .Usual {
+                c.after(std.time.millis(4000), .StillConnecting(s.opened))
             }
             if state is .Reconnecting { .. } { s.timing = Timing {} }
 

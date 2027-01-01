@@ -1,56 +1,72 @@
 namespace client.desktop
 
+/// Whether a connection takes so long that the person should know what it waits for.
+@derive(Copy, Eq) enum Pace { Usual, Slow }
+
+priv fn step(stage: client.desktops.Stage, name: str) -> str {
+    match stage {
+        .ReachingHost | .StartingHost => "Reaching $name…"
+        .ConnectingMedia | .Handshake => "Setting up video…"
+        .WaitingForVideo => "Waiting for the screen…"
+    }
+}
+
+/// Why there is no picture, in the words of the Swift app.
+fn sentence(why: client.desktops.Failure, name: str) -> str {
+    match why {
+        .CantReach => "Can’t reach $name. Check that it’s awake and online."
+        .TakenOver(.Some(holder)) => "Now viewing on $holder."
+        .InUse(.Some(holder)) => "In use on $holder."
+        .TakenOver(.None) | .InUse(.None) => "$name is in use on another device."
+        .StoppedOnHost => "Sharing was stopped on $name."
+        .DisplayAsleep => "The display of $name is asleep."
+        .SessionSwitched => "Another user is logged in on $name."
+        .NoDisplay => "$name has no display to share."
+        .NothingToView(message) => message.clone() ?? "Nothing to show on $name yet."
+        .UnsupportedOnThisDevice => "This device can’t show the desktop of $name."
+        .PermissionMissing =>
+            "$name isn’t letting Codevisor record its screen. Check Screen Recording in its System Settings."
+        .UpdateNeeded => "Update Codevisor on $name."
+        .NetworkBlocked => "Couldn’t open a video connection to $name."
+        .NoVideo => "Connected, but $name sent no picture."
+        .KeptDropping => "The connection to $name keeps dropping."
+        .Unclassified(message) => message.clone() ?? "$name can’t share its screen right now."
+    }
+}
+
 fn State.draw_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let label = v.style(ui.Style { font: p.centered(.Body), color: .Some(p.label) })
     let quiet = v.style(ui.Style { font: p.centered(.Body), color: .Some(p.secondary) })
+    let small = v.style(ui.Style { font: p.centered(.Callout), color: .Some(p.secondary) })
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let pad = ui.Insets { left: 24.0, right: 24.0, top: 24.0, bottom: 24.0 }
     let box = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad, style }
     let button = kit.Button { size: .Regular }
+    let name = s.name()
     v.col("desktop", box) { mut v =>
         v.col("status", ui.Box { w: .Fill, max_w: 380.0, gap: 12.0, align: .Center }) { mut v =>
             match s.connection {
                 .Off => kit.button(mut v, "open", "Connect", button, p, .Connect)
-                .Connecting { .. } | .Reconnecting { .. } => {
-                    let status = match s.connection {
-                        .Reconnecting { tries, .. } => "Reconnecting… (attempt $tries)"
-                        .Connecting { stage: .StartingHost, .. } => "Starting screen sharing…"
-                        .Connecting { stage: .ConnectingMedia, .. } => "Connecting to video…"
-                        .Connecting { stage: .WaitingForVideo, .. } => "Waiting for video…"
-                        .Connecting { stage: .Handshake, .. } => "Negotiating…"
-                        .Connecting { stage: .ReachingHost, .. } => "Connecting…"
-                        .Live { .. } | .Off | .Failed(_) => ""
-                    }
-                    kit.spinner(mut v, "progress", status, 16.0, p)
-                    v.text("status", status, label)
+                .Connecting { stage, .. } => {
+                    let title = if s.pace is .Slow { "Still connecting…" } else { "Connecting to $name…" }
+                    kit.spinner(mut v, "progress", title, 16.0, p)
+                    v.text("status", title, label)
+                    if s.pace is .Slow { v.text("step", step(stage, name), small) }
+                    kit.button(mut v, "cancel", "Cancel", button, p, .Stop)
+                }
+                .Reconnecting { .. } => {
+                    let title = "Reconnecting to $name…"
+                    kit.spinner(mut v, "progress", title, 16.0, p)
+                    v.text("status", title, label)
                     kit.button(mut v, "cancel", "Cancel", button, p, .Stop)
                 }
                 .Failed(reason) => {
-                    let takeover = reason is .TakenOver(_) | .InUse(_)
-                    let why = match reason {
-                        .TakenOver(.Some(name)) => "Now viewing on $name."
-                        .StoppedOnHost => "Sharing was stopped on this computer."
-                        .NoVideo => "Connected, but no picture arrived."
-                        .KeptDropping => "The connection keeps dropping."
-                        .InUse(.Some(name)) => "In use on $name."
-                        .TakenOver(.None) | .InUse(.None) => "In use on another device."
-                        .DisplayAsleep => "The display is asleep."
-                        .SessionSwitched => "Another user is logged in."
-                        .NoDisplay => "There’s no display to share."
-                        .NothingToView(message) => message.clone() ?? "There’s nothing to show yet."
-                        .PermissionMissing => "Screen recording permission is missing."
-                        .UpdateNeeded => "Update Codevisor on the remote computer."
-                        .UnsupportedOnThisDevice => "This device can’t show the desktop."
-                        .NetworkBlocked => "Couldn’t open a video connection."
-                        .CantReach => "Couldn’t reach screen sharing."
-                        .Unclassified(message) => message.clone() ?? "Couldn’t connect to the desktop."
-                    }
-                    let icon = client.icons.Icon.Warning.symbol().name()
+                    let icon = client.icons.Icon.DesktopFailed.symbol().name()
                     v.system_symbol("warning", icon, 26.0, 26.0, ui.SYMBOL_REGULAR, .Color { color: p.secondary })
                     v.decorative()
-                    v.text("reason", why, quiet)
+                    v.text_box("reason", sentence(reason, name), .Fill, .Hug, quiet)
                     if s.transport is .Vnc { kit.button(mut v, "manage", "Desktop Setup", button, p, .Stop) }
-                    let action = if takeover { "View Here" }
+                    let action = if reason is .TakenOver(_) | .InUse(_) { "View Here" }
                         else if reason is .StoppedOnHost { "Connect" } else { "Retry" }
                     kit.button(mut v, "retry", action, button, p, .Connect)
                 }
