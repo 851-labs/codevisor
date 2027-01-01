@@ -49,3 +49,6 @@ On Windows, use the same Swift pictures to check layout, sizes and order in both
 | Windows glass     | Blur and tint can differ within the same bounds.                 | Windows and macOS blend the backdrop differently.                  |
 
 Connection Details keeps the Swift card order and 300-point panel. Use an opaque surface for contrast over bright video, and tighter rows to fit a 480-point viewer. Separate skipped pictures from missing tiles and show the key-to-picture delay so the viewer can distinguish presentation delays from network loss.
+
+Sandbox settings lists workspaces using a provider or profile and offers Archive for each one.
+An explicit confirmation per workspace gives people a chance to push changes before losing the machine.

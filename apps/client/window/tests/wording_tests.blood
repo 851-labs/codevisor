@@ -6,8 +6,12 @@ test "on Windows and Linux no page speaks of what only a Mac has" {
         let d = open_settings()
         d.send_msg(.Learned(.Device(.Facts(client.samples.computer(system)))))
         d.page.state.choose(.MenuBarMode, .On(true))
-        for place in [client.settings.places.Place.General, .Notifications, .Developer] {
+        for place in [client.settings.places.Place.General, .Notifications, .Developer, .Sandboxes] {
             d.send_msg(.OpenSettings(client.settings.places.Link { place: place.clone() }))
+            if place is .Sandboxes {
+                provide { client.samples.Everything } { settle_setup(mut d) }
+                assert d.shows("Add Provider…")
+            }
             d.advance_ms(200)
             for words in ["macOS", "enu bar", "System Settings", "on this Mac", "Dock", "Finder", "Keychain"] {
                 // The words are in what is compared, to see them when it fails.

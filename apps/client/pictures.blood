@@ -9,7 +9,8 @@ namespace client
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
-    Settings, ProjectSettings, SandboxSettings, SandboxProfile, Appearance, Notifications, Shortcuts, Plugins
+    Settings, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
+    SandboxSettings, SandboxProfile, SandboxInUse
     Skills, Developer
     SettingsSearch, NarrowSettings
     HarnessList, HarnessesLoading, HarnessesOffline, HarnessPage, HarnessSignIn
@@ -36,6 +37,7 @@ priv fn Picture.name(p: Picture) -> str {
         .ProjectSettings => "settings-projects"
         .SandboxSettings => "settings-sandboxes"
         .SandboxProfile => "sandbox-profile"
+        .SandboxInUse => "sandbox-in-use"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
         .Skills => "settings-skills", .Developer => "settings-developer"
@@ -106,9 +108,18 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
         .ProjectSettings => [settings_page(.Projects)]
         .SandboxSettings => [settings_page(.Sandboxes)]
-        .SandboxProfile => [
-            settings_page(.Sandboxes), .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press)))
-        ]
+        .SandboxInUse | .SandboxProfile => {
+            let id = core.RequestId.new(1)
+            let action: window.Msg = if p is .SandboxInUse {
+                .Settings(.Form(.Send(.Sandbox(.Ask(.Provider("orchard"))), .Press)))
+            } else { .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press))) }
+            [
+                settings_page(.Sandboxes)
+                .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
+                .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(samples.orchard_account()) })))
+                move action
+            ]
+        }
         .Skills => [settings_page(.Skills)]
         .Developer => [settings_page(.Developer)]
         .HarnessList | .HarnessesLoading | .HarnessesOffline => [settings_page(.Harnesses)]

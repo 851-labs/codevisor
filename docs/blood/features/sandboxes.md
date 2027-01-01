@@ -55,11 +55,15 @@ Use only sample values. The generated provider key, GitHub token and plugin cred
 stand-ins. The settings page never contacts a provider. The profile chooser in the sample
 client reads back the profiles saved here.
 
-The provider confirmation lists the number of profiles and affected workspaces. Orchard refuses
-deletion while a workspace uses the provider or profile. The settings page puts back the
-previous values and explains which workspace to archive. Removing a machine without a backup
-and deleting an existing backup have separate confirmations, so each can name what is lost.
-Archive asks the provider to check the backup before offering to remove the machine.
+A profile includes a machine size, an image and startup settings. The editor labels the
+hardware choice Machine size so changing it is distinct from renaming the profile.
+
+While a provider or profile is in use, the page names each workspace and offers Archive.
+Swift can archive several workspaces as part of deleting a provider. Orchard asks separately
+because removing each sandbox loses unpushed changes. Paused workspaces count too.
+Orchard checks the backup before offering to remove the machine. A late refusal restores
+the previous settings. Removing a machine without a backup and deleting an existing backup
+have separate confirmations, so each can name what is lost.
 
 Use Details to check a version and Update to apply the available release. In Chat Backups,
 a device without a copy sees instructions instead of destructive actions. Restore creates

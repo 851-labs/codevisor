@@ -131,7 +131,10 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
             s.screen = .Plugin(env.clone(), move next)
         }
         .Save => s.save()
-        .Ask(removal) => s.screen = .Confirm(move removal)
+        .Ask(removal) => {
+            if removal.present(s.account) { s.screen = .Confirm(move removal) }
+            else { s.change = .Invalid("This item is no longer available. Reopen Sandboxes to refresh the list.") }
+        }
         .Cancel => {
             if s.screen is .Plugin(env, _) { s.screen = .Environment(env.clone()) }
             else { s.screen = .Overview }
@@ -251,7 +254,24 @@ fn Sandboxes.save(mut s: Sandboxes) {
     }
     s.queue(.Save(move next))
 }
+fn Removal.present(r: Removal, account: client.sandboxes.Account) -> bool {
+    match r {
+        .Provider(id) => account.providers.any({ p => p.id == id })
+        .Profile(id, key) => account.providers.any({ p => p.id == id && p.profiles.any({ f => f.id == key }) })
+        .Instance(id) | .Archive(id, _) => account.instances.any({ m => m.id == id })
+        .Backup(id) => account.backups.any({ b => b.id == id })
+        .Integration(label) => account.environment.plugins.any({ p => p.label == label })
+    }
+}
+fn Removal.blocks(r: Removal, box: client.sandboxes.Instance) -> bool {
+    match r {
+        .Provider(id) => box.provider == id
+        .Profile(id, key) => box.provider == id && box.profile == key
+        .Instance(_) | .Archive(_, _) | .Backup(_) | .Integration(_) => false
+    }
+}
 fn Sandboxes.remove(mut s: Sandboxes, move removal: Removal) {
+    if !removal.present(s.account) || s.account.instances.any({ box => removal.blocks(box) }) { return }
     let next = s.account.clone()
     match move removal {
         .Instance(id) => { s.queue(.Destroy(move id)); return }
