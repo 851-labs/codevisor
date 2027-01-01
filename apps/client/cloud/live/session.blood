@@ -22,6 +22,12 @@ fn validate(token: str, cached: Option<client.cloud.User>) -> client.cloud.Sessi
 fn refresh(
     scope: client.cloud.vault.Scope, origin: str
 ) -> client.cloud.Account needs { Web, client.cloud.vault.Items } fails { client.cloud.vault.Problem } {
+    reload(scope, origin, .None)?
+}
+
+fn reload(
+    scope: client.cloud.vault.Scope, origin: str, decision: Option<(str, str)>
+) -> client.cloud.Account needs { Web, client.cloud.vault.Items } fails { client.cloud.vault.Problem } {
     let previous = restore(scope, origin)?
     let last: Option<client.cloud.User> = match previous.session {
         .Offline(person) => person.clone()
@@ -38,7 +44,7 @@ fn refresh(
             }
             if answer.status == 200 && (try std.json.decode<Listing>(answer.body)) is .Ok(list)
                 && unique(list.machines) is .Some(entries) {
-                account.machines = reconcile(scope, entries, .None)?
+                account.machines = reconcile(scope, entries, decision)?
                 let next = Cache {
                     server_url: origin.clone(), user_id: .Some(user.id.clone())
                     user_email: user.email.clone(), machines: entries.clone()

@@ -1,0 +1,18 @@
+/// A development window gets one store, gone when it closes. Even its roster stays out of system preferences.
+namespace client.cloud.vault
+
+pub layer Temporary: Items {
+    let rows: std.sync.Mutex<Vec<(str, str, str)>> = std.sync.Mutex.new([])
+    fn read(scope: str, name: str) -> Option<str> fails { Problem } {
+        rows.with { mut all =>
+            for (s, n, v) in all { if s == scope && n == name { return .Some(v.clone()) } }
+            .None
+        }
+    }
+    fn write(scope: str, name: str, value: Option<str>) fails { Problem } {
+        rows.with { mut all =>
+            all.retain { row => row.0 != scope || row.1 != name }
+            if value is .Some(v) { all.push((scope.clone(), name.clone(), v.clone())) }
+        }
+    }
+}

@@ -1,23 +1,8 @@
 namespace client.cloud.vault
 
-priv layer Fake: Items {
-    let rows: std.sync.Mutex<Vec<(str, str, str)>> = std.sync.Mutex.new([])
-    fn read(scope: str, name: str) -> Option<str> fails { Problem } {
-        rows.with { mut all =>
-            for (s, n, v) in all { if s == scope && n == name { return .Some(v.clone()) } }
-            .None
-        }
-    }
-    fn write(scope: str, name: str, value: Option<str>) fails { Problem } {
-        rows.with { mut all =>
-            all.retain { row => row.0 != scope || row.1 != name }
-            if value is .Some(v) { all.push((scope.clone(), name.clone(), v.clone())) }
-        }
-    }
-}
 
 test "Swift credentials stay in their instance and signing out keeps the device and trust decisions" {
-    provide { Fake } {
+    provide { Temporary } {
         let s = Scope.Development(" scratch ")
         let key = "com.851labs.Codevisor.cloud-session.development.scratch"
         assert (try service_name(.Installed)) is .Ok("com.851labs.Codevisor.cloud-session")
@@ -38,7 +23,7 @@ test "Swift credentials stay in their instance and signing out keeps the device 
     }
 }
 test "damaged trust records and partial identities are distinct from a fresh install" {
-    provide { Fake } {
+    provide { Temporary } {
         let s = Scope.Development("empty")
         assert (try s.identity()) is .Ok(.None)
         assert (try s.pins()) is .Ok(pins) && pins.is_empty()
@@ -52,7 +37,7 @@ test "damaged trust records and partial identities are distinct from a fresh ins
 }
 
 test "finishing an interrupted identity keeps the stored half and writes Swift base64" {
-    provide { Fake } {
+    provide { Temporary } {
         let s = Scope.Development("restore")
         let bytes: [u8; 48] = [0; 48]
         assert (try s.write(.Device, .Some("kept"))) is .Ok(_)

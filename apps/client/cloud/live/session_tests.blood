@@ -141,3 +141,25 @@ test "linked identities and connected agents keep separate ids" {
         assert agents("sample") is .Ok(known) && known.address == "sample" && known.all[0].id == "one"
     }
 }
+
+test "the cached person is available while validation waits and a later change clears it" {
+    provide { worker.Wake.Silent } {
+        let (near, channel) = worker.open<Job, Event>()
+        defer near.close(move channel)
+        let end = channel.recv()?
+        defer worker.WorkerEnd.release(move end)
+        provide { Account(near), Machines(near) } {
+            end.post(.Cached(client.account.Person { email: "sample" }))
+            end.post(.Machine(.Changed))
+            let id = client.account.AccountService.load()
+            let now = client.account.AccountService.take_events()
+            assert now.len() == 1 && now[0] is .Loaded(n, .Ok(.SignedIn(user))) && id == n && user.email == "sample"
+            assert client.machines.MachineSettingsService.take_events().len() == 1
+            assert end.try_next() is .None
+            end.post(.Cached(client.account.Person { email: "sample" }))
+            end.post_latest(.Account(.Changed), { e => e is .Cached(_) })
+            let next = client.account.AccountService.load()
+            assert end.try_next() is .Some(.Load(n)) && n == next
+        }
+    }
+}

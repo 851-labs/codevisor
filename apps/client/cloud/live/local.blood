@@ -1,0 +1,93 @@
+namespace client.cloud.live
+
+priv const ACCESS: str = "localNetwork.access"
+priv const REQUESTED: str = "localNetwork.requested"
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct LocalStatus {
+    connected: bool
+    device_id: Option<str> = .None
+    managed_by: Option<str> = .None
+    server_url: Option<str> = .None
+}
+@derive(std.Json) priv struct Allowed { allowed: bool }
+@derive(std.Json) priv struct Permission { permission: str }
+
+fn here() -> client.workspaces.MachineId { client.workspaces.MachineId { text: "local" } }
+fn local(request: api.Request) -> api.Reply needs { api.Transport, client.calls.Addresses } {
+    match move client.calls.Addresses.address(here()) {
+        .Ok(address) => api.Transport.send(address, request)
+        .Err(failure) => .Failed(move failure)
+    }
+}
+fn status() -> Option<LocalStatus> needs { api.Transport, client.calls.Addresses } {
+    local(api.Request.new(.Get, "/v1/cloud")).read<LocalStatus>().ok()
+}
+fn disconnect(origin: str) -> Result<(), api.Failure> needs { api.Transport, client.calls.Addresses } {
+    let info = status() ?? return .Err(.Unreachable { reason: "This computer’s server hasn’t answered." })
+    if info.managed_by != .Some("app") || info.server_url != .Some(origin.clone()) { return .Ok(()) }
+    local(api.Request.new(.Post, "/v1/cloud/disconnect")).done()
+}
+fn preference(json: Option<str>) -> client.machines.Lan {
+    match json {
+        .Some(r#""requested""#) => .On
+        .Some(r#""deferred""#) => .Off
+        .Some(_) | .None => .NotSetUp
+    }
+}
+fn lan(folder: str) -> client.machines.Lan needs { sqlite.Native, std.sys.Fs, api.Transport, client.calls.Addresses } {
+    if folder.is_empty() { return .NotSetUp }
+    let file = client.storage.Database.open_existing(folder) ?? return .NotSetUp
+    let .Some(db) = move file else { return .NotSetUp }
+    defer client.storage.Database.close(move db)
+    let choice = preference(db.value(.Preferences, ACCESS) ?? return .NotSetUp)
+    if !(choice is .On) { return choice }
+    let reply = local(api.Request.new(.Get, "/v1/cloud/local-network"))
+    if reply.read<Permission>() is .Ok(answer) && answer.permission == "denied" {
+        return .Blocked { app: false, server: true }
+    }
+    .On
+}
+fn changes(on: bool) -> Vec<client.storage.Change> {
+    let writes: Vec<client.storage.Change> = [.Put {
+        table: .Preferences, key: ACCESS, json: std.json.encode(if on { "requested" } else { "deferred" })
+    }]
+    if on { writes.push(.Put { table: .Preferences, key: REQUESTED, json: "true" }) }
+    move writes
+}
+fn set_lan(folder: str, on: bool) -> Result<(), api.Failure> needs {
+    sqlite.Native, std.sys.Fs, api.Transport, client.calls.Addresses
+} {
+    if folder.is_empty() { return .Err(locked()) }
+    let db = client.storage.Database.open(folder) ?? return .Err(locked())
+    defer client.storage.Database.close(move db)
+    db.apply(changes(on)) catch { _ => return .Err(locked()) }
+    local(api.Request {
+        method: .Put, path: "/v1/cloud/direct-paths", body: std.json.encode(Allowed { allowed: on })
+    }).done()
+}
+
+test "turning off LAN preserves the fact that permission was asked for" {
+    assert preference(.Some(r#""requested""#)) is .On && preference(.Some(r#""deferred""#)) is .Off
+    assert preference(.None) is .NotSetUp
+    assert changes(true).len() == 2 && changes(false).len() == 1
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Join {
+    server_url: str, session_token: str, managed_by: str = "app"
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Joined { device_id: str }
+
+/// The primary server owns its registration. Leave an existing external registration alone.
+fn State.register(mut s: State) needs { client.cloud.vault.Items, api.Transport, client.calls.Addresses } {
+    if !(s.account.session is .SignedIn(_)) { return }
+    let info = status() ?? return
+    if info.connected {
+        if info.server_url == .Some(s.origin.clone()) { s.device = info.device_id.clone() }
+        return
+    }
+    let .Ok(token) = move s.token() else { return }
+    let reply = local(api.Request {
+        method: .Post, path: "/v1/cloud/connect"
+        body: std.json.encode(Join { server_url: s.origin.clone(), session_token: move token })
+    })
+    if reply.read<Joined>() is .Ok(joined) { s.device = .Some(joined.device_id.clone()) }
+}

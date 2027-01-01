@@ -1,0 +1,30 @@
+namespace client
+
+layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
+    fn take_workspace() -> Option<workspaces.WorkspaceId> {
+        let .Some(id) = ui.engine.activation(host) else { return .None }
+        .Some(workspaces.WorkspaceId { text: move id })
+    }
+    fn publish(event: workspaces.DesktopEvent) {
+        match event {
+            .Register => ui.engine.status_item(host, "Codevisor")
+            .Question => ui.engine.notify(host, "An agent is waiting for your answer.")
+        }
+    }
+}
+
+/// Sample machines must never enter a connected window.
+layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts, sandboxes.BotHosts {
+    let first: std.sync.Mutex<Option<sandboxes.Account>> = std.sync.Mutex.new(.Some(sandboxes.Account {}))
+    fn first_visit() -> Option<sandboxes.Account> { first.with { mut a => std.mem.take(mut a) } }
+    fn choices() -> Vec<api.SandboxProfile> { [] }
+    fn reserve(profile: str, title: str) -> sandboxes.Reservation { .Refused(.Unavailable) }
+    fn seed(chat: str, text: str) {}
+    fn checkpoint(chat: str, backup: str) {}
+    fn catch_up(backup: str, chat: str, title: str) {}
+    fn forget(key: str) {}
+    fn pause(box: str) {}
+    fn wake_requests() -> Vec<str> { [] }
+    fn reconnected(box: str) {}
+    fn say(update: workspaces.MachineUpdate) {}
+}

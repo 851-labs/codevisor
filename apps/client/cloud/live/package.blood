@@ -1,10 +1,14 @@
 /// Adapter: the account worker, its roster and the connections it owns.
 Package {
     name: "client.cloud.live"
-    caps: [.Random]
-    test_caps: [.Net, .Scheduler]
+    caps: [.Clock, .Fs, .Random, .Scheduler]
+    test_caps: [.Net]
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
     deps: [
+        Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.storage", caps: [.Clock, .Fs], allow_ffi: true }
+        Dep { name: "sqlite", allow_ffi: true }
         Dep { name: "api" }, Dep { name: "client.account" }, Dep { name: "core" }
         Dep { name: "https", allow_ffi: true }
         Dep { name: "client.cloud" }

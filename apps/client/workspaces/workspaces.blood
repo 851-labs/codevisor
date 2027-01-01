@@ -215,3 +215,28 @@ pub fn Snapshot.tab_options(s: Snapshot, machine: MachineId, mode: TabMode) -> T
     if !(host.reach is .Online(_)) { return TabOptions { mode, desktop: .Offline } }
     TabOptions { mode, desktop: host.desktop, simulators: host.simulators }
 }
+
+/// What kind of machine a server says it runs on. It says so with the name of an Apple symbol, from before there were
+/// icons of our own, and a person's choice for a machine is kept in the same words.
+/// None for a word that no icon has.
+priv fn known_kind(icon: str) -> Option<MachineKind> {
+    match icon {
+        "laptopcomputer" => .Some(.Laptop), "desktopcomputer" => .Some(.IMac), "macmini" => .Some(.MacMini)
+        "macstudio" => .Some(.MacStudio), "macpro.gen3" => .Some(.MacPro), "pc" => .Some(.Pc)
+        "server.rack" => .Some(.Server), "externaldrive.connected.to.line.below" => .Some(.NetworkStorage)
+        "cpu" => .Some(.Chip), "cloud" | "cloud.fill" => .Some(.Cloud), "globe" => .Some(.Globe)
+        "terminal" => .Some(.Terminal), "house" => .Some(.Home), "building.2" => .Some(.Office), "flask" => .Some(.Lab)
+        _ => .None
+    }
+}
+/// A Mac that is nothing else is an iMac, and so is a machine whose server is too old to say.
+pub fn reported_kind(icon: Option<str>) -> MachineKind { known_kind(icon ?? "") ?? .IMac }
+
+test "a machine has the icon of what it is" {
+    let machines: Vec<(Option<str>, MachineKind)> = [
+        (.Some("laptopcomputer"), .Laptop), (.Some("macmini"), .MacMini), (.Some("macstudio"), .MacStudio)
+        (.Some("macpro.gen3"), .MacPro), (.Some("desktopcomputer"), .IMac), (.Some("pc"), .Pc)
+        (.Some("server.rack"), .Server), (.Some("cloud.fill"), .Cloud), (.Some("macbook.gen2"), .IMac), (.None, .IMac)
+    ]
+    for (said, kind) in machines { assert reported_kind(said) == kind }
+}

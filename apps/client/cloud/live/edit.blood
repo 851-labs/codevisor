@@ -1,0 +1,43 @@
+namespace client.cloud.live
+
+@derive(std.Json) priv struct Edit { name: str, icon: str }
+priv fn symbol(icon: client.workspaces.MachineKind) -> str {
+    match icon {
+        .Laptop => "laptopcomputer", .IMac => "desktopcomputer", .MacMini => "macmini", .MacStudio => "macstudio"
+        .MacPro => "macpro.gen3", .Pc => "pc", .Server => "server.rack",
+        .NetworkStorage => "externaldrive.connected.to.line.below"
+        .Chip => "cpu", .Cloud | .Sandbox => "cloud", .Globe => "globe", .Terminal => "terminal"
+        .Home => "house", .Office => "building.2", .Lab => "flask"
+    }
+}
+fn State.edit(
+    mut s: State, machine: client.workspaces.MachineId, deed: client.machines.Deed
+) -> Result<(), api.Failure> needs { Host, Web } {
+    if !(s.account.session is .SignedIn(_)) { return .Err(unavailable()) }
+    let id = if machine == here() { s.device.clone() ?? return .Err(unavailable()) } else { machine.text.clone() }
+    let i = s.account.machines.find_index({ m => m.device == id }) ?? return .Err(denied(404))
+    let .Ok(token) = s.token() else { return .Err(locked()) }
+    let path = "/api/machines/${api.segment(id)}"
+    let result = match deed {
+        .TrustKey => {
+            let key = s.account.machines[i].changed_key.clone() ?? return .Err(denied(409))
+            s.update(.Some((id.clone(), key)))
+            if s.account.session is .SignedIn(_)
+                && s.account.machines.any({ m => m.device == id && !(m.reach is .KeyChanged) }) { return .Ok(()) }
+            return .Err(denied(409))
+        }
+        .Edit { name, icon } => {
+            let body = std.json.encode(Edit { name: std.text.trim(name), icon: symbol(icon) })
+            change(s.origin, path, "PATCH", body, token)
+        }
+        .Disconnect => {
+            if machine == here() { return .Err(denied(400)) }
+            change(s.origin, path, "DELETE", "", token)
+        }
+    }
+    match move result {
+        .Ok(.Done) => .Ok(())
+        .Ok(.Page(_) | .SignInAgain) => .Err(denied(401))
+        .Err(why) => .Err(why.clone())
+    }
+}
