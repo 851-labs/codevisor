@@ -14,6 +14,8 @@ struct UiGpu {
     UiExtent extent;
     UiText *text;
     uint32_t background;
+    // A bit for each number in use, from 1 on.
+    uint64_t images[UI_MAX_IMAGES / 64];
 };
 
 static UiExtent extent(uint32_t w, uint32_t h, float scale) {
@@ -149,12 +151,23 @@ uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t cap) {
         return ((uint64_t)e.width_px << 32) | e.height_px;
     return ui_renderer_read(g->renderer, dst, cap) ? 4ull * e.width_px * e.height_px : 0;
 }
+// 0 asks for a number that no other picture has.
 uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t id, const uint8_t *pixels, uint64_t len, uint32_t w, uint32_t h) {
-    if (!w || !h || w > UINT32_MAX / 4 || len < 4ull * w * h || !pixels)
+    if (!w || !h || w > UINT32_MAX / 4 || len < 4ull * w * h || !pixels || id > UI_MAX_IMAGES)
         return 0;
-    return ui_renderer_upload(g->renderer, (UiTextureKey){UI_IMAGE, id}, pixels, w, h, w * 4, 0) ? id : 0;
+    if (!id)
+        do id++; while (id <= UI_MAX_IMAGES && g->images[(id - 1) / 64] >> (id - 1) % 64 & 1);
+    if (id > UI_MAX_IMAGES || !ui_renderer_upload(g->renderer, (UiTextureKey){UI_IMAGE, id}, pixels, w, h, w * 4, 0))
+        return 0;
+    g->images[(id - 1) / 64] |= 1ull << (id - 1) % 64;
+    return id;
 }
-void ui_gpu_release_image(UiGpu *g, uint32_t id) { ui_renderer_release(g->renderer, (UiTextureKey){UI_IMAGE, id}); }
+void ui_gpu_release_image(UiGpu *g, uint32_t id) {
+    if (!id || id > UI_MAX_IMAGES)
+        return;
+    ui_renderer_release(g->renderer, (UiTextureKey){UI_IMAGE, id});
+    g->images[(id - 1) / 64] &= ~(1ull << (id - 1) % 64);
+}
 bool ui_gpu_upload_external_pixels(UiGpu *g, uint32_t slot, const uint8_t *pixels, uint64_t len, uint32_t w, uint32_t h,
                                    uint32_t stride, uint32_t order) {
     if (!w || !h || stride < 4ull * w || len < (uint64_t)stride * h || !pixels || order > 1)

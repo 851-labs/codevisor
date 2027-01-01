@@ -112,6 +112,7 @@ bool ui_renderer_read(UiRenderer *r, uint8_t *out, uint64_t len) {
 unsigned picture_uploads;
 bool ui_renderer_upload(UiRenderer *r, UiTextureKey key, const uint8_t *data, uint32_t w, uint32_t h, uint32_t stride,
                         uint32_t order) {
+    if (key.kind == UI_IMAGE && key.id && key.id <= UI_MAX_IMAGES) return data && w == 1 && h == 1;
     if (key.kind != UI_IMAGE || key.id != (UI_IMAGE_PICTURE | 17u) || w != 32 || h != 32 ||
         stride != w * 4 || order != PixelOrder_Rgba8 || !data)
         return false;
