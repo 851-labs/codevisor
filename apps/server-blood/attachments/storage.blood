@@ -1,0 +1,39 @@
+namespace server.attachments
+
+pub enum Storage {
+    Sqlite { bytes: Vec<u8> },
+    Dual { bytes: Vec<u8> },
+    Disk,
+}
+
+pub enum Migration { Copy, CutOver }
+
+pub fn Migration.source(step: Migration) -> str {
+    match step {
+        .Copy => "sqlite",
+        .CutOver => "dual",
+    }
+}
+
+fn Storage.name(storage: Storage) -> str {
+    match storage {
+        .Sqlite { .. } => "sqlite",
+        .Dual { .. } => "dual",
+        .Disk => "disk",
+    }
+}
+
+fn Storage.encoded(storage: Storage) -> str {
+    match storage {
+        .Sqlite { bytes } | .Dual { bytes } => std.enc.base64_str(bytes, .Standard),
+        .Disk => "",
+    }
+}
+
+pub fn SavedFile.verified(file: SavedFile) -> bool {
+    let .Some(size) = file.metadata.number_of("sizeBytes") else { return false }
+    match file.storage {
+        .Sqlite { bytes } | .Dual { bytes } => bytes.len().to_f64() == size && digest_of(bytes.view_of()) == file.metadata.said("sha256"),
+        .Disk => false,
+    }
+}

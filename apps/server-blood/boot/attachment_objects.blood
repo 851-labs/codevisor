@@ -27,21 +27,21 @@ priv fn counts_in(mut db: server.db.Database) -> Counts needs { server.db.Host }
 priv fn whole(counts: server.values.Value, state: str) -> u64 { (counts.number_of(state) ?? 0.0).to_u64() }
 
 priv fn move_all(mut db: server.db.Database, cabinet: server.attachments.Cabinet, total: u64) needs { server.migrations.Host, std.sys.Fs } fails { server.db.Failure } {
-    while next_file(mut db, "sqlite")? is .Some(file) {
+    while next_file(mut db, .Copy)? is .Some(file) {
         store(cabinet, file, "Legacy attachment failed verification before migration")?
-        server.attachments.mark_dual(mut db, file.metadata.said("id"))?
+        server.attachments.advance(mut db, file.metadata.said("id"), .Copy)?
         report(mut db, total)?
     }
-    while next_file(mut db, "dual")? is .Some(file) {
+    while next_file(mut db, .CutOver)? is .Some(file) {
         if !holds(cabinet, file) { store(cabinet, file, "Attachment failed verification before clearing its SQLite BLOB")? }
         if !holds(cabinet, file) { fail server.db.failed_with("Attachment repair failed before clearing its SQLite BLOB: ${file.metadata.said("id")}") }
-        server.attachments.mark_disk(mut db, file.metadata.said("id"))?
+        server.attachments.advance(mut db, file.metadata.said("id"), .CutOver)?
         report(mut db, total)?
     }
 }
 
-priv fn next_file(mut db: server.db.Database, state: str) -> Option<server.attachments.SavedFile> needs { server.db.Host } fails { server.db.Failure } {
-    let waiting = server.attachments.saved_files(mut db, state, 1)?
+priv fn next_file(mut db: server.db.Database, step: server.attachments.Migration) -> Option<server.attachments.SavedFile> needs { server.db.Host } fails { server.db.Failure } {
+    let waiting = server.attachments.saved_files(mut db, step.source(), 1)?
     if waiting.is_empty() { .None } else { .Some(waiting[0].clone()) }
 }
 
@@ -54,7 +54,9 @@ priv fn holds(cabinet: server.attachments.Cabinet, file: server.attachments.Save
 }
 
 priv fn store(cabinet: server.attachments.Cabinet, file: server.attachments.SavedFile, problem: str) needs { server.db.Host, std.sys.Fs } fails { server.db.Failure } {
-    let is_whole = file.bytes.len().to_f64() == (file.metadata.number_of("sizeBytes") ?? -1.0) && std.enc.hex_str(std.crypto.sha256(file.bytes)) == file.metadata.said("sha256")
-    if !is_whole { fail server.db.failed_with("$problem: ${file.metadata.said("id")}") }
-    if (try cabinet.put(file.bytes)) is .Err(thrown) { fail server.db.failed_with(thrown.message) }
+    if !file.verified() { fail server.db.failed_with("$problem: ${file.metadata.said("id")}") }
+    match file.storage {
+        .Sqlite { bytes } | .Dual { bytes } => if (try cabinet.put(bytes.view_of())) is .Err(thrown) { fail server.db.failed_with(thrown.message) },
+        .Disk => fail server.db.failed_with("$problem: ${file.metadata.said("id")}"),
+    }
 }
