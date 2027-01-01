@@ -62,7 +62,7 @@ Keep the line local. Omit identifiers, wall time, paths, arguments, free text an
 
 The live adapter provides `client.errors.Reports`. Use `note` for named actions and `report` for an unexpected handled failure. Samples provide a silent layer. Native handlers reserve a single private pending file. The first fault wins until the next start. Use `disable` to disarm and remove even a completed record. Normal shutdown discards an empty reservation and leaves a completed report for the next launch.
 
-Build with `--symbols` for the Linux trial. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
+Linux packages keep symbols by default. For a development executable, use `BLOOD_FLAGS=--symbols ./b client`. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
 
 The adapter is not yet enabled in distributed builds. The first Linux trials used temporary startup hooks for a handled failure, a Blood assertion, a native abort and a deliberate stall. A later test of the extracted Debian package caught a native abort, resolved its frames on restart and removed a pending record on opt-out. It used a scratch profile, synthetic metadata and a loopback listener. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
 
@@ -70,7 +70,7 @@ A scratch server test using a fixture trap produced the expected server version 
 
 ## Local packaged trial
 
-Use an isolated test profile and a scratch server. Build with `BLOOD_FLAGS=--symbols ./b package --version 1.2.3`. Extract the package and launch the packaged executable with `--server-data`, `--cache` and an explicit `--client-data` directory. Only a launch with that last argument reads `CODEVISOR_REPORT_TRIAL`. An example value for a loopback listener on port 38917 follows.
+Use an isolated test profile and a scratch server. Build with `./b package --version 1.2.3 --build 456`. Extract the package and launch the packaged executable with `--server-data`, `--cache` and an explicit `--client-data` directory. Only a launch with that last argument reads `CODEVISOR_REPORT_TRIAL`. An example value for a loopback listener on port 38917 follows.
 
 ```json
 {
@@ -92,4 +92,4 @@ The profile update opens the gate. Before opening a connection, the worker moves
 
 For a Linux hang check, give a headless client a full stdout pipe and a short `--bench` script. Keep the read end open. Let the client block writing its result, wait for a completed record, then drain the pipe. A scratch run reported `WindowHang` on restart with `client.App.run_turn`, `std.write_stdio` and `std.write_posix_all`. The control run waited ten seconds with no stalled work and left no report.
 
-Optimized Linux x86-64 packages can omit frame pointers. The native recorder resolves the local signal-context functions from libunwind.so.8 before arming. Without that library it falls back to frame pointers, which can yield an empty trace. The Debian package trial used the library. Keep symbols in the executable used for replay.
+Optimized Linux x86-64 packages can omit frame pointers. The native recorder resolves the local signal-context functions from libunwind.so.8 before arming. Without that library it falls back to frame pointers, which can yield an empty trace. Debian, RPM and Arch packages on x86-64 declare the runtime library as a dependency so people do not need to install debugging tools. This does not cover a manually copied binary or a different build after an update.
