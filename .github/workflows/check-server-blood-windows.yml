@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: &paths
+    paths:
       - apps/server-blood/**
       - apps/server-conformance/runner/**
       - apps/server-conformance/sandbox/**
@@ -14,7 +14,16 @@ on:
       - scripts/blood.lock.json
       - .github/workflows/check-server-blood-windows.yml
   pull_request:
-    paths: *paths
+    paths:
+      - apps/server-blood/dev.mjs
+      - apps/server-blood/**/package.blood
+      - apps/server-blood/package.lock
+      - apps/server-blood/native/**
+      - apps/server-blood/release/**
+      - apps/server-blood/updates/**
+      - packages/devtools/src/blood-*.ts
+      - scripts/blood.lock.json
+      - .github/workflows/check-server-blood-windows.yml
 
 permissions:
   actions: read
