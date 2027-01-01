@@ -1,0 +1,9 @@
+/// Part: setup status and confirmation in a desktop pane or inspector card.
+Package {
+    name: "client.desktop_setup.pane"
+    caps: []
+    deps: [
+        Dep { name: "client.desktop_setup" }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+}
