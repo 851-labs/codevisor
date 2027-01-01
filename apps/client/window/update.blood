@@ -266,7 +266,6 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.open_viewer(key, title, target.clone())
             }
             if out is .Some(.Desktop(target)) && s.page_index() is .Some(i) {
-                s.park_viewers()
                 s.pages[i].open_desktop(target.clone())
                 s.go_to(.Page, mut cmds)
             }
@@ -334,7 +333,6 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 if s.panes.placement(.Inspector) is .Hidden { s.panes.toggle(.Inspector, now) }
                 s.inspector.show_desktop()
             }
-            if m is .Content { msg: .Desktop(.Start(_)), .. } { s.park_viewers() }
             let background = s.page_index() != .Some(i) && !(m is .Content { .. } | .Drag(_) | .Panes(_))
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
                 s.pages[i].on(move m, mut c)
@@ -366,9 +364,12 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if what is .Preference(.Failed(id, _)) | .Preference(.WriteFailed(id, _))
                 && s.chosen.preferences.save_of(.DesktopChoices) is .Saving { id: pending, .. }
-                && pending == id && s.screen() is .Some(route) {
-                let m = route.message(.Notice("Couldn’t save these choices. They apply only to this session."))
-                s.handle(move m, mut cmds)
+                && pending == id {
+                for view in s.desktops() {
+                    if !(view.showing is .Visible) { continue }
+                    let m = view.route.message(.Notice("Couldn’t save these choices. They apply only to this session."))
+                    s.handle(move m, mut cmds)
+                }
             }
             if what is .Preference(.Changed(.DesktopChoices, _)) && s.desktop is .Some(.Restoring(target)) {
                 let machine = client.workspaces.MachineId { text: "local" }

@@ -109,13 +109,13 @@ pub fn main() -> u8 {
                     checkout.LiveReview(workers.review)
                     checkout.LiveDocuments(workers.documents.drafts, workers.documents.requests)
                     checkout.LiveFiles(workers.files, workers.transfers, workers.documents.drafts)
-                    mac_viewer.live.Live(workers.mac)
+                    mac_viewer.live.Live(workers.macs)
                     simulators.live.Live(workers.devices)
                     simulators.capture.Live(workers.shots)
                     simulators.drawing.Live(workers.frames)
                     simulators.media.Live(workers.video_starts, workers.video_link)
                     desktop_setup.live.Live(workers.setup)
-                    desktops.live.Live(workers.viewer_starts, workers.viewer_links, workers.desktops)
+                    desktops.live.Live(workers.desktops)
                     console.LiveTerminals(workers.terminals)
                     computer.live.Live(workers.previews)
                     control.live.Live(workers.control_line)
@@ -260,7 +260,7 @@ struct App {
     recorder: Recorder = .Waiting
     report_server: u64 = 0
     activation: Activation = .Active(.Main)
-    screen: ScreenSession = .Idle
+    desks: Desks = Desks {}
     browser_host: browser_control.live.Window = browser_control.live.Window.new()
     browser: webview.Window = webview.Window.new()
     devices: Devices = Devices {}
@@ -304,15 +304,11 @@ priv fn App.run_turn(
     }
     if id is .Pane(_) {
         for m in move a.window.look(id, w.slab.v.look.key) { a.send(id, mut w, move m) }
-        return (true, if a.browser.wait > 0 { std.num.min(sleep, a.browser.wait) } else { sleep })
+        let desks = a.update_desks(id, mut sh, mut w, t)
+        return (true, no_longer(no_longer(sleep, a.browser.wait), desks))
     }
     if id is .Call { return (true, sleep) }
-    desktops.Desktops.keep_windows(a.window.vnc_windows())
-    if id is .Viewer(n) {
-        if a.window.vnc_viewer(n) { a.transfer_screen(.Window(n), mut sh, mut w, t) }
-        else if a.window.screen_window() == id { a.update_screen(mut sh, mut w, t) }
-        return (true, sleep)
-    }
+    if id is .Viewer(_) { return (true, no_longer(sleep, a.update_desks(id, mut sh, mut w, t))) }
     if id is .Settings {
         for m in move a.window.take_later(id) { a.send(id, mut w, move m) }
         return a.run_tools(id, sh, mut w, t)
@@ -326,7 +322,7 @@ priv fn App.run_turn(
     a.browser.now = now_ms
     if a.window.browser_turn(mut a.browser, sh.host_handle()) { w.invalidate(); a.send(id, mut w, .BrowserChanged) }
     let devices = a.update_simulator(mut sh, mut w)
-    if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
+    let desks = a.update_desks(id, mut sh, mut w, t)
     // A regular Mac window always passes the panel focus check, even behind another app. The app is as active with its
     // settings in front.
     let active = if std.os.target_os() == MAC_OS { a.activation is .Active(_) } else { sh.panel_has_key_focus() }
@@ -365,9 +361,13 @@ priv fn App.run_turn(
     if a.browser.wait > 0 && (wait == 0 || a.browser.wait < wait) { wait = a.browser.wait }
     let poll = a.window.inspector_wait(now_ms)
     if poll > 0 && (wait == 0 || poll < wait) { wait = poll }
-    if devices > 0 && (wait == 0 || devices < wait) { wait = devices }
+    wait = sooner(sooner(wait, devices), desks)
     (keep, if (busy || !(a.transition is .Idle)) && (wait == 0 || wait > 8) { 8 } else { wait })
 }
+/// Of two waits, where 0 is none.
+priv fn sooner(a: u64, b: u64) -> u64 { if a == 0 || (b > 0 && b < a) { b } else { a } }
+/// The same for a window that lets the app sleep, where 0 would keep it awake.
+priv fn no_longer(sleep: u64, wait: u64) -> u64 { if wait > 0 { std.num.min(sleep, wait) } else { sleep } }
 /// `w` is the scene of the window `id`.
 fn App.send(mut a: App, id: window.WindowId, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
     ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(id, a, mut v) }, on)

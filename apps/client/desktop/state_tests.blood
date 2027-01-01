@@ -216,20 +216,33 @@ test "a hidden tab drops queued input and releases held keys and drags before co
     assert s.batch().receipt
 }
 
-test "a saved mode asks once at open and never grants itself control or sends clipboard contents" {
+test "the saved mode asks for control at the first picture, and again when the connection or the person comes back" {
     let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
-    let _ = s.take_requests()
     send(mut s, .Restore(Choices { machine: "studio", view_only: .Some(false) }))
-    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-    let control = s.take_requests()
-    assert control.len() == 1 && control[0] is .Control
-    assert !s.connection.accepts_input() && s.copies is .OnGrant
-    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
-    let jobs = s.take_requests()
-    assert jobs.len() == 1 && jobs[0] is .ReceiveCopies(true)
-    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
-    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 1, since_ms: 12 }))
-    assert s.take_requests().is_empty() && !s.connection.accepts_input() && s.copies is .OnGrant
+    let _ = s.batch()
+    let view = client.desktops.Connection.Live { control: .ViewOnly, tries: 0, since_ms: 0 }
+    let granted = client.desktops.Connection.Live { control: .Granted, tries: 0, since_ms: 0 }
+    for _ in 0..2 {
+        send(mut s, .Connection(view.clone()))
+        let asks = s.batch().requests
+        assert asks.len() == 1 && asks[0] is .Control && !s.connection.accepts_input()
+        assert s.batch().requests.is_empty()
+        send(mut s, .Connection(granted.clone()))
+        let _ = s.batch()
+        send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
+        assert s.batch().requests.is_empty()
+    }
+    send(mut s, .Connection(granted.clone()))
+    let _ = s.batch()
+    let hidden = s.hidden_batch().requests
+    assert hidden.any({ r => r is .Release }) && s.hidden_batch().requests.is_empty()
+    let back = s.batch().requests
+    assert back.len() == 1 && back[0] is .Control
+    // Another viewer took it, which is not for this one to undo.
+    send(mut s, .Connection(granted))
+    let _ = s.batch()
+    send(mut s, .Connection(view))
+    assert s.batch().requests.is_empty()
 }
 
 test "a refused control request leaves the previous preference alone" {

@@ -8,7 +8,7 @@ pub bundle News = {
     client.computer.Preview, client.control.Control, client.sandboxes.BotHosts
     client.simulators.Simulators, client.simulators.Video, client.simulators.Screenshots
     client.simulators.Frames
-    client.desktop_setup.Setup, client.desktops.Desktops
+    client.desktop_setup.Setup
     client.projects.ProjectStore
     client.projects.Projects, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
@@ -69,12 +69,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if updates.any({ u => u is .Missed { .. } }) { out.push(.Machines(move updates)); return out }
     if s.desktop is .Some(.Managing(_, _)) {
         let .Some(.Managing(setup, queue)) = move std.mem.take(mut s.desktop) else { return [] }
-        if setup.phase is .Checking {
-            client.desktops.Desktops.send(.Close)
-            queue.push(.Check)
-        }
-        // The last frame and disconnect acknowledgement belong to the previous viewer.
-        let _ = client.desktops.Desktops.take_events()
+        if setup.phase is .Checking { queue.push(.Check) }
         for e in move client.desktop_setup.Setup.take_events() { queue.push(.Answer(move e)) }
         if !queue.is_empty() { out.push(.SetupChanged) }
         for action in move queue { setup.on(move action) }

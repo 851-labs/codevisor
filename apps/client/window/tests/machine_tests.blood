@@ -90,19 +90,21 @@ test "a desktop opens on its workspace machine in a tab or split, and closing th
         d.key(.Enter)
         rest(mut d)
         desktop_news(mut d)
-        assert d.shows("Open Linux Desktop") && d.page.state.screen() is .None
+        assert d.shows("Open Linux Desktop") && d.page.state.desktops().is_empty()
         d.click("Open Linux Desktop")
         provide { client.samples.Everything } {
             for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         }
-        let .Some(route) = d.page.state.screen() else { return assert false }
-        let batch = d.page.state.desktop_batch(route) ?? return assert false
+        let views = d.page.state.desktops()
+        assert views.len() == 1 && views[0].showing is .Visible
+        let batch = d.page.state.desktop_batch(views[0]) ?? return assert false
+        let route = views[0].route.clone()
         assert batch.requests.len() == 1 && batch.requests[0] is .Open(machine) && machine.text == "laptop"
         d.send_msg(route.message(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 })))
         assert d.shows("Control the remote desktop") && d.shows("Settings")
         press(mut d, .Close)
         rest(mut d)
-        assert d.page.state.screen() is .None
+        assert d.page.state.desktops().is_empty()
         d.send_msg(route.message(.Notice("Late frame")))
         assert !d.shows("Late frame")
     }
@@ -122,22 +124,25 @@ test "leaving a desktop tab releases input and returning uses the existing strea
     provide { client.samples.Everything } {
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
-    let route = d.page.state.screen() ?? return assert false
-    let _ = d.page.state.desktop_batch(route)
+    let opened = d.page.state.desktops()
+    let _ = d.page.state.desktop_batch(opened[0])
+    let route = opened[0].route.clone()
     d.send_msg(route.message(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 })))
     press(mut d, .PreviousTab)
     rest(mut d)
-    assert d.page.state.screen() is .None && d.page.state.hidden_desktop(route)
-    let hidden = d.page.state.desktop_batch(route) ?? return assert false
+    let behind = d.page.state.desktops()
+    assert behind.len() == 1 && behind[0].route == route && behind[0].showing is .Hidden
+    let hidden = d.page.state.desktop_batch(behind[0]) ?? return assert false
     assert !hidden.receipt && hidden.requests.len() == 1 && hidden.requests[0] is .Release
     press(mut d, .NextTab)
     rest(mut d)
-    assert d.page.state.screen() == .Some(route.clone()) && !d.page.state.hidden_desktop(route)
-    let visible = d.page.state.desktop_batch(route) ?? return assert false
-    assert visible.requests.is_empty() && d.shows("Control the remote desktop")
+    let front = d.page.state.desktops()
+    assert front.len() == 1 && front[0].route == route && front[0].showing is .Visible
+    let visible = d.page.state.desktop_batch(front[0]) ?? return assert false
+    assert visible.requests.len() == 1 && visible.requests[0] is .Control
     press(mut d, .Close)
     rest(mut d)
-    assert !d.page.state.hidden_desktop(route)
+    assert d.page.state.desktops().is_empty()
 }
 
 test "the Machine inspector checks the desktop, previews without control and opens the viewer in a tab" {
@@ -150,16 +155,17 @@ test "the Machine inspector checks the desktop, previews without control and ope
         for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Preview Desktop")
         d.click("Preview Desktop")
-        let .Some(route) = d.page.state.screen() else { return assert false }
-        assert route is .Preview(_)
+        let previews = d.page.state.desktops()
+        assert previews.len() == 1 && previews[0].route is .Preview(_) && previews[0].showing is .Previewing
         assert !d.shows("Control the remote desktop") && d.shows("Close Preview")
         d.click("Open Desktop")
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.page.state.screen() is .Some(.Pane(_, _, _))
+        // The preview goes on beside the tab: they share one connection.
+        assert d.page.state.desktops().len() == 2 && d.page.state.desktops().any({ v => v.route is .Pane(_, _, _) })
     }
 }
 
-test "reopening a machine raises its window and closing a Mac leaves the Linux viewer active" {
+test "reopening a machine raises its window, and a Mac and a Linux desktop stay open side by side" {
     let d = open_window(1280.0, desktop_sample(.LinuxSetup))
     let a = client.workspaces.MachineId { text: "first" }
     let b = client.workspaces.MachineId { text: "second" }
@@ -167,22 +173,14 @@ test "reopening a machine raises its window and closing a Mac leaves the Linux v
     d.page.state.open_viewer(a, "First", .Vnc)
     assert d.page.state.windows.viewers.len() == 1 && d.page.state.windows.viewers[0].raised == 2
     d.page.state.open_viewer(b, "Second", .Native(""))
-    let first = d.page.state.windows.viewers[0].id
-    let .Some(.Window(mac)) = d.page.state.screen() else { return assert false }
-    assert d.page.state.vnc_windows() == [first]
-    d.send_msg(.Viewer(mac, .Close))
-    assert d.page.state.vnc_viewer(first)
-    assert d.page.state.screen_window() is .Main
-    d.page.state.open_viewer(b, "Second", .Vnc)
-    let second = d.page.state.windows.viewers[1].id
-    assert mac != second && first != second
-    assert d.page.state.vnc_windows() == [first, second]
+    let (first, second) = (d.page.state.windows.viewers[0].id, d.page.state.windows.viewers[1].id)
+    assert d.page.state.desktops().len() == 2 && d.page.state.desktops().all({ v => v.showing is .Visible })
     d.send_msg(.Viewer(first, .Input(.Stop)))
-    assert d.page.state.vnc_windows() == [second]
+    assert d.page.state.desktops().len() == 1 && d.page.state.desktops()[0].route is .Window(id) && id == second
     d.send_msg(.Viewer(first, .Resume))
-    assert d.page.state.vnc_windows() == [first, second]
-    d.send_msg(.Viewer(first, .Close))
-    assert d.page.state.vnc_windows() == [second]
+    assert d.page.state.desktops().len() == 2
+    d.send_msg(.Viewer(second, .Close))
+    assert d.page.state.desktops().len() == 1
 }
 
 test "Desktop Setup reveals the Machine card and cancel leaves the desktop running" {

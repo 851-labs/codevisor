@@ -91,14 +91,18 @@ priv fn test_card() -> rfb.Bitmap {
     rfb.Bitmap { width: 161, height: 90, rgba: pixels }
 }
 
-priv struct SampleWindow { id: u64, events: Vec<client.desktops.Event> = [] }
+priv struct Sample { id: u64, events: Vec<client.desktops.Event>, updates: Vec<client.mac_viewer.Update> = [] }
+priv fn Sample.opened(id: u64) -> Sample {
+    Sample {
+        id, events: [
+            .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 })
+            .Picture { frame: .Pixels(test_card()), number: 1 }
+        ]
+    }
+}
 priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Request) {
     match request {
-        .Open(_) => {
-            q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-            q.push(.Picture { frame: .Pixels(test_card()), number: 1 })
-        }
-        .Close => q.push(.Connection(.Off))
+        .Open(_) | .Close => {}
         .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
         .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
         .Share(copy, _) => q.push(.Clipboard(copy.text.clone()))
@@ -109,26 +113,23 @@ priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Requ
 }
 
 pub layer Desktops: client.desktops.Desktops {
-    let events: std.sync.Mutex<Vec<client.desktops.Event>> = std.sync.Mutex.new([])
-    let windows: std.sync.Mutex<Vec<SampleWindow>> = std.sync.Mutex.new([])
-    fn send(move request: client.desktops.Request) { events.with { mut q => respond(mut q, request) } }
-    fn send_window(id: u64, move request: client.desktops.Request) {
-        windows.with { mut all =>
-            if request is .Open(_) {
-                all.retain { w => w.id != id }
-                all.push(SampleWindow { id })
-            }
-            for w in mut all { if w.id == id { respond(mut w.events, request) } }
+    let open_ones: std.sync.Mutex<Vec<Sample>> = std.sync.Mutex.new([])
+    fn open(id: u64, machine: client.workspaces.MachineId) {
+        open_ones.with { mut all =>
+            all.retain { one => one.id != id }
+            all.push(Sample.opened(id))
         }
     }
-    fn keep_windows(ids: Vec<u64>) { windows.with { mut all => all.retain { w => ids.contains(w.id) } } }
-    fn window_events(id: u64) -> Vec<client.desktops.Event> {
-        windows.with { mut all =>
-            let i = all.find_index({ w => w.id == id }) ?? return []
+    fn send(id: u64, move request: client.desktops.Request) {
+        open_ones.with { mut all => for one in mut all { if one.id == id { respond(mut one.events, request) } } }
+    }
+    fn end(id: u64) { open_ones.with { mut all => all.retain { one => one.id != id } } }
+    fn take_events(id: u64) -> Vec<client.desktops.Event> {
+        open_ones.with { mut all =>
+            let i = all.find_index({ one => one.id == id }) ?? return []
             std.mem.take(mut all[i].events)
         }
     }
-    fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
 }
 
 priv fn displays(display: str) -> client.mac_viewer.Update {
@@ -143,47 +144,63 @@ priv fn displays(display: str) -> client.mac_viewer.Update {
 }
 
 pub layer MacViewer: client.mac_viewer.MacViewer {
-    let events: std.sync.Mutex<Vec<client.desktops.Event>> = std.sync.Mutex.new([])
-    let updates: std.sync.Mutex<Vec<client.mac_viewer.Update>> = std.sync.Mutex.new([])
-    fn open(machine: client.workspaces.MachineId, display: str) {
-        updates.with { mut q =>
-            q.push(displays(display))
-            q.push(.Diagnostics(client.mac_viewer.Diagnostics {
-                decoder: "HEVC · Hardware", streams: 1, connect_ms: .Some(284), rtt_us: .Some(14000)
-                relay: .Some(false), kbps: 4820, skipped: 0, recovered: 0, capture_us: 0, encode_us: 0, decode_us: 1200
-            }))
-        }
-        events.with { mut q =>
-            q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-            q.push(.Picture { frame: .Pixels(test_card()), number: 1 })
+    let open_ones: std.sync.Mutex<Vec<Sample>> = std.sync.Mutex.new([])
+    fn open(id: u64, machine: client.workspaces.MachineId, display: str) {
+        let new = Sample.opened(id)
+        new.updates.push(displays(display))
+        new.updates.push(.Diagnostics(client.mac_viewer.Diagnostics {
+            decoder: "HEVC · Hardware", streams: 1, connect_ms: .Some(284), rtt_us: .Some(14000)
+            relay: .Some(false), kbps: 4820, skipped: 0, recovered: 0, capture_us: 0, encode_us: 0, decode_us: 1200
+        }))
+        open_ones.with { mut all =>
+            all.retain { one => one.id != id }
+            all.push(new.clone())
         }
     }
-    fn choose(display: str) {
-        updates.with { mut q =>
-            if display == "sleep" {
-                q.push(.Refused { display: display.clone(), reason: "The projector is asleep." })
-            } else { q.push(displays(display)) }
-        }
-    }
-    fn sound(volume: u8) { updates.with { mut q => q.push(.Volume(volume)) } }
-    fn take_updates() -> Vec<client.mac_viewer.Update> { updates.with { mut q => std.mem.take(mut q) } }
-    fn send(move request: client.desktops.Request) {
-        events.with { mut q =>
-            match request {
-                .Close => q.push(.Connection(.Off))
-                .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
-                .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-                .Share(_, purpose) => if purpose is .Asked { q.push(.Notice("Clipboard sent to the host.")) }
-                .ReceiveCopies(_) => {}
-                .ReadClipboard => {
-                    q.push(.Copied(client.desktops.Copy { text: "Sample clipboard text" }, .Asked))
-                }
-                .Open(_) | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard
-                    | .Mac(_, _) => {}
+    fn choose(id: u64, display: str) {
+        open_ones.with { mut all =>
+            for one in mut all {
+                if one.id != id { continue }
+                one.updates.push(if display == "sleep" {
+                    .Refused { display: display.clone(), reason: "The projector is asleep." }
+                } else { displays(display) })
             }
         }
     }
-    fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
+    fn sound(id: u64, volume: u8) {
+        open_ones.with { mut all => for one in mut all { if one.id == id { one.updates.push(.Volume(volume)) } } }
+    }
+    fn send(id: u64, move request: client.desktops.Request) {
+        open_ones.with { mut all =>
+            for one in mut all {
+                if one.id != id { continue }
+                match request {
+                    .Share(_, purpose) => if purpose is .Asked {
+                        one.events.push(.Notice("Clipboard sent to the host."))
+                    }
+                    .ReadClipboard => {
+                        one.events.push(.Copied(client.desktops.Copy { text: "Sample clipboard text" }, .Asked))
+                    }
+                    .Control | .Release => respond(mut one.events, request)
+                    .Open(_) | .Close | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard
+                        | .ReceiveCopies(_) | .Mac(_, _) => {}
+                }
+            }
+        }
+    }
+    fn end(id: u64) { open_ones.with { mut all => all.retain { one => one.id != id } } }
+    fn take_updates(id: u64) -> Vec<client.mac_viewer.Update> {
+        open_ones.with { mut all =>
+            let i = all.find_index({ one => one.id == id }) ?? return []
+            std.mem.take(mut all[i].updates)
+        }
+    }
+    fn take_events(id: u64) -> Vec<client.desktops.Event> {
+        open_ones.with { mut all =>
+            let i = all.find_index({ one => one.id == id }) ?? return []
+            std.mem.take(mut all[i].events)
+        }
+    }
 }
 
 pub layer Setup: client.desktop_setup.Setup {

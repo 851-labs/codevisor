@@ -18,7 +18,8 @@ pub enum Msg {
     /// This Mac keeps ⌘Tab and the like for itself, because the person hasn’t allowed the app to take them.
     pub keeps_system_keys: bool = false
 }
-/// Only an explicit open may request the remembered mode. Reconnects stay view-only.
+/// `RestoreControl` asks as soon as the person sees a live picture: after they opened the desktop or came back to its
+/// tab, or when the connection came back.
 enum ModeIntent { None, RestoreControl, Asking }
 /// The clipboard is shared while this viewer controls the desktop. Until then it waits.
 enum CopyMode { Off, OnGrant, Sharing(u64, Watch) }
@@ -272,14 +273,13 @@ priv fn State.share(mut s: State, mut c: ui.Cmds<Msg>) {
 priv fn State.pause_copies(mut s: State) { if s.copies is .Sharing(_, _) { s.copies = .OnGrant } }
 priv fn State.remember_session(mut s: State, next: client.desktops.Connection, mut c: ui.Cmds<Msg>) {
     if next is .Live { .. } && !(s.connection is .Live { .. }) { s.edits.push(.Connected) }
-    if next is .Reconnecting { .. } | .Off | .Failed(_) { s.mode = .None }
+    if next is .Off | .Failed(_) { s.mode = .None }
+    if next is .Reconnecting { .. } && s.connection is .Live { control: .Granted | .Requesting, .. } {
+        s.mode = .RestoreControl
+    }
     if s.mode is .Asking && next is .Live { control, .. } && !(control is .Requesting) {
         if control is .Granted { s.edits.push(.ViewOnly(false)) }
         s.mode = .None
-    }
-    if s.mode is .RestoreControl && next is .Live { control, .. } {
-        s.mode = .None
-        if control is .ViewOnly { s.requests.push(.Control) }
     }
     if next.accepts_input() && s.copies is .OnGrant { s.share(mut c) }
     let has_begun = next.accepts_input() && !s.connection.accepts_input()
@@ -291,9 +291,10 @@ priv fn State.remember_session(mut s: State, next: client.desktops.Connection, m
     }
 }
 
-/// A hidden Linux desktop keeps decoding, but it cannot take control or count a presentation.
+/// A hidden desktop keeps its connection for a while, but it cannot have control or count a presentation.
 pub fn State.hidden_batch(mut s: State) -> Batch {
-    s.mode = .None
+    if s.connection is .Live { control: .Granted, .. } { s.mode = .RestoreControl }
+    if s.mode is .Asking { s.mode = .None }
     s.pause_copies()
     s.requests.retain { job =>
         job is .Key(_, false) | .Pointer(0, _, _) | .Release | .Close
@@ -305,7 +306,7 @@ pub fn State.hidden_batch(mut s: State) -> Batch {
         s.requests.push(.Release)
     }
     s.timing.key = .Idle
-    let batch = s.batch()
+    let batch = s.gather()
     batch.receipt = false
     move batch
 }

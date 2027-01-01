@@ -256,10 +256,8 @@ fn State.draw_inspector(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v
     let .Some(workspace) = s.known.workspace(id) else { return }
     v.stack("content", ui.Box { w: .Fixed(size.w), h: .Fill }) { mut v =>
         v.scope("sections", { (move m: client.inspector.Msg) -> Msg => .Inspector(m) }) { mut v =>
-            let can_preview = !s.in_window(workspace.machine)
-                && !(s.screen() is .Some(.Pane(_, _, _)) | .Some(.Window(_)))
             let of = client.inspector.Subject {
-                workspace, machine: s.known.machine(workspace.machine), can_preview, known: .Some(s.known), bar
+                workspace, machine: s.known.machine(workspace.machine), known: .Some(s.known), bar
             }
             if s.page_index() is .Some(i) { of.conversation = s.pages[i].focused_conversation() }
             if s.history.child_archive is .Requested(child) | .Sending(_, child) && child.machine == workspace.machine {

@@ -1,12 +1,16 @@
 namespace client.mac_viewer
 
+/// `id` is the caller's own number for a connection.
 pub service MacViewer {
-    fn open(machine: client.workspaces.MachineId, display: str)
-    fn send(move request: client.desktops.Request)
-    fn choose(display: str)
-    fn sound(volume: u8)
-    fn take_updates() -> Vec<Update>
-    fn take_events() -> Vec<client.desktops.Event>
+    /// Starts it anew when it is there already.
+    fn open(id: u64, machine: client.workspaces.MachineId, display: str)
+    fn send(id: u64, move request: client.desktops.Request)
+    fn choose(id: u64, display: str)
+    fn sound(id: u64, volume: u8)
+    /// Nothing comes from it after this.
+    fn end(id: u64)
+    fn take_updates(id: u64) -> Vec<Update>
+    fn take_events(id: u64) -> Vec<client.desktops.Event>
 }
 
 @derive(Eq) pub struct Display {

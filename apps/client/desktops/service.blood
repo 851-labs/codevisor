@@ -1,11 +1,13 @@
 namespace client.desktops
 
+/// `id` is the caller's own number for a connection.
 pub service Desktops {
-    fn send(move request: Request)
-    fn send_window(id: u64, move request: Request)
-    fn window_events(id: u64) -> Vec<Event>
-    fn keep_windows(ids: Vec<u64>)
-    fn take_events() -> Vec<Event>
+    /// Starts it anew when it is there already.
+    fn open(id: u64, machine: client.workspaces.MachineId)
+    fn send(id: u64, move request: Request)
+    /// Nothing comes from it after this.
+    fn end(id: u64)
+    fn take_events(id: u64) -> Vec<Event>
 }
 @derive(Copy, Eq) pub enum SystemKey { Apps, MissionControl, Desktop }
 /// A place in the picture, from 0 to 1 in both directions.

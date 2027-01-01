@@ -1,0 +1,162 @@
+/// The desktops that the windows show. Each has one connection (`desktop.Desk`), and every window draws its picture
+/// from the same memory.
+namespace client
+
+/// Each desktop has two slots for external pictures: the screen, and the pointer after it. Simulators have some before.
+priv const FIRST_SLOT: u32 = 47
+struct Desks { all: Vec<LiveDesk> = [], serial: u64 = 0 }
+struct LiveDesk {
+    desk: desktop.Desk<window.Screen>
+    slot: u32
+    picture: Latest = .None
+    pointer: Option<Pointer> = .None
+    /// They count up with every new picture and pointer, so that a window knows whether it has the newest.
+    pictures: u64 = 0, pointers: u64 = 0
+    windows: Vec<Copied> = []
+}
+enum Latest {
+    None
+    Pixels { bitmap: rfb.Bitmap, number: u64 }
+    /// One that the decoder wrote, and that stays in memory until the next one comes.
+    Image { image: u64, number: u64 }
+}
+struct Pointer { shape: rfb.Bitmap, x: u16, y: u16 }
+@derive(Copy) struct Copied { window: window.WindowId, picture: u64 = 0, pointer: u64 = 0 }
+
+priv fn LiveDesk.forget_picture(mut d: LiveDesk) needs { screen_media.decode.Native } {
+    if std.mem.replace(mut d.picture, .None) is .Image { image, .. } { screen_media.decode.Native.release(image) }
+}
+priv fn LiveDesk.obey(mut d: LiveDesk, move orders: Vec<desktop.Order>) needs {
+    desktops.Desktops, mac_viewer.MacViewer, screen_media.decode.Native
+} {
+    let id = d.desk.id
+    let is_mac = d.desk.transport is .Native(_)
+    for order in move orders {
+        match move order {
+            .Open(display) => if is_mac { mac_viewer.MacViewer.open(id, d.desk.machine, display) }
+                else { desktops.Desktops.open(id, d.desk.machine) }
+            .Send(request) => if is_mac { mac_viewer.MacViewer.send(id, move request) }
+                else { desktops.Desktops.send(id, move request) }
+            .Choose(display) => mac_viewer.MacViewer.choose(id, display)
+            .Sound(volume) => mac_viewer.MacViewer.sound(id, volume)
+            .End => {
+                if is_mac { mac_viewer.MacViewer.end(id) } else { desktops.Desktops.end(id) }
+                d.forget_picture()
+                d.pointer = .None
+            }
+        }
+    }
+}
+priv fn LiveDesk.listen(mut d: LiveDesk) needs {
+    desktops.Desktops, mac_viewer.MacViewer, screen_media.decode.Native
+} {
+    let id = d.desk.id
+    let is_mac = d.desk.transport is .Native(_)
+    if is_mac { for update in move mac_viewer.MacViewer.take_updates(id) { d.desk.hear_update(update) } }
+    let events = if is_mac { mac_viewer.MacViewer.take_events(id) } else { desktops.Desktops.take_events(id) }
+    for event in move events {
+        match move event {
+            .Connection(state) => {
+                if !(state is .Live { .. } | .Connecting { .. }) { d.forget_picture(); d.pointer = .None }
+                d.desk.hear_connection(state)
+            }
+            .Picture { frame, number } => {
+                let next: Latest = match move frame {
+                    .Pixels(bitmap) => .Pixels { bitmap: move bitmap, number }
+                    .Shared { viewer, .. } => {
+                        let image = screen_media.decode.Native.take(viewer)
+                        // An event before this one has taken it already, or the viewer has closed.
+                        if image == 0 { continue }
+                        .Image { image, number }
+                    }
+                }
+                d.forget_picture()
+                d.picture = move next
+                d.pictures += 1
+            }
+            .Cursor { shape, x, y } => { d.pointer = .Some(Pointer { shape: move shape, x, y }); d.pointers += 1 }
+            .CopiesUnavailable => d.desk.hear(.Tell(.CopiesUnavailable))
+            .Notice(text) => d.desk.hear(.Tell(.Notice(move text)))
+            .Copied(copy, purpose) => d.desk.hear(.Copied(move copy, purpose))
+            .Clipboard(text) => d.desk.hear(.Text(move text))
+        }
+    }
+}
+
+/// The desktop that a view wants to see, which may be there already because another view shows it.
+priv fn Desks.place(
+    mut d: Desks, machine: workspaces.MachineId, target: desktop.Transport, saved: desktop.Choices
+) -> u64 {
+    if d.all.find_index({ one => one.desk.serves(machine, target) }) is .Some(i) { return i }
+    d.serial += 1
+    let slot = FIRST_SLOT
+    while d.all.any({ one => one.slot == slot }) { slot += 2 }
+    let transport = target.clone()
+    if target is .Native(display) && display.is_empty() { transport = .Native(saved.display.clone()) }
+    d.all.push(LiveDesk { desk: desktop.Desk.new(d.serial, machine, move transport, saved.volume), slot })
+    d.all.len() - 1
+}
+
+/// One turn of window `id` with all the views in it. Returns in how many milliseconds it wants the next one, or 0.
+fn App.update_desks(mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) -> u64
+    needs {
+        desktops.Desktops, mac_viewer.MacViewer, mac_host.Native
+        ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
+    } {
+    let views = a.window.desktops()
+    if views.is_empty() && a.desks.all.is_empty() { return 0 }
+    for d in mut a.desks.all {
+        let orders: Vec<desktop.Order> = []
+        for route in d.desk.routes() {
+            if !views.any({ v => v.route == route }) { d.desk.leave(route, mut orders) }
+        }
+        d.obey(move orders)
+        d.listen()
+    }
+    for v in views { if v.window == id { a.update_view(v, mut sh, mut w, t) } }
+    let wait = 0u64
+    for i in 0..a.desks.all.len() {
+        a.show_desk(i, id, views, mut sh, mut w)
+        let orders: Vec<desktop.Order> = []
+        let next = a.desks.all[i].desk.rest(worker.now_ms(), mut orders)
+        a.desks.all[i].obey(move orders)
+        if next > 0 && (wait == 0 || next < wait) { wait = next }
+    }
+    a.desks.all.retain { d => !d.desk.is_over() }
+    wait
+}
+/// Gives window `id` the newest picture of a desktop that it shows.
+priv fn App.show_desk(
+    mut a: App, i: u64, id: window.WindowId, views: [window.View], mut sh: ui.Window, mut w: ui.Scene<window.Msg>
+) needs { ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native } {
+    let routes = [
+        v.route.clone() for v in views
+        if v.window == id && !(v.showing is .Hidden) && a.desks.all[i].desk.has(v.route)
+    ]
+    let d = a.desks.all[i]
+    let at = d.windows.find_index({ c => c.window == id })
+    let has = if at is .Some(j) { d.windows[j] } else { Copied { window: id } }
+    if routes.is_empty() {
+        if at is .Some(j) { let _ = a.desks.all[i].windows.remove(j) }
+        return
+    }
+    if has.picture == d.pictures && has.pointer == d.pointers { return }
+    let news: Vec<desktop.Msg> = []
+    if has.picture != d.pictures {
+        let shown = match d.picture {
+            .None => .None
+            .Pixels { bitmap, .. } => show_pixels(mut sh, bitmap, d.slot)
+            .Image { image, .. } => show_image(mut sh, image, d.slot)
+        }
+        if shown is .Some(surface) && d.picture is .Pixels { number, .. } | .Image { number, .. } {
+            news.push(.Picture(surface, number))
+        }
+        else if !(d.picture is .None) { news.push(.Notice("Can’t display the desktop picture.")) }
+    }
+    if has.pointer != d.pointers && d.pointer is .Some(p) && show_pixels(mut sh, p.shape, d.slot + 1) is .Some(s) {
+        news.push(.Shape(s, p.x, p.y))
+    }
+    let now = Copied { window: id, picture: d.pictures, pointer: d.pointers }
+    if at is .Some(j) { a.desks.all[i].windows[j] = now } else { a.desks.all[i].windows.push(now) }
+    for msg in news { for route in routes { a.send_view(id, mut w, route.message(msg.clone())) } }
+}

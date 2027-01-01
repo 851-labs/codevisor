@@ -16,10 +16,8 @@ namespace client
         let a = App.from_args(["--samples", "--desktop"])?
         assert a.window.title() == "Desktop"
         let .Some(.Viewing(s)) = move a.window.desktop else { return assert false }
-        for request in move s.take_requests() { desktops.Desktops.send(move request) }
-        let events = desktops.Desktops.take_events()
-        assert events.len() == 2 && events[0] is .Connection(.Live { control: .ViewOnly, .. })
-        assert events[1] is .Picture { number: 1, .. }
+        let asks = s.take_requests()
+        assert asks.len() == 1 && asks[0] is .Open(machine) && machine.text == "vps"
     }
 }
 

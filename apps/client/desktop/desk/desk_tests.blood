@@ -1,0 +1,121 @@
+namespace client.desktop
+
+priv fn studio(volume: u8 = 100) -> Desk<str> {
+    Desk<str>.new(3, client.workspaces.MachineId { text: "studio" }, .Native("wide"), volume)
+}
+priv fn live(control: client.desktops.Control) -> client.desktops.Connection {
+    .Live { control, since_ms: 5, tries: 0 }
+}
+/// What each thing that the view hears says about control.
+priv fn Desk.controls(mut d: Desk<str>, route: str) -> Vec<client.desktops.Control> {
+    let out: Vec<client.desktops.Control> = []
+    for one in d.take_news(route) { if one is .Tell(.Connection(.Live { control, .. })) { out.push(control) } }
+    move out
+}
+
+test "the second view of a Mac sees the picture of the first without another connection" {
+    let d = studio()
+    let out: Vec<Order> = []
+    d.join("tab", .Visible, mut out)
+    d.join("window", .Visible, mut out)
+    assert out.len() == 1 && out[0] is .Open("wide")
+    d.hear_connection(live(.ViewOnly))
+    let _ = d.take_news("tab")
+    d.join("preview", .Previewing, mut out)
+    assert out.len() == 1 && d.controls("preview") == [.ViewOnly] && d.take_news("tab").is_empty()
+    d.hear_connection(.Failed(.StoppedOnHost))
+    d.join("window", .Visible, mut out)
+    assert out.len() == 2 && out[1] is .Open("wide")
+    assert d.take_news("tab").any({ n => n is .Tell(.Connection(.Connecting { .. })) })
+}
+
+test "control goes from one view to another by way of the host, and only its holder types" {
+    let d = studio()
+    let out: Vec<Order> = []
+    for route in ["tab", "window"] { d.join(route, .Visible, mut out) }
+    d.hear_connection(live(.ViewOnly))
+    d.ask("tab", .Control, mut out)
+    d.hear_connection(live(.Requesting))
+    d.hear_connection(live(.Granted))
+    assert d.controls("tab") == [.ViewOnly, .Requesting, .Granted]
+    assert d.controls("window") == [.ViewOnly, .ViewOnly, .ViewOnly]
+    out.clear()
+    d.ask("window", .Key(97, true), mut out)
+    assert out.is_empty()
+    d.ask("window", .Control, mut out)
+    assert out.len() == 2 && out[0] is .Send(.Release) && out[1] is .Send(.Control)
+    d.ask("tab", .Key(97, true), mut out)
+    assert out.len() == 2
+    for control in [client.desktops.Control.ViewOnly, .Requesting, .Granted] { d.hear_connection(live(control)) }
+    assert !d.controls("tab").any({ c => !(c is .ViewOnly) })
+    assert d.controls("window") == [.Requesting, .Granted]
+    d.hear(.Text("copied there"))
+    assert d.take_news("tab").is_empty() && d.take_news("window").len() == 1
+    d.hear_connection(live(.ViewOnly))
+    d.ask("window", .Key(97, true), mut out)
+    assert out.len() == 2 && d.controls("window") == [.ViewOnly]
+}
+
+test "a view that closes lets go of control, and the connection ends when nothing came after it" {
+    let d = studio()
+    let out: Vec<Order> = []
+    d.join("tab", .Visible, mut out)
+    d.hear_connection(live(.ViewOnly))
+    d.ask("tab", .Control, mut out)
+    d.hear_connection(live(.Granted))
+    out.clear()
+    d.leave("tab", mut out)
+    assert out.len() == 1 && out[0] is .Send(.Release)
+    assert d.rest(1000, mut out) == 2000 && !d.is_over()
+    assert d.rest(3000, mut out) == 0 && d.is_over() && out[1] is .End
+}
+
+test "a hidden desktop stays connected for a minute and comes back by itself" {
+    let d = studio()
+    let out: Vec<Order> = []
+    d.join("tab", .Visible, mut out)
+    d.hear_connection(live(.ViewOnly))
+    d.show("tab", .Hidden)
+    out.clear()
+    let _ = d.rest(0, mut out)
+    d.show("tab", .Visible)
+    assert d.rest(59_000, mut out) == 0
+    d.show("tab", .Hidden)
+    assert d.rest(70_000, mut out) == 60_000
+    let _ = d.take_news("tab")
+    assert d.rest(130_000, mut out) == 0
+    assert out.any({ o => o is .End }) && !d.is_over() && d.take_news("tab").is_empty()
+    d.show("tab", .Visible)
+    out.clear()
+    let _ = d.rest(200_000, mut out)
+    assert out.len() == 1 && out[0] is .Open("wide")
+}
+
+test "a failure stays to be read, and only the person tries again" {
+    let d = studio()
+    let out: Vec<Order> = []
+    d.join("tab", .Visible, mut out)
+    d.hear_connection(.Failed(.PermissionMissing))
+    d.show("tab", .Hidden)
+    let _ = d.rest(0, mut out)
+    d.show("tab", .Visible)
+    let _ = d.rest(100_000, mut out)
+    assert out.len() == 1
+}
+
+test "only a tab or a window makes a Mac heard" {
+    let d = studio(40)
+    let out: Vec<Order> = []
+    d.join("preview", .Previewing, mut out)
+    d.hear_connection(live(.ViewOnly))
+    let _ = d.rest(0, mut out)
+    assert out[out.len() - 1] is .Sound(0)
+    let _ = d.take_news("preview")
+    d.hear_update(.Volume(0))
+    assert d.take_news("preview").is_empty()
+    d.join("tab", .Visible, mut out)
+    let _ = d.rest(1, mut out)
+    assert out[out.len() - 1] is .Sound(40)
+    d.set_volume(70, mut out)
+    assert out[out.len() - 1] is .Sound(70)
+}

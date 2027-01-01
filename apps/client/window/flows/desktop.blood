@@ -6,29 +6,33 @@ namespace client.window
     Dedicated
     Pane(client.workspaces.WorkspaceId, str, kit.dock.PaneId)
 }
-priv fn State.desktop_page(s: State) -> Option<u64> {
-    if !s.controls_workspace() { return .None }
-    let i = s.page_index() ?? return .None
-    if s.known.workspace(s.pages[i].id()) is .Some(space) && s.in_window(space.machine) { return .None }
-    .Some(i)
-}
+/// A view of a desktop, and the window that it is in.
+pub struct View { pub route: Screen, pub showing: client.desktop.Showing, pub window: WindowId }
 
-pub fn State.screen(s: State) -> Option<Screen> {
-    if s.screen_window() is .Viewer(id) { return .Some(.Window(id)) }
-    if s.desktop is .Some(.Viewing(_)) { return .Some(.Dedicated) }
-    let i = s.desktop_page() ?? return .None
-    let .Some((tab, pane)) = s.pages[i].desktop() else {
-        if !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop() {
-            return .Some(.Preview(s.pages[i].id().to_owned()))
-        }
-        return .None
+/// Every view of a desktop, also those in the tabs and workspaces behind the one in front.
+pub fn State.desktops(s: State) -> Vec<View> {
+    let out: Vec<View> = []
+    for v in s.windows.viewers {
+        if v.display is .Active(_) { out.push(View { route: .Window(v.id), showing: .Visible, window: .Viewer(v.id) }) }
     }
-    .Some(.Pane(s.pages[i].id().to_owned(), move tab, pane))
-}
-pub fn State.hidden_desktop(s: State, route: Screen) -> bool {
-    let .Pane(space, tab, pane) = route else { return false }
-    let i = s.desktop_page() ?? return false
-    s.pages[i].id() == space && s.pages[i].hidden_desktop(tab, pane)
+    if s.desktop is .Some(.Viewing(_)) { out.push(View { route: .Dedicated, showing: .Visible, window: .Main }) }
+    if !s.controls_workspace() { return move out }
+    let front = s.page_index()
+    for i in 0..s.pages.len() {
+        let space = s.pages[i].id().to_owned()
+        if front == .Some(i) && !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop() {
+            out.push(View { route: .Preview(space.clone()), showing: .Previewing, window: .Main })
+        }
+        for (tab, pane, is_front) in s.pages[i].desktops() {
+            let floats = s.pages[i].window_of(tab, pane)
+            out.push(View {
+                route: .Pane(space.clone(), move tab, pane)
+                showing: if floats is .Some(_) || (is_front && front == .Some(i)) { .Visible } else { .Hidden }
+                window: if floats is .Some(key) { .Pane(key) } else { .Main }
+            })
+        }
+    }
+    move out
 }
 
 pub fn State.around(s: State, id: client.workspaces.MachineId) -> client.desktop.Around {
@@ -38,18 +42,21 @@ pub fn State.around(s: State, id: client.workspaces.MachineId) -> client.desktop
         keeps_system_keys: s.chosen.device.access(.Accessibility) is .NotAsked | .Denied | .AfterRestart
     }
 }
-pub fn State.desktop_batch(mut s: State, route: Screen) -> Option<client.desktop.Batch> {
-    if route is .Window(id) { return s.viewer_batch(id) }
-    if route is .Preview(_) { return s.inspector.desktop_batch() }
-    if route is .Pane(space, tab, pane) {
-        let i = s.page_index() ?? return .None
-        if s.pages[i].id() != space { return .None }
-        return s.pages[i].desktop_batch(tab, pane)
+pub fn State.desktop_batch(mut s: State, view: View) -> Option<client.desktop.Batch> {
+    match view.route {
+        .Window(id) => s.viewer_batch(id)
+        .Preview(_) => s.inspector.desktop_batch()
+        .Pane(space, tab, pane) => {
+            let i = s.pages.find_index({ page => page.id() == space })?
+            s.pages[i].desktop_batch(tab, pane, !(view.showing is .Hidden))
+        }
+        .Dedicated => {
+            let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return .None }
+            let batch = part.batch()
+            s.desktop = .Some(.Viewing(move part))
+            .Some(move batch)
+        }
     }
-    let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return .None }
-    let batch = part.batch()
-    s.desktop = .Some(.Viewing(move part))
-    .Some(move batch)
 }
 pub fn Screen.message(r: Screen, move msg: client.desktop.Msg) -> Msg {
     match r {
@@ -59,12 +66,6 @@ pub fn Screen.message(r: Screen, move msg: client.desktop.Msg) -> Msg {
         .Pane(id, tab, pane) => .Page(id.clone(), .Content { tab: tab.clone(), pane, msg: .Desktop(.Viewer(move msg)) })
     }
 }
-pub fn Screen.detach(r: Screen) -> Option<Msg> {
-    if r is .Preview(_) { return .Some(.Inspector(.Desktop(.Stop))) }
-    let .Pane(id, tab, pane) = r else { return .None }
-    .Some(.Page(id.clone(), .Content { tab: tab.clone(), pane, msg: .Desktop(.Detach) }))
-}
-
 pub fn State.desktop_choices(s: State, machine: str) -> client.desktop.Choices {
     client.desktop.choices(s.chosen.preferences.text(.DesktopChoices), machine)
 }
