@@ -59,7 +59,7 @@ pub fn PostLayout.draw<M: std.Clone>(
     l.draw_media(mut v, s, p, send)
     match s.status {
         .Delivered => l.draw_actions(mut v, s, tips, p, send)
-        .Waiting | .Sending(_) | .Failed(_) => l.draw_unsent(mut v, s.status, tips, p, send)
+        .Waiting | .Uploading(_) | .Sending | .Failed(_) => l.draw_unsent(mut v, s.status, tips, p, send)
     }
 }
 priv const SHOW_MORE: str = "Show more"
@@ -71,8 +71,8 @@ priv fn PostView.spoken(s: PostView) -> str {
     match s.status {
         .Delivered => {}
         .Waiting => out.push(". Waiting for a machine")
-        .Sending(.None) => out.push(". Sending")
-        .Sending(.Some(percent)) => out.push(". Sending, $percent%")
+        .Sending | .Uploading(.None) => out.push(". Sending")
+        .Uploading(.Some(percent)) => out.push(". Sending, $percent%")
         .Failed(why) => out.push(". Not sent. $why")
     }
     if s.replies > 0 { out.push(". ${count(s.replies, "reply", "replies")}") }

@@ -72,6 +72,11 @@ pub fn Outbox.ask_files(b: Outbox, route: client.feed.posts.Post -> Option<clien
 pub fn Outbox.files_sent(mut b: Outbox, all: Vec<client.feed.attached.Start>, now: u64) {
     for one in mut b.all { client.feed.attached.begin(mut one.files, all, now) }
 }
+pub fn Outbox.requests(b: Outbox) -> Vec<core.RequestId> {
+    let out: Vec<core.RequestId> = []
+    for one in b.all { out.append_move(client.feed.attached.requests(one.files)) }
+    out
+}
 pub fn Outbox.expects_file(b: Outbox, e: client.uploads.Event) -> bool {
     b.all.any { one => client.feed.attached.expects(one.files, e) }
 }

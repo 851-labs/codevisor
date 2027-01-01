@@ -1,6 +1,9 @@
 namespace client.uploads.live
 
-pub struct Job { priv id: core.RequestId, priv machine: client.workspaces.MachineId, priv path: str, priv name: str }
+pub enum Job { Send(Parcel), Stop(core.RequestId) }
+pub struct Parcel {
+    priv id: core.RequestId, priv machine: client.workspaces.MachineId, priv path: str, priv name: str
+}
 
 /// What somebody pasted is kept beside their drafts. A cache could be emptied under them.
 priv fn pasted_folder(profile: str) -> str { "$profile/pasted" }
@@ -16,14 +19,25 @@ pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, profile: 
     }
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
-        line.send(Job { id, machine: machine.clone(), path: path.clone(), name: name.clone() }, { j =>
-            client.uploads.Event { id: j.id, news: .Done(.Err(.Unreadable { reason: "Too many uploads. Try again." })) }
-        })
+        line.send(.Send(Parcel { id, machine: machine.clone(), path: path.clone(), name: name.clone() }), too_many)
         id
     }
+    fn stop(id: core.RequestId) { line.send(.Stop(id), too_many) }
     fn take_events() -> Vec<client.uploads.Event> { line.take_events() }
 }
 
+priv fn too_many(job: Job) -> client.uploads.Event {
+    let id = match job { .Send(one) => one.id, .Stop(id) => id }
+    client.uploads.Event { id, news: .Done(.Err(.Unreadable { reason: "Too many uploads. Try again." })) }
+}
+
+/// Puts a file at the end of the line, or takes one out. Says whether it was the one that goes up `now`.
+priv fn take(mut waiting: Vec<Parcel>, move job: Job, now: Option<core.RequestId>) -> bool {
+    match move job {
+        .Send(one) => { waiting.push(move one); false }
+        .Stop(id) => { waiting.retain { one => one.id != id }; now == .Some(id) }
+    }
+}
 /// `drafts` are all that there were at the start of the app.
 pub fn run(
     end: std.sync.Channel<worker.WorkerEnd<Job, client.uploads.Event>>, profile: str, drafts: Vec<client.drafts.Draft>
@@ -31,11 +45,26 @@ pub fn run(
     if !profile.is_empty() { tidy(pasted_folder(profile), drafts, std.time.wall_ns()) }
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
-    while line.next() is .Some(job) {
-        let result = upload(job) { sent, of =>
-            line.post(client.uploads.Event { id: job.id, news: .Part { sent, of } })
+    let waiting: Vec<Parcel> = []
+    loop {
+        if waiting.is_empty() {
+            let .Some(job) = move line.next() else { return }
+            let _ = take(mut waiting, move job, .None)
+            continue
         }
-        line.post(client.uploads.Event { id: job.id, news: .Done(move result) })
+        let .Some(one) = move waiting.try_remove(0) else { continue }
+        let is_wanted = true
+        let result = upload(one) { sent, piece, of =>
+            // A large one takes long enough for somebody to take it out again.
+            while move line.try_next() is .Some(job) {
+                if take(mut waiting, move job, .Some(one.id)) { is_wanted = false }
+            }
+            if is_wanted && is_news(sent, piece, of) {
+                line.post(client.uploads.Event { id: one.id, news: .Part { sent, of } })
+            }
+            is_wanted
+        }
+        if is_wanted { line.post(client.uploads.Event { id: one.id, news: .Done(move result) }) }
     }
 }
 
@@ -61,7 +90,8 @@ priv fn unread() -> api.Failure { .Unreadable { reason: "Can’t read this file"
 priv fn is_news(sent: u64, piece: u64, of: u64) -> bool {
     of > 0 && sent * 100 / of > sent.saturating_sub(piece) * 100 / of
 }
-priv fn upload(job: Job, tell: (u64, u64) -> ()) -> Result<client.chats.Attachment, api.Failure> needs {
+/// `goes_on` hears before each piece how much has left, and says whether somebody still wants the file there.
+priv fn upload(job: Parcel, goes_on: (u64, u64, u64) -> bool) -> Result<client.chats.Attachment, api.Failure> needs {
     client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
 } {
     let at = match move client.calls.Addresses.address(job.machine) {
@@ -73,9 +103,8 @@ priv fn upload(job: Job, tell: (u64, u64) -> ()) -> Result<client.chats.Attachme
     let request = api.post_files(api.PostFilesQuery { name: .Some(job.name.clone()) })
     // The server believes the type, and a post shows only what is a picture or a video.
     let reply = api.live.upload(at, request, client.media.mime_type(job.name), count) { at, most, mut into =>
-        // What comes before this piece has left.
-        if is_news(at, most, count) { tell(at, count) }
-        // Nothing added says that it can't be read.
+        // Nothing added ends it, as with one that can't be read.
+        if !goes_on(at, most, count) { return }
         let _ = try std.sys.Fs.read_at(file, at, most, mut into)
     }
     let f = match move reply {
@@ -98,6 +127,17 @@ test "a large file tells of every hundredth, and a small one only that it is the
     for piece in 0..2000 { if is_news(piece * 262_144, 262_144, 2000 * 262_144) { told += 1 } }
     assert told == 99
     assert !is_news(0, 900, 900) && !is_news(0, 0, 0)
+}
+test "a file that nobody wants any more leaves the line, whether it waits or goes up now" {
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    let waiting: Vec<Parcel> = []
+    for n in 1..4 {
+        let one = Parcel { id: core.RequestId.new(n), machine: machine.clone(), path: "/$n.mov", name: "$n.mov" }
+        assert !take(mut waiting, .Send(move one), .None)
+    }
+    assert !take(mut waiting, .Stop(core.RequestId.new(2)), .Some(core.RequestId.new(1)))
+    assert [one.name.clone() for one in waiting] == ["1.mov", "3.mov"]
+    assert take(mut waiting, .Stop(core.RequestId.new(9)), .Some(core.RequestId.new(9))) && waiting.len() == 2
 }
 test "a pasted picture stays as long as a draft names it, and a week after that" {
     provide { std.sys.MemFs } {

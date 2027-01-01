@@ -6,6 +6,7 @@ priv const LOAD_AHEAD: f32 = 1500.0
 
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out = s.handle(move m, mut cmds)
+    s.watch_files()
     s.settle(cmds.now())
     out
 }
@@ -55,6 +56,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         }
         .Handed(all) => s.outbox.sent(all)
         .FilesSent(all) => s.outbox.files_sent(all, now)
+        .FilesStopped => s.traffic.unwanted.clear()
         .Uploaded(e) => {
             s.compose.take_file(e)
             s.outbox.take_file(e)
