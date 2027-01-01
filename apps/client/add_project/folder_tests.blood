@@ -79,6 +79,16 @@ test "a background clone follows its own machine and resumes after missed events
     s.show()
     assert s is .Open(machine, .Git(.Queued(_, .Check(id)))) && machine == host && id == "job"
 }
+test "dismissing an interrupted clone keeps the job until its machine returns" {
+    let lab = client.workspaces.MachineId { text: "lab" }
+    let s = State.Open(lab.clone(), .Git(.Interrupted(Repository {}, "in-progress")))
+    s.dismiss()
+    s.observe(.Machines([hosts().machines[0].clone()]))
+    assert s is .Background(_, .Interrupted(_, _))
+    s.observe(.Machines(hosts().machines.clone()))
+    assert s is .Background(machine, .Queued(_, .Check(id))) && machine == lab && id == "in-progress"
+}
+
 test "a source with a remote and no environment files goes straight to the access check" {
     let machine = client.workspaces.MachineId { text: "source" }
     let url = "https://example.invalid/team/garden.git"
@@ -248,4 +258,21 @@ test "the same path on another computer remains a suggestion" {
     assert d.state is .Open(_, .Recent(menu, _)) && menu.options.is_empty() && menu.selected.is_empty()
     step(mut d, .Recent)
     assert d.state is .Open(_, .Recent(menu, _)) && menu.options.is_empty()
+}
+
+test "correcting a path ignores the previous lookup and Escape returns to the same folder" {
+    let host = client.workspaces.MachineId { text: "lab" }
+    let f = Folder { path: "/work", parent: .Some("/"), hidden: true, menu: kit.ComboMenu { options: [] } }
+    let id = core.RequestId.new(45)
+    let s = State.Open(host, .Waiting(.Go(f, "/work/first"), id))
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.Type("/work/second"), mut c)
+    let _ = s.on(.Event(client.projects.Event {
+        id, answer: .Folder(.Err(.Refused { status: 403, message: "Permission denied" }))
+    }), mut c)
+    assert s is .Open(_, .Enter(_, .Path(path))) && path == "/work/second"
+    let _ = s.on(.Submit, mut c)
+    assert s is .Open(_, .Queued(.Go(_, path))) && path == "/work/second"
+    let _ = s.on(.Back, mut c)
+    assert s is .Open(_, .Browse(prev, .Ready)) && prev.path == "/work" && prev.hidden
 }

@@ -1,0 +1,30 @@
+namespace client.add_project
+
+enum PathBar { Hidden, Editing(str), Opening(str), Failed(str, str) }
+
+fn PathBar.draw(bar: PathBar, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let text = match bar {
+        .Hidden => return
+        .Editing(t) | .Opening(t) | .Failed(t, _) => t.clone()
+    }
+    let valid_path = valid(.Path(text.clone()))
+    let error = if bar is .Failed(_, why) { why.clone() }
+        else if !text.is_empty() && !valid_path { "Use an absolute path or ~/." } else { "" }
+    let pad = ui.Insets { left: 16.0, right: 16.0, top: 8.0, bottom: 8.0 }
+    v.col("go to folder", ui.Box { w: .Fill, pad, gap: 4.0 }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            let field = kit.field_id(v.scope_id().child("path"))
+            if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
+            let look = kit.TextField { w: std.num.max(50.0, w - 152.0), prompt: "/home/user/projects", error: error.clone() }
+            kit.text_field(mut v, "path", "Go to folder", text, look, p) { move t => .Type(move t) }
+            if bar is .Opening(_) { kit.spinner(mut v, "opening", "Opening folder", 16.0, p) }
+            else {
+                if valid_path { v.key(.Enter, ui.Mods {}, .Submit) }
+                primary(mut v, "Go", valid_path, p, .Submit)
+            }
+            kit.icon_button(mut v, "hide", "Hide the path field", .Xmark, kit.IconButton {}, p, .Back)
+        }
+        if !error.is_empty() { kit.field_error(mut v, "error", error, w - 32.0, p) }
+    }
+    kit.divider(mut v, "after path", p)
+}

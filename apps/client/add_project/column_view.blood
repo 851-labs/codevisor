@@ -1,17 +1,19 @@
 namespace client.add_project
 
-fn Folder.columns(f: Folder, child: Child, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    v.key(.Escape, ui.Mods {}, .Recent)
-    v.key(.Up, ui.Mods { cmd: true }, .Parent)
-    v.key(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
-    v.key(.Char('g'), ui.Mods { cmd: true, shift: true }, .Go)
-    v.key(.Char('n'), ui.Mods { cmd: true, shift: true }, .New)
-    v.key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Home)
-    v.key(.Left, ui.Mods {}, .Left)
-    v.key(.Right, ui.Mods {}, .Right)
-    v.key(.Up, ui.Mods {}, .Up)
-    v.key(.Down, ui.Mods {}, .Down)
-    v.key(.Enter, ui.Mods {}, .Choose)
+fn Folder.columns(f: Folder, child: Child, path: PathBar, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if path is .Hidden {
+        v.key(.Escape, ui.Mods {}, .Recent)
+        v.key(.Up, ui.Mods { cmd: true }, .Parent)
+        v.key(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
+        v.key(.Char('g'), ui.Mods { cmd: true, shift: true }, .Go)
+        v.key(.Char('n'), ui.Mods { cmd: true, shift: true }, .New)
+        v.key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Home)
+        v.key(.Left, ui.Mods {}, .Left)
+        v.key(.Right, ui.Mods {}, .Right)
+        v.key(.Up, ui.Mods {}, .Up)
+        v.key(.Down, ui.Mods {}, .Down)
+        v.key(.Enter, ui.Mods {}, .Choose)
+    } else { v.key(.Escape, ui.Mods {}, .Back) }
     let pad = ui.Insets { left: 16.0, right: 16.0 }
     let bar = ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, pad }
     v.col("browser", ui.Box { w: .Fixed(w), h: .Fixed(450.0) }) { mut v =>
@@ -24,6 +26,7 @@ fn Folder.columns(f: Folder, child: Child, w: f32, p: kit.Palette, mut v: ui.Vie
             kit.icon_button(mut v, "options", "Browsing options", .Ellipsis, options, p, .Options)
         }
         kit.divider(mut v, "above", p)
+        path.draw(w, p, mut v)
         let style = v.style(ui.Style { clip_children: true })
         v.row("columns", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
             let n = f.trail.len()
@@ -50,7 +53,7 @@ fn Folder.columns(f: Folder, child: Child, w: f32, p: kit.Palette, mut v: ui.Vie
         v.row("footer", ui.Box { w: .Fill, h: .Fixed(48.0), pad, align: .Center, gap: 12.0 }) { mut v =>
             v.rect("space", ui.Box { w: .Fill })
             kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Recent)
-            primary(mut v, "Choose", child is .Ready, p, .Choose)
+            primary(mut v, "Choose", path is .Hidden && child is .Ready, p, .Choose)
         }
     }
 }

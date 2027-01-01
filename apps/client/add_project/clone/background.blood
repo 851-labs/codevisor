@@ -2,7 +2,8 @@ namespace client.add_project
 
 pub fn State.modal(s: State) -> bool { s is .Choosing | .Open(_, _) }
 fn State.cloning(s: State) -> bool {
-    s is .Open(_, .Git(.Copying(_, _, _) | .Queued(_, .Clone(_) | .Check(_)) | .Waiting(_, .Clone(_) | .Check(_), _)))
+    s is .Open(_, .Git(.Copying(_, _, _) | .Interrupted(_, _) |
+        .Queued(_, .Clone(_) | .Check(_)) | .Waiting(_, .Clone(_) | .Check(_), _)))
 }
 fn State.hide(mut s: State) {
     if move std.mem.replace(mut s, .Closed) is .Open(machine, .Git(clone)) {
