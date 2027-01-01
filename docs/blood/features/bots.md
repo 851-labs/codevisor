@@ -68,7 +68,7 @@ On a Linux scratch server, Retry submitted one more copy of the failed question,
 
 With no saved selection the detail says “No Bot Selected”. Returning to Bots reopens the selected conversation. Swift’s blue “default” label identifies a development worktree. It is independent of bot groups.
 
-The list reserves two lines for the preview and uses the typing bubble while working. Screen readers hear “Working”. Unlike Swift’s single waiting label, a question and a request for approval have distinct text. An unread bot has a blue dot at the end of its row until selected. Keyboard stepping wraps through visible bots and skips Feed. Only a visible working portrait requests frames, and Reduce Motion keeps the same face still. Bot homes contribute previews to Bots and stay out of Code.
+The list reserves two lines for the preview and uses the typing bubble while working. Screen readers hear “Working”. Unlike Swift’s single waiting label, a question and a request for approval have distinct text. An unread bot has a blue dot at the left of its face until selected. Keyboard stepping wraps through visible bots and skips Feed. Only a visible working portrait requests frames, and Reduce Motion keeps the same face still. Bot homes contribute previews to Bots and stay out of Code.
 
 The editor shows a live preview above the identity choices. Renaming needs no model discovery, so an existing bot can be renamed when its harness is unavailable. While a save is pending the row shows the edit over the latest server record. A refusal reveals that record again and keeps the draft available. Local lists, collapsed groups and selection live in the client cache.
 
