@@ -73,14 +73,25 @@ test "leaving the field takes what was typed" {
 test "the keyboard walks the month and goes back to the field" {
     let d = open(Page {})
     assert d.focused_name().starts_with("Thursday, December 31, 2026, button")
-    assert kit.testing.focus_ring_error(d.scene) is .None
+    // Opened with a click it has no ring. The first key shows it.
+    assert !d.scene.focus_visible()
     d.key(.Right)
+    assert d.scene.focus_visible() && kit.testing.focus_ring_error(d.scene) is .None
     assert d.focused_name().starts_with("Friday, January 1, 2027") && d.shows("January 2027")
     d.key(.PageDown)
     d.key(.End)
     assert d.focused_name().starts_with("Saturday, February 6, 2027") && d.page.says() == "2026-12-31"
     d.key(.Space)
     assert d.page.says() == "2027-02-06" && !d.page.picker.popover.is_open()
+}
+
+test "a month that the keyboard opened shows at once where it is" {
+    let d = kit.testing.TestWindow.open(500.0, 500.0, Page {})
+    assert d.tab_to("Due")
+    d.key(.Down, ui.Mods { opt: true })
+    d.advance_ms(400)
+    assert d.focused_name().starts_with("Thursday, December 31, 2026, button")
+    assert d.scene.focus_visible() && kit.testing.focus_ring_error(d.scene) is .None
 }
 
 test "a click chooses a day and the arrows over the month choose none" {
@@ -110,7 +121,8 @@ test "days outside the limits can't be chosen in any way" {
 test "the last month of the calendar ends with its last day" {
     let last = kit.Date { year: 9999, month: 12, day: 31 }
     let d = open(Page { picker: kit.DatePicker { date: .Some(last) } })
-    assert d.focused_name().starts_with("Friday, December 31, 9999") && kit.testing.focus_ring_error(d.scene) is .None
+    assert d.focused_name().starts_with("Friday, December 31, 9999")
     d.key(.Right)
     assert d.focused_name().starts_with("Friday, December 31, 9999")
+    assert d.scene.focus_visible() && kit.testing.focus_ring_error(d.scene) is .None
 }
