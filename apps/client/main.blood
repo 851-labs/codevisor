@@ -60,6 +60,7 @@ pub fn main() -> u8 {
                     mac_viewer.live.Live(workers.mac)
                     simulators.live.Live(workers.devices)
                     simulators.media.Live(workers.video_starts, workers.video_link)
+                    desktop_setup.live.Live(workers.setup)
                     desktops.live.Live(workers.desktops)
                     console.LiveTerminals(workers.terminals)
                     control.live.Live(workers.control_line)

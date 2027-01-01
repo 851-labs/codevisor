@@ -1,17 +1,17 @@
-namespace client.desktop_setup
+namespace client.desktop_setup.flow
 
-priv layer Fake: Setup {
-    fn ask(machine: client.workspaces.MachineId, operation: Operation) -> core.RequestId {
+priv layer Fake: client.desktop_setup.Setup {
+    fn ask(machine: client.workspaces.MachineId, operation: client.desktop_setup.Operation) -> core.RequestId {
         core.RequestId { number: 7 }
     }
-    fn take_events() -> Vec<Event> { [] }
+    fn take_events() -> Vec<client.desktop_setup.Event> { [] }
 }
 priv fn machine() -> State { State { machine: client.workspaces.MachineId { text: "scratch" } } }
 priv fn desktop() -> api.DesktopStatus {
     api.DesktopStatus { state: .None, account: "demo", system: "Linux", missing: [], starts_at_boot: false, log_hint: "" }
 }
 priv fn answer(status: api.DesktopStatus) -> Msg {
-    .Answer(Event { id: core.RequestId { number: 7 }, result: .Ok(status.clone()) })
+    .Answer(client.desktop_setup.Event { id: core.RequestId { number: 7 }, result: .Ok(status.clone()) })
 }
 
 test "An install still busy on the next check does not send the install again" {
@@ -51,7 +51,7 @@ test "A managed desktop can be removed and a shared one can only be unshared" {
         assert s.phase is .Asking(.StopSharing, _)
         s.on(.Confirm)
         assert s.phase is .Pending(_, .StopSharing, .Finish)
-        s.on(.Answer(Event { id: core.RequestId { number: 6 }, result: .Ok(desktop()) }))
+        s.on(.Answer(client.desktop_setup.Event { id: core.RequestId { number: 6 }, result: .Ok(desktop()) }))
         assert s.phase is .Pending(_, .StopSharing, .Finish)
         s.on(answer(desktop()))
         assert s.phase is .NoDesktop(_)

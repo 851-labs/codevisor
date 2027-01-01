@@ -152,3 +152,25 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
     }
     fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
 }
+
+pub layer Setup: client.desktop_setup.Setup {
+    let events: std.sync.Mutex<Vec<client.desktop_setup.Event>> = std.sync.Mutex.new([])
+    let state: std.sync.Mutex<api.DesktopStatus> = std.sync.Mutex.new(api.DesktopStatus {
+        state: .Running, account: "demo", system: "Linux", missing: [], starts_at_boot: false, log_hint: ""
+        keeps_running: .Some(true)
+    })
+    fn ask(machine: client.workspaces.MachineId, operation: client.desktop_setup.Operation) -> core.RequestId {
+        let id = core.RequestId { number: 1 }
+        let status = state.with { mut status =>
+            match operation {
+                .Remove | .StopSharing | .ReplaceOld => status.state = .None
+                .Start | .ReplaceUnmanaged => status.state = .Running
+                .Install | .Status => {}
+            }
+            status.clone()
+        }
+        events.with { mut q => q.push(client.desktop_setup.Event { id, result: .Ok(move status) }) }
+        id
+    }
+    fn take_events() -> Vec<client.desktop_setup.Event> { events.with { mut q => std.mem.take(mut q) } }
+}

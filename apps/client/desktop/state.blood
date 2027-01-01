@@ -10,7 +10,7 @@ enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
 pub struct State {
     pub transport: Transport
-    priv machine: client.workspaces.MachineId
+    pub machine: client.workspaces.MachineId
     priv connection: client.desktops.Connection = .Off
     priv picture: Option<kit.video.Surface> = .None
     priv shape: Option<(kit.video.Surface, u16, u16)> = .None

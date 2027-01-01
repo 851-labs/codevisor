@@ -25,9 +25,33 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.simulator = .Some(move part)
         }
-        .Desktop(m) => if move std.mem.take(mut s.desktop) is .Some(part) {
+        .Desktop(m) => if s.desktop is .Some(.Viewing(_)) {
+            let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return }
+            if m is .Stop && part.transport is .Vnc {
+                let setup = client.desktop_setup.flow.State { machine: part.machine.clone() }
+                s.desktop = .Some(.Managing(move setup, []))
+                return
+            }
             cmds.scope({ (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut c => part.on(move m, mut c) }
-            s.desktop = .Some(move part)
+            s.desktop = .Some(.Viewing(move part))
+        }
+        .SetupChanged => if s.desktop is .Some(.Managing(setup, _)) && setup.phase is .Waiting(_) {
+            cmds.after(std.time.millis(1000), .PollSetup)
+        }
+        .PollSetup => if s.desktop is .Some(.Managing(setup, _)) && setup.phase is .Waiting(_) {
+            s.handle(.Setup(.Setup(.Check)), mut cmds)
+        }
+        .Setup(m) => if s.desktop is .Some(.Managing(_, _)) {
+            let .Some(.Managing(setup, queue)) = move std.mem.take(mut s.desktop) else { return }
+            match move m {
+                .Setup(action) => queue.push(move action)
+                .CopyCommand(command) => cmds.copy_text(move command)
+                .Open => if setup.phase is .Ready(_) {
+                    s.desktop = .Some(.Viewing(client.desktop.State.open(setup.machine.clone(), .Vnc)))
+                    return
+                }
+            }
+            s.desktop = .Some(.Managing(move setup, move queue))
         }
         .OpenAlert(target) => s.open_alert(target, mut cmds)
         .Import(m) => s.imports.on(move m)

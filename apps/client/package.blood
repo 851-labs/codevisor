@@ -13,6 +13,8 @@ Package {
         Dep { name: "client.simulators.media", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }
         Dep { name: "rfb" }
+        Dep { name: "client.desktop_setup" }
+        Dep { name: "client.desktop_setup.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.desktops" }
         Dep { name: "client.desktops.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.desktop", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }

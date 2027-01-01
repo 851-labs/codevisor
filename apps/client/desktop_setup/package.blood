@@ -1,4 +1,4 @@
-/// Model: setup and removal of a Linux desktop.
+/// Words: setup and removal of a Linux desktop.
 Package {
     name: "client.desktop_setup"
     caps: []

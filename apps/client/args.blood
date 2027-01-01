@@ -33,7 +33,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
     }
     if viewer {
         let target: desktop.Transport = if native { .Native(display ?? "") } else { .Vnc }
-        a.window.desktop = .Some(desktop.State.open(workspaces.MachineId { text: "local" }, move target))
+        a.window.desktop = .Some(.Viewing(desktop.State.open(workspaces.MachineId { text: "local" }, move target)))
     }
     if args.any({ x => x == "--simulator" }) {
         if args.any({ x => x == "--desktop" }) { fail ArgumentError { reason: "Choose one viewer." } }
