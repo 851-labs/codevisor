@@ -3,6 +3,7 @@ Package {
     name: "client.new_chat"
     caps: []
     deps: [
+        Dep { name: "client.pane_sync" }
         Dep { name: "client.uploads" }
         Dep { name: "transcript", allow_ffi: true }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.projects" }

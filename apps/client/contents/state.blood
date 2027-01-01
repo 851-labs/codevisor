@@ -4,6 +4,7 @@ namespace client.contents
 
 /// One case for each kind, with the state of its part.
 pub enum State {
+    Side(client.new_chat.Side)
     Simulator(client.simulator.State)
     Desktop(client.desktop.Pane)
     Chat(client.conversation.State), Shell(client.shell.State)
@@ -12,6 +13,7 @@ pub enum State {
     Placeholder(client.workspaces.TabContent)
 }
 pub enum Msg {
+    Side(client.new_chat.SideMsg)
     Simulator(client.simulator.Msg)
     Desktop(client.desktop.PaneMsg)
     Chat(client.conversation.Msg), Shell(client.shell.Msg), Editor(client.editor.Msg), Review(client.review.Msg)
@@ -30,6 +32,7 @@ pub enum PaneEvent {
     Terminal(client.workspaces.TerminalEvent)
 }
 pub enum Out {
+    Reserve(str)
     /// The pane shows something else from now on.
     Becomes { title: str, content: client.workspaces.TabContent }
     /// A file of the workspace, in a tab of its own.
@@ -45,12 +48,14 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .Empty => .NewTab(client.new_tab.State.new())
         .Terminal => .Shell(client.shell.State.new())
         .Chat { id, .. } => .Chat(client.conversation.State.new(id))
-        .NewChat | .Browser { .. } | .Simulator { .. } => .Placeholder(content.clone())
+        .NewChat => .Side(client.new_chat.Side.new())
+        .Browser { .. } | .Simulator { .. } => .Placeholder(content.clone())
     }
 }
 /// What a person types into or goes through in it, when it has been on screen.
 pub fn State.surface(s: State) -> Option<ui.Id> {
     let id = match s {
+        .Side(part) => part.surface()
         .Desktop(_) => return .None
         .Chat(part) => part.surface_id(), .Shell(part) => part.surface_id(), .Editor(part) => part.surface_id()
         .Simulator(part) => part.surface_id()
@@ -63,7 +68,7 @@ pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
         .Desktop(_) => client.icons.Icon.Desktop
         .Simulator(_) => client.icons.Icon.Simulator
-        .Chat(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
+        .Side(_) | .Chat(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
         .Editor(_) => client.icons.Icon.File
         .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab,
         .Placeholder(content) => client.icons.for_tab(content)
@@ -74,6 +79,19 @@ pub fn State.symbol(s: State) -> kit.Symbol {
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let old = std.mem.replace(mut s, .NewTab(client.new_tab.State.new()))
     match (move old, move m) {
+        (.Side(part), .Side(m)) => {
+            let out = cmds.scope({ (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut c =>
+                part.on(move m, mut c)
+            }
+            if out is .Some(.Chat(id, title)) {
+                let content = client.workspaces.TabContent.Chat { id: id.clone(), attention: .None }
+                s = State.new(content)
+                return .Some(.Becomes { title: title.clone(), content })
+            }
+            s = .Side(move part)
+            if out is .Some(.Reserve(key)) { return .Some(.Reserve(key.clone())) }
+            .None
+        }
         (.NewTab(part), .NewTab(m)) => {
             let result = cmds.scope({ (move m: client.new_tab.Msg) -> Msg => .NewTab(move m) }) { mut c =>
                 part.on(move m, mut c)
@@ -135,6 +153,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 }
 
 pub fn State.accepts(s: State, event: PaneEvent) -> bool {
+    if s is .Side(part) {
+        if event is .Upload(e) { return part.draft.accepts_upload(e) }
+        if event is .Model(e) { return part.draft.accepts(e) }
+    }
     match event {
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e)
@@ -173,10 +195,12 @@ pub fn State.ask(
     s: State, space: client.workspaces.Workspace, tab: str, pane: u64, shows: bool, original: Option<str> = .None
     options: client.workspaces.TabOptions = client.workspaces.TabOptions {}
 ) -> Option<Msg> needs {
+    client.pane_sync.Panes
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies, client.uploads.Uploads
     client.answers.Answers
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
+    if s is .Side(part) { return .Some(.Side(part.ask(space, shows)?)) }
     if shows && s is .NewTab(part) && part.options != options { return .Some(.NewTab(.Options(options))) }
     if shows && s is .Desktop(part) {
         let desktop = options.desktop

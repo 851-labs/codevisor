@@ -45,6 +45,9 @@ impl client.calls.Question<client.pane_sync.Answer> for Question {
         let w = q.change.workspace.text
         let pane = q.change.pane
         match q.change.write {
+            .Promote(session) => api.post_workspace_pane_promote_chat(w, pane, api.PromoteWorkspacePaneToChatRequest {
+                session: session.clone(), title: session.title.clone()
+            })
             .Open { title, content, resource } => api.put_workspace_pane(w, pane, record(title, content, resource))
             .Rename(name) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
                 title: .Some(name.clone())

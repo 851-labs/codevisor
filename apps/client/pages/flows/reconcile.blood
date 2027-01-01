@@ -10,6 +10,8 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         if w.tabs.find_index({ item => item.id == before.id }) is .Some(k) {
             let item = w.tabs[k]
             if item == before { continue }
+            // Promotion may reach navigation before the POST reply hands the prompt to delivery.
+            if s.tabs[i].leaves[j].content is .Side(draft) && draft.busy() { continue }
             if item.content is .Simulator { udid } {
                 if s.edits.observe_device(item.id.text, udid) { continue }
                 if s.tabs[i].leaves[j].descriptor == item.content {

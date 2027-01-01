@@ -7,6 +7,7 @@ pub fn State.pending_content(s: State) -> bool {
 }
 
 pub bundle Services = {
+    client.pane_sync.Panes
     client.uploads.Uploads
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies
     client.answers.Answers
@@ -48,7 +49,9 @@ pub fn State.ask(
         if s.tabs[i].panes.tree.is_hidden(pane) && (shows || s.window_of(id, pane).is_some()) { continue }
         let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? continue
         let l = s.tabs[i].leaves[j]
-        if l.content.has_edits() || l.content is .Chat(_) | .Shell(_) { l.poll(space, id, false, mut out) }
+        if l.content.has_edits() || l.content is .Chat(_) | .Shell(_) | .Side(_) {
+            l.poll(space, id, false, mut out)
+        }
     }
     s.touched.clear()
     out

@@ -1,0 +1,25 @@
+namespace client.new_chat
+
+test "a rejected side chat keeps the message and ignores another pane's reply" {
+    let side = Side.new()
+    let cmds = ui.Cmds.new<SideMsg>()
+    side.draft.composer = client.composer.State.from_draft(client.composer.SavedDraft { text: "Check the palette" })
+    let _ = side.on(.Compose(.SendPressed), mut cmds)
+    assert side.phase is .Preparing(prompt) && prompt.text == "Check the palette"
+    let reserve = core.RequestId.new(10)
+    let chat = client.workspaces.ChatId { text: "second" }
+    let out = side.on(.Reserved("pane", chat, reserve), mut cmds)
+    assert out is .Some(.Reserve(key)) && key == "pane"
+    let w = client.workspaces.WorkspaceId { text: "workspace" }
+    let reply = client.pane_sync.Answer { id: reserve, workspace: w, result: .Ok(()) }
+    let _ = side.on(.Answer(reply.clone()), mut cmds)
+    assert side.phase is .Reserved(_)
+    let promote = core.RequestId.new(11)
+    let _ = side.on(.Promoting(promote), mut cmds)
+    let _ = side.on(.Answer(reply.clone()), mut cmds)
+    assert side.awaits(promote) && !side.awaits(reserve)
+    reply.id = promote
+    reply.result = .Err(.Unreachable { reason: "Away" })
+    let _ = side.on(.Answer(move reply), mut cmds)
+    assert side.phase is .Failed(_) && side.draft.composer.text() == "Check the palette"
+}

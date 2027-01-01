@@ -47,6 +47,7 @@ struct Leaf {
 }
 enum Kept { Descriptor, Controller(client.contents.State, Option<str>) }
 struct Recent {
+    wire_id: str
     source: Origin, index: u64, title: str, descriptor: client.workspaces.TabContent
     parent: client.workspaces.Parent, kept: Kept, from: str, address: (str, kit.dock.PaneId)
 }
@@ -157,7 +158,7 @@ pub fn State.place(s: State) -> Place {
     match t.leaves[t.focused_leaf()].content {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
         .Chat(_) => .Chat
-        .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
+        .Side(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
     }
 }
 pub fn State.allows(s: State, a: Action) -> bool {

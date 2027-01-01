@@ -16,13 +16,14 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
         let .Chat(chat) = move leaf.content else { return }
         chat.end_presentation()
         Kept.Controller(.Chat(move chat), move leaf.terminal_resource)
-    } else if leaf.content is .Shell(_) {
+    } else if leaf.content is .Shell(_) | .Side(_) {
         Kept.Controller(move leaf.content, move leaf.terminal_resource)
     } else {
         s.remember(move leaf.content)
         Kept.Descriptor
     }
     s.recent.push(Recent {
+        wire_id: move leaf.wire_id
         source: move leaf.origin, index, title: move leaf.title, descriptor: move leaf.descriptor, parent
         kept, from: from.clone(), address: leaf.address.clone() ?? (from.clone(), leaf.pane)
     })
@@ -44,11 +45,15 @@ fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.opened += 1
     let id = client.workspaces.TabId { text: "new-${s.opened}" }
     let tab = Tab.new(id, entry.title, entry.descriptor)
+    if entry.descriptor is .NewChat { tab.leaves[0].wire_id = entry.wire_id.clone() }
     s.restore_content(move entry.kept, entry.address, mut tab, mut cmds)
     s.selected = if s.index_of(entry.from) is .Some(i) { i + 1 } else { std.num.min(entry.index, s.tabs.len()) }
     kit.reorder.insert_item(mut s.tabs, s.selected, move tab)
     s.refresh_strip()
-    s.enter(mut cmds)
+    if entry.descriptor is .NewChat {
+        // The reopened editor still remembers its former field, which belonged to another tab.
+        s.entry = .AwaitingSurface(id.text.clone(), s.tabs[s.selected].panes.focused())
+    } else { s.enter(mut cmds) }
 }
 
 fn State.restore_content(

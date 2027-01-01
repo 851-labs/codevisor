@@ -85,3 +85,28 @@ fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
     }
     cmds.context_menu(move menu)
 }
+
+/// Resetting a missing chat leaves the picker in the same split and keeps it out of Reopen.
+fn State.change_content(
+    mut s: State, i: u64, j: u64, title: str, content: client.workspaces.TabContent, edited: bool
+) -> bool {
+    let leaf = s.tabs[i].leaves[j]
+    if leaf.title == title && leaf.descriptor == content && !edited { return false }
+    if content is .Empty && leaf.descriptor is .Chat { .. } {
+        if leaf.is_main(s.main_chat) {
+            s.tabs[i].leaves[j].content = client.contents.State.new(leaf.descriptor)
+            return false
+        }
+        let empty = Leaf {
+            wire_id: leaf.wire_id.clone(), pane: leaf.pane, title: title.clone()
+            content: client.contents.State.new(.Empty)
+        }
+        let old = std.mem.replace(mut s.tabs[i].leaves[j], move empty)
+        s.remove_shared(i, old)
+        if s.tabs[i].leaves.len() == 1 { s.tabs[i].name = .None }
+        return true
+    }
+    s.tabs[i].leaves[j].title = title.clone()
+    s.tabs[i].leaves[j].descriptor = content.clone()
+    true
+}
