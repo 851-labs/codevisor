@@ -95,7 +95,7 @@ priv fn watch(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys
         defer std.sys.Fs.close_quiet(move lock)
         std.sys.Fs.lock(lock, .Exclusive)?
         let .Some(attempt) = updater.Attempt.read(record) else { return refuse("$record is no record", 1) }
-        report_end((move attempt).guard(record))
+        finish((move attempt).guard(record))
     } catch {
         std.sys.IoError { .. } => refuse("$record.lock could not be locked", 1)
     }
@@ -107,13 +107,15 @@ priv fn restore(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.s
         defer std.sys.Fs.close_quiet(move lock)
         std.sys.Fs.lock(lock, .Exclusive)?
         let .Some(attempt) = updater.Attempt.read(record) else { return refuse("$record is no record", 1) }
-        report_end((move attempt).go_back(record))
+        finish((move attempt).go_back(record))
     } catch {
         std.sys.IoError { .. } => refuse("$record.lock could not be locked", 1)
     }
 }
 
-priv fn report_end(attempt: updater.Attempt) -> u8 needs { std.sys.Stdio } {
+/// Once the old version is back for good, the copies have done their work. After a success they stay for the way back.
+priv fn finish(attempt: updater.Attempt) -> u8 needs { updater.Machine, std.sys.Stdio } {
+    if attempt.state is .Restored { .. } || attempt.state is .NotInstalled { .. } { attempt.forget_kept() }
     std.sys.Stdio.eprintln(std.json.encode(attempt.state))
     if attempt.state is .RestoreFailed { .. } { 1 } else { 0 }
 }

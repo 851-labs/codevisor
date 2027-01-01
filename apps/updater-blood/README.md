@@ -28,7 +28,7 @@ writes it.
 
 - **The version changes last and in one step.** Databases go back first. When the power goes in between, the new version
   is still in place, starts again and calls the guard, which goes on. The old version couldn't do that.
-- **Copies stay until the old version is back**, so that going back can happen twice.
+- **Copies stay until the old version is back**, so that going back can happen twice. Then the guard removes them.
 - **A database is copied before its journal**, and again if SQLite wrote to it in between. The `-shm` file is never
   copied. A damaged database isn't deleted: it stays beside the good one as `<name>.damaged-<build>`.
 - **The guard counts its own waiting** and never asks a clock, so a computer that slept doesn't look like a version that

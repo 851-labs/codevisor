@@ -79,6 +79,7 @@ test("a version that crashes gives its place back", async () => {
   await prepare(3, makeVersion(join(root, "staged again"), 3, "crashes"), undefined)
   await becomes((now) => now.restored?.why === "crashed")
   assert.equal(currentBuild(), 1)
+  await disappears(join(root, "update/data.sqlite"))
 })
 
 test("it isn't fetched again", { skip: cannotFetch }, async () => {
@@ -281,6 +282,11 @@ async function becomes(isIt) {
     await wait(100)
   }
   assert.fail(`It stays ${readFileSync(record, "utf8")}`)
+}
+
+async function disappears(path) {
+  for (let left = 50; left > 0 && existsSync(path); left--) await wait(100)
+  assert.ok(!existsSync(path), `${path} is still there`)
 }
 
 function endVersion(build) {
