@@ -53,7 +53,8 @@ priv fn Bank.answer(mut b: Bank, target: client.workspaces.Target, request: clie
         let s = b.shells[i]
         if intent is .Resume { session, .. } && session != s.session { return refused("Session was replaced") }
         return .Ok(.Attached {
-            client: "sample", session: s.session.clone(), acknowledged: s.acknowledged, sequence: s.sequence, replay: s.output.clone()
+            client: "sample", session: s.session.clone(), acknowledged: s.acknowledged
+            sequence: s.sequence, replay: s.output.clone()
         })
     }
     let i = found ?? return refused("Session ended")
