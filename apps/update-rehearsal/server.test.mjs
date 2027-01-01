@@ -86,7 +86,7 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
   await publish(brokenServer())
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
-  await becomes((state) => state.restored?.why === "crashed")
+  await becomes(9, (state) => state.restored?.why === "crashed")
   await answersAs(7)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
@@ -101,7 +101,7 @@ test("the next version still gets in, and the old one goes after a week", { skip
   await publish(serverLike(10))
   await ask("/v1/update/apply?channel=stable", {})
   await answersAs(10)
-  await becomes((state) => state === "healthy")
+  await becomes(10, (state) => state === "healthy")
   assert.equal(await hasProject("Orchard"), true)
   assert.equal(buildIn(`${installed}.previous`), 7)
 
@@ -224,10 +224,11 @@ async function answersAs(build) {
   assert.fail(`It answers ${JSON.stringify(last)}, not as build ${build}. ${recordText()}`)
 }
 
-async function becomes(isIt) {
+async function becomes(build, isIt) {
   for (let left = 900; left > 0; left--) {
     const text = recordText()
-    if (text.startsWith("{") && isIt(JSON.parse(text).state)) return
+    const change = text.startsWith("{") ? JSON.parse(text) : {}
+    if (change.new_build === build && isIt(change.state)) return
     await wait(100)
   }
   assert.fail(`It stays ${recordText()}`)

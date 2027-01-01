@@ -59,14 +59,14 @@ after(() => {
 
 test("the guard goes on when the service it came from ends", { skip }, async () => {
   await updateTo(2, "works")
-  await becomes((state) => state === "healthy")
+  await becomes(2, (state) => state === "healthy")
   assert.equal(currentBuild(), 2)
   assert.equal(systemctl("is-active", unit), "active")
 })
 
 test("a service that crashes goes back to the version before", { skip }, async () => {
   await updateTo(3, "crashes")
-  await becomes((state) => state.restored?.why === "crashed")
+  await becomes(3, (state) => state.restored?.why === "crashed")
   assert.equal(currentBuild(), 2)
   assert.equal(systemctl("is-active", unit), "active")
   assert.equal(readFileSync(join(root, "data.sqlite"), "utf8"), "precious")
@@ -74,7 +74,7 @@ test("a service that crashes goes back to the version before", { skip }, async (
 
 test("a service that never says a word goes back too, and runs", { skip }, async () => {
   await updateTo(4, "says nothing")
-  await becomes((state) => state.restored?.why === "crashed")
+  await becomes(4, (state) => state.restored?.why === "crashed")
   assert.equal(currentBuild(), 2)
   assert.equal(systemctl("is-active", unit), "active")
 })
@@ -139,11 +139,12 @@ function currentBuild() {
   return JSON.parse(readFileSync(join(installed, "BUILD.json"), "utf8")).buildNumber
 }
 
-async function becomes(isIt) {
+async function becomes(build, isIt) {
   let text = "without a record"
   for (let left = 700; left > 0; left--) {
     if (existsSync(record)) text = readFileSync(record, "utf8")
-    if (text.startsWith("{") && isIt(JSON.parse(text).state)) return
+    const change = text.startsWith("{") ? JSON.parse(text) : {}
+    if (change.new_build === build && isIt(change.state)) return
     await wait(100)
   }
   const log = spawnSync("journalctl", ["--user", "-n", "40", "--no-pager"], { encoding: "utf8" })
