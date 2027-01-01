@@ -110,6 +110,7 @@ pub fn main() -> u8 {
                     profile.Local(workers.local), profile.Store(workers.local)
                     profile.LiveDrafts(workers.local)
                     media.live.Live(workers.downloads), notifications.live.Live, MachineHarnesses(workers.agents)
+                    login_item.Native, login_item.System
                     computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio)
                     samples.Sandboxes, NoSampleWorld
                 } {

@@ -10,6 +10,7 @@ What the client in `apps/client` and other programs in Blood share. All of it is
 | `api` | The server's API: a type for each schema, a function for each call, and a server for tests in `api/testing` |
 | `core`, `worker`, `window_wake` | Work in the background, and how its answers get to the window |
 | `codevisor_mark` | Codevisor’s mark as a symbol |
+| `login_item` | Whether the system opens the app when the person logs in |
 | `dev_tools` | Runs, drives, captures and measures an app without a window |
 | `random_tests`, `appkit` | Only for tests |
 | `tools`, `scripts` | What `./b` does |

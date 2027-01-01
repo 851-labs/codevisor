@@ -30,7 +30,7 @@ priv fn catalog(folder: str, own: bool) -> Vec<client.device.Sound> needs { std.
     out
 }
 priv fn facts(folder: str, number: u64) -> client.device.Facts
-    needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
+    needs { client.computer.permissions.Privacy, login_item.LoginItem, Audio, std.sys.Fs } {
     let sounds = catalog("/System/Library/Sounds", false)
     if sounds.is_empty() {
         sounds.push(client.device.Sound { path: "/System/Library/Sounds/Glass.aiff", name: "Glass" })
@@ -45,7 +45,10 @@ priv fn facts(folder: str, number: u64) -> client.device.Facts
     }
     readings.push((.FullDiskAccess, disk))
     readings.push((.Notifications, access))
-    client.device.Facts { number, sounds, access: readings }
+    let opens_at_login: Option<bool> = match login_item.LoginItem.status() {
+        .Unavailable => .None, .Off | .NeedsApproval => .Some(false), .On => .Some(true)
+    }
+    client.device.Facts { number, sounds, access: readings, opens_at_login }
 }
 priv fn add(folder: str, path: str) -> client.device.Answer
     needs { Audio, std.sys.Fs } {
@@ -65,8 +68,19 @@ priv fn add(folder: str, path: str) -> client.device.Answer
     }
     .Failed("Choose a different file name.")
 }
+/// The person can take the app out in the system's settings, and only there it comes back.
+priv fn open_at_login(on: bool) -> client.device.Answer needs { login_item.LoginItem } {
+    match login_item.LoginItem.set(on) {
+        .NeedsApproval => if on {
+            login_item.LoginItem.show_settings()
+            return .Failed("Allow Codevisor in System Settings, under Login Items.")
+        } else { .Done }
+        .On => if on { .Done } else { .Failed("Couldn’t change what opens at login.") }
+        .Off | .Unavailable => if on { .Failed("Couldn’t change what opens at login.") } else { .Done }
+    }
+}
 priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
-    needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
+    needs { client.computer.permissions.Privacy, login_item.LoginItem, Audio, std.sys.Fs } {
     let result = client.computer.permissions.perform(task)
     if result is .Some(answer) { return answer.clone() }
     match task {
@@ -86,6 +100,7 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
                 _ => .Failed("Couldn’t check notification permission.")
             }
         }
+        .OpenAtLogin(on) => open_at_login(on)
         .CheckDisk => .Done
         .CloseDiskGuide => { let _ = Audio.disk(2); .Done }
         .Ask(.FullDiskAccess) | .OpenSystemSettings(.FullDiskAccess) => {
@@ -97,12 +112,12 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
         .OpenSystemSettings(.Notifications) => {
             if Audio.permission(2) == 2 { .Done } else { .Failed("Couldn’t open System Settings.") }
         }
-        .Ask(_) | .OpenSystemSettings(_) | .Restart | .RestartInMenuBar(_) | .DeleteAppData | .OpenAtLogin(_)
+        .Ask(_) | .OpenSystemSettings(_) | .Restart | .RestartInMenuBar(_) | .DeleteAppData
         | .OpenWebPage(_) | .PlaySound(_) => .Failed("This action isn’t available here.")
     }
 }
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str)
-    needs { client.computer.permissions.Privacy, Audio, worker.Wake, std.sys.Fs } {
+    needs { client.computer.permissions.Privacy, login_item.LoginItem, Audio, worker.Wake, std.sys.Fs } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     let folder = "$profile/sounds"
@@ -122,4 +137,21 @@ test "sound names keep inner dots without retaining a source directory" {
     assert stem("folder/Bell.wav") == "Bell"
     assert stem("folder/sub/Soft.tick.aiff") == "Soft.tick"
     assert stem(".caf") == "Sound"
+}
+/// A system that stays as it is, and counts how often its settings were opened.
+priv shareable service SystemSettings { fn times_shown() -> u64 }
+priv layer Stays(now: login_item.Status): login_item.LoginItem, SystemSettings {
+    let shown: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn status() -> login_item.Status { now }
+    fn set(_on: bool) -> login_item.Status { now }
+    fn show_settings() { shown.with { mut n => n += 1 } }
+    fn times_shown() -> u64 { shown.with { n => n } }
+}
+test "opening at login says what the system made of it, and opens its settings where only they help" {
+    provide { Stays(.On) } { assert open_at_login(true) is .Done && open_at_login(false) is .Failed(_) }
+    provide { Stays(.Off) } { assert open_at_login(false) is .Done && open_at_login(true) is .Failed(_) }
+    provide { Stays(.NeedsApproval) } {
+        assert open_at_login(false) is .Done && SystemSettings.times_shown() == 0
+        assert open_at_login(true) is .Failed(_) && SystemSettings.times_shown() == 1
+    }
 }

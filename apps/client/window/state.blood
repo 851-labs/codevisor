@@ -10,11 +10,13 @@ pub enum Desktop {
     Managing(client.desktop_setup.flow.State, Vec<client.desktop_setup.flow.Msg>)
 }
 /// The app goes on without its window. What was open in it is there again when it opens.
-@derive(Copy, Eq) enum MainWindow { Open, Closed }
+@derive(Copy, Eq) enum MainWindow {
+    /// Counts how often it was asked to come to the front.
+    Open(u64)
+    Closed
+}
 struct Windows {
-    main: MainWindow = .Open
-    /// Counts how often the main one was asked to come to the front.
-    raised: u64 = 0
+    main: MainWindow = .Open(0)
     viewers: Vec<ViewerWindow> = []
     next_viewer: u64 = 0
 }
@@ -134,10 +136,9 @@ fn State.page_index(s: State) -> Option<u64> {
 }
 /// Opens the window, or brings it to the front.
 fn State.show_window(mut s: State) {
-    s.windows.main = .Open
-    s.windows.raised += 1
+    s.windows.main = .Open(if s.windows.main is .Open(raised) { raised + 1 } else { 0 })
 }
-pub fn State.is_open(s: State) -> bool { s.windows.main is .Open }
+pub fn State.is_open(s: State) -> bool { s.windows.main is .Open(_) }
 pub fn Msg.show_window() -> Msg { .Run(Command.ShowWindow.id()) }
 /// What the window is called.
 pub fn State.title(s: State) -> str {

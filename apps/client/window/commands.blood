@@ -196,7 +196,7 @@ priv fn Command.runs_without_window(c: Command) -> bool {
 }
 /// Whether it can be done now.
 fn State.can_run(s: State, c: Command) -> bool {
-    if s.setup_blocks_commands() { return c is .ShowWindow | .Quit || c is .CloseWindow && s.windows.main is .Open }
+    if s.setup_blocks_commands() { return c is .ShowWindow | .Quit || c is .CloseWindow && s.windows.main is .Open(_) }
     if s.windows.main is .Closed { return c.runs_without_window() || c is .Feed && s.has_feed() }
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.is_open() { return c is .Close | .CloseWindow | .ShowWindow | .Quit | .Undo | .Redo }
