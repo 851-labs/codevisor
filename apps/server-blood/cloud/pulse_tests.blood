@@ -1,0 +1,24 @@
+namespace server.cloud
+
+test "a pong cannot complete the handshake or revive an expired socket" {
+    let pulse = Pulse.begin(0)
+    assert pulse.on(.Pong, 1) == .Wait
+    assert pulse.on(.Tick, 14999999999) == .Wait
+    assert pulse.on(.Tick, 15000000000) == .Cut
+    assert pulse.on(.Welcome, 15000000001) == .Wait
+    assert pulse is .Expired { timeout: .Handshake }
+}
+
+test "only an outstanding ping can be acknowledged and reset the next ping" {
+    let pulse = Pulse.begin(0)
+    assert pulse.on(.Welcome, 10) == .Wait
+    assert pulse.on(.Pong, 20) == .Wait
+    assert pulse.on(.Welcome, 30) == .Wait
+    assert pulse.on(.Tick, 30000000010) == .Ping
+    assert pulse.on(.Pong, 30000000020) == .Wait
+    assert pulse.on(.Tick, 60000000019) == .Wait
+    assert pulse.on(.Tick, 60000000020) == .Ping
+    assert pulse.on(.Tick, 70000000019) == .Wait
+    assert pulse.on(.Tick, 70000000020) == .Cut
+    assert pulse is .Expired { timeout: .Heartbeat }
+}
