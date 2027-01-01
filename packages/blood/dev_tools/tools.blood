@@ -343,7 +343,7 @@ priv fn DevTools.can_answer(mut k: DevTools, native: Option<ui.Native>, choice: 
             if dev_tools.tree.can_pick(n, choice) { return true }
             "there is no $choice to pick, see the tree"
         } else if n is .Files { save, .. } {
-            if !path.starts_with("/") { "a file dialog needs the whole path" }
+            if !dev_tools.drive.absolute(path) { "a file dialog needs the whole path" }
             else if !save && !(std.sys.Fs.exists(path) ?? {
                 k.report_error("nobody can look at $path")
                 return false
@@ -352,7 +352,7 @@ priv fn DevTools.can_answer(mut k: DevTools, native: Option<ui.Native>, choice: 
             }
             else { return true }
         } else if n is .Photos { .. } {
-            if !path.starts_with("/") { "the photo picker needs the whole path of an image" } else { return true }
+            if !dev_tools.drive.absolute(path) { "the photo picker needs the whole path of an image" } else { return true }
         } else { "what is open is no file dialog" }
     }
     k.report_error(why)

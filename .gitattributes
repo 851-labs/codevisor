@@ -1,2 +1,2 @@
-/b text eol=lf
-/packages/blood/scripts/*.sh text eol=lf
+* text=auto eol=lf
+*.cmd text eol=crlf

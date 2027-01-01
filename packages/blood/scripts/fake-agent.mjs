@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { delimiter, dirname, join } from "node:path"
 import { setTimeout } from "node:timers/promises"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import {
   completedItem,
@@ -87,21 +87,50 @@ const writeProgram = (path, line) => {
   chmodSync(path, 0o755)
 }
 
+const unixEnvironment = ({ home, bin }) => {
+  const shell = join(bin, "shell")
+  writeProgram(join(bin, "codex"), `exec "${process.execPath}" "${fakeCodex}" "$@"`)
+  const inTerminalTab = "if [ -t 0 ]; then exec /bin/sh -i; fi"
+  const printEnvironment = "exec /usr/bin/env"
+  writeProgram(shell, `${inTerminalTab}\n${printEnvironment}`)
+  return {
+    HOME: home,
+    PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter),
+    SHELL: shell
+  }
+}
+
+const windowsFolders = () => {
+  const system = process.env.SYSTEMROOT.toLowerCase()
+  return process.env.PATH.split(delimiter).filter(
+    (folder) => folder.toLowerCase().startsWith(system) || existsSync(join(folder, "git.exe"))
+  )
+}
+
+const windowsEnvironment = ({ home, bin }) => {
+  writeFileSync(join(bin, "codex.cmd"), '@node "%~dp0\\codex.mjs" %*\r\n')
+  writeFileSync(join(bin, "codex.mjs"), `import ${JSON.stringify(pathToFileURL(fakeCodex).href)}\n`)
+  return {
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+    PATH: [bin, dirname(process.execPath), ...windowsFolders()].join(delimiter)
+  }
+}
+
+const systemEnvironment = process.platform === "win32" ? windowsEnvironment : unixEnvironment
+const noRealAccounts = { CLAUDE_CONFIG_DIR: undefined, CODEX_HOME: undefined }
+
 export const fakeAgentEnvironment = (folder) => {
   const places = Object.fromEntries(
     ["home", "bin", "data", "project"].map((name) => [name, join(folder, name)])
   )
   for (const place of Object.values(places)) mkdirSync(place, { recursive: true })
-  const shell = join(places.bin, "shell")
-  writeProgram(join(places.bin, "codex"), `exec "${process.execPath}" "${fakeCodex}" "$@"`)
-  const inTerminalTab = "if [ -t 0 ]; then exec /bin/sh -i; fi"
-  const printEnvironment = "exec /usr/bin/env"
-  writeProgram(shell, `${inTerminalTab}\n${printEnvironment}`)
   writeFileSync(join(folder, "script.json"), JSON.stringify(script))
   return {
-    HOME: places.home,
-    PATH: [places.bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
-    SHELL: shell,
+    ...noRealAccounts,
+    ...systemEnvironment(places),
     CODEVISOR_DEV_DATA_DIR: places.data,
     FAKE_AGENT_SCRIPT: join(folder, "script.json"),
     FAKE_AGENT_LOG: join(folder, "log.jsonl")
