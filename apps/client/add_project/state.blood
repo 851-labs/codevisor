@@ -12,7 +12,7 @@ pub enum Page {
     Queued(Task)
     Waiting(Task, core.RequestId)
     Failed(Task, str)
-    Recent(kit.ComboMenu, kit.ComboPanelState)
+    Recent(kit.ComboMenu, Refresh)
     Browse(Folder, kit.ComboPanelState)
     Enter(Folder, Input)
     Selected(str)
@@ -26,7 +26,6 @@ pub struct Folder {
 }
 pub enum Input { Path(str), Name(str) }
 pub enum Task {
-    Recent
     List(str, bool)
     Go(Folder, str)
     Create(Folder, str)
@@ -34,6 +33,7 @@ pub enum Task {
 }
 pub enum Msg {
     Resume, Clone, Git(CloneMsg)
+    Machines, Tile(str), Arrived(u64), ConfirmTile
     Open, Cancel, Host(client.workspaces.MachineId), Recent, Browse, Parent, Home, Hidden
     Pick(kit.ComboPanelMsg), Choose, Go, New, Type(str), Submit, Retry, Back
     Focus(ui.Id), Asked(core.RequestId), Event(client.projects.Event)
@@ -51,9 +51,11 @@ pub fn State.ask(s: State) -> Option<Msg> needs { client.projects.Projects } {
     if s is .Open(machine, .Git(.Queued(repo, request))) {
         return .Some(.Asked(client.projects.Projects.ask(repo.host_for(machine, request), .Git(request.clone()))))
     }
+    if s is .Open(machine, .Recent(_, .Queued)) {
+        return .Some(.Asked(client.projects.Projects.ask(machine, .Recent)))
+    }
     let .Open(machine, .Queued(task)) = s else { return .None }
     let request: client.projects.Request = match task {
-        .Recent => .Recent
         .List(path, hidden) => .ListFolder(path.clone(), hidden)
         .Go(f, text) => .ListFolder(std.text.trim(text).clone(), f.hidden)
         .Create(f, name) => .NewFolder(child(f.path, std.text.trim(name)))

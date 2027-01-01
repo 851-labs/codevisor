@@ -70,7 +70,7 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
                     s.settings = .Some(move open)
                 }
             }
-            .Page(.Project(.Add)) => s.adding.show()
+            .Page(.Project(.Add)) => s.adding.state.show()
             .Page(.Project(action)) => {
                 if action is .Run(_) | .Base(_) | .Picked(_) | .Retry(_) { s.chosen.project_disk.changed() }
                 s.chosen.projects.on(move action, s.known.machines)

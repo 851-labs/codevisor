@@ -1,0 +1,169 @@
+namespace client.add_project
+
+/// A list belongs to one machine. Never reuse the previous machine's selection.
+struct Saved { priv machine: client.workspaces.MachineId, priv options: Vec<kit.ComboOption> }
+pub enum Refresh { Queued, Waiting(core.RequestId), Ready, Failed, Picking(u64) }
+
+priv fn suggestions(host: client.workspaces.MachineId, saved: Vec<Saved>) -> State {
+    let list: Vec<kit.ComboOption> = []
+    for item in saved { if item.machine == host { list = item.options.clone(); break } }
+    .Open(host.clone(), .Recent(kit.ComboMenu { options: move list }, .Queued))
+}
+
+pub struct Dialog { pub state: State = .Closed, priv saved: Vec<Saved> = [] }
+
+pub fn Dialog.on(
+    mut d: Dialog, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>
+) -> Option<Added> {
+    d.state.handle(move m, known, mut d.saved, mut c)
+}
+
+fn State.handle(
+    mut s: State, move m: Msg, known: client.workspaces.Snapshot, mut saved: Vec<Saved>, mut c: ui.Cmds<Msg>
+) -> Option<Added> {
+    if m is .Host(host) && s is .Choosing | .Open(_, .Recent(_, _)) {
+        s = suggestions(host, saved)
+        return .None
+    }
+    if s is .Open(host, page) {
+        if m is .Machines && page is .Recent(_, _) {
+            let menu = ui.Menu.new<Msg>()
+            for machine in known.machines {
+                menu.item(machine.name, .Host(machine.id.clone()))
+                menu.checked(machine.id == host)
+                menu.enabled(machine.reach is .Online)
+            }
+            c.pop_up(move menu)
+            return .None
+        }
+        if m is .Recent || (m is .Back && page is .Selected(_)) {
+            s = suggestions(host, saved)
+            return .None
+        }
+        if m is .Browse && known.machine(host) is .Some(machine) && machine.desktop is .ThisMac {
+            let token = std.sync.next_unique_id()
+            let menu = if page is .Recent(items, _) { items.clone() } else { kit.ComboMenu { options: [] } }
+            c.open_files(ui.FilePanel { files: false, folders: true, prompt: "Add Project" }, .Arrived(token))
+            s = .Open(host.clone(), .Recent(move menu, .Picking(token)))
+            return .None
+        }
+        if page is .Recent(menu, .Picking(token)) && m is .Arrived(id) && token == id {
+            let paths = c.paths()
+            if paths.is_empty() { s = suggestions(host, saved) }
+            else { s = .Open(host.clone(), .Queued(.Add(paths[0].clone()))) }
+            return .None
+        }
+        if page is .Recent(menu, .Waiting(id)) && m is .Event(e) && id == e.id {
+            if e.answer is .Recent(.Ok(all)) {
+                let items = [kit.ComboOption {
+                    id: r.path.clone(), title: r.name.clone(), detail: r.path.clone()
+                    symbol: client.icons.Icon.Project.symbol()
+                } for r in all]
+                saved.retain { prior => prior.machine != host }
+                saved.push(Saved { machine: host.clone(), options: items.clone() })
+                let selected = if items.any({ o => o.id == menu.selected }) { menu.selected.clone() } else { "" }
+                let fresh = kit.ComboMenu { options: move items, selected: move selected }
+                s = .Open(host.clone(), .Recent(move fresh, .Ready))
+            } else { s = .Open(host.clone(), .Recent(menu.clone(), .Failed)) }
+            return .None
+        }
+    }
+    s.on(move m, mut c)
+}
+
+fn recent_sheet(
+    host: client.workspaces.MachineId, known: client.workspaces.Snapshot, menu: kit.ComboMenu
+    status: Refresh, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let name = if known.machine(host) is .Some(m) { m.name.clone() } else { "Machine" }
+    let ready = known.machine(host) is .Some(machine) && machine.reach is .Online
+    let enabled = ready && !(status is .Picking(_))
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    v.col("project", ui.Box { w: .Fixed(w), h: .Hug, gap: 12.0 }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
+            let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+            v.text("title", "Add Project", v.style(ui.Style { font, color: .Some(p.label) }))
+            v.describe_heading(1)
+            v.rect("space", ui.Box { w: .Fill })
+            if known.machines.len() > 1 {
+                kit.pop_up_button(mut v, "machine", "Machine", name, kit.PopUpButton {}, p, .Machines)
+            }
+        }
+        let bg = v.style(ui.Style { bg: .Some(p.fill_weak.scale_alpha(0.5)), radius: p.clamped_radius(10.0) })
+        let box = ui.Box { w: .Fill, h: .Fixed(216.0), align: .Center, justify: .Center, gap: 8.0, style: bg }
+        v.col("recent", box) { mut v =>
+            if !ready { note(mut v, "$name Is Unavailable", p) }
+            else if status is .Picking(_) { kit.spinner(mut v, "picker", "Choosing Folder", 16.0, p) }
+            else if menu.options.is_empty() {
+                if status is .Failed {
+                    note(mut v, "Couldn’t Load Recent Folders", p)
+                    kit.button(mut v, "retry", "Try Again", kit.Button { size: .Small }, p, .Retry)
+                } else if status is .Ready { note(mut v, "No Recent Folders", p) }
+                else { kit.spinner(mut v, "finding", "Finding Recent Folders", 16.0, p) }
+            } else {
+                if status is .Failed {
+                    kit.button(mut v, "retry", "Try Again", kit.Button { size: .Small }, p, .Retry)
+                }
+                tiles(menu, w, p, mut v)
+            }
+        }
+        let button = kit.Button { state: kit.ControlState { is_enabled: enabled } }
+        v.row("footer", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            kit.button(mut v, "browse", "Choose Folder…", button, p, .Browse)
+            kit.button(mut v, "clone", "Clone Repository…", button, p, .Clone)
+            v.rect("space", ui.Box { w: .Fill })
+            kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Cancel)
+            primary(mut v, "Add", enabled && !menu.selected.is_empty(), p, .Submit)
+        }
+    }
+}
+
+priv fn tiles(menu: kit.ComboMenu, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let columns = std.num.max(1u64, ((w - 12.0) / 100.0).to_u64())
+    let width = (w - 12.0) / columns.to_f32() - 4.0
+    let count = menu.options.len()
+    let current = menu.options.find_index({ option => option.id == menu.selected })
+    let index = current ?? 0
+    let left = if index > 0 { index - 1 } else { 0 }
+    let up = if index >= columns { index - columns } else { index }
+    let right = if current is .None { 0 } else { std.num.min(index + 1, count - 1) }
+    let down = if current is .None { 0 } else { std.num.min(index + columns, count - 1) }
+    v.key(.Left, ui.Mods {}, .Tile(menu.options[left].id.clone()))
+    v.key(.Right, ui.Mods {}, .Tile(menu.options[right].id.clone()))
+    v.key(.Up, ui.Mods {}, .Tile(menu.options[up].id.clone()))
+    v.key(.Down, ui.Mods {}, .Tile(menu.options[down].id.clone()))
+    v.key(.Enter, ui.Mods {}, .ConfirmTile)
+    let look = kit.scroll.ScrollAreaStyle { pad: ui.Insets.all(8.0) }
+    kit.scroll.area(mut v, "tiles", p, ui.Box { w: .Fill, h: .Fill }, look) { mut v =>
+        for row in 0..((count + columns - 1) / columns) {
+            v.row("row$row", ui.Box { w: .Fill, h: .Fixed(112.0), gap: 4.0 }) { mut v =>
+                for i in row * columns..std.num.min((row + 1) * columns, count) {
+                    tile(menu.options[i], current == .Some(i), width, p, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn tile(o: kit.ComboOption, selected: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let id = kit.hit_id(v.scope_id().child(o.id))
+    let bg = if v.is_pressed(id) { p.press } else if v.is_hovered(id) { p.hover } else { ui.Color.clear() }
+    let style = v.style(ui.Style { bg: .Some(bg), radius: p.clamped_radius(8.0), focus_for: id })
+    v.stack(o.id, ui.Box { w: .Fixed(w), h: .Fixed(108.0), style }) { mut v =>
+        let x = w / 2.0
+        if selected {
+            kit.fill_rounded(mut v, ui.Rect.new(x - 28.0, 4.0, 56.0, 56.0), 8.0, p.fill_strong)
+            kit.fill_rounded(mut v, ui.Rect.new(4.0, 62.0, w - 8.0, 21.0), 5.0, p.accent)
+        }
+        kit.place_styled(mut v, "icon", ui.Rect.new(x - 24.0, 8.0, 48.0, 48.0), ui.Style {}) { mut v =>
+            kit.draw_symbol(mut v, "folder", o.symbol, 24.0, 42.0, ui.SYMBOL_REGULAR, p.blue)
+        }
+        let ink = if selected { p.on_accent } else { p.label }
+        kit.place_text(mut v, "name", o.title, ui.Rect.new(4.0, 62.0, w - 8.0, 21.0),
+            p.centered(.Callout, ui.FACE_REGULAR), ink, 1)
+        v.decorative()
+        kit.hit_area(mut v, o.title, kit.ControlState { takes_focus: true }, .Tile(o.id.clone()))
+        v.describe_role(.Radio)
+        v.describe(if selected { ui.CHECKED } else { 0 }, o.detail)
+    }
+}

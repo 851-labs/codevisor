@@ -135,9 +135,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .AddProject(m) => {
             let dismissed = m is .Cancel
             let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
-                s.adding.on(move m, mut c)
+                s.adding.on(move m, s.known, mut c)
             }
-            if !s.adding.modal() && dismissed && s.settings is .None && s.side is .Code && s.shown is .NewChat {
+            if !s.adding.state.modal() && dismissed && s.settings is .None && s.side is .Code && s.shown is .NewChat {
                 s.draft.focus(mut cmds)
             }
             if move added is .Some(a) {
@@ -183,7 +183,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     .Some(.ManageSandboxes) =>
                         s.open_settings(.Some(client.settings.places.Link { place: .Sandboxes }), mut cmds)
                     .Some(.Setup(machine, source)) => {
-                        s.adding.setup(move machine, move source.machine, move source.project)
+                        s.adding.state.setup(move machine, move source.machine, move source.project)
                     }
                     .None => {}
                 }
