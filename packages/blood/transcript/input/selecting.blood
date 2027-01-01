@@ -78,7 +78,7 @@ pub fn State.first_selected_message(s: State) -> Option<RowId> {
 pub fn State.clear_selection(mut s: State) { s.selection = .None }
 
 /// While the composer grows around a pasted quote, a frame at the bottom must not restart following.
-enum EndHold { Free, Quoting(u64), Disclosure(LineId) }
+enum EndHold { Free, Finding, Quoting(u64), Disclosure(LineId) }
 pub fn State.quoted(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.selection = .None
     let at = cmds.now()
@@ -86,6 +86,7 @@ pub fn State.quoted(mut s: State, mut cmds: ui.Cmds<Msg>) {
     cmds.after(std.time.millis(500), .ResumeEnd(at))
 }
 fn State.holds_end(s: State) -> bool {
+    if s.end_hold is .Finding && s.highlight is .Match(_) { return true }
     if s.end_hold is .Disclosure(line) && s.line_index(line) is .Some((row, i)) && s.rows[row].lines[i].open {
         return true
     }

@@ -107,7 +107,7 @@ priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Lin
             at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
         })
     }
-    let a = g.text_drawing(r)
+    let a = g.text_drawing(r, [])
     for k in spot.first_body..spot.bodies_end {
         let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]
         if line.output_style is .Patch {
@@ -135,7 +135,7 @@ priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, lin
     v.end(move text)
     v.end(move at)
     if r.doc.links.is_empty() { return }
-    let a = g.text_drawing(r)
+    let a = g.text_drawing(r, [])
     let root = v.scope_id()
     for k in spot.first_body..spot.bodies_end {
         let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]

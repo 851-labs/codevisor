@@ -135,7 +135,7 @@ fn State.prepare_at_end(mut s: State) {
 
 /// Goes to the end and stays there while rows grow. From elsewhere, the last page slides in.
 pub fn State.scroll_to_end(mut s: State, now: u64) {
-    if s.end_hold is .Disclosure(_) { s.end_hold = .Free }
+    if s.end_hold is .Disclosure(_) | .Finding { s.end_hold = .Free }
     if !(s.anchor is .End) {
         s.animate_from(motion.Pose { x: s.window_height, v: 0.0 }, motion.REFLOW.enter, now)
         s.prepare_at_end()

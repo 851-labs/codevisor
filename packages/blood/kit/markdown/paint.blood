@@ -19,6 +19,9 @@ pub struct DocPainter {
     /// The bytes that are selected, and the color behind them.
     pub selected_bytes: Option<(u32, u32)> = .None
     pub selection_color: ui.Color
+    /// A search hit can share a paragraph with a selection.
+    pub matches: [(u32, u32)]
+    pub match_bytes: Option<(u32, u32)> = .None
     /// The link under the pointer.
     pub hovered_link: Option<u32> = .None
     /// When its words came, while it is being written.
@@ -42,8 +45,6 @@ priv struct LinePainter {
     /// Where its words start, and their baseline, which is on a whole pixel.
     left: f32
     baseline: f32
-    /// The bytes of the piece that are selected.
-    selected_bytes: Option<(u32, u32)>
     /// How much of it shows: less under the edge of a section that folds, and while its text fades.
     opacity: f32
 }
@@ -64,24 +65,45 @@ priv fn selected_in_piece(picked: Option<(u32, u32)>, piece: Piece) -> Option<(u
 pub fn paint_body<Msg>(mut v: ui.View<Msg>, a: DocPainter, b: LaidText, x: f32, y: f32) {
     let piece: view Piece = a.doc.pieces[b.piece]
     let picked = selected_in_piece(a.selected_bytes, piece)
+    let found = selected_in_piece(a.match_bytes, piece)
     if b.visible_lines > 0 {
         let h = std.num.min(b.height(), b.clip_bottom - b.y)
         v.cursor_in(ui.Rect.new(x, y, std.num.max(b.w, b.text.width), h), .Text)
     }
-    for l in b.line_at(a.visible_top - y)..b.visible_lines {
+    let first = b.line_at(a.visible_top - y)
+    let i: u64 = 0
+    let after = a.matches.len()
+    let byte = piece.start + if first < b.visible_lines { b.text.lines[first].start } else { 0 }
+    while i < after {
+        let mid = (i + after) / 2
+        if a.matches[mid].1 <= byte { i = mid + 1 } else { after = mid }
+    }
+    for l in first..b.visible_lines {
         let top = y + b.line_top(l)
         if top > a.visible_bottom { return }
         let line = b.text.lines[l]
         let t = LinePainter {
             text: b, piece, value: a.doc.piece_text(piece), line_index: l, line, left: x + b.line_inset(l)
-            baseline: y + b.line_baseline(l), selected_bytes: picked
+            baseline: y + b.line_baseline(l)
             // A line that is only half out from under an edge is half there.
             opacity: std.num.clamp((b.clip_bottom - b.y - b.line_top(l)) / b.line_height_at(l), 0.0, 1.0) * b.opacity
         }
         for i in line.first.to_u64()..line.last.to_u64() { paint_chip(mut v, a, t, b.text.runs[i]) }
-        paint_selection(mut v, a, t, x, top)
         if picked is .Some(on) {
+            paint_range(mut v, t, x, top, on, a.selection_color)
             for i in line.first.to_u64()..line.last.to_u64() { paint_selected_chip(mut v, a, t, b.text.runs[i], on) }
+        }
+        while i < a.matches.len() && a.matches[i].0 <= piece.start + line.end {
+            let range = a.matches[i]
+            if a.match_bytes != .Some(range) && selected_in_piece(.Some(range), piece) is .Some(on) {
+                paint_range(mut v, t, x, top, on, a.p.find_highlight.scale_alpha(0.55))
+            }
+            if range.1 > piece.start + line.end { break }
+            i += 1
+        }
+        if found is .Some(on) {
+            let ink = if a.matches.is_empty() { a.p.find_highlight } else { a.p.orange }
+            paint_range(mut v, t, x, top, on, ink.scale_alpha(0.72))
         }
         for i in line.first.to_u64()..line.last.to_u64() {
             let run = b.text.runs[i]
@@ -94,8 +116,10 @@ pub fn paint_body<Msg>(mut v: ui.View<Msg>, a: DocPainter, b: LaidText, x: f32, 
 }
 
 /// The selected part of a line. `edge` is where the text starts.
-priv fn paint_selection<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, edge: f32, top: f32) {
-    let .Some((start, end)) = t.selected_bytes else { return }
+priv fn paint_range<Msg>(
+    mut v: ui.View<Msg>, t: LinePainter, edge: f32, top: f32, bytes: (u32, u32), ink: ui.Color
+) {
+    let (start, end) = bytes
     let (b, line) = (t.text, t.line)
     if end <= line.start || start > line.end || start == end { return }
     let from = if start <= line.start { t.left } else { t.x_of(mut v, start) }
@@ -111,7 +135,7 @@ priv fn paint_selection<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter,
         t.x_of(mut v, end)
     }
     if to > from {
-        let color = a.selection_color.scale_alpha(b.opacity)
+        let color = ink.scale_alpha(b.opacity)
         kit.fill_rect(mut v, ui.Rect.new(from, top, to - from, b.line_height_at(t.line_index)), color)
     }
 }

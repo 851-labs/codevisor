@@ -1,0 +1,85 @@
+namespace transcript
+
+test "a bubble copies the whole prompt with full quotes while a selection copies only its words" {
+    let source = "Read <codevisor-quote role=\"assistant\" message=\"one\">first\nsecond</codevisor-quote> please."
+    let s = State {}
+    s.push(Row.prompt(source))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    let plan = plan_of(mut d)
+    let shown = plan.rows[0]
+    let x = plan.page_size.x + shown.bubble.x
+    let y = shown.y + shown.gap_above + shown.bubble.y + shown.bubble.h / 2.0
+    let state = d.page.view
+    let id = state.rows[0].id
+    assert plan.hit(mut d.scene.slab.v, state, x + 3.0, y) is .Some(hit) && hit.bubble == .Some(id)
+    assert plan.hit(mut d.scene.slab.v, state, x - 3.0, y) is .Some(hit) && hit.bubble is .None
+    let position = plan.scroll_position()
+    plan.release(mut d.scene.slab.v)
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = state.on(.PromptMenu(id), mut cmds)
+    assert cmds.asks.len() == 1
+    let _ = state.on(.CopyPrompt(id), mut cmds)
+    assert cmds.copied == "Read “first\nsecond” please."
+    let pos = kit.markdown.Pos { text_index: 0, byte: 1 }
+    state.begin_selection(pos, 1, false)
+    let copy = ui.KeyIn.Char { ch: 'c' }
+    let mods = ui.Mods { cmd: true }
+    assert on_key(state, copy, mods, position) is .Send(.CopyPrompt(row)) && row == id
+    state.begin_selection(pos, 2, false)
+    assert on_key(state, copy, mods, position) is .Send(.CopySelection(.Text))
+    assert state.selected_text() == "Read"
+}
+
+test "a Find match in the same reply leaves the clipboard selection intact" {
+    let s = State {}
+    s.push(Row.reply("First and second"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.page.view.begin_selection(kit.markdown.Pos { text_index: 0, byte: 1 }, 2, false)
+    d.page.view.mark(0, 10, 16, true)
+    d.redraw()
+    assert d.page.view.selected_text() == "First"
+    assert d.page.view.highlight.bytes(d.page.view.rows[0].id) == .Some((10, 16))
+}
+
+test "the pointer stays over a link when streaming Markdown supplies its destination" {
+    let s = State {}
+    s.push(Row.reply("[Read the guide]"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    let x = (W - COLUMN_WIDTH) / 2.0 + 20.0
+    d.send_input(.Move { x, y: TOP_MARGIN + 10.0 })
+    assert d.page.view.hover is .Text
+    let id = d.page.view.rows[0].id
+    assert d.page.view.set_reply_text(id, "[Read the guide](https://example.com)", d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(500)
+    assert d.page.view.hover is .Link { row: 0, link: 0 }
+    assert d.scene.cursor() is .Pointer
+}
+
+test "Find at the bottom holds its line as the answer grows until the reader returns to the end" {
+    let d = desk_of(talk(50))
+    d.page.view.mark(49, 0, 6, true)
+    d.redraw()
+    d.advance_ms(500)
+    let before = plan_of(mut d)
+    let top = before.rows[before.rows.len() - 1].y
+    before.release(mut d.scene.slab.v)
+    assert !d.page.view.is_at_end()
+    let id = d.page.view.rows[49].id
+    let text = d.page.view.rows[49].text.clone()
+    let more = std.text.join(["Another line." for _ in 0..70], "\n\n")
+    assert d.page.view.set_reply_text(id, "$text\n\n$more", d.scene.now_ns)
+    d.page.view.mark(49, 0, 6, false)
+    d.redraw()
+    d.advance_ms(750)
+    let after = plan_of(mut d)
+    assert (top - after.rows[after.rows.len() - 1].y).abs() < 0.5
+    after.release(mut d.scene.slab.v)
+    d.page.view.scroll_to_end(d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(500)
+    assert d.page.view.is_at_end()
+}

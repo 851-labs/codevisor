@@ -20,6 +20,7 @@ pub fn State.draw_under_bars(
 ) -> Option<Thumb> {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
     let selection = live_selection(plan, mut v, s, h)
+    plan.refresh_link(mut v, s)
     let g = DrawContext {
         s, plan, p, now: v.now_ns, animates: v.springs.pref is .Full, selection
         selection_color: p.selected_text_background(
@@ -199,7 +200,13 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
         let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
         kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), g.p.ink(kit.markdown.FILL_ALPHA), round)
     }
-    let a = g.text_drawing(r)
+    if g.s.highlight is .Match(h) && (try h.all.get(r.row.id)) is .Ok(ranges) {
+        paint_message(mut v, g, r, ranges.view_of())
+    } else { paint_message(mut v, g, r, []) }
+}
+priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matches: [(u32, u32)]) {
+    let shown = r.shown
+    let a = g.text_drawing(r, matches)
     a.paint(mut v)
     if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)

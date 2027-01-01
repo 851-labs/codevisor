@@ -84,6 +84,9 @@ test "two updates while searching a streaming reply keep the same occurrence" {
         answers(mut d)
         answers(mut d)
         assert d.page.state.search is .Open(r) && r.current == .Some(1) && r.hits.len() == 4 && r.phase is .Ready
+        let .Match(matches) = d.page.state.transcript.highlight else { return assert false }
+        let .Ok(ranges) = try matches.all.get(matches.id) else { return assert false }
+        assert ranges.len() == 4 && ranges[0] == (0, 4) && ranges[3] == (15, 19)
         assert d.page.state.transcript.highlight is .Match(h) && h.lo == 5 && h.hi == 9
         d.key(.Escape)
         assert d.page.state.asks.is_empty()

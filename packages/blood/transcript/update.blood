@@ -7,7 +7,7 @@ priv const DRAG_SCROLL_INTERVAL: std.time.Duration = std.time.millis(16)
 /// Folds, scrolls, selects and copies by itself. Says what the owner has to do, such as open a link.
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
-    if s.end_hold is .Disclosure(_) && msg is .Wheel { .. } | .ScrollTo(_) | .ThumbGrabbed { .. } {
+    if s.end_hold is .Disclosure(_) | .Finding && msg is .Wheel { .. } | .ScrollTo(_) | .ThumbGrabbed { .. } {
         s.end_hold = .Free
     }
     match move msg {
@@ -142,6 +142,16 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .Accept => return .Some(.Accept)
         .Decline => return .Some(.Decline)
         .AddToChat => return .Some(.AddToChat)
+        .PromptMenu(id) => if s.row_index(id) is .Some(i) && s.rows[i].shape is .Prompt {
+            let m = ui.Menu.new<Msg>()
+            m.item("Copy", .CopyPrompt(id))
+            kit.add_menu_symbol(mut m, .DocOnDoc)
+            s.rows[i].add_menu_items(mut m)
+            cmds.context_menu(move m)
+        }
+        .CopyPrompt(id) => if s.row_index(id) is .Some(i) && s.rows[i].shape is .Prompt {
+            cmds.copy_text(s.rows[i].readable_prompt())
+        }
         .Menu { pos, link, tools } => {
             // A right click outside the selection takes the word under it.
             let kept = s.selection is .Some(chosen) && chosen.contains(pos)
