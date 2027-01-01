@@ -197,6 +197,17 @@ test "what begins anew goes to the main control, whatever had the keyboard there
     assert t.at() == "text"
 }
 
+test "a window that begins anew doesn't know where the keyboard was" {
+    let t = open()
+    t.send(.GoIn(LEFT))
+    t.key(.Tab)
+    assert t.at() == "send"
+    t.send(.GoIn(SIDEBAR))
+    t.w.forget_keyboard()
+    t.send(.GoIn(LEFT))
+    assert t.at() == "text"
+}
+
 test "the keyboard stays in its region when its control goes away" {
     let t = open()
     t.send(.GoIn(LEFT))

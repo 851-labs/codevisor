@@ -322,12 +322,13 @@ fn App.next_picture(
 ) -> bool needs { ui.WindowHost, ui.ProbeHost } {
     if !a.window.tools.is_picture_done() { return true }
     let (picture, look) = a.pictures.pop() ?? return false
-    // With nothing drawn, the focus and all motion of the last one are gone. So its place in the row doesn't matter.
-    // The scene owns drawn dialogs across window replacements. Cancel before the next case takes focus.
-    ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }) { mut app, move msg, move cmds =>
+    // With nothing drawn and nothing remembered, each one begins like a window that opens. So its place in the row
+    // doesn't matter. The scene owns drawn dialogs across window replacements. Cancel before the next case takes focus.
+    ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }) { mut _app, move _msg, move cmds =>
         cmds.answer_native(0)
-        on(mut app, move msg, move cmds)
+        move cmds
     }
+    w.forget_keyboard()
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
     let snapshot = if picture is .Agents { samples.with_agents() } else if picture is .History {
         samples.long_snapshot(1)
@@ -376,7 +377,7 @@ fn App.next_picture(
     } else { a.window.tools.headless.size = .None }
     dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.
-    a.first = [.SetAppearance(look)]
+    a.first = [.SetAppearance(look), .Start]
     for m in move picture.steps() { a.first.push(move m) }
     a.window.tools.take_picture("${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", ui.key("window"))
     let hands = picture.hands()

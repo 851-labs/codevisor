@@ -268,6 +268,15 @@ priv fn Regions.nearest(r: Regions, d: Decl) -> Option<ui.Id> {
 
 namespace ui
 
+/// Forgets which controls had the keyboard and that a key was pressed, as in a window that has just opened. For one that
+/// begins anew with something else in it.
+pub fn Scene.forget_keyboard<Msg>(mut w: ui.Scene<Msg>) {
+    w.regions = ui.engine.Regions.new()
+    w.eph.hand = .Pointer
+    w.eph.moved_by = .Pointer
+    ui.clear_pending_focus(mut w)
+}
+
 /// Makes the target container a region, which `Cmds.focus_in` and `View.focus_within` know as `id`. Regions can be in
 /// regions. Give it an `id` that stays the same wherever it is drawn. Call it first in the container or right after it,
 /// since in between the target is what was drawn last.
