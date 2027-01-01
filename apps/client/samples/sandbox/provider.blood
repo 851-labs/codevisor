@@ -94,7 +94,7 @@ priv fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sand
     let stages = [
         (client.sandboxes.Stage.Create, "Allocated a Linux machine on Orchard")
         (.Boot, "Started the system image"), (.Install, "Installed Codevisor")
-        (.Sync, "Synced project settings"), (.Clone, "Cloning ${target.project}")
+        (.Sync, "Synced project settings"), (.Clone, "Cloning the project repository")
     ]
     for (stage, line) in stages { s.emit(id, .Progress(box.clone(), stage, line.clone())) }
     let failure: Option<client.sandboxes.Problem> = match target.profile {

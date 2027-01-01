@@ -13,7 +13,8 @@ test "a sandbox clone failure retries in place and opens the original prompt onc
     provide { client.samples.Everything } {
         settle_setup(mut d)
         d.click("Machine")
-        d.send_msg(.Draft(.Machine(.List(.Pick("clone")))))
+        d.click("Linux · Private repository")
+        d.click("Message")
         d.type_text("Check emoji search")
         d.key(.Enter)
         settle_setup(mut d)
@@ -31,7 +32,8 @@ test "no capacity returns to the editable prompt without a new machine" {
     provide { client.samples.Everything } {
         settle_setup(mut d)
         d.click("Machine")
-        d.send_msg(.Draft(.Machine(.List(.Pick("full")))))
+        d.click("GPU · At capacity")
+        d.click("Message")
         d.type_text("Check emoji search")
         d.key(.Enter)
         settle_setup(mut d)
