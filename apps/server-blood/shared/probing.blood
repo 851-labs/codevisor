@@ -2,7 +2,12 @@ namespace server.shared
 
 priv const UNREACHABLE: str = "Account sync is unavailable. Try again."
 
-priv struct Standing { state: str, method: str = "oauth", detail: Option<str> = .None }
+priv enum Standing {
+    Checking,
+    Authenticated { method: str },
+    Expired { detail: str },
+    Unauthenticated { detail: str },
+}
 
 fn account_of(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { account_named(app, alias_of(app, id)? ?? id)? }
 
@@ -14,7 +19,7 @@ pub fn token(app: server.app.App, id: str, rejected: Option<str>) -> server.valu
 
 pub fn probe(app: server.app.App, id: str, is_for_sharing: bool = false) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
     if !app.settings.shares_accounts || is_capturing(app, id) { return .None }
-    if is_login_pending(app, id)? { return .Some(shown(update_row(app, id, waiting())?)) }
+    if is_login_pending(app, id)? { return .Some(shown(update_row(app, id, Standing.Checking.change())?)) }
     let account = account_of(app, id)?
     let native = row_of(app, id)?
     if account is .None && !belongs_here(id, native) { return .None }
@@ -22,7 +27,7 @@ pub fn probe(app: server.app.App, id: str, is_for_sharing: bool = false) -> Opti
     let standing = standing_of(account, try token(app, id, .None))
     let known = row_of(app, id)?
     if known is .None { return .None }
-    if is_for_sharing { return .Some(shared_view(known ?? server.values.object(), standing)) }
+    if is_for_sharing { return .Some(standing.view(shown(known ?? server.values.object()).without("detail"))) }
     .Some(shown(update_row(app, id, standing.change())?))
 }
 
@@ -33,38 +38,45 @@ priv fn belongs_here(id: str, native: Option<server.values.Value>) -> bool {
     is_shared_id(id)
 }
 
-priv fn waiting() -> server.values.Value {
-    server.values.object().with_text("authState", "checking").with_flag("canLogin", true).with_flag("canLogout", false).with("detail", server.values.null())
-}
-
 priv fn standing_of(account: Option<server.values.Value>, outcome: Result<server.values.Value, server.vault.Refusal>) -> Standing {
     match outcome {
-        .Ok(bundle) => Standing { state: "authenticated", method: bundle.owned("authMethod") ?? "oauth" },
-        .Err(refusal) => Standing {
-            state: if (account ?? server.values.object()).has("credential") { "expired" } else { "unauthenticated" },
-            detail: .Some(complaint_of(refusal)),
+        .Ok(bundle) => .Authenticated { method: bundle.owned("authMethod") ?? "oauth" },
+        .Err(refusal) => {
+            let detail = complaint_of(refusal)
+            if account is .Some(known) && known.has("credential") { .Expired { detail } }
+            else { .Unauthenticated { detail } }
         },
     }
 }
 
 fn complaint_of(refusal: server.vault.Refusal) -> str { if refusal.is_outage { UNREACHABLE.clone() } else { refusal.message.clone() } }
 
-priv fn shared_view(row: server.values.Value, standing: Standing) -> server.values.Value {
-    shown(row)
-        .without("detail")
-        .with_text("authState", standing.state)
-        .with_text("authMethod", standing.method)
-        .with_flag("canLogin", true)
-        .with_flag("canLogout", standing.state == "authenticated")
-        .with_some_text("detail", standing.detail)
+priv fn Standing.view(standing: Standing, move row: server.values.Value) -> server.values.Value {
+    let base = row.with_flag("canLogin", true).with_flag("canLogout", standing is .Authenticated { .. })
+    match standing {
+        .Checking => base.with_text("authState", "checking"),
+        .Authenticated { method } => base.with_text("authState", "authenticated").with_text("authMethod", method),
+        .Expired { detail } => base.with_text("authState", "expired").with_text("authMethod", "oauth").with_text("detail", detail),
+        .Unauthenticated { detail } => base.with_text("authState", "unauthenticated").with_text("authMethod", "oauth").with_text("detail", detail),
+    }
 }
 
 priv fn Standing.change(standing: Standing) -> server.values.Value needs { std.sys.Clock } {
-    server.values.object()
-        .with_text("authState", standing.state)
-        .with_text("authMethod", standing.method)
-        .with("detail", server.values.maybe_text(standing.detail))
-        .with_flag("canLogin", true)
-        .with_flag("canLogout", standing.state == "authenticated")
-        .with_text("lastCheckedAt", server.db.now())
+    let change = standing.view(server.values.object().with("detail", server.values.null()))
+    if standing is .Checking { return change }
+    change.with_text("lastCheckedAt", server.db.now())
+}
+
+test "pending checks keep the stored method and successful checks clear any old error" {
+    provide { std.sys.Host } {
+        let pending = Standing.Checking.change()
+        assert !pending.has("authMethod") && !pending.has("lastCheckedAt")
+        assert pending.is_on("canLogin") && !pending.is_on("canLogout")
+        let signed_in = Standing.Authenticated { method: "test" }.change()
+        assert signed_in.is_text("authMethod", "test") && signed_in.is_on("canLogout")
+        assert signed_in.has("lastCheckedAt")
+        assert signed_in.get("detail") is .Some(value) && value.is_null()
+        let expired = Standing.Expired { detail: "retry" }.change()
+        assert expired.is_text("detail", "retry") && !expired.is_on("canLogout")
+    }
 }
