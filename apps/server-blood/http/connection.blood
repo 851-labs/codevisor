@@ -6,13 +6,11 @@ pub linear struct Connection {
     fd: std.os.Fd,
     watching: Option<Lines>,
     rx: std.bytes.Bytes,
-    unread: Unread,
+    input: RequestPhase,
     peer: str,
-    owes_continue: bool,
-    greeted: bool,
 }
 
-enum Unread { Nothing, Known { bytes: u64 }, Chunked { chunks: Chunks } }
+enum RequestPhase { First, Ready, Expecting { length: BodyLength }, Known { bytes: u64 }, Chunked { chunks: Chunks } }
 
 priv const READ_BYTES: u64 = 65536
 priv const NEXT_REQUEST_MS: i32 = 60000
@@ -24,11 +22,11 @@ priv const CONTINUE: str = "HTTP/1.1 100 Continue\r\n\r\n"
 
 pub fn Connection.new(move fd: std.os.Fd) -> Connection needs { Wire } {
     let _ = try std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, NO_DELAY)
-    Connection { watching: .None, peer: server.wire.peer_of(fd), fd: move fd, rx: std.bytes.Bytes.new(), unread: .Nothing, owes_continue: false, greeted: false }
+    Connection { watching: .None, peer: server.wire.peer_of(fd), fd: move fd, rx: std.bytes.Bytes.new(), input: .First }
 }
 
 pub fn Connection.close(move connection: Connection) needs { Wire } {
-    let Connection { fd, rx, unread, peer, owes_continue, greeted, watching } = move connection
+    let Connection { fd, rx, input, peer, watching } = move connection
     if move watching is .Some(lines) { Lines.release(move lines) }
     std.sys.Net.close_quiet(move fd)
 }
@@ -57,22 +55,28 @@ pub fn Connection.body(mut connection: Connection, most: u64) -> std.bytes.Bytes
 }
 
 pub fn Connection.next_part(mut connection: Connection, mut out: std.bytes.Bytes) -> bool needs { Wire } fails { Gone } {
-    if connection.unread is .Nothing { return false }
-    connection.say_continue()?
+    match connection.input {
+        .First | .Ready => return false,
+        .Expecting { .. } => {
+            connection.input.accept()
+            connection.write_text(CONTINUE)?
+        },
+        .Known { .. } | .Chunked { .. } => {},
+    }
     if connection.rx.is_empty() && !connection.fill(REST_OF_REQUEST_MS) { fail Gone {} }
-    match connection.unread {
-        .Nothing => false,
+    match connection.input {
+        .First | .Ready | .Expecting { .. } => false,
         .Known { bytes } => {
             let taken = std.num.min(bytes, connection.rx.len())
             out.push_bytes(connection.rx.view_range(0, taken))
             connection.rx.consume(taken)
-            connection.unread = if taken == bytes { .Nothing } else { .Known(bytes - taken) }
+            connection.input = if taken == bytes { .Ready } else { .Known(bytes - taken) }
             true
         },
         .Chunked { chunks } => {
             let state = chunks.clone()
             connection.rx.consume(state.feed(connection.rx.view_of(), mut out) ?? fail Gone {})
-            connection.unread = if state.is_done() { .Nothing } else { .Chunked { chunks: state } }
+            connection.input = if state.is_done() { .Ready } else { .Chunked { chunks: state } }
             true
         },
     }
@@ -98,12 +102,12 @@ pub fn Connection.is_gone(mut connection: Connection) -> bool needs { Wire } {
 }
 
 priv fn Connection.next_request(mut connection: Connection) -> Option<Request> needs { Wire } {
-    let patience = if connection.greeted { NEXT_REQUEST_MS } else { FIRST_REQUEST_MS }
+    let patience = if connection.input is .First { FIRST_REQUEST_MS } else { NEXT_REQUEST_MS }
     loop {
         match read_head(connection.rx.view_of(), connection.peer) {
             .Whole { request, end } => {
                 connection.rx.consume(end)
-                connection.begin(request)
+                connection.input.begin(request.length, request.header("expect") ?? "")
                 return .Some(request)
             },
             .Broken { status } => {
@@ -117,24 +121,27 @@ priv fn Connection.next_request(mut connection: Connection) -> Option<Request> n
     }
 }
 
-priv fn Connection.begin(mut connection: Connection, request: Request) {
-    connection.greeted = true
-    connection.owes_continue = std.text.ascii_lower_str(request.header("expect") ?? "") == "100-continue"
-    connection.unread = match request.length {
-        .Known { bytes: 0 } => .Nothing,
-        .Known { bytes } => .Known(bytes),
-        .Chunked => .Chunked(Chunks.new()),
+priv fn RequestPhase.begin(mut input: RequestPhase, length: BodyLength, expect: str) {
+    input = match length {
+        .Known { bytes: 0 } => .Ready,
+        .Known { .. } | .Chunked => if std.text.ascii_lower_str(expect) == "100-continue" { .Expecting { length } } else { reading(length) },
     }
 }
 
-priv fn Connection.say_continue(mut connection: Connection) needs { Wire } fails { Gone } {
-    if !connection.owes_continue { return }
-    connection.owes_continue = false
-    connection.write_text(CONTINUE)?
+priv fn RequestPhase.accept(mut input: RequestPhase) {
+    if input is .Expecting { length } { input = reading(length) }
+}
+
+priv fn reading(length: BodyLength) -> RequestPhase {
+    match length {
+        .Known { bytes: 0 } => .Ready,
+        .Known { bytes } => .Known { bytes },
+        .Chunked => .Chunked { chunks: Chunks.new() },
+    }
 }
 
 priv fn Connection.skip_rest(mut connection: Connection) -> bool needs { Wire } {
-    if connection.owes_continue { return connection.unread is .Nothing }
+    if connection.input is .Expecting { .. } { return false }
     let skipped = std.bytes.Bytes.new()
     while (try connection.next_part(mut skipped)) is .Ok(more) {
         if !more { return true }
@@ -162,3 +169,25 @@ fn is_readable_fd(fd: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc, 
 }
 
 pub fn Connection.write_message(connection: Connection, text: str) needs { Wire } fails { Gone } { connection.write(frame(TEXT, std.bytes.of_str(text).view_of()).view_of())? }
+
+test "empty requests need no interim response and still finish the first request" {
+    let input: RequestPhase = .First
+    input.begin(.Known { bytes: 0 }, "100-continue")
+    assert input is .Ready
+    input.begin(.Known { bytes: 1 }, "")
+    assert input is .Known { bytes: 1 }
+}
+
+test "the first read accepts the promised framing exactly once" {
+    let input: RequestPhase = .First
+    input.begin(.Known { bytes: 3 }, "100-Continue")
+    assert input is .Expecting { .. }
+    input.accept()
+    assert input is .Known { bytes: 3 }
+    input.accept()
+    assert input is .Known { bytes: 3 }
+    input.begin(.Chunked, "100-continue")
+    assert input is .Expecting { .. }
+    input.accept()
+    assert input is .Chunked { .. }
+}
