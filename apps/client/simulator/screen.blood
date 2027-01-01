@@ -1,6 +1,7 @@
 namespace client.simulator
 
 pub enum ScreenEvent {
+    Focused(client.simulators.StreamId, Responder)
     Attach(client.simulators.Target, client.simulators.StreamId)
     Picture(client.simulators.StreamId, kit.video.Surface)
     Geometry(client.simulators.StreamId, client.simulators.DeviceState)
@@ -17,6 +18,7 @@ struct Access {
     target: client.simulators.Target
     geometry: Option<client.simulators.DeviceState> = .None
     contacts: Contacts = Contacts {}
+    responder: Responder = .Away
 }
 
 priv fn deliveries(id: client.simulators.StreamId, move batch: Vec<client.simulators.Input>) -> Vec<Delivery> {
@@ -31,7 +33,7 @@ fn State.detach(mut s: State) -> Vec<Delivery> {
     []
 }
 
-priv fn Access.allows(a: Access, family: str, button: client.simulators.Button) -> bool {
+fn Access.allows(a: Access, family: str, button: client.simulators.Button) -> bool {
     match button {
         .Home => true
         .SoftwareKeyboard => family == "iPhone" || family == "iPad"
@@ -57,6 +59,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
     let messages: Vec<client.simulators.Input> = []
     let family = device.device_type.product_family
     match move event {
+        .Focused(id, responder) if id == a.id => a.responder = responder
         .Lost(id, reason) if a.id == id => {
             s.screen = .Failed(reason.clone())
             return deliveries(a.id, a.contacts.release())
@@ -75,7 +78,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         .Posture(id, name) if a.id == id && frame is .Some(_) => {
             if a.geometry is .Some(g) && g.postures.contains(name) { messages.push(.Posture(name.clone())) }
         }
-        .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _) | .Lost(_, _)
+        .Focused(_, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _) | .Lost(_, _)
         | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
     }
     let id = a.id
@@ -84,10 +87,11 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
 }
 
 /// Fallback for devices without a chrome asset. Swift leaves six points around the display.
-fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevice, size: ui.Size,
+fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevice, size: ui.Size, shot: Screenshot,
     p: kit.Palette, mut v: ui.View<Msg>) {
     let family = device.device_type.product_family
-    let area = ui.Size { w: std.num.max(1.0, size.w - 52.0), h: std.num.max(1.0, size.h - 154.0) }
+    let extra: f32 = if shot is .Idle | .Choosing(_) { 0.0 } else { 42.0 }
+    let area = ui.Size { w: std.num.max(1.0, size.w - 52.0), h: std.num.max(1.0, size.h - 154.0 - extra) }
     let r = image.fit(area)
     let room = ui.Size { w: r.w, h: r.h }
     let bezel = v.style(ui.Style { bg: .Some(kit.black(1.0)), radius: p.clamped_radius(6.0) })
@@ -97,7 +101,11 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
         v.describe_name("${device.name} screen")
         v.describe_role(.Embed)
         v.always_tab()
+        let surface = v.last_id()
+        let focus: Responder = if v.is_focused(surface) { .Screen } else { .Away }
+        if focus != a.responder { v.tell(.Screen(.Focused(a.id, focus))) }
         let cmd = ui.Mods { cmd: true }
+        if !shot.busy() { v.on_key(.Char('s'), cmd, .Screenshot(a.id)) }
         v.on_key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Screen(.Press(a.id, .Home)))
         if a.allows(family, .SoftwareKeyboard) {
             v.on_key(.Char('k'), cmd, .Screen(.Press(a.id, .SoftwareKeyboard)))
@@ -113,23 +121,42 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
         }
         v.text_input(ui.Rect.new(0.0, 0.0, 1.0, 1.0), 0, 0, [], 0)
     }
-    let row = ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S, align: .Center }
+    let row = ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }
+    let pill = ui.Box {
+        w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.all(2.0)
+        style: v.style(ui.Style {
+            bg: .Some(p.content_background), border: .Some(p.separator), border_w: 0.75
+            radius: p.capsule_radius(34.0), shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: p.shadow(0.10)
+        })
+    }
     v.row("buttons", row) { mut v =>
-        let b = kit.Button { size: .Small }
-        kit.button(mut v, "settings", "Device Settings…", b, p, .Settings)
-        if family == "Apple TV" {
-            kit.button(mut v, "back", "Back", b, p, .Screen(.Press(a.id, .Back)))
-            kit.button(mut v, "tv", "TV", b, p, .Screen(.Press(a.id, .Home)))
-            kit.button(mut v, "play", "Play/Pause", b, p, .Screen(.Press(a.id, .PlayPause)))
-        } else {
-            kit.button(mut v, "home", "Home", b, p, .Screen(.Press(a.id, .Home)))
-            if a.allows(family, .SoftwareKeyboard) {
-                let key = Msg.Screen(.Press(a.id, .SoftwareKeyboard))
-                kit.button(mut v, "keyboard", "Toggle Software Keyboard", b, p, key)
+        let b = kit.IconButton { side: 30.0, symbol_size: 16.0 }
+        v.row("device", pill) { mut v =>
+            if family == "Apple TV" {
+                kit.icon_button(mut v, "back", "Back", client.icons.Icon.Back.symbol(), b, p, .Screen(.Press(a.id, .Back)))
+                kit.button(mut v, "tv", "TV", kit.Button { size: .Small }, p, .Screen(.Press(a.id, .Home)))
+                let play = Msg.Screen(.Press(a.id, .PlayPause))
+                kit.icon_button(mut v, "tv-play", "Play/Pause", client.icons.Icon.Play.symbol(), b, p, play)
+            } else {
+                let home = Msg.Screen(.Press(a.id, .Home))
+                kit.icon_button(mut v, "home", "Home", client.icons.Icon.SimulatorHome.symbol(), b, p, home)
+                if a.allows(family, .SoftwareKeyboard) {
+                    let key = Msg.Screen(.Press(a.id, .SoftwareKeyboard))
+                    let icon = client.icons.Icon.SimulatorKeyboard.symbol()
+                    kit.icon_button(mut v, "keyboard", "Toggle Software Keyboard", icon, b, p, key)
+                }
             }
-            if a.geometry is .Some(g) && g.can_rotate {
-                kit.button(mut v, "left", "Rotate Left", b, p, .Screen(.Rotate(a.id, false)))
-                kit.button(mut v, "right", "Rotate Right", b, p, .Screen(.Rotate(a.id, true)))
+            let save = b
+            save.state.is_enabled = !shot.busy()
+            let symbol = client.icons.Icon.Screenshot.symbol()
+            kit.icon_button(mut v, "capture", "Save Screenshot", symbol, save, p, .Screenshot(a.id))
+        }
+        if family != "Apple TV" && a.geometry is .Some(g) && g.can_rotate {
+            v.row("orientation", pill) { mut v =>
+                let left = client.icons.Icon.RotateLeft.symbol()
+                let right = client.icons.Icon.RotateRight.symbol()
+                kit.icon_button(mut v, "left", "Rotate Left", left, b, p, .Screen(.Rotate(a.id, false)))
+                kit.icon_button(mut v, "right", "Rotate Right", right, b, p, .Screen(.Rotate(a.id, true)))
             }
         }
     }
@@ -140,12 +167,13 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
             }
         }
     }
+    shot.status(p, mut v)
     v.row("manage", row) { mut v =>
         let b = kit.Button { size: .Small, role: .Ghost }
         kit.button(mut v, "choose", "Choose Simulator", b, p, .Device(.Choose(.None)))
-        kit.button(mut v, "restart", "Restart", b, p, .Device(.Restart))
-        kit.button(mut v, "shutdown", "Shut Down", b, p, .Device(.Shutdown))
-        kit.button(mut v, "rename", "Rename…", b, p, .Rename)
-        kit.button(mut v, "delete", "Delete…", b, p, .Device(.Delete))
+        let settings = client.icons.Icon.DeviceSettings.symbol()
+        kit.icon_button(mut v, "settings", "Device Settings…", settings, kit.IconButton {}, p, .Settings)
+        let more = client.icons.Icon.DeviceActions.symbol()
+        kit.icon_button(mut v, "actions", "Manage Simulator", more, kit.IconButton { opens_menu: true }, p, .Manage)
     }
 }

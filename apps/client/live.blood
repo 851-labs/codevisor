@@ -24,6 +24,8 @@ struct Workers {
     local: worker.ClientEnd<profile.Job, launch.Change>
     saves: worker.ClientEnd<saving.Job, media.Saved>
     priv audio_end: std.sync.Channel<worker.WorkerEnd<sounds.Job, device.Update>>
+    shots: worker.ClientEnd<simulators.capture.Job, simulators.Saved>
+    priv shots_end: std.sync.Channel<worker.WorkerEnd<simulators.capture.Job, simulators.Saved>>
     priv local_end: std.sync.Channel<worker.WorkerEnd<profile.Job, launch.Change>>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     previews: worker.ClientEnd<computer.Request, computer.Event>
@@ -87,6 +89,7 @@ fn Workers.open() -> Workers {
     let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
+    let (shots, shots_end) = worker.open<simulators.capture.Job, simulators.Saved>()
     let (machines, machines_end) = connection.open()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
     let (uploads, uploads_end) = worker.open<uploads.live.Job, uploads.Event>()
@@ -118,6 +121,7 @@ fn Workers.open() -> Workers {
         audio: move audio, audio_end: move audio_end
         local: move local, local_end: move local_end
         saves: move saves, saves_end: move saves_end
+        shots: move shots, shots_end: move shots_end
         previews: move previews, preview_end: move preview_end
         control_line: move control_line, control_end: move control_end
         mac: move mac, mac_end: move mac_end
@@ -165,6 +169,8 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let opening = fork { profile.run(k.local_end, folders.profile) }
         let exporting = fork { saving.run(k.saves_end) }
         defer std.tasks.Task.cancel(move listening)
+        let captures = fork { simulators.capture.run(k.shots_end) }
+        defer std.tasks.Task.cancel(move captures)
         defer std.tasks.Task.cancel(move opening)
         defer std.tasks.Task.cancel(move exporting)
         let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
@@ -229,6 +235,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let _ = k.audio.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.local.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.saves.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
+        let _ = k.shots.flush(deadline, { id => .Flush(id) })
         let _ = k.terminals.flush(deadline, { id => .Flush(id) })
         let _ = k.documents.with { mut l => l.flush(deadline) }
         let _ = k.filing.with { mut l => l.flush(deadline) }
@@ -265,7 +272,7 @@ fn Workers.close(move k: Workers) {
         bodies, bodies_end,
         plugins, plugins_end, skills, skills_end, models, models_end,
         inspections, inspections_end,
-        devices, devices_end, video_starts, video_link,
+        devices, devices_end, video_starts, video_link, shots, shots_end,
         answers, answers_end,
         starts, starts_end,
         review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end } = move k
@@ -290,6 +297,7 @@ fn Workers.close(move k: Workers) {
     audio.close(move audio_end)
     local.close(move local_end)
     saves.close(move saves_end)
+    shots.close(move shots_end)
     previews.close(move preview_end)
     control_line.close(move control_end)
     mac.close(move mac_end)

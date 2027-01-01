@@ -61,6 +61,7 @@ pub fn main() -> u8 {
                     checkout.LiveFiles(workers.files, workers.transfers)
                     mac_viewer.live.Live(workers.mac)
                     simulators.live.Live(workers.devices)
+                    simulators.capture.Live(workers.shots)
                     simulators.media.Live(workers.video_starts, workers.video_link)
                     desktop_setup.live.Live(workers.setup)
                     desktops.live.Live(workers.desktops)
@@ -199,11 +200,13 @@ priv layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts, sandboxes
 }
 
 priv fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
-    simulators.Simulators, simulators.Video, ui.WindowHost
+    simulators.Simulators, simulators.Video, simulators.Screenshots, ui.WindowHost
 } {
     let .Some(s) = move std.mem.take(mut a.window.simulator) else { return }
     let pane = simulators.PaneId { number: 1 }
     if s.update() { w.invalidate() }
+    if s.save_screenshot() { w.invalidate() }
+    for result in move simulators.Screenshots.results() { if s.saved(result) { w.invalidate() } }
     for delivery in move s.take_inputs() {
         if a.streams.accepts(pane, delivery.stream) { simulators.Video.send(delivery.input) }
     }

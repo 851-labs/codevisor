@@ -8,6 +8,7 @@ namespace client.icons
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
     Laptop, Desktop, Server, Sandbox
     EmptyTab, Chat, Terminal, Browser, File, Changes
+    Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
     FloatPane, ReturnPane
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
     NeedsAnswer, NeedsApproval, Pin, Unpin, Archive
@@ -41,6 +42,8 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
         .Changes => .Changes
+        .Simulator => .Phone, .SimulatorHome => .Home, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
+        .RotateLeft => .RotateLeft, .RotateRight => .RotateRight, .DeviceSettings => .Settings, .DeviceActions => .More
         .ClaudeCode => .Bot, .Codex => .Ai, .OpenCode => .Terminal
         .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion
         .NeedsApproval => .Approval, .Running => .Working

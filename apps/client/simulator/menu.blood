@@ -1,0 +1,45 @@
+namespace client.simulator
+
+@derive(Copy, Eq) pub enum Responder { Away, Screen }
+// Independent: the family, keyboard support, rotation capability and pending file transfer vary separately.
+@derive(Copy, Eq) pub struct Commands {
+    pub id: client.simulators.StreamId
+    pub tv: bool
+    pub keyboard: bool
+    pub rotate: bool
+    pub save: bool
+}
+
+pub fn State.commands(s: State) -> Option<Commands> {
+    let .Showing(a, _) = s.screen else { return .None }
+    if !(s.settings is .Closed) || !(a.responder is .Screen) { return .None }
+    let device = s.manager.running() ?? return .None
+    let family = device.device_type.product_family
+    .Some(Commands {
+        id: a.id, tv: family == "Apple TV", keyboard: a.allows(family, .SoftwareKeyboard), save: !s.shot.busy()
+        rotate: family != "Apple TV" && a.geometry is .Some(g) && g.can_rotate
+    })
+}
+
+pub fn Commands.add<M: std.Storable>(items: Commands, mut m: ui.Menu<M>, wrap: (move Msg) -> M) {
+    let cmd = ui.Mods { cmd: true }
+    let id = items.id
+    m.menu("Simulator") { mut menu =>
+        menu.item(if items.tv { "TV" } else { "Home" }, wrap(.Screen(.Press(id, .Home))))
+        menu.key(ui.keys(.Char('h'), ui.Mods { cmd: true, shift: true }))
+        if items.keyboard {
+            menu.item("Toggle Software Keyboard", wrap(.Screen(.Press(id, .SoftwareKeyboard))))
+            menu.key(ui.keys(.Char('k'), cmd))
+        }
+        menu.item("Save Screenshot", wrap(.Screenshot(id)))
+        menu.key(ui.keys(.Char('s'), cmd))
+        menu.enabled(items.save)
+        if items.rotate {
+            menu.line()
+            menu.item("Rotate Left", wrap(.Screen(.Rotate(id, false))))
+            menu.key(ui.keys(.Left, cmd))
+            menu.item("Rotate Right", wrap(.Screen(.Rotate(id, true))))
+            menu.key(ui.keys(.Right, cmd))
+        }
+    }
+}

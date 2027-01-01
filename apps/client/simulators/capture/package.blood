@@ -1,0 +1,11 @@
+/// Adapter: authenticated simulator screenshots saved off the window thread.
+Package {
+    name: "client.simulators.capture"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "client.simulators" }, Dep { name: "api" }, Dep { name: "core" }
+        Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "worker", caps: [.Clock] }, Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.workspaces" }
+    ]
+}

@@ -38,3 +38,18 @@ pub service Video {
     fn send(input: Input)
     fn updates() -> Vec<Update>
 }
+
+pub enum SaveFailure { Host(str), InvalidImage, Disk, Sample }
+pub fn SaveFailure.message(f: SaveFailure) -> str {
+    match f {
+        .Host(text) => text.clone()
+        .InvalidImage => "The Mac did not return a PNG screenshot."
+        .Disk => "Couldn’t save the screenshot. Choose another destination."
+        .Sample => "Saving requires a connected simulator."
+    }
+}
+pub struct Saved { pub id: core.RequestId, pub result: Result<(), SaveFailure> }
+pub service Screenshots {
+    fn save(target: Target, path: str) -> core.RequestId
+    fn results() -> Vec<Saved>
+}

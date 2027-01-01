@@ -70,7 +70,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         }
         if s.page is .Devices && s.manager.device() is .Some(d) {
             if s.screen is .Showing(access, image) {
-                access.canvas(image, d, size, p, mut v)
+                access.canvas(image, d, size, s.shot, p, mut v)
                 return
             }
             v.text("device", d.name, title)

@@ -6,7 +6,7 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 pub bundle News = {
     client.launch.Setup, client.launch.Local
     client.computer.Preview, client.control.Control, client.sandboxes.BotHosts
-    client.simulators.Simulators, client.simulators.Video
+    client.simulators.Simulators, client.simulators.Video, client.simulators.Screenshots
     client.desktop_setup.Setup
     client.desktops.Desktops
     client.projects.Projects, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings

@@ -107,3 +107,33 @@ test "Device Settings edits fractional glass and closes on Escape" {
     d.key(.Escape)
     assert d.page.pane.settings is .Closed
 }
+
+test "Only the focused running screen owns shortcuts and cancelling Save writes nothing" {
+    let pane = State.new(client.workspaces.MachineId { text: "studio" }, client.simulators.Preferences {})
+    let d = kit.testing.TestWindow.open(600.0, 500.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    d.send_msg(.Device(.Choose(.Some("one"))))
+    let target = d.page.pane.manager.target() ?? return assert false
+    let id = client.simulators.StreamId { number: 2 }
+    let slot = ui.ExternalSlot.new(1) ?? return assert false
+    let frame = kit.video.Surface { width: 402, height: 874, image: ui.ImageId.external(slot) }
+    d.send_msg(.Screen(.Attach(target.clone(), id)))
+    assert d.page.pane.commands() is .None
+    d.send_msg(.Screen(.Picture(id, frame)))
+    let .Showing(a, image) = move std.mem.replace(mut d.page.pane.screen, .Detached) else { return assert false }
+    a.responder = .Screen
+    d.page.pane.screen = .Showing(move a, image)
+    let commands = d.page.pane.commands() ?? return assert false
+    assert commands.keyboard && !commands.tv && commands.save && !commands.rotate
+    let menu = ui.Menu.new<Msg>()
+    commands.add(mut menu) { move action => move action }
+    assert menu.item_count() == 3
+    d.page.pane.shot = .Choosing(target.clone())
+    d.page.pane.chosen([])
+    assert d.page.pane.shot is .Idle
+    d.page.pane.shot = .Choosing(target.clone())
+    d.page.pane.chosen(["phone.png"])
+    assert d.page.pane.shot is .Submit(_, path) && path == "phone.png"
+    d.send_msg(.Device(.Choose(.Some("two"))))
+    assert d.page.pane.commands() is .None
+}
