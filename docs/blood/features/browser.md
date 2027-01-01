@@ -8,7 +8,7 @@
 - [x] (M) Suggest matches from my last 200 visits per profile and online search. Ignore stale results and keep typed addresses out of search suggestions.
 - [x] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
 - [x] (M) Recover with Back or Try Again and tell a missing site, refused connection, proxy issue, secure connection failure, lost machine or redirect loop apart.
-- [ ] (M) Restore navigation, icons and tabs after relaunch without reopening dismissed dialogs. Keep background tabs beside their opener without stealing focus or opening after the parent closes.
+- [x] (M) Restore navigation, icons and tabs after relaunch without reopening dismissed dialogs. Keep background tabs beside their opener without stealing focus or opening after the parent closes.
 - [ ] (M) Open links and popups with the same sign-in and independent navigation. Answer dialogs and choose whether to leave a page with unsaved work.
 - [x] (M) Find on the focused page with ⌘F and ⌘G or ⌘⇧G. Zoom in, out and reset without triggering chat shortcuts.
 - [x] (M) Track active, complete, canceled and failed downloads. Cancel, open, reveal in Finder or clear them.
@@ -122,3 +122,7 @@ The client itself chooses a fresh disposable root and mock keychain by default. 
 The browser host must match the chat in the channel's open frame with the chat in the connect request. Bind it to the authenticated machine and a new connection number on each reconnect. After permission, call `client.pages.State.authorize_browser` with that `client.web.Channel`. Route only that channel's typed actions through `browser_control`. Call `disconnect_browser` on channel close or socket loss. A layout ID never grants access. The person can take over a page, including by editing its address. Closing the chat also ends control.
 
 The page code alone does not register a host or grant any remote access. Keep the host unregistered until the connection checks and permission UI are wired up. Never forward unrestricted browser protocol messages.
+
+### Restoring a browser tab
+
+The shared pane holds the last completed public address and title, just as Swift's browser navigation record does. The device history retains icons with the last 200 visits for each machine. A restored sidebar can show them before the workspace opens, without starting Chromium. An evicted icon reloads with its page. Dialogs, in-flight requests and chat control grants never go into the cache. The live Chromium back and forward stack lasts only for that page's lifetime.

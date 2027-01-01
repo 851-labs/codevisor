@@ -7,6 +7,7 @@ namespace client.window
 enum AlertLink { Idle, Directory(client.notifications.Target, Destination) }
 struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 struct History {
+    icons: Vec<(str, str, webview.Page, ui.ImageId)> = []
     visits: client.web.History = client.web.History.new()
     kept: Kept = Kept {}
     alert_link: AlertLink = .Idle
