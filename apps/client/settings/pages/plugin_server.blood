@@ -1,73 +1,69 @@
 namespace client.settings.pages
 
-fn server_form(d: client.workspaces.ServerDraft) -> client.settings.rows.Page<Msg> {
-    let transport = if d.target is .Local(_, _) { "local" } else { "http" }
-    let group = section("Add MCP Server", [
-        client.settings.rows.Row.field("name", "Name", d.name, Msg.Plugin(.Field(.Name)))
-        client.settings.rows.Row.choice("transport", "Transport", [
-            client.settings.rows.Choice.new("http", "HTTP"), client.settings.rows.Choice.new("local", "Local command")
-        ], transport, Msg.Plugin(.Field(.Transport)))
-    ])
+fn server_form(
+    d: client.workspaces.ServerDraft, folds: ServerFolds = ServerFolds {}
+) -> client.settings.rows.Page<Msg> {
+    let group = section("Connection", [transport_row(d)])
     if d.origin is .Existing(server, _) {
         group = section(d.name, [client.settings.rows.Row.value<Msg>(
             "transport", "Transport", if server.transport is .Http { "HTTP" } else { "Local command" }
         )])
     }
+    let more: Vec<client.settings.rows.Section<Msg>> = []
     match d.target {
         .Local(command, args) => {
-            group.rows.push(client.settings.rows.Row.field("command", "Command", command, Msg.Plugin(.Field(.Command))))
+            group.rows.push(input("command", "Command", command, "npx @playwright/mcp@latest", .Command))
+            if d.origin is .New { group.rows.push(input("name", "Name", d.name, "Playwright", .Name)) }
             group.rows.push(row("args", "Arguments", .LongField {
                 value: args.clone(), prompt: "One argument per line", msg: .Plugin(.Field(.Arguments))
             }))
         }
         .Http(url, auth) => {
-            group.rows.push(client.settings.rows.Row.field("url", "Server URL", url, Msg.Plugin(.Field(.Url))))
+            group.rows.push(input("url", "Server URL", url, "https://mcp.sentry.dev", .Url))
+            if d.origin is .New { group.rows.push(input("name", "Name", d.name, "Sentry", .Name)) }
             let current = match auth {
                 .Automatic => "auto", .OAuth => "oauth", .Bearer => "bearer", .None => "none"
             }
             let options: Vec<client.settings.rows.Choice> = []
-            if d.origin is .New { options.push(.new("auto", "Detect automatically")) }
+            if d.origin is .New { options.push(.new("auto", "Automatic")) }
             if d.origin is .Existing(s, _) && s.auth_type is .Unrecognized(_) {
                 options.push(.new("auto", "Keep saved authentication"))
             }
-            options.push(.new("oauth", "OAuth"))
-            options.push(.new("bearer", "Bearer token"))
             options.push(.new("none", "None"))
+            options.push(.new("bearer", "Bearer Token"))
+            options.push(.new("oauth", "OAuth"))
             group.rows.push(client.settings.rows.Row.choice(
-                "auth", "Authentication", options, current, Msg.Plugin(.Field(.Auth))
+                "auth", "Authorization", options, current, Msg.Plugin(.Field(.Auth))
             ))
             if auth is .Bearer {
                 let saved = d.origin is .Existing(s, _) && s.auth_type is .Bearer
                 group.rows.push(masked("bearer", "Bearer token", if saved { "Type to replace" } else { "Required" }))
             }
             if auth is .OAuth {
-                group.rows.push(client.settings.rows.Row.field(
-                    "scope", "Scopes", d.scopes, Msg.Plugin(.Field(.Scopes))
-                ).about("Separate scopes with spaces."))
-                group.rows.push(client.settings.rows.Row.field(
-                    "client", "Client ID", d.client_id, Msg.Plugin(.Field(.ClientId))
-                ).about("Optional. Leave blank to keep the existing client."))
-                group.rows.push(masked("oauth-secret", "Client secret", "Optional"))
+                let advanced = folded("oauth", "Advanced OAuth", .OAuth, folds.oauth)
+                if folds.oauth is .Expanded || d.origin is .Existing(_, _) {
+                    advanced.rows.push(input("scope", "Scopes", d.scopes, "org:read project:read", .Scopes))
+                    advanced.rows.push(input("client", "Client ID", d.client_id, "Optional client ID", .ClientId))
+                    advanced.rows.push(masked("oauth-secret", "Client Secret", "Optional"))
+                }
+                if d.origin is .New { more.push(move advanced) }
+                else { for i in 1..advanced.rows.len() { group.rows.push(advanced.rows[i].clone()) } }
             }
         }
     }
     let http = d.target is .Http(_, _)
-    let label = if http { "Header" } else { "Variable" }
-    for (index, name) in d.names {
-        group.rows.push(client.settings.rows.Row.field(
-            "key-$index", "$label name", name, Msg.Plugin(.Field(.Key(index)))
-        ))
-        group.rows.push(masked("value-$index", "$label value", "Required"))
-        group.rows.push(client.settings.rows.Row.button(
-            "remove-$index", if name.is_empty() { label } else { name }, plug_button("Remove", .DropName(index))
-        ))
+    if d.origin is .New {
+        let label = if http { "HTTP Headers" } else { "Environment Variables" }
+        let values = folded("values", label, .Values, folds.values)
+        if folds.values is .Expanded { server_fields(d, mut values) }
+        more.push(move values)
+        let entries: Vec<client.settings.rows.Section<Msg>> = [move group]
+        entries.append_move(more)
+        entries.push(consent(d.name))
+        return page_of(move entries)
     }
-    let add = if http { "Add Header" } else { "Add Variable" }
-    group.rows.push(client.settings.rows.Row.button(
-        "add", if http { "HTTP headers" } else { "Environment variables" }, plug_button(add, .AddName)
-    ))
+    server_fields(d, mut group)
     group.note = "Leave credentials out of URLs, commands and arguments."
-    group.buttons = [plug_button("Cancel", .Home), plug_button("Add Server", .Submit)]
     if d.origin is .Existing(s, removed) {
         group.buttons = [plug_button("Cancel", .Open(s.id.clone())), plug_button("Save", .Submit)]
         let names = if s.transport is .Http { s.header_names } else { s.environment_names }
@@ -86,6 +82,24 @@ fn server_form(d: client.workspaces.ServerDraft) -> client.settings.rows.Page<Ms
         }
     }
     page_of([group])
+}
+
+priv fn server_fields(d: client.workspaces.ServerDraft, mut group: client.settings.rows.Section<Msg>) {
+    let http = d.target is .Http(_, _)
+    let label = if http { "Header" } else { "Variable" }
+    for (index, name) in d.names {
+        group.rows.push(client.settings.rows.Row.field(
+            "key-$index", "$label name", name, Msg.Plugin(.Field(.Key(index)))
+        ))
+        group.rows.push(masked("value-$index", "$label value", "Required"))
+        group.rows.push(client.settings.rows.Row.button(
+            "remove-$index", if name.is_empty() { label } else { name }, plug_button("Remove", .DropName(index))
+        ))
+    }
+    let add = if http { "Add Header" } else { "Add Variable" }
+    group.rows.push(client.settings.rows.Row.button(
+        "add", if http { "HTTP headers" } else { "Environment variables" }, plug_button(add, .AddName)
+    ))
 }
 
 priv fn masked(id: str, label: str, prompt: str) -> client.settings.rows.Row<Msg> {

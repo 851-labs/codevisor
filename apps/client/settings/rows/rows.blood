@@ -57,7 +57,7 @@ pub struct Section<M> {
 pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Section { title: title.clone(), rows } }
 
 /// Short lists use a native menu. Long lists can put a search field above the choices.
-@derive(Eq) pub enum Picker { PopUp, Search(str) }
+@derive(Eq) pub enum Picker { PopUp, Segments, Search(str) }
 pub enum EditorLayout { Below, Document(f32), Inline(u64) }
 /// One setting, or one thing of a list.
 pub struct Row<M> {
@@ -144,7 +144,7 @@ pub fn Status.words(s: Status) -> str {
         .Words(text) | .Done(text) | .Warning(text) | .Busy(text) | .Progress { words: text, .. } => text.clone()
     }
 }
-@derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Primary, Destructive, Removal }
+@derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Link, Primary, Destructive, Removal }
 /// Independent: how it is drawn, and whether it does something now.
 pub struct Button<M> {
     pub title: str, pub msg: M, pub kind: ButtonKind = .Plain

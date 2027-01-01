@@ -5,6 +5,7 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
+import { runSteps } from "./menu-steps.mjs"
 import { blank, paste, readPng, writePng } from "./png.mjs"
 
 const branch = "swift-reference"
@@ -121,7 +122,11 @@ function drawn(name, look, { width, height }) {
     `${width}x${height}`
   )
   try {
-    if (steps[name].length > 0) drive("do", "--name", client, ...steps[name])
+    runSteps(
+      steps[name],
+      (...actions) => drive("do", "--name", client, ...actions),
+      () => drive("tree", "--name", client)
+    )
     drive("shot", file, "--name", client)
   } finally {
     drive("stop", client)

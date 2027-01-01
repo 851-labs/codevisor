@@ -39,6 +39,8 @@ The machine picker scopes the list and tool inspection. Opening a server shows a
 
 A potential extension beyond Swift would allow individual tools to be disabled. That requires enforcement at the gateway and an explicit policy for how a project or session inherits the setting.
 
+Add MCP opens a sheet. HTTP and STDIO share the Name field. STDIO keeps the command separate from its arguments so quoted arguments do not need another layer of shell quoting. Advanced OAuth, HTTP headers and environment variables expand on demand. Only public values and the names of filled secure controls determine when Add becomes available.
+
 The custom server editor applies connection changes together on Save. Swift commits individual fields on blur, which can reconnect a server before the rest of a change is ready. Blood sends only changed fields and shows the names of saved headers and environment variables. Clearing a switch queues a removal until Save. Cancel discards it.
 
 Account guides keep typed credentials in masked controls across steps. The form validates by field name alone. A single submission empties the controls and combines their values with the public answers in the service. A refusal returns to the field the server identified. Only a known field label can appear in the error because a provider message could repeat the input. Retrying requires fresh credentials. Leaving the page discards unsent credentials.
@@ -63,7 +65,7 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 - [ ] (M) Recognize a successful renewal of the same account and recover from an expired browser attempt or a different identity.
 - [ ] (S) See saved credential hints and the same compact account fields as on Mac.
 - [ ] (S) See the other machines’ switches catch up after a disconnect or a refused change.
-- [ ] (M) Add an HTTP or command-line MCP server in a sheet with arguments, auth detection, optional sign-in and a connected or unavailable tool list.
+- [ ] (M) See the suggested name and detected authorization while entering an MCP address and sign in if needed.
 - [ ] (M) Change OAuth scopes and client details, bearer tokens, headers or environment variables and keep, replace or remove saved values.
 - [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
 - [ ] (M) Sign in on this computer when a plugin card was sent from another machine and see how to recover if that machine disconnects.

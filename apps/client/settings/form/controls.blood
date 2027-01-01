@@ -19,9 +19,18 @@ fn State.draw_control<M: std.Clone + std.Storable>(
                 .Send(msg.clone(), .Switch(on))
             }
         }
-        .Choice { options, selected, picker, .. } => {
+        .Choice { options, selected, picker, msg, .. } => {
             let value = selected.clone()
             for o in options { if o.id == selected { value = o.title.clone() } }
+            if picker is .Segments {
+                let items = [kit.Segment { title: o.title.clone() } for o in options]
+                let index = options.find_index({ o => o.id == selected }) ?? 0
+                let look = kit.Segmented { has_equal_widths: true, state }
+                kit.segmented_control(mut v, key, r.title, items, [index], look, p) { i =>
+                    .Send(msg.clone(), .Choice(options[i].id.clone()))
+                }
+                return
+            }
             if picker is .Search(_) {
                 let w = std.num.min(widest, std.f32.ceil(v.measure_text(value, p.font(.Body))) + 38.0)
                 let look = kit.ComboButton { label: r.title.clone(), w, state }
@@ -71,7 +80,8 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         .Open { status, .. } => {
             v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.LABEL_GAP }) { mut v =>
                 draw_status(status, widest - CHEVRON_SIDE - kit.LABEL_GAP, p, mut v)
-                kit.chevron(mut v, 0.0, CHEVRON_SIDE, p.tertiary)
+                let fold = r.symbol is .ChevronDown | .ChevronRight
+                if !fold { kit.chevron(mut v, 0.0, CHEVRON_SIDE, p.tertiary) }
             }
         }
         .Field { value, prompt, .. } => {
@@ -144,9 +154,13 @@ fn State.draw_button<M: std.Clone + std.Storable>(
 ) {
     let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
     let role: kit.ButtonRole = match b.kind {
-        .Plain => .Plain, .Primary => .Primary, .Destructive => .Destructive, .Removal => .Removal
+        .Plain | .Link => .Plain, .Primary => .Primary, .Destructive => .Destructive, .Removal => .Removal
     }
     let send: Msg<M> = .Send(b.msg.clone(), .Press)
+    if b.kind is .Link {
+        kit.link(mut v, key, b.title, state, p, move send)
+        return
+    }
     let .Some(icon) = b.icon else {
         kit.button(mut v, key, b.title, kit.Button { role, state }, p, move send)
         return

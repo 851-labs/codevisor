@@ -91,7 +91,7 @@ priv fn plugin_body(
         }
         .Catalog(query, items) => catalog(p, query, items)
         .Entry(item, choice) => entry_page(p, item, choice)
-        .Add(draft) => server_form(draft)
+        .Add(draft) => server_form(draft, p.folds)
         .Tools(id, items) => {
             let group = section("Tools", [])
             for t in items {
@@ -327,7 +327,8 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             cmds.alert(move alert)
             []
         }
-        .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
+        .Fold(_) | .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_)
+        | .Add | .Set(_, _)
         | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }

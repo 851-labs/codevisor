@@ -3,7 +3,8 @@ namespace client.settings.form
 
 /// Draw it in a scope of its own. `size` is what there is room for. Only the height of a page with rows is its own.
 pub fn State.draw<M: std.Clone + std.Storable>(
-    s: State, page: client.settings.rows.Page<M>, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg<M>>
+    s: State, page: client.settings.rows.Page<M>, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg<M>>,
+    group_gap: f32 = kit.FORM_GAP
 ) {
     let root = v.scope_id().child("page")
     s.follow_keyboard(page, root, mut v)
@@ -17,14 +18,15 @@ pub fn State.draw<M: std.Clone + std.Storable>(
                 v.spacer("under $i", .Fill, .Fixed(gap))
             }
         }
-        s.draw_body(page.body, size, p, mut v)
+        s.draw_body(page.body, size, p, group_gap, mut v)
     }
 }
 priv fn State.draw_body<M: std.Clone + std.Storable>(
-    s: State, body: client.settings.rows.Body<M>, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg<M>>
+    s: State, body: client.settings.rows.Body<M>, size: ui.Size, p: kit.Palette, gap: f32,
+    mut v: ui.View<Msg<M>>
 ) {
     match body {
-        .Sections(all) => v.col("sections", ui.Box { gap: kit.FORM_GAP }) { mut v =>
+        .Sections(all) => v.col("sections", ui.Box { gap }) { mut v =>
             for i in 0..all.len() {
                 let section: view client.settings.rows.Section<M> = all[i]
                 v.col("section $i", ui.Box {}) { mut v => s.draw_section(section, size.w, p, mut v) }
