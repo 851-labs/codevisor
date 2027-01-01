@@ -43,7 +43,10 @@ priv fn storage_row(id: str, m: client.workspaces.Machine, s: Storage) -> client
                 let options = [client.settings.rows.Choice.new(d.id, d.name) for d in info.disks]
                 let choose = Msg.Project(.Disk(host.clone(), .Pick))
                 client.settings.rows.Row.choice(id, m.name, move options, shown, move choose)
-            } else { client.settings.rows.Row.value(id, m.name, name) }
+            } else {
+                // The only one there is, so it is chosen.
+                client.settings.rows.Row.new(id, m.name, .Buttons { status: .Value(name), buttons: [] })
+            }
             if info.failure is .Some(why) { return result.about("$detail · $why") }
             result.about(detail)
         }

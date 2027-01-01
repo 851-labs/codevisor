@@ -35,7 +35,7 @@ fn Known.add_group(k: Known, id: str, name: str, mut rows: Vec<client.settings.r
 }
 priv fn spoken(name: str, status: client.settings.rows.Status) -> str {
     match status {
-        .Words(text) | .Done(text) | .Warning(text) | .Busy(text) | .Offline(text) | .Online(text)
+        .Value(text) | .Words(text) | .Done(text) | .Warning(text) | .Busy(text) | .Offline(text) | .Online(text)
         | .Progress { words: text, .. } => "$name\n$text"
         .Quiet => name.clone()
     }

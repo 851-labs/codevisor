@@ -109,9 +109,8 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         }
         .Keys { keys, problems, .. } => {
             let look = kit.ShortcutList {
-                title: r.title.clone(), w: keys_width(), errors: problems.clone(), is_hovered: v.hover_within(
-                    v.scope_id()
-                ), state
+                title: r.title.clone(), w: keys_width(), errors: problems.clone(), is_hovered: place.is_pointed
+                rests_as_cap: true, state
             }
             let _ = kit.shortcut_list(mut v, key, r.id, keys, s.shortcuts, look, p) { m => .Shortcut(r.id.clone(), m) }
         }
@@ -173,7 +172,9 @@ fn State.draw_button<M: std.Clone + std.Storable>(
         kit.button(mut v, key, b.title, kit.Button { role, size, state }, p, move send)
         return
     }
-    let look = kit.IconButton { role: .Ghost, opens_menu: b.opens_menu, state }
+    // A circle with a triangle in it needs more room than a sign.
+    let symbol_size: f32 = if icon is .PlaySound { 20.0 } else { 13.0 }
+    let look = kit.IconButton { role: .Ghost, opens_menu: b.opens_menu, symbol_size, state }
     kit.icon_button(mut v, key, b.title, icon.symbol(), look, p, move send)
     kit.tooltip(mut v, key, s.tooltips, b.title) { move m => .Tooltip(move m) }
 }
@@ -198,6 +199,7 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
             }
             return
         }
+        .Value(words) => (words.clone(), Option.None, p.label)
         .Words(words) | .Busy(words) => (words.clone(), Option.None, p.secondary)
         .Done(words) => (words.clone(), .Some(.Done), p.green)
         .Warning(words) => (words.clone(), .Some(.Warning), p.orange)
@@ -207,7 +209,7 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
     if icon is .Some(icon) {
         kit.status_line(mut v, "status", icon.symbol(), short, color, p)
     } else {
-        let ink = ui.Style { font: p.font(.Body), color: .Some(p.secondary) }
+        let ink = ui.Style { font: p.font(.Body), color: .Some(color) }
         v.text_box("status", short, .Hug, .Fixed(p.line_height(.Body)), v.style(ink))
     }
     if short != words { v.describe_name(words) }

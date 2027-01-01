@@ -4,12 +4,13 @@ namespace kit.shortcut_list_tests
 priv enum Msg { Keys(kit.ShortcutListMsg), Idle }
 priv struct Page {
     keys: Vec<kit.Shortcut> = [], all: kit.ShortcutListState = kit.ShortcutListState.new(), resets: u64 = 0
+    rests_as_cap: bool = false
 }
 
 impl ui.App<Msg> for Page {
     fn draw(s: Page, mut v: ui.View<Msg>) {
         v.col("page", ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets.all(10.0) }) }) { mut v =>
-            let look = kit.ShortcutList { title: "Go" }
+            let look = kit.ShortcutList { title: "Go", rests_as_cap: s.rests_as_cap }
             let _ = kit.shortcut_list(mut v, "keys", "go", s.keys, s.all, look, kit.standard_palette(false)) { m =>
                 .Keys(m)
             }
@@ -127,6 +128,23 @@ test "an empty field offers to record, and nothing to remove" {
     assert !take(mut d, "Remove Shortcut")? && !take(mut d, "Add Shortcut…")? && take(mut d, "Record Shortcut…")?
     hit(mut d, 'q')
     assert shown(d) == kit.key_symbols("cmd+q")
+}
+test "a cap is as quick to change as a field, with the pointer and from the keyboard" {
+    for text in ["cmd+a", ""] {
+        let d = desk(text)
+        d.page.rests_as_cap = true
+        d.draw_frames(40)
+        d.key(.Tab)
+        assert d.focused_name().starts_with("Keys for Go")
+        d.key(.Space)
+        hit(mut d, 'b')
+        assert shown(d) == kit.key_symbols("cmd+b")
+        // Where the field will be, far from the cap.
+        let r = d.rect_of("Keys for Go")
+        d.click_at(r.x + 10.0, r.y + r.h / 2.0)
+        hit(mut d, 'c')
+        assert shown(d) == kit.key_symbols("cmd+c")
+    }
 }
 test "Tab stops at the fields, and at the plus only beside one of them" {
     let d = desk("cmd+a cmd+b")

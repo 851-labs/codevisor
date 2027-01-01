@@ -55,6 +55,8 @@ pub struct ShortcutList {
     pub errors: Vec<str> = []
     /// The pointer is over the row that the list is in.
     pub is_hovered: bool = false
+    /// What a field looks like while nobody is there.
+    pub rests_as_cap: bool = false
     /// The plus comes after the first field, for a list that starts at the left edge of others. Before it, the fields
     /// are level at their right.
     pub has_plus_after: bool = false
@@ -235,7 +237,8 @@ pub fn shortcut_list<Msg: std.Clone>(
                     let one = keys.get_cloned(i)
                     let label = if n > 1 { "Keys for $title, ${i + 1} of $n" } else { "Keys for $title" }
                     let problem = if i < o.errors.len() { o.errors[i].clone() } else { "" }
-                    let look = ShortcutRecorder { w: o.w, error: problem, state: o.state, has_context_menu: true }
+                    let rest: RecorderRest = if o.rests_as_cap { .Cap(o.is_hovered || adds) } else { .Field }
+                    let look = ShortcutRecorder { w: o.w, error: problem, state: o.state, has_context_menu: true, rest }
                     shortcut_recorder(mut v, "field", label, one, s.recorder, look, p) { r =>
                         list_msg(at, .Field(i, r))
                     }

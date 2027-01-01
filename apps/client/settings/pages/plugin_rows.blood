@@ -194,7 +194,7 @@ fn server_page(
         if !rows.is_empty() { sections.push(section("Permissions", move rows).counts_for(.ThisComputer)) }
     }
     let tools = client.settings.rows.Row.open(
-        "tools", "Tools", .Words("${s.tool_count}"), Msg.Plugin(.Ask(.Tools(id.clone())))
+        "tools", "Tools", .Value("${s.tool_count}"), Msg.Plugin(.Ask(.Tools(id.clone())))
     )
     sections.push(section("Capabilities", [move tools]))
     if s.capabilities is .Some(caps) { contributions(caps, mut sections) }
