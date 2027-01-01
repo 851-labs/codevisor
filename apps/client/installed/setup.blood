@@ -1,0 +1,100 @@
+/// What an update has to know about this computer, and how the updater wants to hear it. Each system says it in a
+/// function of its own, and everything else is the same everywhere.
+namespace client.installed
+
+/// How one version takes the place of another, as `updater.Place` in apps/updater-blood says it.
+@derive(Eq, std.Json) @std.Json(rename_all: "snake_case") enum Place {
+    /// The folder of the version. The new one is exchanged with it in one step.
+    Folder { path: str }
+    /// Each version has a folder in `versions`, and the file `path` has the number of the one that starts.
+    Pointer { path: str, versions: str, installed: str }
+}
+/// How a version is started and ended, as `updater.Runs` says it.
+@derive(Eq, std.Json) @std.Json(rename_all: "snake_case") enum Runs {
+    /// A Mac app. `agent` is the job of its server.
+    App { agent: str }
+}
+
+/// All that differs between the systems.
+struct Setup {
+    /// What the feed calls the packages for this installation.
+    system: str
+    /// The key that our feeds are signed for, in Base64.
+    key: str
+    /// `codevisor-update`, which comes with this version.
+    program: str
+    /// Newer versions are fetched to here. It is on the disk of `place`, because there they only have to be renamed.
+    fetched: str
+    /// Where the guard keeps this version.
+    kept: str
+    place: Place
+    runs: Runs
+}
+/// Nothing where this app can't update itself: a program that isn't installed, or one that came without the updater.
+fn App.setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } {
+    if a.build == 0 { return .None }
+    if std.os.target_os() == MAC_OS { a.mac_setup() } else { .None }
+}
+
+priv const IN_BUNDLE: str = "/Contents/MacOS/"
+priv fn App.mac_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } {
+    // A program that can't say where it is can't be replaced either, so nothing is lost.
+    let .Ok(this) = try std.sys.Process.self_path() else { return .None }
+    let bundle = before(this, IN_BUNDLE)?
+    let program = "$bundle/Contents/Helpers/$GUARD"
+    let .Ok(true) = try std.sys.Fs.exists(program) else { return .None }
+    let own = a.beside(bundle)
+    .Some(Setup {
+        system: "macos-arm64-app", key: Computer.info("SUPublicEDKey"), program
+        fetched: "$own/fetched", kept: "$own/old-version"
+        place: .Folder { path: bundle }, runs: .App { agent: "com.851labs.Codevisor.ServerAgent" }
+    })
+}
+/// The folder of the updates, or one beside the app when that is on another disk than the person's folder.
+priv fn App.beside(a: App, bundle: str) -> str needs { std.sys.Fs } {
+    let usual = a.update_folder()
+    let .Ok(app) = try std.sys.Fs.stat(bundle) else { return usual }
+    let .Ok(home) = try std.sys.Fs.stat(a.home) else { return usual }
+    if app.dev == home.dev { return usual }
+    "${before(bundle, "/") ?? ""}/.codevisor-update"
+}
+/// The text up to where the other one is for the last time.
+priv fn before(text: str, last: str) -> Option<str> {
+    let at = (try std.text.rfind(text, last)).ok()?
+    .Some(text[..at].clone())
+}
+
+/// `source.json`, as `updater.Source` reads it.
+@derive(Eq, std.Json) struct Source { feeds: Vec<str>, key: str, system: str, build: u64, folder: str, record: str }
+priv const FEEDS: str = "https://updates.codevisor.dev/blood"
+
+fn App.source(a: App, s: Setup, channel: str) -> Source {
+    // A Stable version that is newer than the last Alpha is for those who get Alphas, too.
+    let feeds: Vec<str> = ["$FEEDS/stable.json"]
+    if channel == "alpha" { feeds.push("$FEEDS/alpha.json") }
+    Source {
+        feeds, key: s.key.clone(), system: s.system.clone(), build: a.build, folder: s.fetched.clone()
+        record: a.update(RECORD)
+    }
+}
+
+/// `plan.json`, as `updater.Attempt` reads it.
+@derive(Eq, std.Json) struct Plan {
+    old_build: u64, new_build: u64, place: Place, staged: str, kept: str, databases: Vec<Kept>, report: str
+    runs: Runs, old_process: u64, state: str, begun_ms: i64 = 0, since_ms: i64 = 0
+}
+/// The guard waits for `process` to end, and then does all the rest.
+fn App.plan(a: App, s: Setup, release: client.updates.Release, process: u64) -> Plan {
+    Plan {
+        old_build: a.build, new_build: release.build, place: s.place.clone()
+        staged: release.folder.clone(), kept: s.kept.clone()
+        databases: [
+            a.kept("${a.data()}/codevisor-server.sqlite", "codevisor-server.sqlite")
+            a.kept(a.own_data(), "client.sqlite")
+        ]
+        report: a.update(REPORT), runs: s.runs.clone(), old_process: process, state: "waiting_for_exit"
+    }
+}
+priv fn App.kept(a: App, path: str, name: str) -> Kept {
+    Kept { path: path.clone(), copy: a.update(name), existed: false }
+}

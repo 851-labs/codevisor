@@ -40,6 +40,7 @@ pub fn main() -> u8 {
         let mode = cloud_mode(args, app is .Some(_))
         let own = installed.Launch.begin(move app) ?? return 1
         defer installed.Launch.close(move own)
+        let this_app = own.app()
         let a = App.from_args(args) catch { ArgumentError { reason } =>
             return dev_tools.start.print_start_error("client", reason)
         }
@@ -123,7 +124,7 @@ pub fn main() -> u8 {
                     profile.LiveDrafts(workers.local)
                     media.live.Live(workers.downloads), notifications.live.Live, MachineHarnesses(workers.agents)
                     login_item.Native, login_item.System
-                    updates.live.LiveUpdates(workers.updates)
+                    updates.live.LiveUpdates(workers.updates), installed.SelfUpdate(this_app)
                     computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio)
                     samples.Sandboxes, NoSampleWorld
                 } {

@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <sys/file.h>
+#include <unistd.h>
 
 static NSString *const Identity = @"com.851labs.HerdMan";
 static const NSTimeInterval LongestHandOver = 5;
@@ -50,6 +51,21 @@ int64_t installed_has_own_server(const uint8_t *data, size_t length) {
     (void)data;
     (void)length;
     return [NSUserDefaults.standardUserDefaults boolForKey:@"CodevisorUsesStandaloneServer"];
+}
+
+size_t installed_info(const uint8_t *name, size_t length, uint8_t *out, size_t room) {
+    id value = [NSBundle.mainBundle objectForInfoDictionaryKey:textOf(name, length)];
+    if (![value isKindOfClass:NSString.class]) return 0;
+    NSData *text = [value dataUsingEncoding:NSUTF8StringEncoding];
+    if (text.length > room) return 0;
+    [text getBytes:out length:text.length];
+    return text.length;
+}
+
+int64_t installed_can_replace(const uint8_t *path, size_t length) {
+    NSString *folder = textOf(path, length);
+    const char *parent = folder.stringByDeletingLastPathComponent.fileSystemRepresentation;
+    return access(parent, W_OK) == 0 && access(folder.fileSystemRepresentation, W_OK) == 0;
 }
 
 int64_t installed_is_own(int64_t process) {

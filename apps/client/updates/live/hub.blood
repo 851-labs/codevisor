@@ -8,6 +8,9 @@ struct Hub {
     check: client.updates.Check = .First
     round: Round = .Rest
     all: client.updates.UpdateAll = .Idle
+    /// Whether this app can bring itself to a newer version.
+    updates_itself: bool = false
+    notice: client.updates.Notice = .None
     /// What the window has heard last.
     told: client.updates.Overview = client.updates.Overview {}
     orders: Vec<(u64, Order)> = []
@@ -20,6 +23,8 @@ enum Order {
     Server { machine: client.workspaces.MachineId, start: Start }
     Harness { machine: client.workspaces.MachineId, id: str }
     Cancel(client.workspaces.MachineId)
+    /// The app on this computer.
+    Own
     All(Vec<Plan>)
 }
 /// A look at all machines. What the person asks for is a new look, and the others take what the machines know.
@@ -31,6 +36,13 @@ fn Hub.index(h: Hub, machine: client.workspaces.MachineId) -> Option<u64> {
 fn Hub.change(mut h: Hub, machine: client.workspaces.MachineId, change: (mut Host) -> ()) {
     if h.index(machine) is .Some(i) { change(mut h.hosts[i]) }
 }
+fn Hub.this_computer(h: Hub) -> Option<view Host> {
+    let i = h.hosts.find_index({ one => one.machine.id.text == THIS_COMPUTER }) ?? return .None
+    .Some(h.hosts[i])
+}
+fn Hub.change_own(mut h: Hub, change: (mut Own) -> ()) {
+    for host in mut h.hosts { if host.own.is_here() { change(mut host.own) } }
+}
 /// Gives those that are there now and weren't before.
 fn Hub.follow(mut h: Hub, machines: Vec<client.workspaces.Machine>) -> Vec<client.workspaces.MachineId> {
     let (old, back): (Vec<Host>, Vec<client.workspaces.MachineId>) = (std.mem.take(mut h.hosts), [])
@@ -39,7 +51,10 @@ fn Hub.follow(mut h: Hub, machines: Vec<client.workspaces.Machine>) -> Vec<clien
         if m.kind is .Sandbox { continue }
         let known: Option<Host> = .None
         if old.find_index({ one => one.machine.id == m.id }) is .Some(i) { known = old.try_remove(i) }
-        let host = move known ?? Host { machine: client.workspaces.Machine { reach: .Connecting, ..m.clone() } }
+        let host = move known ?? Host {
+            machine: client.workspaces.Machine { reach: .Connecting, ..m.clone() }
+            own: if h.updates_itself && m.id.text == THIS_COMPUTER { .Current } else { .Elsewhere }
+        }
         let was_there = host.is_online()
         host.machine = m.clone()
         if host.is_online() && !was_there { back.push(m.id.clone()) }
@@ -49,10 +64,14 @@ fn Hub.follow(mut h: Hub, machines: Vec<client.workspaces.Machine>) -> Vec<clien
 }
 fn Hub.overview(h: Hub) -> client.updates.Overview {
     client.updates.Overview {
-        check: h.check, all: h.all, machines: [host.overview() for host in h.hosts if host.knows_something()]
+        check: h.check, all: h.all, notice: h.notice
+        app: if h.this_computer() is .Some(host) && host.own is .Leaving { .MustEnd } else { .Stays }
+        machines: [host.overview(h.channel) for host in h.hosts if host.knows_something()]
     }
 }
-priv fn Host.knows_something(h: Host) -> bool { h.info is .Some(_) || !h.trouble.is_empty() || !h.harnesses.is_empty() }
+priv fn Host.knows_something(h: Host) -> bool {
+    h.info is .Some(_) || !h.trouble.is_empty() || !h.harnesses.is_empty() || h.own.has_news()
+}
 
 fn Hub.issue(mut h: Hub, move order: Order) -> u64 {
     h.last_ticket += 1
@@ -71,7 +90,8 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
             let is_other = std.mem.replace(mut h.channel, channel.clone()) != channel
             let back = h.follow(machines)
             if h.check is .First || is_other {
-                if h.hosts.any({ one => one.is_online() }) && h.begin_round(is_other) { return [.LookAround] }
+                let can_look = h.hosts.any({ one => one.is_online() || one.own.is_here() })
+                if can_look && h.begin_round(is_other) { return [.LookAround] }
             }
             [Order.LookAt(move one) for one in move back]
         }
@@ -93,6 +113,12 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
 }
 priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, move start: Start) -> Vec<Order> {
     let i = h.index(machine) ?? return []
+    if h.hosts[i].own.is_here() {
+        // What its server says of an update is about the one that this app runs.
+        if h.hosts[i].own.is_busy() || start is .Resume(_) { return [] }
+        h.hosts[i].own.begin(LOOKING)
+        return [.Own]
+    }
     if h.hosts[i].server is .Updating(_) { return [] }
     h.hosts[i].server = .Updating(work("Updating…"))
     [.Server { machine, start }]
@@ -102,13 +128,26 @@ priv fn Hub.begin_all(mut h: Hub) -> Vec<Order> {
     let plans: Vec<Plan> = []
     for host in mut h.hosts {
         if host.plan() is .Some(p) {
-            if p.server is .Updates { host.server = .Updating(work("Updating…")) }
+            match p.server {
+                .Updates => host.server = .Updating(work("Updating…"))
+                .ComesWithApp => host.own.begin("Waiting for the other updates…")
+                .Stays => {}
+            }
             plans.push(move p)
         }
     }
     if plans.is_empty() { return [] }
     h.all = .Running
     [.All(move plans)]
+}
+
+/// The first machine of these whose server couldn't be updated.
+fn Hub.failed_server(h: Hub, plans: Vec<Plan>) -> Option<str> {
+    for host in h.hosts {
+        let was_planned = plans.any({ p => p.server is .Updates && p.machine == host.machine.id })
+        if was_planned && host.server is .Failed(_) { return .Some(host.machine.name.clone()) }
+    }
+    .None
 }
 
 /// Whether this round may begin now. Otherwise the one that runs covers it, or begins it afterwards.

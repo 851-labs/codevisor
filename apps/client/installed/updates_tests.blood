@@ -1,0 +1,110 @@
+/// The updater is a made-up program here, which answers as the real one in apps/updater-blood does.
+namespace client.installed
+
+priv layer OwnerOf(can_replace: bool): Computer {
+    fn build() -> Option<u64> { .Some(5) }
+    fn claim(_lock: str) -> bool { true }
+    fn has_own_server(_data: str) -> bool { false }
+    fn info(_name: str) -> str { "the key" }
+    fn can_replace(_folder: str) -> bool { can_replace }
+    fn is_own(_process: i64) -> bool { false }
+    fn start_agent(_name: str) {}
+    fn agent_answer() -> AgentAnswer { .Pending }
+    fn look_at_data(_path: str) -> Data { .Whole }
+    fn has_window() -> bool { true }
+    fn crash_quietly(_path: str) {}
+    fn crash_as_usual() {}
+    fn quit_without_asking() {}
+}
+priv fn app_in(home: str) -> App {
+    let places = Places { data: "$home/.codevisor/data", own: "$home/own", cache: "", runtime: "" }
+    App { build: 5, home: home.clone(), places: move places }
+}
+priv fn setup_in(home: str) -> Setup {
+    Setup {
+        system: "macos-arm64-app", key: "the key", program: "$home/updater", fetched: "$home/fetched", kept: "$home/old"
+        place: .Folder { path: "$home/Codevisor.app" }, runs: .App { agent: "the.server" }
+    }
+}
+priv const OFFER: str = r#"{"version":"2.0.0","build":6,"package":{"system":"s","url":"u","bytes":4,"sha256":""}}"#
+
+test "the updater is told the feeds of the channel, and never to fetch what is no newer" {
+    let (app, setup) = (app_in("/me"), setup_in("/me"))
+    assert std.json.encode(app.source(setup, "stable")) == "{\"feeds\":[\"https://updates.codevisor.dev/blood/stable.json\"],\"key\":\"the key\",\"system\":\"macos-arm64-app\",\"build\":5,\"folder\":\"/me/fetched\",\"record\":\"/me/.codevisor/update/update.json\"}"
+    assert app.source(setup, "alpha").feeds.len() == 2
+}
+/// The same text is in the tests of apps/updater-blood, which has to read it.
+test "the guard gets a plan that it can read" {
+    let release = client.updates.Release { version: "2.0.0", build: 6, folder: "/me/fetched/build-6" }
+    assert std.json.encode(app_in("/me").plan(setup_in("/me"), release, 7)) == PLAN_OF_THE_APP
+}
+priv const PLAN_OF_THE_APP: str = r#"{"old_build":5,"new_build":6,"place":{"folder":{"path":"/me/Codevisor.app"}},"staged":"/me/fetched/build-6","kept":"/me/old","databases":[{"path":"/me/.codevisor/data/codevisor-server.sqlite","copy":"/me/.codevisor/update/codevisor-server.sqlite","existed":false},{"path":"/me/own/client.sqlite","copy":"/me/.codevisor/update/client.sqlite","existed":false}],"report":"/me/.codevisor/update/first-launch.json","runs":{"app":{"agent":"the.server"}},"old_process":7,"state":"waiting_for_exit","begun_ms":0,"since_ms":0}"#
+
+test "what the updater says becomes a find, a trouble or a share of the download" {
+    provide { std.sys.MemFs } {
+        let setup = setup_in("/me")
+        let _ = std.sys.Fs.make_dir_all(setup.fetched)?
+        assert found(Fetched.read(setup)) == client.updates.Found.Failed(.Broken)
+        assert progress(Fetched.read(setup), setup) == .Looking
+        for (state, expected) in [
+            (r#""up_to_date""#, client.updates.Found.Nothing)
+            (r#"{"failed":{"why":"unreachable"}}"#, client.updates.Found.Failed(.Unreachable))
+            (r#"{"failed":{"why":"not_signed"}}"#, client.updates.Found.Failed(.NotGenuine))
+            (r#"{"failed":{"why":"no_room"}}"#, client.updates.Found.Failed(.NoRoom))
+            (r#"{"failed":{"why":"download_failed"}}"#, client.updates.Found.Failed(.Interrupted))
+            (r#""ready""#, client.updates.Found.Newer(client.updates.Release { version: "2.0.0", build: 6, folder: "/there" }))
+        ] {
+            std.sys.write_text("${setup.fetched}/fetch.json", "{\"state\":$state,\"offer\":$OFFER,\"staged\":\"/there\"}")?
+            assert found(Fetched.read(setup)) == expected
+        }
+        std.sys.write_text("${setup.fetched}/fetch.json", "{\"state\":\"downloading\",\"offer\":$OFFER,\"staged\":\"\"}")?
+        assert progress(Fetched.read(setup), setup) == client.updates.Fetching.Downloading { share: .None }
+        std.sys.write_text("${setup.fetched}/archive.part", "abc")?
+        assert progress(Fetched.read(setup), setup) == client.updates.Fetching.Downloading { share: .Some(0.75) }
+    }
+}
+test "another device hears how far the update is in the words of every server" {
+    let now = std.time.Timestamp { ns: 1_700_000_000_123_000_000 }
+    let release = client.updates.Release { version: "2.0.0", build: 6 }
+    let work = client.updates.Work { words: "Downloading…", share: .Some(0.5) }
+    assert std.json.encode(Status.of(.Installing(work), .Some(release), now)) == "{\"state\":\"installing\",\"at\":\"2023-11-14T22:13:20.123Z\",\"message\":\"Downloading…\",\"progress\":0.5,\"targetVersion\":\"2.0.0\",\"targetBuildNumber\":6}"
+    assert std.json.encode(Status.of(.Failed { reason: "No" }, .None, now)) == "{\"state\":\"failed\",\"at\":\"2023-11-14T22:13:20.123Z\",\"message\":\"No\"}"
+}
+test "only a version that failed by itself counts as one that came back" {
+    provide { std.sys.MemFs } {
+        let app = app_in("/me")
+        for (state, expected) in [
+            (r#"{"restored":{"why":"crashed"}}"#, client.updates.Outcome.CameBack { build: 6 })
+            (r#"{"reopening":{"why":"silent"}}"#, client.updates.Outcome.CameBack { build: 6 })
+            (r#"{"restored":{"why":"asked"}}"#, client.updates.Outcome.Nothing), (r#""healthy""#, client.updates.Outcome.Nothing)
+            (r#""waiting_for_exit""#, client.updates.Outcome.Nothing)
+            (r#"{"not_installed":{"why":"still_running"}}"#, client.updates.Outcome.NotReplaced)
+        ] {
+            let _ = app.write(RECORD, "{\"new_build\":6,\"state\":$state}")
+            assert Change.read(app).outcome() == expected
+        }
+    }
+}
+priv const UPDATER: str = r#"#!/bin/sh
+if [ "$1" = wait ]; then sleep 30; fi
+echo "said $*"
+echo why >&2
+exit 3
+"#
+@tag("live") test "the updater is asked, and ended when nobody waits for it any more" {
+    provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(true) } {
+        let dir = std.r#test.TempDir.with_prefix("own-update")?
+        defer dir.close_quiet()
+        let setup = setup_in(dir.path())
+        std.sys.write_text(setup.program, UPDATER)?
+        let chmod = std.sys.command("/bin/chmod")
+        chmod.args = ["755", setup.program.clone()]
+        let _ = std.sys.Process.run(chmod)?
+        let end = setup.call(["check", "x y"], 20_000)
+        assert end is .Some(said) && said.stdout == "said check x y\n" && said.stderr == "why\n"
+        assert end is .Some(said) && said.status is .Code { code: 3 }
+        assert setup.call(["wait"], 300) is .None
+        setup.program = "${dir.path()}/nobody"
+        assert setup.call(["check"], 1_000) is .None
+    }
+}

@@ -170,31 +170,53 @@ fn cancel(
 fn update_all(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
     plans: Vec<Plan>
-) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for i in 0..plans.len() { all.push(fork { update_machine(state, own_jobs, plans[i]) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }
+    if plans.any({ p => p.server is .ComesWithApp }) { end_with_app(state, plans) }
     worker.shared_lock(state).with { mut l =>
         l.state.all = .Idle
         publish(mut l)
     }
+}
+/// The app ends for its update, so it is the last. After a server that couldn't be updated it stays as it is.
+priv fn end_with_app(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, plans: Vec<Plan>
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
+    let failed = worker.shared_lock(state).with { mut l => l.state.failed_server(plans) }
+    let .Some(name) = failed else { return update_own(state) }
+    if client.calls.Addresses.address(client.workspaces.MachineId { text: THIS_COMPUTER }) is .Ok(at) {
+        // Its chats waited for the app.
+        let _ = api.Transport.send(at, api.delete_restart_drain())
+    }
+    fail_own(state,
+        "Codevisor was not restarted because Codevisor on $name failed to update. Fix that, then update again.")
 }
 priv fn update_machine(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>, p: Plan
 ) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
     match p.server {
         .Updates => update_server(state, own_jobs, p.machine, .Ask(p.harnesses.clone()))
-        .Stays => update_harnesses(state, own_jobs, p.machine, p.harnesses)
+        .Stays | .ComesWithApp => if !p.harnesses.is_empty() {
+            update_harnesses(state, own_jobs, p.machine, p.harnesses, p.server)
+        }
     }
 }
-/// In one run, so that a chat pauses only once.
+/// In one run, so that a chat pauses only once. Before an update of the app the chats stay paused for that, too.
 priv fn update_harnesses(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
-    machine: client.workspaces.MachineId, ids: Vec<str>
+    machine: client.workspaces.MachineId, ids: Vec<str>, server: ServerPart
 ) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
-    let request = api.post_updates_run(api.UpdateRunRequest { harness_ids: ids.clone() })
+    let request = api.post_updates_run(api.UpdateRunRequest {
+        harness_ids: ids.clone(), hold_for_app_update: if server is .ComesWithApp { .Some(true) } else { .None }
+    })
     let begun: Result<api.UpdateRunStarted, api.Failure> = match move client.calls.Addresses.address(machine) {
         .Ok(at) => api.Transport.send(at, request).read<api.UpdateRunStarted>()
         .Err(why) => .Err(why)
