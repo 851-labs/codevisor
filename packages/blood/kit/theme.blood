@@ -410,7 +410,7 @@ pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
     let purple = ui.Color.from_rgb(own.purple ?? if dark { 0xDB34F2 } else { 0xCB30E0 }, 1.0)
     let has_own_accent = own.accent is .Some(_)
     Palette {
-        dark, foreground: full
+        dark, keys: look.keys, foreground: full
         label: recolor(c.label, own.foreground), secondary: secondary.with_alpha(
             std.num.max(secondary.alpha(), own.min_secondary_alpha)
         )

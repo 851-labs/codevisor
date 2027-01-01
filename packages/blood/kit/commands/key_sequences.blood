@@ -88,7 +88,9 @@ pub fn KeySequenceState.on<Msg>(
 }
 
 /// The keys so far, such as "⌃B".
-pub fn KeySequenceState.label(s: KeySequenceState) -> str { kit.Shortcut.new(s.typed.view_of()).label() }
+pub fn KeySequenceState.label(s: KeySequenceState, on: ui.KeyLayout = ui.KeyLayout {}) -> str {
+    kit.Shortcut.new(s.typed.view_of()).label(on)
+}
 
 /// A way to go on: the keys that are left, and what they do.
 @derive(Eq, Show) pub struct Continuation { pub keys: str, pub title: str }
@@ -102,7 +104,7 @@ fn KeySequenceState.continuations(s: KeySequenceState, map: Keymap, now: [str]) 
         if !r.could_continue(typed, now) { continue }
         // Another rule may have the same keys and count more.
         if map.match_rule(r.keys.chords(), now) is .Some(i) && map.all()[i].command != r.command { continue }
-        let keys = kit.Shortcut.new(r.keys.chords()[typed.len..]).label()
+        let keys = kit.Shortcut.new(r.keys.chords()[typed.len..]).label(map.layout())
         if out.any({ n => n.keys == keys }) { continue }
         out.push(Continuation { keys, title: r.title.clone() })
     }

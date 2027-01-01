@@ -97,7 +97,7 @@ pub fn shortcut_recorder<Msg: std.Clone>(
     let has = keys is .Some(_)
     let clears = has && !listens && o.state.is_enabled
     let near = f.is_hovered || f.has_focus_ring || v.hover_within(v.scope_id().child(key)) || v.is_focused(id)
-    let now = match keys { .Some(k) => k.label(), .None => "" }
+    let now = match keys { .Some(k) => k.label(p.keys), .None => "" }
     let box = v.style(ui.Style { radius: p.metrics.radii.control, focus_for: id })
     v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: box }) { mut v =>
         let held = mods_label(s.held_modifiers)

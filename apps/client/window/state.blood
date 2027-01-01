@@ -76,6 +76,8 @@ pub enum Msg {
     Resized(f32)
     /// The keyboard is in another region.
     Went(Region)
+    /// The person types on a keyboard whose keys type something else.
+    Keyboard(ui.KeyLayout)
     /// Escape, when nothing in the region had a use for it.
     Leave
     SetAppearance(ui.Appearance), ToggleHud

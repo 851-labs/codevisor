@@ -28,10 +28,8 @@ fn State.find_bar(s: State, width: f32, active: bool, p: kit.Palette, mut v: ui.
         v.key_first(.Char('f'), ui.Mods { cmd: true }, .ShowFind)
         v.key_first(.Char('g'), ui.Mods { cmd: true }, .Find(.Next))
         v.key_first(.Char('g'), ui.Mods { cmd: true, shift: true }, .Find(.Previous))
-        let zoom: Vec<u32> = ['+', '=']
-        for ch in zoom {
-            v.key_first(.Char(ch), ui.Mods { cmd: true }, .Zoom(.In))
-        }
+        // + is the same key (`ui.KeyLayout`).
+        v.key_first(.Char('='), ui.Mods { cmd: true }, .Zoom(.In))
         v.key_first(.Char('-'), ui.Mods { cmd: true }, .Zoom(.Out))
         v.key_first(.Char('0'), ui.Mods { cmd: true }, .Zoom(.Reset))
     }

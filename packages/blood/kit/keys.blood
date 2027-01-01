@@ -18,8 +18,8 @@ fn Chord.normalized(key: ui.KeyIn, mods: ui.Mods) -> Chord {
 }
 priv fn is_letter(ch: u32) -> bool { ch >= 'a' && ch <= 'z' || ch >= 0xDF }
 
-/// As the keyboard shows it. Configuration keeps the same names across platforms.
-pub fn Chord.label(c: Chord) -> str { "${mods_label(c.mods)}${key_label(c.key)}" }
+/// As the keyboard `on` shows it, which is `Palette.keys` in `draw`. Configuration keeps the same names everywhere.
+pub fn Chord.label(c: Chord, on: ui.KeyLayout = ui.KeyLayout {}) -> str { "${mods_label(c.mods)}${key_label(c.key, on)}" }
 /// For a menu.
 pub fn Chord.to_menu_keys(c: Chord) -> ui.KeyChord { ui.keys(c.key, c.mods) }
 /// Whether an app can have it: with ⌘ or ⌃, or a function key. The rest is for typing and moving around.
@@ -57,7 +57,7 @@ fn mods_label(m: ui.Mods) -> str {
     if m.cmd { out.push("⌘") }
     out
 }
-priv fn key_label(key: ui.KeyIn) -> str {
+priv fn key_label(key: ui.KeyIn, on: ui.KeyLayout) -> str {
     if !std.os.macos() {
         match key {
             .Enter => return "Enter", .Backspace => return "Backspace", .Delete => return "Del"
@@ -66,7 +66,14 @@ priv fn key_label(key: ui.KeyIn) -> str {
         }
     }
     match key {
-        .Char { ch } => std.text.from_scalar(if ch >= 'a' && ch <= 'z' { ch - 'a' + 'A' } else { ch })
+        .Char { ch } => {
+            let key = std.text.from_scalar(on.printed(ch))
+            let capital = std.text.upper(key)
+            let letters: u64 = 0
+            for _ in capital.chars() { letters += 1 }
+            // A few letters have a capital of two.
+            if letters == 1 { capital } else { key }
+        }
         .Enter => "↩", .Tab => "Tab", .Escape => "Esc", .Space => "Space", .Backspace => "⌫", .Delete => "⌦"
         .Up => "↑", .Down => "↓", .Left => "←", .Right => "→"
         .Home => "↖", .End => "↘", .PageUp => "⇞", .PageDown => "⇟", .Insert => "Insert"
@@ -132,7 +139,9 @@ pub fn Chord.parse(text: str) -> Option<Chord> {
 }
 
 /// Keys as `Chord.to_config` writes them, in signs for a sentence or a menu: "⌘↩" for "cmd+enter".
-pub fn key_symbols(text: str) -> str { match Shortcut.parse(text) { .Some(keys) => keys.label(), .None => "" } }
+pub fn key_symbols(text: str, on: ui.KeyLayout = ui.KeyLayout {}) -> str {
+    match Shortcut.parse(text) { .Some(keys) => keys.label(on), .None => "" }
+}
 
 /// One chord, or several to press one after the other.
 @derive(Eq, Show) pub struct Shortcut { priv all: Vec<Chord> }
@@ -149,7 +158,9 @@ fn Shortcut.begins_with(k: Shortcut, typed: [Chord]) -> bool {
 }
 
 /// To read, such as "⌃B %".
-pub fn Shortcut.label(k: Shortcut) -> str { std.text.join([c.label() for c in k.all], " ") }
+pub fn Shortcut.label(k: Shortcut, on: ui.KeyLayout = ui.KeyLayout {}) -> str {
+    std.text.join([c.label(on) for c in k.all], " ")
+}
 /// To save, such as "ctrl+b %".
 pub fn Shortcut.to_config(k: Shortcut) -> str { std.text.join([c.to_config() for c in k.all], " ") }
 /// Reads what `Shortcut.to_config` writes. Nothing if a part is no key.

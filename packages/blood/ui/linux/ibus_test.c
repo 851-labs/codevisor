@@ -190,6 +190,32 @@ static void expect(bool (*side)(void), const char *what) {
 static void press(Window *w, uint32_t code) { keys_press(w, code, false); keys_release(w, code); }
 static void put_caret(uint32_t active, uint32_t epoch, float x) { assert(blood_ui_set_ime_cursor(app, &(ImeCursor){ .x = x, .y = 5.0f, .w = 1.0f, .h = 20.0f, .active = active, .pad = epoch }, 1u)); }
 
+// What ui.KeyLayout hears of a keyboard, and of a shortcut on it: the same key, also where it types an accent.
+static void test_layouts(Window *w) {
+    static const struct { const char *name; uint32_t at, types, code; } all[] = {
+        { "de", 15u, 0xF6u, 47u }, { "de", 13u, '+', 35u }, { "fr", 0u, '&', 10u }, { "fr", 12u, '^', 34u }, { "jp", 11u, '^', 21u },
+        { "us", 12u, '[', 34u }, { "us,ru", 12u, '[', 34u },
+    };
+    put_caret(0u, 0u, 0.0f);
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
+        uint32_t typed[51];
+        HostEvent got[32];
+        keys_take_map(xkb_keymap_new_from_names(keys_context(), &(struct xkb_rule_names){ .layout = all[i].name }, XKB_KEYMAP_COMPILE_NO_FLAGS));
+        // Russian is the second layout there, and shortcuts go by the first.
+        const uint32_t group = strchr(all[i].name, ',') ? 1u : 0u;
+        keys_set_mods(NULL, 0u, 0u, 0u, group);
+        assert(!blood_ui_key_layout(app, typed, 50u) && blood_ui_key_layout(app, typed, 51u));
+        assert(typed[all[i].at] == all[i].types);
+        (void)blood_ui_drain(app, got, 32u);
+        keys_set_mods(NULL, 4u, 0u, 0u, group); // Control, as X11 counts.
+        press(w, all[i].code);
+        bool found = false;
+        const uint64_t n = blood_ui_drain(app, got, 32u);
+        for (uint64_t k = 0; k < n; k++) found = found || (got[k].kind == UI_INBOX_EV_KEY && got[k].a == (int32_t)all[i].types && got[k].mods == UI_MOD_CMD);
+        assert(found);
+    }
+}
+
 // Wayland doesn't say which key the input method gives back, so the times tell.
 static void test_marks(void) {
     const uint64_t ms = 1000000uLL, at = (UINT32_MAX + 5000uLL) * ms;
@@ -287,6 +313,8 @@ int main(void) {
     press(w, KEY_MARKS);
     hear();
     assert(!strcmp(told, "a") && ibus_due() == UINT64_MAX);
+
+    test_layouts(w);
 
     w->desktop = NULL;
     (void)blood_ui_close(app);

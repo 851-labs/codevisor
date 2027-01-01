@@ -1,0 +1,76 @@
+/// Where a shortcut is on the keyboard that somebody has. Shortcuts are written for an American one. A letter is the key
+/// that types it, wherever that is. A sign that the layout types only with Shift or Option, or not at all, such as [ on a
+/// German keyboard, gets another key, and that one is in the labels.
+namespace ui
+
+/// The signs of an American keyboard, in the order in which a host gives what these keys type here.
+pub const SIGNS: [u32; 21] = [
+    49, 50, 51, 52, 53, 54, 55, 56, 57, 48  // 1 to 9, and 0
+    45, 61, 91, 93, 92, 59, 39, 44, 46, 47, 96  // - = [ ] \ ; ' , . / `
+]
+priv const DIGITS: u64 = 10
+priv const MINUS: u64 = 10
+priv const EQUALS: u64 = 11
+priv const LEFT_BRACKET: u64 = 12
+priv const RIGHT_BRACKET: u64 = 13
+priv const SEMICOLON: u64 = 15
+priv const QUOTE: u64 = 16
+/// Those keys, the letters, and the ones that only European and Japanese keyboards have.
+pub const KEY_PLACES: u64 = 50
+/// What a host gives: what each of `KEY_PLACES` types without Shift, and the key that types + with it. 0 is nothing.
+pub const KEY_LAYOUT_LEN: u64 = 51
+
+@derive(Copy, Eq)
+pub struct KeyLayout {
+    /// What the key for each of `SIGNS` types. 0 if there is none for it.
+    pub keys: [u32; 21] = SIGNS
+    /// The key that types + with Shift. That zooms in on every keyboard, as = does.
+    pub plus: u32 = 61
+}
+
+/// Reads what a host gave. Less than that is an American keyboard.
+pub fn KeyLayout.of(typed: [u32]) -> KeyLayout {
+    if typed.len < KEY_LAYOUT_LEN || typed[0] == 0 { return KeyLayout {} }
+    let all: [u32] = typed[0..KEY_PLACES]
+    let l = KeyLayout { keys: [0; 21], plus: typed[KEY_PLACES] }
+    // The digits are printed on their keys, also where those type something else without Shift, as in France.
+    for i in 0..DIGITS { l.keys[i] = if has(all, SIGNS[i]) { SIGNS[i] } else { all[i] } }
+    for i in DIGITS..SIGNS.len { if has(all, SIGNS[i]) { l.take(i, SIGNS[i]) } }
+    if l.keys[EQUALS] == 0 && has(all, '+') { l.take(EQUALS, '+') }
+    // As the menus of macOS do: Ö and Ä in Germany, É and Á in Hungary.
+    if l.keys[LEFT_BRACKET] == 0 && l.keys[RIGHT_BRACKET] == 0 && all[SEMICOLON] > 127 && all[QUOTE] > 127 {
+        l.take(LEFT_BRACKET, all[SEMICOLON])
+        l.take(RIGHT_BRACKET, all[QUOTE])
+    }
+    // What is left is at the same place as on an American keyboard.
+    for i in DIGITS..SIGNS.len {
+        let letter = all[i] >= 'a' && all[i] <= 'z'
+        if l.keys[i] == 0 && !letter { l.take(i, all[i]) }
+    }
+    l
+}
+priv fn has(all: [u32], key: u32) -> bool { all.any({ k => k == key }) }
+priv fn KeyLayout.take(mut l: KeyLayout, i: u64, key: u32) {
+    if !has(l.keys, key) { l.keys[i] = key }
+}
+
+/// The sign that a shortcut is written with, for the key that types `ch`.
+@budget(max_heap_allocs: 0)
+pub fn KeyLayout.sign(l: KeyLayout, ch: u32, shift: bool) -> u32 {
+    for i in 0..DIGITS { if l.keys[i] == ch { return SIGNS[i] } }
+    if shift && ch == l.plus { return '=' }
+    for i in DIGITS..SIGNS.len { if l.keys[i] == ch { return SIGNS[i] } }
+    ch
+}
+/// What the key for `sign` types. For a digit that isn't always what is printed on it.
+@budget(max_heap_allocs: 0)
+pub fn KeyLayout.typed(l: KeyLayout, sign: u32) -> u32 {
+    for i in 0..SIGNS.len { if SIGNS[i] == sign && l.keys[i] != 0 { return l.keys[i] } }
+    sign
+}
+/// The key that a person presses for `sign`, by what is printed on it.
+@budget(max_heap_allocs: 0)
+pub fn KeyLayout.printed(l: KeyLayout, sign: u32) -> u32 {
+    for i in DIGITS..SIGNS.len { if SIGNS[i] == sign && l.keys[i] != 0 { return l.keys[i] } }
+    sign
+}

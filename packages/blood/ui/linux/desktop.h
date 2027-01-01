@@ -154,6 +154,8 @@ typedef enum { LETTERS_ARE_KEYS, LETTERS_ARE_TEXT, LETTERS_ARE_SECRET } Letters;
 Letters keys_letters(const Window *w);
 struct xkb_context *keys_context(void);
 void keys_take_map(struct xkb_keymap *map);
+// What each key types, for ui.KeyLayout. A change of it is a change of the look.
+bool keys_layout(uint32_t *out, size_t count);
 void keys_set_mods(Window *w, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
 void keys_set_repeat(int32_t each_second, int32_t delay_ms);
 uint32_t keys_mods(void);

@@ -35,6 +35,26 @@ int main(void) {
                 CHECK(g_count == 1u && g_got[0].a == keys[i].latin);
             }
         }
+        // What the keys type, for ui.KeyLayout: the digits are 0 to 9, then - = [ ] \ ; '. The app finds [ and ] by it.
+        static const struct { const char *name; uint32_t at, types; uint16_t code; } others[] = {
+            { "German", 15u, 0xF6u, kVK_ANSI_Semicolon }, { "German", 16u, 0xE4u, kVK_ANSI_Quote }, { "German", 13u, '+', kVK_ANSI_RightBracket },
+            { "French", 0u, '&', kVK_ANSI_1 }, { "French", 12u, '^', kVK_ANSI_LeftBracket }, { "French", 11u, '-', kVK_ANSI_Equal },
+            { "Spanish-ISO", 15u, 0xF1u, kVK_ANSI_Semicolon }, { "US", 12u, '[', kVK_ANSI_LeftBracket }, { "Russian", 12u, '[', kVK_ANSI_LeftBracket },
+        };
+        for (size_t i = 0; i < sizeof others / sizeof *others; i++) {
+            ui_shell_test_layout(layout_named(@(others[i].name)));
+            uint32_t keys[51] = { 0 };
+            CHECK(blood_ui_key_layout(g_host, keys, 50u) == 0u && blood_ui_key_layout(g_host, keys, 51u) == 1u);
+            CHECK(keys[others[i].at] == others[i].types, "%s %u: %u", others[i].name, others[i].at, keys[others[i].at]);
+            CHECK(keys[21] == (strcmp(others[i].name, "French") == 0 ? 'a' : 'q'), "%s: %u", others[i].name, keys[21]);
+            // A shortcut tells of the same key.
+            press(@"?", others[i].code, CMD);
+            CHECK(g_count == 1u && g_got[0].a == (int32_t)others[i].types, "%s: %d", others[i].name, g_got[0].a);
+        }
+        ui_shell_test_layout(layout_named(@"US"));
+        uint32_t american[51] = { 0 };
+        CHECK(blood_ui_key_layout(g_host, american, 51u) == 1u && american[50] == '=', "%u", american[50]);
+
         // Without Command a key keeps the letter it has.
         ui_shell_test_layout(layout_named(@"Russian"));
         press(@"?", kVK_ANSI_C, OPT);

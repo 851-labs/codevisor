@@ -48,6 +48,8 @@ pub struct Keymap {
     /// The titles by command, for those without keys too.
     priv names: Vec<(str, str)> = []
     priv custom: Vec<CustomKeys> = []
+    /// The keyboard that the labels are for.
+    priv layout: ui.KeyLayout = ui.KeyLayout {}
 }
 /// The keys that a person gave a command. None of them takes the usual ones away.
 priv struct CustomKeys { command: str, keys: Vec<kit.Shortcut> }
@@ -71,6 +73,14 @@ pub fn Keymap.new(all: [Command]) -> Keymap {
 
 fn Keymap.all(m: Keymap) -> [KeyRule] { m.rules.view_of() }
 
+pub fn Keymap.layout(m: Keymap) -> ui.KeyLayout { m.layout }
+/// The person has another keyboard, `View.look().keys`. The shortcuts stay, and their labels say which keys they are.
+pub fn Keymap.set_layout(mut m: Keymap, layout: ui.KeyLayout) {
+    m.layout = layout
+    for r in mut m.default_rules { r.label = r.keys.label(layout) }
+    m.build()
+}
+
 priv fn Keymap.build(mut m: Keymap) {
     m.rules.clear()
     for (id, title) in m.names {
@@ -88,7 +98,7 @@ priv fn Keymap.build(mut m: Keymap) {
                 for place in places {
                     let keys = choice.keys[i].clone()
                     m.rules.push(KeyRule {
-                        command: id.clone(), title: title.clone(), label: keys.label(), keys: move keys
+                        command: id.clone(), title: title.clone(), label: keys.label(m.layout), keys: move keys
                         context: place.clone(), key_index: i, is_custom: true
                     })
                 }

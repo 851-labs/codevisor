@@ -97,8 +97,14 @@ priv fn key_code(name: str) -> i32 fails { std.Malformed } {
                 if n < 1 || n > 12 { fail std.Malformed { at: 0 } }
                 return ui.engine.HOST_KEY_F1 + n.to_i32() - 1
             }
-            if name.len() != 1 { fail std.Malformed { at: 0 } }
-            name.byte(0).to_i32()
+            // A letter, such as ö for a German keyboard.
+            let code: i32 = 0
+            for c in name.chars() {
+                if code != 0 { fail std.Malformed { at: 0 } }
+                code = c.to_i32()
+            }
+            if code == 0 { fail std.Malformed { at: 0 } }
+            code
         }
     }
 }

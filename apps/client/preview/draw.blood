@@ -41,8 +41,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.key_first(.Escape, ui.Mods {}, .Close)
         v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
         if g.stage is .Image(_, _, .Inspect, _) {
+            // + is the same key (`ui.KeyLayout`).
             v.key_first(.Char { ch: '=' }, ui.Mods { cmd: true }, .Zoom(.In))
-            v.key_first(.Char { ch: '+' }, ui.Mods { cmd: true }, .Zoom(.In))
             v.key_first(.Char { ch: '-' }, ui.Mods { cmd: true }, .Zoom(.Out))
             v.key_first(.Char { ch: '0' }, ui.Mods { cmd: true }, .Zoom(.Fit))
         }

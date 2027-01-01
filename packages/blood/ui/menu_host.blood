@@ -556,6 +556,7 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
         w.menus.token += 1
         let token = w.menus.token
         let ui.HostAsk { kind, wire, choices, from, key, nodes } = ask
+        if kind is .Popup(_) | .Bar { wire = ui.menu_on(wire, w.slab.v.look.keys) }
         let offer = Offer.take(move choices, mut msgs)
         match kind {
             .Popup(style) => {
@@ -577,7 +578,7 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
                 if open.later(key) is .Some(at) {
                     let shift = open.join(move offer)
                     let items = std.bytes.Bytes.new()
-                    ui.encode_nodes(nodes, shift, mut items)
+                    ui.encode_nodes(nodes, shift, w.slab.v.look.keys, mut items)
                     let all = std.bytes.Bytes.new()
                     all.push_u32_le(at)
                     all.push_bytes(items.view_of())

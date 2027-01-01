@@ -34,6 +34,7 @@ priv fn State.ask_for_main(s: State, raised: u64, mut sh: ui.app.Shell<WindowId,
     sh.raised(raised)
 }
 pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
+    s.watch_keyboard(mut v)
     if id is .Call { s.draw_call_window(mut v); return }
     if id is .Pane(key) { s.draw_pane_window(key, mut v); return }
     if id is .Viewer(key) { s.draw_viewer(key, mut v); return }

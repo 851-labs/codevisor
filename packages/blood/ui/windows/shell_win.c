@@ -1052,6 +1052,13 @@ static int32_t win_vk_base_scalar(uint32_t vk) {
     return ui_win_mapvk_char_to_scalar((uint32_t)MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR));
 }
 
+// The key of a shortcut. An accent that waits for its letter stands for itself, and Ö is ö.
+static int32_t win_vk_chord_scalar(uint32_t vk) {
+    int32_t key = win_vk_base_scalar(vk);
+    if (key == 0) key = ui_win_mapvk_char_to_scalar((uint32_t)MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) & 0x7FFFFFFFu);
+    return key > 127 ? (int32_t)(uint16_t)(uintptr_t)CharLowerW((LPWSTR)(uintptr_t)(uint16_t)key) : key;
+}
+
 static inline void win_clear_pending_char(WinShell *s) {
     s->pending_char_key = 0;
     s->pending_char_sc = 0;
@@ -2456,6 +2463,10 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             signal_wake(s);
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
+        case WM_INPUTLANGCHANGE:
+            look_changed(s);
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+
         case WM_THEMECHANGED:
         case WM_SYSCOLORCHANGE:
         case WM_DWMCOLORIZATIONCOLORCHANGED:
@@ -2718,7 +2729,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             // Emit Cmd/Ctrl/Alt chords as EV_KEY (matching macOS); skip AltGr text and Alt+Numpad entry.
             if (!altgr && (mods & (UI_MOD_CMD | UI_MOD_CTRL | UI_MOD_OPT)) != 0u
                 && !win_is_alt_numpad(vk, mods, altgr)) {
-                int32_t ch = win_vk_base_scalar(vk);
+                int32_t ch = win_vk_chord_scalar(vk);
                 if (ch != 0) {
                     win_clear_pending_char(s);
                     (void)push_event_shell(s, (HostEvent){

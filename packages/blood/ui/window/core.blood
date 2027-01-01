@@ -885,11 +885,25 @@ priv fn begin_host_dispatch<Msg: std.Clone>(
     (true, move drv, move pump)
 }
 
+/// `UI_MOD_SHIFT`.
+priv const SHIFT_BIT: u32 = 2
+/// The key of a shortcut as shortcuts are written, whatever the person's keyboard types there. See `ui.KeyLayout`.
+@budget(max_heap_allocs: 0)
+priv fn as_written<Msg>(w: ui.Scene<Msg>, ev: HostEvent) -> HostEvent {
+    let mods = mac_mods(ev.mods)
+    let is_shortcut = (ev.kind == EV_KEY || ev.kind == EV_KEY_UP) && (mods.cmd || mods.ctrl || mods.opt)
+    if !is_shortcut || ev.a <= HOST_KEY_SPACE || ev.a >= HOST_KEY_UP { return ev }
+    let key = w.slab.v.look.keys.sign(ev.a.to_u32(), mods.shift)
+    // ⌘+ is ⌘=, whether + needs Shift there or not.
+    HostEvent { a: key.to_i32(), mods: if key == '=' { ev.mods & (0xFFFF_FFFF ^ SHIFT_BIT) } else { ev.mods }, ..ev }
+}
+
 /// Internal to `packages/blood/ui`: decodes and starts `InputDriver` for a hostless `HostEvent`.
 fn begin_hostless_dispatch<Msg: std.Clone>(
     mut w: ui.Scene<Msg>,
     ev: HostEvent,
 ) -> (bool, InputDriver, Pump<Msg>) {
+    let ev = as_written(w, ev)
     let decoded: Option<ui.Input> = if ev.kind == EV_KEY_UP || ev.kind == EV_MODS {
         .None
     } else {
@@ -917,6 +931,7 @@ priv fn route_start_dispatch<Msg: std.Clone>(move d: RouteDriver, sh: ui.Window,
         return (move d, .Done)
     }
     w.host_clip = .Local
+    d.ev = as_written(w, d.ev)
     if d.ev.kind == EV_MENU { fetch_answers(mut w, sh.core.host_handle(), d.ev) }
     if d.ev.kind == EV_DROP { fetch_drop(mut w, sh.core.host_handle(), d.ev) }
     let decoded: Option<ui.Input> = if d.ev.kind == EV_KEY_UP || d.ev.kind == EV_MODS {

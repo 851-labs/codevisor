@@ -11,6 +11,8 @@ pub struct OppositeAppearance { pub foreground: ui.Color, pub glass_tint: Option
 @derive(Copy)
 pub struct Palette {
     pub dark: bool
+    /// The person's keyboard, for the labels of shortcuts.
+    pub keys: ui.KeyLayout = ui.KeyLayout {}
     /// The color that labels, fills and lines are mixed from, at full strength. See `Palette.ink`.
     pub foreground: ui.Color
     /// labelColor and the three weaker ones.

@@ -704,7 +704,7 @@ priv fn menu_push_text(mut out: std.bytes.Bytes, text: str) {
 /// `MENU_TAG_SUBMENU_END` bytes after `m.nodes` without mutating `m` so the emitted wire stream
 /// is always balanced and valid for `decode_menu`.
 pub fn Menu.encode<Msg>(m: ui.Menu<Msg>, mut out: std.bytes.Bytes) {
-    encode_nodes(m.nodes.view_of(), 0u32, mut out)
+    encode_nodes(m.nodes.view_of(), 0u32, ui.KeyLayout {}, mut out)
     let rem: u8 = m.depth
     while rem > 0u8 {
         out.push_byte(ui.MENU_TAG_SUBMENU_END)
@@ -722,8 +722,18 @@ priv fn menu_color_flags(tint: Option<ui.MenuTint>, under: Option<ui.MenuTint>) 
     ui.MENU_FLAG_TINTED | if under is .Some(_) { ui.MENU_FLAG_UNDER } else { 0u8 }
 }
 
-/// The wire of `nodes`. Their ids go up by `shift`, for what joins a menu that is open.
-fn encode_nodes(nodes: [ui.MenuNode], shift: u32, mut out: std.bytes.Bytes) {
+/// The same menu for the person's keyboard, which may have another key for a sign.
+fn menu_on(move wire: std.bytes.Bytes, keys: ui.KeyLayout) -> std.bytes.Bytes {
+    if keys == (ui.KeyLayout {}) { return move wire }
+    let .Ok(nodes) = (try decode_menu(wire.view_of())) else { return move wire }
+    let out = std.bytes.Bytes.new()
+    encode_nodes(nodes, 0, keys, mut out)
+    out
+}
+
+/// The wire of `nodes`, with their shortcuts on the keyboard `keys`. Their ids go up by `shift`, for what joins a menu that
+/// is open.
+fn encode_nodes(nodes: [ui.MenuNode], shift: u32, keys: ui.KeyLayout, mut out: std.bytes.Bytes) {
     out.clear()
     out.push_byte(ui.MENU_WIRE_VERSION)
     let i: u64 = 0u64
@@ -748,7 +758,7 @@ fn encode_nodes(nodes: [ui.MenuNode], shift: u32, mut out: std.bytes.Bytes) {
                 out.push_u16_le(label.len().to_u16())
                 out.push_str(label)
                 if valid_chord is .Some(c) {
-                    out.push_u32_le(c.key_code)
+                    out.push_u32_le(keys.printed(c.key_code))
                     out.push_u16_le(c.mods & MENU_MODS_MASK)
                 }
                 if !symbol.is_empty() { menu_push_text(mut out, symbol) }

@@ -485,6 +485,8 @@ static NSMenu *read_menu(Wire *w, NSString *title, uint64_t host, uint32_t kind,
             item.tag = number;
             item.state = (flags & 2) ? NSControlStateValueOn : NSControlStateValueOff;
             if (flags & 4) {
+                // The app says itself which key it is on this keyboard.
+                item.allowsAutomaticKeyEquivalentLocalization = NO;
                 item.keyEquivalent = menu_key(wire_number(w, 4));
                 uint32_t mods = wire_number(w, 2);
                 item.keyEquivalentModifierMask = ((mods & 1) ? NSEventModifierFlagShift : 0) | ((mods & 2) ? NSEventModifierFlagOption : 0)

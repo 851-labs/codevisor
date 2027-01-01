@@ -19,6 +19,11 @@ fn State.watch_region(s: State, mut v: ui.View<Msg>) {
         if r != s.commands.keyboard && s.has(r) && v.focus_within(r.id()) { return v.tell(.Went(r)) }
     }
 }
+/// Tells when the person types on a keyboard with other keys, such as a German one. The window with the keyboard knows.
+fn State.watch_keyboard(s: State, mut v: ui.View<Msg>) {
+    let look = v.look()
+    if look.key && look.keys != s.commands.keymap.layout() { v.tell(.Keyboard(look.keys)) }
+}
 /// Whether the region shows, so that the keyboard can go there.
 fn State.has(s: State, r: Region) -> bool {
     match r {

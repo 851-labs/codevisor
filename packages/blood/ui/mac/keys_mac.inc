@@ -34,27 +34,82 @@ static uint32_t chord_key(NSEvent *e) {
     return ch >= 'A' && ch <= 'Z' ? ch + 32u : ch;
 }
 
+// The layout that the person types with, also below an input method such as Japanese.
+static NSData *current_layout(void) {
+#ifdef UI_METAL_TEST
+    if (g_test_layout) return g_test_layout;
+#endif
+    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+    if (!source) return nil;
+    NSData *layout = (__bridge NSData *)TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+    CFRelease(source);
+    return layout;
+}
+// What a key types there with the modifiers of `state`, in Carbon's bits. An accent stands for itself.
+static uint32_t key_types(NSData *layout, uint16_t code, UInt32 state) {
+    UInt32 dead = 0;
+    UniChar out[8];
+    UniCharCount n = 0;
+    (void)UCKeyTranslate(layout.bytes, code, kUCKeyActionDown, state >> 8, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask,
+                         &dead, 8, &n, out);
+    return first_scalar([NSString stringWithCharacters:out length:n]);
+}
+
 // The letter a key types past input methods. An accent that waits for its letter stands for itself.
 static uint32_t plain_letter(NSEvent *e) {
     uint32_t ch = first_scalar(e.characters);
-    if (ch != 0u) return ch;
-    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
-    if (!source) return 0u;
-    CFDataRef layout = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
-    if (layout) {
-        NSEventModifierFlags flags = e.modifierFlags;
-        UInt32 dead = 0, state = 0;
-        if ((flags & NSEventModifierFlagShift) != 0) state |= shiftKey >> 8;
-        if ((flags & NSEventModifierFlagOption) != 0) state |= optionKey >> 8;
-        if ((flags & NSEventModifierFlagCapsLock) != 0) state |= alphaLock >> 8;
-        UniChar out[8];
-        UniCharCount n = 0;
-        (void)UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(layout), e.keyCode, kUCKeyActionDown, state,
-                             LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 8, &n, out);
-        ch = first_scalar([NSString stringWithCharacters:out length:n]);
+    NSData *layout = ch != 0u ? nil : current_layout();
+    if (!layout) return ch;
+    NSEventModifierFlags flags = e.modifierFlags;
+    return key_types(layout, e.keyCode, ((flags & NSEventModifierFlagShift) != 0 ? shiftKey : 0)
+        | ((flags & NSEventModifierFlagOption) != 0 ? optionKey : 0) | ((flags & NSEventModifierFlagCapsLock) != 0 ? alphaLock : 0));
+}
+
+// The keys in the order of ui.KEY_PLACES in ../key_layout.blood.
+static const uint8_t g_key_places[] = {
+    kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0,
+    kVK_ANSI_Minus, kVK_ANSI_Equal, kVK_ANSI_LeftBracket, kVK_ANSI_RightBracket, kVK_ANSI_Backslash, kVK_ANSI_Semicolon,
+    kVK_ANSI_Quote, kVK_ANSI_Comma, kVK_ANSI_Period, kVK_ANSI_Slash, kVK_ANSI_Grave,
+    kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_E, kVK_ANSI_R, kVK_ANSI_T, kVK_ANSI_Y, kVK_ANSI_U, kVK_ANSI_I, kVK_ANSI_O, kVK_ANSI_P,
+    kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_D, kVK_ANSI_F, kVK_ANSI_G, kVK_ANSI_H, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L,
+    kVK_ANSI_Z, kVK_ANSI_X, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_B, kVK_ANSI_N, kVK_ANSI_M,
+    kVK_ISO_Section, kVK_JIS_Yen, kVK_JIS_Underscore,
+};
+enum { KEY_PLACES = sizeof g_key_places };
+_Static_assert(KEY_PLACES == 50, "ui.KEY_PLACES");
+
+// A window for captures has an American keyboard on every Mac, or the one that MISO_KEYBOARD names, such as German.
+static NSData *captured_layout(void) {
+    const char *name = getenv("MISO_KEYBOARD");
+    if (!name) return nil;
+    NSString *wanted = [@"com.apple.keylayout." stringByAppendingString:@(name)];
+    for (id one in (NSArray *)CFBridgingRelease(TISCreateInputSourceList(NULL, true))) {
+        TISInputSourceRef source = (__bridge TISInputSourceRef)one;
+        if (![(__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID) isEqualToString:wanted]) continue;
+        return (__bridge NSData *)TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
     }
-    CFRelease(source);
-    return ch;
+    return nil;
+}
+
+// With Command down where a layout has other letters then, as in chord_key().
+uint64_t blood_ui_key_layout(uint64_t host, uint32_t *out, uint64_t count) {
+    BORROW_SHELL(s, host);
+    if (!s || !out || count <= KEY_PLACES || ![NSThread isMainThread]) return 0;
+    bool captured = s->headless || getenv("MISO_BACKGROUND") != NULL;
+#ifdef UI_METAL_TEST
+    captured = captured && !g_test_layout;
+#endif
+    NSData *layout = captured ? captured_layout() : current_layout();
+    if (!layout) return 0;
+    out[KEY_PLACES] = 0u;
+    for (size_t i = 0u; i < KEY_PLACES; i++) {
+        uint32_t ch = key_types(layout, g_key_places[i], cmdKey);
+        if (ch <= 32u || ch == 127u) ch = key_types(layout, g_key_places[i], 0);
+        out[i] = ch <= 32u || ch == 127u ? 0u : ch >= 'A' && ch <= 'Z' ? ch + 32u : ch;
+        if (out[KEY_PLACES] == 0u && key_types(layout, g_key_places[i], shiftKey) == '+') out[KEY_PLACES] = out[i];
+    }
+    s->keyboard_type = LMGetKbdType();
+    return 1;
 }
 
 static bool event_is_close_key(NSEvent *e) { return chord_key(e) == 'w'; }

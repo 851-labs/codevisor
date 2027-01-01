@@ -47,6 +47,8 @@ pub struct Window {
     /// Internal to `packages/blood/ui`: skips `core.encode` in `Backend.present` while inside
     /// `Scene.step_host_deferred` or `Scene.step_host_with_deferred`.
     priv defer_encode: bool = false
+    /// From `Window.set_own_keys`.
+    priv own_keys: Vec<ui.KeyChord> = []
     /// True when the latest onscreen `present_frame` carried bit 0 (`active`); unaffected by offscreen submits.
     priv last_onscreen_active: bool = false
     /// True when the latest caller-driven onscreen present requested `active` ticks.
@@ -229,11 +231,16 @@ const AROUND: ui.Size = ui.Size { w: 64.0, h: 60.0 }
 
 /// Command chords that this window answers itself, although the menu bar has items with the same keys.
 pub fn Window.set_own_keys(mut sh: ui.Window, chords: [ui.KeyChord]) -> bool needs { ui.WindowHost } {
+    sh.own_keys = chords.to_vec()
+    sh.tell_own_keys(sh.key_layout())
+}
+/// Again for another keyboard: the host compares what its keys type.
+fn Window.tell_own_keys(sh: ui.Window, keys: ui.KeyLayout) -> bool needs { ui.WindowHost } {
     let packed: Vec<u32> = []
-    for c in chords {
+    for c in sh.own_keys {
         let m = c.mods.to_u32()
         // The host counts Command first: Command, Shift, Option, Control.
-        packed.push(c.key_code | ((m >> 3 & 1u32) | (m & 1u32) << 1 | (m >> 1 & 1u32) << 2 | (m >> 2 & 1u32) << 3) << 24)
+        packed.push(keys.typed(c.key_code) | ((m >> 3 & 1u32) | (m & 1u32) << 1 | (m >> 1 & 1u32) << 2 | (m >> 2 & 1u32) << 3) << 24)
     }
     ui.WindowHost.set_own_keys(sh.core.host_handle(), packed.view_of()) == 1
 }

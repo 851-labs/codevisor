@@ -1,0 +1,75 @@
+/// The shortcuts on keyboards whose keys type other signs than an American one.
+namespace client.window
+
+/// What the keys of a layout type without Shift, and the one that types + with it, as in `ui/key_layout_tests.blood`.
+priv fn layout(signs: str, letters: str, more: str, plus: u32) -> ui.KeyLayout {
+    let typed: Vec<u32> = []
+    for part in [signs.clone(), letters.clone(), more.clone()] {
+        for ch in part.chars() { typed.push(ch.to_u64().to_u32()) }
+    }
+    while typed.len() < ui.KEY_PLACES { typed.push(0) }
+    typed.push(plus)
+    ui.KeyLayout.of(typed.view_of())
+}
+priv fn german() -> ui.KeyLayout { layout("1234567890ß´ü+#öä,.-<", "qwertzuiopasdfghjklyxcvbnm", "^", 0) }
+priv fn french() -> ui.KeyLayout { layout("&é\"'(§è!çà)-^$$`mù;:=<", "azertyuiopqsdfghjklwxcvbn,", "@", '=') }
+priv fn japanese() -> ui.KeyLayout { layout("1234567890-^@[];:,./`", "qwertyuiopasdfghjklzxcvbnm", "§¥_", ';') }
+
+/// Presses the key that types `key`, as the system tells it.
+priv fn press_key(mut d: kit.testing.TestWindow<Page, Msg>, key: u32, mods: u32) {
+    d.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: key.to_i32(), b: 0, t_ns: d.scene.now_ns })
+    rest(mut d)
+}
+priv fn window_on(keys: ui.KeyLayout) -> kit.testing.TestWindow<Page, Msg> {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.scene.set_look(ui.Look { keys, ..ui.Look.standard(false) })
+    rest(mut d)
+    assert d.page.state.commands.keymap.layout() == keys
+    d
+}
+
+test "every command keeps a key of its own on a German, a French and a Japanese keyboard" {
+    let map = Commands.new().keymap
+    for keys in [german(), french(), japanese()] {
+        // A sign, and the key that it is on.
+        let signs: Vec<(u32, u32)> = []
+        for c in Command.values() {
+            for one in map.keys_of(c.id()) {
+                for chord in one.chords() {
+                    let .Char { ch } = chord.key else { continue }
+                    let key = keys.typed(ch)
+                    assert keys.sign(key, chord.mods.shift) == ch
+                    assert signs.all({ s => s.1 != key || s.0 == ch })
+                    signs.push((ch, key))
+                }
+            }
+        }
+        assert signs.len() > 30
+    }
+}
+test "Back is ⌘Ö in Germany, and its button says so" {
+    let d = window_on(german())
+    open_workspace(mut d, "Chart token spend per model")
+    open_workspace(mut d, "Add skin tones to the picker")
+    press_key(mut d, 'ö', 1)
+    assert d.page.state.title() == "Chart token spend per model"
+    press_key(mut d, 'ä', 1)
+    assert d.page.state.title() == "Add skin tones to the picker"
+    // Back has Alt and an arrow before it on a PC.
+    let shown = d.page.state.commands.keymap.label(Command.PreviousRow.id())
+    assert shown == kit.key_symbols("shift+cmd+[", german()) && shown.contains("Ö")
+    // The menu bar was sent again with it.
+    assert d.page.state.commands.menu_bar.says.contains(shown)
+}
+test "a digit chooses its tab in France, without Shift" {
+    let d = window_on(french())
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
+    rest(mut d)
+    let first = d.page.state.title()
+    press_key(mut d, 'é', 1)
+    assert d.page.state.title() != first
+    // The second tab is a terminal, whose program has Ctrl with a digit on a PC.
+    press_key(mut d, '&', if std.os.macos() { 1 } else { 3 })
+    assert d.page.state.title() == first
+    assert d.page.state.commands.keymap.label(Command.Tab1.id()).ends_with("1")
+}

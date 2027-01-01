@@ -536,6 +536,9 @@ pub extern service WindowHost {
     fn release_image(host: u64, id: u64) -> u64 = "blood_ui_image_release"
     /// Fills `colors` with the system's colors and returns the flags of `ui.Look` (macOS).
     fn look(host: u64, mut colors: [f32]) -> u64 = "blood_ui_look"
+    /// Fills `keys` with what the keys of the person's keyboard type, for `ui.KeyLayout.of`, and returns 1. 0 without a
+    /// keyboard to ask. A change is a change of the look.
+    fn key_layout(host: u64, mut keys: [u32]) -> u64 = "blood_ui_key_layout"
     /// 0 follows the system's appearance, 1 stays light, 2 stays dark (macOS).
     fn set_appearance(host: u64, mode: u64) -> u64 = "blood_ui_set_appearance"
     /// Opens the menu in `menu` (the wire of `menu.blood`) during the next poll. Frames keep coming while

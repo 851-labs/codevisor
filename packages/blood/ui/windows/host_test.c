@@ -13,6 +13,19 @@ extern void blood_windows_wake(void);
 #include "caret_win.h"
 
 #include "touch_win.h"
+// What ui.KeyLayout hears of a German keyboard, in this thread alone.
+static void test_key_layout(uint64_t host) {
+    HKL before = GetKeyboardLayout(0), german = LoadKeyboardLayoutW(L"00000407", KLF_NOTELLSHELL);
+    if (!german || !ActivateKeyboardLayout(german, 0))
+        return;
+    uint32_t keys[51] = {0};
+    assert(blood_ui_key_layout(host, keys, 50) == 0);
+    if (blood_ui_key_layout(host, keys, 51)) {
+        assert(keys[0] == '1' && keys[15] == 0xF6 && keys[16] == 0xE4 && keys[13] == '+' && keys[21] == 'q');
+        assert(keys[50] == 0); // + is a key of its own there.
+    }
+    ActivateKeyboardLayout(before, 0);
+}
 static void test_layout_text(uint64_t host, HWND hwnd) {
     // Only the test thread's keyboard state changes. Windows delivers the
     // translated character separately from the physical key on both layouts.
@@ -532,6 +545,7 @@ int main(void) {
     assert(presses == 3); // Invoke, Select and Expand. No press for a no-op, disabled or stale item.
     assert(typed && moved && refreshed && asked_for_menu);
     test_layout_text(host, hwnd);
+    test_key_layout(host);
 
     // Runner.rest pumps once for all windows. Each window drains its own events later.
     for (int live = 0; live < 2; ++live) {
