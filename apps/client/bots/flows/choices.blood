@@ -4,6 +4,10 @@ fn Form.model_menu(f: Form, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
     if f.models is .Ready(models) {
         for i in 0..models.len() {
+            if i == 0 || models[i].harness != models[i - 1].harness {
+                let title = models[i].harness_name
+                menu.header(if title.is_empty() { models[i].harness } else { title })
+            }
             menu.item(models[i].title, .Editor(.Choose(.Model, "$i")))
             menu.checked(i == f.model)
         }

@@ -31,7 +31,8 @@ fn models(reply: api.Reply) -> Result<Vec<client.workspaces.BotModel>, api.Failu
             for option in options {
                 out.push(client.workspaces.BotModel {
                     harness: h.id.clone(), option: config.id.clone(), value: option.value.clone()
-                    title: "${h.name} · ${option.name}", parameters: params.clone()
+                    harness_name: h.name.clone(), title: option.name.clone(), parameters: params.clone()
+                    is_current: config.current_value == option.value
                 })
             }
         }

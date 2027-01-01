@@ -68,13 +68,18 @@ priv fn State.target(mut s: State, machine: client.workspaces.MachineId) {
 }
 fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
     if s.editor is .Queued(_) | .Saving(_, _) { return }
+    if s.editor is .Failed(f, _) && f.action is .Edit && e is .Name(_) | .Customize | .Retry {
+        let form = f.clone()
+        if e is .Retry && form.valid() { s.editor = .Queued(move form); return }
+        s.editor = .Editing(move form)
+    }
     if s.editor is .Loading(f) && e is .Category(category) {
         let form = f.clone()
         form.appearance = .Customizing(form.look.clone(), category)
         s.editor = .Loading(move form)
         return
     }
-    if s.editor is .Loading(f) && f.action is .New && e is .Name(text) {
+    if s.editor is .Loading(f) && e is .Name(text) {
         let form = f.clone()
         form.name = text.clone()
         s.editor = .Loading(move form)

@@ -29,6 +29,15 @@ test "a late error cannot replace a newer save and a refusal keeps the edited na
     }
     assert s.editor is .Failed(f, why) && f.name == "Reed" && why == "Name taken"
     assert client.mascot.palette("future") == client.mascot.palette("sunny")
+    let cmds = ui.Cmds.new<Msg>()
+    s.edit(.Retry, mut cmds)
+    assert s.editor is .Queued(next) && next.name == "Reed"
+    s.sent(.Save, core.RequestId.new(3))
+    s.answer(client.workspaces.BotEvent {
+        id: core.RequestId.new(3), answer: .Saved(.Err(.Refused { status: 409, message: "Name taken" }))
+    })
+    s.edit(.Name("Blue"), mut cmds)
+    assert s.editor is .Editing(edited) && edited.name == "Blue" && edited.look.color == "future"
 }
 
 test "restore keeps the last bot from an offline machine and omits other empty machines" {
@@ -102,4 +111,28 @@ test "new and fork use the chosen effort and never send it to a model that lacks
     form.choose(.Model, "1")
     let .Fork(_, switched) = form.request() else { return assert false }
     assert switched.config_selections is .Some(data) && !data.contains("effort")
+}
+
+test "the current model belongs to the selected machine's first available harness" {
+    let id = core.RequestId.new(4)
+    let s = State.new()
+    s.editor = .Loading(Form {
+        machine: client.workspaces.MachineId { text: "one" }, action: .New, models: .Waiting(id)
+        look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    })
+    let cmds = ui.Cmds.new<Msg>()
+    s.edit(.Name("Ink"), mut cmds)
+    let first = client.workspaces.BotModel { harness: "a", option: "model", value: "one", title: "One" }
+    let current = client.workspaces.BotModel { value: "two", title: "Two", is_current: true, ..first.clone() }
+    let other = client.workspaces.BotModel { harness: "b", ..current.clone() }
+    s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok([first, current, other])) })
+    assert s.editor is .Loading(f) && f.model == 1 && f.name == "Ink"
+    s.edit(.Target(client.workspaces.MachineId { text: "two" }), mut cmds)
+    s.sent(.Models, core.RequestId.new(5))
+    s.answer(client.workspaces.BotEvent { id, answer: .Models(.Ok([])) })
+    assert s.editor is .Loading(g) && g.models is .Waiting(_) && g.model == 0
+    s.answer(client.workspaces.BotEvent { id: core.RequestId.new(5), answer: .Models(.Ok([])) })
+    assert s.editor is .Loading(h) && h.models is .Failed(_) && h.name == "Ink"
+    s.edit(.Retry, mut cmds)
+    assert s.editor is .Loading(again) && again.models is .Needed && again.name == "Ink"
 }

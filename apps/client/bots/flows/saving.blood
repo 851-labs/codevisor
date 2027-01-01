@@ -83,9 +83,13 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
         }
         .Models(answer) => if f.models is .Waiting(id) && id == event.id {
             match move answer {
-                .Ok(models) => f.models = if models.is_empty() {
-                    .Failed("No signed-in harness with available models on this machine.")
-                } else { .Ready(move models) }
+                .Ok(models) => if models.is_empty() {
+                    f.models = .Failed("No signed-in harnesses on this machine.")
+                } else {
+                    let harness = models[0].harness
+                    f.model = models.find_index({ m => m.harness == harness && m.is_current }) ?? 0
+                    f.models = .Ready(move models)
+                }
                 .Err(why) => f.models = .Failed(why.message())
             }
         }
