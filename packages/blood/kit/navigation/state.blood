@@ -375,3 +375,11 @@ pub fn State.tooltips(s: State, now: u64) -> Vec<(ui.Id, str)> {
     }
     out
 }
+
+/// Refresh an existing second line without reflowing the list. Ignore stale positions after a move.
+pub fn State.replace_subtitle(mut s: State, at: u64, id: str, move words: str) {
+    if at >= s.items.len() || s.items[at].id != id || words.is_empty() || s.items[at].subtitle.is_empty() { return }
+    let slot = s.layout.index.get_cloned(id) ?? return
+    s.items[at].subtitle = words.clone()
+    s.layout.slots[slot].item.subtitle = move words
+}

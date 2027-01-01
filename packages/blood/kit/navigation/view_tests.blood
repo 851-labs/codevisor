@@ -573,3 +573,21 @@ test "the folder of a group opens bit by bit under its own name, from one end to
     d.advance_ms(1200)
     assert icon_in(d, "projects") == "Projects 1.0"
 }
+
+test "a colored status and its secondary details share a single selectable row" {
+    let row = Item {
+        height: 42.0, subtitle: "Needs Input · docs · branch", subtitle_prefix: .Some(("Needs Input", .Orange))
+        ..Item.new("review", "Review documents", .Doc)
+    }
+    let d = desk(listed([row], ""))
+    d.click_at(90.0, top_of(d, "review") + 30.0)
+    assert d.page.list.selected() == .Some("review")
+}
+
+test "an elapsed time refresh updates the slot and the item without touching a new neighbor" {
+    let list = listed([Item { height: 42.0, subtitle: "1s", ..Item.new("timer", "Running", .None) }], "timer")
+    list.replace_subtitle(0, "timer", "2s")
+    list.replace_subtitle(0, "gone", "3s")
+    assert list.item("timer") is .Some(row) && row.subtitle == "2s"
+    assert list.items()[0].subtitle == "2s"
+}

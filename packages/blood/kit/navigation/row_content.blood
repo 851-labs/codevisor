@@ -86,9 +86,19 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         let at = TextLine {
             x: start + kit.TEXT_FIELD_INSET, y: line + 0.5, h: SMALL_LINE_HEIGHT, font: small, color: quiet
         }
-        let seen = at.faded(l.metrics.subtitle * if mixes { t } else { 1.0 })
+        let opacity = l.metrics.subtitle * if mixes { t } else { 1.0 }
+        let seen = at.faded(opacity)
         if item.subtitle.is_empty() {
             seen.write(mut v, was.subtitle, room, .Tail)
+        } else if item.subtitle_prefix is .Some((prefix, tint)) && item.subtitle.starts_with(prefix) {
+            let ink = s.content_color(p, l, tint.color(p))
+            let width = v.measure_text(prefix, small)
+            let first = TextLine { color: ink, ..at }
+            first.faded(opacity).write(mut v, prefix, room, .Tail)
+            if width < room {
+                let rest = TextLine { x: seen.x + width, ..seen }
+                rest.write(mut v, item.subtitle[prefix.len()..].clone(), room - width, .Tail)
+            }
         } else {
             seen.write(mut v, item.subtitle, room, .Tail)
         }
