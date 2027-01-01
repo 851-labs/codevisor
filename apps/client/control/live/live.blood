@@ -83,10 +83,17 @@ priv fn connect(
     let socket = http_client.WebSocket.open(to.url, path, api.live.headers(to), 5000) ?? return false
     defer socket.close()
     if (try socket.send_text(std.json.encode(hello))) is .Err(_) { return false }
+    let splits = client.control.Splits.new()
     loop {
         let .Ok(.Text(text)) = move (try socket.next(90000)) else { return true }
         let request = client.control.read(route.machine, generation, text) ?? return true
-        let reply = perform(state, turn, replies, move request) ?? return true
+        if request.command is .Page(.NewChat(page)) && page.project_id is .Some(id) {
+            let start = worker.now_ms()
+            let projects = api.Transport.send(to, api.get_projects()).read<Vec<api.Project>>()
+            request.command = validate(id, projects, worker.now_ms().saturating_sub(start))
+        }
+        splits.check(mut request)
+        let reply = perform(state, turn, replies, mut splits, move request) ?? return true
         if (try socket.send_text(reply)) is .Err(_) { return true }
     }
 }
@@ -94,7 +101,8 @@ priv fn connect(
 /// Reads may share a window but the native query has one owner. Never queue a change behind a different layout.
 priv fn perform(
     state: std.sync.Mutex<worker.SharedState<(), Pending>>
-    turn: std.sync.Channel<()>, replies: std.sync.Channel<Answer>, move request: client.control.Request
+    turn: std.sync.Channel<()>, replies: std.sync.Channel<Answer>, mut splits: client.control.Splits
+    move request: client.control.Request
 ) -> Option<str> needs { worker.Wake, std.sys.Clock } {
     let ticket = request.ticket.clone()
     let until = worker.now_ms() + 4000
@@ -110,6 +118,7 @@ priv fn perform(
         let remaining = until.saturating_sub(worker.now_ms())
         let .Ok(answer) = move replies.recv_timeout(remaining * 1_000_000) else { return .None }
         if !matches(answer.ticket, ticket.machine, ticket.connection, ticket.id) { continue }
+        if answer.result is .Ok(context) { splits.remember(context) }
         return .Some(client.control.response(ticket.id, answer.result))
     }
 }

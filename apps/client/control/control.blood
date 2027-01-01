@@ -5,7 +5,9 @@ pub enum Command {
     Context
     Navigate(api.ClientNavigationRequest)
     Page(api.ClientPageRequest)
+    Project(str)
     Layout(api.ClientLayoutRequest)
+    Resize(api.ClientLayoutRequest, str)
     Window(Window)
     Refuse(str)
 }

@@ -32,7 +32,11 @@ Related Swift tests include [ClientControl](../../../packages/swift/CodevisorCor
 
 The window registers the same client ID and local host with each configured server. Each socket reconnects independently. Reads wait briefly for the current native query to finish. A competing edit gets a refusal so it cannot run against a later layout. The worker matches each reply by machine, connection and request ID. It discards expired work. The window applies pending navigation updates before reading commands, rejects changes under a sheet and reads the page again after the action.
 
-The server requires GUIDs for navigation. Shared GUIDs pass through. Local tab, pane and leaf keys get workspace-scoped GUIDs and resolve against the current page snapshot. A resize must still match the path and every ordered group of leaves when the page applies it. The wire format carries no orientation or revision, so a change of orientation alone with identical ordered children is indistinguishable from the original branch.
+The server requires GUIDs for navigation. Shared GUIDs pass through. Local tab, pane and leaf keys get workspace-scoped GUIDs and resolve against the current page snapshot. A resize must still match the path and every ordered group of leaves when the page applies it. Each socket remembers the direction of the splits it most recently reported. Rotating a branch without moving its children invalidates a resize until a fresh reply describes that layout. After a reconnect, read the layout again before resizing. The protocol carries no revision. After a new observation, an old command with identical arguments is indistinguishable from a fresh command.
+
+Opening New Chat in a project checks the project list of the machine that received the command. This lets a person start in a workspace without first opening Home to populate the draft picker. A missing project leaves Settings and the draft alone.
+
+Feed and Archive are pages. Swift leaves the active workspace unset on both. An archived item is absent from the editable workspace list, even when its history is visible.
 
 The fixed protocol calls the desktop platform `macos` and the mobile platform `ios`. Use the host identity and the advertised actions to decide what a connected window can do.
 
@@ -47,11 +51,10 @@ Use two isolated servers and pass the second data folder to `--also-server`. Eac
 ## Left
 
 - [ ] (M) Open a workspace, tab or pane and return to the selected chat, or to the main chat if it disappeared. Restoring the selected pane waits for client-layout and client-settings.
-- [ ] (M) Open New Chat in a project, go home, open a Settings section and dismiss it. Check that unavailable projects, sandbox machines and closed destinations leave my selection alone.
+- [ ] (S) Check that asking a sandbox machine for New Chat leaves my selection alone. New Chat, Home, Settings, missing projects and closed destinations passed on two scratch servers.
 - [ ] (M) Split, resize, move and detach panes and reorder tabs while I also close or move a tab. The scratch window kept focus and size until restart, then lost the split. Restoring it waits for client-layout and client-settings.
 - [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition.
 - [ ] (M) Keep my window unchanged during startup, setup, an open sheet or a lost connection. Check that reconnecting never repeats a command.
-- [ ] (M) Recognize Feed as the page I am looking at instead of reporting the last workspace. This waits for client-feed.
-- [ ] (M) Report my archived workspace and selected chat while keeping its layout read-only.
+- [ ] (S) Check an archived chat with history while keeping its layout read-only. An empty archive reports the right page and refuses edits.
 - [ ] (M) Rearrange a bot's splits without offering tab commands. Check the result while switching bots and while a bot editor is open.
-- [ ] (M) Refuse an old resize after I rotate a split while keeping its panes in the same order. The current request carries no orientation or layout revision.
+- [ ] (S) Check rotating a split by hand while the agent is resizing it. Keeping the same pane order after rotation is covered by the window tests. A fresh observation replaces the previous one.

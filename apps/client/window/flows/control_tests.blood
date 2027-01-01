@@ -84,7 +84,7 @@ test "the page answers a split once and refuses a resize after the same branch c
     send_request(mut d, .Layout(split.clone()))
     let .Ok(reply) = d.page.state.reached(asked("laptop", .Layout(split.clone())), true) else { assert false; return }
     let tab = reply.workspaces[i].tabs[0]
-    assert tab.panes.len() == 2 && tab.active_leaf_id == .Some(leaf)
+    assert tab.panes.len() == 2 && tab.active_leaf_id == .Some(leaf.clone())
     let .Some(branches) = tab.splits else { assert false; return }
     let resize = api.ClientLayoutRequest {
         workspace_id: id.clone(), action: .Resize(api.ClientLayoutActionResize {
@@ -94,6 +94,21 @@ test "the page answers a split once and refuses a resize after the same branch c
     }
     send_request(mut d, .Layout(resize.clone()))
     let other = branches[0].children[1][0].clone()
+    let socket = client.control.Splits.new()
+    socket.remember(reply)
+    let stale = asked("laptop", .Layout(resize.clone()))
+    socket.check(mut stale)
+    send_request(mut d, .Layout(api.ClientLayoutRequest {
+        workspace_id: id.clone()
+        action: .Move(api.ClientLayoutActionMove {
+            leaf_id: other.clone(), target_leaf_id: leaf.clone(), edge: .Bottom
+        })
+    }))
+    let rotated = d.page.state.context(machine, true)
+    let .Some(now) = rotated.workspaces[i].tabs[0].splits else { assert false; return }
+    assert now[0].children == branches[0].children && now[0].orientation != branches[0].orientation
+    assert (try d.page.state.direct(stale)) is .Err(_)
+    assert d.page.state.context(machine, true) == rotated
     send_request(mut d, .Layout(api.ClientLayoutRequest {
         workspace_id: id.clone(), action: .Detach(api.ClientLayoutActionDetach { leaf_id: other })
     }))
@@ -293,4 +308,15 @@ test "the sandbox chooser and profile sheet allow inspection but block agent cha
         rest(mut d)
         assert (try d.page.state.direct(dismiss)) is .Ok(_)
     }
+}
+
+test "opening a checked project closes Settings only after the project check succeeds" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    let settings = api.ClientPageRequestSettings { section: .Some("general") }
+    send_request(mut d, .Page(.Settings(settings)))
+    let missing = asked("laptop", .Refuse("Project is unavailable on this machine"))
+    assert (try d.page.state.direct(missing)) is .Err(_)
+    assert d.page.state.settings is .Some(_)
+    send_request(mut d, .Project("ledger"))
+    assert d.page.state.settings is .None && d.page.state.shown is .NewChat
 }
