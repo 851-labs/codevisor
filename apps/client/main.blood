@@ -175,6 +175,9 @@ priv layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts {
     fn checkpoint(chat: str, backup: str) {}
     fn catch_up(backup: str, chat: str, title: str) {}
     fn forget(key: str) {}
+    fn pause(box: str) {}
+    fn wake_requests() -> Vec<str> { [] }
+    fn reconnected(box: str) {}
     fn say(update: workspaces.MachineUpdate) {}
 }
 

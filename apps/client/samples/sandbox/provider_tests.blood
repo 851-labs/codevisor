@@ -52,3 +52,31 @@ test "a saved checkpoint carries later messages into a different chat" {
         assert all.items.len() == 3 && all.items[1] is .Prompt(p) && p.text == "More"
     }
 }
+
+test "two messages to a paused machine wait for one reconnect on the same machine" {
+    provide { Everything } {
+        let _ = client.sandboxes.SandboxSettings.request(.Restore("saved", "small"))
+        for _ in 0..20 { let _ = client.sandboxes.Sandboxes.take_events() }
+        let _ = client.sandboxes.SandboxSettings.answers()
+        let _ = client.sandboxes.SandboxSettings.request(.Pause("orchard-1"))
+        let _ = client.sandboxes.SandboxSettings.answers()
+        let chat = client.workspaces.ChatId { text: "chat-orchard-1" }
+        let _ = client.chats.Chats.send(chat, "First", [])
+        let _ = client.chats.Chats.send(chat, "Second", [])
+        let waiting = client.chats.Chats.take_events()
+        assert waiting[0].changes[0] is .Waiting(all) && all.len() == 2
+        let _ = client.sandboxes.Sandboxes.take_events()
+        let waking = client.sandboxes.SandboxSettings.answers()
+        assert waking.len() == 1 && waking[0].reply is .PowerChanged(_, .Waking)
+        assert client.chats.Chats.take_events().is_empty()
+        let _ = client.sandboxes.Sandboxes.take_events()
+        let connected = client.sandboxes.SandboxSettings.answers()
+        assert connected.len() == 1 && connected[0].reply is .PowerChanged(_, .Running)
+        let received = client.chats.Chats.take_events()
+        let prompts = [change.clone() for change in received[0].changes if change is .Item(.Prompt(_))]
+        assert prompts.len() == 2
+        let _ = client.sandboxes.SandboxSettings.request(.Load)
+        let answers = client.sandboxes.SandboxSettings.answers()
+        assert answers[0].reply is .Snapshot(a) && a.instances.len() == 2
+    }
+}

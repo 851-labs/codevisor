@@ -46,7 +46,7 @@ pub fn Size.cost(size: Size) -> str {
     pub version: Version
     pub power: Power
 }
-@derive(Copy, Eq) pub enum Power { Running, Paused }
+@derive(Copy, Eq) pub enum Power { Running, Paused, Waking }
 @derive(Eq) pub struct Account {
     pub access: Access = .Disabled
     pub providers: Vec<Provider> = []
@@ -55,10 +55,11 @@ pub fn Size.cost(size: Size) -> str {
     pub environment: Environment = Environment {}
 }
 pub enum Operation {
-    Load, Save(Account), Check(str), Apply(str), ArchiveCheck(str), Archive(str), Destroy(str)
+    Load, Save(Account), Check(str), Apply(str), Pause(str), Wake(str)
+    ArchiveCheck(str), Archive(str), Destroy(str)
     Restore(str, str), Share(str, str), Delete(str)
 }
-pub enum Reply { Snapshot(Account), Checked(Backup), Failed(str) }
+pub enum Reply { Snapshot(Account), Checked(Backup), PowerChanged(str, Power), Failed(str) }
 pub struct Answer { pub id: core.RequestId, pub reply: Reply }
 pub service SandboxSettings {
     fn request(operation: Operation) -> core.RequestId

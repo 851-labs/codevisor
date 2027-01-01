@@ -1,0 +1,30 @@
+namespace client.samples
+
+pub service SandboxPrompts {
+    fn seed(chat: str, text: str)
+    fn checkpoint(chat: str, backup: str)
+    fn catch_up(backup: str, chat: str, title: str)
+    fn forget(key: str)
+    fn pause(box: str)
+    fn wake_requests() -> Vec<str>
+    fn reconnected(box: str)
+}
+fn ChatDesk.checkpoint(mut d: ChatDesk, chat: str, backup: str) {
+    if (try d.history.get(chat)) is .Ok(history) { let _ = d.history.insert(backup.clone(), history.clone()) }
+    d.asleep.retain { m => "chat-${m.box}" != chat }
+    let _ = d.history.remove(chat)
+}
+fn ChatDesk.catch_up(mut d: ChatDesk, backup: str, chat: str, title: str) {
+    let copy = if (try d.history.get(backup)) is .Ok(history) { history.clone() }
+        else { client.chats.Chat { items: [prompt("first", title)] } }
+    let _ = d.history.insert(chat.clone(), move copy)
+}
+fn ChatDesk.reconnected(mut d: ChatDesk, box: str) {
+    let i = d.asleep.find_index({ m => m.box == box }) ?? return
+    let machine = d.asleep.remove(i) catch { std.NotFound => return }
+    for p in move machine.queued { d.deliver(client.workspaces.ChatId { text: "chat-$box" }, move p) }
+}
+fn ChatDesk.forget(mut d: ChatDesk, key: str) {
+    d.asleep.retain { m => "chat-${m.box}" != key }
+    let _ = d.history.remove(key)
+}
