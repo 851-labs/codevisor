@@ -1,0 +1,7 @@
+namespace client.window
+
+pub fn State.browser_machines(s: State) -> view client.workspaces.Snapshot { s.known }
+pub fn State.browser_showing(s: State, focused: bool) -> Option<client.browser_control.Showing> {
+    let t = s.visible_chat() ?? return .None
+    .Some(client.browser_control.Showing { machine: t.machine.clone(), chat: t.chat.clone(), focused })
+}

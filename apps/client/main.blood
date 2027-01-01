@@ -91,7 +91,7 @@ pub fn main() -> u8 {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     cloud.live.Account(account_line), cloud.live.Machines(account_line)
                     network.Native, SystemPath, local_network.Lan
-                    web_host.Live(workers.web)
+                    web_host.Live(workers.web), browser_control.Unavailable
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
                     sidebar_server.Live(workers.filing)
                     launch.live.Live(workers.startup)
@@ -134,8 +134,15 @@ pub fn main() -> u8 {
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.controls_workspace()
+                    let enabled = browser_control.Pages.available()
                     workers.run_while(folders, controls_workspace, own, testing) {
                         scope {
+                            let (line, end) = worker.open<browser_control.live.Job, browser_control.Incoming>()
+                            defer line.close(move end)
+                            let host = fork {
+                                if controls_workspace && enabled { browser_control.live.run(end, folders.profile) }
+                            }
+                            defer std.tasks.Task.cancel(move host)
                             let cloud_task = fork { run_cloud(account_end, mode, folders.profile) }
                             defer std.tasks.Task.cancel(move cloud_task)
                             while r.next(mut a, windows, { id, a, mut v =>
@@ -175,6 +182,10 @@ pub fn main() -> u8 {
                                     else if a.activation == .Active(id) { a.activation = .Away }
                                     if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
                                     let result = a.run_turn(id, mut sh, mut w, t)
+                                    if controls_workspace && enabled && id is .Main {
+                                        a.browser_host.turn(line, a.window.browser_machines(),
+                                            a.window.browser_showing(active), active && t.events > 0, resumed)
+                                    }
                                     a.window.record_drafts()
                                     for ack in move choices.take_saved() {
                                         let saved: composer.ChoiceSave = match ack.outcome {
@@ -206,6 +217,7 @@ pub fn main() -> u8 {
                             } }) {
                                 a.window.tools.look(r)
                             }
+                            a.browser_host.stop()
                             a.window.finish_layout_drags()
                             record_layouts(mut a.window, layouts)
                             record_choices(mut a.window, choices)
@@ -232,6 +244,7 @@ struct App {
     report_server: u64 = 0
     activation: Activation = .Active(.Main)
     screen: ScreenSession = .Idle
+    browser_host: browser_control.live.Window = browser_control.live.Window.new()
     browser: webview.Window = webview.Window.new()
     devices: Devices = Devices {}
     output: playback.Output = playback.Output.new()

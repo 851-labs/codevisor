@@ -1,0 +1,132 @@
+namespace client.browser_control
+
+priv fn server(name: str) -> Link {
+    Link { machine: client.workspaces.MachineId { text: name.clone() }, generation: 1 }
+}
+priv fn catalog() -> client.workspaces.Snapshot {
+    let known = client.workspaces.Snapshot {}
+    for name in ["one", "two"] {
+        let machine = server(name).machine
+        known.machines.push(client.workspaces.Machine {
+            id: machine.clone(), name: name.clone(), kind: .IMac, reach: .Online(.ThisComputer)
+        })
+        known.workspaces.push(client.workspaces.Workspace {
+            machine: machine.clone(), id: client.workspaces.WorkspaceId { text: name.clone() }, title: "Garden"
+            main_chat: .Some(client.workspaces.ChatId { text: "garden" })
+        })
+    }
+    move known
+}
+priv fn packet(link: Link, text: str) -> Incoming {
+    Incoming { link: link.clone(), packet: decode(text) ?? .Lost }
+}
+priv const OPEN: str = r#"{"type":"open","channel":"shared","sessionId":"Garden"}"#
+priv const CLOSE: str = r#"{"type":"close","channel":"shared"}"#
+priv fn data(link: Link, body: str) -> Incoming {
+    let head = r#"{"type":"data","channel":"shared"}"#
+    packet(link, "$head\n$body")
+}
+priv fn connect(link: Link) -> Incoming {
+    data(link, r#"{"id":1,"method":"Codevisor.connect","params":{"sessionId":"garden"}}"#)
+}
+priv fn command(link: Link) -> Incoming {
+    data(link, r#"{"id":"job","method":"Page.enable","params":{},"sessionId":"tab"}"#)
+}
+priv fn ready(mut r: Router, link: Link) -> Option<Call> {
+    let known = catalog()
+    r.hear(packet(link, OPEN), known, .None)
+    r.hear(connect(link), known, .None)
+    r.hear(command(link), known, .None)
+    let .Run(call) = r.commands[0] else { return .None }
+    let copy = call.clone()
+    r.out.clear()
+    r.commands.clear()
+    .Some(move copy)
+}
+
+test "a channel must connect its own chat, and cannot quit the app or switch chats" {
+    let r = Router {}
+    let link = server("one")
+    let wrong = r#"{"id":2,"method":"Codevisor.connect","params":{"sessionId":"other"}}"#
+    let quit = r#"{"id":3,"method":"Browser.close"}"#
+    let input = [packet(link, OPEN), command(link), data(link, wrong), connect(link),
+        data(link, quit), data(link, wrong)]
+    let target = Showing { machine: link.machine.clone(), chat: client.workspaces.ChatId { text: "garden" }, focused: true }
+    for p in move input { r.hear(move p, catalog(), .Some(target.clone())) }
+    assert r.commands.is_empty() && r.out.len() == 5
+    assert r.out[0].text.contains("Connect a chat") && r.out[1].text.contains("another chat")
+    assert r.out[2].text.contains(r#""available":true,"showing":true,"focused":true"#)
+    assert r.out[3].text.contains("cannot quit") && r.out[4].text.contains("already connected")
+}
+
+test "a chat on another machine does not grant access" {
+    let known = catalog()
+    let _ = known.workspaces.remove(0)?
+    let link = server("one")
+    let r = Router {}
+    let input = [packet(link, OPEN), connect(link), command(link)]
+    for p in move input { r.hear(move p, known, .None) }
+    assert r.commands.is_empty()
+    assert r.out[0].text.contains(r#""available":false"#)
+    assert r.out[1].text.contains("Connect a chat")
+}
+
+test "ticket, machine and channel incarnation all have to match before returning an answer" {
+    let r = Router {}
+    let .Some(first) = move ready(mut r, server("one")) else { assert false; return }
+    let .Some(other) = move ready(mut r, server("two")) else { assert false; return }
+    assert first.session == .Some("tab") && first.params.text == "{}"
+    r.reply(.Error(other.scope.clone(), first.ticket, "wrong machine"))
+    assert r.out.is_empty()
+    r.reply(.Result(first.scope.clone(), first.ticket, api.Json { text: "{}" }))
+    r.reply(.Error(first.scope.clone(), first.ticket, "already answered"))
+    assert r.out.len() == 1 && r.out[0].link == server("one")
+    assert r.out[0].text.contains(r#"{"id":"job","result":{}}"#)
+    r.hear(packet(server("one"), CLOSE), catalog(), .None)
+    assert r.commands[0] == .Disconnect(first.scope.clone())
+    r.commands.clear()
+    let .Some(next) = move ready(mut r, server("one")) else { assert false; return }
+    assert next.scope.serial != first.scope.serial
+    r.reply(.Event(first.scope.clone(), api.Json { text: r#"{"method":"Page.loadEventFired"}"# }))
+    r.reply(.Error(first.scope.clone(), next.ticket, "old page"))
+    assert r.out.is_empty()
+    r.reply(.Error(next.scope.clone(), next.ticket, "page gone"))
+    assert r.out.len() == 1 && r.out[0].text.contains("page gone")
+}
+
+test "socket loss cancels queued work without cancelling another server" {
+    let r = Router {}
+    let .Some(first) = move ready(mut r, server("one")) else { assert false; return }
+    let .Some(other) = move ready(mut r, server("two")) else { assert false; return }
+    r.hear(command(server("one")), catalog(), .None)
+    r.hear(Incoming { link: server("one"), packet: .Lost }, catalog(), .None)
+    assert r.commands == [.Disconnect(first.scope.clone())]
+    assert r.channels.len() == 1 && r.channels[0].scope == other.scope
+}
+
+priv layer TrialPages(log: view std.sync.Mutex<Vec<Command>>): Pages {
+    fn available() -> bool { true }
+    fn send(move command: Command) { log.with { mut events => events.push(move command) } }
+    fn take() -> Vec<Reply> { [] }
+}
+
+test "archiving a connected chat detaches its page and drops subsequent traffic" {
+    let events = std.sync.Mutex.new<Vec<Command>>([])
+    provide { TrialPages(events) } {
+        let r = Router.new()
+        let known = catalog()
+        let link = server("one")
+        let start: Vec<Incoming> = [packet(link, OPEN), connect(link), command(link)]
+        let replies = r.turn(known, .None, move start)
+        assert replies.len() == 1 && replies[0].text.contains(r#""showing":false"#)
+        let old = known.workspaces[0].clone()
+        known.workspaces.clear()
+        known.archived.push(move old)
+        let closed = r.turn(known, .None, [command(link)])
+        assert closed.len() == 1 && closed[0].text.contains(r#""type":"close""#)
+        r.stop()
+    }
+    let log = std.sync.Mutex.into_inner(move events)
+    assert log.len() == 2
+    assert log[0] is .Run(call) && log[1] == .Disconnect(call.scope.clone())
+}

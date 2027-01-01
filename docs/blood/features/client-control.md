@@ -58,6 +58,14 @@ With two scratch servers, a simulated Cloud peer on the primary server identifie
 
 After quitting and reopening the Linux client in light and dark, the agent saw the same tab order, split tree and focused pane. Closing that pane returned focus to the main chat. Old pane and tab IDs failed navigation, and the previous resize and reorder requests were refused. An archived chat kept its prompt and answer, reported `archived_workspace` and refused layout changes.
 
+### Browser host
+
+The app advertises `browser-host-v1` only with an available page adapter. Each online machine with this server feature has a socket at `/v1/browser-use/host/socket`. The open frame binds a channel to a chat. `Codevisor.connect` must name that chat. The reply reports whether the chat is available, showing or focused. A workspace chat, its child, or a bot conversation must still exist on the connected machine when the page command runs and when a reply returns.
+
+The adapter implements [Pages](../../../apps/client/browser_control/pages.blood). Keep the entire scope with every target, attachment and pending callback. A new serial distinguishes channels reopened with the same name. Return the result object or error text with the original scope and ticket. An event contains the complete notification. Disconnect must cancel work and detach that scope's pages. The host refuses app quit, discards late answers and keeps the original protocol ID separate from the page ticket.
+
+The socket and permission checks were exercised on loopback with a test adapter. The Mac page implementation must replace the unavailable layer in the live app before it registers with a server.
+
 ## Left
 
 - [x] On a single Mac display, focus a hidden window, minimize, restore, move, resize and enter or leave full screen. Fresh context matched each reply. A frame request in full screen was refused and left the display frame intact. Leaving full screen restored the requested frame.

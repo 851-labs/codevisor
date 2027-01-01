@@ -1,0 +1,103 @@
+namespace client.browser_control
+
+pub struct Showing { pub machine: client.workspaces.MachineId, pub chat: client.workspaces.ChatId, pub focused: bool }
+enum Presence { Unavailable, Background, Showing, Focused }
+struct Pending { ticket: u64, id: api.Json }
+enum Stage { Opening, Connected(Vec<Pending>) }
+struct Channel { scope: Scope, link: Link, stage: Stage = .Opening }
+pub struct Router {
+    priv channels: Vec<Channel> = []
+    priv next: u64 = 0
+    priv commands: Vec<Command> = []
+    priv out: Vec<Outgoing> = []
+}
+
+pub fn Router.new() -> Router { Router {} }
+
+priv fn Scope.permitted(s: Scope, known: client.workspaces.Snapshot) -> bool {
+    let host = known.machine(s.machine) ?? return false
+    if !(host.reach is .Online(_)) || s.chat.text.is_empty() { return false }
+    for w in known.workspaces {
+        if w.machine != s.machine { continue }
+        if w.main_chat is .Some(chat) && std.text.lower(chat.text) == s.chat.text { return true }
+        for tab in w.tabs {
+            if tab.content is .Chat { id, .. } && std.text.lower(id.text) == s.chat.text { return true }
+            if tab.children.any({ child => std.text.lower(child.id.text) == s.chat.text }) { return true }
+        }
+    }
+    for bot in known.sessions {
+        if bot.machine != s.machine { continue }
+        if std.text.lower(bot.id) == s.chat.text { return true }
+        for agent in bot.agents { if std.text.lower(agent.session) == s.chat.text { return true } }
+    }
+    false
+}
+
+fn Router.drop(mut r: Router, index: u64, notify: bool) {
+    let c = r.channels.remove(index) ?? return
+    if notify { r.out.push(Outgoing { link: c.link.clone(), text: c.scope.header("close") }) }
+    if c.stage is .Connected(_) {
+        r.commands.retain { command => !(command is .Run(call) && call.scope == c.scope) }
+        r.commands.push(.Disconnect(c.scope.clone()))
+    }
+}
+
+fn Router.hear(mut r: Router, move incoming: Incoming, known: client.workspaces.Snapshot, showing: Option<Showing>) {
+    let link = incoming.link
+    match move incoming.packet {
+        .Open(name, chat) => {
+            if r.index(link, name) is .Some(i) { r.drop(i, false) }
+            r.next += 1
+            let key = Scope {
+                machine: link.machine.clone(), channel: name.clone(), serial: r.next
+                chat: client.workspaces.ChatId { text: std.text.lower(chat) }
+            }
+            r.channels.push(Channel { scope: move key, link: link.clone() })
+        }
+        .Close(name) => if r.index(link, name) is .Some(i) { r.drop(i, false) }
+        .Lost => {
+            while r.channels.find_index({ c => c.link == link }) is .Some(i) { r.drop(i, false) }
+        }
+        .Data(name, q) => {
+            let i = r.index(link, name) ?? return
+            r.next += 1
+            r.channels[i].receive(move q, known, showing, r.next, mut r.out, mut r.commands)
+        }
+    }
+}
+
+fn Router.index(r: Router, link: Link, name: str) -> Option<u64> {
+    r.channels.find_index({ c => c.link == link && c.scope.channel == name })
+}
+
+/// Revoke before dispatch and before draining replies, even on a turn without socket input.
+pub fn Router.turn(
+    mut r: Router, known: client.workspaces.Snapshot, showing: Option<Showing>, move packets: Vec<Incoming>
+) -> Vec<Outgoing> needs { Pages } {
+    let i = r.channels.len()
+    while i > 0 {
+        i -= 1
+        let c = r.channels[i]
+        if c.stage is .Connected(_) && !c.scope.permitted(known) { r.drop(i, true) }
+    }
+    for p in move packets { r.hear(move p, known, showing) }
+    for command in move std.mem.take(mut r.commands) { Pages.send(move command) }
+    for reply in move Pages.take() { r.reply(move reply) }
+    for command in move std.mem.take(mut r.commands) { Pages.send(move command) }
+    std.mem.take(mut r.out)
+}
+
+pub fn Router.stop(mut r: Router) needs { Pages } {
+    while !r.channels.is_empty() { r.drop(r.channels.len() - 1, false) }
+    for command in move std.mem.take(mut r.commands) { Pages.send(move command) }
+    r.out.clear()
+}
+
+fn Scope.presence(s: Scope, known: client.workspaces.Snapshot, showing: Option<Showing>) -> Presence {
+    if !s.permitted(known) { return .Unavailable }
+    if showing is .Some(target) && target.machine == s.machine && std.text.lower(target.chat.text) == s.chat.text {
+        if target.focused { return .Focused }
+        return .Showing
+    }
+    .Background
+}

@@ -29,3 +29,10 @@ pub service Pages {
     fn send(move command: Command)
     fn take() -> Vec<Reply>
 }
+
+/// Platforms without a page adapter must not advertise a browser host.
+pub layer Unavailable: Pages {
+    fn available() -> bool { false }
+    fn send(move command: Command) { let _ = move command }
+    fn take() -> Vec<Reply> { [] }
+}
