@@ -38,7 +38,7 @@ pub struct State {
     priv archive: Archive = .Closed
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
-    priv expanded: Vec<client.workspaces.WorkspaceId> = []
+    priv folded_tabs: Vec<client.workspaces.WorkspaceId> = []
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
     priv groups: client.filing.Groups = client.filing.Groups.new()
@@ -66,9 +66,9 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = selection.row_id()
-    if selection is .Workspace(key) && s.expanded.contains(key) && (try s.strips.get(key)) is .Ok(strip)
+    if selection is .Workspace(key) && !s.folded_tabs.contains(key) && (try s.strips.get(key)) is .Ok(strip)
         && strip.items.len() > 1 {
-        selected = Tab { workspace: key.clone(), id: strip.active.clone() }.key()
+        selected = strip.selected(key)
     }
     let rows = s.rows(known)
     s.git.index(rows)
@@ -82,7 +82,12 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
     if s.family.revealed is .Some(old) && selection != .Workspace(old.clone()) {
         s.show(known, selection, now)
     }
-    if s.list.item(id).is_some() { s.list.select(id, now); return }
+    if s.list.item(id).is_some() {
+        if selection is .Workspace(key) && !s.folded_tabs.contains(key) && (try s.strips.get(key)) is .Ok(strip) {
+            s.list.select(strip.selected(key), now)
+        } else { s.list.select(id, now) }
+        return
+    }
     if selection is .Workspace(key) && known.workspaces.find_index({ one => one.id == key }) is .Some(index) {
         let root = index
         while root < s.family.links.len() && s.family.links[root].owner() is .Some(parent) { root = parent }
@@ -254,7 +259,7 @@ pub fn State.on(
                 }
                 return .None
             }
-            return s.target(id)
+            return s.target(id, selection)
         }
         .Some(.Renamed { id, title }) => if s.tab(id) is .Some(tab) {
             return .Some(.Tab(tab.clone(), .Rename(title.clone())))
@@ -271,7 +276,7 @@ pub fn State.on(
         .Some(.Dropped { id, group, before }) => {
             if s.tab(id) is .Some(tab) {
                 if group != .Some(Selection.Workspace(tab.workspace.clone()).row_id()) { return .None }
-                let index = s.tab_position(tab, before) ?? return .None
+                let index = s.tab_position(tab, before, known) ?? return .None
                 return .Some(.Tab(tab.clone(), .Move(index)))
             }
             s.drop(id, group, before, known)
@@ -279,8 +284,8 @@ pub fn State.on(
         }
         .Some(.Toggled(id)) => {
             if Selection.of_row(id) is .Some(.Workspace(key)) {
-                if s.expanded.contains(key) { s.expanded.retain { one => one != key } }
-                else { s.expanded.push(key.clone()) }
+                if s.folded_tabs.contains(key) { s.folded_tabs.retain { one => one != key } }
+                else { s.folded_tabs.push(key.clone()) }
                 s.show(known, selection, cmds.now())
                 return .None
             }
@@ -364,7 +369,7 @@ pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> O
     for _ in 0..n {
         at = (at + if back { n - 1 } else { 1 }) % n
         if workspaces && !(Selection.of_row(rows[at].id) is .Some(.Workspace(_))) { continue }
-        if move s.target(rows[at].id) is .Some(next) { return .Some(move next) }
+        if move s.target(rows[at].id, shown) is .Some(next) { return .Some(move next) }
     }
     .None
 }
