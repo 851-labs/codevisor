@@ -76,6 +76,7 @@ pub struct State {
     priv machine: client.workspaces.MachineId
     /// There is always one.
     priv tabs: Vec<Tab>
+    priv recent_files: RecentFiles = RecentFiles {}
     priv device: DeviceSave = .Off
     priv cards: Vec<Card> = []
     priv selected: u64 = 0
@@ -110,7 +111,7 @@ fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.T
 }
 pub fn State.new(w: client.workspaces.Workspace) -> State {
     let s = State {
-        machine: w.machine.clone(), main_chat: w.main_chat.clone()
+        recent_files: RecentFiles { root: w.root.clone() }, machine: w.machine.clone(), main_chat: w.main_chat.clone()
         id: w.id.clone(), remote: w.tabs.clone(), tabs: [Tab.remote(t) for t in w.tabs]
     }
     if s.tabs.is_empty() { s.placeholder() }

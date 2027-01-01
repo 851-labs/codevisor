@@ -210,3 +210,25 @@ test "terminal activity follows the shared pane, not a title shared by two shell
     s.reconcile(w, 3)
     assert s.tabs[1].leaves[0].header_icon(s.remote, p).status == ""
 }
+
+test "recent files survive a restart only in this checkout on this machine" {
+    let w = scratch_workspace()
+    w.root = .Some("/project")
+    let s = Layouts.read([], .None).open(w)
+    for i in 0..23 { assert s.recent_files.record("lib/$i") }
+    assert s.recent_files.record("/project/lib/5")
+    assert !s.recent_files.record("lib/5")
+    assert !s.recent_files.record("/projects/other")
+    assert !s.recent_files.record("../other")
+    assert !s.recent_files.record("dir/")
+    let json = s.device_layout() ?? return assert false
+    let reopened = State.from_layout(w, json)
+    assert reopened.recent_files.paths.len() == 20
+    assert reopened.recent_files.paths[0] == "lib/5"
+    assert reopened.recent_files.paths[1] == "lib/22"
+    w.root = .Some("/other")
+    assert State.from_layout(w, json).recent_files.paths.is_empty()
+    w.root = .Some("/project")
+    w.machine = client.workspaces.MachineId { text: "other" }
+    assert State.from_layout(w, json).recent_files.paths.is_empty()
+}

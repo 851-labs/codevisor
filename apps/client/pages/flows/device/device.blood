@@ -5,6 +5,7 @@ namespace client.pages
 @derive(std.Json) struct SavedPage {
     version: u64, machine: str, workspace: str, opened: u64, selected: str
     tabs: Vec<SavedTab>, cards: Vec<SavedCard>
+    recent_files: Option<RecentFiles> = .None
     windows: Option<Vec<SavedWindow>> = .None
 }
 @derive(std.Json) struct SavedTab {
@@ -73,6 +74,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
     }
     let record = SavedPage {
         version: 1, machine: s.machine.text.clone(), workspace: s.id.text.clone()
+        recent_files: .Some(s.recent_files.clone())
         opened: s.opened, selected: s.selected_id().to_owned(), tabs, cards, windows: .Some(windows)
     }
     .Some(std.json.encode(record))
@@ -185,6 +187,8 @@ fn State.restore(w: client.workspaces.Workspace, record: SavedPage) -> State {
         id: w.id.clone(), machine: w.machine.clone(), main_chat: w.main_chat.clone()
         remote: w.tabs.clone(), tabs: [], opened: record.opened
     }
+    s.recent_files = RecentFiles { root: w.root.clone() }
+    if record.recent_files is .Some(r) && r.root == w.root { s.recent_files = r.clone() }
     let seen: Set<str> = Set.new()
     for tab in record.tabs {
         if tab.id.is_empty() || s.index_of(tab.id) is .Some(_) { return State.new(w) }
