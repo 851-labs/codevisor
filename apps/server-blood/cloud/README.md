@@ -32,3 +32,21 @@ A normal socket close without expiry uses its close code. Shutdown takes precede
 | Any                   | Denial                                               | Release that version. Matching participants return to Candidate                                                                                                                                                                              |
 | Any                   | Detach                                               | Forget requests. Claiming returns to Candidate. Existing leases retain their deadlines                                                                                                                                                       |
 | Any                   | Leave                                                | Passive, restore any watch and release a held version                                                                                                                                                                                        |
+
+## Membership and relay connection
+
+| From                    | Input                             | To and effect                                                       |
+| ----------------------- | --------------------------------- | ------------------------------------------------------------------- |
+| Away, Joining or Member | Begin join                        | Joining(new generation). Close any old socket and drop its channels |
+| Joining                 | Matching setup completes          | Member with identity, relay resources and Dialing(Initial)          |
+| Any                     | Stale completion or worker update | Reject and release incoming resources                               |
+| Any                     | Leave or shutdown                 | Away(new generation), close any socket and drop channels            |
+| Dialing                 | Open socket                       | Greeting with the socket and the same visible standing              |
+| Greeting                | Welcome                           | Connected, allow control messages and publish the machine list      |
+| Connected               | Further welcome or presence       | Stay Connected and refresh the list                                 |
+| Any attempt             | Loss                              | Dialing(Retry), release the socket and back off                     |
+| Any attempt             | Credential refused                | Dialing(Recheck), report revoked and retry after five minutes       |
+| Any attempt             | Unsupported protocol              | Unsupported, release the socket and stop                            |
+| Any attempt             | Stop                              | End worker. Leave owns socket cleanup                               |
+
+Initial, Retry and Recheck display connecting, reconnecting and revoked respectively, including during the greeting. Only a member owns a machine list, retained across retries.
