@@ -1,0 +1,16 @@
+namespace client.media
+
+test "declared media types identify extensionless and misnamed files" {
+    assert kind("file", "IMAGE/JPEG; quality=90") == .Picture
+    assert kind("still.jpg", "video/mp4") == .Video
+    assert kind("recording", "audio/ogg") == .Audio
+    assert kind("report", "application/pdf") == .Pdf
+    assert kind("plain.png", "text/plain") == .Other
+}
+test "only the last extension determines a fallback" {
+    assert kind("poster.HEIC", "application/octet-stream") == .Picture
+    assert kind("track.wav", "") == .Audio
+    assert kind("clip.mp4.txt", "") == .Other
+    assert kind("a.png/folder", "") == .Other
+    assert kind("README", "") == .Other
+}

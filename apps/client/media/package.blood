@@ -1,0 +1,6 @@
+/// Words: a previewable file and the local copy a window asks for.
+Package {
+    name: "client.media"
+    caps: []
+    deps: [Dep { name: "core" }]
+}
