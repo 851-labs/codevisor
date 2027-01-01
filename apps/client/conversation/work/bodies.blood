@@ -15,7 +15,7 @@ enum Fetch {
 priv fn body_id(source: client.chats.Body) -> transcript.RowId {
     row_id(source.item, "body ${source.key} ${source.field} ${source.revision}")
 }
-fn body_step(source: client.chats.Body, bodies: Vec<Reading>) -> transcript.WorkStep {
+fn body_step(source: client.chats.Body, bodies: Vec<Reading>, start: str) -> transcript.WorkStep {
     let id = body_id(source)
     let name = match source.field { "rawInput" => "input", "rawOutput" => "output", _ => source.field.clone() }
     let step = transcript.WorkStep { id: .Some(id), title: "Show full $name", detail: "Loading…" }
@@ -25,7 +25,9 @@ fn body_step(source: client.chats.Body, bodies: Vec<Reading>) -> transcript.Work
             .Ask { .. } | .Loading { .. } => {}
             .Here(text) => {
                 step.title = "Show less"
-                step.detail = if text.is_empty() { "No output" } else { text.clone() }
+                step.detail = if text.is_empty() { "No output" }
+                    else if !start.is_empty() && text.starts_with("$start\n") { text[start.len() + 1..].to_owned() }
+                    else { text.clone() }
             }
             .Failed(reason) => step.detail = "$reason\nReopen to try again."
         }
