@@ -5,8 +5,6 @@
 - [ ] (M) Recover unsaved text after quitting, a crash or an update, including drafts left by the Swift app. Keep it separate from the last saved file.
 - [ ] (S) Recognize a temporary tab by its italics, keep it with a double-click and hide tab actions in tabless bot workspaces. waits for client-sidebar
 - [ ] (M) Keep my cursor, selection, undo history and unsaved text through pane moves and renames, including while the new path loads.
-- [ ] (M) Keep typing through a disconnect and retry an interrupted save on a real machine.
-- [ ] (M) Wait a second through atomic replacements, then offer Restore File for a genuinely missing document.
 - [ ] (S) Tell why draft and sent attachments are read-only.
 - [ ] (M) Reach transfers from File Actions and preview formats other than Markdown.
 

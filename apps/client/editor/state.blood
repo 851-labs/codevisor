@@ -122,7 +122,7 @@ priv fn State.written(
         }
         .Ok(.Changed) => s.sync = .CheckDisk(.StaleSave)
         .Ok(.Conflict(doc)) => s.sync = .Conflict(move doc)
-        .Err(.Unreachable { .. } | .Interrupted { .. }) => s.retry_later(mut cmds)
+        .Err(e) if e.is_for_later() => s.retry_later(mut cmds)
         .Err(e) => s.sync = .Failed(e.message())
     }
 }
@@ -208,8 +208,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 if reason is .Verify { s.sync = .Removed } else { s.vanished(mut cmds) }
                 return
             }
+            if answer is .Err(e) && e.is_for_later() && (reason is .Resume | .Verify || s.has_edits()) {
+                s.retry_later(mut cmds)
+                return
+            }
             if reason is .Resume {
-                if answer is .Err(.Unreachable { .. } | .Interrupted { .. }) { s.retry_later(mut cmds); return }
                 if answer is .Ok(.Open(doc)) && doc.writable && doc.content == s.buffer.file_text() {
                     s.written(s.history.version(), .Ok(.Saved(doc.version.clone())), mut cmds)
                     return

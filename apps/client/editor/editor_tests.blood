@@ -295,6 +295,10 @@ test "a lost save acknowledgement leaves a matching disk version clean without a
     s.on(.Event(.Written(id, .Err(.Interrupted { reason: "Disconnected" }))), mut c)
     s.on(.Poll(s.epoch), mut c)
     s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Err(.Refused { status: 503, message: "Updating" }))), mut c)
+    assert s.sync is .Offline
+    s.on(.Poll(s.epoch), mut c)
+    s.on(.Started(id), mut c)
     let disk = document("sent")
     disk.version = "next"
     s.on(.Event(.Read(id, .Ok(.Open(move disk)))), mut c)
