@@ -75,17 +75,18 @@ With two disposable servers, New Chat lists a remote checkout, keeps its name vi
 
 With a disposable Git remote and the fake agent, choosing a base branch, advancing its remote tip, then starting a new worktree produced the latest files. Restarting reopened the same conversation and checkout. Choosing No project for the next message created a scratch session without a worktree and survived another restart. Both Linux appearances were exercised.
 
-The machine, project and run location menus point back to their own controls. They use the shadow that the glass draws for the size of the menu. Adding the extra combo box shadow made the edges much darker than in Swift. When there is no room below, the pointer moves to the bottom of the menu. In both appearances, a keyboard-only switch between two scratch machines, a project and a new worktree kept the typed message intact.
+The machine, project and run location menus point back to their own controls. The glass draws one shadow at a fixed lift of 0.5 for every menu height. The Swift reference capture omits the shadow and dark edge drawn by the macOS window server. Compare these with a live popover. Eight points from the side and bottom, Linux measured 245 and 240 in light mode and 28 and 27 in dark mode. The live Mac measured 247 and 237, then 29 and 27. When there is no room below, the pointer moves to the bottom of the menu. In both appearances, a keyboard-only switch between two scratch machines, a project and a new worktree kept the typed message intact.
+
+New Chat remembers the sandbox profile together with its machine and project. A missing profile keeps Send disabled until the profile returns or you choose another target. Choosing the host explicitly restores the project’s run location. Opening New Chat after a send keeps the selected model.
 
 ## Left
 
-- [ ] (S) Match the folder and branch icons and the remaining faint shadow around the three menus to Swift. waits for client-look
+- [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
 - [ ] (S) Start New Chat from a project heading even when that project has no open workspace. waits for client-sidebar
 - [ ] (L) Recover my first message if the app stops while the machine is still creating its chat or worktree. waits for client-foundation
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
-- [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Add a folder on this Mac with the system folder chooser. waits for client-mac
 - [ ] (S) See the last recent folders while suggestions refresh, without mixing folders from two machines.
