@@ -146,3 +146,12 @@ test "what can’t be kept yet says so, and nothing of it is written" {
         assert (try changes(setting, setting.default_value())) is .Err(_)
     }
 }
+
+test "the same explanation cannot turn a refusal or a privacy choice into a write report" {
+    let id = core.RequestId.new(1)
+    let secret = "fake-secret"
+    assert failed_choice(id, .UpdateChannel, .Text("alpha"), secret) is .Failed(_, _)
+    assert failed_choice(id, .MenuBarMode, .On(true), secret) is .Failed(_, _)
+    assert failed_choice(id, .ShareCrashReports, .On(false), secret) is .Failed(_, _)
+    assert failed_choice(id, .ShareAnalytics, .On(false), secret) is .WriteFailed(_, _)
+}
