@@ -1,0 +1,124 @@
+namespace server.installs
+
+enum Lifecycle {
+    Idle,
+    Failed { failure: Failure },
+    PlanningRemoval { before: Option<Failure> },
+    Starting { action: Action, before: Option<Failure> },
+    Running { action: Action, terminal: str, started: str },
+    Prepared { target: Option<str>, started: str },
+    Applying { target: Option<str> },
+    Swapping { target: Option<str>, started: str },
+    SettingUp { before: Option<Failure>, started: str },
+}
+
+enum Failure {
+    Command { action: Action, terminal: str, reason: str },
+    Update { target: Option<str>, reason: str },
+    Removal { reason: str },
+}
+
+enum Step {
+    Dismiss,
+    PlanRemoval,
+    DropPlan,
+    Prepare { target: Option<str>, started: str },
+    Cancel,
+    Apply,
+    Start { action: Action },
+    Register { terminal: str, started: str },
+    Swap { target: Option<str>, started: str, origin: Source },
+    SetUp { started: str },
+    Finish { problem: Option<str> },
+}
+
+enum Source { Prepared, Direct }
+
+fn Lifecycle.previous(state: Lifecycle) -> Option<Failure> {
+    if state is .Failed { failure } { return .Some(failure.clone()) }
+    .None
+}
+
+fn Lifecycle.available(state: Lifecycle) -> bool { state is .Idle || state is .Failed { .. } }
+
+fn Lifecycle.installing(state: Lifecycle) -> bool {
+    match state {
+        .Starting { action, .. } | .Running { action, .. } => action is .Install { .. },
+        .Idle | .Failed { .. } | .PlanningRemoval { .. } | .Prepared { .. } | .Applying { .. } | .Swapping { .. } | .SettingUp { .. } => false,
+    }
+}
+
+fn Lifecycle.removing(state: Lifecycle) -> bool {
+    match state {
+        .PlanningRemoval { .. } => true,
+        .Starting { action, .. } | .Running { action, .. } => action is .Uninstall { .. },
+        .Idle | .Failed { .. } | .Prepared { .. } | .Applying { .. } | .Swapping { .. } | .SettingUp { .. } => false,
+    }
+}
+
+priv fn restored(before: Option<Failure>) -> Lifecycle {
+    if before is .Some(failure) { .Failed { failure: failure.clone() } } else { .Idle }
+}
+
+fn Lifecycle.changed(state: Lifecycle, step: Step) -> Option<Lifecycle> {
+    match step {
+        .Dismiss => if state is .Failed { .. } { .Some(.Idle) } else { .None },
+        .PlanRemoval => if state.available() { .Some(.PlanningRemoval { before: state.previous() }) } else { .None },
+        .DropPlan => if state is .PlanningRemoval { before } { .Some(restored(before)) } else { .None },
+        .Prepare { target, started } => if state.available() { .Some(.Prepared { target: target.clone(), started: started.clone() }) } else { .None },
+        .Cancel => if state is .Prepared { .. } { .Some(.Idle) } else { .None },
+        .Apply => if state is .Prepared { target, .. } { .Some(.Applying { target: target.clone() }) } else { .None },
+        .Start { action } => state.start(action),
+        .Register { terminal, started } => {
+            let .Starting { action, .. } = state else { return .None }
+            .Some(.Running { action: action.clone(), terminal: terminal.clone(), started: started.clone() })
+        },
+        .Swap { target, started, origin } => {
+            match origin {
+                .Prepared => if !(state is .Applying { .. }) { return .None },
+                .Direct => if !state.available() { return .None },
+            }
+            .Some(.Swapping { target: target.clone(), started: started.clone() })
+        },
+        .SetUp { started } => if state.available() { .Some(.SettingUp { before: state.previous(), started: started.clone() }) } else { .None },
+        .Finish { problem } => state.finish(problem),
+    }
+}
+
+priv fn Lifecycle.start(state: Lifecycle, action: Action) -> Option<Lifecycle> {
+    let before: Option<Failure> = match action {
+        .Install { .. } => {
+            if !state.available() { return .None }
+            state.previous()
+        },
+        .Update { .. } => {
+            if !(state is .Applying { .. }) { return .None }
+            .None
+        },
+        .Uninstall { .. } => {
+            let .PlanningRemoval { before } = state else { return .None }
+            before.clone()
+        },
+    }
+    .Some(.Starting { action: action.clone(), before })
+}
+
+priv fn Lifecycle.finish(state: Lifecycle, problem: Option<str>) -> Option<Lifecycle> {
+    let failure: Failure = match state {
+        .Running { action, terminal, .. } => {
+            let .Some(reason) = problem else { return .Some(.Idle) }
+            .Command { action: action.clone(), terminal: terminal.clone(), reason: reason.clone() }
+        },
+        .Applying { target } | .Swapping { target, .. } => {
+            let .Some(reason) = problem else { return .Some(.Idle) }
+            .Update { target: target.clone(), reason: reason.clone() }
+        },
+        .SettingUp { before, .. } => {
+            let .Some(reason) = problem else { return .Some(restored(before)) }
+            .Update { target: .None, reason: reason.clone() }
+        },
+        .PlanningRemoval { .. } => .Removal { reason: problem.clone()? },
+        .Idle | .Starting { .. } | .Prepared { .. } | .Failed { .. } => return .None,
+    }
+    .Some(.Failed { failure })
+}

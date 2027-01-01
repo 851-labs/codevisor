@@ -137,7 +137,7 @@ priv fn is_wanted(id: str, harnesses: Option<Vec<str>>) -> bool {
 }
 
 priv fn forget_failures(app: server.app.App, harnesses: Option<Vec<str>>) needs { server.app.AppHost } {
-    for id in app.installs.operations.names() {
+    for id in app.installs.names() {
         if harnesses is .Some(asked) { if !asked.contains(id) { continue } }
         clear_failure(app, id)
     }

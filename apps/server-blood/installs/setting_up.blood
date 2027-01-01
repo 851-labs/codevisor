@@ -7,15 +7,13 @@ priv const LOOK_MS: i64 = 1000
 priv enum Migration { Done, Unreachable { problem: str }, Broken { problem: str } }
 
 pub fn finish_pending_setup(app: server.app.App) needs { server.app.AppHost } {
-    let before = app.installs.operations.get(OPENCODE)
     let is_shown = false
     let problem = set_up(app, { =>
         if is_shown { return }
-        is_shown = true
-        set_operation(app, OPENCODE, .Some(server.values.object().with_text("phase", "updating").with_text("startedAt", server.db.now())))
+        is_shown = advance(app, OPENCODE, .SetUp { started: server.db.now() }) is .Some(_)
     })
     if !is_shown { return }
-    set_operation(app, OPENCODE, if problem is .Some(reason) { .Some(failed_operation("updating", reason)) } else { before })
+    let _ = advance(app, OPENCODE, .Finish { problem: problem.clone() })
 }
 
 fn finish_setup(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } { if harness == OPENCODE { set_up(app, { => }) } else { .None } }

@@ -1,0 +1,28 @@
+namespace server.installs
+
+fn Lifecycle.shown(state: Lifecycle) -> Option<server.values.Value> {
+    match state {
+        .Idle | .Applying { .. } => .None,
+        .PlanningRemoval { before } | .Starting { before, .. } => {
+            let failure = before.clone()?
+            .Some(failure.shown())
+        },
+        .Running { action, terminal, started } => .Some(action.tagged(server.values.object()
+            .with_text("phase", action.phase()).with_text("startedAt", started).with_text("terminalId", terminal))),
+        .Failed { failure } => .Some(failure.shown()),
+        .SettingUp { started, .. } => .Some(updating(started, .None)),
+        .Prepared { target, started } | .Swapping { target, started } => .Some(updating(started, target)),
+    }
+}
+
+priv fn updating(started: str, target: Option<str>) -> server.values.Value {
+    server.values.object().with_text("phase", "updating").with_text("startedAt", started).with_some_text("targetVersion", target)
+}
+
+priv fn Failure.shown(failure: Failure) -> server.values.Value {
+    match failure {
+        .Command { action, terminal, reason } => action.tagged(failed_operation(action.phase(), reason).with_text("terminalId", terminal)),
+        .Update { target, reason } => failed_operation("updating", reason).with_some_text("targetVersion", target),
+        .Removal { reason } => failed_operation("uninstalling", reason),
+    }
+}

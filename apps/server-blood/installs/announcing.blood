@@ -2,16 +2,19 @@ namespace server.installs
 
 priv const UPDATED: str = "harness.lifecycle.updated"
 
-pub fn set_operation(app: server.app.App, harness: str, operation: Option<server.values.Value>) needs { server.app.AppHost } {
-    match operation {
-        .Some(state) => app.installs.operations.put(harness, state),
-        .None => app.installs.operations.drop(harness),
-    }
-    let shown = if operation is .Some(state) { state.clone() } else { server.values.object().with_text("phase", "idle") }
-    announce(app, harness, server.values.object().with_text("harnessId", harness).with("lifecycle", shown).with_some("updateInfo", app.installs.updates.get(harness)))
+fn advance(app: server.app.App, harness: str, step: Step) -> Option<Lifecycle> needs { server.app.AppHost } {
+    app.in_lane("harness-lifecycle/$harness", { => change_and_announce(app, harness, step) })
 }
 
-pub fn clear_failure(app: server.app.App, harness: str) needs { server.app.AppHost } { if app.installs.phase(harness) == "failed" { set_operation(app, harness, .None) } }
+priv fn change_and_announce(app: server.app.App, harness: str, step: Step) -> Option<Lifecycle> needs { server.app.AppHost } {
+    let next = app.installs.advance(harness, step)?
+    let operation = next.shown()
+    let shown = if operation is .Some(state) { state.clone() } else { server.values.object().with_text("phase", "idle") }
+    announce(app, harness, server.values.object().with_text("harnessId", harness).with("lifecycle", shown).with_some("updateInfo", app.installs.updates.get(harness)))
+    .Some(next)
+}
+
+pub fn clear_failure(app: server.app.App, harness: str) needs { server.app.AppHost } { let _ = advance(app, harness, .Dismiss) }
 
 pub fn failed_operation(phase: str, problem: str) -> server.values.Value { server.values.object().with_text("error", problem).with_text("phase", "failed").with_text("failedPhase", phase) }
 

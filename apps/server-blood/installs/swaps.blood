@@ -16,7 +16,7 @@ pub fn bundled_app(app: server.app.App, harness: str) -> Option<server.values.Va
 
 pub fn begin_bundled_update(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.http.Refused } {
     let .Some(swap) = bundled_swap(app, harness) else { fail server.http.refused(409, "$harness has no bundled desktop app") }
-    open_swap(app, swap)?
+    open_swap(app, swap, .Direct)?
     app.later(.SwapApp, swap.packed())
 }
 
@@ -31,7 +31,7 @@ pub fn finish_swap(app: server.app.App, packed: server.values.Value) needs { ser
 }
 
 fn swap_bundle(app: server.app.App, swap: Swap) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
-    open_swap(app, swap)?
+    open_swap(app, swap, .Prepared)?
     carry_out_swap(app, swap)
 }
 
@@ -58,20 +58,15 @@ priv fn first_present(paths: Vec<str>, env: server.environment.Environment) -> O
     .None
 }
 
-priv fn open_swap(app: server.app.App, swap: Swap) needs { server.app.AppHost } fails { server.http.Refused } {
-    let phase = app.installs.phase(swap.harness)
-    if phase == "installing" || phase == "updating" { fail already_running(swap.harness) }
-    set_operation(app, swap.harness, .Some(server.values.object().with_text("phase", "updating").with_text("startedAt", server.db.now()).with_some_text("targetVersion", swap.target_version)))
+priv fn open_swap(app: server.app.App, swap: Swap, origin: Source) needs { server.app.AppHost } fails { server.http.Refused } {
+    let step = Step.Swap { target: swap.target_version.clone(), started: server.db.now(), origin: origin.clone() }
+    if advance(app, swap.harness, step) is .None { fail already_running(swap.harness) }
 }
 
 priv fn carry_out_swap(app: server.app.App, swap: Swap) -> bool needs { server.app.AppHost } {
     let problem = swap_problem(app, swap)
-    if problem is .Some(reason) {
-        set_operation(app, swap.harness, .Some(failed_operation("updating", reason).with_some_text("targetVersion", swap.target_version)))
-        return false
-    }
-    set_operation(app, swap.harness, .None)
-    true
+    let _ = advance(app, swap.harness, .Finish { problem: problem.clone() })
+    problem is .None
 }
 
 priv fn swap_problem(app: server.app.App, swap: Swap) -> Option<str> needs { server.app.AppHost } {

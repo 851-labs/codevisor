@@ -17,7 +17,7 @@ priv fn with_install(app: server.app.App, harness: server.values.Value) -> serve
     let definition = server.catalog.find(id) ?? server.values.object()
     let info = server.installs.known_update(app, id)
     if info is .Some(known) { info = .Some(server.installs.with_major_notes(definition, known)) }
-    let shown = harness.clone().with_some("updateInfo", info).with_some("lifecycle", app.installs.operations.get(id))
+    let shown = harness.clone().with_some("updateInfo", info).with_some("lifecycle", app.installs.operation(id))
     if harness.record("readiness").said("state") == "ready" { return shown }
     let methods = server.installs.install_methods(definition, app.environments.latest_of_shell())
     if methods.len() == 0 { shown } else { shown.with("installMethods", server.values.list(methods)) }
