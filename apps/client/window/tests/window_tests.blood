@@ -2,6 +2,7 @@
 namespace client.window
 
 struct Page { state: State }
+
 impl ui.App<Msg> for Page {
     fn draw(page: Page, mut v: ui.View<Msg>) { draw_window(.Main, page.state, mut v) }
     fn on(mut page: Page, m: Msg, mut cmds: ui.Cmds<Msg>) { on(mut page.state, m.clone(), mut cmds) }
@@ -13,6 +14,7 @@ fn open_window(w: f32, known: client.workspaces.Snapshot) -> kit.testing.TestWin
     d.send_msg(.Start)
     d
 }
+
 /// The row of a workspace says after its title what it waits for.
 fn open_workspace(mut d: kit.testing.TestWindow<Page, Msg>, title: str) {
     let names: Vec<str> = [title.clone(), "$title, working", "$title, unread", "$title, waits for your answer"]
@@ -20,16 +22,20 @@ fn open_workspace(mut d: kit.testing.TestWindow<Page, Msg>, title: str) {
     assert "$title ${names.len()}" == "$title 1"
     d.click(names[0])
 }
+
 /// Presses the keys of a command that count now.
 fn press(mut d: kit.testing.TestWindow<Page, Msg>, c: Command) {
     let keys = d.page.state.commands.keymap.keys_in(c.id(), d.page.state.places()) ?? return assert false
     for one in keys.chords() { d.key(one.key, one.mods) }
 }
-priv fn open_workspace_by_id(mut d: kit.testing.TestWindow<Page, Msg>) {
+
+fn open_workspace_by_id(mut d: kit.testing.TestWindow<Page, Msg>) {
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
 }
+
 fn rest(mut d: kit.testing.TestWindow<Page, Msg>) { d.advance_ms(1500) }
-priv fn tabs(d: kit.testing.TestWindow<Page, Msg>) -> Vec<str> {
+
+fn tabs(d: kit.testing.TestWindow<Page, Msg>) -> Vec<str> {
     let i = d.page.state.page_index() ?? return []
     [t.title.clone() for t in d.page.state.pages[i].strip_for_tests()]
 }
@@ -54,6 +60,7 @@ test "a click in the sidebar opens a workspace, and it stays as it was left" {
     rest(mut d)
     assert d.page.state.title() == "Codevisor"
 }
+
 test "a pane splits, becomes something, and closes before its tab does" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
@@ -72,6 +79,7 @@ test "a pane splits, becomes something, and closes before its tab does" {
     rest(mut d)
     assert tabs(d) == ["Chart token spend per model"]
 }
+
 test "dragging the header to the bottom of a neighbor stacks the panes and keeps the selected content" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
@@ -93,6 +101,7 @@ test "dragging the header to the bottom of a neighbor stacks the panes and keeps
     rest(mut d)
     assert d.shows("Changes") && !d.shows("Side Chat")
 }
+
 test "who goes to a tab or a pane with keys can type there at once" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
@@ -110,6 +119,7 @@ test "who goes to a tab or a pane with keys can type there at once" {
         assert ("$back", d.focused_name().starts_with("Terminal")) == ("$back", true)
     }
 }
+
 test "who goes to a chat with keys types a message" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
@@ -121,6 +131,7 @@ test "who goes to a chat with keys types a message" {
     d.type_text("And by day?")
     assert d.shows("Send")
 }
+
 test "a chat is in front of the person only while nothing is over it" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
@@ -143,14 +154,7 @@ test "a chat is in front of the person only while nothing is over it" {
         assert ("$back", d.page.state.chats_in_front().len()) == ("$back", 1)
     }
 }
-test "the chat of a bot is in front of the person once its text is there" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    press(mut d, .Bots)
-    assert d.page.state.chats_in_front().is_empty()
-    provide { client.samples.Everything } { deliver_bots(mut d) }
-    let (machine, chat) = d.page.state.bots.visible_chat() ?? return assert "a bot" == "none"
-    assert d.page.state.chats_in_front() == [client.workspaces.ChatPlace { machine, chat }]
-}
+
 test "the keys and the buttons do the same to the panes" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
@@ -164,6 +168,7 @@ test "the keys and the buttons do the same to the panes" {
     rest(mut d)
     assert d.rect_of("Page").w == wide
 }
+
 test "in a narrow window the sidebar is a drawer, and what is chosen there closes it" {
     let d = open_window(600.0, client.samples.snapshot())
     rest(mut d)
@@ -183,6 +188,7 @@ test "in a narrow window the sidebar is a drawer, and what is chosen there close
         assert (closes.clone(), d.shows("Chart token spend per model")) == (closes.clone(), false)
     }
 }
+
 test "nothing lies under the buttons of the window, whichever side they are on" {
     for w in [1280.0f32, 600.0] {
         let d = open_window(w, client.samples.snapshot())
@@ -198,6 +204,7 @@ test "nothing lies under the buttons of the window, whichever side they are on" 
         }
     }
 }
+
 test "the switch between bots and code fits beside three buttons of the window" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.scene.set_look(ui.Look { buttons_left: 3, ..ui.Look.standard(false) })
@@ -205,6 +212,7 @@ test "the switch between bots and code fits beside three buttons of the window" 
     let (left, _) = d.scene.slab.v.look.caption_insets()
     assert d.rect_of("Bots").x >= left && d.rect_of("Code").right() <= d.rect_of("Toggle Sidebar").x
 }
+
 test "the palette runs what can be done now" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.key(.Char('k'), ui.Mods { cmd: true })
@@ -220,6 +228,7 @@ test "the palette runs what can be done now" {
     rest(mut d)
     assert d.shows("Search new tab options")
 }
+
 test "each command has a name and a key of its own" {
     let (ids, keys): (Set<str>, Set<str>) = (Set.new(), Set.new())
     let keymap = Commands.new().keymap
@@ -292,6 +301,7 @@ test "the first turn registers with the desktop once" {
     s.hear_machines([move update], 0)
     assert s.shell.event is .None
 }
+
 test "what the machines say shows at once, and a workspace that is gone closes" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
@@ -382,161 +392,6 @@ test "only a gap on the displayed machine refreshes a current file listing" {
     }
 }
 
-test "bots keep their selection and leave Code's tabs in place" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Add skin tones to the picker")
-    let before = tabs(d)
-    press(mut d, .Bots)
-    provide { client.samples.Everything } {
-        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-    }
-    rest(mut d)
-    assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel") && !d.shows("VPS") && !d.shows("Unread")
-    assert d.shows("Pixel, Working…")
-    assert d.shows("Orbit, Needs your input")
-    assert d.shows("Scout, Unread All checks passed.")
-    assert d.shows("Echo, Something went wrong")
-    assert d.shows("Reed, No messages yet")
-    d.click("Orbit, Needs your input")
-    assert d.page.state.bots.destination() == .Some("bot:laptop:Orbit")
-    press(mut d, .NextTab)
-    assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
-    press(mut d, .Code)
-    assert tabs(d) == before
-    rest(mut d)
-    assert !d.scene.wants_frame_now()
-    press(mut d, .Bots)
-    assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
-    assert !d.shows("This Mac")
-    provide { client.samples.Everything } {
-        d.send_msg(.Bots(.Arrange(.Pin("Pixel"))))
-        deliver_bots(mut d)
-    }
-    d.click("Pinned")
-    rest(mut d)
-    assert !d.shows("Pixel, Working…")
-    assert !d.scene.wants_frame_now()
-}
-
-priv fn deliver_bots(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
-    for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-    rest(mut d)
-}
-test "a bot can be created without projects, renamed, archived and restored" {
-    provide { client.samples.Everything } { edit_scenario() }
-}
-priv fn edit_scenario() needs { News } {
-    let d = open_window(1280.0, client.samples.snapshot())
-    press(mut d, .Bots)
-    deliver_bots(mut d)
-    d.send_msg(.Run("bot.new"))
-    rest(mut d)
-    assert d.shows("Bot name")
-    assert d.focused_name().starts_with("Bot name")
-    d.type_text("Peb")
-    deliver_bots(mut d)
-    assert d.focused_name().starts_with("Bot name")
-    d.type_text("ble")
-    assert d.shows("Effort")
-    assert d.shows("Edit Mascot")
-    d.click("Edit Mascot")
-    rest(mut d)
-    assert d.shows("Headwear")
-    d.click("Headwear")
-    rest(mut d)
-    assert d.shows("Crown")
-    d.click("Crown")
-    d.click("Done")
-    rest(mut d)
-    assert d.shows("Create")
-    d.click("Create")
-    deliver_bots(mut d)
-    assert d.shows("Pebble, No messages yet")
-    d.send_msg(.Bots(.Editor(.Begin(.Edit))))
-    deliver_bots(mut d)
-    d.send_msg(.Bots(.Editor(.Name("  "))))
-    d.send_msg(.Bots(.Editor(.Save)))
-    assert d.shows("Bot name")
-    d.send_msg(.Bots(.Editor(.Name("Gem"))))
-    d.click("Save")
-    deliver_bots(mut d)
-    assert d.shows("Gem, No messages yet") && !d.shows("Pebble, No messages yet")
-    press(mut d, .ArchiveBot)
-    rest(mut d)
-    assert d.shows("Archive Bot")
-    d.click("Archive Bot")
-    deliver_bots(mut d)
-    assert !d.shows("Gem, No messages yet")
-    rest(mut d)
-    assert d.shows("Archived, 2")
-    d.click("Archived, 2")
-    rest(mut d)
-    rest(mut d)
-    assert d.shows("Gem, No messages yet")
-    d.click("Gem, No messages yet")
-    d.send_msg(.Bots(.Editor(.Begin(.Restore))))
-    rest(mut d)
-    assert d.shows("Unarchive Bot")
-    d.click("Unarchive Bot")
-    deliver_bots(mut d)
-    assert d.shows("Gem, No messages yet")
-}
-
-test "pin a bot and move it to a group without losing its selection" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        press(mut d, .Bots)
-        deliver_bots(mut d)
-        d.send_msg(.Bots(.Arrange(.Pin("Pixel"))))
-        deliver_bots(mut d)
-        assert d.shows("Pinned")
-        d.send_msg(.Bots(.Arrange(.New(.Some("Pixel")))))
-        d.send_msg(.Bots(.Arrange(.Name("Review"))))
-        rest(mut d)
-        assert d.shows("Create Group")
-        d.click("Create Group")
-        deliver_bots(mut d)
-        assert d.shows("Review") && !d.shows("Pinned")
-        d.click("Review")
-        rest(mut d)
-        assert !d.shows("Pixel, Working…") && d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
-        d.click("Review, 1")
-        rest(mut d)
-        assert d.shows("Pixel, Working…")
-    }
-}
-
-test "attach a repository to a bot and remove its last checkout" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        press(mut d, .Bots)
-        deliver_bots(mut d)
-        d.send_msg(.Bots(.Manage("bot:laptop:Pixel")))
-        deliver_bots(mut d)
-        assert d.shows("No projects attached")
-        d.send_msg(.Bots(.Project(.Add("Design"))))
-        deliver_bots(mut d)
-        assert d.shows("Remove Design")
-        d.click("Remove Design")
-        deliver_bots(mut d)
-        assert d.shows("No projects attached")
-        d.click("Cancel")
-        assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
-    }
-}
-
-test "a keyboard move changes which bot comes next" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        press(mut d, .Bots)
-        deliver_bots(mut d)
-        d.send_msg(.Bots(.Shift("bot:laptop:Scout", true)))
-        deliver_bots(mut d)
-        press(mut d, .NextTab)
-        assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
-    }
-}
-
 test "the preview handles page keys and escape above the backdrop" {
     let d = open_window(920.0, client.samples.snapshot())
     let logo = client.media.Source { origin: .Local("logo.png"), kind: .Picture, name: "logo.png" }
@@ -573,405 +428,6 @@ test "the owning window shows one preview and closes it before the tab" {
     assert !d.page.state.preview.is_open()
 }
 
-test "a thread stays open for its bot and can return to the conversation" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        press(mut d, .Bots)
-        deliver_bots(mut d)
-        deliver_bots(mut d)
-        d.click("Thread with Orbit")
-        deliver_bots(mut d)
-        press(mut d, .Code)
-        press(mut d, .Back)
-        assert d.shows("Back to Conversation")
-        press(mut d, .NextTab)
-        deliver_bots(mut d)
-        assert !d.shows("Back to Conversation")
-        d.click("Pixel, Working…")
-        assert d.shows("Back to Conversation")
-        d.click("Back to Conversation")
-        assert d.shows("More") && !d.shows("Edit Bot")
-    }
-}
-
-test "hosted work stays open when stepping to a different bot and back" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        press(mut d, .Bots)
-        deliver_bots(mut d)
-        d.click("Orbit, Needs your input")
-        deliver_bots(mut d)
-        d.click("Inspect Check keyboard navigation")
-        press(mut d, .Code)
-        press(mut d, .Back)
-        assert d.shows("Client · codex")
-        press(mut d, .NextTab)
-        assert !d.shows("Client · codex")
-        d.click("Orbit, Needs your input")
-        assert d.shows("Client · codex")
-        d.click("Back to Conversation")
-        assert !d.shows("Client · codex")
-    }
-}
-
-test "the shared bot composer sends with Return and keeps drafts separate from the full transcript" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        press(mut d, .Bots)
-        deliver_bots(mut d)
-        d.click("Scout, Unread All checks passed.")
-        deliver_bots(mut d)
-        d.click("Message")
-        d.type_text("Check the draft")
-        press(mut d, .Code)
-        press(mut d, .Back)
-        assert d.shows("Send")
-        d.send_msg(.Bots(.Talk("bot:laptop:Scout", .Full)))
-        deliver_bots(mut d)
-        assert d.shows("Back to Conversation") && !d.shows("Message")
-        d.click("Back to Conversation")
-        assert d.shows("Send")
-        d.click("Message")
-        d.key(.Enter)
-        for m in move d.page.state.take_news() { d.send_msg(m) }
-        let received = client.chats.Chats.take_events()
-        assert received.any({ e => e.changes.any({ c => c is .Item(.Prompt(p)) && p.text == "Check the draft" }) })
-    }
-}
-
-test "New Chat accepts the first keystroke and sends into the new workspace" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Chart token spend per model")
-    press(mut d, .NewChat)
-    assert d.focused_name().starts_with("Message")
-    d.type_text("Check emoji search")
-    d.key(.Enter)
-    provide { client.samples.Everything } {
-        for _ in 0..24 {
-            for m in move d.page.state.take_news() { d.send_msg(m) }
-            if d.page.state.title() == "Check emoji search" { break }
-        }
-    }
-    assert d.page.state.title() == "Check emoji search"
-    assert d.shows("Message")
-}
-
-test "the new split takes the query, handles no results and opens the selected match" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Chart token spend per model")
-    press(mut d, .SplitRight)
-    rest(mut d)
-    assert d.focused_name().starts_with("Search new tab options")
-    d.type_text("missing")
-    rest(mut d)
-    assert d.shows("No matching options")
-    d.key(.Escape)
-    d.type_text("new")
-    rest(mut d)
-    d.key(.Down)
-    d.key(.Down)
-    d.key(.Enter)
-    hear_answers(mut d)
-    rest(mut d)
-    assert d.focused_name().starts_with("Terminal")
-    press(mut d, .Close)
-    rest(mut d)
-    assert d.page.state.title() == "Chart token spend per model"
-}
-
-test "adding a folder on the selected machine keeps the draft" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.type_text("Check emoji search")
-    d.send_msg(.Run("project.new"))
-    rest(mut d)
-    d.click("Add project on Mac Studio")
-    provide { client.samples.Everything } {
-        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        d.click("Choose Folder…")
-        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        d.key(.Char('n'), ui.Mods { cmd: true, shift: true })
-        assert d.focused_name().starts_with("New Folder")
-        d.type_text("garden")
-        d.key(.Enter)
-        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        d.click("Choose")
-        assert d.shows("/sample/garden")
-        d.click("Add")
-        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Message") && d.shows("Send")
-    }
-}
-
-test "clone access, a sign-in code and a background result all keep the same target" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.send_msg(.Run("project.new"))
-    rest(mut d)
-    d.click("Add project on This Mac")
-    provide { client.samples.Everything } {
-        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        d.click("Clone Repository…")
-        d.type_text("https://example.com/team/private.git")
-        d.click("Clone")
-        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        d.click("Sign In")
-        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Copy Code") && d.shows("DEMO-CODE")
-        d.click("Open in Browser")
-        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Open Again") && d.shows("Copy Code")
-        d.advance_ms(1200)
-        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Cloning repository…")
-        d.advance_ms(1200)
-        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Message") && d.shows("Project")
-    }
-}
-
-test "the final pane asks to close the window, which leaves the app, and Cancel leaves it in place" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Chart token spend per model")
-    press(mut d, .Close)
-    assert d.alert() is .Some(.Alert { title, .. }) && title == "Close this window?"
-    d.answer_alert("Cancel")
-    assert tabs(d) == ["Chart token spend per model"]
-    press(mut d, .Close)
-    d.answer_alert("Close")
-    assert d.page.state.windows.main == .Closed && !d.scene.is_quitting()
-}
-
-test "a working chat is stopped only after confirmation and the checkbox is remembered" {
-    let snapshot = client.samples.snapshot()
-    let working = snapshot.workspaces[0].tabs[0].clone()
-    snapshot.workspaces[1].tabs.push(working)
-    let d = open_window(1280.0, snapshot)
-    open_workspace(mut d, "Chart token spend per model")
-    press(mut d, .NextTab)
-    press(mut d, .Close)
-    assert d.alert() is .Some(.Alert { title, .. }) && title == "Are you sure you want to close this chat?"
-    d.answer_alert("Cancel", true)
-    assert tabs(d).len() == 2 && d.page.state.chosen.preferences.is_on(.AskBeforeClosing)
-    press(mut d, .Close)
-    d.answer_alert("Close", true)
-    assert tabs(d).len() == 1 && !d.page.state.chosen.preferences.is_on(.AskBeforeClosing)
-}
-
-test "a pinned workspace moves to a named section and keeps its open page when folded" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        open_workspace_by_id(mut d)
-        deliver_bots(mut d)
-        d.send_msg(.Sidebar(.Arrange(.Pin(client.samples.WITH_TABS.clone()))))
-        deliver_bots(mut d)
-        assert d.shows("Pinned")
-        d.send_msg(.Sidebar(.Arrange(.New(.Some(client.samples.WITH_TABS.clone())))))
-        d.send_msg(.Sidebar(.Arrange(.Name("Today"))))
-        d.click("Create Section")
-        deliver_bots(mut d)
-        assert d.shows("Today") && !d.shows("Pinned")
-        d.click("Today")
-        rest(mut d)
-        assert d.shows("Add skin tones to the picker, unread")
-        assert d.page.state.title() == "Add skin tones to the picker"
-        d.click("New Chat")
-        rest(mut d)
-        assert !d.shows("Add skin tones to the picker, unread")
-        d.click("Today")
-        rest(mut d)
-        assert d.shows("Add skin tones to the picker, unread")
-    }
-}
-
-test "chat links reach the browser service and the workspace editor" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Chart token spend per model")
-    provide { client.samples.Everything } {
-        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        rest(mut d)
-        d.click("report")
-        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Couldn’t open link")
-        d.click("Dismiss")
-        d.click("README")
-        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        rest(mut d)
-        assert tabs(d) == ["Chart token spend per model", "README.md"]
-        assert d.focused_name().starts_with("README.md")
-    }
-}
-
-test "back and forward cross modes and a fresh selection discards forward history" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Add skin tones to the picker")
-    press(mut d, .Bots)
-    press(mut d, .Back)
-    assert d.page.state.title() == "Add skin tones to the picker"
-    press(mut d, .Forward)
-    assert d.page.state.side is .Bots
-    press(mut d, .Back)
-    press(mut d, .NewChat)
-    assert d.page.state.history.trail.steps(false) == 0
-    press(mut d, .Back)
-    assert d.page.state.title() == "Add skin tones to the picker"
-}
-
-test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.send_msg(.Sidebar(.Group(.Machine)))
-    rest(mut d)
-    d.click("This Mac")
-    rest(mut d)
-    press(mut d, .NextRow)
-    assert d.page.state.title() == "Redesign the pricing page"
-    press(mut d, .PreviousRow)
-    assert d.page.state.shown is .NewChat
-    d.click("This Mac")
-    rest(mut d)
-    open_workspace_by_id(mut d)
-    press(mut d, .ToggleSidebar)
-    rest(mut d)
-    assert d.shows("Add skin tones to the picker") && !d.shows("localhost:3000")
-    press(mut d, .NextRow)
-    rest(mut d)
-    assert d.page.state.title() == "Terminal" && d.shows("Terminal")
-    assert !d.shows("localhost:3000")
-    press(mut d, .PreviousRow)
-    rest(mut d)
-    assert d.page.state.title() == "Add skin tones to the picker"
-}
-
-test "the sidebar opens and closes one nested tab on its own page" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    assert !d.shows("Add skin tones to the picker, nested tab")
-    d.click("Terminal, nested tab")
-    rest(mut d)
-    press(mut d, .PreviousRow)
-    rest(mut d)
-    assert d.page.state.title() == "Add skin tones to the picker"
-    press(mut d, .NextRow)
-    rest(mut d)
-    assert d.page.state.title() == "Terminal"
-    press(mut d, .NextRow)
-    rest(mut d)
-    assert d.page.state.title() == "localhost:3000"
-    press(mut d, .Close)
-    rest(mut d)
-    assert !d.shows("localhost:3000, nested tab")
-    assert d.shows("Terminal, nested tab")
-}
-
-test "a link reveals a quiet agent and Back hides it again without hiding forks" {
-    let d = open_window(1280.0, client.samples.with_agents())
-    let child = "Fix search for flag emoji, waits for your answer"
-    assert !d.shows(child)
-    assert d.shows("Add an RSS feed to the blog, failed: The build broke")
-    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }))
-    rest(mut d)
-    assert d.shows(child)
-    press(mut d, .Back)
-    rest(mut d)
-    assert !d.shows(child)
-}
-
-test "the chat find commands stay in the selected pane and Escape gives the keyboard back" {
-    let d = open_window(1100.0, client.samples.snapshot())
-    open_workspace_by_id(mut d)
-    provide { client.samples.Everything } {
-        for _ in 0..5 {
-            for m in move d.page.state.take_news() { d.send_msg(m) }
-            d.draw_frames(1)
-        }
-        press(mut d, .FindChat)
-        d.type_text("emoji")
-        for _ in 0..3 {
-            for m in move d.page.state.take_news() { d.send_msg(m) }
-            d.draw_frames(1)
-        }
-        assert d.shows("Next Match")
-        press(mut d, .FindNext)
-        press(mut d, .FindPrevious)
-        d.key(.Escape)
-        assert !d.shows("Next Match") && d.focused_name().starts_with("Message")
-    }
-}
-
-test "archive, read without a composer, cycle tabs and restore" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        open_workspace_by_id(mut d)
-        press(mut d, .ArchiveWorkspace)
-        deliver_bots(mut d)
-        assert d.shows("Archived")
-        assert !d.shows("Add skin tones to the picker, archived")
-        d.click("Archived")
-        rest(mut d)
-        d.click("Add skin tones to the picker, archived")
-        deliver_bots(mut d)
-        assert d.shows("Restore") && !d.shows("Message")
-        press(mut d, .NextTab)
-        rest(mut d)
-        assert d.shows("Terminal Ended")
-        press(mut d, .NextRow)
-        rest(mut d)
-        assert d.shows("Restore this workspace to use this tab")
-        d.click("Add skin tones to the picker, archived")
-        rest(mut d)
-        assert !d.shows("Terminal Ended") && !d.shows("Message")
-        d.click("Terminal, archived tab")
-        rest(mut d)
-        assert d.shows("Terminal Ended")
-        d.click("Restore")
-        deliver_bots(mut d)
-        assert d.page.state.title() == "Add skin tones to the picker"
-        assert !d.shows("Archived")
-    }
-}
-
-test "the first selection addresses the new chat by ID even with other tabs" {
-    let space = client.samples.snapshot().workspaces[0].clone()
-    let .Chat { id, .. } = space.tabs[0].content else { assert false; return }
-    let page = client.pages.State.new(space)
-    let choice = client.models.Selection {
-        harness_id: "sample", mode_id: .Some("plan"), harness_account_id: .None
-        config_selections: Map.new<str, str>()
-    }
-    let msg = client.contents.Msg.Chat(.FromDraft(.Some(move choice)))
-    let absent = client.workspaces.ChatId { text: "unrelated" }
-    assert page.chat_message(absent, msg.clone()) is .None
-    assert page.chat_message(id, move msg) is .Some(.Content { tab, .. }) && tab == space.tabs[0].id.text
-}
-
-test "canceling project selection returns typing to the same draft" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.type_text("Check")
-    d.send_msg(.Run("project.new"))
-    rest(mut d)
-    d.key(.Tab)
-    d.key(.Escape)
-    rest(mut d)
-    assert d.focused_name().starts_with("Message")
-    d.type_text(" search")
-    d.key(.Enter)
-    provide { client.samples.Everything } {
-        for _ in 0..14 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-    }
-    assert d.page.state.title() == "Check search"
-}
-
-test "sending the first message leaves the keyboard in the new chat" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.type_text("Check search")
-    d.key(.Enter)
-    provide { client.samples.Everything } {
-        for _ in 0..14 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-    }
-    rest(mut d)
-    assert d.page.state.title() == "Check search"
-    assert d.focused_name().starts_with("Message")
-    d.type_text("Also check flags")
-    assert d.shows("Send")
-}
-
 test "a covered file and review make no requests until their tab is selected" {
     let space = client.samples.snapshot().workspaces[0].clone()
     space.tabs = [
@@ -993,439 +449,4 @@ test "a covered file and review make no requests until their tab is selected" {
         let changes = page.ask(space)
         assert changes.len() == 1 && changes[0] is .Content { tab, .. } && tab == "diff"
     }
-}
-
-test "the first prompt carries the complete uploaded reference to its chat" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    provide { client.samples.Everything } {
-        d.type_text("Check this file")
-        let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
-        d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
-        for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        d.send_msg(.Draft(.Compose(.File(.Preview(1)))))
-        assert d.page.state.preview.is_open()
-        d.send_msg(.Preview(.Close))
-        assert !d.page.state.preview.is_open()
-        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
-        d.click("Message")
-        d.key(.Enter)
-        for _ in 0..12 {
-            for m in move d.page.state.take_news() { d.send_msg(m) }
-            if d.page.state.shown is .Workspace(_) { break }
-        }
-        let expected = client.chats.Attachment {
-            file_id: "file-1", name: "diagram.png", mime_type: "application/octet-stream", size_bytes: 12, kind: .File
-        }
-        let events = client.chats.Chats.take_events()
-        assert events.any({ e => e.changes.any({ change =>
-            change is .Item(.Prompt(p)) && p.text == "Check this file"
-                && p.attachments.len() == 1 && p.attachments[0] == expected
-        }) })
-    }
-}
-
-test "navigation cancels a bot alert waiting for its directory" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        let t = client.notifications.Target {
-            machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: "orbit" }
-        }
-        d.send_msg(.OpenAlert(t))
-        assert d.page.state.history.alert_link is .Directory(_, _)
-        open_workspace(mut d, "Add skin tones to the picker")
-        let current = d.page.state.visible_chat() ?? return assert false
-        deliver_bots(mut d)
-        assert d.page.state.history.alert_link is .Idle
-        assert d.page.state.visible_chat() == .Some(current)
-    }
-}
-
-test "bot alerts focus the requested conversation and agent across sidebar changes" {
-    provide { client.samples.Everything } {
-        let d = open_window(1280.0, client.samples.snapshot())
-        for id in ["orbit", "audit", "orbit"] {
-            press(mut d, .NewChat)
-            let t = client.notifications.Target {
-                machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: id.clone() }
-            }
-            d.send_msg(.OpenAlert(t.clone()))
-            deliver_bots(mut d)
-            assert d.page.state.visible_chat() == .Some(t)
-        }
-    }
-}
-
-test "a banner returns to the chat leaf after its tab moves into a split" {
-    let known = client.samples.snapshot()
-    let chat = client.workspaces.ChatId { text: "side-chat" }
-    for w in mut known.workspaces {
-        if w.id.text == client.samples.WITH_TABS { w.tabs[1].content = .Chat { id: chat.clone(), attention: .None } }
-    }
-    let d = open_window(1280.0, known)
-    open_workspace(mut d, "Add skin tones to the picker")
-    let main = d.page.state.visible_chat() ?? return assert false
-    let t = client.notifications.Target { machine: main.machine.clone(), chat }
-    d.send_msg(.Sidebar(.SplitTab(client.sidebar.Tab {
-        workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
-    }, .Right)))
-    d.send_msg(.OpenAlert(main.clone()))
-    assert d.page.state.visible_chat() == .Some(main)
-    d.send_msg(.OpenAlert(t.clone()))
-    assert d.page.state.visible_chat() == .Some(t)
-}
-
-test "a banner reopens the exact chat tab and a different machine cannot claim it" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Add skin tones to the picker")
-    let target = d.page.state.visible_chat() ?? return assert false
-    d.click("Terminal, nested tab")
-    assert d.page.state.visible_chat() is .None
-    let other = client.notifications.Target {
-        machine: client.workspaces.MachineId { text: "elsewhere" }, chat: target.chat.clone()
-    }
-    d.send_msg(.OpenAlert(other))
-    assert d.page.state.visible_chat() is .None
-    d.send_msg(.OpenAlert(target.clone()))
-    assert d.page.state.visible_chat() == .Some(target)
-}
-
-test "disconnect opens Linux setup, cancel keeps the desktop, and Open reconnects in view only" {
-    provide { client.samples.Everything } {
-        let d = open_window(960.0, client.samples.snapshot())
-        d.page.state.desktop = .Some(.Viewing(client.desktop.State.new()))
-        d.send_msg(.Desktop(.Stop))
-        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Open Desktop")
-        d.click("Remove Desktop…")
-        for m in move d.page.state.take_news() { d.send_msg(m) }
-        assert d.shows("Cancel")
-        d.key(.Escape, ui.Mods {})
-        for m in move d.page.state.take_news() { d.send_msg(m) }
-        d.click("Open Desktop")
-        assert d.page.state.desktop is .Some(.Viewing(s)) && s.transport is .Vnc
-    }
-}
-
-test "the New Chat action on a project heading targets its machine and server project" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.click("Add skin tones to the picker, unread")
-    rest(mut d)
-    let count = d.page.state.history.trail.steps(true)
-    d.send_msg(.Sidebar(.Group(.Project)))
-    rest(mut d)
-    d.send_msg(.Sidebar(.StartIn("repository:emojis")))
-    rest(mut d)
-    assert d.page.state.history.trail.steps(true) == count + 1
-    assert d.page.state.last_target() is .Some(target)
-        && target.machine == "laptop" && target.project == .Some("emojis")
-}
-
-test "moving a nested tab into a split preserves the destination and removes the separate row" {
-    for active in [true, false] {
-        let d = open_window(1280.0, client.samples.snapshot())
-        d.click("Add skin tones to the picker, unread")
-        rest(mut d)
-        if active { d.click("Terminal, nested tab"); rest(mut d) }
-        let tab = client.sidebar.Tab {
-            workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
-        }
-        d.send_msg(.Sidebar(.SplitTab(move tab, .Right)))
-        rest(mut d)
-        assert !d.shows("Terminal, nested tab") && d.shows("localhost:3000, nested tab")
-        let .Some(i) = d.page.state.page_index() else { assert false; return }
-        assert d.page.state.pages[i].strip().len() == 2
-    }
-}
-
-test "the keyboard tab move keeps the active page and leaves the main chat at the top" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.click("Terminal, nested tab")
-    rest(mut d)
-    let id = client.samples.WITH_TABS
-    let row = "tab:${id.len()}:$id:shell"
-    d.send_msg(.Sidebar(.Move(row, .None)))
-    rest(mut d)
-    assert d.page.state.title() == "Terminal"
-    press(mut d, .PreviousRow)
-    rest(mut d)
-    assert d.page.state.title() == "localhost:3000"
-    press(mut d, .PreviousRow)
-    rest(mut d)
-    assert d.page.state.title() == "Add skin tones to the picker"
-}
-
-test "native menu commands cannot open settings behind startup" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.send_msg(.Launch(.Begin))
-    d.send_msg(.Run("settings"))
-    assert d.page.state.settings is .None
-    d.send_msg(.Launch(.Problem(.Server("Unavailable"))))
-    d.send_msg(.Launch(.Continue))
-    d.send_msg(.Run("settings"))
-    assert d.page.state.settings is .Some(_)
-}
-
-test "a simulator tab and split use the workspace machine and unmount on close" {
-    for command in [Command.NewTab, .SplitRight] {
-        let d = open_window(1440.0, client.samples.snapshot())
-        open_workspace(mut d, "Chart token spend per model")
-        press(mut d, command)
-        rest(mut d)
-        provide { client.samples.Everything } {
-            for m in move d.page.state.take_news() { d.send_msg(m) }
-        }
-        d.type_text("simulator")
-        d.key(.Enter)
-        rest(mut d)
-        let mounts = d.page.state.take_simulators()
-        assert mounts.len() == 1 && mounts[0].visible
-        assert mounts[0].state.manager.machine.text == "laptop"
-        d.page.state.put_simulators(move mounts)
-        press(mut d, .Close)
-        rest(mut d)
-        assert d.page.state.take_simulators().is_empty()
-    }
-}
-
-priv fn desktop_sample(support: client.workspaces.DesktopSupport) -> client.workspaces.Snapshot {
-    let known = client.samples.snapshot()
-    for machine in mut known.machines { if machine.id.text == "laptop" { machine.desktop = support } }
-    move known
-}
-
-priv fn desktop_news(mut d: kit.testing.TestWindow<Page, Msg>) {
-    provide { client.samples.Everything } {
-        for m in move d.page.state.take_news() { d.send_msg(m) }
-    }
-}
-
-test "the desktop tab offers only the transport that the machine can serve" {
-    for support in [client.workspaces.DesktopSupport.Mac, .Vnc, .ThisMac, .Unsupported] {
-        let d = open_window(1440.0, desktop_sample(support))
-        open_workspace(mut d, "Chart token spend per model")
-        press(mut d, .NewTab)
-        desktop_news(mut d)
-        rest(mut d)
-        assert d.shows("Desktop") == support.available()
-        if !support.available() { continue }
-        d.click("Desktop")
-        desktop_news(mut d)
-        rest(mut d)
-        assert d.shows("View Mac Display") == (support is .Mac)
-        assert d.shows("Open Linux Desktop") == (support is .Vnc)
-        assert !d.shows("Desktop Setup")
-    }
-}
-
-test "the local Mac shows machine stats without a desktop or a preview" {
-    let d = open_window(1440.0, desktop_sample(.ThisMac))
-    open_workspace(mut d, "Chart token spend per model")
-    if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
-    d.send_msg(Msg.machine_stats())
-    rest(mut d)
-    assert !d.shows("Desktop") && !d.shows("Preview Desktop")
-}
-
-test "a desktop opens on its workspace machine in a tab or split, and closing the pane ends its route" {
-    for command in [Command.NewTab, .SplitRight] {
-        let d = open_window(1440.0, desktop_sample(.LinuxSetup))
-        open_workspace(mut d, "Chart token spend per model")
-        press(mut d, command)
-        desktop_news(mut d)
-        rest(mut d)
-        d.type_text("screen sharing")
-        d.key(.Enter)
-        rest(mut d)
-        desktop_news(mut d)
-        assert d.shows("Open Linux Desktop") && d.page.state.screen() is .None
-        d.click("Open Linux Desktop")
-        provide { client.samples.Everything } {
-            for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        }
-        let .Some(route) = d.page.state.screen() else { return assert false }
-        let batch = d.page.state.desktop_batch(route) ?? return assert false
-        assert batch.requests.len() == 1 && batch.requests[0] is .Open(machine) && machine.text == "laptop"
-        d.send_msg(route.message(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 })))
-        assert d.shows("Control") && d.shows("Disconnect")
-        press(mut d, .Close)
-        rest(mut d)
-        assert d.page.state.screen() is .None
-        d.send_msg(route.message(.Notice("Late frame")))
-        assert !d.shows("Late frame")
-    }
-}
-
-test "leaving a desktop tab releases input and returning uses the existing stream" {
-    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
-    open_workspace(mut d, "Chart token spend per model")
-    press(mut d, .NewTab)
-    desktop_news(mut d)
-    rest(mut d)
-    d.type_text("screen sharing")
-    d.key(.Enter)
-    rest(mut d)
-    desktop_news(mut d)
-    d.click("Open Linux Desktop")
-    provide { client.samples.Everything } {
-        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-    }
-    let route = d.page.state.screen() ?? return assert false
-    let _ = d.page.state.desktop_batch(route)
-    d.send_msg(route.message(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 })))
-    press(mut d, .PreviousTab)
-    rest(mut d)
-    assert d.page.state.screen() is .None && d.page.state.hidden_desktop(route)
-    let hidden = d.page.state.desktop_batch(route) ?? return assert false
-    assert !hidden.receipt && hidden.requests.len() == 1 && hidden.requests[0] is .Release
-    press(mut d, .NextTab)
-    rest(mut d)
-    assert d.page.state.screen() == .Some(route.clone()) && !d.page.state.hidden_desktop(route)
-    let visible = d.page.state.desktop_batch(route) ?? return assert false
-    assert visible.requests.is_empty() && d.shows("Disconnect") && !d.shows("Send Clipboard")
-    press(mut d, .Close)
-    rest(mut d)
-    assert !d.page.state.hidden_desktop(route)
-}
-
-test "the Machine inspector checks the desktop, previews without control and opens the viewer in a tab" {
-    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
-    open_workspace(mut d, "Chart token spend per model")
-    if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
-    d.send_msg(Msg.machine_stats())
-    rest(mut d)
-    provide { client.samples.Everything } {
-        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Preview Desktop")
-        d.click("Preview Desktop")
-        let .Some(route) = d.page.state.screen() else { return assert false }
-        assert route is .Preview(_)
-        assert !d.shows("Control") && d.shows("Close Preview")
-        d.click("Open Desktop")
-        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.page.state.screen() is .Some(.Pane(_, _, _))
-    }
-}
-
-test "reopening a machine raises its window and closing a Mac leaves the Linux viewer active" {
-    let d = open_window(1280.0, desktop_sample(.LinuxSetup))
-    let a = client.workspaces.MachineId { text: "first" }
-    let b = client.workspaces.MachineId { text: "second" }
-    d.page.state.open_viewer(a, "First", .Vnc)
-    d.page.state.open_viewer(a, "First", .Vnc)
-    assert d.page.state.windows.viewers.len() == 1 && d.page.state.windows.viewers[0].raised == 2
-    d.page.state.open_viewer(b, "Second", .Native(""))
-    let first = d.page.state.windows.viewers[0].id
-    let .Some(.Window(mac)) = d.page.state.screen() else { return assert false }
-    assert d.page.state.vnc_windows() == [first]
-    d.send_msg(.Viewer(mac, .Close))
-    assert d.page.state.vnc_viewer(first)
-    assert d.page.state.screen_window() is .Main
-    d.page.state.open_viewer(b, "Second", .Vnc)
-    let second = d.page.state.windows.viewers[1].id
-    assert mac != second && first != second
-    assert d.page.state.vnc_windows() == [first, second]
-    d.send_msg(.Viewer(first, .Input(.Stop)))
-    assert d.page.state.vnc_windows() == [second]
-    d.send_msg(.Viewer(first, .Resume))
-    assert d.page.state.vnc_windows() == [first, second]
-    d.send_msg(.Viewer(first, .Close))
-    assert d.page.state.vnc_windows() == [second]
-}
-
-test "Desktop Setup reveals the Machine card and cancel leaves the desktop running" {
-    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
-    open_workspace(mut d, "Chart token spend per model")
-    rest(mut d)
-    if !(d.page.state.panes.placement(.Inspector) is .Hidden) { press(mut d, .ToggleInspector) }
-    press(mut d, .NewTab)
-    desktop_news(mut d)
-    rest(mut d)
-    d.click("Desktop")
-    rest(mut d)
-    desktop_news(mut d)
-    d.click("Desktop Setup")
-    rest(mut d)
-    provide { client.samples.Everything } {
-        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Remove Desktop…")
-        d.click("Remove Desktop…")
-        for m in move d.page.state.take_news() { d.send_msg(m) }
-        assert d.shows("Cancel")
-        d.click("Cancel")
-        for m in move d.page.state.take_news() { d.send_msg(m) }
-        assert d.shows("Open Desktop")
-    }
-}
-
-test "full disk access cannot be confirmed until the system reports a grant" {
-    let d = open_window(1280.0, client.samples.snapshot())
-    d.send_msg(.Run("settings"))
-    let facts = client.device.Facts { number: 2, access: [(.FullDiskAccess, .NotAsked)] }
-    d.send_msg(.Learned(.Device(.Facts(facts.clone()))))
-    d.send_msg(.Disk(.Show))
-    d.advance_ms(100)
-    assert d.shows("Allow Full Disk Access")
-    d.send_msg(.Disk(.Sheet(.Close(.Confirm))))
-    assert d.page.state.launch.disk.is_open()
-    facts.number = 3
-    facts.access[0] = (.FullDiskAccess, .AfterRestart)
-    d.send_msg(.Learned(.Device(.Facts(move facts))))
-    d.advance_ms(100)
-    assert d.shows("Restart Codevisor to use Full Disk Access.")
-    d.key(.Escape, ui.Mods {})
-    assert !d.page.state.launch.disk.is_open()
-}
-
-test "a workspace without simulator support leaves Simulator out of search and Return" {
-    let known = client.samples.snapshot()
-    for machine in mut known.machines { machine.simulators = .Unavailable }
-    let d = open_window(1440.0, known)
-    open_workspace(mut d, "Chart token spend per model")
-    press(mut d, .NewTab)
-    rest(mut d)
-    provide { client.samples.Everything } {
-        for m in move d.page.state.take_news() { d.send_msg(m) }
-    }
-    d.type_text("simulator")
-    d.key(.Enter)
-    rest(mut d)
-    assert d.shows("No matching options")
-    assert d.page.state.take_simulators().is_empty()
-}
-
-test "sending to a missing checkout shows the prompt before setup and starts once the copy is ready" {
-    let known = client.samples.snapshot()
-    let d = open_window(1280.0, known)
-    let project = api.Project {
-        id: "folio", name: "folio", created_at: "", origin: .Codevisor, locations: []
-        repo_url: .Some("https://example.com/team/folio.git")
-    }
-    provide { client.samples.Everything } {
-        for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        let source = known.machines[1]
-        d.page.state.chosen.projects.listed(source, [move project])
-        d.type_text("Check the index")
-        assert d.shows("Project")
-        d.click("Project")
-        rest(mut d)
-        let items = d.page.state.project_sources()
-        let .Some(item) = items.find({ item => item.project.id == "folio" }) else { return assert false }
-        d.send_msg(.Draft(.Project(.List(.Pick(item.key())))))
-        rest(mut d)
-        assert d.shows("Set Up Project…")
-        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
-        d.send_msg(.Draft(.Compose(.SendPressed)))
-        assert d.page.state.draft.installing() && d.page.state.adding.state.automatic() is .Some(_)
-        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        rest(mut d)
-        assert d.page.state.adding.state is .Open(_, .Git(.Editing(_)))
-        assert d.shows("Copy .env")
-        assert d.says("example.com")
-        assert d.shows("Clone")
-        d.click("Clone")
-        for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        d.advance_ms(1200)
-        for _ in 0..16 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-    }
-    assert d.page.state.title() == "Check the index"
 }

@@ -5,7 +5,9 @@ import { dirname, join } from "node:path"
 import { annotationOf } from "./test-failures.mjs"
 
 const GIGABYTE = 1024 ** 3
-const MOST_GIGABYTES = Number(process.env.BLOOD_TEST_GIGABYTES ?? Math.min(6, (totalmem() / GIGABYTE) * 0.7))
+const MOST_GIGABYTES = Number(process.env.BLOOD_TEST_GIGABYTES ?? Math.min(12, (totalmem() / GIGABYTE) * 0.7))
+const WHOLE_CLIENT_GIGABYTES = 14
+const ALONE_GIGABYTES = Math.max(MOST_GIGABYTES * 1.5, WHOLE_CLIENT_GIGABYTES)
 const IS_WINDOWS = process.platform === "win32"
 const MOST_TESTS = IS_WINDOWS ? 100 : 200
 const MOST_BYTES = (IS_WINDOWS ? 128 : 160) * 1024
@@ -47,7 +49,7 @@ async function runGroups(ahead) {
     const names = group.map((file) => file.path)
     console.log(`Group ${done + 1} of ${done + 1 + ahead.length}: ${names.length} files`)
     const isAlone = group.length === 1
-    const result = await run(names, isAlone ? MOST_GIGABYTES * 1.5 : MOST_GIGABYTES, "pipe")
+    const result = await run(names, isAlone ? ALONE_GIGABYTES : MOST_GIGABYTES, "pipe")
     if (result.wasTooLarge && !isAlone) {
       ahead.unshift(...halves(group))
       continue

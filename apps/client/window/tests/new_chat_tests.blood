@@ -1,0 +1,193 @@
+/// Starting a chat in the window.
+namespace client.window
+
+test "New Chat accepts the first keystroke and sends into the new workspace" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewChat)
+    assert d.focused_name().starts_with("Message")
+    d.type_text("Check emoji search")
+    d.key(.Enter)
+    provide { client.samples.Everything } {
+        for _ in 0..24 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            if d.page.state.title() == "Check emoji search" { break }
+        }
+    }
+    assert d.page.state.title() == "Check emoji search"
+    assert d.shows("Message")
+}
+
+test "adding a folder on the selected machine keeps the draft" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.type_text("Check emoji search")
+    d.send_msg(.Run("project.new"))
+    rest(mut d)
+    d.click("Add project on Mac Studio")
+    provide { client.samples.Everything } {
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.click("Choose Folder…")
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.key(.Char('n'), ui.Mods { cmd: true, shift: true })
+        assert d.focused_name().starts_with("New Folder")
+        d.type_text("garden")
+        d.key(.Enter)
+        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.click("Choose")
+        assert d.shows("/sample/garden")
+        d.click("Add")
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Message") && d.shows("Send")
+    }
+}
+
+test "clone access, a sign-in code and a background result all keep the same target" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Run("project.new"))
+    rest(mut d)
+    d.click("Add project on This Mac")
+    provide { client.samples.Everything } {
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.click("Clone Repository…")
+        d.type_text("https://example.com/team/private.git")
+        d.click("Clone")
+        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.click("Sign In")
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Copy Code") && d.shows("DEMO-CODE")
+        d.click("Open in Browser")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Open Again") && d.shows("Copy Code")
+        d.advance_ms(1200)
+        for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Cloning repository…")
+        d.advance_ms(1200)
+        for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Message") && d.shows("Project")
+    }
+}
+
+test "the first selection addresses the new chat by ID even with other tabs" {
+    let space = client.samples.snapshot().workspaces[0].clone()
+    let .Chat { id, .. } = space.tabs[0].content else { assert false; return }
+    let page = client.pages.State.new(space)
+    let choice = client.models.Selection {
+        harness_id: "sample", mode_id: .Some("plan"), harness_account_id: .None
+        config_selections: Map.new<str, str>()
+    }
+    let msg = client.contents.Msg.Chat(.FromDraft(.Some(move choice)))
+    let absent = client.workspaces.ChatId { text: "unrelated" }
+    assert page.chat_message(absent, msg.clone()) is .None
+    assert page.chat_message(id, move msg) is .Some(.Content { tab, .. }) && tab == space.tabs[0].id.text
+}
+
+test "canceling project selection returns typing to the same draft" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.type_text("Check")
+    d.send_msg(.Run("project.new"))
+    rest(mut d)
+    d.key(.Tab)
+    d.key(.Escape)
+    rest(mut d)
+    assert d.focused_name().starts_with("Message")
+    d.type_text(" search")
+    d.key(.Enter)
+    provide { client.samples.Everything } {
+        for _ in 0..14 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    assert d.page.state.title() == "Check search"
+}
+
+test "sending the first message leaves the keyboard in the new chat" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.type_text("Check search")
+    d.key(.Enter)
+    provide { client.samples.Everything } {
+        for _ in 0..14 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    rest(mut d)
+    assert d.page.state.title() == "Check search"
+    assert d.focused_name().starts_with("Message")
+    d.type_text("Also check flags")
+    assert d.shows("Send")
+}
+
+test "the first prompt carries the complete uploaded reference to its chat" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.type_text("Check this file")
+        let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
+        d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
+        for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.send_msg(.Draft(.Compose(.File(.Preview(1)))))
+        assert d.page.state.preview.is_open()
+        d.send_msg(.Preview(.Close))
+        assert !d.page.state.preview.is_open()
+        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
+        d.click("Message")
+        d.key(.Enter)
+        for _ in 0..12 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            if d.page.state.shown is .Workspace(_) { break }
+        }
+        let expected = client.chats.Attachment {
+            file_id: "file-1", name: "diagram.png", mime_type: "application/octet-stream", size_bytes: 12, kind: .File
+        }
+        let events = client.chats.Chats.take_events()
+        assert events.any({ e => e.changes.any({ change =>
+            change is .Item(.Prompt(p)) && p.text == "Check this file"
+                && p.attachments.len() == 1 && p.attachments[0] == expected
+        }) })
+    }
+}
+
+test "the New Chat action on a project heading targets its machine and server project" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.click("Add skin tones to the picker, unread")
+    rest(mut d)
+    let count = d.page.state.history.trail.steps(true)
+    d.send_msg(.Sidebar(.Group(.Project)))
+    rest(mut d)
+    d.send_msg(.Sidebar(.StartIn("repository:emojis")))
+    rest(mut d)
+    assert d.page.state.history.trail.steps(true) == count + 1
+    assert d.page.state.last_target() is .Some(target)
+        && target.machine == "laptop" && target.project == .Some("emojis")
+}
+
+test "sending to a missing checkout shows the prompt before setup and starts once the copy is ready" {
+    let known = client.samples.snapshot()
+    let d = open_window(1280.0, known)
+    let project = api.Project {
+        id: "folio", name: "folio", created_at: "", origin: .Codevisor, locations: []
+        repo_url: .Some("https://example.com/team/folio.git")
+    }
+    provide { client.samples.Everything } {
+        for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        let source = known.machines[1]
+        d.page.state.chosen.projects.listed(source, [move project])
+        d.type_text("Check the index")
+        assert d.shows("Project")
+        d.click("Project")
+        rest(mut d)
+        let items = d.page.state.project_sources()
+        let .Some(item) = items.find({ item => item.project.id == "folio" }) else { return assert false }
+        d.send_msg(.Draft(.Project(.List(.Pick(item.key())))))
+        rest(mut d)
+        assert d.shows("Set Up Project…")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
+        d.send_msg(.Draft(.Compose(.SendPressed)))
+        assert d.page.state.draft.installing() && d.page.state.adding.state.automatic() is .Some(_)
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert d.page.state.adding.state is .Open(_, .Git(.Editing(_)))
+        assert d.shows("Copy .env")
+        assert d.says("example.com")
+        assert d.shows("Clone")
+        d.click("Clone")
+        for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.advance_ms(1200)
+        for _ in 0..16 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    assert d.page.state.title() == "Check the index"
+}

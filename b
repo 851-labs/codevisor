@@ -17,7 +17,10 @@ if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}${CI:-}" ]; the
     "test "*)
         needs="--short --gigabytes 3"
         for word in "$@"; do
-            case "${word%/}" in packages/blood | packages/blood/ui | packages/blood/kit) needs="--gigabytes 5" ;; esac
+            case "${word%/}" in
+            apps/client | apps/client/flows* | apps/client/window*) needs="--short --gigabytes 9"; break ;;
+            packages/blood | packages/blood/ui | packages/blood/kit) needs="--gigabytes 5" ;;
+            esac
         done
         ;;
     esac
