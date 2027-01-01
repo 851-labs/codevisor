@@ -287,3 +287,34 @@ test "the device layout round trips a floating split without restoring an absent
     assert State.from_layout(w, text).tabs.len() == 2
     assert State.from_layout(w, "bad").tabs.len() == 2
 }
+
+test "client control sees stable nested children and can navigate by leaf, pane, tab or session" {
+    let a = remote_tab("a")
+    a.content = .Chat { id: client.workspaces.ChatId { text: "session" }, attention: .None }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [a, remote_tab("b")]
+    }
+    let s = State.new(w)
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = s.run(.SplitRight, mut cmds)
+    let _ = s.run(.SplitDown, mut cmds)
+    let snap = s.layout_snapshot()
+    let tab = snap.tabs[0]
+    assert tab.splits.len() == 2 && tab.panes.len() == 3 && tab.splits[0].branch_path.is_empty()
+    assert tab.splits[0].orientation == "horizontal" && tab.splits[0].fractions == [0.5, 0.5]
+    assert tab.splits[1].orientation == "vertical" && tab.splits[1].branch_path == [1]
+    assert tab.splits[0].children[1] == [tab.splits[1].children[0][0].clone(), tab.splits[1].children[1][0].clone()]
+    assert tab.splits[0].children[1][1] == tab.active_leaf_id
+    assert tab.panes[0].id == "a" && tab.panes[0].kind == "chat"
+    assert s.navigate(api.ClientNavigationRequestDestination { kind: .Tab, id: "b" }, mut cmds)
+    assert !s.navigate(api.ClientNavigationRequestDestination { kind: .Leaf, id: "missing" }, mut cmds)
+    assert s.selected_id() == "b"
+    assert s.navigate(api.ClientNavigationRequestDestination { kind: .Chat, id: "SESSION" }, mut cmds)
+    assert s.layout_snapshot().pane_id == "a"
+    let other = api.ClientNavigationRequestDestination { kind: .Pane, id: tab.panes[1].id.clone() }
+    assert s.navigate(other, mut cmds) && s.layout_snapshot().pane_id == tab.panes[1].id
+    let restored = State.from_layout(w, s.device_layout() ?? return assert false)
+    let target = api.ClientNavigationRequestDestination { kind: .Leaf, id: tab.active_leaf_id.clone() }
+    assert restored.navigate(target, mut cmds) && restored.layout_snapshot().pane_id == snap.pane_id
+}

@@ -1,0 +1,101 @@
+/// A snapshot for client control. Index paths address branches, never panes.
+/// Leaf IDs travel with the controller across moves. The dock's numbers are local to one tree.
+namespace client.pages
+
+pub struct LayoutSnapshot {
+    pub tab_id: str, pub pane_id: str, pub session_id: Option<str>, pub tabs: Vec<LayoutTab>
+}
+pub struct LayoutTab {
+    pub id: str, pub active_leaf_id: str
+    pub panes: Vec<api.ClientPaneContext>, pub splits: Vec<LayoutSplit>
+}
+pub struct LayoutSplit {
+    pub branch_path: Vec<i64>, pub orientation: str, pub fractions: Vec<f64>, pub children: Vec<Vec<str>>
+}
+
+fn leaf_key(tab: str, pane: kit.dock.PaneId) -> str { "leaf:$tab:${pane.n}" }
+
+priv fn Leaf.context(l: Leaf) -> api.ClientPaneContext {
+    let kind = match l.descriptor {
+        .Empty => "newTab", .NewChat | .Chat { .. } => "chat", .Terminal => "terminal"
+        .Browser { .. } => "browser", .File { .. } => "document", .Changes => "review"
+    }
+    let id = match l.origin {
+        .Shared(key) | .Publishing(key, _) | .Retry(key) | .Failed { id: key, .. } => key.clone()
+        .Local => "pane:${l.wire_id}"
+    }
+    let session_id: Option<str> = if l.descriptor is .Chat { id: chat, .. } { .Some(chat.text.clone()) } else { .None }
+    api.ClientPaneContext { id, kind, title: l.title.clone(), session_id, leaf_id: .Some(l.wire_id.clone()) }
+}
+
+struct Walk { at: u64 = 0, splits: Vec<LayoutSplit> = [], panes: Vec<api.ClientPaneContext> = [] }
+
+priv fn Walk.visit(mut walk: Walk, tree: kit.dock.StoredTree, t: Tab, path: Vec<i64>) -> Vec<str> {
+    let node = tree.nodes[walk.at]
+    walk.at += 1
+    if node.children == 0 {
+        let j = t.leaves.find_index({ l => l.pane.n == node.id }) ?? return []
+        walk.panes.push(t.leaves[j].context())
+        return [t.leaves[j].wire_id.clone()]
+    }
+    let index = walk.splits.len()
+    let orientation = if node.row { "horizontal" } else { "vertical" }
+    walk.splits.push(LayoutSplit { branch_path: path.clone(), orientation, fractions: [], children: [] })
+    let all: Vec<str> = []
+    for i in 0..node.children {
+        let sub = path.clone()
+        sub.push(i.to_i64())
+        let fraction = tree.nodes[walk.at].share.to_f64()
+        let child = walk.visit(tree, t, sub)
+        for id in child { all.push(id.clone()) }
+        walk.splits[index].fractions.push(fraction)
+        walk.splits[index].children.push(move child)
+    }
+    all
+}
+
+pub fn State.layout_snapshot(s: State) -> LayoutSnapshot {
+    let tabs: Vec<LayoutTab> = []
+    for t in s.tabs {
+        let walk = Walk {}
+        if t.panes.tree.store_shares() is .Some(tree) {
+            let _ = walk.visit(tree, t, [])
+        }
+        tabs.push(LayoutTab {
+            id: t.id.text.clone(), active_leaf_id: t.leaves[t.focused_leaf()].wire_id.clone()
+            panes: move walk.panes, splits: move walk.splits
+        })
+    }
+    let tab = s.tabs[s.selected]
+    let pane = tab.leaves[tab.focused_leaf()].context()
+    LayoutSnapshot { tab_id: tab.id.text.clone(), pane_id: move pane.id, session_id: move pane.session_id, tabs }
+}
+
+/// A stale destination leaves selection and keyboard focus untouched.
+pub fn State.navigate(
+    mut s: State, destination: api.ClientNavigationRequestDestination, mut cmds: ui.Cmds<Msg>
+) -> bool {
+    for i in 0..s.tabs.len() {
+        let t = s.tabs[i]
+        let j = t.leaves.find_index { l =>
+            match destination.kind {
+                .Tab => t.id.text == destination.id && l.pane == t.panes.focused()
+                .Leaf => l.wire_id == destination.id
+                .Pane => l.context().id == destination.id
+                .Chat => l.descriptor is .Chat { id, .. } && id.text == std.text.lower(destination.id)
+                .Unrecognized(_) => false
+            }
+        } ?? continue
+        let pane = t.leaves[j].pane
+        s.selected = i
+        let _ = s.tabs[i].panes.tree.focus_on(pane)
+        if s.tabs[i].panes.tree.is_hidden(pane) {
+            let key = s.tabs[i].id.text.clone()
+            s.card(key, pane, .Raise, mut cmds)
+        }
+        s.refresh_strip()
+        s.enter(mut cmds)
+        return true
+    }
+    false
+}
