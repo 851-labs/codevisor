@@ -1,0 +1,48 @@
+name: Check Blood server on Mac
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 10 * * *"
+  pull_request:
+    paths:
+      - apps/server-blood/native/*macos*
+      - apps/server-blood/native/machine_load.c
+      - apps/server-blood/shared/keychain*.blood
+      - apps/server-blood/companion/**
+      - apps/server-blood/hands/**
+      - apps/server-blood/vms/tart*.blood
+      - .github/workflows/check-server-blood-mac.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-server-blood-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: ./.github/actions/setup-rust
+      - run: bun install --frozen-lockfile
+      - run: node apps/server-blood/dev.mjs test
+      - run: node apps/server-blood/dev.mjs programs
+      - run: bunx turbo run build --filter=@codevisor/server
+      - name: Confine agents' code
+        run: node apps/server-conformance/run.mjs sandbox
+      - name: Compare terminals, files and Git with the TypeScript runner
+        run: node apps/server-conformance/run.mjs runner terminals restored-terminals stopping files repositories worktrees
+      - name: Serve, stop and restart
+        env:
+          BLOOD_TEST_TIMEOUT: "30000"
+        run: node apps/server-conformance/run.mjs app serve.test.ts
