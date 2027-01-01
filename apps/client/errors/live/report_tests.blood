@@ -97,6 +97,8 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
         assert record.flags == 36
         assert record.steps == [3, 3, 3, 3, 3, 3, 3, 3]
         assert !record.frames.is_empty()
+        // A lone instruction in the recorder gives no clue which caller failed.
+        if std.os.target_os() == 0 { assert record.frames.len() > 1 }
         disable(path)
         assert (try std.sys.Fs.read(path)) is .Err(_)
         assert Native.start(std.bytes.of_str(path), 456) == 1
