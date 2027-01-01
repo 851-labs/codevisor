@@ -1,0 +1,20 @@
+namespace client.conversation
+
+test "a delegated step opens only the child that belongs to this parent" {
+    let step = client.chats.Step {
+        id: "run", title: "codevisor.agents_start", kind: .Other("other"), stage: .Done { exit: .None }
+        child_chat: .Some("child"), summary: r#"{"prompt":"Check the cache"}"#
+    }
+    let link = tool_step("turn", step, []).subagent
+    assert link is .Some(target) && target.id == "child" && target.title == "Check the cache"
+    let child = Child {
+        machine: client.workspaces.MachineId { text: "local" }, chat: client.workspaces.ChatId { text: "child" }
+        harness: "", attention: .None, title: "Review"
+    }
+    let children = Children { items: [child.clone()] }
+    assert children.destination("run") is .None
+    assert children.destination("child") is .Some(.VisitChild(m, c)) && m == child.machine && c == child.chat
+    child.machine.text = "other"
+    children.items.push(move child)
+    assert children.destination("child") is .None
+}
