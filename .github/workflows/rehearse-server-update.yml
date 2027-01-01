@@ -2,8 +2,9 @@ name: Rehearse a server's change to Blood
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
+  push:
+    branches: [main]
+    paths: &paths
       - apps/server-blood/boot/**
       - apps/server-blood/release/**
       - apps/server-blood/updates/**
@@ -17,9 +18,16 @@ on:
       - scripts/release/build-server-runtime.sh
       - scripts/release/cross-server-feed.mjs
       - .github/workflows/rehearse-server-update.yml
+  pull_request:
+    paths: *paths
 
 permissions:
+  actions: read
   contents: read
+
+concurrency:
+  group: rehearse-server-update-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
@@ -83,3 +91,16 @@ jobs:
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           journalctl --user --no-pager -n 200 || true
           cat "$RUNNER_TEMP/feed.log"
+  merges-in-question:
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: rehearse-server-update.yml

@@ -4,42 +4,74 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "0 9 * * *"
+  push:
+    branches: [main]
+    paths:
+      - apps/client/**
+      - packages/blood/**
+      - packages/devtools/src/blood-*.ts
+      - scripts/blood.lock.json
+      - scripts/blood-checks.sh
+      - workspace.blood
+      - package.lock
+      - b
+      - .github/actions/check-client-blood/**
+      - .github/workflows/check-client-blood-mac.yml
+      - .github/workflows/_check-client-blood-mac-part.yml
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
   group: check-client-blood-mac-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   parts:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      base: ${{ steps.since.outputs.base }}
       parts: ${{ steps.parts.outputs.parts }}
       runner: ${{ steps.parts.outputs.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
+          filter: blob:none
+      - id: since
+        uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-client-blood-mac.yml
       - id: parts
         run: sh packages/blood/scripts/ci.sh plan >> "$GITHUB_OUTPUT"
+        env:
+          BASE_COMMIT: ${{ steps.since.outputs.base }}
   check:
     needs: parts
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         part: ${{ fromJSON(needs.parts.outputs.parts) }}
     name: ${{ matrix.part }}
-    runs-on: ${{ needs.parts.outputs.runner }}
-    timeout-minutes: 45
+    uses: ./.github/workflows/_check-client-blood-mac-part.yml
+    with:
+      part: ${{ matrix.part }}
+      base: ${{ needs.parts.outputs.base }}
+      runner: ${{ needs.parts.outputs.runner }}
+  merges-in-question:
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [parts, check]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - uses: ./.github/actions/check-client-blood
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/merges-since-pass
         with:
-          part: ${{ matrix.part }}
+          workflow: check-client-blood-mac.yml

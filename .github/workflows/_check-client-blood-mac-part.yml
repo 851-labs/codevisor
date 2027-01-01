@@ -1,0 +1,37 @@
+name: Check a part of the Blood client on Mac
+
+on:
+  workflow_call:
+    inputs:
+      part:
+        type: string
+        required: true
+      base:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  turn:
+    uses: ./.github/workflows/_wait-for-macs.yml
+  mac:
+    needs: turn
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    env:
+      BASE_COMMIT: ${{ inputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/check-client-blood
+        with:
+          part: ${{ inputs.part }}

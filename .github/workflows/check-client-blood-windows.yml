@@ -2,7 +2,8 @@ name: Check Blood client on Windows
 
 on:
   workflow_dispatch:
-  pull_request:
+  push:
+    branches: [main]
     paths:
       - apps/client/**
       - packages/blood/**
@@ -16,7 +17,12 @@ on:
       - .github/workflows/check-client-blood-windows.yml
 
 permissions:
+  actions: read
   contents: read
+
+concurrency:
+  group: check-client-blood-windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -61,3 +67,16 @@ jobs:
           path: build/pictures
           if-no-files-found: ignore
           retention-days: 7
+  merges-in-question:
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [check]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-client-blood-windows.yml

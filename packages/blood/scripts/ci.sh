@@ -4,15 +4,15 @@
 #
 # ci.sh plan: the parts, each of them a job, and the runner they need.
 # ci.sh run PART: does one.
-# ci.sh files PART: the files with the tests of one. Outside of a pull request those are all.
+# ci.sh files PART: the files with the tests of one.
 set -eu
 cd "$(dirname "$0")/../../.."
-# ci-tests.mjs says which tests a pull request can affect, and splits them into jobs of up to ten minutes. A file stays in
-# its job, where its results are kept, whatever else comes or goes.
+# ci-tests.mjs says which tests the changes since BASE_COMMIT can affect, or takes all without it, and splits them into
+# jobs of up to ten minutes. A file stays in its job, where its results are kept, whatever else comes or goes.
 tests() {
-    if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
-        CHANGED_FILES=$(git diff --name-only --no-renames HEAD^1 HEAD)
-        if [ "$(compiler HEAD^1)" != "$(compiler HEAD)" ]; then CHANGED_FILES="the client's compiler"; fi
+    if [ -n "${BASE_COMMIT:-}" ]; then
+        CHANGED_FILES=$(git diff --name-only --no-renames "$BASE_COMMIT" HEAD)
+        if [ "$(compiler "$BASE_COMMIT")" != "$(compiler HEAD)" ]; then CHANGED_FILES="the client's compiler"; fi
         export CHANGED_FILES
     fi
     node packages/blood/scripts/ci-tests.mjs "$1"

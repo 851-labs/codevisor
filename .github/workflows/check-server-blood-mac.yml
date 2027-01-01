@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "0 10 * * *"
-  pull_request:
+  push:
+    branches: [main]
     paths:
       - apps/server-blood/native/*macos*
       - apps/server-blood/native/machine_load.c
@@ -15,14 +16,18 @@ on:
       - .github/workflows/check-server-blood-mac.yml
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
   group: check-server-blood-mac-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  turn:
+    uses: ./.github/workflows/_wait-for-macs.yml
   check:
+    needs: turn
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -46,3 +51,16 @@ jobs:
         env:
           BLOOD_TEST_TIMEOUT: "30000"
         run: node apps/server-conformance/run.mjs app serve.test.ts
+  merges-in-question:
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [turn, check]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-server-blood-mac.yml
