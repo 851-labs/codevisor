@@ -24,7 +24,7 @@ The picker follows the last visible turn, with the working time above it. When s
 
 Single choice advances after 250 ms unless Other, multi-select or last page. Preserve declared option order, append typed Other, discard its text on deselection and send plan feedback as a note. Plan and goal exclude each other. Bot chat offers neither. Restore goal draft after failed startup.
 
-Space and the number keys choose a row. Moving the highlight before the timer fires keeps the page open. Return on the last page takes you back to the first missing answer and retains the rest. In a text answer, number keys type digits.
+Space and the number keys choose a row. Moving the highlight before the timer fires keeps the page open. Return on the last page takes you back to the first missing answer and retains the rest. In a text answer, number keys type digits. Return in the list accepts the highlighted single choice. Next, Submit and Return in a text field confirm the checked answer, so moving the highlight cannot redirect feedback to another option.
 
 Related Swift tests include [QuestionDraft](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/QuestionDraftTests.swift), [SessionControllerPlanMode](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerPlanModeTests.swift), [SessionControllerGoalStart](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerGoalStartTests.swift).
 
@@ -36,7 +36,7 @@ While editing a goal, the draft saves the objective and its caret alongside the 
 
 - [ ] (M) Keep my choices, free text and focus with the right question when I leave the chat and return.
 - [ ] (S) Read long questions, descriptions and the recommended choice in full. Scroll long lists with the highlight.
-- [ ] (M) Submit only once, recover my answer and the reason if it fails, and close the right card when another device answers or the agent replaces it. Check this across a reconnect.
+- [ ] (M) Recover my answer and the reason if it fails, and close the right card when another device answers or the agent replaces it. Check this across a reconnect.
 - [ ] (S) Keep a private answer masked and out of the transcript.
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
 - [ ] (M) Keep my plan note if switching mode, clearing approval or sending the follow-up fails.
