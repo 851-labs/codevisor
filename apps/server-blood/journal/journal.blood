@@ -28,7 +28,7 @@ pub fn Journal.release(move journal: Journal) {
 }
 
 pub fn Journal.start_sending(journal: Journal) {
-    std.sync.Shared.with_mutex(journal.state, { mut state => state.is_sending = true })
+    std.sync.Shared.with_mutex(journal.state, { mut state => state.delivery.start() })
     let _ = journal.changes.send(())
 }
 
@@ -55,7 +55,7 @@ pub fn Journal.fence(journal: Journal, move frame: server.wire.Frame) -> Option<
 }
 
 pub fn Journal.close(journal: Journal) {
-    std.sync.Shared.with_mutex(journal.state, { mut state => state.is_open = false })
+    std.sync.Shared.with_mutex(journal.state, { mut state => state.delivery.close() })
     let _ = journal.changes.send(())
 }
 
@@ -64,7 +64,7 @@ pub fn Journal.wait_until_saved(journal: Journal, patience: std.time.Duration) n
     while journal.has_pending() && std.sys.Clock.now() < give_up_at { std.sys.Clock.sleep(SAVED_CHECK) }
 }
 
-pub fn Journal.is_open(journal: Journal) -> bool { std.sync.Shared.with_mutex(journal.state, { mut state => state.is_open }) }
+pub fn Journal.is_open(journal: Journal) -> bool { std.sync.Shared.with_mutex(journal.state, { mut state => state.delivery.is_open() }) }
 
 pub fn Journal.take_pending(journal: Journal) -> Vec<Record> {
     std.sync.Shared.with_mutex(journal.state, { mut state => std.mem.replace(mut state.pending, []) })
