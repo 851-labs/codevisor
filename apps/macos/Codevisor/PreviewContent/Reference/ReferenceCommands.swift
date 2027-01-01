@@ -21,10 +21,10 @@
       }
     }
 
-    private func visibleView<T: NSView>(_ type: T.Type) -> T? {
+    private func visibleView<T: NSView>(_ type: T.Type, matching matches: (T) -> Bool = { _ in true }) -> T? {
       func descendant(in view: NSView) -> T? {
         if view.isHiddenOrHasHiddenAncestor { return nil }
-        if let result = view as? T, !result.visibleRect.isEmpty { return result }
+        if let result = view as? T, !result.visibleRect.isEmpty, matches(result) { return result }
         for subview in view.subviews {
           if let result = descendant(in: subview) { return result }
         }
@@ -43,7 +43,10 @@
         model.present()
         model.updateQuery(value)
       case "older":
-        guard let view = visibleView(VirtualizedTranscriptScrollView.self),
+        guard
+          let view = visibleView(
+            VirtualizedTranscriptScrollView.self,
+            matching: { $0.sessionController?.serverSession?.id.uuidString == value }),
           let controller = view.sessionController
         else { return }
         view.scrollAsUserInput(toTop: 0)
@@ -84,6 +87,7 @@
       case "plugin": SettingsRouter.shared.panePath = [.plugin(value)]
       case "profile": SettingsRouter.shared.panePath = [.sandbox(.editProfile(profileId: value))]
       case "accounts": SettingsRouter.shared.showHarnessAccounts(machineId: "cloud:this-mac", harnessId: value)
+      case "alignsettings": ReferenceWindows.alignSettings()
       case "settings":
         guard let tab = SettingsTab(rawValue: value) else { return }
         SettingsRouter.shared.panePath = []

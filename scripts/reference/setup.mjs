@@ -28,7 +28,6 @@ export function newSandbox(body, mode) {
       startedAt: ago(15 - i * 3),
       ...(i < 4 || state === "ready" ? { endedAt: ago(12 - i * 3) } : {})
     })),
-    cloneProgress: sandboxLog.at(-1),
     ...(state === "failed" && { error: "Could not clone the private repository." })
   }
 }

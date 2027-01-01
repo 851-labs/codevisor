@@ -205,7 +205,7 @@ const answer = async (machine, url, request) => {
   }
   if (path === "/v1/fs/list") {
     const requested = url.searchParams.get("path")
-    const root = requested && requested !== "~" ? requested : "/sample"
+    const root = requested && requested !== "~" && requested !== "/" ? requested : "/sample"
     const names =
       url.searchParams.get("showHidden") === "true"
         ? ["orchard", "atlas", ".hidden"]

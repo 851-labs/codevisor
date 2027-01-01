@@ -207,7 +207,8 @@ export const tours = {
       "new-branch-menu": [
         settings("projects"),
         ["press", "emojis"],
-        ["press", "Base branch"],
+        ["say", "alignsettings"],
+        ["press", "origin/main"],
         ["await", "Reload Branches"]
       ]
     }
@@ -254,7 +255,8 @@ export const tours = {
       "new-folder": [
         ["say", "newproject"],
         ["await", "orchard"],
-        ["press", "Choose Folder…"]
+        ["press", "Choose Folder…"],
+        ["await", "atlas"]
       ]
     }
   },

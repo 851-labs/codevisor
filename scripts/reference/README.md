@@ -39,7 +39,7 @@ The table includes planned captures. Run `./b compare --list` for available name
 | Base branch in Project Settings              | `new-branch-menu`                                                             | Projects                               |
 | Add Project on Mac Studio                    | `new-project`, `new-clone`, `new-folder`                                      | Projects                               |
 | Sandbox choices                              | `new-sandbox-full`, `new-sandbox-linux`                                       | Sandboxes                              |
-| Starting a sandbox and clone failure         | `new-sandbox-progress`, `new-sandbox-log`, `new-sandbox-failed`               | Sandboxes                              |
+| Sandbox start, log and retry with Send       | `new-sandbox-progress`, `new-sandbox-log`, `new-sandbox-failed`               | Sandboxes                              |
 | Worktree setup                               | `new-worktree-running`, `new-worktree-failed`                                 | Projects                               |
 | Bot list and conversation                    | `bots`, `bots-conversation`, `bots-split`                                     | Bots, panes                            |
 | Bot editors                                  | `bots-new`, `bots-edit`, `bots-mascot`                                        | Bots                                   |
