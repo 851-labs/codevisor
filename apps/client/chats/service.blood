@@ -67,13 +67,30 @@ pub fn Chat.apply(mut c: Chat, move change: Change) {
         .Gate(gate) => c.gate = move gate
         .Goal(goal) => c.goal = move goal
         .Earlier { items, has_earlier } => {
-            let later = std.mem.replace(mut c.items, move items)
-            c.items.append_move(move later)
+            prepend_history(mut c.items, move items)
             c.has_earlier = has_earlier
         }
         .Failed { .. } | .Closed => {}
     }
 }
+/// A live edit can arrive while an older page is in flight. Keep the newer item and its row identity.
+/// Index only the page so the scratch space stays bounded as the reader moves further back.
+pub fn prepend_history(mut shown: Vec<Item>, move page: Vec<Item>) {
+    let ids: Set<str> = Set.new()
+    let overlap: Set<str> = Set.new()
+    for item in page { let _ = ids.insert(item.id().to_owned()) }
+    for item in shown {
+        if ids.contains(item.id()) { let _ = overlap.insert(item.id().to_owned()) }
+    }
+    let fresh: Vec<Item> = []
+    for item in move page {
+        if overlap.insert(item.id().to_owned()) { fresh.push(move item) }
+    }
+    if fresh.is_empty() { return }
+    fresh.append_move(std.mem.take(mut shown))
+    shown = move fresh
+}
+
 /// Puts an item in place of the one with its id, or at the end.
 pub fn Chat.put(mut c: Chat, move item: Item) {
     // What changes is nearly always one of the last.
@@ -112,4 +129,17 @@ test "the whole chat makes what came before it pointless" {
     add_change(mut changes, .Whole(Chat { items: [turn("t", "")] }))
     add_change(mut changes, .Item(turn("t", "Hi")))
     assert changes == [.Whole(Chat { items: [turn("t", "")] }), .Item(turn("t", "Hi"))]
+}
+
+test "an older page arriving twice cannot replace a live edit or duplicate a message" {
+    let chat = Chat { items: [turn("answer", "Live edit"), prompt("next")], has_earlier: true }
+    let page: Change = .Earlier {
+        items: [prompt("first"), turn("answer", "Stale"), prompt("next")], has_earlier: true
+    }
+    chat.apply(page.clone())
+    chat.apply(move page)
+    assert chat.items == [prompt("first"), turn("answer", "Live edit"), prompt("next")]
+    chat.apply(.Earlier { items: [prompt("start"), prompt("first")], has_earlier: false })
+    assert chat.items == [prompt("start"), prompt("first"), turn("answer", "Live edit"), prompt("next")]
+    assert !chat.has_earlier
 }

@@ -91,3 +91,42 @@ priv fn read_until(
         let _ = std.sync.Mutex.into_inner(move script)
     }
 }
+
+@tag("live") test "an overlapping page preserves a streaming answer in the window and on reopen" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let half = answer("t", "Hel", r#","isGenerating":true,"messageId":"m""#)
+        let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"lo","offset":3,"generation":0,"chatItemId":"t"}"#
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript?limit=8", .Json(page(4, [half.clone()], r#","nextBefore":"42""#)))
+            ("/v1/sessions/c/events/socket?since=4&", .LastMessages([event(5, "session.output", patch)]))
+            ("/v1/sessions/c/transcript?before=42&limit=16", .Json(page(4, [user("a", "One"), half], "")))
+        ]))
+        let (client_end, worker_end) = open()
+        let (shown, failed) = (client.chats.Chat {}, "")
+        let machine = client.workspaces.MachineId { text: "m" }
+        let chat = client.workspaces.ChatId { text: "c" }
+        provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end) }
+                client.chats.Chats.open(machine, chat)
+                let first = read_until(mut shown, mut failed, "t: Hello (Writing)")
+                client.chats.Chats.load_earlier(chat)
+                let expected = "One? | t: Hello (Writing)"
+                let paged = read_until(mut shown, mut failed, expected)
+                let reopened = client.chats.Chat {}
+                client.chats.Chats.open(machine, chat)
+                let cached = read_until(mut reopened, mut failed, expected)
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert first == "t: Hello (Writing)"
+                assert paged == expected && !shown.has_earlier
+                assert cached == expected && reopened == shown
+            }
+        }
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}
