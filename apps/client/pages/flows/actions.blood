@@ -48,7 +48,7 @@ fn State.split_at(
     let trial = s.tabs[i].panes.tree.clone()
     if trial.is_hidden(own) { return .None }
     let pane = trial.split(own, side)?
-    if !s.tabs[i].panes.accepts_tree(trial) { return .None }
+    if !s.tabs[i].panes.accepts_split(trial) { return .None }
     s.tabs[i].panes.change(now) { mut tree => tree = trial.clone() }
     s.tabs[i].lifetime = .Permanent
     .Some(pane)

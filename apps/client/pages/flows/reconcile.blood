@@ -126,7 +126,10 @@ fn State.next_change(s: State) -> NextWrite {
             // The server replaces an older pane for the same resource. Two pickers would both claim "/".
             if l.descriptor is .Empty | .NewChat | .Run { .. }
                 || l.content is .Picker(_) | .Placeholder(.Chat { .. }) { continue }
-            if l.origin is .Local | .Retry(_) { return .Open(i, j) }
+            if l.origin is .Local | .Retry(_) {
+                if l.descriptor is .File { path } && s.shared_file(path) { continue }
+                return .Open(i, j)
+            }
         }
     }
     .Idle

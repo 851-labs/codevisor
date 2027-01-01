@@ -308,3 +308,19 @@ test "the settings open beside the cover of the start, and wait for the data of 
     d.send_msg(.Launch(.Continue))
     assert d.page.state.can_run(.NewChat)
 }
+
+test "Split Right opens a third column and explains when no further column fits" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    for _ in 0..2 {
+        press(mut d, .SplitRight)
+        rest(mut d)
+        assert d.alert() is .None && d.focused_name().starts_with("Search new tab options")
+    }
+    for _ in 0..10 {
+        press(mut d, .SplitRight)
+        rest(mut d)
+        if d.alert() is .Some(_) { break }
+    }
+    assert d.alert() is .Some(.Alert { title, .. }) && title == "Not enough room to split"
+}
