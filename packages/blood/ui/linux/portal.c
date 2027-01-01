@@ -235,7 +235,7 @@ static Notice notices[NOTICE_LIMIT];
 static void close_notice(Notice *n) {
     if (n->state == SENDING) { n->state = WITHDRAWN; return; }
     if (n->state == WITHDRAWN) return;
-    if (n->state == DISPLAYED || n->state == ACCEPTED) {
+    if (n->state == DISPLAYED || n->state == ACCEPTED || n->state == OPENED) {
         DBusMessage *call = dbus_message_new_method_call(NOTICES, NOTICES_PATH, NOTICES, "CloseNotification");
         if (call) {
             (void)dbus_message_append_args(call, DBUS_TYPE_UINT32, &n->number, DBUS_TYPE_INVALID);
@@ -351,7 +351,7 @@ uint64_t portal_alert(Window *w, uint64_t kind, uint64_t key, const uint8_t *wir
         if ((kind == ASK_OPENED && n->state == OPENED) || (kind == ASK_CLOSED && n->state == CLOSED) ||
             (kind == ASK_FAILED && n->state == FAILED)) {
             const uint64_t result = n->key;
-            *n = (Notice){0};
+            close_notice(n);
             return result;
         }
     }

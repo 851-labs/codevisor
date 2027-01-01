@@ -270,7 +270,7 @@ static void test_files(uint64_t host) {
 }
 static bool heard_close(void) {
     pthread_mutex_lock(&desk.mu);
-    const bool closed = strstr(desk.heard, "CloseNotification|") != NULL;
+    const bool closed = strstr(desk.heard, "CloseNotification|10|") != NULL;
     pthread_mutex_unlock(&desk.mu);
     return closed;
 }
