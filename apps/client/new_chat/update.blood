@@ -129,10 +129,17 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
             s.progress = .Waiting(text.clone(), move step, id)
         }
-        .Retry => if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
+        .Retry => {
+            if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
+            else if s.progress is .Halted(text, _, .Archived) { s.progress = .OpeningBackups(text.clone()) }
+            else if s.progress is .Halted(text, box, .Unknown) { s.progress = .Next(text.clone(), .Wait(box.clone())) }
+        }
         .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
         .Edit | .Backups => {
-            if s.progress is .Sandbox(_, _) { s.place = .Host; s.setup = client.sandbox_setup.State.new() }
+            if s.progress is .Sandbox(_, _) | .Halted(_, _, _) | .OpeningBackups(_) {
+                s.place = .Host
+                s.setup = client.sandbox_setup.State.new()
+            }
             s.progress = .Editing
             s.focus(mut c)
         }
