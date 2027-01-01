@@ -60,7 +60,8 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
             .Health(id, result) => out.push(.Launch(.Health(id, move result)))
         }
     }
-    if s.sidebar.take_retry() { client.workspaces.MachineService.retry_offline() }
+    let retry = s.chosen.cloud.roster.take_retry()
+    if s.sidebar.take_retry() || retry { client.workspaces.MachineService.retry_offline() }
     let updates = client.workspaces.MachineService.take_updates()
     for update in updates { s.history.kept.account.hear(update) }
     // Register no new request against a pane that is about to discard its previous read.

@@ -5,16 +5,16 @@
 - [x] (L) Use my other machines: see them, open their chats, send and get answers through Codevisor Cloud.
 - [x] (L) Connect directly over the local network when that works, go back to the Cloud when it doesn’t, and keep my chat open meanwhile. Recover after sleep or a network change.
 - [ ] (M) Tell starting, connecting, syncing, updating, restarting, offline and too old apart, and see what I can do about each.
-- [ ] (M) Keep working on one machine while another is away, slow or restarting.
+- [x] (M) Keep working on one machine while another is away, slow or restarting.
 - [x] (M) Review a machine whose key has changed and trust the new key. Until then nothing is sent to it.
 - [x] (M) Keep the machines that the Swift app knows, without signing in or adding them again, and without seeing one twice.
 - [x] (M) Turn on Connect over LAN, and learn whether the app or the server lacks the Local Network permission, with a button to the right place.
 - [ ] (M) See my machines in Settings: this Mac, those of my account and old direct connections, each with its name, icon, system and whether it is reachable. Show how each is connected.
 - [x] (S) Refresh the list and see machines come, go and change while I look at it.
-- [ ] (S) Change the name and the icon of a machine, with Cancel and Save, and see the new one everywhere.
-- [ ] (S) Disconnect a machine after a question that says what stays on it.
-- [ ] (S) Understand why a machine is away: asleep or offline, blocked by a permission, too old, or with a new key. Each with the one thing that helps.
-- [ ] (M) Add a machine: what to install there, and how it appears.
+- [x] (S) Change the name and the icon of a machine, with Cancel and Save, and see the new one everywhere.
+- [x] (S) Disconnect a machine after a question that says what stays on it.
+- [x] (S) Understand why a machine is away: asleep or offline, blocked by a permission, too old, or with a new key. Each with the one thing that helps.
+- [x] (M) Add a machine: what to install there, and how it appears.
 - [x] (S) Adopt an old direct connection into my account without seeing the machine twice.
 - [ ] (S) Find a machine in a long list when I choose where to work.
 - [ ] (S) Be offered only what a machine can do, such as steering, simulators or search.

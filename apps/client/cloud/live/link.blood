@@ -28,7 +28,12 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
     let list = s.account.roster(local, s.device, .NotSetUp, client.workspaces.reported_kind)
     let rows: Vec<client.connection.Remote> = []
     for row in list.all {
-        if row.origin is .ThisComputer { continue }
+        if row.origin is .ThisComputer {
+            if !row.machine.name.is_empty() {
+                rows.push(client.connection.Remote { machine: row.machine.clone(), route: .ThisComputer })
+            }
+            continue
+        }
         let m = row.machine
         let via: client.workspaces.Route = .Relay
         let endpoint: Option<api.Address> = .None
@@ -232,20 +237,22 @@ test "a delayed route cannot bypass a key change and a local device has no remot
     }
     state.account.machines = [machine.clone(), client.cloud.Machine { device: "here", ..machine.clone() }]
     assert state.targets() == [relay_link.Target { id: "away", key: "new" }]
-    assert state.peers().len() == 1 && state.peers()[0].endpoint is .None
+    assert state.peers().len() == 2 && state.peers()[0].endpoint is .None
+    assert state.peers()[0].route is .ThisComputer && state.peers()[0].machine.id == here()
+    assert state.peers()[1].endpoint is .None
     state.routes[0].key = "new"
-    assert state.peers()[0].endpoint is .Some(_)
-    assert state.peers()[0].route is .Relay
+    assert state.peers()[1].endpoint is .Some(_)
+    assert state.peers()[1].route is .Relay
     let tunnel = relay_link.Tunnel { endpoint_id: "first" }
     state.routes[0].tunnel = .Some(tunnel.clone())
     state.locals = [relay_link.Route { url: "near", ..state.routes[0].clone() }]
-    assert state.peers()[0].route is .Lan
-    assert state.peers()[0].endpoint is .Some(a) && a.url == "near"
+    assert state.peers()[1].route is .Lan
+    assert state.peers()[1].endpoint is .Some(a) && a.url == "near"
     state.routes[0].tunnel = .Some(relay_link.Tunnel { endpoint_id: "second" })
-    assert state.peers()[0].route is .Relay
+    assert state.peers()[1].route is .Relay
     state.routes[0].tunnel = .Some(tunnel)
     state.account.machines[0].reach = .KeyChanged
-    assert state.peers()[0].endpoint is .None && state.targets().is_empty()
+    assert state.peers()[1].endpoint is .None && state.targets().is_empty()
 }
 
 @tag("live") test "a relay welcome queued beside a request does not end the worker or swallow the refresh" {
