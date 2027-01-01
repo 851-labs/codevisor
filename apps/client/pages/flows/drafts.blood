@@ -1,7 +1,10 @@
 namespace client.pages
 
-/// Mounted editors keep their selection and undo stack when the workspace changes.
-pub fn State.chat_drafts(mut s: State, mut book: client.composer.DraftBook) {
+/// Restore local choices when a pane first takes its draft. Mounted editors keep their selection and undo
+/// stack when the workspace changes.
+pub fn State.chat_drafts(
+    mut s: State, mut book: client.composer.DraftBook, prefs: client.preferences.Preferences
+) {
     for tab in mut s.tabs {
         for leaf in mut tab.leaves {
             if leaf.content is .Side(side) && side.needs_draft() {
@@ -20,8 +23,47 @@ pub fn State.chat_drafts(mut s: State, mut book: client.composer.DraftBook) {
             if !(leaf.content is .Chat(chat) && chat.needs_draft()) { continue }
             let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
             let .Chat(part) = move old else { continue }
+            restore_panel(mut part, s.machine.text, open_panels(prefs))
             part.chat_draft(s.machine.text, mut book)
             leaf.content = .Chat(move part)
+        }
+    }
+}
+
+/// Only expanded panels are stored. No task text or workspace paths leave the chat.
+@derive(Eq, std.Json) priv struct OpenPanel { machine: str, chat: str }
+
+priv fn open_panels(prefs: client.preferences.Preferences) -> Vec<OpenPanel> {
+    // If the local list is unreadable, start with the panels collapsed, as on first use.
+    std.json.decode<Vec<OpenPanel>>(prefs.text(.OpenProgress)) ?? []
+}
+
+priv fn restore_panel(mut chat: client.conversation.State, machine: str, panels: Vec<OpenPanel>) {
+    let open = panels.any { p => p.machine == machine && p.chat == chat.progress_chat() }
+    chat.restore_progress(if open { .Expanded } else { .Collapsed })
+}
+
+pub fn State.save_progress(
+    s: State, prefs: client.preferences.Preferences, chat: client.workspaces.ChatId
+    panel: client.conversation.ProgressPanel
+) -> str {
+    let panels = open_panels(prefs)
+    let key = OpenPanel { machine: s.machine.text.clone(), chat: chat.text.clone() }
+    panels.retain { p => p != key }
+    if panel is .Expanded { panels.push(key) }
+    std.json.encode(panels)
+}
+
+/// Another pane, a changed preference or a refused write updates mounted chats too.
+pub fn State.restore_progress(mut s: State, prefs: client.preferences.Preferences) {
+    let panels = open_panels(prefs)
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if !(leaf.content is .Chat(_)) { continue }
+            let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
+            let .Chat(chat) = move old else { continue }
+            restore_panel(mut chat, s.machine.text, panels)
+            leaf.content = .Chat(move chat)
         }
     }
 }

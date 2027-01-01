@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.new_chat", allow_ffi: true }
         Dep { name: "client.composer", allow_ffi: true }
+        Dep { name: "client.preferences" }
         Dep { name: "client.media" }
         Dep { name: "client.conversation", allow_ffi: true }
         Dep { name: "client.simulator", allow_ffi: true }, Dep { name: "client.simulators" }

@@ -42,6 +42,7 @@ pub enum Msg {
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
+    Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 
 /// What is in one pane.

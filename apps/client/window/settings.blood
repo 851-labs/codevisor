@@ -141,6 +141,7 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
             s.sidebar.show(s.known, s.shown, 0)
         }
         .DesktopChoices => {}
+        .OpenProgress => for page in mut s.pages { page.restore_progress(s.chosen.preferences) }
         .InspectorPresented => s.panes.restore_inspector(s.chosen.preferences.is_on(setting))
         .InspectorTab => s.inspector.restore_tab(s.chosen.preferences.text(setting))
         .InspectorCollapsed => s.inspector.restore_collapsed(s.chosen.preferences.text(setting))
@@ -156,10 +157,10 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
         | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice | .CallAnchor => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 14] = [
+priv const APPLIED_HERE: [client.preferences.Setting; 15] = [
     .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
     .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
-    .SidebarArchive, .SidebarList, .SidebarPinned, .FavoriteModels
+    .SidebarArchive, .SidebarList, .SidebarPinned, .FavoriteModels, .OpenProgress
 ]
 fn State.refresh_settings(mut s: State, now: u64) {
     let visible = s.settings is .Some(page) && page.place() is .Sandboxes

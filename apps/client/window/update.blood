@@ -24,7 +24,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     s.settle_feed(cmds.now())
     s.draft.workspace_draft(s.known, mut s.history.unsent)
     if s.page_index() is .Some(i) {
-        s.pages[i].chat_drafts(mut s.history.unsent)
+        s.pages[i].chat_drafts(mut s.history.unsent, s.chosen.preferences)
         let page = s.pages[i]
         s.inspector.follow(page.focused_chat())
         s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), cmds.now())
@@ -292,7 +292,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
                 s.pages[i].on(move m, mut c)
             }
-            if s.page_index() != .Some(i) { s.pages[i].chat_drafts(mut s.history.unsent) }
+            if s.page_index() != .Some(i) { s.pages[i].chat_drafts(mut s.history.unsent, s.chosen.preferences) }
             if s.pages[i].strip().len() < count { s.history.unsent.finish() }
             if background {
                 let page = s.pages[i]
@@ -348,6 +348,10 @@ priv fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.
 }
 priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
     match move out {
+        .Some(.Progress(chat, panel)) => {
+            let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
+            s.choose(.OpenProgress, .Text(move saved))
+        }
         .Some(.AccountSettings(chat, issue)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
             let link = match agent_of(space, chat) {
