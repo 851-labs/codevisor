@@ -34,7 +34,12 @@ fn note_answer(mut all: Vec<Outgoing>, prompt: str, answer: Result<api.PromptAcc
 fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
     let before = std.mem.take(mut all)
     for q in queue {
-        all.push(Outgoing { prompt: client.chats.Prompt { id: q.id.clone(), text: q.text.clone() }, stage: .Queued })
+        let attachments = files_of(q.attachments)
+        if q.attachments is .None && index_in(before, q.id) is .Some(i) {
+            attachments = before[i].prompt.attachments.clone()
+        }
+        let prompt = client.chats.Prompt { id: q.id.clone(), text: q.text.clone(), attachments: move attachments }
+        all.push(Outgoing { prompt, stage: .Queued })
     }
     for o in move before {
         if all.any({ q => q.prompt.id == o.prompt.id }) { continue }
@@ -69,4 +74,22 @@ test "a prompt shows from when it is sent until its turn begins, also while it w
     assert stages(all) == ["other Sending", "a Sending", "b Refused { reason: No }", "c Sending"]
     note_caught_up(mut all)
     assert stages(all) == ["b Refused { reason: No }", "c Sending"]
+}
+
+test "the same file survives storage, a refusal, a queue update and a cold read" {
+    let file = client.chats.Attachment {
+        file_id: "one", name: "test.png", mime_type: "image/png", size_bytes: 12, kind: .Image
+    }
+    assert std.json.decode<client.chats.Attachment>(std.json.encode(file))? == file
+    let prompt = client.chats.Prompt { id: "p", text: "", attachments: [file.clone()] }
+    let all: Vec<Outgoing> = [Outgoing { prompt: prompt.clone(), stage: .Unsent }]
+    note_answer(mut all, "p", .Err(.Refused { status: 409, message: "Busy" }))
+    assert words_of(all)[0].prompt == prompt
+    note_queue(mut all, [queued("p")])
+    assert words_of(all)[0].prompt.attachments == prompt.attachments
+    let q = queued("p")
+    q.attachments = references(prompt.attachments)
+    all.clear()
+    note_queue(mut all, [q])
+    assert words_of(all)[0].prompt.attachments == prompt.attachments
 }

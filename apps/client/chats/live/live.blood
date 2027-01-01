@@ -29,10 +29,10 @@ pub layer LiveChats(
         pass_on(client_end, .Open { machine: machine.clone(), chat: chat.clone() })
     }
     fn load_earlier(chat: client.workspaces.ChatId) { pass_on(client_end, .LoadEarlier(chat.clone())) }
-    fn send(chat: client.workspaces.ChatId, text: str) -> str {
+    fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
         // A system without random numbers can't open a connection either.
         let id = std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
-        let prompt = client.chats.Prompt { id: id.clone(), text: text.clone() }
+        let prompt = client.chats.Prompt { id: id.clone(), text: text.clone(), attachments: attachments.clone() }
         pass_on(client_end, .Prompt { chat: chat.clone(), change: .Send(move prompt) })
         id
     }
