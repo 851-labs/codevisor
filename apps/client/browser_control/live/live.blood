@@ -1,0 +1,81 @@
+namespace client.browser_control.live
+
+pub enum Job {
+    Watch(client.workspaces.MachineId), Send(client.browser_control.Outgoing), Activity
+}
+struct Host { id: str, activity: u64, boxes: Vec<Box> = [] }
+struct Box { machine: client.workspaces.MachineId, replies: Vec<client.browser_control.Outgoing> = [] }
+
+/// Persist only the identity of this installation. Authority and pending replies live for one socket.
+fn identity(folder: str) -> Option<str> needs { std.sys.Random, std.sys.Fs } {
+    let path = "$folder/browser-host-id"
+    let prior: Option<str> = try std.sys.Fs.read_text(path)
+    if prior is .Some(saved) && saved.len() == 32 { return .Some(saved.clone()) }
+    // Without random bytes the host stays offline to avoid a duplicate identity.
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    // If the profile is read-only, this identity still lasts until the app quits.
+    let _ = try std.sys.Fs.write_atomic(path, std.bytes.of_str(id))
+    .Some(move id)
+}
+
+pub fn run(
+    end: std.sync.Channel<worker.WorkerEnd<Job, client.browser_control.Incoming>>, folder: str
+) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Fs
+} {
+    let id = identity(folder) ?? return
+    let host = Host { id: move id, activity: worker.now_ms() }
+    let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, move host)
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        while move jobs.next() is .Some(job) {
+            match move job {
+                .Watch(machine) => {
+                    let slot: Option<u64> = worker.shared_lock(state).with { mut l =>
+                        if l.state.boxes.any({ b => b.machine == machine }) { return .None }
+                        l.state.boxes.push(Box { machine: machine.clone() })
+                        .Some(l.state.boxes.len() - 1)
+                    }
+                    if slot is .Some(i) { tasks.push(fork { follow(i, state) }) }
+                }
+                .Activity => worker.shared_lock(state).with { mut l => l.state.activity = worker.now_ms() }
+                .Send(reply) => worker.shared_lock(state).with { mut l =>
+                    let i = l.state.boxes.find_index({ b => b.machine == reply.link.machine }) ?? return
+                    l.state.boxes[i].replies.push(move reply)
+                }
+            }
+        }
+        for task in move tasks { std.tasks.Task.cancel(move task) }
+    }
+    worker.release_state(move state)
+    worker.JobReceiver.release(move jobs)
+}
+
+fn follow(
+    index: u64, state: std.sync.Mutex<worker.SharedState<Host, client.browser_control.Incoming>>
+) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    let machine = worker.shared_lock(state).with { mut l => l.state.boxes[index].machine.clone() }
+    let generation: u64 = 0
+    loop {
+        let delay: i64 = 1000
+        if client.calls.Addresses.address(machine) is .Ok(to) {
+            if move api.Transport.send(to, api.get_info()).read<api.ServerInfo>() is .Ok(info) {
+                if info.features is .Some(all) && all.contains("browser-host-v1") {
+                    generation += 1
+                    let link = client.browser_control.Link { machine: machine.clone(), generation }
+                    connected(state, link, to)
+                    worker.shared_lock(state).with { mut l =>
+                        l.post_merged(client.browser_control.Incoming { link: link.clone(), packet: .Lost },
+                            { old, mut _next => old.link == link })
+                    }
+                    delay = 3000
+                } else { delay = 30000 }
+            }
+        }
+        std.tasks.sleep(std.time.millis(delay)) ?? return
+    }
+}

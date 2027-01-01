@@ -1,0 +1,38 @@
+namespace client.browser_control.live
+
+pub struct Window {
+    priv router: client.browser_control.Router = client.browser_control.Router.new()
+    priv watching: Vec<client.workspaces.MachineId> = []
+    priv next_activity: u64 = 0
+}
+
+pub fn Window.new() -> Window { Window {} }
+
+pub fn Window.turn(
+    mut w: Window, line: worker.ClientEnd<Job, client.browser_control.Incoming>
+    known: client.workspaces.Snapshot, showing: Option<client.browser_control.Showing>, active: bool, resumed: bool
+    decision: Option<client.browser_control.Decision>
+) -> Vec<client.browser_control.Command> needs { std.sys.Clock } {
+    for host in known.machines {
+        if host.reach is .Online(_) && !w.watching.contains(host.id) {
+            w.watching.push(host.id.clone())
+            line.send_latest(.Watch(host.id.clone()), { _ => false })
+        }
+    }
+    let now = worker.now_ms()
+    if resumed || (active && now >= w.next_activity) {
+        line.send_latest(.Activity, { old => old is .Activity })
+        w.next_activity = now + 10000
+    }
+    w.router.turn(known, showing, line.take_events(), decision)
+}
+
+pub fn Window.answer(
+    mut w: Window, line: worker.ClientEnd<Job, client.browser_control.Incoming>
+    move replies: Vec<client.browser_control.Reply>
+) {
+    for reply in move w.router.answers(move replies) { line.send_latest(.Send(move reply), { _ => false }) }
+}
+
+pub fn Window.stop(mut w: Window) -> Vec<client.browser_control.Command> { w.router.stop() }
+pub fn Window.question(w: Window) -> Option<client.browser_control.Scope> { w.router.question() }

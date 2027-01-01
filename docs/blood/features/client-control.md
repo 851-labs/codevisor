@@ -58,6 +58,14 @@ With two scratch servers, a simulated Cloud peer on the primary server identifie
 
 After quitting and reopening the Linux client in light and dark, the agent saw the same tab order, split tree and focused pane. Closing that pane returned focus to the main chat. Old pane and tab IDs failed navigation, and the previous resize and reorder requests were refused. An archived chat kept its prompt and answer, reported `archived_workspace` and refused layout changes.
 
+### Browser host
+
+The Mac workspace window connects to `/v1/browser-use/host/socket` on machines advertising `browser-host-v1`. Opening a channel binds it to a chat. A matching `Codevisor.connect` reports availability, visibility and focus without interrupting the person. The first page request asks for permission, showing the chat and machine. Escape denies the request. The decision lasts only for that connection to that channel.
+
+The [router](../../../apps/client/browser_control/router.blood) and [window](../../../apps/client/window/flows/control/browser_pages.blood) look up the same online workspace chat. An approval issues `authorize_browser` before passing typed actions to `browser_control`. The [page owner](../../../apps/client/web/control.blood) includes the machine, chat, connection serial and channel. Closing the window or channel, losing the socket or removing the chat revokes access through `disconnect_browser`. Reusing the channel name creates a new serial. A late decision or reply cannot grant access or deliver results to its replacement.
+
+The adapter handles target listing, creation, selection, attachment, detachment, closing, navigation and device metrics. Unsupported page operations return errors. Browser commands cannot quit the app. The Linux tests use a loopback socket and sample workspaces. Native browsing still needs a Mac check.
+
 ## Left
 
 - [x] On a single Mac display, focus a hidden window, minimize, restore, move, resize and enter or leave full screen. Fresh context matched each reply. A frame request in full screen was refused and left the display frame intact. Leaving full screen restored the requested frame.

@@ -1,0 +1,62 @@
+namespace client.browser_control
+
+@derive(Eq, Show) pub struct Link { pub machine: client.workspaces.MachineId, pub generation: u64 }
+pub struct Incoming { pub link: Link, pub packet: Packet }
+pub enum Packet { Open(str, str), Data(str, Request), Close(str), Lost }
+pub struct Outgoing { pub link: Link, pub text: str }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Header {
+    @std.Json(rename: "type") kind: str, channel: str
+    @std.Json(omit_empty: true) session_id: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Request {
+    pub id: api.Json
+    pub method: str = ""
+    pub params: api.Json = api.Json { text: "{}" }
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Connect { session_id: str }
+@derive(std.Json) struct Failure { message: str }
+@derive(std.Json) struct Response { id: api.Json, result: api.Json }
+@derive(std.Json) struct Refused { id: api.Json, error: Failure }
+@derive(std.Json) struct Notification { method: str, id: Option<api.Json> = .None }
+
+pub fn decode(text: str) -> Option<Packet> {
+    let split = text.find("\n") ?? text.len()
+    let h = std.json.decode<Header>(text[..split]) ?? return .None
+    if h.channel.is_empty() { return .None }
+    match h.kind {
+        "open" => .Some(.Open(h.channel.clone(), h.session_id.clone() ?? ""))
+        "close" => .Some(.Close(h.channel.clone()))
+        "data" => {
+            if split >= text.len() { return .None }
+            let q = std.json.decode<Request>(text[split + 1..]) ?? return .None
+            .Some(.Data(h.channel.clone(), move q))
+        }
+        _ => .None
+    }
+}
+
+fn Scope.header(s: Scope, kind: str) -> str {
+    std.json.encode(Header { kind: kind.clone(), channel: s.channel.clone() })
+}
+fn Channel.send(c: Channel, mut out: Vec<Outgoing>, body: str) {
+    let header = c.scope.header("data")
+    out.push(Outgoing { link: c.link.clone(), text: "$header\n$body" })
+}
+fn Channel.answer(c: Channel, mut out: Vec<Outgoing>, id: api.Json, result: api.Json) {
+    c.send(mut out, std.json.encode(Response { id: id.clone(), result: result.clone() }))
+}
+fn Channel.refuse(c: Channel, mut out: Vec<Outgoing>, id: api.Json, why: str) {
+    c.send(mut out, std.json.encode(Refused { id: id.clone(), error: Failure { message: why.clone() } }))
+}
+
+fn Presence.json(p: Presence) -> api.Json {
+    let text = match p {
+        .Unavailable => r#"{"available":false,"showing":false,"focused":false}"#
+        .Background => r#"{"available":true,"showing":false,"focused":false}"#
+        .Showing => r#"{"available":true,"showing":true,"focused":false}"#
+        .Focused => r#"{"available":true,"showing":true,"focused":true}"#
+    }
+    api.Json { text: text.clone() }
+}

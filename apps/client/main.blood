@@ -134,8 +134,15 @@ pub fn main() -> u8 {
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.controls_workspace()
+                    let enabled = std.os.macos() && controls_workspace
                     workers.run_while(folders, controls_workspace, own, testing) {
+                        let (line, end) = worker.open<browser_control.live.Job, browser_control.Incoming>()
+                        defer line.close(move end)
                         scope {
+                            let host = fork {
+                                if enabled { browser_control.live.run(end, folders.profile) }
+                            }
+                            defer std.tasks.Task.cancel(move host)
                             let cloud_task = fork { run_cloud(account_end, mode, folders.profile) }
                             defer std.tasks.Task.cancel(move cloud_task)
                             while r.next(mut a, windows, { id, a, mut v =>
@@ -175,6 +182,9 @@ pub fn main() -> u8 {
                                     else if a.activation == .Active(id) { a.activation = .Away }
                                     if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
                                     let result = a.run_turn(id, mut sh, mut w, t)
+                                    if enabled && id is .Main {
+                                        a.drive_browser(line, mut w, active, resumed, t.events > 0)
+                                    }
                                     a.window.record_drafts()
                                     for ack in move choices.take_saved() {
                                         let saved: composer.ChoiceSave = match ack.outcome {
@@ -202,9 +212,13 @@ pub fn main() -> u8 {
                                 }
                             }, { (mut a, app, mut w) -> u64 => {
                                 open_callbacks(account_line)
+                                if enabled { a.pause_browser(line) }
                                 a.run_without_window(app, mut w)
                             } }) {
                                 a.window.tools.look(r)
+                            }
+                            for command in move a.browser_host.stop() {
+                                if command is .Disconnect(key) { a.window.disconnect_browser(key) }
                             }
                             a.window.finish_layout_drags()
                             record_layouts(mut a.window, layouts)
@@ -232,6 +246,7 @@ struct App {
     report_server: u64 = 0
     activation: Activation = .Active(.Main)
     screen: ScreenSession = .Idle
+    browser_host: browser_control.live.Window = browser_control.live.Window.new()
     browser: webview.Window = webview.Window.new()
     devices: Devices = Devices {}
     output: playback.Output = playback.Output.new()

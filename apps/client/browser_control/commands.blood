@@ -1,0 +1,82 @@
+namespace client.browser_control
+
+fn Channel.connect(
+    mut c: Channel, q: Request, known: client.workspaces.Snapshot, showing: Option<Showing>, mut out: Vec<Outgoing>
+) {
+    if q.method != "Codevisor.connect" || q.session_id is .Some(_) {
+        c.refuse(mut out, q.id, "Connect a chat before using the browser")
+        return
+    }
+    let .Ok(params) = move (try q.params.read<Connect>()) else {
+        c.refuse(mut out, q.id, "Connect a chat before using the browser")
+        return
+    }
+    if c.scope.chat.text.is_empty() || std.text.lower(params.session_id) != c.scope.chat.text {
+        c.refuse(mut out, q.id, "This channel belongs to another chat")
+        return
+    }
+    let presence = c.scope.presence(known, showing)
+    if !(presence is .Unavailable) { c.stage = .Ready }
+    c.answer(mut out, q.id, presence.json())
+}
+
+fn Channel.receive(
+    mut c: Channel, move q: Request, known: client.workspaces.Snapshot, showing: Option<Showing>, ticket: u64
+    mut out: Vec<Outgoing>, mut commands: Vec<Command>
+) {
+    if q.method.is_empty() { c.refuse(mut out, q.id, "Missing browser method"); return }
+    if c.stage is .Opening { c.connect(q, known, showing, mut out); return }
+    if q.method == "Codevisor.connect" {
+        c.refuse(mut out, q.id, "A chat is already connected to this channel")
+        return
+    }
+    if q.method == "Browser.close" {
+        c.refuse(mut out, q.id, "Automation cannot quit the Codevisor app")
+        return
+    }
+    if q.method == "Browser.getVersion" {
+        c.answer(mut out, q.id, api.Json { text: r#"{"product":"Codevisor/Chromium","protocolVersion":"1.3"}"# })
+        return
+    }
+    let call = Call {
+        scope: c.scope.clone(), ticket, method: q.method.clone(), params: q.params.clone()
+        session: q.session_id.clone()
+    }
+    c.enqueue(move call, q.id, mut out, mut commands)
+}
+
+fn Router.reply(mut r: Router, move reply: Reply) {
+    match move reply {
+        .Close(key) => if r.channels.find_index({ c => c.scope == key }) is .Some(i) { r.drop(i, true) }
+        .Event(key, body) => {
+            let .Ok(item) = move (try body.read<Notification>()) else { return }
+            if item.method.is_empty() || item.id is .Some(_) { return }
+            for c in r.channels {
+                if c.scope == key && c.stage is .Connected(_) { c.send(mut r.out, body.text); return }
+            }
+        }
+        .Result(key, ticket, result) => r.finish(key, ticket, .Ok(move result))
+        .Error(key, ticket, message) => r.finish(key, ticket, .Err(move message))
+    }
+}
+
+priv enum Answer { Ok(api.Json), Err(str) }
+priv fn Router.finish(mut r: Router, key: Scope, ticket: u64, move answer: Answer) {
+    let i = r.channels.find_index({ c => c.scope == key }) ?? return
+    let id = r.channels[i].take_ticket(ticket) ?? return
+    match move answer {
+        .Ok(result) => r.channels[i].answer(mut r.out, id, result)
+        .Err(reason) => r.channels[i].refuse(mut r.out, id, reason)
+    }
+}
+
+priv fn Channel.take_ticket(mut c: Channel, ticket: u64) -> Option<api.Json> {
+    if c.stage is .Connected(pending) {
+        let i = pending.find_index({ p => p.ticket == ticket }) ?? return .None
+        let next = pending.clone()
+        let p = next.remove(i) ?? return .None
+        c.stage = .Connected(move next)
+        return .Some(p.id.clone())
+    }
+    .None
+}

@@ -1,0 +1,50 @@
+namespace client.browser_control.live
+
+priv layer Address(url: str): client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: url.clone() })
+    }
+}
+
+/// Run the same reader as the app, including the feature check and the HTTP upgrade.
+@tag("live") test "the browser host listens only after discovering browser-host-v1" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let folder = std.test.TempDir.with_prefix("browser")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let path = folder.path().clone()
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let info = r#"{"id":"s","name":"Mac","kind":"local","version":"1","platform":"darwin","bindHost":"localhost",
+            "features":["browser-host-v1"]}"#
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/info", .Json(info.clone()))
+            ("/v1/browser-use/host/socket", .Messages([
+                r#"{"type":"open","channel":"first","sessionId":"chat"}"#
+                r#"{"type":"close","channel":"first"}"#
+            ]))
+        ]))
+        let (line, end) = worker.open<Job, client.browser_control.Incoming>()
+        let machine = client.workspaces.MachineId { text: "local" }
+        let url = http_client.testing.url(listener)
+        provide { Address(url) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let host = fork { run(end, path) }
+                line.send_latest(.Watch(machine.clone()), { _ => false })
+                let packets: Vec<client.browser_control.Incoming> = []
+                let until = worker.now_ms() + 4000
+                while packets.len() < 2 && worker.now_ms() < until {
+                    packets.append_move(line.take_events())
+                    std.sys.Clock.sleep(std.time.millis(5))
+                }
+                std.tasks.Task.cancel(move host)
+                std.tasks.Task.cancel(move serving)
+                assert packets.len() == 2 && packets[0].link.machine == machine
+                assert packets[0].packet is .Open(name, chat) && name == "first" && chat == "chat"
+                assert packets[1].packet is .Close(name) && name == "first"
+            }
+        }
+        line.close(move end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}

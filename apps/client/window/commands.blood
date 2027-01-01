@@ -363,3 +363,10 @@ fn State.places(s: State) -> Vec<str> {
         .Browser => ["browser", "navigation", "workspace"], .Other => ["navigation", "workspace"]
     }
 }
+
+fn State.setup_blocks_commands(s: State) -> bool {
+    if s.overlays.browser_consent is .Asking(_, _) { return true }
+    if !(s.chosen.archive is .Idle) || s.launch.covered() { return true }
+    let target = s.computer_target()
+    s.launch.chrome.showing(target) || s.computer_setup.showing(target)
+}

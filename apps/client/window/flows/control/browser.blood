@@ -1,0 +1,72 @@
+namespace client.window
+
+pub fn State.can_host_browser(s: State) -> bool { s.is_open() && s.controls_workspace() && !s.launch.covered() }
+pub fn State.browser_machines(s: State) -> view client.workspaces.Snapshot { s.known }
+pub fn State.browser_showing(s: State, focused: bool) -> Option<client.browser_control.Showing> {
+    let t = s.visible_chat() ?? return .None
+    .Some(client.browser_control.Showing { machine: t.machine.clone(), chat: t.chat.clone(), focused })
+}
+
+enum BrowserConsent {
+    Idle
+    Asking(client.browser_control.Scope, kit.DialogState)
+    Answered(client.browser_control.Decision)
+}
+
+pub fn State.browser_decision(mut s: State) -> Option<client.browser_control.Decision> {
+    if s.overlays.browser_consent is .Answered(choice) {
+        let answer = choice.clone()
+        s.overlays.browser_consent = .Idle
+        return .Some(move answer)
+    }
+    .None
+}
+
+pub fn State.browser_prompt(mut s: State, key: Option<client.browser_control.Scope>) -> bool {
+    if s.overlays.browser_consent is .Asking(current, _) && key is .Some(next) && current == next { return false }
+    if key is .Some(next) {
+        let sheet = kit.DialogState.new()
+        sheet.open()
+        s.overlays.browser_consent = .Asking(next.clone(), sheet)
+        return true
+    }
+    if s.overlays.browser_consent is .Idle { return false }
+    s.overlays.browser_consent = .Idle
+    true
+}
+
+fn State.answer_browser(mut s: State, serial: u64, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) {
+    if s.overlays.browser_consent is .Asking(key, state) && key.serial == serial {
+        let dialog = state
+        let scope = key.clone()
+        if dialog.on(m, mut cmds) is .Some(choice) {
+            let answer: client.browser_control.Decision = if choice == .Confirm { .Allow(move scope) }
+                else { .Deny(move scope) }
+            s.overlays.browser_consent = .Answered(move answer)
+        } else { s.overlays.browser_consent = .Asking(move scope, dialog) }
+    }
+}
+
+fn State.draw_browser_prompt(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Asking(key, dialog) = s.overlays.browser_consent else { return }
+    let host = s.known.machine(key.machine) ?? return
+    let name = s.browser_chat_name(key)
+    let serial = key.serial
+    let options = kit.Dialog {
+        header: .Setup, symbol: client.icons.Icon.Browser.symbol(), w: kit.SETUP_WIDTH
+        title: "Allow browser access?", subtitle: "$name · ${host.name}"
+        text: "This chat can open, read and control its browser tabs until it disconnects."
+        confirm_title: "Allow", cancel_title: "Don’t Allow"
+    }
+    kit.dialog(mut v, "browser-$serial", dialog, options, p, { m => .BrowserConsent(serial, m) }) { mut v, w => }
+}
+
+priv fn State.browser_chat_name(s: State, key: client.browser_control.Scope) -> str {
+    if key.workspace(s.known) is .Some(w) {
+        for tab in w.tabs {
+            if tab.content is .Chat { id, .. } && id == key.chat { return tab.title.clone() }
+        }
+        return w.title.clone()
+    }
+    "Chat ${key.chat.text}"
+}

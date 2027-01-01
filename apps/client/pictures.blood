@@ -5,7 +5,7 @@ namespace client
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Welcome, WelcomeReady, StartupFailure, DiskAccess, ConnectChrome
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
-    ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
+    ComputerUse, ComputerSetup, BrowserPermission, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedPostFiles, FeedReply, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
@@ -22,6 +22,7 @@ priv fn Picture.name(p: Picture) -> str {
         .DiskAccess => "disk-access"
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
         .ComputerUse => "computer-use"
+        .BrowserPermission => "browser-permission"
         .ComputerSetup => "computer-setup"
         .BotCall => "bot-call"
         .BotMascot => "bot-mascot"
@@ -216,6 +217,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
         .ComputerUse => [window.Msg.open(workspaces.WorkspaceId { text: "check-the-palette" })]
+        .BrowserPermission => [open]
         .ComputerSetup => [
             .Learned(.Device(.Facts(samples.computer(.Mac))))
             window.Msg.open(workspaces.WorkspaceId { text: "review-the-palette" })
@@ -352,6 +354,12 @@ fn App.next_picture(
         }
     }
     a.window = window.State.new(move snapshot, samples.READ_UNTIL_MS)
+    if picture is .BrowserPermission {
+        let _ = a.window.browser_prompt(.Some(browser_control.Scope {
+            machine: workspaces.MachineId { text: "laptop" }
+            chat: workspaces.ChatId { text: "${samples.WITH_TABS}-chat" }, channel: "sample", serial: 1
+        }))
+    }
     if picture is .SandboxClone | .SandboxFull {
         // Restore the choice before the catalog arrives. Let Orchard prepare and report its own failure.
         let profile = if picture is .SandboxFull { "full" } else { "clone" }
