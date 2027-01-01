@@ -1,0 +1,119 @@
+namespace server.muse
+
+enum Tracking {
+    New,
+    Following { cursor: Option<str> },
+    Queued { cursor: Option<str> },
+    Finishing { cursor: Option<str> },
+    FinalRead { cursor: Option<str> },
+    OneShot { cursor: Option<str> },
+    Settled { cursor: Option<str> },
+}
+
+enum ReadAction { None, Follow, Read }
+
+fn Tracking.followed(tracking: Tracking) -> bool {
+    match tracking {
+        .Following { .. } | .Queued { .. } | .Finishing { .. } | .FinalRead { .. } => true,
+        .New | .OneShot { .. } | .Settled { .. } => false,
+    }
+}
+
+fn Tracking.cursor(tracking: Tracking) -> Option<str> {
+    match tracking {
+        .New => .None,
+        .Following { cursor } | .Queued { cursor } | .Finishing { cursor } | .FinalRead { cursor } | .OneShot { cursor } | .Settled { cursor } => cursor.clone(),
+    }
+}
+
+fn Tracking.advance(mut tracking: Tracking, value: str) {
+    let cursor: Option<str> = .Some(value.clone())
+    tracking = match tracking {
+        .New => .New,
+        .Following { .. } => .Following { cursor },
+        .Queued { .. } => .Queued { cursor },
+        .Finishing { .. } => .Finishing { cursor },
+        .FinalRead { .. } => .FinalRead { cursor },
+        .OneShot { .. } => .OneShot { cursor },
+        .Settled { .. } => .Settled { cursor },
+    }
+}
+
+fn Tracking.observe(mut tracking: Tracking, finished: bool) -> ReadAction {
+    let cursor = tracking.cursor()
+    if finished {
+        match tracking {
+            .New => tracking = .OneShot { cursor },
+            .Following { .. } => tracking = .Finishing { cursor },
+            .Queued { .. } => {
+                tracking = .Finishing { cursor }
+                return .None
+            },
+            .Finishing { .. } | .FinalRead { .. } | .OneShot { .. } | .Settled { .. } => return .None,
+        }
+        return .Read
+    }
+    match tracking {
+        .New | .Settled { .. } | .FinalRead { .. } => tracking = .Following { cursor },
+        .Finishing { .. } | .OneShot { .. } => tracking = .Queued { cursor },
+        .Following { .. } | .Queued { .. } => return .None,
+    }
+    .Follow
+}
+
+fn Tracking.queue(mut tracking: Tracking) -> bool {
+    match tracking {
+        .Following { cursor } => tracking = .Queued { cursor: cursor.clone() },
+        .New | .Queued { .. } | .Finishing { .. } | .FinalRead { .. } | .OneShot { .. } | .Settled { .. } => return false,
+    }
+    true
+}
+
+fn Tracking.begin_read(mut tracking: Tracking) {
+    match tracking {
+        .Queued { cursor } => tracking = .Following { cursor: cursor.clone() },
+        .Finishing { cursor } => tracking = .FinalRead { cursor: cursor.clone() },
+        .OneShot { cursor } => tracking = .Settled { cursor: cursor.clone() },
+        .New | .Following { .. } | .FinalRead { .. } | .Settled { .. } => {},
+    }
+}
+
+fn Tracking.end_read(mut tracking: Tracking, failed: bool) {
+    match tracking {
+        .FinalRead { cursor } => tracking = .Settled { cursor: cursor.clone() },
+        .Following { cursor } => if failed { tracking = .Settled { cursor: cursor.clone() } },
+        .Queued { cursor } => if failed { tracking = .Finishing { cursor: cursor.clone() } },
+        .Finishing { .. } | .New | .OneShot { .. } | .Settled { .. } => {},
+    }
+}
+
+test "a child completing during a poll still holds the parent until the final read" {
+    let child: Tracking = .New
+    assert child.observe(false) is .Follow
+    child.begin_read()
+    assert child.observe(true) is .Read
+    child.advance("page")
+    child.end_read(false)
+    assert child.followed()
+    assert !child.queue()
+    child.begin_read()
+    assert child.followed()
+    child.end_read(false)
+    assert !child.followed()
+    assert child.cursor() == .Some("page")
+    assert child.observe(true) is .None
+    assert child.observe(false) is .Follow
+    child.end_read(true)
+    assert !child.followed()
+}
+
+test "a child first seen complete needs one read without periodic polling" {
+    let child: Tracking = .New
+    assert child.observe(true) is .Read
+    assert !child.followed()
+    assert child.observe(true) is .None
+    assert child.observe(false) is .Follow
+    assert !child.queue()
+    child.begin_read()
+    assert child.queue()
+}
