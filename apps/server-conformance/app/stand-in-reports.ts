@@ -1,6 +1,6 @@
 import { createServer } from "node:http"
 
-import { onTestFinished } from "vitest"
+import { expect, onTestFinished } from "vitest"
 
 import { parsed, portOf } from "./reading.js"
 import { setForTest } from "./stand-in-server.js"
@@ -33,4 +33,19 @@ export const openReports = async (): Promise<ReadonlyArray<Report>> => {
     })
   )
   return reports
+}
+
+export const enableCrashReports = async (url: string) => {
+  const entries = [
+    {
+      key: "shareCrashReports",
+      value: true,
+      timestamp: { wallMs: 1, counter: 0, deviceId: "phone" }
+    }
+  ]
+  const saved = await fetch(`${url}/v1/sync/settings`, {
+    method: "PUT",
+    body: JSON.stringify({ entries })
+  })
+  expect(saved.status).toBe(200)
 }

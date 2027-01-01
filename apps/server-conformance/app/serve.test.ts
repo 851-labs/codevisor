@@ -14,8 +14,10 @@ import { join, resolve } from "node:path"
 
 import { expect, onTestFinished, test, vi } from "vitest"
 
-import { openReports } from "./stand-in-reports.js"
+import { enableCrashReports, openReports } from "./stand-in-reports.js"
 import { temporaryHome } from "./stand-in-server.js"
+import { checkLongCommands } from "./windows-exec.js"
+import { windowsServerEnvironment } from "./windows-stand-ins.js"
 
 const binary = process.env["CODEVISOR_BLOOD_SERVER"] ?? ""
 const runner = process.env["CODEVISOR_BLOOD_RUNNER"] ?? ""
@@ -36,16 +38,7 @@ const serve = (
 
 const serverEnvironment = (home: string) =>
   process.platform === "win32"
-    ? {
-        PATH: process.env["PATH"],
-        SystemRoot: process.env["SystemRoot"],
-        USERPROFILE: home,
-        LOCALAPPDATA: home,
-        CODEVISOR_NATIVE_MESSAGING_DIRS: join(home, "Hosts"),
-        APPDATA: home,
-        TEMP: join(home, "tmp"),
-        TMP: join(home, "tmp")
-      }
+    ? windowsServerEnvironment(home)
     : { PATH: "/usr/bin:/bin", SHELL: "/bin/sh" }
 
 const start = (
@@ -447,6 +440,24 @@ test("moves data, worktrees and skills over from the former app", { timeout: 40_
   expect(readdirSync(join(home, ".claude/skills"))).toEqual(["mine"])
 })
 
+test.runIf(process.platform === "win32")(
+  "executes long Windows commands without reporting a server fault",
+  async () => {
+    const reports = await openReports()
+    const { faults } = JSON.parse(process.env["BLOOD_SERVER_REPORTING"] ?? "{}")
+    const home = homeWithTmp()
+    const server = serve(home, [], {
+      CODEVISOR_SENTRY_DSN: faults,
+      SENTRY_ENVIRONMENT: "development"
+    })
+    const url = await ready(home, server)
+    await enableCrashReports(url)
+    await checkLongCommands(url, home)
+    await stopServer(server, url, "SIGTERM")
+    expect(reports).toEqual([])
+  }
+)
+
 test("tells what it crashed on at the next start", async () => {
   const reports = await openReports()
   const { faults } = JSON.parse(process.env["BLOOD_SERVER_REPORTING"] ?? "{}")
@@ -456,18 +467,7 @@ test("tells what it crashed on at the next start", async () => {
   const env = { CODEVISOR_SENTRY_DSN: faults, CODEVISOR_LOGS_DIR: logs }
   const first = serve(home, [], env)
   const url = await ready(home, first)
-  const entries = [
-    {
-      key: "shareCrashReports",
-      value: true,
-      timestamp: { wallMs: 1, counter: 0, deviceId: "phone" }
-    }
-  ]
-  const saved = await fetch(`${url}/v1/sync/settings`, {
-    method: "PUT",
-    body: JSON.stringify({ entries })
-  })
-  expect(saved.status).toBe(200)
+  await enableCrashReports(url)
   first.child.kill("SIGKILL")
   await first.exit
   writeFileSync(

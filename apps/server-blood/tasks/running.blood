@@ -56,7 +56,9 @@ priv fn begin(app: server.app.App, command: Command) -> Task needs { server.app.
 priv fn carry_out(app: server.app.App, task: Task, timeout_ns: Option<u64>, is_given_up: () -> bool) -> Finished needs { server.app.AppHost } {
     let began = std.sys.Clock.now()
     let pace = Pace { stop_asked_ns: .None, timed_out: false }
-    let exit_code: Option<u8> = match move try launched(app, task) {
+    let script: Option<str> = if std.os.target() == .Windows { windows_script(task) } else { .None }
+    defer { if script is .Some(path) { server.files.remove_quietly(path) } }
+    let exit_code: Option<u8> = match move try launched(app, task, script) {
         .Ok(child) => follow(app, move child, task, timeout_ns, mut pace, is_given_up),
         .Err(thrown) => {
             let _: Option<()> = try server.files.write_text(task.output_path, "${thrown.message}\n")
@@ -67,9 +69,10 @@ priv fn carry_out(app: server.app.App, task: Task, timeout_ns: Option<u64>, is_g
     Finished { task: finished, timed_out: pace.timed_out, duration_ms: (std.sys.Clock.now() - began) / NS_PER_MS }
 }
 
-priv fn launched(app: server.app.App, task: Task) -> std.sys.IoChild needs { server.app.AppHost } fails { server.thrown.Thrown } {
+priv fn launched(app: server.app.App, task: Task, script: Option<str>) -> std.sys.IoChild needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let environment = server.desktops.with_desktop(app, server.environment.Environment.inherited())
-    let command = server.environment.shell_command(environment, task.command.text)
+    let source = if script is .Some(path) { windows_script_command(path, task.command.text)? } else { task.command.text.clone() }
+    let command = server.environment.shell_command(environment, source)
     command.cwd = task.command.folder.clone()
     command.env = .Some(environment.entries())
     let log = std.sys.Stream.File { path: task.output_path.clone(), append: true }
