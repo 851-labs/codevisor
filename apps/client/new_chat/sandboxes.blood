@@ -1,16 +1,30 @@
 namespace client.new_chat
 
 enum Place { Host, Sandbox(str) }
-enum Profiles { Initial, Loading(core.RequestId), Ready(Vec<ProfileChoice>), Failed(str) }
+enum Profiles { Initial, Loading(core.RequestId), Checking(core.RequestId, Vec<api.SandboxProfile>)
+    Ready(Vec<ProfileChoice>), Failed(str) }
 
 enum Capacity { Checking, Available, Blocked(client.sandboxes.Problem), Server }
 struct ProfileChoice { id: str, name: str, capacity: Capacity }
 
-fn choices(profiles: Vec<api.SandboxProfile>) -> Vec<ProfileChoice> {
-    [ProfileChoice {
-        id: p.id.clone(), name: p.name.clone()
-        capacity: if p.provider is .Unrecognized(v) && v == "Orchard" { .Checking } else { .Server }
-    } for p in profiles]
+fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.sandboxes.Startup)>) {
+    let .Checking(request, profiles) = s.profiles else { return }
+    if request != id { return }
+    let all: Vec<ProfileChoice> = []
+    for p in profiles {
+        let capacity: Capacity = .Server
+        if p.provider is .Unrecognized(v) && v == "Orchard" {
+            let start = answers.find({ a => a.0 == p.id }) ?? return
+            capacity = match start.1 {
+                .Refuse(.Full) => .Blocked(.Full)
+                .Refuse(.Unavailable) => .Blocked(.Unavailable)
+                .Refuse(.NoHost) => .Blocked(.NoHost)
+                .Refuse(_) | .Interrupt(_) | .Paused | .Prepare => .Available
+            }
+        }
+        all.push(ProfileChoice { id: p.id.clone(), name: p.name.clone(), capacity })
+    }
+    s.profiles = .Ready(move all)
 }
 fn State.capacity(s: State) -> Capacity {
     let .Sandbox(id) = s.place else { return .Available }
@@ -18,23 +32,6 @@ fn State.capacity(s: State) -> Capacity {
     let .Some(choice) = all.find({ p => p.id == id }) else { return .Checking }
     choice.capacity.clone()
 }
-fn State.check_profiles(mut s: State) -> bool needs { client.sandboxes.Sandboxes } {
-    let .Ready(all) = s.profiles else { return false }
-    if !all.any({ p => p.capacity is .Checking }) { return false }
-    let checked = all.clone()
-    for item in mut checked {
-        if !(item.capacity is .Checking) { continue }
-        item.capacity = match client.sandboxes.Sandboxes.startup(item.id) {
-            .Refuse(.Full) => .Blocked(.Full)
-            .Refuse(.Unavailable) => .Blocked(.Unavailable)
-            .Refuse(.NoHost) => .Blocked(.NoHost)
-            .Refuse(_) | .Interrupt(_) | .Paused | .Prepare => .Available
-        }
-    }
-    s.profiles = .Ready(move checked)
-    true
-}
-
 pub fn State.profiles(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.projects.Projects } {
     if !(s.profiles is .Initial) { return .None }
     let host = s.host(known)?
@@ -126,17 +123,27 @@ pub fn State.sandbox_news(
         }
         return .Some(.SandboxChanged)
     }
-    if s.check_profiles() { return .Some(.SandboxChanged) }
+    if s.profiles is .Checking(id, profiles) {
+        let answers: Vec<(str, client.sandboxes.Startup)> = []
+        for p in profiles {
+            if p.provider is .Unrecognized(v) && v == "Orchard" {
+                answers.push((p.id.clone(), client.sandboxes.Sandboxes.startup(p.id)))
+            }
+        }
+        return .Some(.Checked(id, move answers))
+    }
     let target = s.preview(known)
     if target is .Some(t) && release == "alpha" {
         target = .Some(client.sandboxes.Target { channel: .Alpha, ..t.clone() })
     }
     if s.progress is .Editing {
-        if visible && target is .Some(t) && client.sandboxes.Sandboxes.startup(t.profile) is .Prepare {
+        let can_stage = s.target is .Scratch || s.project() is .Some(_)
+        if visible && can_stage && target is .Some(t)
+            && client.sandboxes.Sandboxes.startup(t.profile) is .Prepare | .Interrupt(.Clone) {
             if s.setup.run is .Preparing(old, _, _) | .Staged(old, _) && old == t { return .None }
-            if s.setup.run is .Interrupted(_, _, _) { return .None }
+            if s.setup.run is .Interrupted(_, _, .Stage(old)) && old == t { return .None }
             let _ = s.setup.on(.Prepare(t.clone()))
-        } else if s.setup.run is .Preparing(_, _, _) | .Staged(_, _) {
+        } else if s.setup.run is .Preparing(_, _, _) | .Staged(_, _) | .Interrupted(_, _, .Stage(_)) {
             let _ = s.setup.on(.Cancel)
         } else { return .None }
         return .Some(.SandboxChanged)
@@ -168,6 +175,7 @@ fn State.profile_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         kit.button(mut v, "refresh profiles", "Check Again", kit.Button {}, p, .ReloadProfiles)
         return
     }
+    if s.setup.run is .Interrupted(_, problem, .Stage(_)) { note(mut v, problem.message(), p) }
     if s.setup.run is .Preparing(_, _, stage) { note(mut v, stage.title(), p) }
     if s.setup.run is .Staged(_, _) { note(mut v, "Sandbox prepared. Send to open the workspace.", p) }
 }

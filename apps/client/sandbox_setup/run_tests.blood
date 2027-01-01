@@ -80,3 +80,44 @@ test "a send wakes once and delivers only after reconnect" {
         assert out.len() == 1 && out[0] is .Deliver(text) && text == "Second"
     }
 }
+
+test "a failed preparation belongs to its project and send retries the same machine once" {
+    provide { client.samples.Everything } {
+        let s = State.new()
+        let _ = s.on(.Prepare(target("clone")))
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Interrupted(_, .Clone, .Stage(_))
+        let _ = s.on(.Prepare(target("clone")))
+        let _ = s.on(.Send(target("clone"), "Look here"))
+        assert s.run is .Interrupted(_, .Clone, .Claim(text)) && text == "Look here"
+        let _ = s.on(.Retry)
+        let _ = s.on(.Retry)
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Starting(_, .Claim)
+        assert drain_sandbox(mut s).len() == 1
+        assert s.run is .Ready(box, _) && box == "orchard-1"
+    }
+}
+
+test "switching projects or hosts discards an unused or interrupted preparation" {
+    provide { client.samples.Everything } {
+        let s = State.new()
+        let _ = s.on(.Prepare(target("clone")))
+        let _ = drain_sandbox(mut s)
+        let next = target("small")
+        next.project = "website"
+        let _ = s.on(.Prepare(next.clone()))
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Staged(t, box) && t.project == "website" && box == "orchard-3"
+        next.host = "studio"
+        let _ = s.on(.Prepare(next.clone()))
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Staged(t, box) && t == next && box == "orchard-5"
+        next.project = "ledger"
+        let _ = s.on(.Prepare(next.clone()))
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Staged(t, box) && t == next && box == "orchard-7"
+        let _ = s.on(.Cancel)
+        assert s.run is .Idle && s.log.len() == 0
+    }
+}
