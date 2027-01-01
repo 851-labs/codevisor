@@ -52,3 +52,5 @@ Connection Details keeps the Swift card order and 300-point panel. Use an opaque
 
 Sandbox settings lists workspaces using a provider or profile and offers Archive for each one.
 An explicit confirmation per workspace gives people a chance to push changes before losing the machine.
+
+The inspector keeps task output inline so the chat stays visible. Copy Link has its own tab stop so keyboard users can copy a destination without opening a context menu. Machine calls the elapsed wait **Response** because it includes scheduling and server work. Harness keeps a successful card visible alongside a failed one so people can read the available measurements while retrying.

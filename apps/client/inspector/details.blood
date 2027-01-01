@@ -79,6 +79,13 @@ fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<kit.Descripti
 }
 fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let online = of.machine is .Some(m) && m.reach is .Online
+    if online && s.section is .Harness && s.focus is .Awaiting(_, _) {
+        if !(s.focus is .Awaiting(_, .Slow)) { return }
+        v.row("loading", ui.Box { w: .Fixed(w), h: .Fixed(60.0), align: .Center, justify: .Center }) { mut v =>
+            kit.spinner(mut v, "harness", "Loading usage and context", 16.0, p)
+        }
+        return
+    }
     if s.section is .Harness { s.draw_harness(online, w, p, mut v) }
     else {
         let card: Card = if s.section is .Info { .Details } else { .Stats }

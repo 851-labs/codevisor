@@ -1,10 +1,11 @@
 namespace client.inspector
 
-enum Focus { Other, Chat(client.workspaces.ChatId) }
+enum FirstRead { NotStarted, Delaying(core.RequestId), Slow }
+enum Focus { Other, Awaiting(client.workspaces.ChatId, FirstRead), Chat(client.workspaces.ChatId) }
 pub fn State.follow(mut s: State, chat: Option<view client.workspaces.ChatId>) {
     if chat is .Some(id) {
-        if s.focus is .Chat(old) && old == id { return }
-        s.focus = .Chat(id.to_owned())
+        if s.focus is .Awaiting(old, _) | .Chat(old) && old == id { return }
+        s.focus = .Awaiting(id.to_owned(), .NotStarted)
     } else {
         if s.focus is .Other && !(s.section is .Harness) { return }
         s.focus = .Other
@@ -84,4 +85,20 @@ fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.
             if !rows.is_empty() { metrics(mut v, "Context", rows, inner, p) }
         }
     }
+}
+
+/// Publish the first pair together, including partial failure. Later reads update the visible cards in place.
+fn State.publish_harness(mut s: State) {
+    let .Awaiting(chat, _) = s.focus else { return }
+    if s.readings.context is .Needed | .Loading(_) || s.readings.limits is .Needed | .Loading(_) { return }
+    s.focus = .Chat(chat.clone())
+}
+
+fn Focus.delay(mut f: Focus, id: core.RequestId) -> bool {
+    let .Awaiting(chat, .NotStarted) = f else { return false }
+    f = .Awaiting(chat.clone(), .Delaying(id))
+    true
+}
+fn Focus.show_progress(mut f: Focus, id: core.RequestId) {
+    if f is .Awaiting(chat, .Delaying(current)) && id == current { f = .Awaiting(chat.clone(), .Slow) }
 }

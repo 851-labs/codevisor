@@ -88,7 +88,7 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
     let out: Vec<Msg> = []
     let r = s.readings
     r.gallery.ask(s.section, space, mut out)
-    if s.section is .Harness && s.focus is .Chat(chat) {
+    if s.section is .Harness && s.focus is .Chat(chat) | .Awaiting(chat, _) {
         if r.limits is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Limits(chat.text.clone()))
             out.push(.Started(.Limits, id))
