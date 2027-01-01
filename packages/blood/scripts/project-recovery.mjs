@@ -1,20 +1,14 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import { DatabaseSync } from "node:sqlite"
 import { setTimeout as sleep } from "node:timers/promises"
 import { gitExecutable } from "../../worktrees/dist/index.js"
 import { fakeAgentEnvironment } from "./fake-agent.mjs"
 
-const completedOnboarding = `CREATE TABLE client_schema_migrations(id INTEGER PRIMARY KEY, name TEXT, checksum TEXT, applied_at TEXT);
-    INSERT INTO client_schema_migrations VALUES(1,'','','');
-    CREATE TABLE client_preferences(key TEXT PRIMARY KEY, value BLOB NOT NULL, updated_at TEXT NOT NULL);
-    CREATE TABLE client_values(key TEXT PRIMARY KEY, value BLOB NOT NULL, updated_at TEXT NOT NULL);
-    INSERT INTO client_values VALUES('settings','{"hasCompletedOnboarding":true}','');`
 const scratch = mkdtempSync(join(tmpdir(), "project-recovery-"))
 const env = { ...fakeAgentEnvironment(scratch), TMPDIR: scratch, MISO_BACKGROUND: "1", UI_GPU: "software" }
 const data = join(scratch, "data")
@@ -56,7 +50,9 @@ async function startClient() {
   ], { env, stdio: "inherit" })
   await until("Client did not open", () => {
     try {
-      return drive("tree").includes("New chat")
+      const tree = drive("tree")
+      if (tree.includes("Get Started")) drive("do", "press Get Started")
+      return tree.includes("New chat")
     } catch {
       return false
     }
@@ -74,11 +70,11 @@ async function terminate(child) {
 try {
   mkdirSync(join(scratch, "miso-drive"), { mode: 0o700 })
   mkdirSync(join(data, "client"))
-  const db = new DatabaseSync(join(data, "client", "client.sqlite"))
-  db.exec(completedOnboarding)
-  db.close()
   execFileSync(gitExecutable(), ["init", "-q", folder], { env })
   writeFileSync(join(folder, "fruit"), "apples")
+  const git = (...args) => execFileSync(gitExecutable(), ["-C", folder, ...args], { env })
+  git("add", "fruit")
+  git("-c", "user.name=Sample", "-c", "user.email=sample@example.invalid", "commit", "-qm", "Add fruit")
   const first = await startServer()
   const response = await fetch(first + "/v1/projects", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folderPath: folder })
@@ -86,6 +82,7 @@ try {
   assert.ok(response.ok)
   const { id } = await response.json()
   await startClient()
+  await until("Project menu missing", () => drive("tree").includes('pop up button "Project"'))
   drive("do", "key opt+2", "type orchard", "key enter")
   await until("Project missing", () => drive("tree").includes('"Run location"'))
   server.kill("SIGSTOP")
@@ -118,6 +115,36 @@ try {
   await until("Retry did not persist completion", () => record().copies.some((h) =>
     !h.pending.length && h.projects.some((p) => p.id === id && p.defaultRunLocation === "projectDirectory")))
   console.log("Disk failure blocked the remote edit until retry.")
+
+  const checkout = `#!/bin/sh
+touch "$TMPDIR/checkout-started"
+i=0
+while [ ! -f "$TMPDIR/checkout-release" ] && [ "$i" -lt 20 ]; do
+  sleep 1
+  i=$((i + 1))
+done
+`
+  writeFileSync(join(folder, ".git", "hooks", "post-checkout"), checkout, { mode: 0o755 })
+  drive("do", "key opt+3", "type new worktree", "key enter")
+  await until("Model missing", () => drive("tree").includes("GPT A"))
+  const text = "Find the ripe apples"
+  drive("do", "press Message", "type " + text, "key enter")
+  await until("First message missing on disk", () => record().first?.text === text && record().first.checkout)
+  await until("Checkout did not begin", () => existsSync(join(scratch, "checkout-started")))
+  const pending = record().first
+  assert.ok(pending?.checkout)
+  assert.ok(drive("tree").includes(text))
+  await terminate(client)
+  await startClient()
+  await until("Restored prompt missing", () => drive("tree").includes(text))
+  writeFileSync(join(scratch, "checkout-release"), "")
+  await until("No answer after restart", () => /look at how|Search looks/.test(drive("tree")))
+  const sessions = await (await fetch(second + "/v1/sessions")).json()
+  const trees = await (await fetch(second + "/v1/projects/" + id + "/worktrees")).json()
+  assert.deepEqual(trees.map(t => t.id), [pending.checkout])
+  assert.deepEqual(sessions.filter(s => s.projectId === id).map(s => s.id), [pending.body.id])
+  await until("Delivery stayed pending", () => !record().first && !record().sending?.length)
+  console.log("The first answer arrived after SIGKILL with one checkout and one chat.")
 } finally {
   await terminate(client)
   await terminate(server)

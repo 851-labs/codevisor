@@ -63,3 +63,33 @@ test "a restored draft keeps the sandbox with its own project and machine" {
     restored.restore_pane("abc", book)
     assert restored.remembered() == s.remembered() && restored.composer.text() == "Keep this draft"
 }
+
+test "reopening a pending first message uses the frozen project, checkout, model and file" {
+    let saved = client.projects.FirstMessage {
+        target: client.projects.LastTarget { machine: "laptop", project: .Some("fruit") }
+        body: api.CreateSessionRequest {
+            project_id: "fruit", harness_id: "sample", id: .Some("chat"), workspace_id: .Some("space")
+        }
+        mode: .Some("plan"), checkout: .Some("tree"), text: "Inspect this file"
+        attachments: [client.chats.Attachment {
+            file_id: "one", name: "test.txt", mime_type: "text/plain", size_bytes: 8, kind: .File
+        }]
+    }
+    let s = State.new()
+    let decoded = std.json.decode<client.projects.FirstMessage>(std.json.encode(saved)) ?? return assert false
+    s.restore_first(move decoded)
+    assert s.composer.text() == saved.text
+    assert s.progress is .Next(p, .Worktree(project, tree)) && project == "fruit" && tree == "tree"
+        && p.attachments == saved.attachments
+    let known = client.samples.snapshot()
+    s.catalog = .Ready([])
+    provide { client.samples.Everything } {
+        assert s.ask(known, false, false) is .None
+        assert s.ask(known, false, true) is .Some(.Asked(.Worktree(_, id), _)) && id == "tree"
+        s.progress = .Checkout(Prompt { text: saved.text.clone() }, "fruit", .Some("orchard"))
+        let .Some(.Plan(next)) = s.ask(known, false) else { assert false; return }
+        assert next.body.id == saved.body.id && next.body.workspace_id == saved.body.workspace_id
+        assert next.body.worktree_name == .Some("orchard") && next.mode == .Some("plan")
+        assert next.checkout.is_none() && next.attachments == saved.attachments
+    }
+}

@@ -10,6 +10,8 @@ pub service Chats {
     fn load_details(chat: client.workspaces.ChatId, item: str)
     /// Gives the id of the prompt. It is in `Chat.waiting` from now on, until its turn begins. The chat has to be open.
     fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>) -> str
+    /// The first message uses the chat ID as its stable message ID across process restarts.
+    fn send_first(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>)
     /// Asks the machine to wait until the current turn finishes, even when it could steer the agent.
     fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>) -> str
     /// Sends one again that was refused, or takes it away.

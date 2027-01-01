@@ -8,7 +8,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     if s.installing() && m is .Machine(_) | .Project(_) | .Location(_) | .Setup { return .None }
     let was_connecting = s.progress is .Remote(_, _, _)
     let refresh = m is .ConnectionLimit(_, _) | .Reconnect
-        | .Asked(_, _) | .Event(_) | .Resume(_) | .Retry | .SandboxChanged | .Connected(_)
+        | .Plan(_) | .Asked(_, _) | .Event(_) | .Resume(_) | .Retry | .SandboxChanged | .Connected(_)
     match move m {
         .Typed(at) => s.typed = .Some(at)
         .Transcript(m) => {
@@ -166,6 +166,9 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.pick(.Directory)
             s.focus(mut c)
         }
+        .Plan(saved) => if s.progress is .Preparing(_) | .Checkout(_, _, _) {
+            s.resume_first(move saved)
+        }
         .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
             s.progress = .Waiting(text.clone(), move step, id)
         }
@@ -190,6 +193,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                 || s.setup.run is .Ready(_, _) {
                 s.composer.selection()
             } else { .None }
+            s.first = .None
             s.progress = .Editing
             s.landing = transcript.State.new()
             s.setup = client.sandbox_setup.State.new()
@@ -200,6 +204,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             return .Some(.Open(move id, move chat, move choice))
         }
     }
+    if s.progress is .Editing { s.first = .None }
     if !was_connecting && s.progress is .Remote(_, w, chat) {
         c.after(std.time.millis(30000), .ConnectionLimit(w.clone(), chat.clone()))
     }

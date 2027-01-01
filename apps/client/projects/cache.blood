@@ -30,6 +30,18 @@ pub struct DefaultChange {
     pub recent: Option<Vec<LastTarget>> = .None
     pub favorites: Option<Favorites> = .None
     pub copies: Vec<Inventory>
+    pub first: Option<FirstMessage> = .None
+    pub sending: Option<Vec<FirstMessage>> = .None
+}
+
+/// A local send intent. Retrying uses the same checkout, session and message identities.
+@derive(std.Json) pub struct FirstMessage {
+    pub target: LastTarget
+    pub body: api.CreateSessionRequest
+    pub mode: Option<str>
+    pub checkout: Option<str>
+    pub text: str
+    pub attachments: Vec<client.chats.Attachment>
 }
 pub enum Receipt { Stored(u64), Failed(u64) }
 pub service ProjectStore {

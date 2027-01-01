@@ -29,6 +29,7 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 }
 
 pub struct State {
+    priv projects: Vec<ProjectHeading> = []
     priv preferences: client.filing.Preferences = client.filing.Preferences.new()
     priv details: Vec<Property>
     priv spinner: Spinner = .Idle(0)

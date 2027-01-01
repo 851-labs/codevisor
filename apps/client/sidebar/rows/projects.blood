@@ -1,0 +1,36 @@
+namespace client.sidebar
+
+@derive(Eq) pub struct ProjectHeading {
+    pub machine: client.workspaces.MachineId
+    pub id: str
+    pub name: str
+    pub repository: Option<str>
+}
+fn ProjectHeading.group(p: ProjectHeading) -> Group {
+    if p.repository is .Some(repo) && !repo.is_empty() { return .Repository(repo.clone()) }
+    .Project(p.machine.clone(), p.id.clone())
+}
+pub fn State.groups_projects(s: State) -> bool { s.grouping() == .Project }
+pub fn State.project_headings(mut s: State, move all: Vec<ProjectHeading>,
+    known: client.workspaces.Snapshot, selection: Selection, now: u64) {
+    if s.projects == all { return }
+    s.projects = move all
+    if s.groups_projects() { s.show(known, selection, now) }
+}
+
+test "a project without a workspace has one heading for both copies and starts on a reachable machine" {
+    let known = client.workspaces.Snapshot {}
+    let s = State.new()
+    s.choice = .Project
+    for key in ["one", "two"] {
+        let machine = client.workspaces.MachineId { text: key.clone() }
+        known.machines.push(client.workspaces.Machine {
+            id: machine.clone(), name: key.clone(), kind: .Server
+            reach: if key == "one" { .Offline { reason: "Away" } } else { .Online }
+        })
+        s.projects.push(ProjectHeading { machine, id: "id-$key", name: "Notes", repository: .Some("notes") })
+    }
+    let rows = s.rows(known, .NewChat)
+    assert [r.id.clone() for r in rows if r.id == "repository:notes"] == ["repository:notes"]
+    assert s.seed("repository:notes", known, .NewChat) is .Some((m, .Some(id))) && m.text == "two" && id == "id-two"
+}

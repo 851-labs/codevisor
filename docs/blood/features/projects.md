@@ -81,13 +81,16 @@ The machine, project and run location menus point back to their own controls. Th
 
 New Chat remembers the sandbox profile together with its machine and project. A missing profile keeps Send disabled until the profile returns or you choose another target. Choosing the host explicitly restores the project’s run location. Opening New Chat after a send keeps the selected model.
 
+The first message on a host waits for a durable local write before the client asks for a checkout or session. The private project checkpoint temporarily includes the prompt, file references, selected model and mode, and the IDs for recovery. A restart repeats the same setup and session requests. The first message uses the chat ID for delivery, so an interrupted request can be repeated safely. Once the chat opens, the checkpoint keeps tracking delivery separately from the next draft. A refusal goes to the open chat for correction. Sandbox launches use their own recovery path.
+
+The recovery test also holds a real Git checkout open, kills the client without shutdown and checks that the original message reappears. After releasing Git, it checks for an answer, one checkout and one session with the saved IDs. Group by Project includes empty projects and merges copies by repository. A first chat on a second scratch server kept the draft and produced its first visible answer in 2.10 s in light and 2.22 s in dark using a test agent.
+
 ## Left
 
 - [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
-- [ ] (S) Start New Chat from a project heading even when that project has no open workspace. waits for client-sidebar
-- [ ] (L) Recover my first message if the app stops while the machine is still creating its chat or worktree. waits for client-foundation
+- [ ] (M) Keep the chat title and composer visible and show elapsed time and setup details while my worktree starts.
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Add a folder on this Mac with the system folder chooser. waits for client-mac
