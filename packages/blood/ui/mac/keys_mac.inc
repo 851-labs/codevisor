@@ -91,7 +91,13 @@ static bool menu_takes_key(NSEvent *e, bool skip_close_key, bool alone) {
     if (is_editing_chord(e)) return false;
     bool command = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
     if (skip_close_key && command && event_is_close_key(e)) return false;
-    if (!alone || ![e.window.firstResponder isKindOfClass:UiMetalView.class]) {
+    // AppKit swallows Control-Tab even when there is no other native tab to select.
+    // Let an explicit menu shortcut win, then leave it for the editor or workspace.
+    bool cycle = e.keyCode == kVK_Tab && !command && (e.modifierFlags & NSEventModifierFlagControl) != 0
+        && e.window.tabbedWindows.count < 2;
+    // Command-period can also disappear into AppKit’s default cancel action.
+    bool cancel = command && chord_key(e) == '.';
+    if (cycle || cancel || !alone || ![e.window.firstResponder isKindOfClass:UiMetalView.class]) {
         return [NSApp.mainMenu performKeyEquivalent:e];
     }
     g_key_passed_on = false;

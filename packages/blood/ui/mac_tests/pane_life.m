@@ -346,8 +346,10 @@ static void sizes(void) {
     s->in_live_resize = true;
     int fits = 0;
     for (uint64_t i = 1; i <= 60u; i++) {
-        (void)blood_mac_pane_place(pane, 0, 0, 200u + i, 200u, 1u);
-        fits += blood_mac_pane_picture(pane) >> 32 == (200u + i) * scale;
+        // A one-pixel difference already fits. Move farther even on a 1x display.
+        uint64_t width = 200u + 2u * i;
+        (void)blood_mac_pane_place(pane, 0, 0, width, 200u, 1u);
+        fits += blood_mac_pane_picture(pane) >> 32 == width * scale;
         draw_panes(1u);
         (void)wait_for(^{ return false; }, 0.03);
     }
