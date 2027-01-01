@@ -28,8 +28,11 @@ pub fn element_located(browser: server.tabs.Browser, page: server.tabs.Page, loc
 pub fn element_of_ref(browser: server.tabs.Browser, page: server.tabs.Page, target: Option<server.values.Value>, must_act: bool) -> Element needs { std.sys.Clock } fails { server.thrown.Thrown } {
     let name = normal_ref(target)?
     let place = browser.ref_place(page, name)
-    if !place.has_snapshot { fail plain("No current Browser Use snapshot; call snapshot first") }
-    let node = place.node ?? fail plain("Unknown or stale target $name; call snapshot again and use a current ref")
+    let node = match place {
+        .NoSnapshot => fail plain("No current Browser Use snapshot; call snapshot first"),
+        .Stale => fail plain("Unknown or stale target $name; call snapshot again and use a current ref"),
+        .Found { target } => target.node(),
+    }
     element_at(browser, page, node, "Target $name", must_act)?
 }
 

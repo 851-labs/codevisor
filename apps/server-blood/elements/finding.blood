@@ -73,8 +73,11 @@ priv fn meaning_of(locator: server.values.Value) -> str {
 priv fn node_of_ref(browser: server.tabs.Browser, page: server.tabs.Page, given: Option<server.values.Value>) -> u64 fails { server.thrown.Thrown } {
     let name = normal_ref(given)?
     let place = browser.ref_place(page, name)
-    if !place.has_snapshot { fail plain("No current Browser Use snapshot; call playwright.domSnapshot first") }
-    place.node ?? fail plain("Unknown or stale target $name; take a fresh snapshot")
+    match place {
+        .NoSnapshot => fail plain("No current Browser Use snapshot; call playwright.domSnapshot first"),
+        .Stale => fail plain("Unknown or stale target $name; take a fresh snapshot"),
+        .Found { target } => target.node(),
+    }
 }
 
 priv fn nodes_with_role(browser: server.tabs.Browser, page: server.tabs.Page, locator: server.values.Value, role: str, roots: Vec<u64>) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {

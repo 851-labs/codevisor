@@ -34,8 +34,11 @@ pub fn route_refs(browser: server.tabs.Browser, page: server.tabs.Page, args: se
         let known = name ?? continue
         if !server.text.matches(known, REF) { continue }
         let place = browser.ref_place(page, known)
-        if !place.has_snapshot { return page.clone() }
-        let session = place.session ?? page.session.clone()
+        let session = match place {
+            .NoSnapshot => return page.clone(),
+            .Stale => page.session.clone(),
+            .Found { target } => target.session(page),
+        }
         if !sessions.contains(session) { sessions.push(session) }
     }
     if sessions.len() > 1 { fail plain("These refs are in different frames; act on one frame at a time") }
@@ -53,7 +56,7 @@ priv fn take(browser: server.tabs.Browser, page: server.tabs.Page, depth: u64, r
     } else {
         for at in tree.roots { outline.visit(tree, at, 0, "") }
     }
-    server.tabs.Snapshot { id: server.db.new_id(), nodes: outline.nodes, frames: outline.frames, lines: outline.lines, is_clipped: outline.is_clipped }
+    server.tabs.Snapshot { id: server.db.new_id(), refs: outline.refs, lines: outline.lines, is_clipped: outline.is_clipped }
 }
 
 priv fn start_of(browser: server.tabs.Browser, page: server.tabs.Page, root: Option<server.values.Value>) -> Option<Start> needs { std.sys.Clock } fails { server.thrown.Thrown } {
@@ -62,8 +65,10 @@ priv fn start_of(browser: server.tabs.Browser, page: server.tabs.Page, root: Opt
     if given.as_text() is .Some(_) {
         let name = normal_ref(.Some(given.clone()))?
         let place = browser.ref_place(page, name)
-        let node = place.node ?? fail plain("Unknown or stale root $name; take a snapshot again and use a current ref")
-        return .Some(Start { session: place.session ?? page.session.clone(), node })
+        match place {
+            .NoSnapshot | .Stale => fail plain("Unknown or stale root $name; take a snapshot again and use a current ref"),
+            .Found { target } => return .Some(Start { session: target.session(page), node: target.node() }),
+        }
     }
     let routed = route_to_frame(browser, page, .Some(given.clone()))?
     let nodes = locate(browser, routed.page, routed.locator)?
