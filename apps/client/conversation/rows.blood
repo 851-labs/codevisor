@@ -108,11 +108,12 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if has_saved_work(t) { out.push(.Unchanged(row_id(t.id, "work"))) }
     let end = split_end(t)
     if split_at_plan(t) is .None {
-        if end > 0 || t.progress is .Running(.Reasoning) { out.push(.Unchanged(row_id(t.id, "working"))) }
+        if end > 0 || t.progress is .Running(.Reasoning | .WaitingForAnswer) { out.push(.Unchanged(row_id(t.id, "working"))) }
         keep_proposal(mut out, t)
     }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
+        if pending_answer(t, part) { continue }
         if i < end && !(part is .Asked(_)) && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
         let id = match part {
             .Said(m) => {
@@ -198,10 +199,11 @@ priv fn turn_rows(
     let is_writing = t.progress is .Running(.Writing)
     let end = split_end(t)
     if split_at_plan(t) is .None {
-        if end > 0 || t.progress is .Running(.Reasoning) { out.push(working_row(t, end, bodies)) }
+        if end > 0 || t.progress is .Running(.Reasoning | .WaitingForAnswer) { out.push(working_row(t, end, bodies)) }
         proposal_rows(mut out, t, bodies)
     }
     for i in 0..n {
+        if pending_answer(t, t.parts[i]) { continue }
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Did(step) {
@@ -289,7 +291,10 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
     }
     let text = match activity {
         .Thinking => "Thinking", .Working(title) => first_line(title)
-        .WaitingForAnswer => return .Some(transcript.Row.note("Waiting for your answer").with_id(activity_row_id()))
+        .WaitingForAnswer if c.request is .Some(.Question(_)) => return .None
+        .WaitingForAnswer => {
+            return .Some(transcript.Row.note("Waiting for your answer").with_id(activity_row_id()))
+        }
         .Writing | .Reasoning => return .None
     }
     .Some(transcript.Row.status(text).with_id(activity_row_id()))
@@ -369,6 +374,11 @@ test "reusing a turn preserves every row id and its order" {
     }
 }
 
+/// The active picker already shows the prompt. After resolution the same part becomes its history row.
+priv fn pending_answer(t: client.chats.Turn, part: client.chats.Part) -> bool {
+    t.progress is .Running(.WaitingForAnswer) && part is .Asked(q) && q.outcome is .Waiting
+}
+
 priv fn question_row(turn: str, a: client.chats.Interaction) -> transcript.Row {
     let title = match a.outcome {
         .Waiting => "Waiting for an answer", .Dismissed => "Dismissed"
@@ -377,8 +387,7 @@ priv fn question_row(turn: str, a: client.chats.Interaction) -> transcript.Row {
     let body = std.text.join([q.title.clone() for q in a.request.questions], "\n")
     if a.outcome is .Answered(entries) {
         for entry in entries {
-            body.push("\n")
-            body.push(std.text.join(entry.choices, ", "))
+            body.push("\n"); body.push(std.text.join(entry.choices, ", "))
             if !entry.note.is_empty() { body.push("\n"); body.push(entry.note) }
         }
     }

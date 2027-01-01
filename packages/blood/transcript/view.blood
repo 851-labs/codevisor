@@ -18,6 +18,15 @@ pub fn State.draw_under_bars(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
     player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
 ) -> Option<Thumb> {
+    let (thumb, _) = s.draw_with_end(p, mut v, w, h, cover, hover, player, tools, header)
+    thumb
+}
+
+/// A host can put a question after the last visible row without measuring the transcript twice.
+pub fn State.draw_with_end(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
+    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
+) -> (Option<Thumb>, Option<f32>) {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
     let selection = live_selection(plan, mut v, s, h)
     plan.refresh_link(mut v, s)
@@ -66,8 +75,13 @@ pub fn State.draw_under_bars(
     if s.footnote_target is .Some(pos) {
         v.tell(.FootnoteLocated(plan.scroll_to_show(mut v, s, kit.markdown.Caret { pos })))
     }
+    let end: Option<f32> = .None
+    if !plan.rows.is_empty() {
+        let last = plan.rows[plan.rows.len() - 1]
+        if last.row + 1 == s.rows.len() { end = .Some(last.y + last.h) }
+    }
     plan.release(mut v)
-    thumb
+    (thumb, end)
 }
 
 /// The keys that turn pages work while a button beside the text has the keyboard.

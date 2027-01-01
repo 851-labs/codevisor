@@ -18,6 +18,8 @@ While the agent waits for an answer, the transcript keeps a static line above th
 
 The Linux picker keeps the 1–9 shortcuts at the trailing edge so people can still see how to toggle a selected answer. The checkmark records the selection independently of the highlighted row. Screen readers announce single choices as radio buttons and multiple choices as checkboxes.
 
+The picker follows the last visible turn, with the working time above it. When scrolling back or when other controls need the space, the picker stays above the editor so the active question remains reachable. The transcript keeps the answer once the picker closes.
+
 ## Parity check
 
 Single choice advances after 250 ms unless Other, multi-select or last page. Preserve declared option order, append typed Other, discard its text on deselection and send plan feedback as a note. Plan and goal exclude each other. Bot chat offers neither. Restore goal draft after failed startup.
@@ -30,8 +32,8 @@ The plan card replaces an empty message field. If the person is typing, editing 
 
 ## Left
 
-- [ ] (M) Answer a live question without losing my message or moving its caret. Keep my choices, free text and focus with the right question when I change pages or return to the chat.
-- [ ] (S) Read the full question, descriptions and recommended choice, see my page number and scroll long lists with the highlight. Match the Swift picker in light and dark.
+- [ ] (M) Keep my choices, free text and focus with the right question when I leave the chat and return.
+- [ ] (S) Read long questions, descriptions and the recommended choice in full. Scroll long lists with the highlight.
 - [ ] (M) Submit only once, recover my answer and the reason if it fails, and close the right card when another device answers or the agent replaces it. Check this across a reconnect.
 - [ ] (S) Keep a private answer masked and out of the transcript.
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.

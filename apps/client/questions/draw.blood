@@ -15,7 +15,9 @@ pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
         let detail = if s.state is .Failed(_, _) { 20.0 } else { 0.0 }
         return plan + 150.0 + detail + if page.picked.contains(1) { 34.0 } else { 0.0 }
     }
-    plan + 100.0 + ROW * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
+    let message = if s.in_turn() && !form.request.message.is_empty() { 24.0 } else { 0.0 }
+    let row = if s.in_turn() { 30.0 } else { ROW }
+    message + plan + 100.0 + row * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
 }
 
 pub fn State.draw(
@@ -25,90 +27,120 @@ pub fn State.draw(
         .Editing(f) | .Failed(f, _) => f
         .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return
     }
-    let i = f.page
-    let page = f.pages[i]
     let width = std.num.max(0.0, w - 24.0)
     let plan = f.purpose is .Plan(_)
     let box = ui.Box { w: .Fixed(w), h: .Fixed(s.height(has_proposal)) }
-    v.glass_box("ask", p.glass(p.clamped_radius(if plan { 25.0 } else { 18.0 })), box) { mut v =>
-        let id = "${f.request.id} ${page.spec.id}"
-        v.col(id, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 4.0 }) { mut v =>
-            let field = kit.field_id(v.scope_id().child("answer"))
-            let secure = kit.field_id(v.scope_id().child("secret").child("answer"))
-            let focused = v.focus_within(field) || v.focus_within(secure)
-            let prompt = kit.truncate(mut v, page.spec.title, p.font(.Body), width, .Tail)
-            let count = if f.purpose is .Plan(_) { "Plan" }
-                else if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
-            let title = if s.state is .Failed(_, why) { why.clone() } else { count.clone() }
-            if !plan || s.state is .Failed(_, _) {
-                let info = kit.truncate(mut v, title, p.font(.Body), width, .Tail)
-                v.text("header", info, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
-                v.describe_help(title, title)
-            }
-            if !has_proposal && f.purpose is .Plan(doc) && !doc.is_empty() {
-                let style = v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })
-                v.scroll("Proposed plan", ui.Box { w: .Fill, h: .Fixed(PLAN_HEIGHT) }) { mut v =>
-                    v.text_box("document", doc, .Fill, .Hug, style)
-                }
-            }
-            if plan { plan_title(page.spec.title, width, p, mut v) }
-            else { v.text("title", prompt, v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })) }
-            let first = (page.highlight + 1).saturating_sub(VISIBLE)
-            let end = std.num.min(page.count(), first + VISIBLE)
-            for row in first..end { page.draw_row(row, width, p, mut v, plan) }
-            let feedback = if plan { page.picked.contains(1) } else { page.spec.kind is .Approval }
-            if page.other() || feedback {
-                let hint = if page.other() { "Your answer" } else { "Optional feedback" }
-                let look = kit.TextField { w: width, h: 30.0, prompt: hint.clone() }
-                match page.input {
-                    .Plain(value) => {
-                        kit.text_field(mut v, "answer", hint, value, look, p, { move t => .Type(move t) })
-                        if permits_keys && (plan || page.other()) && v.place_of(field) is .None {
-                            v.tell_first(.Field(field))
-                        }
-                    }
-                    .Secret(value) => {
-                        v.scope("secret", { (move m: kit.SecretMsg) -> Msg => .Secure(move m) }) { mut v =>
-                            kit.secure_field(mut v, "answer", hint, value, look, p)
-                        }
-                        if permits_keys && page.other() && v.place_of(secure) is .None { v.tell_first(.Field(secure)) }
-                    }
-                }
-            }
-            let last = i + 1 == f.pages.len()
-            let actions = ui.Box { w: .Fill, align: .Center, justify: if plan { .End } else { .Start }, gap: 6.0 }
-            v.row("actions", actions) { mut v =>
-                if plan {
-                    let send = kit.IconButton {
-                        role: .Primary, side: 26.0, symbol_size: 12.0, symbol_weight: ui.SYMBOL_BOLD
-                        state: kit.ControlState { is_enabled: page.entry() is .Some(_) }
-                    }
-                    kit.icon_button(mut v, "send", "Submit answers", client.icons.Icon.Send.symbol(), send, p, .Enter)
-                    return
-                }
-                let button = kit.Button { size: .Small, role: .Ghost }
-                kit.button(mut v, "cancel", "Dismiss", button, p, .Dismiss)
-                if i > 0 { kit.button(mut v, "back", "Back", button, p, .Previous) }
-                let ready = page.entry() is .Some(_)
-                let submit = kit.Button {
-                    role: .Primary, size: .Small, state: kit.ControlState { is_enabled: ready }
-                }
-                kit.button(mut v, "send", if last { "Submit" } else { "Next" }, submit, p, .Enter)
-            }
-            if !focused && permits_keys {
-                v.key_first(.Down, ui.Mods {}, .Down)
-                v.key_first(.Up, ui.Mods {}, .Up)
-                v.key_first(.Left, ui.Mods {}, .Previous)
-                v.key_first(.Right, ui.Mods {}, .Next)
-                v.key_first(.Space, ui.Mods {}, .Choose(page.highlight))
-                for n in 0..std.num.min<u64>(9, page.count()) {
-                    v.key_first(.Char('1' + n.to_u32()), ui.Mods {}, .Choose(n))
-                }
-                v.key_first(.Enter, ui.Mods {}, .Enter)
-            }
-            if focused { v.key(.Enter, ui.Mods {}, .Enter) }
-            if permits_keys || focused { v.key(.Escape, ui.Mods {}, .Dismiss) }
+    let inline = s.in_turn()
+    if inline {
+        let fill = v.style(ui.Style { bg: .Some(p.ink(0.045)), radius: p.clamped_radius(22.0) })
+        v.stack("ask", ui.Box { w: .Fixed(w), h: .Fixed(s.height(has_proposal)), style: fill }) { mut v =>
+            s.contents(f, width, has_proposal, permits_keys, p, mut v)
         }
+    } else {
+        v.glass_box("ask", p.glass(p.clamped_radius(if plan { 25.0 } else { 18.0 })), box) { mut v =>
+            s.contents(f, width, has_proposal, permits_keys, p, mut v)
+        }
+    }
+}
+pub fn State.in_turn(s: State) -> bool {
+    if s.state is .Editing(f) | .Failed(f, _) { return f.pages[f.page].spec.kind is .Choose }
+    false
+}
+priv fn State.contents(
+    s: State, f: Form, width: f32, has_proposal: bool
+    permits_keys: bool, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let i = f.page
+    let page = f.pages[i]
+    let plan = f.purpose is .Plan(_)
+    let inline = s.in_turn()
+    let id = "${f.request.id} ${page.spec.id}"
+    v.col(id, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 4.0 }) { mut v =>
+        let field = kit.field_id(v.scope_id().child("answer"))
+        let secure = kit.field_id(v.scope_id().child("secret").child("answer"))
+        let focused = v.focus_within(field) || v.focus_within(secure)
+        if inline && !f.request.message.is_empty() {
+            let text = kit.truncate(mut v, f.request.message, p.font(.Callout), width, .Tail)
+            let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Callout) })
+            v.text_box("context", text, .Fill, .Fixed(20.0), style)
+            v.describe_help(f.request.message, f.request.message)
+        }
+        let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+        let prompt = kit.truncate(mut v, page.spec.title, font, width, .Tail)
+        let count = if f.purpose is .Plan(_) { "Plan" }
+            else if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
+        let title = if s.state is .Failed(_, why) { why.clone() } else { count.clone() }
+        if !plan || s.state is .Failed(_, _) {
+            let info = kit.truncate(mut v, title, p.font(.Body), width, .Tail)
+            v.text("header", info, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
+            v.describe_help(title, title)
+        }
+        if !has_proposal && f.purpose is .Plan(doc) && !doc.is_empty() {
+            let style = v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })
+            v.scroll("Proposed plan", ui.Box { w: .Fill, h: .Fixed(PLAN_HEIGHT) }) { mut v =>
+                v.text_box("document", doc, .Fill, .Hug, style)
+            }
+        }
+        if plan { plan_title(page.spec.title, width, p, mut v) }
+        else {
+            v.text("title", prompt, v.style(ui.Style { color: .Some(p.label), font }))
+            v.describe_help(page.spec.title, page.spec.title)
+        }
+        let first = (page.highlight + 1).saturating_sub(VISIBLE)
+        let end = std.num.min(page.count(), first + VISIBLE)
+        for row in first..end { page.draw_row(row, width, p, mut v, plan) }
+        let feedback = if plan { page.picked.contains(1) } else { page.spec.kind is .Approval }
+        if page.other() || feedback {
+            let hint = if page.other() { "Your answer" } else { "Optional feedback" }
+            let look = kit.TextField { w: width, h: 30.0, prompt: hint.clone() }
+            match page.input {
+                .Plain(value) => {
+                    kit.text_field(mut v, "answer", hint, value, look, p, { move t => .Type(move t) })
+                    if permits_keys && (plan || page.other()) && v.place_of(field) is .None {
+                        v.tell_first(.Field(field))
+                    }
+                }
+                .Secret(value) => {
+                    v.scope("secret", { (move m: kit.SecretMsg) -> Msg => .Secure(move m) }) { mut v =>
+                        kit.secure_field(mut v, "answer", hint, value, look, p)
+                    }
+                    if permits_keys && page.other() && v.place_of(secure) is .None { v.tell_first(.Field(secure)) }
+                }
+            }
+        }
+        let last = i + 1 == f.pages.len()
+        let actions = ui.Box { w: .Fill, align: .Center, justify: if plan || inline { .End } else { .Start }, gap: 6.0 }
+        v.row("actions", actions) { mut v =>
+            if plan || inline && last && i == 0 {
+                let send = kit.IconButton {
+                    role: .Primary, side: 26.0, symbol_size: 12.0, symbol_weight: ui.SYMBOL_BOLD
+                    state: kit.ControlState { is_enabled: page.entry() is .Some(_) }
+                }
+                kit.icon_button(mut v, "send", "Submit answers", client.icons.Icon.Send.symbol(), send, p, .Enter)
+                return
+            }
+            let button = kit.Button { size: .Small, role: .Ghost }
+            kit.button(mut v, "cancel", "Dismiss", button, p, .Dismiss)
+            if i > 0 { kit.button(mut v, "back", "Back", button, p, .Previous) }
+            let ready = page.entry() is .Some(_)
+            let submit = kit.Button {
+                role: .Primary, size: .Small, state: kit.ControlState { is_enabled: ready }
+            }
+            kit.button(mut v, "send", if last { "Submit" } else { "Next" }, submit, p, .Enter)
+        }
+        if !focused && permits_keys {
+            v.key_first(.Down, ui.Mods {}, .Down)
+            v.key_first(.Up, ui.Mods {}, .Up)
+            v.key_first(.Left, ui.Mods {}, .Previous)
+            v.key_first(.Right, ui.Mods {}, .Next)
+            v.key_first(.Space, ui.Mods {}, .Choose(page.highlight))
+            for n in 0..std.num.min<u64>(9, page.count()) {
+                v.key_first(.Char('1' + n.to_u32()), ui.Mods {}, .Choose(n))
+            }
+            v.key_first(.Enter, ui.Mods {}, .Enter)
+        }
+        if focused { v.key(.Enter, ui.Mods {}, .Enter) }
+        if permits_keys || focused { v.key(.Escape, ui.Mods {}, .Dismiss) }
     }
 }
 
@@ -132,7 +164,8 @@ priv fn Page.draw_row(page: Page, row: u64, w: f32, p: kit.Palette, mut v: ui.Vi
     })
     let font = if plan { p.font_with_face(.Body, ui.FACE_SEMIBOLD) } else { p.font(.Body) }
     let short = kit.truncate(mut v, title, font, std.num.max(0.0, w - 76.0), .Tail)
-    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(if plan { 26.0 } else { ROW - 4.0 }), style }) { mut v =>
+    let height = if plan || page.spec.kind is .Choose { 26.0 } else { ROW - 4.0 }
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(height), style }) { mut v =>
         let pad = ui.Insets { left: 10.0, right: 10.0 }
         v.row("answer", ui.Box { w: .Fill, h: .Fill, pad, align: .Center, gap: 10.0 }) { mut v =>
             let ring = if active { ink } else if selected { p.accent } else { p.secondary }

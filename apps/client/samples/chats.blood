@@ -282,7 +282,14 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
             stage: .Queued
         }]
     }
-    if name == "fix-search-for-flag-emoji" { chat.request = .Some(.Question(flag_question())) }
+    if name == "fix-search-for-flag-emoji" && chat.items[1] is .Turn(t) {
+        let pending = t.clone()
+        let request = flag_question()
+        pending.elapsed = .Fixed(177)
+        pending.parts.push(.Asked(client.chats.Interaction { request: request.clone(), outcome: .Waiting }))
+        chat.items[1] = .Turn(move pending)
+        chat.request = .Some(.Question(move request))
+    }
     move chat
 }
 

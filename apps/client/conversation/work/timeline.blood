@@ -125,7 +125,7 @@ fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 
 fn State.observe_timer(mut s: State, now: u64) {
     let n = s.known.items.len()
     if n > 0 && s.known.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.elapsed is .Live(initial) {
-        let timed = t.progress is .Running(.Reasoning) || timeline_end(t) > 0
+        let timed = t.progress is .Running(.Reasoning | .WaitingForAnswer) || timeline_end(t) > 0
             || has_tasks(s.known) && t.progress is .Running(.Writing | .Thinking)
         s.transcript.watch_work(working_id(t), now, implementation_seconds(t, initial), timed)
     } else { s.transcript.stop_clock() }
