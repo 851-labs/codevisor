@@ -32,3 +32,9 @@ Related Swift tests include [PluginSetupModel](../../../packages/swift/Codevisor
 - Additional sources — [PluginConsentOutbox.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/PluginConsentOutbox.swift), [PluginConnectModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginConnectModel.swift)
 
 [All areas](README.md)
+
+## Blood settings
+
+The machine picker scopes the list and switches. Opening a server reads its effective machine state, including the local override. A refused switch restores the previous value. Tools are read-only, as in Swift. The local OAuth handoff uses the server’s browser ticket. The settings page stays available for checking, cancelling or retrying when a browser window goes away without a callback.
+
+A potential extension beyond Swift would allow individual tools to be disabled. That requires enforcement at the gateway and an explicit policy for how a project or session inherits the setting.

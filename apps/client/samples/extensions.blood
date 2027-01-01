@@ -1,0 +1,144 @@
+namespace client.samples
+
+priv fn skill(name: str, detail: str) -> api.Skill {
+    api.Skill { name: name.clone(), directory_name: name.clone(), description: .Some(detail.clone()), path: "" }
+}
+priv struct Library {
+    serial: u64 = 0
+    pending: Vec<client.workspaces.SkillEvent> = []
+    items: Vec<api.Skill> = [
+        skill("release-notes", "Turn merged changes into a short changelog."),
+        skill("review-copy", "Check labels and messages for clarity."),
+        skill("test-plan", "List the steps to verify a change.")
+    ]
+    files: std.Map<str, str> = std.Map.new()
+}
+priv fn Library.answer(mut l: Library, request: client.workspaces.SkillRequest) -> client.workspaces.SkillAnswer {
+    match request {
+        .List => {}
+        .Remove(dir) => l.items.retain { item => item.directory_name != dir }
+        .Read(dir) => {
+            let content = l.files.get(dir) ?? "---\nname: $dir\ndescription: Instructions\n---\nWrite a summary."
+            return .Content(.Ok(api.SkillContent { content }))
+        }
+        .Create(body) => {
+            l.items.push(skill(body.name, body.description))
+            l.files.insert(body.name.clone(), "---\nname: ${body.name}\ndescription: ${body.description}\n---\n${body.content ?? ""}")
+        }
+        .Save(dir, text) => l.files.insert(dir.clone(), text.clone())
+        .Discover(_) => return .Found(.Ok(api.DiscoverRemoteSkillsResult { skills: [
+            api.RemoteSkillCandidate { name: name.clone(), directory_name: name.clone()
+                already_exists: l.items.any({ i => i.name == name }) }
+            for name in ["test-plan", "check-links", "review-layout"]
+        ] }))
+        .Import(_, names) => for name in names { l.items.push(skill(name, "Imported instructions")) }
+    }
+    .List(.Ok(api.SkillsList { dir: "", skills: l.items.clone() }))
+}
+pub layer Skills: client.workspaces.Skills {
+    let queue: std.sync.Mutex<Library> = std.sync.Mutex.new(Library {})
+    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.SkillRequest) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let id = core.RequestId.new(q.serial)
+            let answer = q.answer(request)
+            q.pending.push(client.workspaces.SkillEvent { id, answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.workspaces.SkillEvent> { queue.with { mut q => std.mem.take(mut q.pending) } }
+}
+
+priv fn server(id: str, title: str, kind: api.McpServerKind) -> api.McpServer {
+    api.McpServer {
+        id: id.clone(), name: title.clone(), kind: kind.clone(), can_edit: kind is .Managed
+        can_remove: kind is .Managed, transport: .Http, args: [], enabled: true, auth_type: .None
+        connection_state: .Connected, tool_count: 1, created_at: "", updated_at: "", catalog_id: .Some(id.clone())
+    }
+}
+priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry {
+    api.PluginCatalogEntry {
+        id: id.clone(), name: title.clone(), description: detail.clone(), publisher: "Example", version: "1.0"
+        source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
+        capabilities: api.PluginCapabilities {
+            tools: [api.PluginToolDigest { name: "search", description: .Some("Find matching documents.")
+                effects: .Some(.Read) }]
+            events: [api.PluginEventDigest { name: "published" }], skills: [], panes: [], ingress: []
+        }
+    }
+}
+priv struct PluginQueue {
+    serial: u64 = 0
+    pending: Vec<client.workspaces.PluginEvent> = []
+    items: Vec<api.McpServer> = [
+        server("browser", "Browser Use", .BrowserUse), server("notes", "Notebook", .Managed)
+    ]
+    entries: Vec<api.PluginCatalogEntry> = [
+        catalog_item("notes", "Notebook", "Find project notes and meeting summaries.")
+        catalog_item("library", "Library", "Search reference documents and follow new publications.")
+        catalog_item("plans", "Roadmap", "Read milestones and track changes to a plan.")
+    ]
+}
+priv fn PluginQueue.answer(
+    mut p: PluginQueue, machine: str, q: client.workspaces.PluginRequest
+) -> Result<client.workspaces.PluginAnswer, api.Failure> {
+    match q {
+        .Servers => return .Ok(.Servers(p.items.clone()))
+        .Catalog => return .Ok(.Catalog(api.PluginCatalogResponse { entries: p.entries.clone() }))
+        .Details(id) => if p.entries.find({ e => e.id == id }) is .Some(entry) {
+            return .Ok(.Details(entry.clone()))
+        }
+        .SignInOptions(_) => return .Ok(.Options(api.PluginCatalogSignIn { oauth: .Optional }))
+        .Install(id, _) => if p.entries.find({ e => e.id == id }) is .Some(entry) {
+            let item = server(id, entry.name, .Managed)
+            p.items.push(item.clone())
+            return .Ok(.Changed(item))
+        }
+        .Remove(id) => {
+            p.items.retain { item => item.id != id }
+            return .Ok(.Removed)
+        }
+        .Status(id) => for item in p.items {
+            if item.id != id { continue }
+            return .Ok(.Enabled(api.MachineMcpState {
+                machine_id: machine.clone(), server: item.clone(), disabled_here: !item.enabled, enabled: item.enabled
+            }))
+        }
+        .Enable(id, enabled) => for item in mut p.items {
+            if item.id != id { continue }
+            item.enabled = enabled
+            return .Ok(.Enabled(api.MachineMcpState {
+                machine_id: machine.clone(), server: item.clone(), disabled_here: !enabled, enabled
+            }))
+        }
+        .Tools(id) => return .Ok(.Tools([api.McpTool {
+            server_id: id.clone(), server_name: id.clone(), name: "search", input_schema: api.Json { text: "{}" }
+            description: .Some("Find matching documents.")
+        }]))
+        .Accounts(_) => return .Ok(.Accounts(api.PluginAccountsResponse { accounts: [] }))
+        .Subscriptions => return .Ok(.Subscriptions(api.PluginEventSubscriptionsResponse { subscriptions: [] }))
+        .SignIn(_, _) => return .Ok(.Browser)
+        .Detect(_) => return .Ok(.Detected(api.McpAuthDetection { auth_type: .None, detail: "" }))
+        .Create(d) => {
+            let item = server("custom-${p.serial}", d.name, .Managed)
+            item.catalog_id = .None
+            p.items.push(item.clone())
+            return .Ok(.Changed(item))
+        }
+        .RemoveAccount(_, _) | .Disconnect(_) | .Unsubscribe(_) => {}
+    }
+    .Err(.Refused { status: 404, message: "No longer available." })
+}
+pub layer Plugins: client.workspaces.Plugins {
+    let queue: std.sync.Mutex<PluginQueue> = std.sync.Mutex.new(PluginQueue {})
+    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.PluginRequest) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let id = core.RequestId.new(q.serial)
+            let answer = q.answer(machine.text, request)
+            q.pending.push(client.workspaces.PluginEvent { id, answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.workspaces.PluginEvent> { queue.with { mut q => std.mem.take(mut q.pending) } }
+}

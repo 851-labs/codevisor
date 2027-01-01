@@ -24,7 +24,7 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
             id: "skill-error", kind: .Error, title: "Couldn’t finish", text: reason.clone()
             button: .Some(skill_button("Try Again", .Retry))
         })
-        .Needed => if s.items.is_empty() { page.body = .Loading("Loading skills…") }
+        .Needed => if s.items.is_empty() && s.editor is .Closed { page.body = .Loading("Loading skills…") }
         .Queued(q) | .Waiting(_, q) => {
             let title = match q {
                 .List => "Loading skills…", .Read(_) => "Opening skill…", .Discover(_) => "Finding skills…"

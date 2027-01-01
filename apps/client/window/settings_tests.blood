@@ -11,7 +11,9 @@ priv fn open_settings() -> kit.testing.TestWindow<Page, Msg> {
 }
 /// A turn of the store and the computer, which are made up.
 priv fn answer(mut d: kit.testing.TestWindow<Page, Msg>) {
-    let all = provide { client.samples.Preferences, client.samples.Computer, client.samples.Skills } {
+    let all = provide {
+        client.samples.Preferences, client.samples.Computer, client.samples.Skills, client.samples.Plugins
+    } {
         d.page.state.learned()
     }
     for m in all { d.send_msg(m) }

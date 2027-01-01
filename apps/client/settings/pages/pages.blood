@@ -4,6 +4,7 @@ namespace client.settings.pages
 
 /// What the pages show. The window owns all of it.
 pub struct Known {
+    pub plugins: view Plugins
     pub skills: view Skills
     pub machines: view Vec<client.workspaces.Machine>
     pub preferences: view client.preferences.Preferences
@@ -16,7 +17,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 
 /// What the controls do.
 @derive(Eq) pub enum Msg {
-    Skill(SkillAction)
+    Plugin(PluginAction), Skill(SkillAction)
     /// Changes a setting to what the control gave.
     Choose(client.preferences.Setting)
     Retry(client.preferences.Setting)
@@ -32,7 +33,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 @derive(Copy, Eq) pub enum Question { TurnMenuBarModeOn, TurnMenuBarModeOff, DeleteAppData, ResetAllKeys }
 /// For the window.
 @derive(Eq) pub enum Out {
-    Skill(SkillAction)
+    Plugin(PluginAction), Skill(SkillAction)
     Choose(client.preferences.Setting, client.preferences.Value)
     Retry(client.preferences.Setting)
     Begin(client.device.Task)
@@ -45,13 +46,14 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
     match place {
         .General => general(known), .Appearance => appearance(known), .Notifications => notifications(known)
-        .Skills => skills(known)
+        .Plugins => plugins(known), .Skills => skills(known)
         .Shortcuts => shortcuts(known), .Developer => developer(known)
     }
 }
 
 pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match move m {
+        .Plugin(action) => return plugin_action(action, given, mut cmds)
         .Skill(action) => return skill_action(move action, given, mut cmds)
         .Choose(setting) => return chosen(setting, given)
         .Retry(setting) => return [.Retry(setting)]

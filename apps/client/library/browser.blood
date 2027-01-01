@@ -1,0 +1,47 @@
+/// The browser gets a single-use handoff on loopback. The provider URL and callback stay on the local server.
+namespace client.library
+
+pub layer PluginTransport: api.Transport needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
+} {
+    fn send(to: api.Address, request: api.Request) -> api.Reply {
+        provide { api.live.HttpTransport } {
+            if request.path.ends_with("/accounts/oauth/start") || request.path.ends_with("/oauth-start") {
+                return start_browser(to, request)
+            }
+            api.Transport.send(to, request)
+        }
+    }
+}
+priv fn start_browser(to: api.Address, request: api.Request) -> api.Reply needs {
+    api.Transport, std.sys.Random, std.sys.Process
+} {
+    if !to.url.starts_with("http://127.0.0.1:") {
+        return .Failed(.Unreachable { reason: "Start sign-in on this computer." })
+    }
+    let bytes = std.sys.Random.bytes(24) ?? return .Failed(.Unreachable { reason: "Couldn’t start sign-in." })
+    let ticket = std.enc.base64_str(bytes, .Standard).replace("+", "A").replace("/", "B")
+    let handoff = "${to.url}/v1/sign-in/$ticket"
+    let call = request.clone()
+    call.add_query("ticket", ticket)
+    let reply = api.Transport.send(to, call)
+    if reply is .Failed(_) { return .Failed(.Unreachable { reason: "Couldn’t start sign-in. Try again." }) }
+    if !open_browser(handoff) { return .Failed(.Unreachable { reason: "Couldn’t open the browser. Try again." }) }
+    .Answered(api.Json { text: "{}" })
+}
+priv fn open_browser(url: str) -> bool needs { std.sys.Process } {
+    let command = match std.os.target_os() {
+        1 => std.sys.command("/usr/bin/open")
+        2 => {
+            let c = std.sys.command("rundll32.exe")
+            c.args.push("url.dll,FileProtocolHandler")
+            c
+        }
+        _ => std.sys.command("xdg-open")
+    }
+    command.args.push(url.clone())
+    match try std.sys.Process.run_status(command) {
+        .Ok(o) => o.status is .Code(0)
+        .Err(_) => false
+    }
+}

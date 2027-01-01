@@ -1,0 +1,194 @@
+namespace client.settings.pages
+
+fn plug_button(title: str, move a: PluginAction) -> client.settings.rows.Button<Msg> {
+    client.settings.rows.Button.new(title, Msg.Plugin(move a))
+}
+fn plug_section(title: str, move rows: Vec<client.settings.rows.Row<Msg>>) -> client.settings.rows.Section<Msg> {
+    let group = section(title, move rows)
+    group.buttons = [plug_button("Back to Plugins", .Home)]
+    group
+}
+fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
+    let p = k.plugins
+    let machine = p.machine(k.machines) ?? return client.settings.rows.Page { body: .Empty(
+        client.settings.rows.EmptyPage { icon: .Plugins, title: "No machine connected",
+            button: .Some(plug_button("Back to Plugins", .Home)) }
+    ) }
+    let page = plugin_body(p, machine, k.machines)
+    if !(machine.reach is .Online) {
+        page.notices.push(client.settings.rows.Notice {
+            id: "offline", kind: .Warning, title: "${machine.name} is offline"
+        })
+    }
+    match p.task {
+        .Failed(_, reason) => page.notices.push(client.settings.rows.Notice {
+            id: "plugin-error", kind: .Error, title: "Couldn’t finish", text: reason.clone()
+            button: .Some(plug_button("Try Again", .Retry))
+        })
+        .Invalid(reason) => page.notices.push(client.settings.rows.Notice {
+            id: "plugin-validation", kind: .Warning, title: reason.clone()
+        })
+        .Needed => if p.servers.is_empty() { page.body = .Loading("Loading plugins…") }
+        .Queued(q) | .Waiting(_, q) => {
+            if q is .Enable(_, _) { return page }
+            if q is .Servers && !p.servers.is_empty() { return page }
+            let title = match q {
+                .Servers | .Status(_) | .Catalog | .Tools(_) | .Accounts(_) | .Subscriptions => "Loading…"
+                .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => "Removing…"
+                .SignIn(_, _) => "Opening browser…", .Detect(_) => "Checking sign-in options…",
+                .SignInOptions(_) => "Checking sign-in options…", .Details(_) => "Loading plugin…"
+                .Install(_, _) | .Create(_) => "Connecting…"
+                .Disconnect(_) => "Signing out…", .Enable(_, _) => "Saving…"
+            }
+            page.body = .Loading(title)
+        }
+        .Ready => {}
+    }
+    page
+}
+priv fn plugin_body(
+    p: Plugins, machine: client.workspaces.Machine, machines: Vec<client.workspaces.Machine>
+) -> client.settings.rows.Page<Msg> {
+    match p.screen {
+        .SignIn(id, login, progress) => {
+            let title = match progress {
+                .Mismatch(_, _) => "Different account connected"
+                .Waiting(_) => "Waiting for the browser"
+                .Expired => "Sign-in timed out"
+                .Different => "The requested account hasn’t connected"
+            }
+            let help = if progress is .Mismatch(wanted, actual) {
+                "You asked for $wanted. The server connected $actual. Try again as $wanted or review the accounts?"
+            } else if login is .Again(_, name) {
+                "Sign in as $name in your browser. If you closed the page, try again."
+            } else { "Finish in your browser and check the account here. If you closed the page, try again." }
+            let group = section("Sign In", [
+                client.settings.rows.Row.value<Msg>("progress", title, "").about(help)
+            ])
+            group.buttons = [
+                plug_button("Cancel", .CancelLogin), plug_button("Check Account", .Check)
+                plug_button("Try Again", .Ask(.SignIn(id.clone(), login.clone())))
+            ]
+            if progress is .Mismatch(_, _) {
+                group.buttons = [
+                    plug_button("Review Accounts", .Ask(.Accounts(id.clone())))
+                    plug_button("Try Again", .Ask(.SignIn(id.clone(), login.clone())))
+                ]
+            }
+            page_of([group])
+        }
+        .Installed => installed(p, machine, machines)
+        .Server(id) => {
+            for s in p.servers { if s.id == id { return server_page(p, s, machine) } }
+            page_of([plug_section("Plugin no longer installed", [])])
+        }
+        .Catalog(query, items) => catalog(p, query, items)
+        .Entry(item, choice) => entry_page(p, item, choice)
+        .Add(draft) => server_form(draft)
+        .Tools(id, items) => {
+            let group = section("Tools", [])
+            for t in items {
+                group.rows.push(client.settings.rows.Row.value<Msg>("tool-${t.name}", t.name, "").about(t.description ?? ""))
+            }
+            if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No tools available", "")) }
+            group.buttons = [plug_button("Back", .Open(id.clone()))]
+            page_of([group])
+        }
+        .Accounts(id, items) => {
+            let group = section("Accounts", [])
+            for a in items {
+                let title = a.label ?? a.identity ?? "Account"
+                let status: client.settings.rows.Status = if a.status is .Ok { .Done("Signed in") } else {
+                    .Warning("Sign in again")
+                }
+                let buttons: Vec<client.settings.rows.Button<Msg>> = []
+                if a.status is .Reauthorize {
+                    let login = client.workspaces.Login.Again(a.id.clone(), (a.identity ?? title).clone())
+                    buttons.push(plug_button("Sign In Again", .Ask(.SignIn(id.clone(), login))))
+                }
+                buttons.push(plug_button("Remove…", .Confirm(.RemoveAccount(id.clone(), a.id.clone()))))
+                let item = row("account-${a.id}", title, .Buttons { status, buttons })
+                if a.identity is .Some(name) && name != title { item = item.about(name) }
+                group.rows.push(item)
+            }
+            if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No accounts yet", "")) }
+            let before = [a.id.clone() for a in items]
+            group.buttons = [
+                plug_button("Back", .Open(id.clone()))
+                plug_button("Add Account", .Ask(.SignIn(id.clone(), .Add(before))))
+            ]
+            page_of([group])
+        }
+        .Events(items) => {
+            let group = plug_section("Automations", [])
+            for a in items {
+                let title = a.note ?? a.explained
+                let detail = if a.note is .Some(_) { "${a.plugin_name} · ${a.explained}" } else { a.plugin_name.clone() }
+                if a.paused_reason is .Some(reason) { detail = "$detail · Paused — $reason" }
+                let button = plug_button("Remove…", .Confirm(.Unsubscribe(a.id.clone())))
+                group.rows.push(client.settings.rows.Row.button("event-${a.id}", title, button).about(detail))
+            }
+            if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No automations yet", "")) }
+            page_of([group])
+        }
+    }
+}
+priv fn installed(
+    p: Plugins, machine: client.workspaces.Machine, machines: Vec<client.workspaces.Machine>
+) -> client.settings.rows.Page<Msg> {
+    let options = [client.settings.rows.Choice.new(m.id.text, m.name) for m in machines]
+    let top = section("Plugins", [
+        client.settings.rows.Row.choice("machine", "Machine", options, machine.id.text, Msg.Plugin(.Field(.Machine)))
+        client.settings.rows.Row.open("events", "Automations", .Quiet, Msg.Plugin(.Ask(.Subscriptions)))
+    ])
+    top.buttons = [plug_button("Browse Plugins", .Ask(.Catalog)), plug_button("Add MCP…", .Add)]
+    let builtin = section("Built-in", [])
+    let installed = section("Installed", [])
+    for s in p.servers {
+        let r = client.settings.rows.Row.open("server-${s.id}", s.name, status(s), Msg.Plugin(.Open(s.id.clone())))
+        if s.kind is .Managed { installed.rows.push(move r) } else { builtin.rows.push(move r) }
+    }
+    if installed.rows.is_empty() {
+        installed.rows.push(client.settings.rows.Row.value<Msg>("empty", "No plugins added yet", ""))
+    }
+    let page: Vec<client.settings.rows.Section<Msg>> = [top]
+    if !builtin.rows.is_empty() { page.push(move builtin) }
+    page.push(move installed)
+    page_of(move page)
+}
+priv fn status(s: api.McpServer) -> client.settings.rows.Status {
+    if !s.enabled { return .Words("Off") }
+    match s.connection_state {
+        .Connected => .Done("Connected"), .Disconnected => .Words("Disconnected")
+        .NeedsSetup => .Warning("Setup required"), .Connecting => .Busy("Connecting…")
+        .NeedsAuthorization | .Expired => .Warning("Sign in required")
+        .Error | .Unavailable | .Unrecognized(_) => .Warning("Unavailable")
+    }
+}
+priv fn server_page(p: Plugins, s: api.McpServer, m: client.workspaces.Machine) -> client.settings.rows.Page<Msg> {
+    let id = s.id
+    let enabled = client.settings.rows.Row.switch("enabled", m.name, s.enabled, Msg.Plugin(.Toggle(id.clone())))
+    if p.task is .Queued(.Enable(_, on)) | .Waiting(_, .Enable(_, on)) {
+        enabled = client.settings.rows.Row.switch("enabled", m.name, on, Msg.Plugin(.Toggle(id.clone())))
+        enabled.state = .Saving
+    } else if !(m.reach is .Online) { enabled.state = .Off { reason: "Machine offline" } }
+    let group = plug_section(s.name, [
+        row("connection", "Connection", .Buttons { status: status(s), buttons: [] }), enabled
+        client.settings.rows.Row.open("tools", "Tools", .Words("${s.tool_count}"), Msg.Plugin(.Ask(.Tools(id.clone()))))
+    ])
+    if s.catalog_id is .Some(_) {
+        group.rows.push(client.settings.rows.Row.open(
+            "accounts", "Accounts", .Quiet, Msg.Plugin(.Ask(.Accounts(id.clone())))
+        ))
+    }
+    if s.auth_type is .Oauth && s.connection_state is .Connected {
+        group.buttons.push(plug_button("Sign Out…", .Confirm(.Disconnect(id.clone()))))
+    }
+    if s.auth_type is .Oauth && !(s.connection_state is .Connected) {
+        group.buttons.push(plug_button("Sign In", .Ask(.SignIn(id.clone(), .Server))))
+    }
+    if s.can_remove { group.buttons.push(plug_button("Remove Plugin…", .Confirm(.Remove(id.clone())))) }
+    let sections: Vec<client.settings.rows.Section<Msg>> = [group]
+    if s.capabilities is .Some(caps) { contributions(caps, mut sections) }
+    page_of(move sections)
+}
