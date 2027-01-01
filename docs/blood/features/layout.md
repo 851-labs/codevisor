@@ -31,6 +31,7 @@
 - [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
 - [ ] (S) Browse and cycle archived tabs without being able to change their layout.
 - [ ] (S) Hear a beep as well as an accessible explanation when I try to close a protected pane. waits for app-life
+- [ ] (S) Never make the sidebar narrower than 260 points, as in Swift. It can go down to 220 now, and below 254 the Bots and Code switch has no room and disappears.
 
 ## Open and arrange
 

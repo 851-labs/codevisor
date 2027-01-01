@@ -110,15 +110,10 @@ static void option_text(DBusMessageIter *all, const char *name, Words words) {
 static void option_types(DBusMessageIter *all, Wire types) {
     DBusMessageIter pair, box, filters, filter, patterns;
     const char *name = "filters";
-    char label[256] = "";
-    size_t n = 0u;
-    for (Wire w = types; w.at < w.end;) {
-        const Words t = wire_words(&w);
-        if (t.len && n < sizeof label) n += (size_t)snprintf(label + n, sizeof label - n, "%s*.%.*s", n ? ", " : "", (int)t.len, t.at);
-    }
-    label[ui_utf8_clamp((const uint8_t *)label, strlen(label), strlen(label))] = 0;
-    if (!label[0]) return;
-    const char *shown = label;
+    const char *shown = "Supported Files";
+    bool any = false;
+    for (Wire w = types; w.at < w.end && !any;) any = wire_words(&w).len > 0u;
+    if (!any) return;
     (void)dbus_message_iter_open_container(all, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
     (void)dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &name);
     (void)dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, "a(sa(us))", &box);

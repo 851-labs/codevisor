@@ -168,6 +168,13 @@ test "nothing lies under the buttons of the window, whichever side they are on" 
         }
     }
 }
+test "the switch between bots and code fits beside three buttons of the window" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.scene.set_look(ui.Look { buttons_left: 3, ..ui.Look.standard(false) })
+    rest(mut d)
+    let (left, _) = d.scene.slab.v.look.caption_insets()
+    assert d.rect_of("Bots").x >= left && d.rect_of("Code").right() <= d.rect_of("Toggle Sidebar").x
+}
 test "the palette runs what can be done now" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.key(.Char('k'), ui.Mods { cmd: true })

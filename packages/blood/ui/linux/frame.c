@@ -7,7 +7,9 @@
 
 // The round buttons of the toolbar are 38 points wide. These are quieter.
 #define BUTTON 28.0f
-#define BUTTON_STEP 32.0f
+// Closer at the left, where a sidebar has buttons of its own beside them. `Look.caption_insets` knows both.
+#define LEFT_STEP 28.0f
+#define RIGHT_STEP 32.0f
 #define BUTTON_INSET 12.0f
 #define SYMBOL 11.0f
 #define BAND 230u // Above everything of the app.
@@ -78,7 +80,7 @@ static bool next_button(const Window *w, uint32_t *at, FramePart *part, Box *box
         if (!offers(w, *part)) continue;
         uint32_t before = 0u;
         for (uint32_t k = 0; k < i % 3u; k++) before += offers(w, side[k]);
-        const float from = BUTTON_INSET + (float)before * BUTTON_STEP;
+        const float from = BUTTON_INSET + (float)before * (i < 3u ? LEFT_STEP : RIGHT_STEP);
         *box = (Box){ i < 3u ? from : width_of(w) - from - BUTTON, (FRAME_TOOLBAR - BUTTON) / 2.0f, BUTTON, BUTTON };
         return true;
     }
