@@ -50,6 +50,8 @@ test "A managed desktop can be removed and a shared one can only be unshared" {
         s.on(.Remove)
         assert s.phase is .Asking(.StopSharing, _)
         s.on(.Confirm)
+        assert s.phase is .Pending(_, .Status, .VerifyUnshare(_))
+        s.on(answer(status))
         assert s.phase is .Pending(_, .StopSharing, .Finish)
         s.on(.Answer(client.desktop_setup.Event { id: core.RequestId { number: 6 }, result: .Ok(desktop()) }))
         assert s.phase is .Pending(_, .StopSharing, .Finish)
@@ -86,5 +88,29 @@ test "A password prompt stays in the terminal" {
         status.sudo = .Some(.Password)
         s.advance(move status, .Prepare)
         assert s.phase is .NeedsAdministrator(_, command) && command == "codevisor desktop setup"
+    }
+}
+
+test "Stop Sharing never authorizes removing a newly managed desktop" {
+    provide { Fake } {
+        let s = machine()
+        let status = desktop()
+        status.state = .Running
+        status.unmanaged = .Some(true)
+        s.advance(status.clone(), .Inspect)
+        s.on(.Remove)
+        s.on(.Confirm)
+        status.unmanaged = .Some(false)
+        s.on(answer(status))
+        assert s.phase is .Ready(_)
+        s.on(.Remove)
+        s.on(.Confirm)
+        status.display = .Some(12)
+        s.on(answer(status))
+        assert s.phase is .Ready(_)
+        s.on(.Remove)
+        s.on(.Confirm)
+        s.on(answer(status))
+        assert s.phase is .Pending(_, .Remove, .Finish)
     }
 }

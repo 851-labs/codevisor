@@ -1,7 +1,9 @@
 namespace client.desktop_setup.flow
 
 /// A setup attempt moves forward only. Rechecking a busy host must never repeat a mutation.
-@derive(Copy, Eq) pub enum Step { Inspect, Prepare, RemovedOld, Installed, Finish }
+@derive(Copy, Eq) pub enum Step {
+    Inspect, Prepare, RemovedOld, Installed, Finish, VerifyRemove(Option<i64>), VerifyUnshare(Option<i64>)
+}
 @derive(Copy, Eq) pub enum Confirmation { ReplaceOld, ReplaceUnmanaged, Remove, StopSharing }
 pub enum Phase {
     Checking
@@ -40,6 +42,16 @@ priv fn admin(status: api.DesktopStatus, action: str) -> Phase {
 }
 
 fn State.advance(mut s: State, move status: api.DesktopStatus, step: Step) needs { client.desktop_setup.Setup } {
+    if step is .VerifyRemove(display) | .VerifyUnshare(display) {
+        let shared = status.unmanaged == .Some(true)
+        if status.busy is .Some(_) { s.phase = .Waiting(.Inspect) }
+        else if status.display != display || shared != (step is .VerifyUnshare(_))
+            || (status.state is .None | .Outdated | .Unrecognized(_)) {
+            s.phase = resting(move status)
+        } else if shared { s.ask(.StopSharing, .Finish) }
+        else { s.ask(.Remove, .Finish) }
+        return
+    }
     if status.busy is .Some(_) { s.phase = .Waiting(step); return }
     if step is .Inspect | .Finish { s.phase = resting(move status); return }
     if step is .Installed && status.failure is .Some(reason) { s.phase = .Failed(reason.clone()); return }
@@ -80,8 +92,8 @@ pub fn State.on(mut s: State, move msg: Msg) needs { client.desktop_setup.Setup 
         .Cancel => if s.phase is .Asking(_, status) { s.phase = resting(status.clone()) }
         .Confirm => if s.phase is .Asking(question, status) {
             match question {
-                .Remove => s.ask(.Remove, .Finish)
-                .StopSharing => s.ask(.StopSharing, .Finish)
+                .Remove => s.ask(.Status, .VerifyRemove(status.display))
+                .StopSharing => s.ask(.Status, .VerifyUnshare(status.display))
                 .ReplaceUnmanaged => s.ask(.ReplaceUnmanaged, .Finish)
                 .ReplaceOld => if status.sudo is .Some(.Passwordless) { s.ask(.ReplaceOld, .RemovedOld) }
                     else { s.phase = admin(status, "Removing the older desktop") }
