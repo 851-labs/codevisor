@@ -25,12 +25,9 @@ pub fn status(app: server.app.App) -> server.values.Value needs { server.app.App
     if missing.is_empty() { app.desktops.drop(FAILURE) }
     let seen = machine.seen(keepers)
 
-    let shown = server.values.object()
-        .with_text("state", seen.state)
-        .with_some("display", if seen.number is .Some(number) { .Some(server.values.number(number)) } else { .None })
-        .with_some_text("problem", seen.problem)
+    let shown = seen.shown()
         .with_flag("unmanaged", machine.is_unmanaged(keepers))
-        .with_flag("keepsRunning", seen.state == "running" && keeper.is_set_up(machine))
+        .with_flag("keepsRunning", seen is .Running { .. } && keeper.is_set_up(machine))
         .with_some_flag("unitOwnedByAnother", if machine.is_kept_by_other(keepers) { .Some(true) } else { .None })
         .with_some("busy", app.desktops.get(BUSY))
         .with_some("failure", app.desktops.get(FAILURE))
@@ -76,7 +73,7 @@ fn start(app: server.app.App, replaces_unmanaged: bool) needs { server.app.AppHo
 
     let keepers = machine.keepers()
     let seen = machine.seen(keepers)
-    if seen.state == "running" && machine.keeper_of(keepers).is_set_up(machine) { return server.http.allowed(try keepers.current.refresh(machine))? }
+    if seen is .Running { .. } && machine.keeper_of(keepers).is_set_up(machine) { return server.http.allowed(try keepers.current.refresh(machine))? }
     if keepers.current.belongs_to_another(machine) { fail server.http.refused(409, if keepers.other.is_set_up(machine) { not_started_beside(seen) } else { ANOTHER_SERVERS.clone() }) }
     if machine.is_unmanaged(keepers) && !replaces_unmanaged { fail server.http.refused(409, UNMANAGED) }
 
@@ -132,7 +129,11 @@ priv fn setup_command(machine: Machine) -> str needs { std.sys.Process } {
 }
 
 priv fn not_started_beside(seen: Seen) -> str {
-    "The desktop is set up but not shared: ${seen.problem ?? "no reason found"}. It can't be started again while another Codevisor server on this account owns the desktop unit ($UNIT). Remove this desktop with `codevisor desktop remove`."
+    let reason = match seen {
+        .Stopped { problem, .. } => problem.clone(),
+        .Absent | .Outdated | .Running { .. } => "no reason found".clone(),
+    }
+    "The desktop is set up but not shared: ${reason}. It can't be started again while another Codevisor server on this account owns the desktop unit ($UNIT). Remove this desktop with `codevisor desktop remove`."
 }
 
 priv fn stop_orphan(machine: Machine, keepers: Keepers) needs { MachineHost } {
