@@ -7,7 +7,6 @@
 - [ ] (M) Check sharing a remote file on Mac and report failures after choosing a share destination.
 - [ ] (L) Render HTML and open linked resources from the original workspace folder for Markdown and HTML.
 - [ ] (M) Check Quick Look for native documents on Mac and read PDFs without installing extra tools.
-- [ ] (M) Step through a variable-rate recording accurately on Linux.
 - [ ] (L) Load a 3D model with its linked resources and motion, move it, capture the chosen view and mark it up. Retry if loading or capture fails.
 
 ## Inspect and annotate
@@ -21,7 +20,7 @@ The window opens the selected item in a mixed set. Pending files use local paths
 
 Large remote recordings start playing from byte ranges. Seeking asks the machine for the new position. Leaving the item closes the stream, including when you leave while marking a frame. Download, Save As, Share and Add to Chat fetch the complete original separately. A cached recording plays offline. Short clips and machines without range support still use a complete local copy.
 
-Use Space for playback, Option and the arrow keys to skip five seconds, or comma and period to step backward and forward. Stepping pauses the player. On Linux the frame interval comes from the decoded video’s reported rate. The native players on Mac and Windows use their frame step operations. The two frame controls are part of the existing transport bar so the recording stays the same size while paused.
+Use Space for playback, Option and the arrow keys to skip five seconds, or comma and period to step backward and forward. Stepping pauses the player. On Linux, steps follow the timestamps and durations of the decoded pictures. After a seek into the middle of a frame, a backward step first finds its start. The reported rate is a fallback when timing information or reverse seeking is unavailable. The native players on Mac and Windows use their frame step operations. The two frame controls are part of the existing transport bar so the recording stays the same size while paused.
 
 Download chooses an unused name and leaves existing files alone. Save As is also in More and on ⌘S. The worker keeps the selected source and representation through a save or retry even if the viewer changes pages. Copy Path copies the full saved location. Save As stages a complete copy in the chosen folder before replacing a destination confirmed in the native chooser. The original itself is protected. If a folder refuses a save, Try Again keeps the folder and proposed filename so the person can change either without starting over.
 
