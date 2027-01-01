@@ -50,6 +50,7 @@ fn fit_inside(own: ui.Size, room: ui.Size) -> ui.Rect {
     /// It fills the window already, so its last button makes it smaller.
     pub is_enlarged: bool = false
     pub can_resize: bool = true
+    pub frame_controls: bool = false
 }
 
 /// The video in a box of `look.size`. `player` is what the window has open, which may be another one. A click plays
@@ -182,6 +183,12 @@ priv fn draw_bar<Msg: std.Clone>(
             }
             kit.icon_button(mut v, "play", action, symbol, b, p, send(.TogglePlay(video.path.clone(), me)))
             let buttons: f32 = if look.can_resize { 3.0 } else { 2.0 }
+            let steps = look.frame_controls && w >= MIN_WIDTH_WITH_TIME + 2.0 * (BUTTON_SIDE + kit.SPACE_XS)
+            if steps {
+                buttons += 2.0
+                let style = kit.IconButton { state: kit.ControlState { is_enabled: player.can_step(.Previous) }, ..b }
+                kit.icon_button(mut v, "previous", "Previous Frame", .ChevronBackward, style, p, send(.Frame(.Previous)))
+            }
             let used = BAR_PADDING * 2.0 + BUTTON_SIDE * buttons + kit.SPACE_XS * buttons
             let shows_time = w >= MIN_WIDTH_WITH_TIME
             let font = p.font_with_face(.Callout, ui.FACE_TABULAR_MONO)
@@ -193,6 +200,10 @@ priv fn draw_bar<Msg: std.Clone>(
             }
             draw_scrubber(mut v, std.num.max(w - used, 40.0), video, me, player, p, send)
             if shows_time { draw_time(mut v, "remaining", player.remaining_label(), widest, .Left, p) }
+            if steps {
+                let style = kit.IconButton { state: kit.ControlState { is_enabled: player.can_step(.Next) }, ..b }
+                kit.icon_button(mut v, "next", "Next Frame", .ChevronForward, style, p, send(.Frame(.Next)))
+            }
             let (sound, speaker) = if player.is_muted { ("Turn Sound On", kit.Symbol.SpeakerSlashFill) } else {
                 ("Mute", kit.Symbol.SpeakerWave2Fill)
             }

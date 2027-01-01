@@ -9,7 +9,7 @@ typedef void *Ptr;
 typedef struct {
     Ptr pipeline, sink, bus;
     int state;
-    int64_t length;
+    int64_t length, frame_ns, shown_ns;
 } Player;
 
 enum { Null = 1, Paused = 3, Playing = 4, Time = 3, Error = 2 };
@@ -34,6 +34,7 @@ static struct {
     Ptr (*format)(Ptr);
     Ptr (*buffer)(Ptr);
     Ptr (*structure)(Ptr, unsigned);
+    int (*fraction)(Ptr, const char *, int *, int *);
     int (*number)(Ptr, const char *, int *);
     size_t (*extract)(Ptr, size_t, Ptr, size_t);
 } gst;
@@ -63,6 +64,7 @@ static void load(void) {
     GET(format, gst_sample_get_caps);
     GET(buffer, gst_sample_get_buffer);
     GET(structure, gst_caps_get_structure);
+    GET(fraction, gst_structure_get_fraction);
     GET(number, gst_structure_get_int);
     GET(extract, gst_buffer_extract);
 #undef GET
@@ -116,7 +118,21 @@ void cv_movie_mute(uint64_t h, bool mute) {
     gst.set(((Player *)(uintptr_t)h)->pipeline, "mute", (int)mute, NULL);
 }
 void cv_movie_seek(uint64_t h, double seconds) {
-    gst.seek(((Player *)(uintptr_t)h)->pipeline, Time, 3, (int64_t)(seconds * 1e9));
+    Player *p = (Player *)(uintptr_t)h;
+    int64_t target = (int64_t)(seconds * 1e9);
+    if (gst.seek(p->pipeline, Time, 3, target)) p->shown_ns = target;
+}
+bool cv_movie_step(uint64_t h, bool forward) {
+    Player *p = (Player *)(uintptr_t)h;
+    // Pausing the pipeline can take another frame. Start at the last picture actually displayed.
+    if (!p->frame_ns) return false;
+    int64_t index = p->shown_ns / p->frame_ns;
+    int64_t target = (index + (forward ? 1 : -1)) * p->frame_ns + p->frame_ns / 2;
+    if (target < 0) target = 0;
+    if (p->length > 0 && target >= p->length) target = p->length - 1;
+    if (!gst.seek(p->pipeline, Time, 3, target)) return false;
+    p->shown_ns = target;
+    return true;
 }
 uint64_t cv_movie_status(uint64_t h, double *out, uint64_t count) {
     Player *p = (Player *)(uintptr_t)h;
@@ -134,7 +150,17 @@ uint64_t cv_movie_status(uint64_t h, double *out, uint64_t count) {
 }
 uint64_t cv_movie_take_frame(uint64_t h) {
     Player *p = (Player *)(uintptr_t)h;
-    return (uintptr_t)(p->state == Playing ? gst.pull(p->sink, 0) : gst.preroll(p->sink, 0));
+    Ptr sample = p->state == Playing ? gst.pull(p->sink, 0) : gst.preroll(p->sink, 0);
+    if (sample) {
+        int64_t at;
+        if (p->state == Playing && gst.position(p->pipeline, Time, &at)) p->shown_ns = at;
+        Ptr caps = gst.format(sample);
+        Ptr info = caps ? gst.structure(caps, 0) : NULL;
+        int n, d;
+        if (info && gst.fraction(info, "framerate", &n, &d) && n > 0 && d > 0)
+            p->frame_ns = (1000000000LL * d + n / 2) / n;
+    }
+    return (uintptr_t)sample;
 }
 uint64_t cv_movie_size(uint64_t f) {
     Ptr caps = gst.format((Ptr)(uintptr_t)f);
