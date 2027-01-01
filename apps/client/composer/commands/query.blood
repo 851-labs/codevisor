@@ -34,7 +34,7 @@ pub fn State.sent(mut s: State) {
 }
 @derive(Copy, Eq) pub enum Location { IdleMain, Other }
 enum Fork { Idle, Pending, Waiting(core.RequestId), Failed(str) }
-enum Action {
+@derive(Eq) enum Action {
     Fork
     Goal
     Compact
@@ -50,7 +50,7 @@ enum Skills {
     Loaded(Vec<api.ComposerSkill>)
     Failed(str)
 }
-pub enum SuggestionMsg { Up, Down, Accept, Select(u64), Dismiss }
+pub enum SuggestionMsg { Up, Down, Accept, Select(u64, str), Dismiss }
 
 fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Suggestion> {
     let found: Vec<Suggestion> = []
