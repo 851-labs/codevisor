@@ -2,8 +2,10 @@ namespace client.window
 
 @derive(Eq, Show) enum Destination { Code(client.sidebar.Selection), Bots(Option<str>) }
 
+struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 struct History {
     restore: Restore = .Idle
+    fork: Option<ForkTarget> = .None
     back: Vec<Destination> = []
     forward: Vec<Destination> = []
 }
@@ -23,6 +25,7 @@ fn State.can_visit(s: State, d: Destination) -> bool {
 
 fn State.record(mut s: State, move old: Destination) {
     if old == s.destination() { return }
+    s.history.fork = .None
     s.history.back.push(move old)
     s.history.forward.clear()
 }

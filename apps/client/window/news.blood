@@ -100,7 +100,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     for e in move client.models.Models.take_events() {
         if e.answer is .Forked(machine, chat, .Ok(child)) {
-            s.fork = .Some(ForkTarget {
+            s.history.fork = .Some(ForkTarget {
                 source: client.notifications.Target { machine: machine.clone(), chat: chat.clone() }
                 destination: client.notifications.Target { machine: machine.clone(), chat: child.clone() }
             })
@@ -332,13 +332,13 @@ fn State.shows_code_sidebar(s: State) -> bool {
 
 /// The reply and the new workspace can arrive in either order. Never pull someone back after switching chats.
 fn State.ready_fork(mut s: State) -> Option<Msg> {
-    let .Some(target) = s.fork else { return .None }
-    if s.visible_chat() != .Some(target.source.clone()) { s.fork = .None; return .None }
+    let .Some(target) = s.history.fork else { return .None }
+    if s.visible_chat() != .Some(target.source.clone()) { s.history.fork = .None; return .None }
     for w in s.known.workspaces {
         if w.machine != target.destination.machine { continue }
         if w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.destination.chat }) {
             let open = Msg.OpenAlert(target.destination.clone())
-            s.fork = .None
+            s.history.fork = .None
             return .Some(move open)
         }
     }

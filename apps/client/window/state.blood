@@ -53,9 +53,7 @@ pub enum Msg {
 /// As a click on its row in the sidebar.
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }
 
-struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 pub struct State {
-    priv fork: Option<ForkTarget> = .None
     pub launch: client.welcome.State = client.welcome.State.new()
     priv receipt: Receipt = .None
     priv viewers: Vec<ViewerWindow> = []

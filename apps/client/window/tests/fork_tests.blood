@@ -8,14 +8,14 @@ test "a fork waits for its workspace and cannot pull someone back after switchin
     let destination = client.notifications.Target {
         machine: source.machine.clone(), chat: client.workspaces.ChatId { text: "waiting" }
     }
-    d.page.state.fork = .Some(ForkTarget { source: source.clone(), destination: destination.clone() })
-    assert d.page.state.ready_fork() is .None && d.page.state.fork is .Some(_)
+    d.page.state.history.fork = .Some(ForkTarget { source: source.clone(), destination: destination.clone() })
+    assert d.page.state.ready_fork() is .None && d.page.state.history.fork is .Some(_)
     destination.chat.text = "chart-token-spend-per-model-chat"
-    d.page.state.fork = .Some(ForkTarget { source: source.clone(), destination: destination.clone() })
+    d.page.state.history.fork = .Some(ForkTarget { source: source.clone(), destination: destination.clone() })
     assert d.page.state.ready_fork() is .Some(.OpenAlert(target)) && target == destination
     assert d.page.state.ready_fork() is .None
     open_workspace(mut d, "Chart token spend per model")
     rest(mut d)
-    d.page.state.fork = .Some(ForkTarget { source, destination })
-    assert d.page.state.ready_fork() is .None && d.page.state.fork is .None
+    d.page.state.history.fork = .Some(ForkTarget { source, destination })
+    assert d.page.state.ready_fork() is .None && d.page.state.history.fork is .None
 }
