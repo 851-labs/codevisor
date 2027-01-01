@@ -14,8 +14,7 @@ test "Changes on the sample host are visible after the next device list" {
         deliver(mut s)
         deliver(mut s)
         assert s.target() is .Some(t) && t.udid == "two"
-        s.on(.Delete)
-        s.on(.ConfirmDelete)
+        s.on(.Delete("two"))
         deliver(mut s)
         deliver(mut s)
         assert s.device() is .None && s.preferences.udid is .None
@@ -37,7 +36,8 @@ test "Only compatible devices can be created and the host keeps the new device s
         deliver(mut s)
         deliver(mut s)
         assert s.device() is .Some(d) && d.name == "Test Phone"
-        s.on(.Rename("Travel"))
+        let made = s.preferences.udid.clone() ?? return assert false
+        s.on(.Rename(made, "Travel"))
         deliver(mut s)
         deliver(mut s)
         assert s.device() is .Some(d) && d.name == "Travel"

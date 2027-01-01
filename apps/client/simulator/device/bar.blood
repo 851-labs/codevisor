@@ -72,7 +72,7 @@ fn Access.can_turn(a: Access, family: str) -> bool {
 
 /// There is a device to name.
 pub fn State.has_controls(s: State) -> bool {
-    s.manager.catalog is .Ready(_) && s.management is .Closed && s.page is .Devices && s.manager.device().is_some()
+    s.manager.catalog is .Ready(_) && s.manager.device().is_some()
 }
 /// The device’s name, which opens the list of all, and its settings and actions. They stand in the title bar, or in a
 /// row of their own in a split.

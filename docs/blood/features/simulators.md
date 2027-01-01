@@ -44,7 +44,7 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [x] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. The pane says so within a second and shows the device again by itself once the Mac is back.
 - [ ] (L) Match Swift’s bezel artwork and screen masks at different pane sizes. waits for client-mac-2
 - [x] (S) Hold a side button and release it, including after dragging off it. A short press locks an iPhone, and a long one calls Siri.
-- [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
+- [x] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. Managing, adding and renaming are sheets as in Swift, and an iPad that was made, started, renamed and deleted in them took a second for each step.
 - [ ] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. waits for client-mac-2
 - [ ] (S) Try each color vision filter and grayscale, then turn the filter off. waits for client-mac-2
 - [ ] (S) Change Reduce Motion, Reduce Transparency, Show Borders and VoiceOver and see the changes on the device. waits for client-mac-2

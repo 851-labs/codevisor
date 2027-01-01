@@ -43,20 +43,16 @@ pub fn State.draw_pane(
     }
 }
 priv fn State.draw_content(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.screen is .Showing(access, image) && s.page is .Devices && s.manager.operation is .Idle
-        && s.management is .Closed && s.manager.device() is .Some(d) {
+    if s.screen is .Showing(access, image) && s.manager.running() is .Some(d) {
         let style = v.style(ui.Style { bg: .Some(p.content_background), clip_children: true })
         v.stack("simulator", ui.Box { w: .Fill, h: .Fill, style }) { mut v => access.canvas(image, d, size, s, p, mut v) }
         return
     }
-    let w = std.num.clamp(size.w - 40.0, 100.0, 480.0)
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0, style }
     v.col("simulator", box) { mut v =>
         let title = v.style(ui.Style { font: p.font_with_face(.Title2, ui.FACE_SEMIBOLD), color: .Some(p.label) })
         let note = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
-        let button = kit.Button {}
-        let primary = kit.Button { role: .Primary, size: .Large }
         match s.manager.catalog {
             .Unavailable(reason) => {
                 if reason is .Offline {
@@ -66,95 +62,35 @@ priv fn State.draw_content(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vi
                     v.text("title", "Simulators Unavailable", title)
                     v.text("reason", "This machine does not support simulators.", note)
                 }
-                return
             }
-            .Closed => return
-            .Loading(_) => { kit.spinner(mut v, "loading", "Loading simulators", 18.0, p); return }
+            .Closed => {}
+            .Loading(_) => kit.spinner(mut v, "loading", "Loading simulators", 18.0, p)
             .Failed(why) => {
                 v.text("title", "Simulators Unavailable", title)
                 v.text("reason", why, note)
-                kit.button(mut v, "retry", "Try Again", button, p, .Device(.Reload))
-                return
+                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Device(.Reload))
             }
-            .Ready(_) => {}
-        }
-        match s.management {
-            .Closed | .Adding => {}
-            .List | .Confirm(_, _) | .Rename(_, _) | .Submit(_) | .Saving(_) | .Reading(_) | .Failed(_) => {
-                s.management_view(w, size.h, p, mut v)
-                return
+            .Ready(list) => {
+                if s.manager.device() is .Some(d) { s.draw_resting(d, p, mut v) }
+                else if list.devices.is_empty() {
+                    v.text("title", "No Simulators", title)
+                    v.text("reason", "Add one to run apps on this Mac.", note)
+                    let new = kit.Button { role: .Primary, size: .Large }
+                    new.state.is_enabled = !s.manager.is_busy()
+                    kit.button(mut v, "new", "New Simulator…", new, p, .Admin(.New))
+                } else { s.draw_chooser(size, p, mut v) }
             }
         }
-        match s.manager.operation {
-            .ConfirmDelete(_) => {
-                v.text("title", "Delete Simulator?", title)
-                v.text("warning", "All apps and data on this simulator will be deleted.", note)
-                kit.button(mut v, "delete", "Delete", kit.Button { role: .Destructive }, p, .Device(.ConfirmDelete))
-                kit.button(mut v, "cancel", "Cancel", button, p, .Cancel)
-                v.key(.Escape, ui.Mods {}, .Cancel)
-                return
-            }
-            .Failed(why) => {
-                v.text("error", why, note)
-                kit.button(mut v, "dismiss", "OK", button, p, .Cancel)
-                return
-            }
-            .Saving { request, .. } => {
-                let text = match request {
-                    .Perform(action) => match action.action {
-                        .Boot => "Starting…", .Shutdown => "Shutting Down…", .Restart => "Restarting…"
-                        .Delete => "Deleting…", .Unrecognized(_) => "Updating…"
-                    }
-                    .Create(_) => "Creating…", .Rename(_) => "Renaming…"
-                    .List | .Settings(_) | .Change(_) | .Chrome(_) | .DeviceType(_) => "Updating…"
-                }
-                kit.spinner(mut v, "saving", text, 16.0, p)
-                v.text("activity", text, note)
-                return
-            }
-            .Idle => {}
-        }
-        if !(s.page is .Devices) { v.key(.Escape, ui.Mods {}, .Cancel) }
-        if s.page is .Name(_, _, name) | .Rename(name) {
-            let adding = s.page is .Name(_, _, _)
-            v.text("heading", if adding { "New Simulator" } else { "Rename Simulator" }, title)
-            let field = kit.TextField { w, prompt: "Name" }
-            kit.text_field(mut v, "name", "Name", name, field, p) { move t => .Edit(move t) }
-            let id = kit.field_id(v.scope_id().child("name"))
-            if s.field != id { v.tell_first(.Focus(id)) }
-            let save = primary
-            save.state.is_enabled = !name.trim().is_empty()
-            kit.button(mut v, "save", if adding { "Create" } else { "Rename" }, save, p, .Save)
-            if save.state.is_enabled { v.key(.Enter, ui.Mods {}, .Save) }
-            kit.button(mut v, "cancel", "Cancel", button, p, .Cancel)
-            return
-        }
-        if s.page is .Devices && s.manager.device() is .Some(d) {
-            s.draw_resting(d, p, mut v)
-            return
-        }
-        let prompt = match s.page {
-            .Devices => "Search simulators"
-            .Types => "Device Type"
-            .Versions(_) => "OS Version"
-            .Name(_, _, _) | .Rename(_) => return
-        }
-        if s.menu.options.is_empty() {
-            v.text("empty", if s.page is .Devices { "No Simulators" } else { "No compatible devices" }, title)
-        } else {
-            let look = kit.ComboPanel { prompt: prompt.clone(), max_w: w }
-            let h = std.num.min(480.0, std.num.max(100.0, size.h - 108.0))
-            let panel = ui.Size { w, h: std.num.min(h, kit.combo_panel_size(mut v, s.menu.options, look, p.metrics).h) }
-            kit.combo_panel(mut v, "choose", s.panel, s.menu, look, panel, p) { move m => .Pick(move m) }
-            let id = v.scope_id().child("choose").child("on").child("menu").child("head").child("field")
-            if s.field != id { v.tell_first(.Focus(id)) }
-        }
-        if s.page is .Devices {
-            if s.menu.options.is_empty() { kit.button(mut v, "new", "New Simulator…", button, p, .New) }
-            else { kit.button(mut v, "manage", "Manage Simulators…", button, p, .Admin(.Open)) }
-        }
-        else { kit.button(mut v, "cancel", "Cancel", button, p, .Cancel) }
     }
+}
+/// All devices, in the middle of a pane that shows none yet.
+priv fn State.draw_chooser(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let look = kit.ComboPanel { prompt: "Search simulators", max_w: std.num.clamp(size.w - 40.0, 100.0, 480.0) }
+    let wanted = kit.combo_panel_size(mut v, s.menu.options, look, p.metrics)
+    let h = std.num.min(wanted.h, std.num.clamp(size.h - 40.0, 100.0, 480.0))
+    kit.combo_panel(mut v, "choose", s.panel, s.menu, look, ui.Size { w: wanted.w, h }, p) { move m => .Pick(move m) }
+    let id = v.scope_id().child("choose").child("on").child("menu").child("head").child("field")
+    if s.field != id && !s.dialog.is_open() { v.tell_first(.Focus(id)) }
 }
 
 /// The kit positions popovers in window coordinates, outside a split pane’s clip.
@@ -170,6 +106,7 @@ pub fn State.draw_picker(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         let look = kit.ComboMenuStyle { prompt: "Search simulators", min_w: 280.0, max_w: 480.0, top_inset: 0.0 }
         kit.combo_menu(mut v, "devices", s.picker, s.menu, look, p) { move m => .Switch(move m) }
     }
+    s.draw_sheet(p, mut v)
 }
 
 /// A device that has no picture to show: what it is, and what can be done about that.
@@ -184,6 +121,15 @@ priv fn State.draw_resting(s: State, d: api.SimulatorDevice, p: kit.Palette, mut
     v.col("words", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
         v.text("device", d.name, title)
         v.text("runtime", "${d.runtime.name} Simulator", note)
+    }
+    if s.manager.activity() is .Some(action) {
+        let text = match action {
+            .Boot => "Starting…", .Shutdown => "Shutting Down…", .Restart => "Restarting…", .Delete => "Deleting…"
+            .Unrecognized(_) => "Updating…"
+        }
+        kit.spinner(mut v, "busy", text, 16.0, p)
+        v.text("activity", text, note)
+        return
     }
     match client.simulators.power(d) {
         .Shutdown => {

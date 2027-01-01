@@ -7,11 +7,12 @@ priv const BLUR: f64 = 22.2
 priv const DROP: f64 = 10.0
 priv const STRENGTH: f64 = 0.47
 /// It is soft, so a small picture of it is as good. This many of its pixels are one blur.
-priv const DETAIL: f64 = 5.0
+priv const DETAIL: f64 = 10.0
 /// Beyond so many blurs nothing of it can be seen.
 priv const REACH_IN_BLURS: f64 = 2.8
 
-/// From the shape of the frame, before the screen is cut out of it. The place is in points of the device.
+/// From the shape of the frame, before the screen is cut out of it. The place is in points of the device. Behind the
+/// device it is solid: where the picture of the screen ends in half a pixel, the page would shine through as a line.
 fn shadow_of(frame: vector_pdf.Picture, scale: f64) -> (rfb.Bitmap, client.simulators.Rect) {
     // One pixel of the shadow, in pixels of the frame.
     let step = std.num.max(1.0, BLUR * scale / DETAIL)
@@ -26,8 +27,15 @@ fn shadow_of(frame: vector_pdf.Picture, scale: f64) -> (rfb.Bitmap, client.simul
     let weights: Vec<f32> = [std.f64.exp(-(i * i).to_f64() / (2.0 * DETAIL * DETAIL)).to_f32() for i in 0..margin]
     let soft = blurred(blurred(shape, w, h, weights, 1, w), w, h, weights, w, h)
     let picture = rfb.Bitmap { width: w.to_u16(), height: h.to_u16(), rgba: Vec.filled(w * h * 4, 0u8) }
-    for i in 0..w * h {
-        picture.rgba[i * 4 + 3] = (std.num.clamp(soft[i].to_f64() * STRENGTH, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    for y in 0..h {
+        for x in 0..w {
+            // A pixel is spread over half of the ones beside it when it is drawn larger.
+            let left = (x.to_f64() - margin.to_f64() - 0.5) * step
+            let top = (y.to_f64() - margin.to_f64() - 0.5) * step + DROP * scale
+            let is_behind = left >= 0.0 && top >= 0.0 && solid(frame, left, top, step * 2.0) > 0.99
+            let alpha = if is_behind { 1.0 } else { std.num.clamp(soft[y * w + x].to_f64() * STRENGTH, 0.0, 1.0) }
+            picture.rgba[(y * w + x) * 4 + 3] = (alpha * 255.0 + 0.5).to_u8()
+        }
     }
     let edge = margin.to_f64() * step / scale
     let place = client.simulators.Rect {

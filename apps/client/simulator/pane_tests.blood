@@ -34,11 +34,10 @@ test "Search and Return choose a stopped simulator, Escape cancels removal" {
     d.key(.Enter)
     d.advance_ms(100)
     assert d.shows("Start") && d.shows("iPad Air") && d.shows("More")
-    d.send_msg(.Device(.Delete))
+    d.send_msg(.Admin(.Delete("two")))
+    d.answer_alert("Cancel")
     d.advance_ms(100)
-    assert d.shows("Delete Simulator?")
-    d.key(.Escape)
-    assert d.shows("Start")
+    assert d.shows("Start") && d.page.pane.manager.device().is_some()
 }
 
 @tag("live") test "Render the device picker in both appearances" {
@@ -77,7 +76,7 @@ test "Search and Return choose a stopped simulator, Escape cancels removal" {
             let list = scene.show(mut page, mut sh, ui.OutlineText {})
             let _ = sh.present_offscreen(mut scene, list, true)
             assert sh.screenshot(if dark { "build/manager-dark.png" } else { "build/manager-light.png" })
-            ui.dispatch(mut scene, mut page, .Admin(.Close))
+            ui.dispatch(mut scene, mut page, .Admin(.Answer(.Close(.Confirm))))
             let stream = client.simulators.StreamId { number: 5 }
             let device = page.pane.manager.target() ?? return assert false
             ui.dispatch(mut scene, mut page, .Screen(.Attach(device, stream)))
@@ -432,53 +431,91 @@ test "the selected audio route stays visible when it disconnects and returns by 
     assert restored.len() == 2 && restored[1] == ("desk", "Speakers")
 }
 
-test "the picker manages another simulator without switching the running device" {
-    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
-    let d = kit.testing.TestWindow.open(600.0, 660.0, PageUnderTest { pane })
+priv fn managed(udid: Option<str>) -> kit.testing.TestWindow<PageUnderTest, Msg> {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, udid)
+    let d = kit.testing.TestWindow.open(700.0, 660.0, PageUnderTest { pane })
     d.send_msg(.Device(.Show))
     d.advance_ms(100)
+    d
+}
+
+test "Manage Simulators renames and deletes another device while the chosen one goes on running" {
+    let d = managed(.Some("one"))
     d.click("Choose Simulator")
     d.advance_ms(200)
     d.click("Manage Simulators…")
     d.advance_ms(200)
-    assert d.shows("Actions for iPad Air")
+    assert d.shows("Actions for iPad Air") && d.page.pane.visible_target().is_some()
     d.send_msg(.Admin(.Rename("two")))
-    d.send_msg(.Edit("Test Tablet"))
-    d.send_msg(.Save)
+    d.advance_ms(200)
+    assert d.shows("Rename Simulator") && !d.shows("Actions for iPad Air")
+    d.key(.Char('a'), ui.Mods { cmd: true })
+    d.type_text("Test Tablet")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert d.shows("Actions for Test Tablet")
+    d.send_msg(.Admin(.Delete("two")))
+    d.answer_alert("Cancel")
     d.advance_ms(100)
     assert d.shows("Actions for Test Tablet")
-    assert d.page.pane.manager.preferences.udid == .Some("one")
     d.send_msg(.Admin(.Delete("two")))
-    d.advance_ms(100)
-    assert d.shows("Delete Test Tablet?")
-    d.key(.Escape)
-    assert d.page.pane.management is .List
-    d.send_msg(.Admin(.Delete("two")))
-    d.send_msg(.Admin(.Confirm))
-    d.advance_ms(100)
-    assert d.page.pane.menu.options.len() == 1
+    d.answer_alert("Delete Simulator")
+    d.advance_ms(200)
+    assert !d.shows("Actions for Test Tablet") && d.shows("Actions for iPhone 17")
     assert d.page.pane.visible_target() is .Some(target) && target.udid == "one"
     d.click("Done")
-    assert d.page.pane.management is .Closed
+    d.advance_ms(200)
+    assert d.page.pane.sheet is .Closed && !d.shows("Actions for iPhone 17")
 }
 
-test "adding a device from Manage Simulators returns to the list and keeps the current phone" {
-    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
-    let d = kit.testing.TestWindow.open(600.0, 660.0, PageUnderTest { pane })
-    d.send_msg(.Device(.Show))
+test "a new device gets the name of its kind unless it has one, and the chosen one stays" {
+    let d = managed(.Some("one"))
     d.send_msg(.Admin(.Open))
-    d.advance_ms(100)
+    d.advance_ms(200)
     d.click("New Simulator…")
-    d.advance_ms(100)
-    d.key(.Enter)
-    d.advance_ms(100)
-    d.key(.Enter)
-    d.advance_ms(100)
+    d.advance_ms(200)
+    assert d.page.pane.sheet is .New(draft, .List) && draft.kind == "phone" && draft.runtime == "os"
+    d.send_msg(.Admin(.Kind("tablet")))
+    assert d.page.pane.sheet is .New(draft, _) && draft.runtime == "os"
+    d.click("Create")
+    d.advance_ms(200)
+    assert d.page.pane.sheet is .Devices && d.page.pane.menu.options.len() == 4
+    assert d.page.pane.menu.options[2].title == "iPad Air"
+    d.click("New Simulator…")
+    d.advance_ms(200)
     d.type_text("Spare Phone")
     d.key(.Enter)
-    d.advance_ms(100)
-    assert d.page.pane.manager.preferences.udid == .Some("one")
+    d.advance_ms(200)
     assert d.shows("Actions for Spare Phone")
+    assert d.page.pane.manager.preferences.udid == .Some("one")
+}
+
+test "a Mac without devices offers a new one, and shows it once it is made" {
+    let d = managed(.None)
+    if d.page.pane.manager.catalog is .Ready(list) {
+        d.page.pane.manager.catalog = .Ready(api.SimulatorList { devices: [], ..list.clone() })
+    }
+    d.redraw()
+    assert d.shows("No Simulators")
+    d.click("New Simulator…")
+    d.advance_ms(200)
+    d.type_text("First")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert d.page.pane.sheet is .Closed
+    assert d.page.pane.manager.device() is .Some(made) && made.name == "First" && d.shows("Start")
+}
+
+test "what the Mac refuses is said once, and everything stays as it was" {
+    let d = managed(.Some("one"))
+    d.page.pane.manager.operation = .Failed("Unable to boot device.")
+    d.redraw()
+    d.advance_ms(100)
+    assert d.alert() is .Some(_)
+    d.answer_alert("OK")
+    d.advance_ms(100)
+    assert d.page.pane.manager.operation is .Idle && d.alert() is .None
+    assert d.page.pane.visible_target().is_some()
 }
 
 test "Done lets a second edit reach the host after the first save returns" {
