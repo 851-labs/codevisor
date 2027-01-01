@@ -49,8 +49,11 @@ priv layer Host: client.calls.Addresses {
             state.on(.Confirm)
             assert shared.with({ mut l => l.flush(deadline) })
             for e in move client.desktop_setup.Setup.take_events() { state.on(.Answer(move e)) }
+            assert state.phase is .Pending(_, .Remove, .Finish)
+            assert shared.with({ mut l => l.flush(deadline) })
+            for e in move client.desktop_setup.Setup.take_events() { state.on(.Answer(move e)) }
             assert state.phase is .Failed(reason) && reason == "Desktop changed"
-            assert api.testing.Server.asked().len() == 2
+            assert api.testing.Server.asked().len() == 3
             std.tasks.Task.cancel(move work)
         }
     }

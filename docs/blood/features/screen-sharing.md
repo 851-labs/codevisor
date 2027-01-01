@@ -26,8 +26,7 @@
 - [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-control and client-mac
 - [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-control and client-mac
 - [ ] (M) Read Connection Details on a real session, including route, engine, round trip, recovery, connection time, streams, dimensions, received, shown and skipped pictures, key delay and capture, encode and decode timings. Leave unknown values blank. waits for client-mac
-- [ ] (M) Replace an outdated Linux desktop or remove a managed one after seeing which programs close. Check both confirmation and cancellation on a disposable machine.
-- [ ] (S) Stop sharing an existing unmanaged Linux desktop without closing its programs. Check the result separately from removal.
+- [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation on a disposable machine.
 - [ ] (M) Enable and remember HDR only on displays and machines that support it. waits for client-mac
 - [ ] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator. waits for client-mac
 - [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-control and client-mac
@@ -111,6 +110,10 @@ Add `--samples` to check the toolbar and aspect fit against a test card without 
 Disconnect ends the VNC session. It leaves the desktop running and returns to a status check. Open Desktop starts a fresh view-only session. This window deliberately waits for Open Desktop instead of showing the Swift starting spinner for a ready desktop. Automatically opening it here would immediately undo Disconnect.
 
 The setup view uses the Swift pane’s 24-point inset, 12-point spacing and 380-point text width. With no workspace terminal in a dedicated window, show the administrator command and offer Copy Command and Check Again. The client never runs the administrator command on its own. Stop Sharing forgets an unmanaged desktop. Remove Desktop closes a managed one. Both actions require confirmation.
+
+After confirmation, check the display and ownership again. If either changed, show the current desktop so an earlier Stop Sharing cannot authorize Remove Desktop. A busy host returns to inspection when ready.
+
+Check these actions on separate disposable sessions. Run a terminal that updates a counter once a second. Cancel first and check the same terminal keeps counting. Confirm Stop Sharing on an externally started TigerVNC session and verify the server forgets it while the socket and terminal survive. Confirm Remove Desktop on a Codevisor-managed Xfce session and verify the socket disappears, the terminal exits and a second viewer reports that sharing stopped.
 
 ## Desktop toolbar
 
