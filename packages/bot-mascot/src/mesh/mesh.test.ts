@@ -57,7 +57,8 @@ it("fades from one color to the next along the way of a gradient", () => {
   const [layer, next] = meshed(
     '<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f00"/><stop offset=".5" stop-color="#0f0"/><stop offset="1" stop-color="#00f"/></linearGradient><rect x="0" y="0" width="100" height="200" fill="url(#g)"/>'
   )
-  expect([shareAt(layer!, 0), shareAt(layer!, 50), shareAt(layer!, 100)]).toEqual([0, 128, 255])
+  expect([shareAt(layer!, 0), shareAt(layer!, 100)]).toEqual([0, 255])
+  expect(Math.abs(shareAt(layer!, 50) - 127.5)).toBeLessThan(1)
   expect([shareAt(next!, 100), shareAt(next!, 200)]).toEqual([0, 255])
   expect([layer!.stops, next!.stops]).toEqual([
     [0, 1],
@@ -94,6 +95,13 @@ it("draws every dash of a line, and moves and turns what is in a group", () => {
   const xs = dashes!.corners.filter((_, i) => i % 3 === 0)
   expect(areaOf([dashes!])).toBeCloseTo(3 * 8 * 4, 0)
   expect([Math.min(...xs), Math.max(...xs)]).toEqual([980, 1020])
+})
+
+it("gives every corner of an outline one inner side, or its soft edge would show twice", () => {
+  const [eye] = meshed('<ellipse cx="50" cy="50" rx="30" ry="20" fill="#000"/>')
+  const inner = Array.from(sidesOf(eye!).keys()).filter((name) => name.includes("50,50"))
+
+  expect(inner.length).toBe(eye!.corners.length / 3 - 1)
 })
 
 it("lets something blurred fade out around it", () => {

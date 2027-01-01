@@ -20,7 +20,9 @@ const COARSE: Detail = { loose: 0.8, steps: 12 }
 const FINE: Detail = { loose: 0.25, steps: 32 }
 
 const drawings = new Map<string, Element>()
-const svgOf = (look: BotMascotConfig, pose: Pose): Element => {
+const PLAIN = { blush: false, freckles: false, lashes: false }
+const svgOf = (wears: BotMascotConfig, pose: Pose): Element => {
+  const look = { ...wears, makeup: PLAIN }
   const key = JSON.stringify([look, pose])
   const known = drawings.get(key)
   if (known) return known

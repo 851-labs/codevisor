@@ -1,6 +1,6 @@
 import type { Point } from "../geometry/math.js"
-import { earsOf, whole } from "./ears.js"
-import type { Cut } from "./ears.js"
+import { fansOf } from "./fans.js"
+import type { Cut } from "./fans.js"
 import type { Region } from "./shapes.js"
 
 export interface Layer {
@@ -47,15 +47,12 @@ export class Mesh {
   }
 
   fill(region: Region, cuts: ReadonlyArray<Cut>, share: (p: Point) => number): void {
-    for (const { ring, made } of whole(region, cuts)) {
-      for (const [a, b, c] of earsOf(ring)) {
-        const points = [ring[a]!, ring[b]!, ring[c]!] as const
-        const isInner = (i: number, j: number): boolean => {
-          const isSide = (i + 1) % ring.length === j
-          return !isSide || made.some((cut) => cut(ring[i]!) < 0.02 && cut(ring[j]!) < 0.02)
-        }
-        this.triangle(points, points.map(share), [isInner(a, b), isInner(b, c), isInner(c, a)])
-      }
+    for (const { ring, middle, cuts: made } of fansOf(region, cuts)) {
+      ring.forEach((p, i) => {
+        const points = [p, ring[(i + 1) % ring.length]!, middle] as const
+        const isCut = made.some((cut) => cut(points[0]) < 0.02 && cut(points[1]) < 0.02)
+        this.triangle(points, points.map(share), [isCut, true, true])
+      })
     }
   }
 }

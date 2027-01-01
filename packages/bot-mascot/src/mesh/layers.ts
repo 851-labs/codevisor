@@ -1,5 +1,5 @@
 import type { Point } from "../geometry/math.js"
-import type { Cut } from "./ears.js"
+import type { Cut } from "./fans.js"
 import { Mesh } from "./mesh.js"
 import type { Layer } from "./mesh.js"
 import { oriented, slim, toPath, WIDE } from "./rings.js"
@@ -21,7 +21,7 @@ export const layersOf = ({ paint, region }: Shape, { loose, steps }: Detail): La
   const rings = slim(region(), loose)
   if (!rings.length) return []
   if (paint.kind === "round") return roundLayers(rings, paint, steps)
-  if (paint.kind === "fade") return fadeLayers(rings, paint, steps > MANY ? 4 : 2)
+  if (paint.kind === "fade") return fadeLayers(rings, paint)
   const mesh = new Mesh()
   mesh.fill(rings, [], () => 0)
   return mesh.layer([0, 0])
@@ -29,7 +29,7 @@ export const layersOf = ({ paint, region }: Shape, { loose, steps }: Detail): La
 
 type Of<Kind> = Extract<Paint, { readonly kind: Kind }>
 
-const fadeLayers = (rings: Region, { from, to, stops }: Of<"fade">, bands: number): Layer[] => {
+const fadeLayers = (rings: Region, { from, to, stops }: Of<"fade">): Layer[] => {
   const [x, y] = [to[0] - from[0], to[1] - from[1]]
   const way = length(x, y)
   const along = (p: Point): number => ((p[0] - from[0]) * x + (p[1] - from[1]) * y) / (way * way)
@@ -44,24 +44,19 @@ const fadeLayers = (rings: Region, { from, to, stops }: Of<"fade">, bands: numbe
   return stops.slice(1).flatMap((stop, i) => {
     const before = stops[i]!
     const mesh = new Mesh()
-    for (let n = 0; n < bands; n++) {
-      const [low, high] = [n / bands, (n + 1) / bands].map(
-        (t) => before.at + (stop.at - before.at) * t
-      ) as [number, number]
-      const first = i === 0 && n === 0 ? low - WIDE : low
-      const final = i === stops.length - 2 && n === bands - 1 ? high + WIDE : high
-      const strip: Ring = [
-        beside(first, WIDE),
-        beside(first, -WIDE),
-        beside(final, -WIDE),
-        beside(final, WIDE)
-      ]
-      mesh.fill(
-        both(rings, [toPath(strip)]),
-        [lineAt(low), lineAt(high)],
-        (p) => (along(p) - before.at) / (stop.at - before.at)
-      )
-    }
+    const first = i ? before.at : before.at - WIDE
+    const last = i < stops.length - 2 ? stop.at : stop.at + WIDE
+    const strip: Ring = [
+      beside(first, WIDE),
+      beside(first, -WIDE),
+      beside(last, -WIDE),
+      beside(last, WIDE)
+    ]
+    mesh.fill(
+      stops.length > 2 ? both(rings, [toPath(strip)]) : rings,
+      [lineAt(before.at), lineAt(stop.at)],
+      (p) => (along(p) - before.at) / (stop.at - before.at)
+    )
     return mesh.layer([i, i + 1])
   })
 }
