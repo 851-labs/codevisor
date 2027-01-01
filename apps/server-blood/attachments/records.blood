@@ -2,7 +2,7 @@ namespace server.attachments
 
 pub struct NewFile { pub id: str, pub name: str, pub mime_type: str, pub kind: str, pub size: i64, pub sha256: str, pub created_at: str }
 
-pub struct SavedFile { pub metadata: server.values.Value, pub state: str, pub bytes: Vec<u8> }
+pub struct SavedFile { pub metadata: server.values.Value, pub storage: Storage }
 
 priv const METADATA_COLUMNS: str = "id name mime_type size_bytes sha256 kind created_at"
 priv const UNUSED_COLUMNS: str = "id created_at"
@@ -44,11 +44,11 @@ pub fn create_file(mut db: server.db.Database, name: str, mime_type: str, kind: 
         sha256: digest_of(bytes),
         created_at: server.db.now(),
     }
-    insert_file(mut db, file, bytes, "sqlite")?
+    insert_file(mut db, file, .Sqlite { bytes: bytes.clone() })?
     file.metadata()
 }
 
-pub fn create_disk_file(mut db: server.db.Database, file: NewFile) needs { server.db.Host } fails { server.db.Failure } { insert_file(mut db, file, [], "disk")? }
+pub fn create_disk_file(mut db: server.db.Database, file: NewFile) needs { server.db.Host } fails { server.db.Failure } { insert_file(mut db, file, .Disk)? }
 
 pub fn digest_of(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
 
@@ -74,16 +74,15 @@ pub fn file_counts(mut db: server.db.Database) -> server.values.Value needs { se
     counts
 }
 
-pub fn mark_dual(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
-    if db.run(MARK_DUAL, [sql.text(id)])? > 0 { return }
-    let state = db.text(FILE_STATE, [sql.text(id)])? ?? ""
-    if state != "dual" && state != "disk" { fail server.db.failed_with("File not found while marking dual storage: $id") }
-}
-
-pub fn mark_disk(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
-    if db.run(MARK_DISK, [sql.text(id)])? > 0 { return }
-    let state = db.text(FILE_STATE, [sql.text(id)])? ?? ""
-    if state != "disk" { fail server.db.failed_with("File is not ready for disk-only storage: $id") }
+pub fn advance(mut db: server.db.Database, id: str, step: Migration) needs { server.db.Host } fails { server.db.Failure } {
+    let update = match step { .Copy => MARK_DUAL, .CutOver => MARK_DISK }
+    if db.run(update, [sql.text(id)])? > 0 { return }
+    let state = db.text(FILE_STATE, [sql.text(id)])?
+    if state == .Some("disk") { return }
+    match step {
+        .Copy => if state != .Some("dual") { fail server.db.failed_with("File not found while marking dual storage: $id") },
+        .CutOver => fail server.db.failed_with("File is not ready for disk-only storage: $id"),
+    }
 }
 
 pub fn unused_files(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
@@ -121,7 +120,8 @@ pub fn new_file_in(value: server.values.Value) -> NewFile {
     }
 }
 
-priv fn insert_file(mut db: server.db.Database, file: NewFile, bytes: Vec<u8>, state: str) needs { server.db.Host } fails { server.db.Failure } {
+priv fn insert_file(mut db: server.db.Database, file: NewFile, move storage: Storage) needs { server.db.Host } fails { server.db.Failure } {
+    let name = storage.name()
     let values: Vec<sql.Val> = [
         sql.text(file.id),
         sql.text(file.name),
@@ -130,18 +130,23 @@ priv fn insert_file(mut db: server.db.Database, file: NewFile, bytes: Vec<u8>, s
         sql.text(file.sha256),
         sql.text(file.kind),
         sql.text(file.created_at),
-        .Bytes(bytes.clone()),
-        sql.text(state),
+        .Bytes(match move storage {
+            .Sqlite { bytes } | .Dual { bytes } => bytes,
+            .Disk => [],
+        }),
+        sql.text(name),
     ]
     let _ = db.run(INSERT_FILE, values)?
 }
 
 priv fn with_bytes(mut db: server.db.Database, row: server.values.Value) -> SavedFile needs { server.db.Host } fails { server.db.Failure } {
-    SavedFile {
-        metadata: server.db.shown(row, METADATA_COLUMNS),
-        state: row.said("storage_state"),
-        bytes: db.bytes(FILE_BYTES, [sql.text(row.said("id"))])? ?? [],
+    let storage: Storage = match row.said("storage_state") {
+        "sqlite" => .Sqlite { bytes: db.bytes(FILE_BYTES, [sql.text(row.said("id"))])? ?? [] },
+        "dual" => .Dual { bytes: db.bytes(FILE_BYTES, [sql.text(row.said("id"))])? ?? [] },
+        "disk" => .Disk,
+        _ => fail server.db.failed_with("Unknown attachment storage"),
     }
+    SavedFile { metadata: server.db.shown(row, METADATA_COLUMNS), storage }
 }
 
 priv fn delete_each(mut db: server.db.Database, ids: Vec<str>) needs { server.db.Host } fails { server.db.Failure } {

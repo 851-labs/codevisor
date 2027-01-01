@@ -1,0 +1,21 @@
+namespace server.attachments
+
+test "a missing size is distinct from a verified empty attachment" {
+    let file = SavedFile { metadata: server.values.object().with_text("sha256", digest_of(Vec.new<u8>().view_of())), storage: .Sqlite { bytes: [] } }
+    assert !file.verified()
+    file.metadata = file.metadata.clone().with_number("sizeBytes", 0)
+    assert file.verified()
+    file.storage = .Dual { bytes: [] }
+    assert file.verified()
+    file.storage = .Disk
+    assert !file.verified()
+}
+
+test "a dual attachment needs the original bytes for repair" {
+    let bytes: Vec<u8> = [1, 2]
+    let metadata = server.values.object().with_text("sha256", digest_of(bytes.view_of())).with_number("sizeBytes", 2)
+    let file = SavedFile { metadata, storage: .Dual { bytes: [2, 1] } }
+    assert !file.verified()
+    file.storage = .Dual { bytes }
+    assert file.verified()
+}

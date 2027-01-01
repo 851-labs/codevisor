@@ -15,11 +15,11 @@ pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Ans
         "listFileStorage" => server.db.found_all([file.described() for file in saved_files(mut db, call.text(0), call.whole(1))?]),
         "fileStorageCounts" => server.db.found(file_counts(mut db)?),
         "markFileStorageDual" => {
-            mark_dual(mut db, call.text(0))?
+            advance(mut db, call.text(0), .Copy)?
             .Nothing
         },
         "markFileStorageDisk" => {
-            mark_disk(mut db, call.text(0))?
+            advance(mut db, call.text(0), .CutOver)?
             .Nothing
         },
         "storedFileReferences" => server.db.found(stored_references(server.chats.stored_files(mut db)?)),
@@ -33,7 +33,7 @@ pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Ans
 }
 
 priv fn SavedFile.described(file: SavedFile) -> server.values.Value {
-    server.values.object().with("metadata", file.metadata.clone()).with_text("storageState", file.state).with_text("data", std.enc.base64_str(file.bytes, .Standard))
+    server.values.object().with("metadata", file.metadata.clone()).with_text("storageState", file.storage.name()).with_text("data", file.storage.encoded())
 }
 
 priv fn stored_references(stored: server.chats.StoredFiles) -> server.values.Value {

@@ -7,13 +7,13 @@ pub fn disk_file(app: server.app.App, id: str) -> DiskFile needs { server.app.Ap
     let digest = file.metadata.said("sha256")
     let size = (file.metadata.number_of("sizeBytes") ?? 0.0).to_u64()
     let path = server.http.allowed(try app.cabinet.object_path(digest))?
-    if file.state != "sqlite" {
-        if is_whole(app.cabinet, path, digest, size, file.state == "disk") { return DiskFile { path, metadata: file.metadata.clone() } }
-        if file.state == "disk" { fail server.http.refused(500, "Attachment object is missing: $id") }
+    match file.storage {
+        .Disk => {
+            if !has_size(path, size) { fail server.http.refused(500, "Attachment object is missing: $id") }
+        },
+        .Dual { bytes } => if !app.cabinet.holds(digest, size) { restore(app, file, id, bytes)? },
+        .Sqlite { bytes } => restore(app, file, id, bytes)?,
     }
-    if file.bytes.len() != size || digest_of(file.bytes.view_of()) != digest { fail server.http.refused(500, "Attachment bytes are missing or corrupt: $id") }
-    let _ = server.http.allowed(try app.cabinet.put(file.bytes.view_of()))?
-    app.with_store({ mut store => mark_dual(mut store.db, id)? })?
     DiskFile { path, metadata: file.metadata.clone() }
 }
 
@@ -24,8 +24,13 @@ pub fn verified_file(app: server.app.App, id: str) -> DiskFile needs { server.ap
     file
 }
 
-priv fn is_whole(cabinet: Cabinet, path: str, digest: str, size: u64, is_trusted: bool) -> bool needs { std.sys.Fs } {
-    if !is_trusted { return cabinet.holds(digest, size) }
+priv fn restore(app: server.app.App, file: SavedFile, id: str, bytes: Vec<u8>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !file.verified() { fail server.http.refused(500, "Attachment bytes are missing or corrupt: $id") }
+    let _ = server.http.allowed(try app.cabinet.put(bytes.view_of()))?
+    app.with_store({ mut store => advance(mut store.db, id, .Copy)? })?
+}
+
+priv fn has_size(path: str, size: u64) -> bool needs { std.sys.Fs } {
     let .Ok(info) = try server.files.target_info(path) else { return false }
     info.kind == .File && info.len == size
 }
