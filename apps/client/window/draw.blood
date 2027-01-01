@@ -26,12 +26,6 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         if !s.preview.is_open() {
             s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         }
-        if !(s.adding is .Closed) {
-            v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
-                s.adding.draw(s.known, ui.Size { w, h }, p, mut v)
-            }
-            return
-        }
         if s.settings is .Some(settings) {
             v.scope("settings", { (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut v =>
                 settings.draw(ui.Size { w, h }, p, mut v)
@@ -92,6 +86,11 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
         mut v, "palette", s.commands.palette, s.commands.items, look, size, p
     ) { move m => .Palette(move m) }
     kit.native_layer(mut v, s.natives, p) { move m => .Native(move m) }
+    if !(s.adding is .Closed) {
+        v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
+            s.adding.draw(s.known, size, p, mut v)
+        }
+    }
 }
 /// The sidebar `w` wide, on its material. While it slides, it goes along with its right edge.
 priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
