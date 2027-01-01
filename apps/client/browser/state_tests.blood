@@ -177,7 +177,22 @@ test "inactive pages wait five minutes and a late activity report cannot freeze 
     assert s.load is .Ready(_)
     s.inspect_hidden(page)
     s.checked(page, webview.Activity { id: 3, safe: true })
+    assert s.exit is .Releasing && s.load.page() == .Some(page)
+    s.receive(event(1, .Closed))
     assert s.load is .Unopened && s.address == HOME && s.icon.is_none()
+}
+
+test "memory pressure chooses Stay for an editor with unsaved work outside a form" {
+    let s = opened()
+    let page = webview.Page { slot: 42 }
+    s.load = .Ready(page)
+    s.inspect_hidden(page)
+    s.checked(page, webview.Activity { id: 1, safe: true })
+    assert s.commands[1] == .RequestClose
+    s.receive(event(1, .Question(webview.Question { id: 7, kind: 3, origin: "", message: "", answer: "" })))
+    assert s.commands[2] == .Answer(webview.Reply { id: 7, accept: false, text: "" })
+    assert s.question.is_none() && s.exit is .Idle && s.load.page() == .Some(page)
+    assert s.request_close() == .Some(page) && s.commands[3] == .RequestClose
 }
 
 test "a quiet background page thaws in place before it regains focus" {
