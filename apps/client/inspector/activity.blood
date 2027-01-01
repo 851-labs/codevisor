@@ -22,6 +22,7 @@ pub enum Intent {
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Started(Work, core.RequestId)
     Inspect(client.inspections.Task, ui.Id)
+    ChildMenu(str)
     CopyOutput
     Close
     Propose(client.inspections.Action)
@@ -55,10 +56,17 @@ fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(),
         match move result {
             .Ok(_) => {
                 if op is .Stop(_) { a.detail = .Closed }
-                a.operation = .Idle
                 a.refresh()
+                if op is .Archive(chat) && a.children is .Due(rows) {
+                    let kept: Vec<api.AgentSummary> = []
+                    for row in rows.items {
+                        if row.agent_id != chat { kept.push(row.clone()) }
+                    }
+                    a.children = .Due(api.AgentList { items: move kept })
+                }
+                a.operation = .Idle
             }
-            .Err(why) => a.operation = .Rejected(op.clone(), why.message())
+            .Err(why) => a.operation = .Rejected(op.clone(), read_failure(why))
         }
     }
 }
@@ -69,6 +77,11 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
         .Copy(text) => cmds.copy_text(move text)
         .Started(work, id) => a.start(work, id)
         .Inspect(task, view_id) => a.detail = .Output(move task, view_id, .Needed)
+        .ChildMenu(chat) => if a.operation is .Idle {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Archive Agent", .Work(.Propose(.Archive(move chat))))
+            cmds.context_menu(move menu)
+        }
         .CopyOutput => if a.detail is .Output(_, _, data) && data.data() is .Some(output) {
             cmds.copy_text(std.text.join(output.lines, "\n"))
         }
@@ -94,7 +107,7 @@ priv fn request(
     let id = client.inspections.Inspections.ask(machine, what)
     out.push(.Work(.Started(kind, id)))
 }
-fn Activity.ask(a: Activity, space: client.workspaces.Workspace, mut out: Vec<Msg>)
+fn Activity.ask(a: Activity, space: client.workspaces.Workspace, focus: Focus, mut out: Vec<Msg>)
     needs { client.inspections.Inspections } {
     if a.operation is .Requested(action) { request(mut out, space.machine, .Change, .Change(action.clone())) }
     if a.detail is .Output(task, _, data) && data.needs_read() {
@@ -102,6 +115,8 @@ fn Activity.ask(a: Activity, space: client.workspaces.Workspace, mut out: Vec<Ms
     }
     if space.main_chat is .Some(chat) {
         if a.local.needs_read() { request(mut out, space.machine, .Local, .Local(chat.text.clone())) }
+    }
+    if focus.chat() is .Some(chat) {
         if a.subscriptions.needs_read() {
             request(mut out, space.machine, .Subscriptions, .Subscriptions(chat.text.clone()))
         }
@@ -119,6 +134,11 @@ pub fn State.observe(mut s: State, space: client.workspaces.Workspace, u: client
     if u is .Event { machine, event } && machine == space.machine {
         if event.kind is .PluginSubscriptionsUpdated { s.readings.activity.subscriptions.refresh() }
         if event.kind is .SessionUpdated {
+            if s.focus.chat() is .Some(active) && (active.text == event.subject_id
+                || s.readings.activity.children.data() is .Some(list)
+                    && list.items.any({ child => child.agent_id == event.subject_id })) {
+                s.readings.activity.children.refresh()
+            }
             if s.focus is .Chat(chat) && chat.text == event.subject_id {
                 s.readings.limits.refresh()
                 s.readings.context.refresh()

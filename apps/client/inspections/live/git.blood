@@ -1,0 +1,25 @@
+namespace client.inspections.live
+
+/// The derived reader for nested options treats a null like an absent field. The latter is a lookup
+/// the server hasn't made, while a null means it checked and found no pull request.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Head {
+    branch: Option<str>
+    detached_head: Option<str> = .None
+    pull_request: Option<api.GitPullRequest> = .None
+}
+fn read_git(reply: api.Reply) -> Result<api.WorkspaceGit, api.Failure> {
+    let head = match move reply.read<Head>() {
+        .Ok(value) => move value
+        .Err(reason) => return .Err(move reason)
+    }
+    let pull: Option<Option<api.GitPullRequest>> = .None
+    if head.pull_request.is_some() {
+        pull = .Some(head.pull_request.clone())
+    } else if reply is .Answered(json) && (try json.read<Map<str, std.json.Value>>()) is .Ok(fields)
+        && (try fields.get("pullRequest")) is .Ok(_) {
+        pull = .Some(.None)
+    }
+    .Ok(api.WorkspaceGit {
+        branch: head.branch.clone(), detached_head: head.detached_head.clone(), pull_request: move pull
+    })
+}

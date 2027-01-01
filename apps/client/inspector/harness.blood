@@ -11,6 +11,8 @@ pub fn State.follow(mut s: State, chat: Option<view client.workspaces.ChatId>) {
         s.focus = .Other
         if s.section is .Harness { s.select(.Info) }
     }
+    s.readings.activity.children = .Needed
+    s.readings.activity.subscriptions = .Needed
     s.readings.clock.request()
     s.readings.context = .Needed
     s.readings.limits = .Needed

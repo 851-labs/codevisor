@@ -1,0 +1,131 @@
+namespace client.inspector
+
+/// Tasks belong to the main chat. Relatives and automations belong to the chat in front.
+fn Focus.chat(f: Focus) -> Option<view client.workspaces.ChatId> {
+    match f { .Chat(id) | .Awaiting(id, _) => .Some(id), .Other => .None }
+}
+
+fn parent_of(
+    space: client.workspaces.Workspace, chat: client.workspaces.ChatId
+) -> Option<view client.workspaces.Parent> {
+    for tab in space.tabs {
+        if tab.content is .Chat { id, .. } && id == chat { return .Some(tab.parent) }
+    }
+    .None
+}
+pub fn State.parent_workspace(s: State, of: Subject) -> Option<view client.workspaces.Workspace> {
+    let .Some(chat) = s.focus.chat() else { return .None }
+    let .Some(known) = of.known else { return .None }
+    let source = parent_of(of.workspace, chat)
+    if source is .Some(.Created { chat: target, machine }) | .Some(.Fork { chat: target, machine }) {
+        for space in known.workspaces {
+            if space.machine != machine { continue }
+            for tab in space.tabs {
+                if tab.content is .Chat { id, .. } && id == target { return .Some(space) }
+            }
+        }
+    }
+    .None
+}
+
+priv struct Relative {
+    title: str, context: Vec<str> = [], icon: kit.Symbol, machine_icon: kit.Symbol
+}
+priv fn Relative.add(mut row: Relative, part: str) {
+    if !part.is_empty() { row.context.push(part.clone()) }
+}
+priv fn machine_symbol(of: Subject, machine: client.workspaces.MachineId) -> kit.Symbol {
+    if of.known is .Some(known) && known.machine(machine) is .Some(host) {
+        return client.icons.for_machine(host.kind).symbol()
+    }
+    .DocText
+}
+priv fn agent_row(
+    mut v: ui.View<Msg>, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
+    row: Relative, child: bool, enabled: bool, w: f32, p: kit.Palette
+) {
+    let h: f32 = 51.0
+    let width = w - 32.0
+    let shown = kit.truncate(mut v, row.title, p.font(.Body), width - 35.0, .Tail)
+    let detail = std.text.join(row.context, " · ")
+    let sub = kit.truncate(mut v, detail, p.font(.Caption), width - 35.0, .Tail)
+    v.row(chat.text, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center }) { mut v =>
+        let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(true) }
+        kit.ghost_button(mut v, "open", width, h, colors) { mut v, words =>
+            let open = Intent.Visit(machine.clone(), chat.clone())
+            kit.ghost_button_action(mut v, row.title, true, Msg.Work(move open))
+            v.describe_help(row.title, detail)
+            kit.place(mut v, "icon", ui.Rect.new(5.0, 10.0, 30.0, 30.0)) { mut v =>
+                kit.draw_symbol(mut v, "symbol", row.icon, 15.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
+            }
+            kit.place(mut v, "primary", ui.Rect.new(35.0, 10.0, width - 35.0, 16.0)) { mut v =>
+                v.text_box("title", shown, .Fill, .Fixed(16.0), words)
+            }
+            kit.place(mut v, "secondary", ui.Rect.new(35.0, 27.0, width - 35.0, 14.0)) { mut v =>
+                let style = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+                v.text_box("subtitle", sub, .Fill, .Fixed(14.0), style)
+            }
+        }
+        if child && enabled { v.on_menu(.Work(.ChildMenu(chat.text.clone()))) }
+        let button = kit.IconButton { role: .Ghost, state: kit.ControlState { is_enabled: enabled } }
+        let action = Msg.read(machine, chat, row.title)
+        kit.icon_button(mut v, "read", "Full Transcript", row.machine_icon.clone(), button, p, move action)
+    }
+}
+
+fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(chat) = s.focus.chat() else { return }
+    let space = of.workspace
+    let b = ui.Box { w: .Fixed(w) }
+    if parent_of(space, chat) is .Some(.Created { chat: target, machine }) | .Some(.Fork { chat: target, machine })
+        && s.heading(.Parent, w, p, mut v) {
+        let row = Relative {
+            title: "Open Parent", icon: .ArrowUp, machine_icon: machine_symbol(of, machine)
+        }
+        if s.parent_workspace(of) is .Some(parent) {
+            row.title = parent.title.clone()
+            for tab in parent.tabs {
+                if tab.content is .Chat { id, .. } && id == target && !tab.title.is_empty() {
+                    row.title = tab.title.clone()
+                }
+            }
+            row.add(of.parent_status)
+            row.add(parent.project.clone())
+            row.add(parent.handle.clone())
+            row.icon = if parent.attention() is .Working { client.icons.Icon.Running.symbol() }
+                else { client.icons.for_harness(parent.harness) }
+        }
+        let reachable = of.known is .Some(known) && known.machine(machine) is .Some(host) && host.reach is .Online
+        kit.group(mut v, "parent", "", "", b, p) { mut v =>
+            agent_row(mut v, machine, target, row, false, reachable, w, p)
+        }
+    }
+    let a = s.readings.activity
+    let status = a.children.status(online)
+    if status.is_empty() && a.children.data() is .Some(rows) && !rows.items.any({ child =>
+        child.archived != .Some(true) && !a.operation.pending(.Archive(child.agent_id.clone()))
+    }) { return }
+    if !s.heading(.Children, w, p, mut v) { return }
+    kit.group(mut v, "children", "", status, b, p) { mut v =>
+        if a.children.data() is .Some(rows) {
+            let count: u64 = 0
+            for child in rows.items {
+                if child.archived == .Some(true) || a.operation.pending(.Archive(child.agent_id.clone())) { continue }
+                if count > 0 { kit.divider(mut v, "line-$count", p) }
+                let target = client.workspaces.ChatId { text: child.agent_id.clone() }
+                let icon = match child.state {
+                    .Working => client.icons.Icon.Running.symbol()
+                    .WaitingForUser => client.icons.Icon.NeedsAnswer.symbol()
+                    .Errored => client.icons.Icon.ChatFailed.symbol()
+                    .Idle | .Unrecognized(_) => client.icons.for_harness(child.harness)
+                }
+                let title = if child.title.is_empty() { "Untitled chat" } else { child.title.clone() }
+                let row = Relative { title, icon, machine_icon: machine_symbol(of, space.machine) }
+                if space.project_id == child.project_id { row.add(space.project) }
+                if child.worktree_name is .Some(handle) { row.add(handle.clone()) }
+                agent_row(mut v, space.machine, target, row, true, online && a.operation is .Idle, w, p)
+                count += 1
+            }
+        }
+    }
+}

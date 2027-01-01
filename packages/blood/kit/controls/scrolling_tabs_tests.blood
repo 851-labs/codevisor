@@ -4,21 +4,23 @@ namespace kit.scrolling_tabs_tests
 priv const NAMES: [str; 4] = ["Changes", "Files", "Info", "Terminal"]
 
 @derive(Eq) priv enum Msg { Row(kit.ScrollingTabsMsg) }
-priv struct Page { row: kit.ScrollingTabs = kit.ScrollingTabs.new(), at: u64 = 0, w: f32, under: f32 = 0.0 }
+priv struct Page { row: kit.ScrollingTabs = kit.ScrollingTabs.new(), at: u64 = 0, w: f32, under: f32 = 0.0, reduced: bool = false }
 impl ui.App<Msg> for Page {
     fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        p.reduce_motion = s.reduced
         let all = [kit.Segment { title: name.clone(), symbol: .Folder } for name in NAMES]
         if s.under > 0.0 {
             // Far down in a page that scrolls.
             v.scroll("long", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.spacer("over", .Fill, .Fixed(s.under))
-                s.row.draw(mut v, "Inspector", all, s.at, s.w, kit.standard_palette(false)) { m => .Row(m) }
+                s.row.draw(mut v, "Inspector", all, s.at, s.w, p) { m => .Row(m) }
             }
             return
         }
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             kit.place(mut v, "place", ui.Rect.new(LEFT, 40.0, s.w, kit.TAB_ROW_HEIGHT)) { mut v =>
-                s.row.draw(mut v, "Inspector", all, s.at, s.w, kit.standard_palette(false)) { m => .Row(m) }
+                s.row.draw(mut v, "Inspector", all, s.at, s.w, p) { m => .Row(m) }
             }
         }
     }
@@ -139,4 +141,47 @@ test "compact arrows sit sixteen points from each pane edge and page without sel
     assert clear(d, "Terminal") && d.page.at == 0
     press(mut d, "before")
     assert clear(d, "Changes") && d.page.at == 0
+}
+
+test "the compact title mask follows an interrupted slide and Reduce Motion skips it" {
+    let d = page(500.0)
+    d.page.row = kit.ScrollingTabs.sized(.Small)
+    d.redraw()
+    d.draw_frames(60)
+    let id = ui.key("page").child("place").child("at").child("Inspector").child("tabs").child("under").child("at")
+    d.page.at = 3
+    d.redraw()
+    d.draw_frames(4)
+    assert d.scene.rect_of(id) is .Some(r) && r.x > LEFT && r.x < d.rect_of("Terminal").x
+    d.page.at = 1
+    d.redraw()
+    d.draw_frames(2)
+    assert d.scene.rect_of(id).is_some()
+    d.page.at = 0
+    d.redraw()
+    d.draw_frames(60)
+    assert d.scene.rect_of(id) is .None
+    d.page.reduced = true
+    d.page.at = 2
+    d.redraw()
+    d.draw_frames(2)
+    assert d.scene.rect_of(id) is .None
+}
+
+test "rapid compact changes reveal the last choice in a narrow pane" {
+    let d = page(190.0)
+    d.page.row = kit.ScrollingTabs.sized(.Small)
+    d.redraw()
+    for i in [3u64, 0, 2, 1, 3] {
+        d.page.at = i
+        d.redraw()
+        d.draw_frames(3)
+    }
+    d.advance_ms(800)
+    assert clear(d, "Terminal")
+    d.page.reduced = true
+    d.page.at = 0
+    d.redraw()
+    d.draw_frames(3)
+    assert clear(d, "Changes")
 }

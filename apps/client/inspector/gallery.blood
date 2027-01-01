@@ -65,10 +65,10 @@ fn Page.finish<T: std.Storable>(
             }
             .Err(why) => {
                 page = match move old {
-                    .Appending(_, previous, cursor) => .Stale(move previous, .Some(move cursor), why.message())
-                    .Reloading(_, previous) => .Stale(move previous, .None, why.message())
+                    .Appending(_, previous, cursor) => .Stale(move previous, .Some(move cursor), read_failure(why))
+                    .Reloading(_, previous) => .Stale(move previous, .None, read_failure(why))
                     .First | .Loading(_) | .More(_, _) | .Reload(_) | .Stale(_, _, _) | .Ready(_, _) | .Failed(_) =>
-                        .Failed(why.message())
+                        .Failed(read_failure(why))
                 }
             }
         }

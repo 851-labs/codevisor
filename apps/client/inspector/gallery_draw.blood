@@ -146,9 +146,27 @@ priv fn Gallery.tile(
         }
     }
 }
-fn Gallery.open_pull(g: Gallery, url: str, p: kit.Palette, mut v: ui.View<Msg>) {
+fn Gallery.open_pull(g: Gallery, pr: api.GitPullRequest, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let url = pr.url
     let enabled = (url.starts_with("https://") || url.starts_with("http://")) && g.browser is .Idle | .Failed(_)
-    let style = kit.Button { size: .Small, state: kit.ControlState { is_enabled: enabled } }
-    let label = if g.browser is .Failed(old) && old == url { "Try Again" } else { "Open Pull Request" }
-    kit.button(mut v, "pull", label, style, p, .Gallery(.Open(url.clone())))
+    let retry = g.browser is .Failed(old) && old == url
+    let title = if retry { "Try Again" } else { "PR #${pr.number}: ${pr.title}" }
+    let status = if pr.is_draft { "Draft" } else if pr.state is .Merged { "Merged" }
+        else if pr.state is .Closed { "Closed" } else if pr.checks is .Failing { "Checks failed" }
+        else if pr.checks is .Passing { "Checks passed" } else if pr.checks is .Pending { "Checks pending" }
+        else { "Open" }
+    let icon: kit.Symbol = if retry { .ArrowClockwise } else if pr.checks is .Failing { .ExclamationmarkBubble }
+        else { .ArrowTriangleBranch }
+    let color = if pr.state is .Merged { p.accent } else if pr.state is .Closed || pr.checks is .Failing { p.red }
+        else if pr.is_draft || retry { p.secondary } else { p.green }
+    let row = kit.GhostLabel {
+        metrics: p.metrics, icon_width: 20.0, leading: 10.0, trailing: 10.0, tint: .Some(.Color { color })
+    }
+    let shown = kit.truncate(mut v, title, p.font(.Body), row.title_width(w), .Tail)
+    let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(enabled) }
+    kit.ghost_button(mut v, "pull", w, 36.0, colors) { mut v, words =>
+        kit.ghost_button_action(mut v, title, enabled, Msg.Gallery(.Open(url.clone())))
+        v.describe_help("$title, $status", "Open Pull Request")
+        row.draw(mut v, icon, shown, w, 36.0, words)
+    }
 }

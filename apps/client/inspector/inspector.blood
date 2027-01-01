@@ -16,7 +16,7 @@ fn Section.title(s: Section) -> str {
         .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
 @derive(Copy, Eq, std.Variants) pub enum Card {
-    Desktop, Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions
+    Desktop, PullRequest, Details, Stats, Usage, Context, Tasks, Mirrors, Parent, Children, Subscriptions
 }
 pub enum Msg {
     History(history.Msg)
@@ -169,8 +169,10 @@ pub fn State.change_workspace(mut s: State) {
 
 /// The workspace in the window and the machine it is on, which can be gone from the list.
 // Independent: the viewer can be busy on a different machine regardless of this workspace’s machine.
-@derive(Copy) pub struct Subject {
+pub struct Subject {
     pub can_preview: bool = true
+    pub parent_status: str = ""
+    pub known: Option<view client.workspaces.Snapshot> = .None
     pub workspace: view client.workspaces.Workspace, pub machine: Option<view client.workspaces.Machine>
 }
 /// The pane, `w` wide.
@@ -180,7 +182,7 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
     p.separator = p.label.with_alpha(0.05)
     let room = std.num.max(w - 20.0, 1.0)
     let pad = ui.Insets { left: 10.0, right: 10.0, top: kit.TOOLBAR_HEIGHT + 8.0 }
-    let gap = if s.section is .Files { kit.SPACE_S } else { 17.0 }
+    let gap = if s.section is .Files { kit.SPACE_S } else if s.section is .Info { 18.0 } else { 17.0 }
     v.col("all", ui.Box { h: .Fill, gap, pad }) { mut v =>
         let sections = s.sections()
         let titles = [one.segment(of.workspace.harness) for one in sections]

@@ -21,22 +21,22 @@ pub fn ScrollingTabs.sized(size: Size) -> ScrollingTabs { ScrollingTabs { size }
 @derive(Copy, Eq) pub enum ScrollingTabsMsg {
     Choose(u64)
     /// Another tab is chosen, and `at` comes into sight.
-    Revealed { tab: u64, at: ui.Id }
+    Revealed { tab: u64, at: ui.Id, animate: bool }
     /// The row begins to scroll in `view`, `x` along. What is around it stays where it is.
     StartAt { tab: u64, view: ui.Id, x: f32 }
     /// All of it has room again.
     AllVisible
     /// A chevron was pressed.
     ScrollTo(ui.Id)
-    Page(ui.Id, f32)
+    Page(ui.Id, f32, bool)
 }
 
 /// Answers which tab the person chose.
 pub fn ScrollingTabs.on<Msg>(mut s: ScrollingTabs, m: ScrollingTabsMsg, mut cmds: ui.Cmds<Msg>) -> Option<u64> {
     match m {
         .Choose(i) => return .Some(i)
-        .Revealed { tab, at } => {
-            cmds.scroll(at, .Reveal, true)
+        .Revealed { tab, at, animate } => {
+            cmds.scroll(at, .Reveal, animate)
             s.revealed_tab = .Some(tab)
         }
         .StartAt { tab, view, x } => {
@@ -45,7 +45,7 @@ pub fn ScrollingTabs.on<Msg>(mut s: ScrollingTabs, m: ScrollingTabsMsg, mut cmds
         }
         .AllVisible => s.revealed_tab = .None
         .ScrollTo(at) => cmds.scroll(at, .Reveal, true)
-        .Page(view, x) => cmds.scroll(view, .To { y: 0.0, x }, true)
+        .Page(view, x, animate) => cmds.scroll(view, .To { y: 0.0, x }, animate)
     }
     .None
 }
@@ -83,6 +83,7 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
     // What is wider than its room and centered sticks out on both sides.
     let room = v.open_col("room", ui.Box { h: .Fill, align: .Center, justify: .Center })
     let compact = s.size is .Small
+    let animate = !compact || (!p.reduce_motion && v.springs.pref is .Full)
     let inset: f32 = if compact { 10.0 } else { END_SCROLL_PADDING }
     let (wide, high) = (w + inset * 2.0, TAB_ROW_HEIGHT + HELD_GLASS_MARGIN * 2.0)
     let field = v.open_stack("field", ui.Box { w: .Fixed(wide), h: .Fixed(high) })
@@ -92,7 +93,7 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
     let reveal_rects = [reveal_rect(rects, i, long, wide, inset, compact) for i in 0..rects.len()]
     match s.revealed_tab {
         .Some(tab) => if tab != selected_index {
-            v.tell(send(.Revealed { tab: selected_index, at: line.child("aim-$selected_index").child("at") }))
+            v.tell(send(.Revealed { tab: selected_index, animate, at: line.child("aim-$selected_index").child("at") }))
         }
         .None => v.tell_first(send(
             .StartAt { tab: selected_index, view, x: reveal_offset(reveal_rects[selected_index], 0.0, wide, long) }
@@ -128,7 +129,7 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
         let to: u64 = 0
         for i in 0..rects.len() { if rects[i].x + END_SCROLL_PADDING < scroll_x + OVERFLOW_CHEVRON_WIDTH { to = i } }
         let at = ui.Rect.new(0.0, HELD_GLASS_MARGIN, fade, TAB_ROW_HEIGHT)
-        let action: ScrollingTabsMsg = if compact { .Page(view, std.num.max(0.0, scroll_x - step)) }
+        let action: ScrollingTabsMsg = if compact { .Page(view, std.num.max(0.0, scroll_x - step), animate) }
             else { .ScrollTo(line.child("aim-$to").child("at")) }
         overflow_chevron(mut v, "before", at, true, compact, p, send(action))
     }
@@ -138,7 +139,7 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
             if rects[i].right() + END_SCROLL_PADDING > scroll_x + wide - OVERFLOW_CHEVRON_WIDTH { to = i; break }
         }
         let at = ui.Rect.new(wide - fade, HELD_GLASS_MARGIN, fade, TAB_ROW_HEIGHT)
-        let action: ScrollingTabsMsg = if compact { .Page(view, std.num.min(long - wide, scroll_x + step)) }
+        let action: ScrollingTabsMsg = if compact { .Page(view, std.num.min(long - wide, scroll_x + step), animate) }
             else { .ScrollTo(line.child("aim-$to").child("at")) }
         overflow_chevron(mut v, "after", at, false, compact, p, send(action))
     }

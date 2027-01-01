@@ -227,6 +227,9 @@ test "individual properties override legacy details and the old worktree setting
 enum Clock { Idle(i64), Waiting(i64) }
 fn Clock.wall(c: Clock) -> i64 { match c { .Idle(ms) | .Waiting(ms) => ms } }
 
+/// Inspector relatives use the same elapsed time as the row in the sidebar.
+pub fn State.working_status(s: State, w: client.workspaces.Workspace) -> str { s.clock.status(w) }
+
 fn Clock.status(c: Clock, w: client.workspaces.Workspace) -> str {
     for t in w.tabs {
         if t.content is .Chat { attention: .Working, .. } && t.working_since_ms is .Some(start) {

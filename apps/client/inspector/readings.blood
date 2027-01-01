@@ -1,5 +1,10 @@
 namespace client.inspector
 
+fn read_failure(reason: api.Failure) -> str {
+    if reason is .Unreadable { .. } { return "Couldn’t load this information. Try again." }
+    reason.message()
+}
+
 enum Reading<T> {
     Needed
     Loading(core.RequestId)
@@ -35,9 +40,9 @@ fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move r
     r = match move result {
         .Ok(value) => .Ready(id, move value)
         .Err(reason) => match move std.mem.replace(mut r, .Needed) {
-            .Refreshing(_, value) => .Stale(id, move value, reason.message())
+            .Refreshing(_, value) => .Stale(id, move value, read_failure(reason))
             .Loading(_) | .Ready(_, _) | .Due(_) | .Needed | .Failed(_, _) | .Stale(_, _, _) =>
-                .Failed(id, reason.message())
+                .Failed(id, read_failure(reason))
         }
     }
 }
@@ -102,7 +107,7 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
         }
     }
     if s.section is .Info {
-        r.activity.ask(space, mut out)
+        r.activity.ask(space, s.focus, mut out)
         if r.git is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Git(space.id.text.clone()))
             out.push(.Started(.Git, id))

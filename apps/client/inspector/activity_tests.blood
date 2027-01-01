@@ -52,3 +52,49 @@ test "a remote poll cannot restart work for a different workspace or interrupt a
     let _ = a.on(.PollRemote(id), mut c)
     assert a.remote is .Refreshing(active, _) && active == old
 }
+
+test "archiving a child rolls back on refusal and keeps siblings visible through refresh" {
+    let a = Activity {}
+    let id = core.RequestId.new(43)
+    a.children = .Ready(id, api.AgentList { items: [
+        api.AgentSummary { agent_id: "one", title: "First", state: .Idle, project_id: "p", harness: "claude-code" },
+        api.AgentSummary { agent_id: "two", title: "Next", state: .Idle, project_id: "p", harness: "claude-code" }
+    ] })
+    a.operation = .Requested(.Archive("one"))
+    a.start(.Change, id)
+    assert a.operation.pending(.Archive("one"))
+    a.changed(id, .Err(.Unreachable { reason: "Offline" }))
+    assert !a.operation.pending(.Archive("one"))
+    assert a.children is .Ready(_, siblings) && siblings.items.len() == 2
+    let retry = core.RequestId.new(44)
+    a.operation = .Requested(.Archive("one"))
+    a.start(.Change, retry)
+    a.changed(retry, .Ok(()))
+    assert a.children is .Due(rows) && rows.items.len() == 1 && rows.items[0].agent_id == "two"
+}
+
+test "the same chat id on another machine cannot supply the parent or a stale child list" {
+    let host = client.workspaces.MachineId { text: "host" }
+    let chat = client.workspaces.ChatId { text: "chat" }
+    let space = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "here" }, title: "Here", machine: host.clone()
+        tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "tab" }, title: "Current"
+            content: .Chat { id: chat.clone(), attention: .None }
+            parent: .Created { chat: chat.clone(), machine: client.workspaces.MachineId { text: "other" } }
+        }]
+    }
+    let other = space.clone()
+    other.machine = client.workspaces.MachineId { text: "other" }
+    other.title = "There"
+    let known = client.workspaces.Snapshot { workspaces: [space.clone(), move other] }
+    let of = Subject { workspace: space, machine: .None, known: .Some(known) }
+    let s = State.new()
+    s.follow(.Some(chat))
+    assert s.parent_workspace(of) is .Some(found) && found.title == "There"
+    let id = core.RequestId.new(5)
+    s.readings.activity.children.begin(id)
+    s.follow(.None)
+    s.readings.activity.children.finish(id, .Ok(api.AgentList { items: [] }))
+    assert s.readings.activity.children is .Needed
+}

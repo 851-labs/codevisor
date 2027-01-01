@@ -68,8 +68,8 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
         } else if git.detached_head is .Some(head) && !head.is_empty() {
             rows.push(fact("Detached", .ArrowTriangleBranch, head.clone()))
         }
-        if git.pull_request is .Some(.Some(pr)) {
-            rows.push(fact("Pull Request", .Link, "#${pr.number} ${pr.title}"))
+        if git.pull_request is .Some(.None) && (git.branch.is_some() || git.detached_head.is_some()) {
+            rows.push(fact("Pull Request", .ArrowTriangleBranch, "No pull request"))
         }
     }
     if space.worktree is .Some(name) && !name.is_empty() {
@@ -119,6 +119,13 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
             && s.heading(.Desktop, w, p, mut v) {
             s.draw_desktop(of, online, w, p, mut v)
         }
+        if s.section is .Info && s.readings.git.data() is .Some(git)
+            && git.pull_request is .Some(.Some(pr)) && s.heading(.PullRequest, w, p, mut v) {
+            let status = s.readings.git.status(online)
+            kit.group(mut v, "pull-request", "", status, ui.Box { w: .Fixed(w) }, p) { mut v =>
+                s.readings.gallery.open_pull(pr, w, p, mut v)
+            }
+        }
         let card: Card = if s.section is .Info { .Details } else { .Stats }
         if s.heading(card, w, p, mut v) {
             let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
@@ -128,9 +135,6 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
                 let status = s.readings.info_status(online, rows.is_empty())
                 kit.group(mut v, "data", "", status, b, p) { mut v =>
                     detail_rows(mut v, rows, inner, p)
-                    if s.readings.git.data() is .Some(git) && git.pull_request is .Some(.Some(pr)) {
-                        s.readings.gallery.open_pull(pr.url, p, mut v)
-                    }
                 }
             } else {
                 kit.group(mut v, "data", "", "", b, p) { mut v =>
@@ -138,7 +142,7 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
                 }
             }
         }
-        if s.section is .Info { s.draw_activity(of.workspace, online, w, p, mut v) }
+        if s.section is .Info { s.draw_activity(of, online, w, p, mut v) }
     }
     let a = s.readings.activity
     let retry = if s.section is .Info {

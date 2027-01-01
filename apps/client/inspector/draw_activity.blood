@@ -123,21 +123,6 @@ priv fn Activity.show_subscriptions(a: Activity, enabled: bool, w: f32, p: kit.P
         }
     }
 }
-priv fn Activity.show_children(
-    a: Activity, machine: client.workspaces.MachineId, enabled: bool, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Some(children) = a.children.data() else { return }
-    for child in children.items {
-        if a.operation.pending(.Archive(child.agent_id.clone())) { continue }
-        if child.archived == .Some(true) { continue }
-        v.col(child.agent_id, ui.Box { gap: kit.SPACE_XS }) { mut v =>
-            let target = client.workspaces.ChatId { text: child.agent_id.clone() }
-            let button = kit.Button { size: .Small, state: kit.ControlState { is_enabled: enabled } }
-            kit.button(mut v, "read", "Full Transcript", button, p, Msg.read(machine, target, child.title))
-            work_button(mut v, "open", child.title, true, p, .Visit(machine.clone(), move target))
-            work_button(mut v, "archive", "Archive Agent", enabled, p, .Propose(.Archive(child.agent_id.clone())))
-        }
-    }
-}
 priv fn confirmation(op: client.inspections.Action) -> str {
     match op {
         .Stop(_) => "Stop this background task?"
@@ -163,23 +148,12 @@ priv fn Operation.draw(op: Operation, online: bool, p: kit.Palette, mut v: ui.Vi
     }
 }
 fn State.draw_activity(
-    s: State, space: client.workspaces.Workspace, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    s: State, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let space = of.workspace
     let a = s.readings.activity
     let enabled = online && a.operation is .Idle
     let b = ui.Box { w: .Fixed(w), pad: ui.Insets.all(kit.SPACE_S), gap: kit.SPACE_S }
     let inner = w - kit.SPACE_S * 2.0
-    for tab in space.tabs {
-        if tab.content is .Chat { id, .. } && space.main_chat is .Some(main) && id == main {
-            if tab.parent is .Created { chat, machine } | .Fork { chat, machine } {
-                work_button(mut v, "parent", "Open Parent", true, p, .Visit(machine.clone(), chat.clone()))
-            }
-        }
-    }
-    if space.main_chat is .Some(chat) {
-        let open = Msg.read(space.machine, chat, space.title)
-        let button = kit.Button { size: .Small, state: kit.ControlState { is_enabled: online } }
-        kit.button(mut v, "read", "Full Transcript", button, p, move open)
-    }
     a.operation.draw(online, p, mut v)
     if !a.mirrors.status(online).is_empty() || a.mirrors.data() is .Some(m) && !m.items.is_empty() {
         if s.heading(.Mirrors, w, p, mut v) {
@@ -188,7 +162,7 @@ fn State.draw_activity(
             }
         }
     }
-    if space.main_chat.is_some() && !(a.subscriptions is .Ready(_, list) && list.subscriptions.is_empty()) {
+    if s.focus.chat().is_some() && !(a.subscriptions is .Ready(_, list) && list.subscriptions.is_empty()) {
         if s.heading(.Subscriptions, w, p, mut v) {
             kit.group(mut v, "events", "", a.subscriptions.status(online), b, p) { mut v =>
                 a.show_subscriptions(enabled, inner, p, mut v)
@@ -205,13 +179,7 @@ fn State.draw_activity(
             a.show_tasks(space, enabled, inner, p, mut v)
         }
     }
-    if space.main_chat.is_some() && !(a.children is .Ready(_, x) && x.items.is_empty()) {
-        if s.heading(.Children, w, p, mut v) {
-            kit.group(mut v, "children", "", a.children.status(online), b, p) { mut v =>
-                a.show_children(space.machine, enabled, p, mut v)
-            }
-        }
-    }
+    s.show_family(of, online, w, p, mut v)
 }
 
 fn Activity.task_status(a: Activity, task: client.inspections.Task) -> str {
