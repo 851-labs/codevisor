@@ -2,16 +2,18 @@
 
 ## Left
 
-- [ ] (M) Start a terminal from setup or a task in the intended folder. Show when it is waiting for the shell, run the requested command once after the first output and let me retry startup. waits for client-inspector
-- [ ] (M) Work in full-screen tools over a real connection with wide text, emoji, composed input, mouse selection, scrolling and special keys. Keep pane shortcuts ahead of shell keys and ⌘K scoped to the focused shell.
-- [ ] (M) Drop supported files or text into a shell. Confirm unsafe pastes and clipboard access, and cancel without sending anything.
-- [ ] (S) Use Copy, Paste, Select All, Reset, Read-only and Restart from the menu in a live split. See the exit code or error, then restart or close and reopen a failed shell.
+- [ ] (S) Check composing text with a system input method in Vim and switching back to the shell. waits for client-mac
+- [ ] (S) Check dragging files from Finder and text from another app into a live split, including canceling a multiline drop. waits for client-mac
 
 ## Use a shell
 
-- New Tab → Terminal or Open Terminal from setup/tasks. Resolve checkout and working directory. Open or reattach a PTY with current grid size. Feed a requested first command only once after the shell speaks. Distinguish waiting for first output from failed opening.
+- New Tab → Terminal or Run in Terminal from desktop setup. Resolve checkout and working directory. Open or reattach a PTY with current grid size. Feed a requested first command only once after the shell speaks. Distinguish waiting for first output from failed opening.
 - Render terminal escape sequences, alternate screens, scrolling and selections. Support keyboard, mouse button/drag/wheel, clipboard and eligible drops. Send visibility, focus and size changes when moving or resizing a split. Maintain keyboard focus across view moves. Route window and pane commands before ordinary shell keys. Focused ⌘K clears the terminal. Preserve Copy/Paste and warnings for unsafe paste or application clipboard access with Allow/Cancel.
 - Separate live and replayed output. Avoid replaying replies or double-echoing predictions. Reassert size on reconnect, resume by sequence and resend only unacknowledged frames. Handle large bursts with merged frames and a 4 MiB inbound queue. Distinguish detach from close. Report exit code or terminal error, offer Restart Terminal or close and reopen on startup failure. Archived pane shows Terminal Ended without input.
+
+The setup button says **Run in Terminal** because it sends a command after the first output. The inspector passes the command only to the new pane. A machine can provide a custom installer command, so the shell shows that command for confirmation before sending it. A restored pane never receives another copy. Commands containing control characters are refused.
+
+File drops quote each path separately. Text drops use the paste checks. A pending question cannot be replaced by another paste. The input limit applies before showing a large paste for confirmation.
 
 ## Relaunch and wire
 

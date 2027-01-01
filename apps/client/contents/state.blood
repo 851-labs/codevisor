@@ -45,6 +45,7 @@ pub enum Out {
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 
+pub fn State.setup_shell(move command: str) -> State { .Shell(client.shell.State.command(move command)) }
 pub fn State.new(content: client.workspaces.TabContent) -> State {
     match content {
         .Desktop { display } => .Desktop(.Choose(display.clone()))

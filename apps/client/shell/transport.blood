@@ -1,6 +1,6 @@
 namespace client.shell
 
-priv const INPUT_BYTES: u64 = 65536
+const INPUT_BYTES: u64 = 65536
 priv const UNACKNOWLEDGED_BYTES: u64 = 262144
 const OUTPUT_BYTES: u64 = 4194304
 struct Frame { serial: u64, data: str }

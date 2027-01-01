@@ -47,9 +47,11 @@ pub fn State.open_desktop(mut s: State, move target: client.desktop.Transport) {
     s.refresh_strip()
 }
 
-/// Open a shell in the same workspace. Never run text supplied by a host on the user's behalf.
-pub fn State.setup_terminal(mut s: State) {
+/// Only the new pane receives the command. Do not write it into layout or history.
+pub fn State.setup_terminal(mut s: State, move command: str) {
     s.open_tab()
-    s.tabs[s.selected] = Tab.new(s.tabs[s.selected].id, "Terminal", .Terminal)
+    let tab = Tab.new(s.tabs[s.selected].id, "Desktop setup", .Terminal)
+    tab.leaves[0].content = client.contents.State.setup_shell(move command)
+    s.tabs[s.selected] = move tab
     s.refresh_strip()
 }
