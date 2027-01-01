@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   rmSync,
+  statSync,
   writeFileSync
 } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -14,6 +15,16 @@ import { infoPlist } from "./identity.mjs"
 
 const repo = join(import.meta.dirname, "../../..")
 const macApp = join(repo, "apps/macos/Codevisor")
+
+export function clientLibraries(program) {
+  if (program === undefined) return []
+  return ["libCodevisorMacHost.dylib", "libscreen_channel.dylib"].map((name) => {
+    const file = join(dirname(program), name)
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new Error(`Missing client library: ${file}`)
+    return file
+  })
+}
 
 export function bundleApp({ folder, program, updater, icons, server, libraries = [], ...about }) {
   if (!existsSync(join(server, "darwin-arm64/main.js"))) {

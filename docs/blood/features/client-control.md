@@ -39,3 +39,17 @@ The fixed protocol calls the desktop platform `macos` and the mobile platform `i
 The window thread issues each native action once. It keeps servicing ordinary input while observing the result. X11 can deliver a new size without a root-relative position when a reparenting window manager applies both at once. The adapter queries that position asynchronously. Fullscreen changes can also arrive before the restored size, so the client waits for the frame to settle. If the manager refuses the change or takes too long, the client asks for a fresh read.
 
 On X11 the requested frame must fit the current display’s work area. Headless and Wayland windows only advertise sidebar visibility because they cannot supply the global frame this protocol requires.
+
+## Left
+
+- [ ] (M) Ask what I am looking at on each connected machine. Check the active chat, tab, splits, sidebar and window against what I see, including a second machine with a different selection.
+- [ ] (M) Open a workspace, tab or pane and return to the selected chat, or to the main chat if it disappeared. Check the result after reopening the app.
+- [ ] (M) Open New Chat in a project, go home, open a Settings section and dismiss it. Check that unavailable projects, sandbox machines and closed destinations leave my selection alone.
+- [ ] (M) Split, resize, move and detach panes and reorder tabs while I also close or move a tab. Check focus, sizes and saved layout after reopening.
+- [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition.
+- [ ] (S) Hide and show the sidebar from an agent and check the reported state against the window after relaunch.
+- [ ] (M) Keep my window unchanged during startup, setup, an open sheet or a lost connection. Check that reconnecting never repeats a command.
+- [ ] (M) Recognize Feed as the page I am looking at instead of reporting the last workspace. This waits for client-feed.
+- [ ] (M) Report my archived workspace and selected chat while keeping its layout read-only.
+- [ ] (M) Rearrange a bot's splits without offering tab commands. Check the result while switching bots and while a bot editor is open.
+- [ ] (M) Refuse an old resize after I rotate a split while keeping its panes in the same order. The current request carries no orientation or layout revision.

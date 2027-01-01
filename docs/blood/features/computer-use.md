@@ -98,3 +98,18 @@ Stop cancels outstanding input. If a button or key is already down the host stil
 Pointer positions come from matching native input events. The worker stores a position relative to the selected window and removes it when a turn ends, the session ends or the target changes. The Mac panel follows the original window across moves. It ignores mouse events and hides if the window disappears from the visible desktop.
 
 The local preview samples a 64-pixel crop of that same pointer with its tip at the center. It maps the position into the latest decoded frame before the shared video surface fits the frame into the pane. Remote viewers never look up a cursor from the local Mac.
+
+## Left
+
+- [ ] (M) Keep my existing Accessibility and Screen Recording access when I switch apps. This waits for olive to check the signed Mac build.
+- [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check that I can still work manually when no agent is connected.
+- [ ] (L) Ask an agent to open an app, choose the right window and read its controls and screenshot, including long windows and dialogs. Today the app must already be running.
+- [ ] (L) Find controls by name or role, press them or change their values. Refuse an old selection if the control moved, disappeared or became unavailable.
+- [ ] (L) Type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. Handle a change of focus or a closed window safely.
+- [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Check the icons, labels and colors with multiple chats, then quit one app and end another chat.
+- [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-desktops.
+- [ ] (M) Move, resize, expand and dismiss the live view while control continues. Check the placement and keyboard controls against the Mac view in both appearances.
+- [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Check recovery when the host returns. This waits for client-desktops.
+- [ ] (S) Wait for a real app to change after an action and distinguish a quiet window from an app that cannot report changes.
+- [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Stop it and open the completed video from the right chat.
+- [ ] (M) Refuse an ambiguous or missing recording target, cancel before capture or on chat closure, and discard unfinished video if the target disappears. Check the time and file size limits.
