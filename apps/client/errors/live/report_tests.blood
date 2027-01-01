@@ -1,0 +1,81 @@
+namespace client.errors.live
+
+priv fn example() -> Build {
+    Build { version: "1.2.3", number: 456, channel: "alpha", system: "Linux", revision: "6.8", graphics: "AMD" }
+}
+priv fn lookup(index: u32) -> Option<str> {
+    match index { 1 => .Some("client.main"), 2 => .Some("client.draw_window"), _ => .None }
+}
+priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1], build: 456 } }
+
+@tag("live") test "only the expected fields survive restart and only a successful delivery clears the report" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let path = "report-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer discard(path)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/api/1/envelope/", .Refusal(503, "{}")), ("/api/1/envelope/", .Json("{}"))
+        ]))
+        defer { let _ = std.sync.Mutex.into_inner(move script) }
+        scope {
+            let serving = fork { http_client.testing.serve(listener, script) }
+            defer std.tasks.Task.cancel(move serving)
+            let saved = std.json.encode(sample())
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(saved))?
+            deliver(path, .Off, example(), lookup)
+            assert (try std.sys.Fs.read(path)) is .Err(_)
+            assert script.with({ s => s.asked.is_empty() })
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(saved))?
+            deliver(path, .Trial(port), example(), lookup)
+            assert std.sys.Fs.read_text(path)? == saved
+            deliver(path, .Trial(port), example(), lookup)
+            assert (try std.sys.Fs.read(path)) is .Err(_)
+            let requests = script.with({ s => s.asked.clone() })
+            assert requests.len() == 2
+            let lines = std.text.split(requests[1], "\n")
+            assert lines.len() == 3
+            assert lines[2].contains("codevisor-client@1.2.3")
+            assert lines[2].contains("client.main")
+            assert lines[2].contains("client.draw_window")
+            assert lines[2].contains("open chat")
+            assert !lines[2].contains("production")
+        }
+    }
+}
+
+@tag("live") test "private text in every input field is refused before a report can be sent" {
+    provide { std.sys.Host } {
+        for secret in [
+            "fake chat text", "FakePerson", "FakeMachine", "FakeProject", "fake.txt", "/private/fake"
+            "fake@example.invalid", "https://example.invalid", "Bearer made-up-token", "192.0.2.1"
+        ] {
+            let b = example()
+            b.version = secret.clone()
+            assert envelope(sample(), b, lookup) is .None
+            b = example()
+            b.channel = secret.clone()
+            assert envelope(sample(), b, lookup) is .None
+            b = example()
+            b.system = secret.clone()
+            assert envelope(sample(), b, lookup) is .None
+            b = example()
+            b.revision = secret.clone()
+            assert envelope(sample(), b, lookup) is .None
+            b = example()
+            b.graphics = secret.clone()
+            assert envelope(sample(), b, lookup) is .None
+            for field in ["3", "[1,2,3]", "[2,1]", "456"] {
+                let text = std.json.encode(sample()).replace(field, std.json.encode(secret))
+                assert (try std.json.decode<Record>(text)) is .Err(_)
+            }
+        }
+        let r = sample()
+        r.frames = [999]
+        assert envelope(r, example(), lookup) is .None
+        r = sample()
+        r.build += 1
+        assert envelope(r, example(), lookup) is .None
+    }
+}

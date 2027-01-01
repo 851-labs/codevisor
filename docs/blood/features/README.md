@@ -12,6 +12,7 @@ The last column names the agent that builds an area in the new client. Ask the l
 | [Machines, connectivity and LAN](machines.md)                     | L    | Account, launch, updates                              | connection: client-foundation, page: client-settings |
 | [Cloud account, sign-in and connected clients](account.md)        | L    | Launch, machines                                      | sign-in: client-foundation, page: client-settings    |
 | [Settings navigation, privacy and local data](settings.md)        | M    | Launch, sync, machines                                | client-settings                                      |
+| [Crash and error reports](errors.md)                              | L    | Settings, release metadata, window loop               | client-errors                                        |
 | [Sidebar, workspaces and history](sidebar.md)                     | L    | Navigation sync, layouts, chat status, bots           | client-sidebar, Bots: client-bots                    |
 | [Projects, new chat and worktrees](projects.md)                   | L    | Machines, sandboxes, composer, sync                   | client-projects, page: client-settings               |
 | [Tabs, splits, floating panes and focus](layout.md)               | XL   | Navigation sync, sidebar, pane owners                 | client-layout                                        |
