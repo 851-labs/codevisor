@@ -3,6 +3,7 @@ Package {
     name: "client.window"
     caps: []
     deps: [
+        Dep { name: "client.local_time" }
         Dep { name: "client.chrome_setup", allow_ffi: true }
         Dep { name: "client.launch" }
         Dep { name: "client.welcome", allow_ffi: true }

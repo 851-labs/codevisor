@@ -19,7 +19,7 @@ pub enum Msg {
     News(Vec<posts.FeedEvent>), Asked(Vec<timeline.Asked>), Sent(Vec<(Errand, core.RequestId)>)
     /// The browser was asked to show a page, and whether it did.
     PageAsked(core.RequestId), PageAnswered(client.links.Answer)
-    Clock(posts.WallClock)
+    Clock(client.local_time.WallClock)
     /// The author of a post has no chat here any more.
     ChatIsGone
     /// An age that shows is another one now. Only the last clock that was set counts.
@@ -68,7 +68,7 @@ pub struct State {
     priv hovered_link: Option<(u64, u32)> = .None
     priv web_page: WebPage = .None
     priv errands: Errands = Errands {}
-    priv clock: posts.WallClock = posts.WallClock {}
+    priv clock: client.local_time.WallClock = client.local_time.WallClock {}
     priv clock_read_ns: u64 = 0
     priv clock_state: ClockState = .Wanted
     /// Counts what runs out, so that only the last of each kind counts.
@@ -193,9 +193,9 @@ fn State.settle(mut s: State, now: u64) {
 }
 
 /// Once in each turn of the window's loop, also while another page shows: the sidebar counts what is new.
-pub fn State.ask(s: State) -> Vec<Msg> needs { posts.FeedService, posts.LocalTime, client.links.Browser } {
+pub fn State.ask(s: State) -> Vec<Msg> needs { posts.FeedService, client.local_time.LocalTime, client.links.Browser } {
     let out: Vec<Msg> = []
-    if s.clock_state is .Wanted { out.push(.Clock(posts.LocalTime.clock())) }
+    if s.clock_state is .Wanted { out.push(.Clock(client.local_time.LocalTime.clock())) }
     let asked = s.timeline.ask()
     if !asked.is_empty() { out.push(.Asked(move asked)) }
     let sent = s.errands.ask()

@@ -11,10 +11,6 @@ pub service FeedService {
     fn delete(machine: client.workspaces.MachineId, post: str) -> core.RequestId
     fn take_events() -> Vec<FeedEvent>
 }
-/// The time on the clock of the person.
-pub service LocalTime {
-    fn clock() -> WallClock
-}
 pub enum FeedEvent {
     Loaded(core.RequestId, Result<Page, api.Failure>)
     LoadedThread(core.RequestId, Result<Page, api.Failure>)

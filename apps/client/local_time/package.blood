@@ -1,0 +1,5 @@
+/// Words: the clock and calendar where this window is open.
+Package {
+    name: "client.local_time"
+    caps: []
+}

@@ -178,7 +178,7 @@ priv fn State.now_ms(s: State, now: u64) -> i64 {
     s.clock.now_ms + (now.saturating_sub(s.clock_read_ns) / 1_000_000).to_i64()
 }
 /// The ages that show go by this clock. It runs again when the first of them is another one.
-priv fn State.set_clock(mut s: State, move wall: posts.WallClock, mut cmds: ui.Cmds<Msg>) {
+priv fn State.set_clock(mut s: State, move wall: client.local_time.WallClock, mut cmds: ui.Cmds<Msg>) {
     s.clock = move wall
     s.clock_read_ns = cmds.now()
     s.serial += 1

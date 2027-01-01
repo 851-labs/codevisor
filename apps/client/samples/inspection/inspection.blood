@@ -23,15 +23,15 @@ pub layer Inspections: client.inspections.Inspections {
                     state: .Available, harness_id: "codex", account_email: .Some("you@example.com"), plan: .Some("max")
                     windows: [api.HarnessUsageWindow {
                         id: "session", label: "5-hour limit", used_percent: 41.0, duration_minutes: .Some(300)
-                        resets_at: .Some("2026-01-01T14:00:00Z")
+                        resets_at: .Some("2026-01-02T00:42:00Z")
                     }, api.HarnessUsageWindow {
                         id: "week", label: "Weekly limit", used_percent: 91.0, duration_minutes: .Some(10080)
-                        resets_at: .Some("2026-01-04T15:42:00Z")
+                        resets_at: .Some("2026-01-05T02:42:00Z")
                     }, api.HarnessUsageWindow {
                         id: "model", label: "Weekly Fable", used_percent: 30.0, duration_minutes: .Some(10080)
-                        resets_at: .Some("2026-01-04T15:42:00Z")
+                        resets_at: .Some("2026-01-05T02:42:00Z")
                     }]
-                    fetched_at: "2026-01-01T12:00:00Z"
+                    fetched_at: "2026-01-01T22:42:00Z"
                 }))
                 .Context(_) => .Context(.Ok(.Some(api.SessionContext {
                     total_tokens: 62600, max_tokens: 200000, mcp_tools: []

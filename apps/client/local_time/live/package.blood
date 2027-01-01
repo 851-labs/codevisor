@@ -1,0 +1,6 @@
+/// Adapter: the time and local conventions of this desktop.
+Package {
+    name: "client.local_time.live"
+    caps: [.Clock]
+    deps: [Dep { name: "client.local_time" }, Dep { name: "kit", allow_ffi: true }]
+}

@@ -1,11 +1,8 @@
 /// What the agents of the sample machines posted. Every machine has all of it, as after they told each other.
 namespace client.samples
-
-/// Thursday afternoon.
-priv const FEED_NOW_MS: i64 = 1_781_181_000_000
 priv const MINUTE: i64 = 60_000
 /// The person looked into the feed 45 minutes ago.
-pub const READ_UNTIL_MS: i64 = FEED_NOW_MS - 45 * MINUTE
+pub const READ_UNTIL_MS: i64 = SAMPLE_NOW_MS - 45 * MINUTE
 priv const HOUR: i64 = 3_600_000
 priv const THREADS_A_PAGE: u64 = 20
 /// More than anybody has after years.
@@ -46,14 +43,6 @@ pub layer Feed: client.feed.posts.FeedService {
             let pending = std.mem.take(mut b.pending)
             for q in move pending { out.push(b.answer(q)) }
             out
-        }
-    }
-}
-pub layer FeedTime: client.feed.posts.LocalTime {
-    fn clock() -> client.feed.posts.WallClock {
-        client.feed.posts.WallClock {
-            now_ms: FEED_NOW_MS, is_24h: false
-            utc_offsets: [client.feed.posts.UtcOffset { since_ms: 0, seconds: 7200 }]
         }
     }
 }

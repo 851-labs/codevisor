@@ -23,6 +23,7 @@ pub enum Msg {
     Desktop(DesktopMsg)
     Gallery(GalleryMsg)
     SlowHarness(core.RequestId), UpdateUsage(core.RequestId)
+    Wall(client.local_time.WallClock), CheckClock(i64)
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Retry, Resample(core.RequestId)
@@ -60,6 +61,7 @@ fn State.select(mut s: State, section: Section) {
     if section != s.section {
         if s.section is .Media { s.stop_images() }
         s.readings.refresh()
+        s.readings.clock.request()
     }
     s.section = section
 }
@@ -86,6 +88,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .CheckDetails(id) => s.readings.check_details(id)
         .CheckMirrors(id) => if s.readings.activity.mirrors.completed(id) { s.readings.activity.mirrors.refresh() }
         .SlowHarness(id) => s.focus.show_progress(id)
+        .Wall(clock) => s.readings.clock.start(move clock, mut cmds)
+        .CheckClock(at) => if s.readings.clock is .Waiting(_, _, due) && due == at {
+            s.readings.clock.request()
+            s.readings.limits.refresh()
+        }
         .Started(query, id) => match query {
             .Limits => {
                 s.readings.limits.begin(id)
@@ -118,6 +125,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 cmds.after(std.time.millis(5000), .Work(.PollRemote(id)))
             }
             if s.readings.limits.completed(id) {
+                s.readings.schedule_clock(mut cmds)
                 cmds.after(std.time.millis(120000), .UpdateUsage(id))
             }
             if output && s.readings.activity.detail is .Output(_, view_id, .Ready(current, _)) && current == id {

@@ -40,7 +40,9 @@ test "pace is unknown early and predicts exhaustion from elapsed usage" {
     assert pace(10.0, 18000.0, 10800.0) is .Reserve(30)
     assert pace(40.0, 18000.0, 10800.0) is .OnPace
     assert pace(80.0, 18000.0, 10800.0) is .Deficit(40, 1800)
-    assert pace(100.0, 18000.0, 10800.0) is .Exhausted
+    assert pace(100.0, 18000.0, 10800.0) is .Deficit(60, 0)
+    assert pace(100.0, 0.0, 0.0) is .Exhausted
+    assert pace(40.2, 18000.0, 10800.0) is .Deficit(0, _)
 }
 
 test "response timing only accepts the current sample and keeps the previous reading on failure" {
@@ -210,4 +212,21 @@ test "session token counts use compact units" {
     let usage = api.SessionUsage { used: .Some(17000), size: .Some(20000), output_tokens: .Some(12500) }
     add_totals(usage, false, mut rows)
     assert rows[0].value == "17K tokens" && rows[1].value == "3K tokens" && rows[2].value == "12.5K"
+}
+
+test "long limits show local time at the reset, even after the clock changes" {
+    let c = client.local_time.WallClock {}
+    let start = "2026-01-01T00:05:00Z"
+    assert deadline(start, 7200.0, c) == "in 2 hours"
+    assert deadline(start, 86400.0, c) == "Fri 00:05"
+    c.is_24h = false
+    assert deadline(start, 86400.0, c) == "Fri 12:05 AM"
+    assert deadline(start, 129600.0, c) == "Fri 12:05 PM"
+    c.utc_offsets = [
+        client.local_time.UtcOffset { since_ms: 0, seconds: -18000 }
+        client.local_time.UtcOffset { since_ms: 1767312000000, seconds: -14400 }
+    ]
+    assert deadline(start, 86400.0, c) == "Thu 8:05 PM"
+    let deficit = Pace.Deficit(12, 86400)
+    assert deficit.label(start, c) == "12% in deficit · Runs out Thu 8:05 PM"
 }

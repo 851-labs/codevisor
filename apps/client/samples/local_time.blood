@@ -1,0 +1,13 @@
+namespace client.samples
+
+/// Thursday afternoon.
+priv const SAMPLE_NOW_MS: i64 = 1_781_181_000_000
+
+pub layer SampleTime: client.local_time.LocalTime {
+    fn clock() -> client.local_time.WallClock {
+        client.local_time.WallClock {
+            now_ms: SAMPLE_NOW_MS, is_24h: true
+            utc_offsets: [client.local_time.UtcOffset { since_ms: 0, seconds: 7200 }]
+        }
+    }
+}

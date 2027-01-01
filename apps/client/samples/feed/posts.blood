@@ -47,7 +47,7 @@ priv fn post(id: str, root: str, minutes: i64, author: client.feed.posts.Person,
         machine: if author.role is .Agent { machine, .. } { machine.clone() } else {
             client.workspaces.MachineId { text: "laptop" }
         }
-        links: client.feed.posts.find_links(text, everybody), at_ms: FEED_NOW_MS - minutes * MINUTE
+        links: client.feed.posts.find_links(text, everybody), at_ms: SAMPLE_NOW_MS - minutes * MINUTE
     }
 }
 /// A reply to the last post, or to the one called `answers`.
