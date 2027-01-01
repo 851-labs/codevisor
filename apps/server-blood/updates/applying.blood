@@ -3,36 +3,33 @@ namespace server.updates
 priv const APP_ANSWERS_MS: f64 = 30000.0
 priv const LOOK_MS: i64 = 500
 priv const APP_REFUSED: str = "Codevisor couldn't install the update."
-priv const APP_SILENT: str = "Codevisor isn't open on this Mac, so it couldn't install the update. Open Codevisor on this Mac, then try again."
+priv const APP_STOPPED: str = "Codevisor stopped before the update was installed. Try the update again."
 
-pub fn apply(app: server.app.App, wanted: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    if !app.updates.start_applying() { return }
-    app.updates.fail(.None)
-    match try apply_release(app, wanted) {
-        .Ok(is_restarting) => if !is_restarting { app.updates.end_applying() },
-        .Err(thrown) => {
-            app.updates.end_applying()
-            app.updates.fail(.Some(server.values.object().with_text("state", "failed").with_text("message", thrown.message).with_text("at", server.db.now())))
-            fail thrown.clone()
-        },
-    }
+/// Downloads the newest version, while everything goes on as before. Nothing is replaced yet.
+pub fn fetch(app: server.app.App, channel: str) -> Release needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    app.updates.note(.None)
+    let _ = installation(app)?
+    updater(app)?.fetch(channel)?
 }
 
-priv fn apply_release(app: server.app.App, wanted: str) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    let known = checked(app, wanted, false)
-    if !known.info.is_on("updateAvailable") { return false }
-    if is_app_hosted(app) {
-        hand_to_app(app, known.info.said("latestVersion"))?
-        return false
-    }
-    let .Some(updater) = updater_of(app) else { fail server.thrown.Thrown.plain("Self-update is not supported on this platform") }
+/// The chats have come to rest. This server ends, and the guard puts the new one in its place.
+pub fn install(app: server.app.App, fetched: Release) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let here = installation(app)?
-    let release = updater.fetch(known.info.said("channel"))?
-    if here.starter is .Launcher { release = settle_on_windows(release, versions_folder(here.data))? }
+    let release = if here.starter is .Launcher { settle_on_windows(fetched, versions_folder(here.data))? } else { fetched.clone() }
+    let updater = updater(app)?
     updater.prepare(updater.plan(here, release))?
     std.sys.Stdio.eprintln("Leaving Codevisor server ${release.version} to the update guard")
     app.ask_to_stop()
-    true
+}
+
+/// Clients read it with the next look, until an update begins.
+pub fn note_failure(app: server.app.App, reason: str) needs { server.app.AppHost } {
+    app.updates.note(.Some(server.values.object().with_text("state", "failed").with_text("message", reason).with_text("at", server.db.now())))
+}
+
+priv fn updater(app: server.app.App) -> Updater needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let .Some(known) = updater_of(app) else { fail server.thrown.Thrown.plain("Self-update is not supported on this platform") }
+    known.clone()
 }
 
 priv fn installation(app: server.app.App) -> Installation needs { server.app.AppHost } fails { server.thrown.Thrown } {
@@ -42,25 +39,40 @@ priv fn installation(app: server.app.App) -> Installation needs { server.app.App
     Installation { root, data, database, serve_args: given.texts_of("serveArgs"), starter: starter_of(app.settings.logs), process: std.sys.Process.pid().to_u64() }
 }
 
-priv fn hand_to_app(app: server.app.App, version: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    std.sys.Stdio.eprintln("Handing update off to the host macOS app")
-    let path = options(app).said("requestPath")
-    if path == "" { fail server.thrown.Thrown.plain(APP_SILENT.clone()) }
+/// The app fetches the new version, pauses the chats and replaces this server with itself, so this returns only when that
+/// fails or when this server ends.
+pub fn leave_to_app(app: server.app.App, version: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    app.updates.note(.None)
+    std.sys.Stdio.eprintln("Leaving Codevisor $version to the app")
     let asked_at = server.text.now_ms()
+    ask_app(app, version, asked_at)?
+    while !app.is_closing() {
+        // The app removes what it said when it starts again, and what it said long ago doesn't count.
+        let .Some(report) = report_since(app.settings.data, asked_at) else { fail server.thrown.Thrown.plain(APP_STOPPED.clone()) }
+        if report.is_text("state", "failed") { fail server.thrown.Thrown.plain(report.owned("message") ?? APP_REFUSED.clone()) }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+
+/// Returns once the app says something about it.
+priv fn ask_app(app: server.app.App, version: str, asked_at: f64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let path = options(app).said("requestPath")
+    if path == "" { fail server.thrown.Thrown.plain(app_silent()) }
     let request = server.values.object().with_text("version", version).with_text("requestedAt", server.db.now()).with_number("pid", std.sys.Process.pid().to_u64())
     server.files.create_folders(server.files.folder_of(path))?
     server.files.write_privately(path, "${request.to_json()}\n")?
-    loop {
-        if report_since(app.settings.data, asked_at) is .Some(report) {
-            if report.is_text("state", "failed") { fail server.thrown.Thrown.plain(report.owned("message") ?? APP_REFUSED.clone()) }
-            return
-        }
+    while report_since(app.settings.data, asked_at) is .None {
         if server.text.now_ms() - asked_at >= APP_ANSWERS_MS || app.is_closing() {
             server.files.remove_quietly(path)
-            fail server.thrown.Thrown.plain(APP_SILENT.clone())
+            fail server.thrown.Thrown.plain(app_silent())
         }
         std.sys.Clock.sleep(std.time.millis(LOOK_MS))
     }
+}
+
+priv fn app_silent() -> str {
+    let here = if std.os.target() == .MacOs { "this Mac" } else { "this computer" }
+    "Codevisor isn't open on $here, so it couldn't install the update. Open Codevisor on $here, then try again."
 }
 
 priv fn report_since(data: str, asked_at: f64) -> Option<server.values.Value> needs { std.sys.Fs, std.sys.Clock } {

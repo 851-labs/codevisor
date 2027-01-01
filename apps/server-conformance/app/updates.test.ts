@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { bodyId, jsonRequest } from "@codevisor/server/src/test-support.js"
@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { shaped } from "./reading.js"
+import { installRuntime } from "./stand-in-guard.js"
 import { startWithStandIns, temporaryHome, type StandInServer } from "./stand-in-server.js"
 import { failed, offered, openStandInUpdater, type Asked } from "./stand-in-updater.js"
 
@@ -20,8 +21,11 @@ const post = (body?: unknown): RequestInit => ({
 const seen = async ({ server }: StandInServer, path: string): Promise<unknown> =>
   (await jsonRequest(server, path)).body
 
-const withClaude = async (others: ReadonlyArray<string> = []): Promise<StandInServer> => {
-  const stand = await startWithStandIns(["claude", ...others], {}, {})
+const withClaude = async (
+  others: ReadonlyArray<string> = [],
+  settings: Readonly<Record<string, unknown>> = {}
+): Promise<StandInServer> => {
+  const stand = await startWithStandIns(["claude", ...others], settings, {})
   const harness = {
     id: "claude-code",
     name: "Claude Code",
@@ -51,15 +55,6 @@ const openChat = async ({ server, home }: StandInServer, harnessId: string): Pro
 
 const prompt = ({ server }: StandInServer, chat: string, text: string) =>
   jsonRequest(server, `/v1/sessions/${chat}/prompt`, post({ text }))
-
-const installRuntime = (root: string, version: string): string => {
-  mkdirSync(join(root, "bin"), { recursive: true })
-  writeFileSync(join(root, "VERSION"), version)
-  const program = join(root, "bin/codevisor-server")
-  writeFileSync(program, "#!/bin/sh\nexit 1\n")
-  chmodSync(program, 0o755)
-  return program
-}
 
 describe("agent updates", () => {
   it("pauses that agent's chats, runs its updater, then continues them", async () => {
@@ -164,7 +159,7 @@ describe("agent updates", () => {
   })
 })
 
-const boot = async (fetched: (staged: string) => object) => {
+const boot = async (fetched: (staged: string) => object | Promise<object>) => {
   const home = temporaryHome()
   const root = join(home, "installed")
   const program = installRuntime(root, "1.0.0")
@@ -175,7 +170,7 @@ const boot = async (fetched: (staged: string) => object) => {
     return question.what === "fetch" ? fetched(`${root}.fetched/build-42`) : {}
   })
   onTestFinished(updater.quit)
-  const stand = await startWithStandIns([], {
+  const stand = await withClaude([], {
     version: "1.0.0",
     buildNumber: 41,
     updater: { program, serveArgs: ["--port", "1234"], ...updater.settings }
@@ -185,6 +180,40 @@ const boot = async (fetched: (staged: string) => object) => {
 }
 
 describe.skipIf(process.platform === "win32")("server updates without an app", () => {
+  it("lets the chats go on while it downloads, and pauses them for what follows", async () => {
+    const arrived = Promise.withResolvers<void>()
+    const { stand, root, given } = await boot(async (staged) => {
+      await arrived.promise
+      return offered("ready", VERSION, 42, staged)
+    })
+    const chat = await openChat(stand, "claude-code")
+    expect((await prompt(stand, chat, "prompt until cancelled")).status).toBe(202)
+    await vi.waitFor(() => expect(stand.agents.prompts).toHaveLength(1), SLOW)
+    mkdirSync(`${root}.fetched`)
+    writeFileSync(`${root}.fetched/archive.part`, "1234")
+    const fetching = { state: "downloading", offer: { package: { bytes: 16 } } }
+    writeFileSync(`${root}.fetched/fetch.json`, JSON.stringify(fetching))
+
+    await jsonRequest(stand.server, "/v1/update/apply", post())
+    await vi.waitFor(() => expect(given("fetch")).toBeDefined(), SLOW)
+    expect(await seen(stand, "/v1/update")).toMatchObject({
+      lastApply: {
+        state: "installing",
+        message: "Downloading the server update…",
+        progress: 0.25,
+        targetVersion: VERSION
+      }
+    })
+    expect(await seen(stand, "/v1/updates/run")).toMatchObject({ state: "updating" })
+    expect(await seen(stand, "/v1/restart/drain")).toMatchObject({ state: "idle" })
+    expect(stand.agents.cancellations).toHaveLength(0)
+    expect(given("prepare")).toBeUndefined()
+
+    arrived.resolve()
+    await vi.waitFor(() => expect(given("prepare")).toBeDefined(), SLOW)
+    expect(stand.agents.cancellations).toHaveLength(1)
+  })
+
   it("fetches the newer version, leaves the change to the guard and ends", async () => {
     const { stand, root, given } = await boot((staged) => offered("ready", VERSION, 42, staged))
     expect(await seen(stand, "/v1/update?refresh=1")).toMatchObject({

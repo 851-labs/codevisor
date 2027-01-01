@@ -1,6 +1,7 @@
 namespace server.restarts
 
 priv const UPDATE_CHANGED: str = "update.changed"
+priv const PREPARING: str = "Preparing the server update…"
 
 pub fn announce_update(app: server.app.App, checked: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
     let info = with_restart(app, checked)?
@@ -10,11 +11,28 @@ pub fn announce_update(app: server.app.App, checked: server.values.Value) needs 
 }
 
 pub fn with_restart(app: server.app.App, info: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let run = run_of(app)
+    let since = run.batch().started_at
+    if run.is_fetching() {
+        let progress = begun_progress(info, "Downloading the server update…", since)
+        if server.updates.share_fetched(app) is .Some(share) { progress.put("progress", server.values.real(share)) }
+        return info.clone().with("lastApply", progress)
+    }
     let drain = drain_state(app)?
-    if !reports_restart(app, drain) { return info.clone() }
     let applied = info.record("lastApply")
-    if reported_since(applied, drain.said("startedAt")) { return info.clone() }
+    if run.is_with_app() && drain.is_text("state", IDLE) {
+        return if reported_since(applied, since) { info.clone() } else { info.clone().with("lastApply", begun_progress(info, PREPARING, since)) }
+    }
+    if !reports_restart(app, drain) || reported_since(applied, drain.said("startedAt")) { return info.clone() }
     info.clone().with("lastApply", restart_progress(app, info, drain))
+}
+
+priv fn begun_progress(info: server.values.Value, message: str, since: str) -> server.values.Value {
+    server.values.object()
+        .with_text("state", "installing")
+        .with_text("message", message)
+        .with_text("targetVersion", info.said("latestVersion"))
+        .with_text("at", since)
 }
 
 priv fn reports_restart(app: server.app.App, drain: server.values.Value) -> bool { !drain.is_text("state", IDLE) && (!drain.has("harnessIds") || run_of(app).restarts_server()) }
@@ -27,16 +45,18 @@ priv fn reported_since(applied: server.values.Value, started: str) -> bool {
 priv fn restart_progress(app: server.app.App, info: server.values.Value, drain: server.values.Value) -> server.values.Value {
     let updating = run_of(app).current()
     let is_draining = drain.is_text("state", DRAINING) || updating is .Some(_)
-    server.values.object()
+    let progress = server.values.object()
         .with_text("state", if is_draining { DRAINING.clone() } else { "installing" })
         .with_text("message", restart_message(drain, updating))
-        .with_text("targetVersion", info.said("latestVersion"))
         .with_text("at", drain.said("startedAt"))
+    // A newer one can have come out since it was offered.
+    if run_of(app).fetched_release() is .Some(release) { return progress.with_text("targetVersion", release.version).with_number("targetBuildNumber", release.build) }
+    progress.with_text("targetVersion", info.said("latestVersion"))
 }
 
 priv fn restart_message(drain: server.values.Value, updating: Option<str>) -> str {
     if updating is .Some(harness) { return "Updating ${server.catalog.name_of(harness)} first" }
-    if !drain.is_text("state", DRAINING) { return "Preparing the server update…" }
+    if !drain.is_text("state", DRAINING) { return PREPARING.clone() }
     let count = (drain.number_of("remaining") ?? 0.0).to_u64()
     "Pausing ${counted(count, "chat")} for the update"
 }

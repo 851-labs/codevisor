@@ -4,11 +4,11 @@ struct Known { at_ms: f64, info: server.values.Value }
 
 pub linear struct Desk { priv state: std.sync.Shared<std.sync.Mutex<Remembered>> }
 
-priv struct Remembered { checks: Map<str, Known>, failure: Option<server.values.Value>, is_applying: bool }
+priv struct Remembered { checks: Map<str, Known>, failure: Option<server.values.Value> }
 
 priv const LASTS_MS: f64 = 900000.0
 
-pub fn Desk.new() -> Desk { Desk { state: std.sync.Shared.new_mutex(Remembered { checks: std.Map.new<str, Known>(), failure: .None, is_applying: false }) } }
+pub fn Desk.new() -> Desk { Desk { state: std.sync.Shared.new_mutex(Remembered { checks: std.Map.new<str, Known>(), failure: .None }) } }
 
 pub fn Desk.share(desk: Desk) -> Desk { Desk { state: desk.state.share() } }
 
@@ -81,11 +81,7 @@ fn system_name(system: std.os.Os, is_app: bool) -> Option<str> {
     .Some("$name-$processor-${if is_app { "app" } else { "server" }}")
 }
 
-fn Desk.fail(desk: Desk, failure: Option<server.values.Value>) { desk.state.with_mutex({ mut state => { state.failure = failure.clone() } }) }
-
-fn Desk.start_applying(desk: Desk) -> bool { desk.state.with_mutex({ mut state => !std.mem.replace(mut state.is_applying, true) }) }
-
-fn Desk.end_applying(desk: Desk) { desk.state.with_mutex({ mut state => { state.is_applying = false } }) }
+fn Desk.note(desk: Desk, failure: Option<server.values.Value>) { desk.state.with_mutex({ mut state => { state.failure = failure.clone() } }) }
 
 priv fn Desk.known(desk: Desk, channel: str) -> Option<Known> { desk.state.with_mutex({ mut state => if state.checks.lookup(channel) is .Some(known) { Option<Known>.Some(known.clone()) } else { Option<Known>.None } }) }
 
@@ -116,11 +112,8 @@ priv fn with_apply_state(app: server.app.App, info: server.values.Value) -> serv
     if latest is .Some(state) { info.clone().with("lastApply", state.clone()) } else { info.clone() }
 }
 
-/// What the guard says about the last update, until the next one begins.
-priv fn last_change(app: server.app.App) -> Option<server.values.Value> needs { std.sys.Fs } {
-    if app.updates.state.with_mutex({ mut state => state.is_applying }) { return .None }
-    updater_of(app)?.failure()
-}
+/// What the guard says about the last update.
+priv fn last_change(app: server.app.App) -> Option<server.values.Value> needs { std.sys.Fs } { updater_of(app)?.failure() }
 
 priv fn later_state(reported: Option<server.values.Value>, failed: Option<server.values.Value>) -> Option<server.values.Value> {
     let .Some(report) = reported else { return failed.clone() }

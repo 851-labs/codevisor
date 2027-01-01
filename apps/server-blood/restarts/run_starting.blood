@@ -45,14 +45,14 @@ priv fn join_run(app: server.app.App, wanted: server.values.Value) -> server.val
     let adds_nothing = ready.len() == 0 && checked is .None && !wanted.is_on("holdForAppUpdate")
     if adds_nothing && prepared is .Refused { first: refused } { fail refused.clone() }
 
-    let ending = ending_for(wanted, checked)
+    let ending = ending_for(app, wanted, checked)
     let joined = app.restarts.with({ mut state => state.run.join(id, ready, ending) })
     if !joined {
         unprepare(app, ready)
         fail already_running()
     }
     say_run(app)
-    begin_in_background(app, run_of(app).scope())
+    pause_in_background(app)
     started(app, checked)?
 }
 
@@ -64,25 +64,29 @@ priv fn checked_join(app: server.app.App, wanted: server.values.Value, harnesses
 priv fn launch(app: server.app.App, wanted: server.values.Value, checked: Option<Checked>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
     let prepared = prepare(app, wanted.texts_of("harnessIds"))
     let ready = prepared.harnesses()
-    let ending = ending_for(wanted, checked)
+    let ending = ending_for(app, wanted, checked)
     if ready.len() == 0 {
         if ending is .Continue && prepared is .Refused { first: refused } { fail refused.clone() }
         if ending is .RestartServer { .. } {} else { return started(app, checked)? }
     }
 
     let now = server.db.now()
-    let scope = if ready.len() == 0 { all_chats() } else { harness_chats(ready) }
     let batch = Batch { harnesses: ready.clone(), started_at: now.clone() }
-    let queue = Queue { id: server.db.new_id(), batch, pending: ready.clone(), scope: scope.clone(), ending: ending.clone() }
-    let next = Run.Pausing { queue }
+    let next = Run.of(Queue { id: server.db.new_id(), batch, pending: ready.clone(), scope: harness_chats(ready), ending })
     if !claim_run(app, next) {
         unprepare(app, ready)
         if existing_update(run_of(app), wanted) is .Some(active) { return started(app, .Some(active.clone()))? }
         fail already_running()
     }
-    begin_in_background(app, scope)
+    pause_in_background(app)
     app.later(.RunUpdates, server.values.object())
     started(app, checked)?
+}
+
+/// The answer already says how many chats pause. Nothing pauses for a download.
+priv fn pause_in_background(app: server.app.App) needs { server.app.AppHost } {
+    let run = run_of(app)
+    if !run.is_fetching() && run.accepting() is .Some(_) { begin_in_background(app, run.scope()) }
 }
 
 priv fn started(app: server.app.App, checked: Option<Checked>) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
@@ -161,12 +165,12 @@ priv fn check_server(app: server.app.App, channel: str) -> Checked needs { serve
 
 priv fn existing_update(run: Run, wanted: server.values.Value) -> Option<Checked> {
     if !run.is_busy() { return .None }
-    let .RestartServer { channel, info } = run.ending() else { return .None }
-    if !wanted.is_text("serverChannel", channel) { return .None }
+    let .RestartServer { update } = run.ending() else { return .None }
+    if !wanted.is_text("serverChannel", update.channel) { return .None }
     for harness in wanted.texts_of("harnessIds") {
         if !run.batch().harnesses.contains(harness) { return .None }
     }
-    .Some(accepted_release(info, run.is_pausing()))
+    .Some(accepted_release(update.info, run.is_pausing()))
 }
 
 priv fn accepted_release(info: server.values.Value, draining: bool) -> Checked {
@@ -178,8 +182,10 @@ priv fn accepted_release(info: server.values.Value, draining: bool) -> Checked {
     Checked { accepted, info: info.clone() }
 }
 
-priv fn ending_for(wanted: server.values.Value, checked: Option<Checked>) -> Ending {
-    let channel = wanted.said("serverChannel")
-    if checked is .Some(known) && known.accepted.is_on("accepted") { return Ending.RestartServer { channel, info: known.info.clone() } }
+priv fn ending_for(app: server.app.App, wanted: server.values.Value, checked: Option<Checked>) -> Ending {
+    if checked is .Some(known) && known.accepted.is_on("accepted") {
+        let next: Replacement = if server.updates.is_app_hosted(app) { .ByApp } else { .Missing }
+        return .RestartServer { update: Update { channel: wanted.said("serverChannel"), info: known.info.clone(), next } }
+    }
     if wanted.is_on("holdForAppUpdate") { Ending.HoldForApp } else { Ending.Continue }
 }

@@ -5,22 +5,17 @@ import type { UpdateInfo } from "@codevisor/api"
 import type { CodevisorServerUpdater } from "@codevisor/server/src/server-context-types.js"
 
 import { parsed } from "./reading.js"
+import type { StandInHost } from "./stand-in-guard.js"
 import { offered, openStandInUpdater } from "./stand-in-updater.js"
 
 const LOOK_MS = 20
 const NEXT_BUILD = 2
 
-export interface StandInApp {
-  readonly buildNumber: number
-  readonly settings: Readonly<Record<string, unknown>>
-  readonly quit: () => Promise<void>
-}
-
 export const openStandInApp = async (
   updater: CodevisorServerUpdater,
   dataDirectory: string,
   folder: string
-): Promise<StandInApp> => {
+): Promise<StandInHost> => {
   mkdirSync(dataDirectory, { recursive: true })
   const requestPath = join(folder, "update-request.json")
   const statusPath = join(dataDirectory, "app-update-status.json")
@@ -60,6 +55,7 @@ export const openStandInApp = async (
   return {
     buildNumber: installed?.currentBuildNumber ?? NEXT_BUILD - 1,
     settings: { appHosted: true, requestPath, ...program.settings },
+    letGo: () => undefined,
     quit: async () => {
       clearInterval(watching)
       await program.quit()

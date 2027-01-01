@@ -21,6 +21,7 @@ import { pluginSettings } from "./plugin-catalog.js"
 import { withoutInstallers } from "./refusing-installs.js"
 import { removeSoon } from "./removing.js"
 import { openStandInApp } from "./stand-in-app.js"
+import { openStandInGuard, type StandInHost } from "./stand-in-guard.js"
 import { desktopSettings } from "./vnc-desktops.js"
 import { windowsRunner, stopWindowsServer, windowsBoot } from "./windows-runner.js"
 
@@ -75,8 +76,7 @@ const startBlood = async (
   const file = join(folder, "config.json")
   const settings = settingsFor(services, config, runner.socket)
   const boot = process.platform === "win32" ? windowsBoot(config.bootId) : undefined
-  const host =
-    config.updater?.check && (await openStandInApp(config.updater, settings.dataDirectory, folder))
+  const host = config.updater?.check && (await hostFor(config.updater, settings, folder))
   writeFileSync(
     file,
     JSON.stringify({
@@ -95,6 +95,7 @@ const startBlood = async (
   const output = collect(child)
   let port: number | undefined
   const stop = async () => {
+    host?.letGo()
     const status = await stopped(child, port, boot?.bootId)
     await runner.close()
     await host?.quit()
@@ -110,6 +111,15 @@ const startBlood = async (
     throw cause
   }
 }
+
+const hostFor = (
+  updater: NonNullable<CodevisorServerConfig["updater"]>,
+  settings: { readonly dataDirectory: string },
+  folder: string
+): Promise<StandInHost> =>
+  process.env["BLOOD_SERVER_IS_BESIDE_APP"] === "1" || process.platform === "win32"
+    ? openStandInApp(updater, settings.dataDirectory, folder)
+    : openStandInGuard(updater, folder)
 
 const serverCommand = (): readonly [string, ...ReadonlyArray<string>] => {
   const hidden = (process.env["BLOOD_SERVER_HIDES"] ?? "")
