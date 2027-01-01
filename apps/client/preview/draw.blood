@@ -126,7 +126,7 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
                 kit.draw_icon(mut v, "icon", icon, kit.IconStyle { x: 8.0, pt: 16.0, color: p.secondary }, p)
             }
             let font = p.font(.Headline)
-            let used = if g.stage is .Image(_, _, .Mark(_, _, _), _) { 580.0 } else { 412.0 }
+            let used = if g.stage is .Image(_, _, .Mark(_, _, _), _) { 700.0 } else { 412.0 }
             let name = kit.truncate(mut v, item.name, font, std.num.max(40.0, w - used), .Middle)
             v.text("name", name, v.style(ui.Style { font, color: .Some(p.label) }))
             space(mut v)
@@ -220,5 +220,8 @@ priv fn Gallery.tools(
         g.button("redo", "Redo", .RedoMark, "⌘⇧Z", .Redo, p, mut v)
     }
     kit.button(mut v, "cancel", "Cancel", small, p, .Cancel)
+    if g.receiver is .Some(_) {
+        kit.button(mut v, "attach", "Add to Chat", kit.Button { role: .Primary, size: .Small }, p, .Attach)
+    }
     g.button("save", "Save Marked Copy…", .Download, "⌘S", .SaveAs, p, mut v)
 }

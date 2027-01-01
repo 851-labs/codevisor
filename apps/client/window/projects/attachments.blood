@@ -1,0 +1,48 @@
+namespace client.window
+
+fn State.preview_receiver(s: State) -> Option<client.preview.Receiver> {
+    if s.preview.pane() is .Some(key) {
+        for page in s.pages {
+            let .Some((tab, pane, content)) = page.window_content(key) else { continue }
+            let workspace = page.id().text.clone()
+            if content is .Chat { id, .. } {
+                let recipient = client.preview.Recipient.Chat(id.text.clone())
+                return .Some(.Detached { workspace, tab, pane, recipient })
+            }
+            if content is .NewChat { return .Some(.Detached { workspace, tab, pane, recipient: .Side }) }
+        }
+        return .None
+    }
+    if !(s.side is .Code) { return .None }
+    if s.shown is .NewChat { return .Some(.Draft) }
+    let .Some(i) = s.page_index() else { return .None }
+    let .Some(id) = s.pages[i].focused_chat() else { return .None }
+    .Some(.Chat { workspace: s.pages[i].id().text.clone(), chat: id.text.clone() })
+}
+
+fn State.add_preview(mut s: State, to: client.preview.Receiver, move file: ui.Parcel, mut cmds: ui.Cmds<Msg>) {
+    if s.preview_receiver() != .Some(to.clone()) {
+        cmds.alert(ui.Alert.new<Msg>("Chat changed", "Open the picture again in the chat you want to attach it to."))
+        return
+    }
+    let event: Msg = match to {
+        .Draft => .Draft(.Compose(.File(.Dropped([move file]))))
+        .Detached { workspace, tab, pane, recipient } => {
+            let msg = match recipient {
+                .Side => client.contents.Msg.attach_side(move file)
+                .Chat(_) => client.contents.Msg.attach(move file)
+            }
+            let id = client.workspaces.WorkspaceId { text: workspace.clone() }
+            .Page(move id, .Content { tab: tab.clone(), pane, msg: move msg })
+        }
+        .Chat { chat, .. } => {
+            let .Some(i) = s.page_index() else { return }
+            let id = client.workspaces.ChatId { text: chat.clone() }
+            let attachment = client.contents.Msg.attach(move file)
+            let .Some(m) = s.pages[i].chat_message(id, move attachment) else { return }
+            .Page(s.pages[i].id().to_owned(), move m)
+        }
+    }
+    s.on_preview(.Close, mut cmds)
+    s.handle(move event, mut cmds)
+}

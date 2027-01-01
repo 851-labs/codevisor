@@ -3,14 +3,13 @@
 ## Left
 
 - [ ] (L) Seek in a recording on another machine without first fetching the entire recording.
-- [ ] (S) Check a pending attachment, a generated result and a feed post in the live viewer, including a copy arriving from another machine.
+- [ ] (S) Check a generated result and a feed post in the live viewer, including a copy arriving from another machine.
 - [ ] (S) Check Save As, Show in Finder and retry after a refused save with the native file chooser.
 - [ ] (M) Check sharing a remote file on Mac and report failures after choosing a share destination.
 - [ ] (L) Render HTML and open linked images and files relative to the Markdown or HTML document.
 - [ ] (M) Check Quick Look for native documents on Mac and read PDFs without installing extra tools.
 - [ ] (M) Step through a variable-rate recording accurately on Linux. Wait for a usable frame before capture and retry capture failures.
-- [ ] (M) Draw freehand, arrows, rectangles and ovals in color on a real image, undo, redo or cancel. Add a rendered copy to chat without changing the original or carrying marks to the next item.
-- [ ] (M) Mark up and export the selected PDF page or video frame. Make it clear whether I am sending the original, a capture or a marked copy.
+- [ ] (M) Mark up and export a video frame. Distinguish an original, a capture and a marked copy before attaching.
 - [ ] (L) Load a 3D model with its linked resources and motion, move it, capture the chosen view and mark it up. Retry if loading or capture fails.
 
 ## Inspect and annotate
@@ -29,6 +28,8 @@ Download chooses an unused name and leaves existing files alone. Save As is also
 The document viewer uses Page Up and Page Down within a PDF so the arrow keys keep changing attachments. On systems with Poppler, the worker renders one page at a time with `pdfinfo` and `pdftoppm`. Download and Save As keep the original PDF. Copy Page and Mark Up use the selected page. If rendering fails you can still save the file. On Mac, More offers Quick Look and Share after preparing a named local copy.
 
 Show Source and Show Preview switch between Markdown and the reader. HTML currently opens in source view. Text previews are limited to 1 MiB. Larger files are available to download.
+
+Add to Chat puts the selected file in the composer without sending it. In Mark Up it attaches a new PNG of the picture or selected PDF page. Undo, redo and cancel apply only to that view. If the viewer closes or the chat changes while the worker is preparing the PNG, it cannot attach to the next chat.
 
 ## Storage and wire
 
