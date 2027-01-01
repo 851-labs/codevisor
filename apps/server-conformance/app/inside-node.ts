@@ -1,15 +1,19 @@
 import { readFileSync } from "node:fs"
 import { relative } from "node:path"
 
+import { decode } from "@codevisor/api"
+import { Schema } from "effect"
 import type { RunnerTask, RunnerTestCase } from "vitest"
 
-interface Area {
-  readonly tests: Readonly<Record<string, ReadonlyArray<string>>>
-}
+const Listed = Schema.Struct({
+  areas: Schema.Array(
+    Schema.Struct({ tests: Schema.Record(Schema.String, Schema.Array(Schema.String)) })
+  )
+})
 
-const { areas } = JSON.parse(
-  readFileSync(new URL("inside-node.json", import.meta.url), "utf8")
-) as { readonly areas: ReadonlyArray<Area> }
+const { areas } = decode(Listed)(
+  JSON.parse(readFileSync(new URL("inside-node.json", import.meta.url), "utf8"))
+)
 
 const listed = new Map<string, Set<string>>()
 for (const { tests } of areas) {
