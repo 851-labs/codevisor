@@ -3,7 +3,7 @@
 Takes the published app with data in it, lets it update itself to the last Swift version and from there to a small
 stand-in written in Blood that has the same identity, and checks that data, Keychain items and permissions survived. One
 feed offers both versions, as the real one will. It runs only inside a virtual Mac: every script
-and the stand-in itself refuse to start anywhere else.
+and the stand-in itself refuse to start anywhere else. Only the test for servers runs elsewhere.
 
 ## Parts
 
@@ -31,6 +31,13 @@ and the stand-in itself refuse to start anywhere else.
 `CUT_POWER_AT=<state> scripts/case.sh <case> <results>` restarts the Mac without warning as soon as the change gets to
 that state. Programs aren't asked to end, and what is still in memory is lost. Go on with
 `scripts/after-power-cut.sh <case> <results>` once somebody is logged in again.
+
+## A server without the app
+
+`server.test.mjs` takes today's server to the Blood server, back, into a version that doesn't start, and forward again.
+It has its own folder, port and data, and needs no virtual machine on a Mac. On Linux the server is a service of this
+account, so it refuses to start where there is a Codevisor already. `.github/workflows/rehearse-server-update.yml` shows
+how to build both servers and the feed it needs.
 
 ## What to look at
 
