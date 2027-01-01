@@ -4,6 +4,8 @@
 
 ## Windows
 
+[Ten minutes on Windows 11](WINDOWS.md) covers the checks that need a person at the desktop.
+
 Use a Visual Studio 2022 x64 developer shell with the C++ tools, Clang, a Windows SDK, Git for Windows and Node. PowerShell runs `./b` through `b.cmd`. On Windows 11 on Arm, also install the ARM64 C++ libraries. The pinned compiler and development tools use x64 emulation. The client targets ARM64.
 
 To cross-build on x64, use a fresh shell configured by `vcvarsamd64_arm64.bat` and run `./b build client.main --target aarch64-pc-windows-msvc -o build/client-arm64.exe`. Run the tests in the x64 shell.

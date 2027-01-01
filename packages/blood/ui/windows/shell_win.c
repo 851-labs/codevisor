@@ -4495,6 +4495,9 @@ uint64_t blood_ui_poll_live(
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
     BORROW_SHELL(s, host);
     if (!s || !s->gpu) return 0;
+    // A simulated clock can outrun the GPU. Retire previous submissions
+    // before the engine decides whether it can draw this tick.
+    if (stopped_ns) ui_gpu_wait(s->gpu);
     uint64_t pending = ui_gpu_pending_fence(s->gpu, token);
     collect_glass(s);
     return pending;

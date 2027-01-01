@@ -28,7 +28,10 @@ uint64_t blood_ui_move_window(uint64_t host) {
 }
 uint64_t blood_ui_drain(uint64_t host, HostEvent *events, uint64_t cap) {
     BORROW_SHELL(s, host);
-    return s && events && cap ? drain_inbox(s, events, cap) : 0;
+    if (!s || !events || !cap) return 0;
+    if (s->headless && s->gpu) ui_gpu_wait(s->gpu);
+    collect_glass(s);
+    return drain_inbox(s, events, cap);
 }
 uint64_t blood_ui_set_text_spots(uint64_t host, const TextSpot *spots, uint64_t count) {
     BORROW_SHELL(s, host);

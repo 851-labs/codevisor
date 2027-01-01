@@ -113,6 +113,7 @@ bool ui_renderer_upload(UiRenderer *r, UiTextureKey key, const uint8_t *data, ui
 }
 void ui_renderer_release(UiRenderer *r, UiTextureKey key) {}
 uint32_t ui_renderer_glass(UiRenderer *r, UiGlassTurn *turns, uint32_t capacity) { return 0; }
+void ui_renderer_wait(UiRenderer *r) {}
 void ui_renderer_info(UiRenderer *r, UiGpuInfo *info) {
     *info = (UiGpuInfo){.kind = UI_GPU_SOFTWARE, .name = "WARP", .backend = "D3D11"};
 }
