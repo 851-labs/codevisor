@@ -45,3 +45,13 @@ All fields are required JSON integers. Use the positive build number of the proc
 - Write just those five fields to a sibling temporary file and replace the old record atomically. No paths, arguments, output, account or machine names. Honor disabled reporting by purging the file and skipping new writes.
 - On rollback, match the failed launch's build and PID and require the exit time to fall between launch and observation. Ignore missing, malformed, stale or newer-schema records. This prevents a reused PID or a different build from being blamed.
 - Keep this record local. Never attach it or copy PID or exact time to Sentry. A startup error or an existing Blood trap with frames takes precedence. An exit alone cannot identify a faulting function and should never produce a second crash event.
+
+## Trial recorder
+
+The live adapter provides `client.errors.Reports`. Use `note` for named actions and `report` for an unexpected handled failure. Samples provide a silent layer. Native handlers reserve a single private pending file. The first fault wins until the next start. Use `disable` to disarm and remove even a completed record. Normal shutdown discards an empty reservation and leaves a completed report for the next launch.
+
+Build with `--symbols` for the Linux trial. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
+
+The adapter is not yet enabled in distributed builds. The Linux trials used temporary startup hooks, a synthetic build and a loopback listener. They covered a handled failure, a Blood assertion, a native abort and a deliberate stall. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
+
+A scratch server test using a fixture trap produced the expected server version and a readable caller and faulting function. The server sends a source filename and line, omits dist and defaults to stable without a synced channel. Do not copy its frame fields into client reports.

@@ -21,7 +21,7 @@ pub layer Live: client.errors.Reports needs { Native } {
         })
     }
 }
-fn name_for(pc: u32) -> Option<str> needs { Native } {
+priv fn name_for(pc: u32) -> Option<str> needs { Native } {
     let name: [u8; 256] = [0; 256]
     let n = Native.symbol(pc, mut name)
     if n == 0 || n > 256 { return .None }
@@ -29,8 +29,14 @@ fn name_for(pc: u32) -> Option<str> needs { Native } {
 }
 
 /// Only the worker calls this, before arming another capture. Never use a symbol from the pending file.
-pub fn replay(path: str, port: u16, build: Build) needs {
+pub fn replay(path: str, sharing: Sharing, build: Build) needs {
     Native, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
-    deliver(path, .Trial(port), build, { pc => name_for(pc) })
+    deliver(path, sharing, build, { pc => name_for(pc) })
+}
+
+/// Opting out also removes a report already completed by the native handler.
+pub fn disable(path: str) needs { Native, std.sys.Fs } {
+    Native.stop()
+    discard(path)
 }

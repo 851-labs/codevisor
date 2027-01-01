@@ -6,7 +6,7 @@ pub bundle Everything = {
     Search, Browser, Projects, Sandboxes, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
     Terminals, Chats,
     Models, Bodies, Panes, Control, Uploads, Desktops
-    Plugins, Skills, Preferences, Computer, Notifications
+    Plugins, Skills, Preferences, Computer, Notifications, Reports
 }
 
 fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {

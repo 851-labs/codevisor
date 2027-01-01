@@ -14,7 +14,7 @@
 #include <string.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
-#include "../record.h"
+#include "../linux/record.h"
 
 static _Atomic int pending = -1;
 static _Atomic uint64_t steps;

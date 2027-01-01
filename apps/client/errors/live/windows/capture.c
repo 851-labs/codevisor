@@ -3,7 +3,7 @@
 #include <dbghelp.h>
 #include <stdint.h>
 #include <string.h>
-#include "../record.h"
+#include "../linux/record.h"
 
 static HANDLE pending = INVALID_HANDLE_VALUE;
 static LPTOP_LEVEL_EXCEPTION_FILTER previous;

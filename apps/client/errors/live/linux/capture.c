@@ -32,7 +32,7 @@ static int image(struct dl_phdr_info *info, size_t size, void *arg) {
 static _Atomic int pending = -1;
 static _Atomic uint64_t steps;
 static uint64_t build;
-#include "../record.h"
+#include "record.h"
 #include "traps.h"
 static void save_record(int fd, int kind, void *opaque) {
     if (fd >= 0) {

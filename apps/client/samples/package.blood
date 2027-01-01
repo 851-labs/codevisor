@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.control" }
         Dep { name: "client.desktops" }, Dep { name: "rfb" }
+        Dep { name: "client.errors" }
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.projects" }
         Dep { name: "client.sandboxes" }
