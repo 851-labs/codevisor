@@ -17,7 +17,7 @@ const APP_ID = "dev.codevisor.Codevisor"
 const HOME = "usr/lib/codevisor"
 const SERVICE = "usr/lib/systemd/user/codevisor-server.service"
 const ICON_SIZES = [32, 64, 128, 256]
-const TOOLS_FOR_RPM = ["/usr/bin/curl", "/usr/bin/tar", "/usr/bin/gzip"]
+const TOOLS_FOR_RPM = ["/usr/bin/curl", "/usr/bin/git", "/usr/bin/tar", "/usr/bin/gzip"]
 const EMOJI_FOR_RPM = ["google-noto-color-emoji-fonts", "google-noto-emoji-color-fonts", "google-noto-coloremoji-fonts"]
 
 const root = join(import.meta.dirname, "../../../..")
@@ -124,9 +124,9 @@ function configuration() {
       { src: `/${HOME}/codevisor-app`, dst: "/usr/bin/codevisor-app", type: "symlink" }
     ],
     overrides: {
-      deb: { scripts, depends: [...debianPackages, "gstreamer1.0-libav", "curl"], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },
+      deb: { scripts, depends: [...debianPackages, "gstreamer1.0-libav", "curl", "git"], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },
       rpm: { scripts, depends: [...rpmCapabilities, ...TOOLS_FOR_RPM], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", ...EMOJI_FOR_RPM, "gstreamer1-plugin-libav", "gstreamer-plugins-libav"] },
-      archlinux: { scripts: { preremove: scripts.preremove }, depends: [...archPackages, "gst-libav", "noto-fonts-emoji", "curl"] }
+      archlinux: { scripts: { preremove: scripts.preremove }, depends: [...archPackages, "gst-libav", "noto-fonts-emoji", "curl", "git"] }
     },
     deb: { compression: "zstd" },
     rpm: { summary: "Work with coding agents on all your machines", group: "Development/Tools", compression: "zstd" },
