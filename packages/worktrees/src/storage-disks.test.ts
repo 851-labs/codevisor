@@ -65,7 +65,7 @@ describe("listStorageDisks", () => {
         id: "/Volumes/Samsung T7 (2)",
         name: "Samsung T7 (2)",
         kind: "external",
-        folder: "/Volumes/Samsung T7 (2)/codevisor",
+        folder: join("/Volumes/Samsung T7 (2)", "codevisor"),
         freeBytes: 1_000
       }
     ])

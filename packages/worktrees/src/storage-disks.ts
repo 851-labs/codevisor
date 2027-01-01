@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { access, constants, readFile, readdir, readlink, statfs } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, sep } from "node:path"
 import { promisify } from "node:util"
 
 import type { StoragePlace } from "./storage-place.js"
@@ -110,7 +110,7 @@ const isNetworkType = (type: string): boolean => /^(ceph|fuse|nfs)/.test(type)
 const holds = (mount: MountedDisk, root: string): boolean => isInside(root, mount.path)
 
 const isInside = (path: string, folder: string): boolean =>
-  path === folder || path.startsWith(`${folder}/`)
+  path === folder || path.startsWith(`${folder}/`) || path.startsWith(folder + sep)
 
 export const parseMacMounts = (output: string): ReadonlyArray<MountedDisk> =>
   output.split("\n").flatMap((line) => {

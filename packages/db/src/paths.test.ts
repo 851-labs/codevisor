@@ -56,11 +56,11 @@ describe("@codevisor/db", () => {
     expect(scratchWorkspacesRoot()).toBe(join(homedir(), "codevisor", "workspaces.noindex"))
     vi.stubEnv("CODEVISOR_WORKTREES_ROOT", "/tmp/custom-worktrees")
     expect(scratchWorkspacePath("meatball")).toBe(
-      "/tmp/custom-worktrees/workspaces.noindex/meatball"
+      join("/tmp/custom-worktrees", "workspaces.noindex/meatball")
     )
-    expect(isScratchFolder("/tmp/custom-worktrees/workspaces.noindex/meatball")).toBe(true)
-    expect(isScratchFolder("/tmp/custom-worktrees/workspaces/meatball")).toBe(true)
-    expect(isScratchFolder("/tmp/custom-worktrees/bots/meatball")).toBe(false)
+    expect(isScratchFolder(join("/tmp/custom-worktrees", "workspaces.noindex/meatball"))).toBe(true)
+    expect(isScratchFolder(join("/tmp/custom-worktrees", "workspaces/meatball"))).toBe(true)
+    expect(isScratchFolder(join("/tmp/custom-worktrees", "bots/meatball"))).toBe(false)
   })
 
   it("puts new worktrees under a .noindex folder and keeps existing ones where they are", () => {
