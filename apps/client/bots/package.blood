@@ -9,6 +9,7 @@ Package {
         Dep { name: "client.filing", allow_ffi: true }, Dep { name: "client.mascot", allow_ffi: true }
         Dep { name: "client.chats" }
         Dep { name: "client.uploads" }
+        Dep { name: "client.media" }
         Dep { name: "client.answers" }
         Dep { name: "client.bot_projects" }
         Dep { name: "client.bot_order" }

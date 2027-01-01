@@ -65,7 +65,7 @@ test "a bot thread and a hosted agent both cover and uncover the existing split"
         settle_bot_dock(mut d)
         let m = client.workspaces.MachineId { text: "laptop" }
         for (number, title) in [("1", "Thread with Orbit"), ("2", "Inspect Check keyboard navigation")] {
-            if number == "2" { d.click("Orbit, Needs your answer") }
+            if number == "2" { d.click("Orbit, Needs your input") }
             settle_bot_dock(mut d)
             let w = client.workspaces.WorkspaceId { text: "00000000-0000-4000-8000-00000000000$number" }
             let c = ui.Cmds.new<client.bots.Msg>()

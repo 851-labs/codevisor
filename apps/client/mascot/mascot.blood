@@ -38,44 +38,58 @@ pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Act
                 a.line(mut c, x, y, x - sign * 4.0, y + 4.0, 8.0, base)
             }
         } else if asleep {
-            for (x, y, w) in [(74.0f32, 22.0f32, 6.0f32), (82.0, 8.0, 9.0)] {
-                a.line(mut c, x, y, x + w, y, 2.0, ink)
-                a.line(mut c, x + w, y, x, y + w, 2.0, ink)
-                a.line(mut c, x, y + w, x + w, y + w, 2.0, ink)
+            let sleep = ui.Color.mix_srgb(base, ink, 0.26)
+            for (x, y, w) in [(80.0f32, 22.0f32, 6.0f32), (84.0, 7.0, 9.0)] {
+                a.line(mut c, x, y, x + w, y, 3.1, sleep)
+                a.line(mut c, x + w, y, x, y + w, 3.1, sleep)
+                a.line(mut c, x, y + w, x + w, y + w, 3.1, sleep)
             }
         }
     }
     v.decorative()
 }
-/// The outline from bot-mascot's body, mirrored across the eye. Each strip joins the
-/// upper contour to the lower one, including the space between the feet.
+/// Opaque, overlapping round strokes. No shared antialiased edges inside the silhouette.
 priv fn Pose.body(a: Pose, mut c: ui.canvas.Ctx, top: ui.Color, base: ui.Color, ink: ui.Color) {
-    let edge = [
-        (0.0f32, 34.0f32, 78.0f32), (4.0, 34.0, 79.0), (7.0, 34.0, 81.5),
-        (8.5, 34.1, 85.0), (9.5, 34.2, 92.0), (10.0, 34.3, 94.0), (12.0, 34.8, 95.0),
-        (17.0, 37.2, 95.0), (20.0, 40.0, 94.8), (22.4, 44.0, 93.0), (23.5, 47.0, 91.0), (24.0, 51.0, 89.5)
-    ]
-    for sign in [-1.0f32, 1.0] {
-        for i in 1..edge.len() {
-            let (x, y, z) = edge[i - 1]
-            let (u, v, w) = edge[i]
-            let l = 50.0 + sign * x
-            let r = 50.0 + sign * u
-            let left = a.at(l, y)
-            let right = a.at(r, v)
-            let foot = a.at(l, z)
-            let toe = a.at(r, w)
-            c.tri(left, right, foot, top, top, base, 0)
-            c.tri(foot, right, toe, base, top, base, 0)
+    let shade = ui.Color.mix_srgb(base, ink, 0.14)
+    a.line(mut c, 42.0, 50.0, 58.0, 50.0, 34.4, ink)
+    a.line(mut c, 34.0, 50.0, 34.0, 87.0, 18.4, ink)
+    a.line(mut c, 66.0, 50.0, 66.0, 87.0, 18.4, ink)
+    a.line(mut c, 36.0, 68.0, 64.0, 68.0, 22.4, ink)
+    // Round the gap between the feet with the same curve for the rim and the inside shadow.
+    for layer in 0..2 {
+        let edge: f32 = if layer == 0 { 5.0 } else { 3.0 }
+        let tone = if layer == 0 { ink } else { shade }
+        for sign in [-1.0f32, 1.0] {
+            let x = 50.0 + sign * 16.0
+            a.line(mut c, x - 3.0, 90.0, x + 3.0, 90.0, 2.0 * edge + 2.4, tone)
+            for i in 0..9 {
+                let angle = i.to_f32() * 0.19635
+                let end = 50.0 + sign * (11.5 - edge / 2.0) * std.f32.sin(angle)
+                let y = 85.0 - (11.5 - edge / 2.0) * std.f32.cos(angle)
+                a.line(mut c, x, y, end, y, edge, tone)
+            }
         }
-        let x = 50.0 + sign * 24.0
-        a.line(mut c, x, 51.0, x, 89.5, 2.4, ink)
-        for i in 1..edge.len() {
-            let (x, y, z) = edge[i - 1]
-            let (u, v, w) = edge[i]
-            a.line(mut c, 50.0 + sign * x, y, 50.0 + sign * u, v, 2.4, ink)
-            a.line(mut c, 50.0 + sign * x, z, 50.0 + sign * u, w, 2.4, ink)
-        }
+    }
+    for x in [34.0f32, 66.0] { a.line(mut c, x, 50.0, x, 87.0, 14.0, shade) }
+    a.line(mut c, 36.0, 68.0, 64.0, 68.0, 18.0, shade)
+    a.line(mut c, 42.0, 50.0, 58.0, 50.0, 30.0, top)
+    // Follow the shoulder curve, then paint straight across to the sides.
+    let steps: u64 = if a.scale < 0.8 { 20 } else { 52 }
+    for i in 0..steps {
+        let t = i.to_f32() / (steps - 1).to_f32()
+        let y = 38.0 + 35.0 * t
+        let dy = std.num.max(0.0, 50.0 - y)
+        let half = 8.0 + std.f32.sqrt(144.0 - dy * dy)
+        let color = ui.Color.mix_srgb(top, base, 0.70 * t)
+        a.line(mut c, 50.0 - half, y, 50.0 + half, y, 6.0, color)
+    }
+    let sole = ui.Color.mix_srgb(base, shade, 0.45)
+    for x in [34.0f32, 66.0] { a.line(mut c, x - 3.0, 89.0, x + 3.0, 89.0, 7.5, sole) }
+    for i in 0..12 {
+        let t = i.to_f32() / 11.0
+        let y = 73.0 + 13.0 * t
+        let color = ui.Color.mix_srgb(top, base, 0.70 + 0.30 * t)
+        for x in [34.0f32, 66.0] { a.line(mut c, x, y, x, y + 0.2, 13.9, color) }
     }
 }
 
@@ -118,8 +132,12 @@ priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color)
     let red = ui.Color.from_rgb(0xf34a58, 1.0)
     match b.hat {
         "antennae" => {
-            a.line(mut c, 50.0, 34.0, 50.0, 17.0, 4.0, ink)
-            a.line(mut c, 50.0, 16.0, 51.0, 16.0, 10.0, ink)
+            let (color, _) = palette(b.color)
+            let tip = ui.Color.from_rgb(color, 1.0)
+            a.line(mut c, 50.0, 34.0, 50.0, 21.0, 5.0, ink)
+            a.line(mut c, 50.0, 34.0, 50.0, 21.0, 2.0, tip)
+            a.line(mut c, 50.0, 20.0, 50.2, 20.0, 10.0, ink)
+            a.line(mut c, 50.0, 20.0, 50.2, 20.0, 6.0, tip)
         }
         "crown" => {
             for x in [32.0f32, 50.0, 68.0] {
@@ -160,7 +178,8 @@ priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color)
                 a.line(mut c, 84.0, 24.0, 77.0, 34.0, 9.0, color)
             }
         }
-        "beanie" | "hardhat" | "propeller" | "beret" | "chef" | "sailor" | "pumpkin" => {
+        "beanie" => a.beanie(mut c, fabric, ink)
+        "hardhat" | "propeller" | "beret" | "chef" | "sailor" | "pumpkin" => {
             let color = match b.hat {
                 "hardhat" => gold, "chef" | "sailor" => ui.Color.from_rgb(0xffffff, 1.0)
                 "pumpkin" => ui.Color.from_rgb(0xff8125, 1.0), _ => fabric
@@ -168,7 +187,6 @@ priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color)
             a.line(mut c, 40.0, 24.0, 60.0, 24.0, 28.0, color)
             a.line(mut c, 24.0, 34.0, 76.0, 34.0, 10.0, ui.Color.mix_srgb(color, ink, 0.3))
             match b.hat {
-                "beanie" => a.line(mut c, 50.0, 10.0, 51.0, 10.0, 13.0, fabric)
                 "propeller" => a.line(mut c, 32.0, 7.0, 68.0, 7.0, 5.0, red)
                 "hardhat" => a.line(mut c, 50.0, 12.0, 50.0, 27.0, 8.0, ui.Color.from_rgb(0xffdf86, 1.0))
                 "beret" => a.line(mut c, 24.0, 22.0, 60.0, 16.0, 21.0, fabric)
@@ -182,6 +200,35 @@ priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color)
             }
         }
         _ => {}
+    }
+}
+
+priv fn Pose.beanie(a: Pose, mut c: ui.canvas.Ctx, fabric: ui.Color, ink: ui.Color) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let light = ui.Color.mix_srgb(fabric, white, 0.40)
+    let dark = ui.Color.mix_srgb(fabric, ink, 0.24)
+    a.line(mut c, 50.0, 10.0, 50.2, 10.0, 12.8, ink)
+    a.line(mut c, 50.0, 10.0, 50.2, 10.0, 8.5, light)
+    for pass in 0..2 {
+        let outline = pass == 0
+        let width: f32 = if outline { 8.0 } else { 4.0 }
+        let count: u64 = if a.scale < 0.8 { 11 } else { 22 }
+        for i in 0..count {
+            let angle = 1.570796 * i.to_f32() / (count - 1).to_f32()
+            let t = 1.0 - std.f32.cos(angle)
+            let x = 20.0 * std.f32.sin(angle)
+            let y = 15.0 + 13.0 * t
+            let color = if outline { ink } else { ui.Color.mix_srgb(light, fabric, t) }
+            a.line(mut c, 49.9 - x, y, 50.1 + x, y, width, color)
+        }
+    }
+    for y in [31.0f32, 35.0] { a.line(mut c, 26.5, y, 73.5, y, 8.0, ink) }
+    for y in [31.0f32, 33.0, 35.0] { a.line(mut c, 26.5, y, 73.5, y, 4.0, fabric) }
+    if a.scale >= 0.6 {
+        for i in 0..14 {
+            let x = 27.25 + i.to_f32() * 3.5
+            a.line(mut c, x, 30.8, x, 35.2, 1.0, dark)
+        }
     }
 }
 
@@ -229,7 +276,7 @@ pub fn swatch(id: str, fallback: ui.Color) -> ui.Color {
         "olive" => 0x6B7449
         "tan" => 0xB89263
         "grey" => 0x9198A6
-        "sunny" => 0x4A6FA8
+        "sunny" => 0x4F73EB
         "mint" => 0x4A6FA8
         "lilac" => 0x4A6FA8
         "bubblegum" => 0x4A6FA8

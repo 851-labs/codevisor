@@ -46,7 +46,7 @@ fn note_answer(mut all: Vec<Outgoing>, prompt: str, answer: Result<api.PromptAcc
 fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
     let before = std.mem.take(mut all)
     for q in queue {
-        let attachments = files_of(q.attachments)
+        let attachments = client.chats.files_of(q.attachments)
         if q.attachments is .None && index_in(before, q.id) is .Some(i) {
             attachments = before[i].prompt.attachments.clone()
         }

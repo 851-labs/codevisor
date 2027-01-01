@@ -42,9 +42,27 @@ fn History.page<T>(
     let .Waiting(ticket, query) = h.read else { return }
     if ticket != id { return }
     let earlier = h.messages.is_empty() || !items.is_empty() && sequence(items[0]) <= sequence(h.messages[0])
-    let extend = earlier || query is .Before(_)
+    // The newest page can start beyond the cached tail. Fetch backwards to that tail
+    // before treating the oldest cached message as the next pagination boundary.
+    let next: Option<i64> = .None
+    if more && !earlier && !items.is_empty() {
+        let first = sequence(items[0])
+        let advances = match query { .Latest => true, .Before(bound) => first < bound }
+        if advances { next = .Some(first) }
+    }
     for item in move items { h.insert(move item, sequence) }
-    if extend {
+    if next is .Some(first) {
+        let i = h.messages.find_index({ m => sequence(m) >= first }) ?? 0
+        while i > 0 {
+            let boundary = sequence(h.messages[i])
+            if sequence(h.messages[i - 1]) + 1 < boundary {
+                h.read = .Queued(.Before(boundary))
+                return
+            }
+            i -= 1
+        }
+    }
+    if earlier || query is .Before(_) {
         h.cursor = if more && !h.messages.is_empty() { .Older(sequence(h.messages[0])) } else { .End }
     }
     h.read = .Ready
