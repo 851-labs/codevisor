@@ -101,7 +101,10 @@ fn State.hear(mut s: State, move e: client.models.Event) {
         let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
         if move e.answer is .Catalog(result) {
             match move result {
-                .Err(why) => d.catalog = .Failed(why.message())
+                .Err(why) => {
+                    let .Loading(_, last) = std.mem.replace(mut d.catalog, .Empty) else { return }
+                    d.catalog = .Failed(why.message(), move last)
+                }
                 .Ok(all) => d.receive(move all)
             }
         }
@@ -231,8 +234,8 @@ fn apply_confirmation(mut h: client.models.Harness, move confirmation: client.mo
     }
 }
 
-fn parameters(h: client.models.Harness, mut menu: ui.Menu<Msg>) {
-    if h.options.any({ o => o.id is .Config("model") && !o.choices.is_empty() }) {
+fn parameters(h: client.models.Harness, mut menu: ui.Menu<Msg>, include_models: bool = false) {
+    if include_models || h.options.any({ o => o.id is .Config("model") && !o.choices.is_empty() }) {
         menu.item("Search models…", .Search(.Open(.Config("model"))))
     }
     let rows: u64 = 0

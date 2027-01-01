@@ -42,7 +42,7 @@ fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 priv fn State.notice(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let enabled = s.picker is .Refused(_, _) | .Failed(_)
-        || s.picker is .Draft(d) && !(d.catalog is .Loading(_, _))
+        || s.picker is .Draft(d) && !(d.catalog is .Loading(_, _) | .Recheck(_))
     let label = kit.GhostLabel { icon_width: 0.0, leading: 6.0, trailing: 6.0, metrics: p.metrics }
     let w = std.num.min(room, label.width(mut v, s.picker_title))
     kit.ghost_button(mut v, "models", w, SIDE, p.ghost_colors(enabled)) { mut v, style =>

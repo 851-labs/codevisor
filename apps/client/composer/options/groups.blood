@@ -1,0 +1,42 @@
+namespace client.composer
+
+/// A model value alone is not unique. The menu returns an opaque row id,
+/// which we match against the current catalog before changing either choice.
+priv fn row_id(harness: str, model: str) -> str { "${harness.len()}-$harness$model" }
+
+fn draft_models(all: Vec<client.models.Harness>, selected: u64) -> Option<(str, kit.ComboMenu)> {
+    let menu = kit.ComboMenu { options: [], selected: "" }
+    for h in all {
+        for opt in h.options {
+            if !(opt.id is .Config("model")) { continue }
+            for item in opt.choices {
+                let id = row_id(h.id, item.value)
+                if h.id == all[selected].id && item.value == opt.current { menu.selected = id.clone() }
+                let section = if item.group.is_empty() { h.title.clone() } else { "${h.title} · ${item.group}" }
+                menu.options.push(kit.ComboOption {
+                    id, title: item.title.clone(), section
+                    keywords: "${h.title} ${h.id} ${item.group} ${item.value}"
+                })
+            }
+        }
+    }
+    if menu.options.is_empty() { return .None }
+    .Some(("Search models", move menu))
+}
+fn State.pick_model_row(mut s: State, id: str) {
+    let .Draft(d) = s.picker else { return }
+    let .Ready { all, .. } = d.catalog else { return }
+    for h in all {
+        for opt in h.options {
+            if !(opt.id is .Config("model")) { continue }
+            for item in opt.choices {
+                if row_id(h.id, item.value) != id { continue }
+                let model = item.value.clone()
+                let harness = h.id.clone()
+                s.pick_draft(.Harness(move harness))
+                s.choose(.Config("model"), model)
+                return
+            }
+        }
+    }
+}

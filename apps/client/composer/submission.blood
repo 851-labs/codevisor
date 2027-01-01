@@ -38,9 +38,9 @@ fn State.submission(s: State, a: Availability) -> Submission {
     }
     if s.picker is .Draft(d) {
         match d.catalog {
-            .Failed(_) => return .NoHarness
+            .Failed(_, _) => return .NoHarness
             .Empty => return if d.sign_ins.is_empty() { .NoHarness } else { .SignIn }
-            .Loading(_, _) => return .ConnectingHarness
+            .Recheck(_) | .Loading(_, _) => return .ConnectingHarness
             .Ready { all, selected } => {
                 for opt in all[selected].options {
                     if opt.id is .Config("model") && !opt.choices.is_empty()
