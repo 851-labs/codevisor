@@ -4,6 +4,7 @@ namespace client.composer
 enum Preview { Small, Large }
 
 pub struct State {
+    priv tips: kit.TooltipState = kit.TooltipState.new()
     priv sync: DraftSync = .First
     priv search: Search = .Closed
     priv restored: Option<SavedSelection> = .None
@@ -31,9 +32,10 @@ pub struct State {
     priv picker_title: str = ""
     priv field: ui.Id = ui.Id.none()
 }
-@derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running, Updating }
+@derive(Copy, Eq, Show) pub enum Availability { Unavailable, Blocked(Destination), Ready, Running, Updating }
 fn Availability.can_change_goal(a: Availability) -> bool { a is .Ready | .Running }
 pub enum Msg {
+    Tip(kit.TooltipMsg)
     Search(SearchMsg)
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
@@ -63,6 +65,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         s.sync = .Changed
     }
     match move m {
+        .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
         .CheckSession(id) => s.session = .Checking(id)
         .Located(place) => {
             s.location = place
@@ -132,10 +135,9 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
     .None
 }
 priv fn State.submit(mut s: State, availability: Availability) -> Option<Out> {
+    if !(s.submission(availability) is .Send) { return .None }
     if s.editing_goal() { s.save_goal(availability); return .None }
-    if availability == .Unavailable || s.composing() { return .None }
     let text = std.text.trim(s.editor.text)
-    if text.is_empty() && s.files.is_empty() { return .None }
     let files: Vec<client.chats.Attachment> = []
     for f in s.files {
         let .Ready(_, file) = f.stage else { return .None }

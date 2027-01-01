@@ -85,7 +85,12 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.scope("settings", { (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut v =>
                 settings.draw(ui.Size { w, h }, p, mut v)
             }
-            s.draw_layers(ui.Size { w, h }, p, mut v)
+            if s.shown is .NewChat && !(s.side is .Bots) && !s.shows_feed() {
+            v.scope("draft tips", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
+                s.draft.draw_tips(p, mut v)
+            }
+        }
+        s.draw_layers(ui.Size { w, h }, p, mut v)
             v.scope("disk-permission", { (move m: client.welcome.DiskMsg) -> Msg => .Disk(move m) }) { mut v =>
                 s.launch.disk.draw(s.chosen.device, p, mut v)
             }
@@ -142,6 +147,11 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         if s.side is .Bots {
             v.scope("bot sheet", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
                 s.bots.draw_editor(s.known, p, mut v)
+            }
+        }
+        if s.shown is .NewChat && !(s.side is .Bots) && !s.shows_feed() {
+            v.scope("draft tips", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
+                s.draft.draw_tips(p, mut v)
             }
         }
         s.draw_layers(ui.Size { w, h }, p, mut v)

@@ -48,6 +48,11 @@ priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
 }
 
 pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s is .Side(part) {
+        v.scope("side", { (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut v =>
+            part.draw_tips(p, mut v)
+        }
+    }
     if s is .Simulator(part) {
         v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
             part.draw_picker(p, mut v)
