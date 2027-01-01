@@ -10,6 +10,7 @@ pub enum Msg {
     /// The keyboard goes from the search or the list to the page.
     EnterPage
     Form(form.Msg<pages.Msg>)
+    AccountSheet(kit.DialogMsg)
     SkillSheet(kit.DialogMsg)
     SandboxSheet(kit.DialogMsg)
     Go(places.Link)
@@ -31,6 +32,7 @@ pub struct State {
     /// What `place` has on it now, so that `draw` only shows it.
     priv page: rows.Page<pages.Msg>
     priv form: form.State
+    priv account: AccountLayer = .Closed
     priv skill: SkillLayer = .Closed
     priv sandbox: SandboxLayer = .Closed
     priv list: kit.navigation.State
@@ -83,6 +85,7 @@ pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     }
     s.title = pages.title(s.place, known)
     s.form.follow(s.page)
+    s.update_account(known)
     s.find_again(known)
     s.apply_list(known, now)
 }

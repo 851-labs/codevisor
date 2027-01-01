@@ -116,11 +116,9 @@ fn AccountDraft.submit_with(mut d: AccountDraft, entered: Vec<str>) -> PluginTas
     .Queued(.SignIn(d.server.clone(), login))
 }
 fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
-    let title = if d.mode is .New(_) { "Add Account" } else { "Edit Account" }
-    let group = section(title, [
-        client.settings.rows.Row.field("label", "Account label", d.label, Msg.Plugin(.Answer("")))
-            .about("Optional. Use a name that distinguishes this account.")
-    ])
+    let label = row("label", "Name", .Field { value: d.label.clone(), prompt: "Optional", msg: .Plugin(.Answer("")) })
+    let group = section("", [])
+    if d.setup is .Guide(_, _) { group = section("Add Account", [label.clone()]) }
     let action = if d.spec.oauth is .Some(_) { "Sign In" } else { "Save" }
     if d.setup is .Guide(guide, index) {
         let step = guide.steps[index]
@@ -158,6 +156,7 @@ fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
             done: "Save", msg: .Plugin(.Submit)
         }).about(f.help ?? ""))
     }
+    if d.setup is .Form { return page_of([section("", [move label]), move group]) }
     group.buttons = [
         plug_button("Cancel", .Ask(.Accounts(d.server.clone())))
         plug_button(action, .Submit)
@@ -351,4 +350,43 @@ fn Hooks.rows(hooks: Hooks, account: str, mut group: client.settings.rows.Sectio
 fn Resume.changed(resume: Resume, current: api.PluginAccount) -> bool {
     if resume is .Form(d) && d.mode is .Existing(previous) { return previous != current }
     true
+}
+
+fn Plugins.begin_account(
+    mut p: Plugins, server: str, mode: client.workspaces.AccountMode, spec: api.PluginAccountSpec
+) {
+    let draft = account_draft(server, mode, spec)
+    if mode is .New(_) && spec.oauth is .Some(_) && spec.fields.is_empty() {
+        p.task = draft.submit_account()
+    } else if mode is .New(_) && spec.guide is .Some(_) { p.task = .Queued(.Guide(server.clone())) }
+    p.screen = .Account(move draft)
+}
+
+pub enum AccountDialog {
+    Install { id: str, title: str, detail: str, action: str }
+    Editing { server: str, title: str, action: str, complete: bool }
+    Waiting
+}
+pub fn Plugins.account_dialog(
+    p: Plugins, pending: Option<(str, str)>, entered: Vec<str>
+) -> Option<AccountDialog> {
+    if p.screen is .Entry(item, .Inspect) && item.accounts is .Some(spec) && !p.has_entry(item.id) {
+        if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
+        return .Some(.Install {
+            id: item.id.clone(), title: item.name.clone(), detail: item.description.clone(), action: add_title(spec)
+        })
+    }
+    let .Account(d) = p.screen else { return .None }
+    if !(d.setup is .Form) { return .None }
+    if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
+    let draft = d.clone()
+    if pending is .Some((key, value)) && !key.is_empty() { draft.answers.set(key, value) }
+    let complete = draft.submit_with(entered) is .Queued(_)
+    let title = if d.mode is .New(_) { "Add Account" } else { "Edit Account" }
+    let action = if d.spec.oauth is .Some(_) { "Sign In" } else if d.mode is .New(_) { "Add" } else { "Save" }
+    .Some(.Editing { server: d.server.clone(), title, action, complete })
+}
+pub fn plugin_background(k: Known) -> client.settings.rows.Page<Msg> {
+    let p = k.plugins
+    if p.machine(k.machines) is .Some(m) { installed(p, m, k.machines) } else { page_of([]) }
 }

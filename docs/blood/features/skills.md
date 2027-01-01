@@ -40,3 +40,13 @@ Related Swift tests include [ServerComposerSkill](../../../packages/swift/Codevi
 The library uses the local machine, as in Swift. A failed save leaves the editor open with the draft intact. Import keeps the selected directories on failure and excludes installed entries even after Select All. The library explains why an agent’s picker may have different choices.
 
 A possible addition beyond Swift is a folder picker that imports ordinary directories containing SKILL.md. Today the server treats a local path as a Git source. Plain folders would need a separate local import path that preserves supporting files and skips links outside the chosen directory.
+
+## Left
+
+- [ ] (S) Browse a long library or an empty one with the Swift book and action icons and see loading, offline and retry states.
+- [ ] (S) Create a skill and edit the whole file with monospaced text and expanding description fields. waits for client-look
+- [ ] (S) Import from a repository or website, go back, select some or all new skills and recover from an empty or failed search in the same sheet layout.
+- [ ] (M) Pick skills with the right invocation prefix in drafts and live chats, combining built-in, project, personal, plugin and shared skills without invalid entries or duplicate names. waits for client-composer
+- [ ] (M) See the library and chat picker refresh after changes to an agent or after adding or removing a skill on another machine.
+- [ ] (S) Confirm removal across devices and see malformed files flagged in the list.
+- [ ] (M) Keep the current chat’s skill choices on an older server or in a placeholder project. waits for client-composer
