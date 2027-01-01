@@ -5,6 +5,7 @@ namespace client.window
 priv const MIN_TITLE_WIDTH: f32 = 24.0
 
 fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let p = p.on_frame()
     let side = p.metrics.toolbar_control_height
     let y = (kit.TOOLBAR_HEIGHT - side) / 2.0
     let (left, right) = v.look().caption_insets()

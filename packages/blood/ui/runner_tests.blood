@@ -231,6 +231,25 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
         r.close()
     }
 }
+@tag("live") test "A window that opens again has the keyboard where it was, and a new one has it nowhere" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([ONE, TWO])
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        post(r, ONE, ui.engine.EV_KEY, 0, 9, 0)
+        assert turns(mut r, mut s, 2)
+        let press = ui.key("root").child("press")
+        assert r.scene(ONE) is .Some(one) && one.focused() == press
+        for id in [ONE, TWO] { post(r, id, ui.engine.EV_QUIT, 0, 0, 0) }
+        s.life = .Dock
+        assert turns(mut r, mut s, 3) && r.count() == 0
+        s.open.append_copy([ONE, TWO])
+        assert turns(mut r, mut s, 6)
+        assert r.scene(ONE) is .Some(one) && one.focused() == press
+        assert r.scene(TWO) is .Some(two) && two.focused().is_none()
+        r.close()
+    }
+}
 @tag("live") test "The app may keep a window that the person wants to close" {
     provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE])

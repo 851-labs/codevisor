@@ -320,7 +320,7 @@ priv fn DevTools.is_blocked(mut k: DevTools, act: dev_tools.script.Action, nativ
         .Event { kind, .. } => !(kind == ui.engine.EV_MOVE || kind == ui.engine.EV_UP)
         .PressLabel { down, .. } => down
         .PickMenuItem { .. } | .ChooseFile { .. } | .Settle | .Screenshot { .. } | .Mark { .. } | .ResizeWindow { .. }
-        | .ClickDock | .ChooseCommand { .. } | .Quit => return false
+        | .Show(_) | .ClickDock | .ChooseCommand { .. } | .Quit => return false
     }
     if native is .None { return false }
     if begins { k.report_error("a menu or a dialog is open: see the tree, and answer it with pick or choose") }
@@ -490,6 +490,10 @@ priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u
                 }
                 post(host, ui.engine.EV_RESIZE, 0, is_w.to_i32() * 16, is_h.to_i32() * 16)
                 posted = true
+            }
+            .Show(depth) => {
+                let is_front = depth is .Front
+                w.set_look(ui.Look { key: is_front, active: is_front, ..w.slab.v.look })
             }
             .ClickDock => {
                 // macOS shows a window that is only covered or minimized by itself.

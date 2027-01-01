@@ -625,14 +625,19 @@ static void run_popup(void) {
 }
 
 static uint64_t g_zoom_host;
+static SEL g_zoom_how;
 
 // The app asks for it in its own turn. The next poll zooms, on AppKit's stack, from which the app gets its time back.
-static void zoom_later(uint64_t host) { g_zoom_host = host; }
+static void zoom_later(uint64_t host, SEL how) {
+    g_zoom_host = host;
+    g_zoom_how = how;
+}
 
 static void run_zoom(void) {
     uint64_t host = g_zoom_host;
     g_zoom_host = 0uLL;
-    if (host != 0uLL) [host_window(host) performZoom:nil];
+    NSWindow *win = host != 0uLL ? host_window(host) : nil;
+    if (win) [NSApp sendAction:g_zoom_how to:win from:nil];
 }
 
 // The pointer moved while the menu had it.

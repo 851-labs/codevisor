@@ -105,6 +105,12 @@ test "a step can be for the window beside the main one" {
         && wrong_line("0 size 2 2") == 1
 }
 
+test "a window can look as if another app were in front" {
+    let s = steps("1 behind\n2 front")
+    assert s[0].action == dev_tools.script.Action.Show(.Behind) && s[1].action == dev_tools.script.Action.Show(.Front)
+    assert wrong_line("1 side behind") == 1
+}
+
 test "an item of a menu is picked by its number" {
     assert steps("1 pick 2")[0].action == dev_tools.script.Action.PickMenuItem { item: 2 }
     assert wrong_line("1 pick") == 1 && wrong_line("1 pick -1") == 1

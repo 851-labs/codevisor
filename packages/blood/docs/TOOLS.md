@@ -75,6 +75,8 @@ window main 1280x820
 
 On Windows, `ctrl`, `alt` and `win` mean the physical keys, including with `hold` and `with`. The same script can say `cmd` and `opt` everywhere for the primary shortcut key and Option or Alt.
 
+`do behind` shows how the window looks while another app is in front, and `do front` takes that back.
+
 An app can go on without a window, in the Dock or in the menu bar. The tree says so, with the alert that then stands alone. `do dock` clicks it in the Dock, `do 'menu View > Zoom In'` chooses in the menu bar, and `do 'item Quit Codevisor'` in the menu of its own item. `./b drive menus` prints both menus with their keys.
 
 `film` records what these actions do as an MP4 with 60 frames a second, and writes `toggle.png` beside it: up to twelve of its frames side by side, for whoever can't watch a film. It prints the time of each. `--more 2` goes on for two seconds after the last action, for what comes from a server or never rests. While it films, the app's clocks move by one frame of the film at a time, so the film is smooth and has every frame, however busy the Mac is. It says nothing about speed: that is what `./b speed` is for. A film takes a minute at most. The Mac uses its own encoder and Windows uses Media Foundation.
