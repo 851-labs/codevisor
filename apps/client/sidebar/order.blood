@@ -1,0 +1,76 @@
+namespace client.sidebar
+
+/// The two neighbors in display order, skipping disclosures, tabs and the moving workspace itself.
+priv fn State.neighbors(
+    s: State, key: client.workspaces.WorkspaceId, parent: Option<str>, before: Option<str>
+) -> (Option<client.workspaces.WorkspaceId>, Option<client.workspaces.WorkspaceId>) {
+    let lower: Option<client.workspaces.WorkspaceId> = .None
+    for row in s.list.items() {
+        if row.parent != parent { continue }
+        let .Some(.Workspace(id)) = Selection.of_row(row.id) else { continue }
+        if id == key { continue }
+        if before == .Some(row.id.clone()) { return (lower, .Some(id.clone())) }
+        lower = .Some(id.clone())
+    }
+    (lower, .None)
+}
+
+fn State.place(
+    mut s: State, key: client.workspaces.WorkspaceId, parent: Option<str>, before: Option<str>,
+    known: client.workspaces.Snapshot
+) {
+    let w = known.workspace(key) ?? return
+    if s.busy(key) || s.family.quiet.contains(key) { return }
+    let (left, right) = s.neighbors(key, parent, before)
+    if left.is_none() && right.is_none() { return }
+    let lower = if left is .Some(id) && known.workspace(id) is .Some(row) { row.position.clone() } else { "" }
+    let upper = if right is .Some(id) && known.workspace(id) is .Some(row) { row.position.clone() } else { "" }
+    let position = client.bot_order.between(lower, upper, key.text) ?? return
+    s.begin(known, edit(w, .Order { position, revision: w.revision }))
+}
+
+fn State.move_menu(s: State, key: str, mut menu: ui.Menu<Msg>) {
+    let row = s.list.item(key) ?? return
+    let siblings: Vec<str> = []
+    for item in s.list.items() {
+        if item.parent != row.parent || !(Selection.of_row(item.id) is .Some(.Workspace(_))) { continue }
+        siblings.push(item.id.clone())
+    }
+    let i = siblings.find_index({ id => id == key }) ?? return
+    if i > 0 { menu.item("Move Up", .Move(key.clone(), .Some(siblings[i - 1].clone()))) }
+    if i + 1 < siblings.len() {
+        let before: Option<str> = if i + 2 < siblings.len() { .Some(siblings[i + 2].clone()) } else { .None }
+        menu.item("Move Down", .Move(key.clone(), move before))
+    }
+}
+
+test "the proposed position uses the visible gap and the revision supplied by the machine" {
+    let machine = client.workspaces.MachineId { text: "m" }
+    let known = client.workspaces.Snapshot {
+        machines: [client.workspaces.Machine { id: machine.clone(), name: "Desktop", kind: .Server, reach: .Online }]
+    }
+    for i in 1..4 {
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: "00000000-0000-4000-8000-00000000000$i" }
+            title: "Work $i", machine: machine.clone(), position: "ffffffffffff${i}8", revision: .Some(8)
+        })
+    }
+    let s = State.new()
+    s.show(known, .NewChat, 0)
+    let key = known.workspaces[2].id.clone()
+    let before = Selection.Workspace(known.workspaces[1].id.clone()).row_id()
+    s.place(key, .None, .Some(before.clone()), known)
+    assert s.saving.len() == 1
+    let c = s.saving[0].change().to_owned()
+    assert c.edit is .Order { revision: .Some(8), position } && position > "ffffffffffff18" && position < "ffffffffffff28"
+    s.show(known, .NewChat, 0)
+    assert s.list.items()[2].title == "Work 3"
+    assert known.workspaces[1].title == "Work 2"
+}
+
+test "a section accepts a gap between rows as well as a drop on its title" {
+    let s = State.new()
+    s.groups.names.push(("0", "notes", "Notes"))
+    s.show(client.workspaces.Snapshot {}, .NewChat, 0)
+    assert s.list.item("section:notes") is .Some(row) && row.drop_policy is .Reorder
+}

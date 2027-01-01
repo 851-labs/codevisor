@@ -63,7 +63,7 @@ fn collect_workspaces(
         }
         let item = client.workspaces.Workspace {
             root: move root, repository, harness, main_chat
-            position: w.sidebar_position.clone() ?? "", revision: w.sidebar_order_revision
+            position: position_of(w), revision: w.sidebar_order_revision
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs
         }
@@ -143,12 +143,15 @@ priv const LATEST_MS: i64 = 0xffffffffffff
 /// Text that sorts as the sidebar shows it. A server gives one to each workspace. One from before that stands by when
 /// it was made.
 priv fn sidebar_position(w: api.Workspace) -> str {
-    if w.sidebar_position is .Some(given) && !given.is_empty() { return "$given ${w.id}" }
+    "${position_of(w)} ${w.id}"
+}
+priv fn position_of(w: api.Workspace) -> str {
+    if w.sidebar_position is .Some(given) && !given.is_empty() { return given.clone() }
     let made = std.time.parse_rfc3339(w.created_at) catch { _ => std.time.Timestamp { ns: 0 } }
     let left = (LATEST_MS - std.num.clamp(made.ns / 1_000_000, 0, LATEST_MS)).to_u64()
     let digits = std.bytes.Bytes.new()
     digits.push_hex(left, 12, .Lower)
-    "${std.bytes.to_str(digits.view_of()) ?? ""}8 ${w.id}"
+    "${std.bytes.to_str(digits.view_of()) ?? ""}8"
 }
 
 fn bot_sessions(

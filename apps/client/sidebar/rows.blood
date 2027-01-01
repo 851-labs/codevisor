@@ -43,7 +43,11 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
             headings.push(machine_row(m, s.folded.contains(.Machine(m.id.clone()))))
         }
     }
-    for i in 0..known.workspaces.len() {
+    let order = [i for i in 0..known.workspaces.len()]
+    if !known.workspaces.any({ w => w.position.is_empty() }) {
+        order.sort_by({ a, b => known.workspaces[a].position.cmp(known.workspaces[b].position).then(a.cmp(b)) })
+    }
+    for i in order {
         if i < s.family.links.len() && s.family.links[i] != .Root { continue }
         let w = known.workspaces[i]
         if !s.family.quiet.contains(w.id) && s.groups.parent(w.id.text) is .Some(section) {
@@ -72,7 +76,6 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
         let closed = s.folded.contains(group)
         let heading = kit.navigation.Item.heading(key, title)
         heading.can_move = id != client.filing.PINNED
-        heading.drop_policy = .Into
         heading.is_expanded = .Some(!closed)
         if closed { heading.detail = "${members.len()}" }
         out.push(move heading)

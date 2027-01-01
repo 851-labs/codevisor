@@ -101,13 +101,19 @@ fn State.drop(
         return
     }
     let .Some(.Workspace(key)) = Selection.of_row(id) else { return }
-    if s.family.quiet.contains(key) || parent == s.groups.parent(key.text) { return }
+    if s.family.quiet.contains(key) || before == .Some(id.clone()) { return }
+    if s.list.item(id) is .Some(old) && old.parent == parent {
+        s.place(key, parent, before, known)
+        return
+    }
     if parent is .Some(row) && group_for(row, known, s.groups) is .Some(.Section(section)) {
         s.groups.on(.Move(key.text.clone(), section.clone()))
+        s.place(key, parent, before, known)
     } else if s.groups.parent(key.text).is_some() && known.workspace(key) is .Some(w) {
         if parent.is_none() || parent == .Some(Group.Machine(w.machine.clone()).id())
             || parent == .Some(Group.project(w).id()) {
             s.groups.on(.Move(key.text.clone(), ""))
+            s.place(key, parent, before, known)
         }
     }
 }

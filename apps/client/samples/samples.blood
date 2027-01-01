@@ -57,6 +57,7 @@ pub fn snapshot() -> client.workspaces.Snapshot {
             workspace("vps", "api", "Rotate the TLS certificates", .None)
         ]
     }
+    for i in 0..out.workspaces.len() { out.workspaces[i].position = "ffffffffffff${i + 1}8" }
     for w in mut out.workspaces {
         if w.id.text == "fix-search-for-flag-emoji" {
             w.tabs.push(client.workspaces.Tab {

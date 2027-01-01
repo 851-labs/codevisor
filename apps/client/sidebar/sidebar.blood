@@ -2,6 +2,7 @@
 namespace client.sidebar
 
 pub enum Msg {
+    Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
     Reveal(client.workspaces.WorkspaceId)
@@ -94,6 +95,14 @@ pub fn State.on(
     let m = match move m {
         .History(id, inner) => {
             s.on_history(id, move inner, mut cmds)
+            return .None
+        }
+        .Move(key, before) => {
+            if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
+                let parent = row.parent.clone()
+                s.place(id, parent, before, known)
+                s.show(known, selection, cmds.now())
+            }
             return .None
         }
         .Cycle(back) => {
@@ -238,6 +247,7 @@ pub fn State.on(
                         }
                     }
                     menu.item("Rename…", .RenameRow(row.clone()))
+                    if !s.family.quiet.contains(id) { s.move_menu(row, mut menu) }
                     menu.item("Archive", .Edit(edit(w, .Archive)))
                 }
             }

@@ -6,7 +6,7 @@ namespace client
     Bots, BotEditor, BotProjects
     NewChat, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
-    History, Find
+    History, Find, Ordered
     Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
 }
@@ -14,6 +14,7 @@ priv fn Picture.name(p: Picture) -> str {
     match p {
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
+        .Ordered => "workspace-order"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Find => "chat-find"
@@ -61,6 +62,10 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
+        .Ordered => [
+            open
+            .Sidebar(.Move("workspace:${samples.WITH_TABS}", .Some("workspace:cache-prompt-prefixes-between-runs")))
+        ]
         .Archived => [.Sidebar(.List(.Toggle("archive"))), .Sidebar(.List(.Press("archived:${samples.WITH_TABS}")))]
         .Nested => [open, .Sidebar(.List(.Toggle("workspace:${samples.WITH_TABS}")))]
         .Floating => [
