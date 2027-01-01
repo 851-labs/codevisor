@@ -53,7 +53,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     let update = match move event {
         .Answer(_, .Ok(value)) => { session.flight = .Ready; move value }
         .Answer(_, .Err(e)) => {
-            session.flight = .Ready
+            s.uncertain(mut session)
             s.connection = if e is .Unreachable { .. } | .Interrupted { .. } {
                 if session.id.is_empty() { .Offline(e.message()) } else { .Disconnected(move session) }
             } else { .Failed(e.message()) }
@@ -68,6 +68,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
         .Attached { session: id, acknowledged, sequence, replay } => {
             if replay.len() > OUTPUT_BYTES { s.connection = .Failed("Replay exceeds 4 MiB"); return }
             if !session.id.is_empty() && session.id != id { s.connection = .Failed("Session changed"); return }
+            s.title = "Terminal"
             session.id = id
             session.sequence = sequence
             session.resume(acknowledged)
@@ -83,7 +84,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             return
         }
         .Disconnected => {
-            session.flight = .Ready
+            s.uncertain(mut session)
             s.connection = .Disconnected(move session)
             return
         }
@@ -173,4 +174,13 @@ pub fn State.reconnect(mut s: State) {
         let .Disconnected(session) = std.mem.replace(mut s.connection, .Archived) else { return }
         s.connection = .Resuming(move session)
     } else if s.connection is .Offline(_) { s.connection = .Opening(.Open) }
+}
+
+/// A replacement connection gets a different client ID. The server cannot deduplicate an earlier command on it.
+priv fn State.uncertain(mut s: State, mut session: Session) {
+    session.flight = .Ready
+    if !session.sent.is_empty() {
+        session.sent.clear()
+        s.prompt = .Error("Input unconfirmed · check the terminal before repeating it")
+    }
 }

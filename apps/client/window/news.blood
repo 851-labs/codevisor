@@ -33,12 +33,15 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         let asks = update is .Workspaces { machine, workspaces } && !s.known.is_connecting(machine)
             && s.known.has_new_question(workspaces) && s.chosen.preferences.is_on(.Notifications)
         if asks && s.desktop_event is .None { s.desktop_event = .Some(.Question) }
-        if update is .Machines(machines) && s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) {
-            if s.known.machine(space.machine) is .Some(old) && !(old.reach is .Online)
-                && machines.any({ m => m.id == space.machine && m.reach is .Online }) {
-                s.inspector.reconnect()
+        if update is .Machines(machines) {
+            for machine in machines {
+                if !(machine.reach is .Online) { continue }
+                if s.known.machine(machine.id) is .Some(old) && old.reach is .Online { continue }
+                if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) && space.machine == machine.id {
+                    s.inspector.reconnect()
+                }
                 for page in mut s.pages {
-                    if s.known.workspace(page.id()) is .Some(w) && w.machine == space.machine { page.reconnect() }
+                    if s.known.workspace(page.id()) is .Some(w) && w.machine == machine.id { page.reconnect() }
                 }
             }
         }
