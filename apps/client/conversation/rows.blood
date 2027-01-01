@@ -377,24 +377,5 @@ test "reusing a turn preserves every row id and its order" {
 /// The active picker already shows the prompt. After resolution the same part becomes its history row.
 priv fn pending_answer(t: client.chats.Turn, part: client.chats.Part) -> bool {
     t.progress is .Running(.WaitingForAnswer) && part is .Asked(q) && q.outcome is .Waiting
-}
-
-priv fn question_row(turn: str, a: client.chats.Interaction) -> transcript.Row {
-    let title = match a.outcome {
-        .Waiting => "Waiting for an answer", .Dismissed => "Dismissed"
-        .Answered(_) => "Answered", .Advanced => "The agent moved on without an answer"
-    }
-    let body = std.text.join([q.title.clone() for q in a.request.questions], "\n")
-    if a.outcome is .Answered(entries) {
-        for entry in entries {
-            body.push("\n"); body.push(std.text.join(entry.choices, ", "))
-            if !entry.note.is_empty() { body.push("\n"); body.push(entry.note) }
-        }
-    }
-    let id = row_id(turn, "question ${a.request.id}")
-    let step = transcript.WorkStep {
-        id: .Some(id), symbol: client.icons.Icon.NeedsAnswer.symbol(), title: title.clone(), detail: move body
-        has_leading_arrow: true
-    }
-    transcript.Row.work(step).with_id(id)
+        && q.plugin().is_none()
 }

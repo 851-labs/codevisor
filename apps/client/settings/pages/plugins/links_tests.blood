@@ -1,0 +1,56 @@
+namespace client.settings.pages
+
+test "a setup link selects its own machine and asks only to read the plugin" {
+    let p = Plugins.new()
+    let here = client.workspaces.MachineId { text: "here" }
+    p.follow(here, .Installed("library"))
+    assert p.target is .Chosen(m) && m == here
+    assert p.task is .Queued(.Status("library"))
+    p.task = .Ready
+    p.follow(here, .Catalog("calendar"))
+    assert p.task is .Queued(.Details("calendar"))
+    p.task = .Queued(.Enable("library", false))
+    p.follow(here, .Installed("other"))
+    assert p.task is .Queued(.Enable("library", false))
+}
+
+test "account setup after install snapshots restored accounts before direct OAuth" {
+    let p = Plugins.new()
+    let spec = api.PluginAccountSpec {
+        label: "Notes", fields: [], oauth: .Some(api.PluginOAuthSpec {
+            provider: "notes", authorize_url: "", token_url: "", scopes: [], client: .Byo
+        })
+    }
+    assert add_title(spec) == "Sign in with Notes"
+    let entry = api.PluginCatalogEntry {
+        id: "notes", name: "Notes", description: "", publisher: "", version: "1"
+        source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
+        capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
+        accounts: .Some(spec)
+    }
+    p.screen = .Entry(entry, .Inspect)
+    let id = core.RequestId.new(2)
+    p.learn(.Started(id, .Install("notes", .Automatic)))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Changed(custom_server())) }))
+    assert p.task is .Queued(.Status("scratch"))
+    let status = core.RequestId.new(4)
+    p.learn(.Started(status, .Status("scratch")))
+    let state = api.MachineMcpState { machine_id: "local", server: custom_server(), enabled: false, disabled_here: true }
+    let off = p.clone()
+    off.learn(.Answer(client.workspaces.PluginEvent { id: status, answer: .Ok(.Enabled(state.clone())) }))
+    assert off.screen is .Server("scratch") && !off.servers[0].enabled
+    assert !account_rows("scratch", false, [], .None).buttons[0].is_enabled
+    state.enabled = true
+    state.disabled_here = false
+    p.learn(.Answer(client.workspaces.PluginEvent { id: status, answer: .Ok(.Enabled(state)) }))
+    assert p.task is .Queued(.Accounts("scratch"))
+    let next = core.RequestId.new(3)
+    p.learn(.Started(next, .Accounts("scratch")))
+    let a = api.PluginAccount {
+        id: "restored", plugin: "notes", method: .Oauth2, status: .Ok, created_at: ""
+        values: std.Map.new(), secrets_set: []
+    }
+    let list = api.PluginAccountsResponse { accounts: [a] }
+    p.learn(.Answer(client.workspaces.PluginEvent { id: next, answer: .Ok(.Accounts(list)) }))
+    assert p.task is .Queued(.SignIn("scratch", .Add(before, _))) && before == ["restored"]
+}

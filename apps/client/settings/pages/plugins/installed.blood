@@ -134,7 +134,16 @@ fn installed(
     page
 }
 
-fn Plugins.after_status(mut p: Plugins, q: client.workspaces.PluginRequest, server: api.McpServer) {
+fn Plugins.after_status(mut p: Plugins, q: client.workspaces.PluginRequest, state: api.MachineMcpState) {
+    let server = state.server
+    if p.screen is .Entry(_, .StartingAccount(expected)) && expected == server.id && q is .Status(_) {
+        if !state.enabled { p.screen = .Server(server.id.clone()) }
+        p.task = .Queued(.Accounts(server.id.clone()))
+        return
+    }
+    if q is .Status(id) && id == server.id && !p.servers.any({ s => s.id == id }) {
+        p.servers.push(server.clone())
+    }
     if server.kind is .BrowserUse { p.task = .Queued(.Chrome(server.id.clone())) }
     if q is .Status(_) && server.kind is .Managed && server.catalog_id is .Some(_) &&
         (p.screen is .Server(_) | .Accounts(_, _, _)) {
@@ -142,8 +151,13 @@ fn Plugins.after_status(mut p: Plugins, q: client.workspaces.PluginRequest, serv
     }
 }
 
-fn account_rows(id: str, items: Vec<api.PluginAccount>, hooks: Hooks) -> client.settings.rows.Section<Msg> {
+fn account_rows(
+    id: str, enabled: bool, items: Vec<api.PluginAccount>, hooks: Hooks
+) -> client.settings.rows.Section<Msg> {
     let group = section("Accounts", [])
+    if !enabled {
+        group.rows.push(client.settings.rows.Row.value<Msg>("off", "Turn on this machine to connect an account.", ""))
+    }
     for a in items {
         let title = a.label ?? a.identity ?? "Account"
         let status: client.settings.rows.Status = if a.status is .Ok { .Done("Signed in") } else {
@@ -156,6 +170,7 @@ fn account_rows(id: str, items: Vec<api.PluginAccount>, hooks: Hooks) -> client.
             buttons.push(plug_button("Sign In Again", .Ask(.SignIn(id.clone(), login))))
         }
         buttons.push(plug_button("Edit…", .Configure(id.clone(), .Existing(a.clone()))))
+        for button in mut buttons { button.is_enabled = enabled }
         buttons.push(plug_button("Remove…", .Confirm(.RemoveAccount(id.clone(), a.id.clone()))))
         let item = row("account-${a.id}", title, .Buttons { status, buttons })
         if a.identity is .Some(name) && name != title { item = item.about(name) }
@@ -170,6 +185,8 @@ fn account_rows(id: str, items: Vec<api.PluginAccount>, hooks: Hooks) -> client.
     }
     if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No accounts yet", "")) }
     let before = [a.id.clone() for a in items]
-    group.buttons = [plug_button("Add Account", .Configure(id.clone(), .New(before)))]
+    let add = plug_button("Add Account", .Configure(id.clone(), .New(before)))
+    add.is_enabled = enabled
+    group.buttons = [move add]
     group
 }
