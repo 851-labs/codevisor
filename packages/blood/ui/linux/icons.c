@@ -40,7 +40,7 @@ struct UiIcons {
     size_t       cover_cap;
     FT_Vector   *points;
     unsigned char *tags;
-    short       *ends;
+    unsigned short *ends;
     int          point_cap, end_cap;
 };
 
@@ -127,12 +127,12 @@ static void shape_end(Shape *s) {
     if (s->points <= from) return;
     if (s->contours >= c->end_cap) {
         int cap = c->end_cap ? c->end_cap * 2 : 64;
-        short *ends = realloc(c->ends, (size_t)cap * sizeof *ends);
+        unsigned short *ends = realloc(c->ends, (size_t)cap * sizeof *ends);
         if (!ends || cap > 32000) { s->failed = true; return; }
         c->ends = ends;
         c->end_cap = cap;
     }
-    c->ends[s->contours++] = (short)(s->points - 1);
+    c->ends[s->contours++] = (unsigned short)(s->points - 1);
 }
 
 // Room for the cover of a layer, all clear.
@@ -158,7 +158,7 @@ static void cover_outline(UiIcons *c, FT_Outline *o, uint32_t w, uint32_t h) {
 static void cover_shape(UiIcons *c, const Shape *s, bool even_odd, uint32_t w, uint32_t h) {
     if (s->failed || s->contours == 0) return;
     FT_Outline o = {
-        .n_contours = (short)s->contours, .n_points = (short)s->points, .points = c->points, .tags = (void *)c->tags, .contours = c->ends,
+        .n_contours = (unsigned short)s->contours, .n_points = (unsigned short)s->points, .points = c->points, .tags = (void *)c->tags, .contours = c->ends,
         .flags = even_odd ? FT_OUTLINE_EVEN_ODD_FILL : 0,
     };
     cover_outline(c, &o, w, h);

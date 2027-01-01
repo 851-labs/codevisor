@@ -18,6 +18,11 @@ struct Wayland wl;
 static Native *native_of(const Window *w) { return w->native; }
 static Window *window_of(struct wl_surface *surface) { return surface ? wl_surface_get_user_data(surface) : NULL; }
 static uint32_t older(uint32_t a, uint32_t b) { return a < b ? a : b; }
+/// At the newest version that the desktop, this program and the installed Wayland library all know. The library ends the program
+/// at an event it has never heard of.
+static void *bind(uint32_t name, const struct wl_interface *interface, uint32_t offered, uint32_t known) {
+    return wl_registry_bind(wl.registry, name, interface, older(offered, older(known, (uint32_t)interface->version)));
+}
 
 // ---- Windows
 
@@ -401,7 +406,6 @@ static void pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t
     wl.axis.source = source == WL_POINTER_AXIS_SOURCE_FINGER || source == WL_POINTER_AXIS_SOURCE_CONTINUOUS ? SCROLL_FINGERS : SCROLL_WHEEL;
 }
 static void pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t ms, uint32_t axis) { (void)data; (void)pointer; (void)ms; (void)axis; wl.axis.stopped = true; }
-static void pointer_axis_direction(void *data, struct wl_pointer *pointer, uint32_t axis, uint32_t direction) { (void)data; (void)pointer; (void)axis; (void)direction; }
 static void pointer_frame(void *data, struct wl_pointer *pointer) {
     (void)data; (void)pointer;
     const float zoom = wl.pointed ? window_zoom(wl.pointed) : 1.0f;
@@ -412,7 +416,6 @@ static void pointer_frame(void *data, struct wl_pointer *pointer) {
 static const struct wl_pointer_listener pointer_listener = {
     .enter = pointer_enter, .leave = pointer_leave, .motion = pointer_motion, .button = pointer_button, .axis = pointer_axis, .frame = pointer_frame,
     .axis_source = pointer_axis_source, .axis_stop = pointer_axis_stop, .axis_discrete = pointer_axis_discrete, .axis_value120 = pointer_axis_value120,
-    .axis_relative_direction = pointer_axis_direction,
 };
 
 static void pinch_begin(void *data, struct zwp_pointer_gesture_pinch_v1 *pinch, uint32_t serial, uint32_t ms, struct wl_surface *surface, uint32_t fingers) {
@@ -599,7 +602,7 @@ static const struct wl_output_listener output_listener = {
 static void add_output(uint32_t name, uint32_t version) {
     Output *o = calloc(1, sizeof *o);
     if (!o) return;
-    *o = (Output){ .output = wl_registry_bind(wl.registry, name, &wl_output_interface, older(version, 4u)), .name = name, .scale = 1, .next = wl.outputs };
+    *o = (Output){ .output = bind(name, &wl_output_interface, version, 4u), .name = name, .scale = 1, .next = wl.outputs };
     wl_output_add_listener(o->output, &output_listener, o);
     wl.outputs = o;
 }
@@ -610,11 +613,11 @@ static bool leaves_output(void *window, void *output) {
 }
 
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
-    (void)data;
-#define BIND(field, type, most) if (!strcmp(interface, type##_interface.name)) { if (!wl.field) wl.field = wl_registry_bind(registry, name, &type##_interface, older(version, most)); return; }
+    (void)data; (void)registry;
+#define BIND(field, type, known) if (!strcmp(interface, type##_interface.name)) { if (!wl.field) wl.field = bind(name, &type##_interface, version, known); return; }
     BIND(compositor, wl_compositor, 4u)
     BIND(shm, wl_shm, 1u)
-    BIND(seat, wl_seat, 9u)
+    BIND(seat, wl_seat, 8u)
     BIND(data_manager, wl_data_device_manager, 3u)
     BIND(shell, xdg_wm_base, 6u)
     BIND(viewporter, wp_viewporter, 1u)

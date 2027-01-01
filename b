@@ -88,7 +88,18 @@ pictures)
     shift
     build_app
     case "$platform" in linux-* | win32-*) export UI_GPU="${UI_GPU:-software}" ;; esac
+    case "$platform" in linux-*) . "$scripts/linux/fonts.sh" && fonts_from "${BLOOD_CC%/*}/fonts" ;; esac
     MISO_BACKGROUND=1 exec build/client --pictures "$@"
+    ;;
+package)
+    shift
+    case "$platform" in
+    linux-*) ;;
+    *) echo "./b package makes the packages for Linux, on Linux." >&2; exit 2 ;;
+    esac
+    BLOOD_FLAGS="--release ${BLOOD_FLAGS:-}"
+    build_app
+    exec node "$scripts/linux/package.mjs" "$@"
     ;;
 headers) exec sh "$scripts/headers.sh" ;;
 api) exec bun "$root/packages/api/blood/generate.ts" ;;

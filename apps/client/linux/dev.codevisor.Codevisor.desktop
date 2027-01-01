@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Codevisor
+GenericName=Coding Agents
+Comment=Work with coding agents on all your machines
+Exec=codevisor-app
+Icon=dev.codevisor.Codevisor
+StartupWMClass=dev.codevisor.Codevisor
+StartupNotify=true
+Terminal=false
+Categories=Development;IDE;
+Keywords=AI;agent;code;terminal;Claude;Codex;

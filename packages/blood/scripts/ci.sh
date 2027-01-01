@@ -1,10 +1,11 @@
 #!/bin/sh
-# What CI does for the client, for .github/workflows/check-client-blood-mac.yml. It is here because GitHub refuses a
-# release's tag when the files of the workflows differ from main.
+# What CI does for the client, for .github/workflows/check-client-blood-mac.yml and -linux.yml. It is here because GitHub
+# refuses a release's tag when the files of the workflows differ from main.
 #
 # ci.sh plan: the parts, each of them a job, and the runner they need.
 # ci.sh run PART: does one.
 # ci.sh files PART: the files with the tests of one.
+# ci.sh run linux: what only Linux can say, and the packages, which ci.sh run linux-package makes alone.
 set -eu
 cd "$(dirname "$0")/../../.."
 # ci-tests.mjs says which tests the changes since BASE_COMMIT can affect, or takes all without it, and splits them into
@@ -39,6 +40,18 @@ case "${1:-} ${2:-}" in
     timed ./b pictures || failed="$failed pictures"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
+"run linux")
+    failed=
+    timed ./b check --all || failed="$failed check"
+    # A build brings wgpu, which the two after it need.
+    timed ./b pictures || failed="$failed pictures"
+    timed sh packages/blood/ui/renderer/test.sh || failed="$failed renderer"
+    timed sh packages/blood/ui/linux/test.sh || failed="$failed desktop"
+    timed ./b test apps/client packages/blood/dev_tools packages/blood/terminal --all --skip-tag screen || failed="$failed test"
+    timed ./b package || failed="$failed package"
+    if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
+    ;;
+"run linux-package") timed ./b package ;;
 "run test-"*)
     # Blood's own place for it goes by the folder of the checkout, which is a new one in each run.
     export BLOOD_DB="$HOME/.codevisor-development/artifacts/blood/ci-store"
@@ -49,5 +62,5 @@ case "${1:-} ${2:-}" in
     find "$BLOOD_DB" -path '*/k2-tests/cohort/cb-*' -prune -exec rm -rf {} +
     exit $result
     ;;
-*) sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

@@ -13,7 +13,7 @@ wgpu=$(find "${BLOOD_PKG_CACHE:-$BLOOD_CACHE_DIR}" -type d -name "$sum" -prune 2
 if [ -z "$wgpu" ]; then echo "renderer: wgpu is not here yet. Run ./b check first." >&2; exit 2; fi
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-clang=${CLANG:-$(command -v clang || command -v clang-20 || command -v clang-19 || command -v clang-18 || echo cc)}
+clang=${CLANG:-${BLOOD_CC:-$(command -v clang || echo cc)}}
 case "$system" in
 linux-*) libraries="-L$wgpu/lib -l:libwgpu_native.a -lm -ldl -lpthread -lgcc_eh" ;;
 *)

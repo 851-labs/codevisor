@@ -27,8 +27,8 @@ Package {
                 "linux/look.c", "linux/settings.c", "linux/bus.c", "linux/portal.c", "linux/probe.c", "linux/watch.c", "linux/board.c", "linux/drag.c", "linux/parcels.c", "linux/cargo.c", "linux/wire.c", "linux/absent.c", "linux/wayland_stubs.c", "linux/canvas.c", "linux/pictures.c", "linux/picture_files.c"
                 "linux/text.c", "linux/faces.c", "linux/ibus.c", "linux/icons.c", "linux/symbols.c", "linux/offers.c", "linux/tree.c", "linux/a11y.c", "linux/a11y_calls.c", "linux/a11y_text.c", "renderer/renderer.c"
             ]
-            include_dirs: ["linux/compat"]
-            c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/include/dbus-1.0"]
+            // scripts/linux/system.mjs has the headers and libraries of others.
+            c_flags: ["-std=c23"]
             lib_dirs: ["renderer/lib"]
             libs: ["wgpu_static", "freetype", "harfbuzz", "fontconfig", "wayland-client", "wayland-cursor", "xkbcommon", "xkbcommon-x11", "X11", "xcb", "xcb-present", "xcb-randr", "xcb-shape", "xcb-sync", "xcb-xinput", "xcb-xkb", "xcb-cursor", "dbus-1", "m", "dl", "pthread", "gcc_eh"]
         }
