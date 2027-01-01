@@ -98,6 +98,40 @@ priv fn Activity.show_mirrors(a: Activity, of: Subject, w: f32, p: kit.Palette, 
         count += 1
     }
 }
+/// A paused trigger can retain its original fire date. It cannot promise another wake.
+enum Trigger { Paused(str), Scheduled(i64), Listening }
+fn trigger(sub: api.PluginEventSubscription) -> Trigger {
+    if sub.paused_reason is .Some(reason) { return .Paused(reason.clone()) }
+    if sub.fires_at is .Some(at) && (try std.time.parse_rfc3339(at)) is .Ok(t) {
+        return .Scheduled(t.ns / 1_000_000)
+    }
+    .Listening
+}
+
+fn Activity.visible_schedules(a: Activity) -> bool {
+    let .Some(list) = a.subscriptions.data() else { return false }
+    list.subscriptions.any({ sub => !a.operation.pending(.RemoveSubscription(sub.id.clone())) })
+}
+
+fn Activity.visible_mirrors(a: Activity, space: str) -> bool {
+    let .Some(list) = a.mirrors.data() else { return false }
+    list.items.any({ m => !a.operation.pending(.RemoveFiles(space.clone(), m.machine.machine_id.clone())) })
+}
+
+fn Activity.visible_tasks(a: Activity, space: client.workspaces.Workspace) -> bool {
+    if space.main_chat is .Some(chat) && a.local.data() is .Some(tasks) {
+        for t in tasks.background_tasks {
+            if !a.operation.pending(.Stop(.Local(chat.text.clone(), t.id.clone()))) { return true }
+        }
+    }
+    if a.remote.data() is .Some(tasks) {
+        for t in tasks.items {
+            if !a.operation.pending(.Stop(.Remote(space.id.text.clone(), t.task_id.clone()))) { return true }
+        }
+    }
+    false
+}
+
 priv fn Activity.show_subscriptions(a: Activity, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Some(list) = a.subscriptions.data() else { return }
     let count: u64 = 0
@@ -105,7 +139,10 @@ priv fn Activity.show_subscriptions(a: Activity, w: f32, p: kit.Palette, mut v: 
         if a.operation.pending(.RemoveSubscription(sub.id.clone())) { continue }
         if count > 0 { kit.divider(mut v, "separator-$count", p) }
         let title = (sub.event_title ?? sub.event).clone()
-        let row = WorkRow { title, icon: .Clock, hint: (sub.paused_reason ?? sub.explained).clone() }
+        let row = match move trigger(sub) {
+            .Paused(reason) => WorkRow { title: "Paused · $title", icon: .Clock, hint: move reason }
+            .Scheduled(_) | .Listening => WorkRow { title, icon: .Clock, hint: sub.explained.clone() }
+        }
         let action: Intent = .Automation(sub.id.clone(), kit.anchor(v, sub.id))
         row.draw(sub.id, row.title, w, p, mut v, move action)
         count += 1
@@ -149,26 +186,23 @@ fn State.draw_activity(
     let a = s.readings.activity
     let b = ui.Box { w: .Fixed(w) }
     a.draw_operation(online, p, mut v)
-    if !a.mirrors.status(online).is_empty() || a.mirrors.data() is .Some(m) && !m.items.is_empty() {
+    if a.visible_mirrors(space.id.text) {
         if s.heading(.Mirrors, w, p, mut v) {
-            kit.group(mut v, "mirrors", "", a.mirrors.status(online), b, p) { mut v =>
+            kit.group(mut v, "mirrors", "", a.mirrors.caption(online), b, p) { mut v =>
                 a.show_mirrors(of, w, p, mut v)
             }
         }
     }
-    if s.focus.chat().is_some() && !(a.subscriptions is .Ready(_, list) && list.subscriptions.is_empty()) {
+    if s.focus.chat().is_some() && a.visible_schedules() {
         if s.heading(.Subscriptions, w, p, mut v) {
-            kit.group(mut v, "events", "", a.subscriptions.status(online), b, p) { mut v =>
+            kit.group(mut v, "events", "", a.subscriptions.caption(online), b, p) { mut v =>
                 a.show_subscriptions(w, p, mut v)
             }
         }
     }
-    let local = space.main_chat.is_some() && (!a.local.status(online).is_empty()
-        || a.local.data() is .Some(x) && !x.background_tasks.is_empty())
-    let remote = !a.remote.status(online).is_empty() || a.remote.data() is .Some(x) && !x.items.is_empty()
-    if (local || remote) && s.heading(.Tasks, w, p, mut v) {
-        let status = if local && !a.local.status(online).is_empty() { a.local.status(online) }
-            else { a.remote.status(online) }
+    if a.visible_tasks(space) && s.heading(.Tasks, w, p, mut v) {
+        let status = if space.main_chat.is_some() && a.local.problem() { a.local.caption(online) }
+            else { a.remote.caption(online) }
         kit.group(mut v, "tasks", "", status, b, p) { mut v =>
             a.show_tasks(space, w, p, mut v)
         }

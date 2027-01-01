@@ -22,9 +22,6 @@ Items checked only with sample data stay here until they work against a real ser
 - [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
 - [ ] (S) Retry a failed page without losing the items above it. waits for a scratch server that rejects a page
 - [ ] (M) Open or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
-- [ ] (M) See new tasks, child agents and automations as the chat produces output or the workspace changes, without switching tabs.
-- [ ] (M) See why a paused automation stopped waking the chat. waits for a paused scratch automation
-- [ ] (S) Keep the automation visible if removal fails. waits for a scratch server that refuses removal
 - [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request. waits for a second scratch machine
 - [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails. waits for a second scratch machine
 - [ ] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary. waits for client-sandboxes
@@ -36,6 +33,7 @@ Items checked only with sample data stay here until they work against a real ser
 
 ## Inspect the active workspace
 
+- Show each section only when it has rows. An empty, waiting or failed list has no card. Keep cached rows when a machine goes away and say so once per tab. The Linux sample is `inspector-offline`. Mark a paused automation in its row and show the reason in place of its next wake, because the service can retain a scheduled date while paused.
 - Reserve the size row during a checkout measurement so the machine stays in place. Switching chats dismisses archive and automation confirmations and retries from the previous chat. The checkout’s tasks and mirrors stay available.
 - Media and Links fetch another page when the end comes into view. Keep the previous pages on screen during refresh so switching tabs does not drop the last rows. Pin “Offline · Last known” above the scroll area so it stays visible even on long lists. Link previews come from the workspace machine. A missing preview leaves the original link usable.
 - Compact tab arrows sit 16 points inside the pane. An arrow pages by the width between the fades without changing the selection. The Machine tab stays at the leading end when it fits.

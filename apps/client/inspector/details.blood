@@ -16,6 +16,16 @@ fn Reading.status<T>(r: Reading<T>, online: bool) -> str {
         .Ready(_, _) => ""
     }
 }
+/// The tab owns the connection notice. A card can still explain its own stale data.
+fn Reading.caption<T>(r: Reading<T>, online: bool) -> str {
+    if online && r.problem() { return r.status(true) }
+    ""
+}
+fn tab_notice(mut v: ui.View<Msg>, text: str, w: f32, p: kit.Palette) {
+    if text.is_empty() { return }
+    let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+    v.text_box("notice", text, .Fixed(w), .Hug, ink)
+}
 fn bytes(n: i64) -> str {
     if n < 1000 { return "$n B" }
     let (unit, suffix): (i64, str) = if n >= 1000000000 { (1000000000, "GB") }
@@ -86,7 +96,7 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
     rows
 }
 priv fn Readings.info_status(r: Readings, online: bool, empty: bool) -> str {
-    if !online { return if empty { "Offline" } else { "Offline · Last known" } }
+    if !online { return "" }
     let status = r.git.status(online)
     let size = if r.size is .Needed | .Loading(_) { "" } else { r.size.status(online) }
     if status == size {
@@ -97,16 +107,13 @@ priv fn Readings.info_status(r: Readings, online: bool, empty: bool) -> str {
     if size.is_empty() { return "Git · $status" }
     "Git · $status\nSize · $size"
 }
-fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<InfoRow> {
+fn Readings.machine(r: Readings, online: bool) -> Vec<InfoRow> {
     let rows: Vec<InfoRow> = []
-    if !online && of.machine is .Some(m) {
-        rows.push(fact("Connection", client.icons.Icon.Cloud.symbol(), reach_text(m.reach)))
-    }
     if online || r.latency.data().is_some() { rows.push(fact("Latency", .Speedometer, latency_label(r.latency))) }
     if r.stats.data() is .Some(stats) { rows.push(fact("Uptime", .Clock, uptime(stats.uptime_seconds))) }
-    let status = r.stats.status(online)
+    let status = if online { r.stats.status(true) } else { "" }
     if !status.is_empty() { rows.push(fact("Stats", .None, move status)) }
-    else if r.latency is .Stale(_, _, _) { rows.push(fact("Status", .None, "Last known latency")) }
+    else if online && r.latency is .Stale(_, _, _) { rows.push(fact("Status", .None, "Last known latency")) }
     rows
 }
 fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -118,37 +125,50 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
         }
         return
     }
+    if !online {
+        let r = s.readings
+        let cached = match s.section {
+            .Info => !r.info(of).is_empty()
+            .Harness => r.limits.data().is_some() || r.context.data() is .Some(.Some(_)) || s.usage().is_some()
+            .Machine => r.stats.data().is_some() || r.latency.data().is_some()
+            .Links | .Media | .Files => false
+        }
+        let state = if of.machine is .Some(m) { reach_text(m.reach) } else { "Offline" }
+        tab_notice(mut v, if cached { "$state · Last known" } else { state }, w, p)
+        if !cached && s.section is .Machine { return }
+    }
     if s.section is .Harness { s.draw_harness(online, w, p, mut v) }
     else {
-        if s.section is .Machine && of.machine is .Some(host) && host.desktop.available()
+        if online && s.section is .Machine && of.machine is .Some(host) && host.desktop.available()
             && s.heading(.Desktop, w, p, mut v) {
             s.draw_desktop(of, online, w, p, mut v)
         }
         if s.section is .Info && s.readings.git.data() is .Some(git)
             && git.pull_request is .Some(.Some(pr)) && s.heading(.PullRequest, w, p, mut v) {
-            let status = s.readings.git.status(online)
+            let status = s.readings.git.caption(online)
             kit.group(mut v, "pull-request", "", status, ui.Box { w: .Fixed(w) }, p) { mut v =>
                 s.readings.gallery.open_pull(pr, w, p, mut v)
             }
         }
-        let card: Card = if s.section is .Info { .Details } else { .Stats }
-        if s.heading(card, w, p, mut v) {
-            let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
-            let inner = w - 20.0
-            if s.section is .Info {
-                let rows = s.readings.info(of)
-                let status = s.readings.info_status(online, rows.is_empty())
+        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
+        let inner = w - 20.0
+        if s.section is .Info {
+            let rows = s.readings.info(of)
+            let status = s.readings.info_status(online, rows.is_empty())
+            if rows.is_empty() { tab_notice(mut v, status, w, p) }
+            else if s.heading(.Details, w, p, mut v) {
                 kit.group(mut v, "data", "", status, b, p) { mut v =>
                     detail_rows(mut v, rows, inner, p)
                 }
-            } else {
-                kit.group(mut v, "data", "", "", b, p) { mut v =>
-                    s.readings.draw_stats(of, online, inner, p, mut v)
-                }
+            }
+        } else if s.heading(.Stats, w, p, mut v) {
+            kit.group(mut v, "data", "", "", b, p) { mut v =>
+                s.readings.draw_stats(online, inner, p, mut v)
             }
         }
         if s.section is .Info { s.draw_activity(of, online, w, p, mut v) }
     }
+    if !online { return }
     let a = s.readings.activity
     if s.section is .Info && (s.readings.git.problem() || s.readings.size.problem() || a.children.problem()
         || a.mirrors.problem() || a.local.problem() || a.remote.problem() || a.subscriptions.problem()) {

@@ -56,40 +56,43 @@ priv fn usage_rows(limits: api.HarnessUsageLimits, mut rows: Vec<kit.Description
         rows.push(row("Credits", move amount))
     }
     if limits.detail is .Some(detail) { rows.push(row("Status", detail.clone())) }
-    if rows.is_empty() && limits.windows.is_empty() { rows.push(row("Limits", "Unavailable")) }
 }
 fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let r = s.readings
     let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
     let inner = w - 20.0
-    if s.heading(.Usage, w, p, mut v) {
-        kit.group(mut v, "limits", "", r.limits.status(online), b, p) { mut v =>
+    let usage: Vec<kit.Description> = []
+    let totals: Vec<kit.Description> = []
+    let detailed = r.context.data() is .Some(.Some(_))
+    if r.context.data() is .Some(.Some(context)) {
+        for tool in context.mcp_tools { totals.push(row(tool.name, token_count(tool.tokens))) }
+    }
+    if s.usage() is .Some(u) { add_totals(u, detailed, mut totals) }
+    if r.limits.data() is .Some(limits) { usage_rows(limits, mut usage) }
+    let has_usage = !usage.is_empty() || r.limits.data() is .Some(l) && !l.windows.is_empty()
+    let has_context = detailed || !totals.is_empty()
+    if has_usage && s.heading(.Usage, w, p, mut v) {
+        kit.group(mut v, "limits", "", r.limits.caption(online), b, p) { mut v =>
             if r.limits.data() is .Some(limits) {
-                let rows: Vec<kit.Description> = []
-                usage_rows(limits, mut rows)
-                metrics(mut v, "Usage", rows, inner, p)
+                metrics(mut v, "Usage", usage, inner, p)
                 for i in 0..limits.windows.len() {
-                    if i > 0 || !rows.is_empty() { kit.divider(mut v, "line-$i", p) }
+                    if i > 0 || !usage.is_empty() { kit.divider(mut v, "line-$i", p) }
                     draw_limit(mut v, i, limits.windows[i], limits.fetched_at, r.clock.snapshot(), inner, p)
                 }
             }
         }
-        if r.limits.problem() { retry_button(mut v, "Usage", .Usage, online, p) }
     }
-    v.spacer("section-gap", .Fixed(1.0), .Fixed(3.0))
-    if s.heading(.Context, w, p, mut v) {
-        kit.group(mut v, "context", "", r.context.status(online), b, p) { mut v =>
-            let rows: Vec<kit.Description> = []
-            let detailed = r.context.data() is .Some(.Some(_))
-            if r.context.data() is .Some(.Some(context)) {
-                draw_context(mut v, context, inner, p)
-                for tool in context.mcp_tools { rows.push(row(tool.name, token_count(tool.tokens))) }
-            }
-            if s.usage() is .Some(usage) { add_totals(usage, detailed, mut rows) }
-            if !detailed && rows.is_empty() && r.context is .Ready(_, _) { rows.push(row("Context", "Unavailable")) }
-            if !rows.is_empty() { metrics(mut v, "Context", rows, inner, p) }
+    if online && r.limits.problem() { retry_button(mut v, "Usage", .Usage, online, p) }
+    if has_usage && has_context { v.spacer("section-gap", .Fixed(1.0), .Fixed(3.0)) }
+    if has_context && s.heading(.Context, w, p, mut v) {
+        kit.group(mut v, "context", "", r.context.caption(online), b, p) { mut v =>
+            if r.context.data() is .Some(.Some(context)) { draw_context(mut v, context, inner, p) }
+            if !totals.is_empty() { metrics(mut v, "Context", totals, inner, p) }
         }
-        if r.context.problem() { retry_button(mut v, "Context", .Context, online, p) }
+    }
+    if online && r.context.problem() { retry_button(mut v, "Context", .Context, online, p) }
+    if online && !has_usage && !has_context && !r.limits.problem() && !r.context.problem() {
+        tab_notice(mut v, "No usage information", w, p)
     }
 }
 

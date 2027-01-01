@@ -107,10 +107,9 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
         }
     }
     let a = s.readings.activity
-    let status = a.children.status(online)
-    if status.is_empty() && a.children.data() is .Some(rows) && !rows.items.any({ child =>
-        a.shows_child(child)
-    }) { return }
+    let .Some(children) = a.children.data() else { return }
+    if !children.items.any({ child => a.shows_child(child) }) { return }
+    let status = a.children.caption(online)
     if !s.heading(.Children, w, p, mut v) { return }
     kit.group(mut v, "children", "", status, b, p) { mut v =>
         if a.children.data() is .Some(rows) {
