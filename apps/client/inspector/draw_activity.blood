@@ -58,7 +58,7 @@ priv fn task_row(
         v.text_box("title", title, .Fill, .Hug, text)
         v.row("buttons", ui.Box { gap: kit.SPACE_S }) { mut v =>
             work_button(mut v, "show", "Show Output", enabled, p, .Inspect(item.clone(), output))
-            if can_stop { work_button(mut v, "stop", "Stop", enabled, p, .Propose(.Stop(item.clone()))) }
+            if can_stop { work_button(mut v, "stop", "Stop Task", enabled, p, .Propose(.Stop(item.clone()))) }
         }
     }
 }
