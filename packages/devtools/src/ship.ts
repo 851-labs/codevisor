@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { isTransientGitHubError } from "./github-errors.ts"
 import { createReporter } from "./reporter.ts"
 import { parseShipArguments, type ShipOptions } from "./ship-arguments.ts"
+import { checkTakenBackMerges, discloseReversions, takenBackMerges } from "./ship-takes-back.ts"
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url))
 const reporter = createReporter()
@@ -21,11 +22,17 @@ async function main(): Promise<void> {
   requireShippableBranch(branch)
   requireCleanTree()
 
-  rebaseOntoMain()
+  const base = rebaseOntoMain()
+  checkTakenBackMerges(takenBackMerges(repoRoot, base), options.takesBack)
   forgetDeletedBranches()
-  checkChange()
+  checkChange(base)
   pushBranch()
   const pullRequest = openPullRequest(branch, options)
+  if (options.takesBack.length) {
+    const body = requiredGh(["pr", "view", pullRequest, "--json", "body", "--jq", ".body"])
+    const updated = discloseReversions(body, options.takesBack)
+    if (updated !== body) requiredGh(["pr", "edit", pullRequest, "--body", updated])
+  }
   if (options.review) {
     reporter.done(`Opened ${pullRequest} for review; merge it with: gh pr merge --squash`)
     return
@@ -48,25 +55,27 @@ function requireCleanTree(): void {
   throw new ShipError("Commit or stash your changes first; ship only sends committed work")
 }
 
-function rebaseOntoMain(): void {
+function rebaseOntoMain(): string {
   reporter.step("Rebasing onto origin/main")
   git("fetch", "--quiet", "origin", "main")
+  const base = git("rev-parse", "FETCH_HEAD")
   runVisible(
     "git",
-    ["rebase", "--quiet", "origin/main"],
+    ["rebase", "--quiet", base],
     "Rebase hit conflicts; resolve them, then ship again"
   )
+  return base
 }
 
 function forgetDeletedBranches(): void {
   git("remote", "prune", "origin")
 }
 
-function checkChange(): void {
+function checkChange(base: string): void {
   reporter.step("Checking the change (static checks only)")
   runVisible(
     process.execPath,
-    ["scripts/check.mjs", "--base=origin/main", "--pre-push"],
+    ["scripts/check.mjs", `--base=${base}`, "--pre-push"],
     "The checks failed, so nothing was pushed; fix them, then ship again"
   )
 }
