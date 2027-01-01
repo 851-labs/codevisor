@@ -6,6 +6,8 @@ test "a visible thumbnail loads once and either attachment opens the gallery by 
         let machine = client.workspaces.MachineId { text: "studio" }
         let .Some(m) = d.page.state.thumbnail(machine) else { assert false; return }
         d.send_msg(m)
+        let .Some(poster) = d.page.state.thumbnail(machine) else { assert false; return }
+        d.send_msg(poster)
         assert d.page.state.thumbnail(machine) is .None
         for e in move client.media.Library.take_events() { d.send_msg(.Image(move e)) }
         d.advance_ms(500)
@@ -79,4 +81,18 @@ test "the image panel stays outside the work and stops spinning after an interru
     assert rows.len() == 2 && rows[1] is .Changed(r) && r.text == "Image generation failed"
     step.stage = .Cancelled
     assert generation(step, t.progress) == .Some(.Cancelled)
+}
+
+test "generating an image keeps the working header, note and one separate panel" {
+    let turn = client.chats.Turn {
+        id: "art", progress: .Running(.Working("Generating image")), elapsed: .Fixed(114)
+        parts: [
+            .Said(client.chats.Message { id: "note", text: "Drawing the map." })
+            .Did(client.chats.Step { id: "draw", title: "Drawing", kind: .ImageGeneration, stage: .Running })
+        ]
+    }
+    let rows = rows_of(client.chats.Chat { items: [.Turn(turn)] }, .All, [])
+    assert rows.len() == 2
+    assert rows[0] is .Changed(r) && r.shape is .Work
+    assert rows[1] is .Changed(r) && r.shape is .Generation(.Generating)
 }

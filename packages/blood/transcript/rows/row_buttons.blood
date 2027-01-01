@@ -163,7 +163,7 @@ fn draw_generation(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, state: Im
     let words = kit.truncate(mut v, r.row.text, font, w, .Tail)
     let width = v.measure_text(words, font)
     let h = IMAGE_ACTIVITY_HEIGHT
-    let side: f32 = 16.0
+    let side: f32 = if state is .Generating { 32.0 } else { 16.0 }
     let top = (h - side - 12.0 - 20.0) / 2.0
     kit.place_at(mut v, "generation", r.x, r.y) { mut v =>
         v.stack("panel", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>

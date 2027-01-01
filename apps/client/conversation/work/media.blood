@@ -12,7 +12,8 @@ fn attach(mut row: transcript.Row, files: Vec<client.chats.Attachment>, tiles: V
             .Pdf | .Model | .Markdown | .Html | .Other => .File
         }
         let one = transcript.RowAttachment { name: f.name.clone(), path: f.file_id.clone(), symbol: icon.symbol() }
-        if kind is .Picture && !f.file_id.is_empty() {
+        if kind is .Picture | .Video && !f.file_id.is_empty() {
+            one.is_film = kind is .Video
             let image = kit.images.Image {
                 source: "", name: f.name.clone(), width: 0, height: 0, load_state: .Loading
             }
@@ -140,6 +141,7 @@ pub fn State.thumbnail(s: State, machine: client.workspaces.MachineId) -> Option
         let f = t.file
         let request = client.media.Library.load(client.media.Source {
             origin: .Attachment { machines: [machine.text.clone()], file: f.file_id.clone() }
+            // Even a film returns PNG pixels from the preview endpoint.
             name: f.name.clone(), bytes: f.size_bytes, kind: .Picture
         }, .Small)
         return .Some(.LoadingImage(f.file_id.clone(), request))
@@ -160,7 +162,7 @@ fn State.image_arrived(mut s: State, move e: client.media.Event, now: u64) {
     let next: Thumbnail = match move e.state {
         .Waiting | .Loading { .. } => return
         .Ready(copy) => .Ready(kit.images.Image {
-            name: file.name.clone(), source: "file:${copy.path}", width: copy.width, height: copy.height
+            name: preview_name(file), source: "file:${copy.path}", width: copy.width, height: copy.height
         })
         .Failed(reason) => .Failed(move reason)
     }
@@ -191,4 +193,8 @@ fn State.retry_thumbnails(mut s: State, now: u64) {
         } else { s.tiles.push(move tile) }
     }
     if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+
+priv fn preview_name(file: client.chats.Attachment) -> str {
+    if client.media.kind(file.name, file.mime_type) is .Video { "Open ${file.name}" } else { file.name.clone() }
 }

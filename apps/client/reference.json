@@ -129,19 +129,26 @@
     "press Add an RSS feed to the blog, archived",
     "move 620 110"
   ],
-  "chat-calls": ["press Cache prompt prefixes between runs, working", "move 620 110"],
+  "chat-calls": [
+    "press Cache prompt prefixes between runs, working",
+    "press Ran 2 commands, read a file, and edited a file",
+    "move 620 110"
+  ],
   "chat-read": [
     "press Cache prompt prefixes between runs, working",
+    "press Ran 2 commands, read a file, and edited a file",
     "press Read search.ts",
     "move 620 110"
   ],
   "chat-edit": [
     "press Cache prompt prefixes between runs, working",
+    "press Ran 2 commands, read a file, and edited a file",
     "press Edited cache.ts",
     "move 620 110"
   ],
   "chat-terminal": [
     "press Cache prompt prefixes between runs, working",
+    "press Ran 2 commands, read a file, and edited a file",
     "press Ran cache tests · Failed · Exit 1",
     "move 620 110"
   ],

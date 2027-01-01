@@ -44,7 +44,7 @@ fn timeline_end(t: client.chats.Turn) -> u64 {
     let work = false
     for part in t.parts[..n] {
         if part is .Asked(_) { return 0 }
-        if part is .Did(step) && !(step.kind is .ImageGeneration) { work = true }
+        if part is .Did(_) { work = true }
     }
     if work { n } else { 0 }
 }

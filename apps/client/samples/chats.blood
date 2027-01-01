@@ -186,7 +186,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
             ]
         })
         "show-fan-speed-in-the-menu-bar" => .Turn(client.chats.Turn {
-            id: "work", progress: .Running(.Working("Generating image")), parts: [
+            id: "work", elapsed: .Fixed(114), progress: .Running(.Working("Generating image")), parts: [
                 .Said(client.chats.Message { id: "start", text: "I’ll read the code around it first." })
                 .Did(client.chats.Step {
                     id: "preview", title: "Generating image", kind: .ImageGeneration, stage: .Running
