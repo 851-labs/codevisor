@@ -101,6 +101,8 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
                 if !sh.upload_external(slot, shape.rgba, width, height, .Rgba8) { continue }
                 .Shape(kit.video.Surface { image: ui.ImageId.external(slot), width, height }, x, y)
             }
+            .SharedCopy(text) => .SharedCopy(move text)
+            .CopiesUnavailable => .CopiesUnavailable
             .Clipboard(text) => if target is .Native(_) {
                 if sh.clipboard_write(text) { desktop.Msg.Notice("Copied from the host.") }
                 else { desktop.Msg.Notice("Couldn’t write the local clipboard.") }

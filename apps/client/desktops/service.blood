@@ -6,7 +6,7 @@ pub service Desktops {
 }
 @derive(Copy, Eq) pub enum SystemKey { Apps, MissionControl, Desktop }
 pub enum Request {
-    SendClipboard, ReadClipboard, Open(client.workspaces.MachineId), Close, Control, Release
+    SendClipboard, ReadClipboard, ReceiveCopies(bool), Open(client.workspaces.MachineId), Close, Control, Release
     System(SystemKey)
     Pointer(u8, u16, u16), Key(u32, bool), Clipboard(str), Resize(u16, u16)
 }
@@ -14,6 +14,6 @@ pub enum Event {
     Connection(Connection)
     Picture { frame: rfb.Bitmap, number: u64 }
     Cursor { shape: rfb.Bitmap, x: u16, y: u16 }
-    Clipboard(str)
+    Clipboard(str), SharedCopy(str), CopiesUnavailable
     Notice(str)
 }

@@ -2,6 +2,7 @@ namespace client.desktop
 
 pub enum Msg {
     Mac(client.mac_viewer.controls.Msg), Toast(kit.ToastMsg)
+    Copies, CopiesUnavailable, SharedCopy(str)
     Keyboard, LocalScreenshots
     Dynamic, Room(u16, u16), Resized(u16, u16), Restore(Choices)
     System(client.desktops.SystemKey)
@@ -31,6 +32,7 @@ pub struct State {
     priv edits: Vec<Edit> = []
     priv tap: Tap = .Idle
     priv details: kit.PopoverState = .Closed
+    priv receive_copies: bool = false
     priv clipboard: Option<str> = .None
 }
 
@@ -48,6 +50,7 @@ priv fn State.connect(mut s: State) {
     s.picture = .None
     s.shape = .None
     s.pointer = .Away
+    s.receive_copies = false
     s.clipboard = .None
     s.timing = Timing {}
     s.requests.push(.Open(s.machine.clone()))
@@ -68,7 +71,13 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Submitted(ns) => s.timing.submit(ns)
         .Connect => s.connect()
-        .Stop => { s.requests.push(.Close); s.details = .Closed; s.connection = .Off; s.picture = .None }
+        .Stop => {
+            s.receive_copies = false
+            s.requests.push(.Close)
+            s.details = .Closed
+            s.connection = .Off
+            s.picture = .None
+        }
         .Restore(saved) => if saved.machine == s.machine.text {
             s.local_screenshots = saved.local_screenshots
             s.resolution = if saved.dynamic { .Following } else { .Fixed }
@@ -103,10 +112,20 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             if i == 0 {
                 s.release_input()
                 let _ = s.connection.on(.ControlChanged(.ViewOnly), 0)
+                s.receive_copies = false
                 s.requests.push(.Release)
             } else { s.requests.push(.Control) }
         }
         .Details(m) => s.details.on(m, mut c)
+        .Copies => if s.transport is .Native(_) && s.connection.accepts_input() {
+            s.receive_copies = !s.receive_copies
+            s.requests.push(.ReceiveCopies(s.receive_copies))
+        }
+        .CopiesUnavailable => {
+            s.receive_copies = false
+            s.toasts.show(kit.Toast { text: "Can’t receive copies. Try reconnecting." }, mut c) { m => .Toast(m) }
+        }
+        .SharedCopy(text) => if s.receive_copies && s.connection.accepts_input() { c.copy_text(move text) }
         .Send => if s.connection.accepts_input() { s.requests.push(.SendClipboard) }
         .Get => if s.transport is .Native(_) {
             if s.connection.accepts_input() { s.requests.push(.ReadClipboard) }
@@ -133,6 +152,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
             if !state.accepts_input() && s.resolution.follows() { s.resolution = .Following }
             if !state.accepts_input() {
+                s.receive_copies = false
                 s.timing.key = .Idle
                 s.pointer = .Away
                 s.modifiers = ui.Mods {}

@@ -20,7 +20,8 @@ fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) 
             .Waiting => .Waiting
             .Starting(title) => .Starting(move title)
             .Desktop(e) => match move e {
-                .Clipboard(_) | .Connection(.Live { .. }) | .Connection(.Connecting { .. }) => continue
+                .SharedCopy(_) | .CopiesUnavailable | .Clipboard(_) => continue
+                .Connection(.Live { .. }) | .Connection(.Connecting { .. }) => continue
                 .Connection(.Reconnecting { .. }) => .Starting("Reconnecting…")
                 .Connection(.Off) => .Ended
                 .Connection(.Failed(reason)) => live_view.failed(reason)

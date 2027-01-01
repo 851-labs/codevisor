@@ -152,3 +152,24 @@ test "Get Clipboard requests Mac text only with control and has no effect after 
     send(mut s, .Get)
     assert s.take_requests().is_empty()
 }
+
+test "Automatic receipt is a local choice scoped to one native grant" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Copies)
+    assert !s.receive_copies && s.take_requests().is_empty()
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut s, .Copies)
+    let jobs = s.take_requests()
+    assert s.receive_copies && jobs.len() == 1 && jobs[0] is .ReceiveCopies(true)
+    send(mut s, .CopiesUnavailable)
+    assert !s.receive_copies
+    send(mut s, .Copies)
+    send(mut s, .Mode(0))
+    assert !s.receive_copies
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 1, tries: 0 }))
+    assert !s.receive_copies
+    send(mut s, .Copies)
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
+    assert !s.receive_copies
+}

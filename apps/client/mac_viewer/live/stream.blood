@@ -13,6 +13,7 @@ struct Media {
     displays: Displays = Displays {}
     lease: Lease = .ViewOnly
     format: Format = .Plain
+    receiving: Subscription = .Manual
     clipboard: Clipboard = .Idle
 }
 
@@ -46,8 +47,7 @@ fn Stream.start(
     let _ = connection.on(.Enter(.WaitingForVideo), now)
     let media = Media { handle, heartbeat: now + 8000, first_frame: now + 15000, connection: connection.clone() }
     if target(display) is .None {
-        let options = r#"{"version":1,"message":{"viewer":{"sharing":false,"richContent":true}}}"#
-        let _ = screen_media.channel.call(handle, 13, std.bytes.of_str(options))
+        let _ = advertise(handle, false)
     }
     media.meter.since = now
     media.meter.started = started
@@ -127,9 +127,13 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
     if packet.is_empty() { return .None }
     match packet[0] {
         0 => return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
-        1 => if packet.len() <= 4097 { m.verdict(std.text.from_utf8_lossy(packet[1..]), now) }
+        1 => if packet.len() <= 4097 {
+            let subscribed = m.receiving is .Listening
+            m.verdict(std.text.from_utf8_lossy(packet[1..]), now)
+            if subscribed && m.receiving is .Manual { let _ = advertise(m.handle, false) }
+        }
         2 => if m.lease is .Granted(_) && packet.len() <= 81921 {
-            let action = m.clipboard.receive(std.text.from_utf8_lossy(packet[1..]), now)
+            let action = m.clipboard.receive(std.text.from_utf8_lossy(packet[1..]), now, m.receiving, m.format)
             m.clip(move action)
         }
         3 => if packet.len() <= 1025 && handshake(std.text.from_utf8_lossy(packet[1..])) is .Archive {

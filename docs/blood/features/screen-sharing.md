@@ -92,3 +92,9 @@ Use the platform's VideoToolbox, Media Foundation or distribution-provided GStre
 The panel uses an opaque background so bright video cannot wash out the figures. Frames received counts complete changed pictures, including ones replaced before the window could present them. Frames skipped counts those replacements and excludes a picture waiting to be drawn. A repeated refresh with identical pixels does not count. A loss reported on an individual video stream appears under Tiles skipped because the other tiles in that picture may still arrive.
 
 Key to picture starts with the first outstanding key press and ends when the window submits the next changed picture. This includes client work before sending input and after decoding. It cannot measure physical display scanout or prove that the key caused the change. The latest 120 completed samples give the median and p95. Capture, encode and decode report separate tile percentiles, each measured on its own machine.
+
+### Receiving copies from a Mac
+
+While in Control, select Receive Copies to replace local clipboard text when someone copies new text on the remote Mac. The host starts watching at its current pasteboard change count. Get Clipboard still requests the current contents. The viewer drops the subscription on release, revocation, reconnect or stop. A delayed copy cannot update the clipboard after the viewer has turned the option off.
+
+This is the receiving direction only. Send Clipboard stays explicit so the viewer never polls or uploads potentially private local items. Only UTF-8 text is supported so far, including text from a negotiated archive up to 32 MiB. File references and images are not transferred. Live verification with a Mac belongs to client-mac.
