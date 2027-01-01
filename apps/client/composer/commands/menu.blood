@@ -67,7 +67,7 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, a: Availability, mut cmds:
             if a != .Ready || s.location != .IdleMain || !(s.fork is .Idle) { return .None }
             s.fork = .Pending
         }
-        .Goal | .Compact => if a is .Unavailable | .Updating { return .None }
+        .Goal | .Compact => if !a.can_change_goal() { return .None }
         .Insert(value) => text = value.clone()
         .Persistent(id, option, current, other) => {
             if current == "persistent" {

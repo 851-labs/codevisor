@@ -188,3 +188,19 @@ priv fn split(mut v: ui.View<Msg>, left: str, right: str, p: kit.Palette) {
 fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
     v.text("notice", text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
 }
+
+pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.progress is .Editing {
+        v.scope("message", { (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut v =>
+            s.composer.draw_tips(p, mut v)
+        }
+    }
+}
+
+pub fn Side.draw_tips(s: Side, p: kit.Palette, mut v: ui.View<SideMsg>) {
+    if !s.busy() {
+        v.scope("message", { (move m: client.composer.Msg) -> SideMsg => .Compose(move m) }) { mut v =>
+            s.draft.composer.draw_tips(p, mut v)
+        }
+    }
+}

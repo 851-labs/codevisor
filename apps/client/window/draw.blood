@@ -144,6 +144,11 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                 s.bots.draw_editor(s.known, p, mut v)
             }
         }
+        if s.shown is .NewChat && !(s.side is .Bots) && !s.shows_feed() {
+            v.scope("draft tips", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
+                s.draft.draw_tips(p, mut v)
+            }
+        }
         s.draw_layers(ui.Size { w, h }, p, mut v)
         v.scope("chrome-setup", { (move m: client.chrome_setup.Msg) -> Msg => .ChromeSetup(move m) }) { mut v =>
             s.launch.chrome.draw(s.computer_target(), p, mut v)

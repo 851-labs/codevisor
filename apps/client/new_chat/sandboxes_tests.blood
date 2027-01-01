@@ -8,9 +8,10 @@ test "a late answer about capacity cannot enable Send on a different host" {
     s.profiles = .Checking(id, [profile.clone()])
     s.checked(core.RequestId.new(4), [(profile.id.clone(), .Prepare)])
     assert s.capacity() is .Checking
+    assert s.availability(client.samples.snapshot()) is .Blocked(.CheckingSandbox)
     s.checked(id, [(profile.id.clone(), .Refuse(.Unavailable))])
     assert s.capacity() is .Blocked(.Unavailable)
-    assert s.availability(client.samples.snapshot()) is .Unavailable
+    assert s.availability(client.samples.snapshot()) is .Blocked(.Unavailable)
     s.checked(id, [(profile.id.clone(), .Prepare)])
     assert s.capacity() is .Blocked(.Unavailable)
 }

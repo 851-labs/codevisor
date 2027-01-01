@@ -117,13 +117,14 @@ pub fn State.draw(
                 let left = if send { x - SIDE - 4.0 } else { x }
                 kit.place(mut v, "stop", ui.Rect.new(left, y, SIDE, SIDE)) { mut v =>
                     draw_stop(p, mut v)
+                    kit.tooltip(mut v, "main", s.tips, "Stop (Esc)") { move t => .Tip(move t) }
                 }
             }
             if send {
                 kit.place(mut v, "send", ui.Rect.new(x, y, SIDE, SIDE)) { mut v =>
-                    let ready = if s.editing_goal() { availability.can_change_goal() } else { s.files_ready() }
-                    let enabled = words && ready && availability != .Unavailable && !s.composing()
-                    draw_send(enabled, p, mut v)
+                    let action = s.submission(availability)
+                    draw_send(action, p, mut v)
+                    kit.tooltip(mut v, "main", s.tips, action.help()) { move t => .Tip(move t) }
                 }
             }
         }
@@ -162,19 +163,19 @@ priv fn draw_stop(p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_send(is_enabled: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn draw_send(submission: Submission, p: kit.Palette, mut v: ui.View<Msg>) {
+    let is_enabled = submission is .Send
     let on = ui.clamp01(v.spring("on", if is_enabled { 1.0 } else { 0.0 }, p.scaled_motion(motion.SNAP)))
     let fill = ui.Color.mix_srgb(p.secondary.scale_alpha(0.08), p.accent.scale_alpha(0.9), on)
     let style = v.style(ui.Style {
-        corners: .Circle, bg: .Some(fill), focus_for: v.scope_id().child("main")
+        corners: .Circle, bg: .Some(fill), focus_for: kit.hit_id(v.scope_id().child("main"))
         hover_bg: if is_enabled { .Some(p.accent) } else { .None }
         pressed_bg: .Some(ui.Color.mix_srgb(fill, p.ink(1.0), if is_enabled { 0.15 } else { 0.0 }))
     })
     v.stack("main", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE), style }) { mut v =>
-        if is_enabled { v.on_click(.SendPressed) }
-        v.describe_role(.Button)
-        v.describe_name("Send")
-        v.describe(if is_enabled { 0 } else { ui.DISABLED }, "")
+        let state = kit.ControlState { is_enabled, is_tab_stop: is_enabled }
+        kit.hit_area(mut v, "Send", state, .SendPressed)
+        v.describe_help("Send", submission.help())
         let icon = client.icons.Icon.Send
         let disabled = p.disabled_label(p.secondary, fill, 0.375)
         let ink = ui.Color.mix_srgb(disabled, ui.Color.srgb(255, 255, 255, 1.0), on)
@@ -182,4 +183,8 @@ priv fn draw_send(is_enabled: bool, p: kit.Palette, mut v: ui.View<Msg>) {
             v.system_symbol("symbol", icon.symbol().name(), 20.0, 12.0, ui.SYMBOL_BOLD, .Color { color: ink })
         }
     }
+}
+
+pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
 }

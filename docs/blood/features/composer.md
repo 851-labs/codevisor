@@ -12,6 +12,10 @@
 
 Return accepts a suggestion or submits, ⌘Return queues during work, ⇧Return or ⌥Return inserts a line break. Marked text gets confirmation first. Arrows move suggestions, Esc dismisses or backs out of goal/queue edit. Tab accepts a highlighted suggestion, otherwise advances focus. ⇧Tab holds an active selection or moves focus back. At the first or last line use ↑/↓ to recall prompts. Start only with an empty, attachment-free composer outside goal editing. Skip events, external text resources, blanks and adjacent duplicates. Return to empty past the newest prompt. ⌘L adds selected text from supported surfaces.
 
+The server may supply a text resource alongside even a short prompt. Up and Down include it when the text field’s full UTF-16 byte count matches the inline text. Swift skips all such entries, which can leave the history empty after reopening a chat. Partial and unknown previews stay out of history.
+
+Send and Return check the same conditions. The tooltip and accessible help explain a blocked action, including a missing model in New Chat. A chat already using the agent’s default can keep it.
+
 On Linux, Return that completes a marked syllable leaves the message in the field. Press Return again to send. The composer checks for confirmation before accepting a suggestion or queueing a message. Other editors still receive the key.
 
 While an input method is converting a selection, the draft keeps the original text. Cancelling leaves the selection where it was. Undo after confirmation restores both ends of the selection, including which end the caret was on. Redo puts the caret after the converted text.
@@ -44,7 +48,7 @@ Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift
 - [ ] (L) Reopen a side chat with its own unsent message, project and choices. Check files, goal edits and refused sends across restarts in all three editors. Side Chat waits for client-layout.
 - [ ] (S) Check my drafts and attachments after updating the signed Mac app, including a remote chat and a side chat. This waits for the Mac update test.
 - [ ] (M) Send with Return, queue with the primary modifier and Return, or stop the running answer without losing the next message. Check all three with a busy agent.
-- [ ] (S) Distinguish an empty message from a send in progress, a missing model, a connection in progress and a sandbox that is being checked, full or unavailable.
+- [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Keep the model, effort, mode, usage, attach and send controls reachable in a narrow split. Match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
 - [ ] (M) Switch harnesses and accounts without losing my selections. Keep effort per model and mode where supported, undo a rejected pick and carry the confirmed choices into the first chat.
@@ -54,7 +58,6 @@ Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift
 - [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
 - [ ] (M) Follow the usage ring as the conversation grows and see current context and account limits without reopening the chat.
-- [ ] (S) Recall earlier prompts with Up and Down at the ends of the field. Skip duplicates, blanks, events and external resources, leave attachments and goal edits alone and return to an empty field.
 - [ ] (M) Attach photos and files from the system chooser, clipboard or desktop. See thumbnails and progress, retry or remove failures and send files with or without a message in chat, New Chat and bot panes.
 - [ ] (M) Preview an uploaded file even after the local copy is gone. Keep uploads when switching projects on one machine and ignore old completions when moving files to another machine.
 - [ ] (S) Add a selection with the primary modifier and L, copy and paste the quote with its source intact and click back to the original passage.
