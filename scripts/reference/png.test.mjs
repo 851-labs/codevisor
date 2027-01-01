@@ -43,3 +43,21 @@ test("reads what it wrote", () => {
   const image = { width: 2, height: 2, pixels: Buffer.from(expected) }
   assert.deepEqual(readPng(writePng(image)), image)
 })
+
+const indexed = (index) =>
+  Buffer.concat([
+    Buffer.from(signature),
+    chunk("IHDR", [0, 0, 0, 2, 0, 0, 0, 1, 8, 3, 0, 0, 0]),
+    chunk("PLTE", [10, 20, 30, 40, 50, 60]),
+    chunk("tRNS", [90]),
+    chunk("IDAT", deflateSync(Buffer.from([1, index, 255]))),
+    chunk("IEND", [])
+  ])
+
+test("unfilters palette indices before expanding colors and partial transparency", () => {
+  assert.deepEqual([...readPng(indexed(1)).pixels], [40, 50, 60, 255, 10, 20, 30, 90])
+})
+
+test("rejects a color outside the PNG palette", () => {
+  assert.throws(() => readPng(indexed(2)), /exceeds the palette/)
+})

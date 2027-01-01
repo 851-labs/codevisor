@@ -89,12 +89,18 @@ function refuseUnknown(name) {
 async function compareAll(look) {
   for (const name of names) {
     const title = `${name}-${look}`
-    const swift = readPng(git("show", `${fetched}:${title}.png`))
-    const client = readPng(await readFile(options.picture ?? drawn(name, look, swift)))
-    await save(title, beside(swift, client))
-    await save(`${title}-over`, combined(swift, client, mixed))
-    await save(`${title}-differences`, combined(swift, client, marked))
-    console.log(`${join("build/compare", title)}.png  ${differentShare(swift, client)} % differs`)
+    try {
+      const swift = readPng(git("show", `${fetched}:${title}.png`))
+      const file = options.picture ?? drawn(name, look, swift)
+      const client = readPng(await readFile(file))
+      await save(title, beside(swift, client))
+      await save(`${title}-over`, combined(swift, client, mixed))
+      await save(`${title}-differences`, combined(swift, client, marked))
+      console.log(`${join("build/compare", title)}.png  ${differentShare(swift, client)} % differs`)
+    } catch (error) {
+      console.error(`Could not compare ${title}: ${error.message}`)
+      process.exitCode = 1
+    }
   }
 }
 
