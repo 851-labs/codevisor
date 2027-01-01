@@ -31,7 +31,7 @@ pub struct State {
 }
 @derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
 pub enum Msg {
-    Located(Location), ForkStarted(core.RequestId), CloseFailure
+    CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
@@ -55,6 +55,7 @@ pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .CheckSession(id) => s.session = .Checking(id)
         .Located(place) => {
             s.location = place
             if place == .Other && s.fork is .Pending { s.fork = .Failed("Wait for the chat to finish") }

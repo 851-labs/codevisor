@@ -22,6 +22,12 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
     let side = main is .Some(id) && id != chat
     let place: Location = if !side && a == .Ready { .IdleMain } else { .Other }
     if place != s.location { return .Some(.Located(place)) }
+    // A brand new chat can acquire its agent session after the initial model read.
+    if s.session is .Sent && place == .IdleMain && s.suggestions is .Open(t, _, _)
+        && t.trigger is .Slash && "fork".starts_with(t.query) && s.picker is .Ready(h)
+        && h.skills is .Some(native) && native.commands is .Some(commands) && commands.contains("fork") {
+        return .Some(.CheckSession(client.models.Models.ask(machine, .Session(chat.text.clone()))))
+    }
     if s.fork is .Pending {
         return .Some(.ForkStarted(client.models.Models.ask(machine, .Fork(machine.clone(), chat.clone()))))
     }
@@ -44,6 +50,7 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
     .Some(.Asked(client.models.Models.ask(machine, request)))
 }
 pub fn State.accepts(s: State, e: client.models.Event) -> bool {
+    if s.session is .Checking(id) && e.id == id { return true }
     if s.fork is .Waiting(id) && id == e.id { return true }
     if s.goal is .Saving(id, _) && e.id == id { return true }
     if s.skills is .Fetching(id) && e.id == id { return true }
@@ -66,6 +73,13 @@ fn State.asked(mut s: State, id: core.RequestId) {
 }
 fn State.hear(mut s: State, move e: client.models.Event) {
     if !s.accepts(e) { return }
+    if s.session is .Checking(id) && e.id == id {
+        s.session = .Missing
+        if e.answer is .Session(.Ok(session)) && session.agent_session_id is .Some(agent) && !agent.is_empty() {
+            s.session = .Existing
+        }
+        return
+    }
     if e.answer is .Goal(result) { s.goal_result(e.id, result); return }
     if s.skills is .Fetching(id) && e.id == id {
         if move e.answer is .Skills(result) {

@@ -28,9 +28,9 @@ fn token(area: ui.TextArea) -> Option<Token> {
     .None
 }
 
-enum SessionStart { New, Sent, Existing }
+enum SessionStart { New, Sent, Checking(core.RequestId), Missing, Existing }
 pub fn State.sent(mut s: State) {
-    if s.session is .New { s.session = .Sent }
+    if s.session is .New | .Missing { s.session = .Sent }
 }
 @derive(Copy, Eq) pub enum Location { IdleMain, Other }
 enum Fork { Idle, Pending, Waiting(core.RequestId), Failed(str) }

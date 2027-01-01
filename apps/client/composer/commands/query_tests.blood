@@ -92,7 +92,12 @@ test "fork is only offered in an idle main chat with an existing agent session" 
     s.sent()
     let _ = s.on(.Located(.IdleMain), .Ready, mut c)
     assert s.suggestions is .Open(_, rows, _) && rows.is_empty()
-    s.session = .Existing
+    let read = core.RequestId.new(10)
+    let _ = s.on(.CheckSession(read), .Ready, mut c)
+    s.hear(client.models.Event {
+        id: read, answer: .Session(.Ok(client.models.Session { harness_id: "test", agent_session_id: .Some("agent") }))
+    })
+    assert s.session is .Existing && s.picker is .Ready(_)
     let _ = s.on(.Located(.Other), .Ready, mut c)
     assert s.suggestions is .Open(_, rows, _) && rows.is_empty()
     let _ = s.on(.Located(.IdleMain), .Ready, mut c)
