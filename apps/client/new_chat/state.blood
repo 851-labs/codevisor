@@ -206,6 +206,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
     .Some(.Asked(step, client.projects.Projects.ask(host.id, request)))
 }
 fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.composer.Availability {
+    if s.capacity() is .Checking | .Blocked(_) { return .Unavailable }
     if s.catalog is .Failed(_) | .Stale(_) | .Refreshing(_, _) { return .Unavailable }
     if s.target is .Missing(_) { return .Unavailable }
     if s.target is .Remembered(_) && s.catalog is .Ready(_) { return .Unavailable }

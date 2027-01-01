@@ -1,7 +1,39 @@
 namespace client.new_chat
 
 enum Place { Host, Sandbox(str) }
-enum Profiles { Initial, Loading(core.RequestId), Ready(Vec<api.SandboxProfile>), Failed(str) }
+enum Profiles { Initial, Loading(core.RequestId), Ready(Vec<ProfileChoice>), Failed(str) }
+
+enum Capacity { Checking, Available, Blocked(client.sandboxes.Problem), Server }
+struct ProfileChoice { id: str, name: str, capacity: Capacity }
+
+fn choices(profiles: Vec<api.SandboxProfile>) -> Vec<ProfileChoice> {
+    [ProfileChoice {
+        id: p.id.clone(), name: p.name.clone()
+        capacity: if p.provider is .Unrecognized(v) && v == "Orchard" { .Checking } else { .Server }
+    } for p in profiles]
+}
+fn State.capacity(s: State) -> Capacity {
+    let .Sandbox(id) = s.place else { return .Available }
+    let .Ready(all) = s.profiles else { return .Checking }
+    let .Some(choice) = all.find({ p => p.id == id }) else { return .Checking }
+    choice.capacity.clone()
+}
+fn State.check_profiles(mut s: State) -> bool needs { client.sandboxes.Sandboxes } {
+    let .Ready(all) = s.profiles else { return false }
+    if !all.any({ p => p.capacity is .Checking }) { return false }
+    let checked = all.clone()
+    for item in mut checked {
+        if !(item.capacity is .Checking) { continue }
+        item.capacity = match client.sandboxes.Sandboxes.startup(item.id) {
+            .Refuse(.Full) => .Blocked(.Full)
+            .Refuse(.Unavailable) => .Blocked(.Unavailable)
+            .Refuse(.NoHost) => .Blocked(.NoHost)
+            .Refuse(_) | .Interrupt(_) | .Paused | .Prepare => .Available
+        }
+    }
+    s.profiles = .Ready(move checked)
+    true
+}
 
 pub fn State.profiles(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.projects.Projects } {
     if !(s.profiles is .Initial) { return .None }
@@ -60,6 +92,10 @@ fn State.add_profiles(s: State, mut menu: kit.ComboMenu) {
             menu.options.push(kit.ComboOption {
                 id: item.id.clone(), title: item.name.clone(), symbol: client.icons.Icon.Sandbox.symbol()
                 section: "Sandboxes"
+                detail: match item.capacity {
+                    .Checking => "Checking…", .Blocked(.Full) => "Full", .Blocked(.NoHost) => "No eligible host"
+                    .Blocked(_) => "Unavailable", .Available | .Server => ""
+                }
             })
         }
     }
@@ -73,7 +109,7 @@ enum Disclosure { Closed, Open }
 fn State.preview(s: State, known: client.workspaces.Snapshot) -> Option<client.sandboxes.Target> {
     let .Sandbox(profile) = s.place else { return .None }
     let .Ready(all) = s.profiles else { return .None }
-    if !all.any({ p => p.id == profile && p.provider is .Unrecognized(v) && v == "Orchard" }) { return .None }
+    if !all.any({ p => p.id == profile && !(p.capacity is .Server) }) { return .None }
     let project = if s.project() is .Some(p) { p.id.clone() } else { "scratch" }
     .Some(client.sandboxes.Target {
         host: s.host(known)?.id.text.clone(), profile: profile.clone(), project, channel: .Stable
@@ -90,6 +126,7 @@ pub fn State.sandbox_news(
         }
         return .Some(.SandboxChanged)
     }
+    if s.check_profiles() { return .Some(.SandboxChanged) }
     let target = s.preview(known)
     if target is .Some(t) && release == "alpha" {
         target = .Some(client.sandboxes.Target { channel: .Alpha, ..t.clone() })
@@ -122,8 +159,15 @@ fn State.profile_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.profiles is .Failed(reason) {
         note(mut v, reason, p)
         kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
+        return
     }
     if !(s.place is .Sandbox(_)) { return }
+    if s.capacity() is .Checking { note(mut v, "Checking availability…", p); return }
+    if s.capacity() is .Blocked(problem) {
+        note(mut v, problem.message(), p)
+        kit.button(mut v, "refresh profiles", "Check Again", kit.Button {}, p, .ReloadProfiles)
+        return
+    }
     if s.setup.run is .Preparing(_, _, stage) { note(mut v, stage.title(), p) }
     if s.setup.run is .Staged(_, _) { note(mut v, "Sandbox prepared. Send to open the workspace.", p) }
 }
