@@ -26,7 +26,10 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
     }
 }
 
-pub enum Msg { Mounted(ui.Id), MountedQuietly(ui.Id), Search(str), Step(bool), Choose(Choice), Back, Open }
+pub enum Msg {
+    Mounted(ui.Id), MountedQuietly(ui.Id), Search(str), Step(bool, ui.Id, ui.Id)
+    Choose(Choice), Back, Open
+}
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
 enum Page { Options { query: str, selected: u64 }, File(str) }
 pub struct State {
@@ -50,14 +53,19 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.field = id
         }
         .Search(text) => {
+            cmds.scroll(s.field, .Reveal, false)
             s.page = if s.page is .File(_) { .File(text.clone()) } else {
                 .Options { query: text.clone(), selected: 0 }
             }
         }
-        .Step(back) => if s.page is .Options { query, selected } {
-            let count = matches(query).len()
+        .Step(back, rows, scroll) => if s.page is .Options { query, selected } {
+            let choices = matches(query)
+            let count = choices.len()
             if count > 0 {
                 let next = (selected + if back { count - 1 } else { 1 }) % count
+                if next == 0 { cmds.scroll(scroll, .Start, false) }
+                else if next + 1 == count { cmds.scroll(scroll, .End, false) }
+                else { cmds.scroll(rows.child(choices[next].title()), .Reveal, false) }
                 s.page = .Options { query: query.clone(), selected: next }
             }
         }
@@ -85,7 +93,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let w = std.num.clamp(size.w - 40.0, 80.0, 360.0)
     let pad = kit.SPACE_M
     let inner = w - pad * 2.0
-    let page = ui.Box { h: .Fill, align: .Center, justify: .Center }
+    let list = v.scope_id().child("New Tab")
+    let scroll = v.open_scroll("New Tab", ui.Box { h: .Fill, pad: ui.Insets.all(20.0) })
+    let page = ui.Box { min_h: std.num.max(0.0, size.h - 40.0), align: .Center, justify: .Center }
     v.col("page", page) { mut v =>
         let box = ui.Box { w: .Fixed(w) }
         v.glass_box("picker", p.glass(p.clamped_radius(RADIUS)), box) { mut v =>
@@ -105,8 +115,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                             let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
                             v.text("empty", "No matching options", v.style(look))
                         } else if keys {
-                            v.key_first(.Down, ui.Mods {}, .Step(false))
-                            v.key_first(.Up, ui.Mods {}, .Step(true))
+                            v.key_first(.Down, ui.Mods {}, .Step(false, v.scope_id(), list))
+                            v.key_first(.Up, ui.Mods {}, .Step(true, v.scope_id(), list))
                             v.key(.Enter, ui.Mods {}, .Choose(choices[selected]))
                         }
                         for i in 0..choices.len() {
@@ -131,6 +141,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             }
         }
     }
+    v.end(move scroll)
+    v.describe_name("New Tab")
 }
 
 /// Keep the action and its icon together even when the picker is much wider than the title.

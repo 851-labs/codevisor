@@ -32,3 +32,26 @@ test "a new window draws only the moved controller and closes back into the work
     let home = other.page.state.pages[i].layout_snapshot()
     assert home.tabs[0].panes.len() == 2 && home.tabs[0].splits.len() == 1
 }
+
+test "the New Tab list follows the keyboard in a short horizontal split" {
+    let d = kit.testing.TestWindow.open(1280.0, 620.0, Page { state: State.new(client.samples.snapshot()) })
+    d.send_msg(.Start)
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .SplitDown)
+    rest(mut d)
+    assert d.focused_name().starts_with("Search new tab options")
+    let field = d.rect_of("Search new tab options")
+    assert field.y > 310.0
+    d.key(.Up)
+    rest(mut d)
+    assert d.rect_of("Simulator").bottom() <= 620.0
+    assert d.rect_of("Search new tab options").y < field.y
+    d.key(.Down)
+    rest(mut d)
+    assert d.rect_of("Search new tab options").y == field.y
+    d.key(.Up)
+    d.type_text("missing")
+    rest(mut d)
+    assert d.shows("No matching options")
+    assert d.rect_of("Search new tab options").y > 310.0
+}
