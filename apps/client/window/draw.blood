@@ -17,13 +17,18 @@ pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     s.viewer_windows(mut sh)
     s.pane_windows(mut sh)
 }
-priv fn State.ask_for_main(s: State, raised: u64, mut sh: ui.app.Shell<WindowId, Msg>) {
+fn State.main_spec(s: State) -> ui.app.WindowSpec {
     let spec = dev_tools.window.spec("Codevisor", s.tools.headless.size ?? DEFAULT_SIZE, s.appearance)
     spec.least = MIN_SIZE
+    // Leave room for the transcript and inspector before switching away from New Chat.
+    spec.initial_nodes = 1024
     spec.former_kind = FORMER_PLACE
     browser_keys(mut spec.own_keys)
     spec.faces = kit.theme_fonts()
-    sh.window(.Main, s.title(), move spec, .Run(Command.CloseWindow.id()))
+    spec
+}
+priv fn State.ask_for_main(s: State, raised: u64, mut sh: ui.app.Shell<WindowId, Msg>) {
+    sh.window(.Main, s.title(), s.main_spec(), .Run(Command.CloseWindow.id()))
     sh.on_open(.Start)
     sh.on_key(.Keyed(.Main))
     sh.raised(raised)

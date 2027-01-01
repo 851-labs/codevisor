@@ -28,6 +28,8 @@ pub enum WindowRole {
 
 /// How a window opens and what it may do.
 pub struct WindowSpec {
+    /// Initial scene reservation in nodes. Larger views still grow on demand.
+    initial_nodes: u64 = 64
     size: ui.Size
     least: ui.Size
     look: ui.Appearance = .System
@@ -454,7 +456,8 @@ priv fn Runner.open_window<WinId: std.Eq + std.Copy, Msg: std.Clone>(
         let _ = sh.set_own_keys(spec.own_keys)
     }
     let w = Open<WinId, Msg> {
-        id, sh: move sh, scene: ui.Scene.new<Msg>(size.w, size.h), title: title.clone(), look: spec.look
+        id, sh: move sh, scene: ui.Scene.open<Msg>(spec.initial_nodes, size.w, size.h)
+        title: title.clone(), look: spec.look
         floats: spec.role is .Floating { .. }, closes: move closes, opens: move opens, keyed: .None, raised, revision
     }
     if r.bar is .Some(b) { w.scene.menus.take_bar(b.token, b.wire, b.offer) }
