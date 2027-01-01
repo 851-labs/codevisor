@@ -85,7 +85,10 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
 }
 /// Back and Forward with the name of the page, and at the end what closes the settings.
 priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.xy(PAGE_PADDING, 0.0) }
+    // The list is wide enough for the buttons of the window on the other side.
+    let (_, buttons) = v.look().caption_insets()
+    let end = std.num.max(PAGE_PADDING, buttons + kit.SPACE_S)
+    let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: PAGE_PADDING, right: end } }
     let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: kit.SPACE_M, style: v.style(look) }
     v.row("bar", line) { mut v =>
         let h = p.metrics.toolbar_control_height
@@ -103,7 +106,7 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         v.text_box("title", s.place.title(), .Fill, .Hug, v.style(ink))
         v.describe_heading(1)
         v.stack("close", ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
-            let name = kit.tooltip_text("Close Settings", "esc")
+            let name = kit.tooltip_text("Close Settings", kit.key_symbols("escape"))
             let icon = client.icons.Icon.Dismiss.symbol()
             kit.toolbar_button(mut v, "button", name, icon, kit.ControlState {}, p, .Close)
             kit.tooltip(mut v, "button", s.tooltips, name) { move m => .Tooltip(move m) }

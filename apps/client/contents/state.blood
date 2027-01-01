@@ -25,6 +25,14 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .Chat { .. } | .Browser { .. } => .Placeholder(content.clone())
     }
 }
+/// What a person types into or goes through in it, when it has been on screen.
+pub fn State.surface(s: State) -> Option<ui.Id> {
+    let id = match s {
+        .Shell(part) => part.surface_id(), .Editor(part) => part.surface_id(), .Review(part) => part.surface_id()
+        .NewTab(_) | .Placeholder(_) => return .None
+    }
+    if id.is_none() { .None } else { .Some(id) }
+}
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
         .Shell(_) => client.icons.Icon.Terminal, .Editor(_) => client.icons.Icon.File
