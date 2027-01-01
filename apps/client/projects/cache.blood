@@ -1,0 +1,19 @@
+namespace client.projects
+
+/// Retain the last folder list and only repeatable preferences. Never replay a delete, publish or clone.
+@derive(std.Json) pub struct Inventory {
+    pub machine: str
+    pub name: str
+    pub projects: Vec<api.Project>
+    pub pending: Vec<Edit>
+}
+@derive(std.Json) pub struct Edit {
+    pub project: str
+    pub repository: Option<str>
+    pub change: api.UpdateProjectRequest
+}
+pub struct DefaultChange {
+    pub machine: client.workspaces.MachineId
+    pub project: str
+    pub location: api.ProjectRunLocation
+}

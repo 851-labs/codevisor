@@ -36,6 +36,9 @@ fn projects(k: Known) -> client.settings.rows.Page<Msg> {
         if h.change is .Failed(_, why) {
             notices.push(project_row("failed-$id", h.name, [action("Try Again", .Retry(h.machine.clone()))]).about(why))
         }
+        if !h.pending.is_empty() {
+            notices.push(client.settings.rows.Row.value("pending-$id", h.name, "Waiting to sync changes…"))
+        }
         if h.busy() { notices.push(client.settings.rows.Row.value("saving-$id", h.name, "Saving…")) }
     }
     let sections: Vec<client.settings.rows.Section<Msg>> = []

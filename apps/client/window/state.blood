@@ -149,6 +149,14 @@ fn State.on_preview(mut s: State, move m: client.preview.Msg, mut cmds: ui.Cmds<
     }
 }
 
+pub fn State.project_copies(s: State) -> Vec<client.projects.Inventory> {
+    let copies = s.chosen.projects.copies()
+    s.draft.keep_defaults(mut copies)
+    copies
+}
+pub fn State.restore_copies(mut s: State, move copies: Vec<client.projects.Inventory>) {
+    s.chosen.projects.restore(move copies)
+}
 pub fn State.last_target(s: State) -> Option<client.projects.LastTarget> { s.draft.remembered() }
 pub fn State.restore_target(mut s: State, move choice: client.projects.LastTarget) { s.draft.restore(move choice) }
 pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui.Window, mut w: ui.Scene<Msg>)
