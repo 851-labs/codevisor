@@ -1,0 +1,82 @@
+/// The queue of a server that a test writes, changed from here, and a turn that is stopped.
+namespace client.chats.live
+
+priv fn in_queue(id: str, text: str) -> str {
+    "{\"id\":\"$id\",\"sessionId\":\"c\",\"text\":\"$text\",\"createdAt\":\"\",\"updatedAt\":\"\"}"
+}
+/// Takes events in until the chat is as wanted, or for five seconds. Gives whether it is.
+priv fn wait_for(
+    mut c: client.chats.Chat, is_there: client.chats.Chat -> bool
+) -> bool needs { client.chats.Chats, std.sys.Clock } {
+    let deadline = worker.now_ms() + 5000
+    while worker.now_ms() < deadline {
+        for one in move client.chats.Chats.take_events() { for change in move one.changes { c.apply(move change) } }
+        if is_there(c) { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+@tag("live") test "the queue changes at once and ends as the machine says, and a turn is stopped once it is over" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let (one, two) = (in_queue("a", "One"), in_queue("b", "Two"))
+        let socket = "/v1/sessions/c/events/socket?since="
+        let queue = "/v1/sessions/c/queue"
+        let half = answer("t", "Hel", r#","isGenerating":true,"messageId":"m""#)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript", .Json(page(4, [half], "")))
+            ("${socket}4&", .LastMessages([event(5, "session.queue.updated", "{\"queue\":[$one,$two]}")]))
+            (queue.clone(), .Silence)
+            (queue.clone(), .Json("[$two,$one]"))
+            ("$queue/b", .Refusal(422, r#"{"error":"Unknown attachment file"}"#))
+            (queue.clone(), .Json("[$two,$one]"))
+            ("$queue/b/send-now", .Json(r#"{"accepted":true,"sessionId":"c","delivered":"steered"}"#))
+            ("$queue/a", .Refusal(404, r#"{"error":"Not in the queue"}"#))
+            ("/v1/sessions/c/prompt", .Json(r#"{"accepted":true,"sessionId":"c","delivered":"queued"}"#))
+            ("/v1/sessions/c/cancel", .Json("{}"))
+        ]))
+        let (client_end, worker_end) = open()
+        let (shown, failed) = (client.chats.Chat {}, "")
+        let chat = client.workspaces.ChatId { text: "c" }
+        provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end) }
+                client.chats.Chats.open(client.workspaces.MachineId { text: "m" }, chat)
+                let first = read_until(mut shown, mut failed, "t: Hel (Writing) | [One Queued] | [Two Queued]")
+                client.chats.Chats.change_queue(chat, .Order(["b", "a"]))
+                let sorted = read_until(mut shown, mut failed, "t: Hel (Writing) | [Two Queued] | [One Queued]")
+                client.chats.Chats.change_queue(chat, .Edit { id: "b", text: "Better", attachments: [] })
+                let refused = wait_for(mut shown, { c => c.problem is .Some(_) })
+                let (kept, why) = (line(shown), shown.problem.clone())
+                client.chats.Chats.change_queue(chat, .SendNow("b"))
+                let now = read_until(mut shown, mut failed, "t: Hel (Writing) | [Two Accepted] | [One Queued]")
+                // The agent has it already. What the person wrote now is queued anew.
+                client.chats.Chats.change_queue(chat, .Edit { id: "a", text: "Later", attachments: [] })
+                let later = read_until(mut shown, mut failed, "t: Hel (Writing) | [Two Accepted] | [Later Queued]")
+                client.chats.Chats.stop(chat)
+                let stopping = wait_for(mut shown, { c => c.stop is .Asked })
+                script.with { mut s => s.add("${socket}5&", .Messages([
+                    event(6, "session.updated", r#"{"turnState":"ended","stopReason":"cancelled","chatItemId":"t"}"#)
+                ])) }
+                let stopped = wait_for(mut shown, { c => c.stop is .None })
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert first == "t: Hel (Writing) | [One Queued] | [Two Queued]"
+                assert sorted == "t: Hel (Writing) | [Two Queued] | [One Queued]"
+                assert refused && kept == sorted && why == .Some("Unknown attachment file")
+                assert now == "t: Hel (Writing) | [Two Accepted] | [One Queued]" && shown.problem is .None
+                assert later == "t: Hel (Writing) | [Two Accepted] | [Later Queued]"
+                assert stopping && stopped
+                assert line(shown) == "t: Hel (Stopped) | [Two Accepted] | [Later Queued]"
+                let asked = script.with { s => [a.clone() for a in s.asked if a.starts_with(queue)] }
+                // The order went twice, because its first answer was lost.
+                assert asked.len() == 6 && asked[0] == asked[1]
+                assert script.with({ s => s.asked.any({ a => a.contains("Later") && a.contains(r#""delivery":"queue""#) }) })
+            }
+        }
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}

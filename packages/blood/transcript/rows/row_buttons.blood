@@ -71,16 +71,24 @@ priv const DELIVERY_SYMBOL_WIDTH: f32 = 12.0
 /// Where a message is, small and quiet. It ends where the bubble ends.
 fn draw_delivery(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let font = g.p.font(.Subheadline)
-    let ink = kit.markdown.TextColor.Secondary.color(g.p)
+    let failed = !r.row.title.is_empty()
+    let ink = if failed { g.p.red } else { kit.markdown.TextColor.Secondary.color(g.p) }
     let start = DELIVERY_SYMBOL_WIDTH + kit.SPACE_XS
     let w = std.num.min(start + v.measure_text(r.row.text, font).ceil(), g.plan.page_size.column)
     kit.place_at(mut v, "delivery", r.x + g.plan.page_size.column - w, r.y) { mut v =>
         v.stack("line", ui.Box { w: .Fixed(w), h: .Fixed(DELIVERY_HEIGHT) }) { mut v =>
             let baseline = DELIVERY_HEIGHT / 2.0 + CAPITAL_HEIGHT / 2.0 * font.size_pt
             kit.paint_text(mut v, r.row.text, start, baseline, w - start, font, ink)
+            if !r.row.extra_actions.is_empty() {
+                v.on_click(.ShowMenu(r.row.id))
+                v.describe_role(.Button)
+                v.describe_name(r.row.text)
+            }
             let look = kit.IconStyle { x: DELIVERY_SYMBOL_WIDTH / 2.0, pt: font.size_pt, color: ink }
             kit.draw_icon(mut v, "symbol", r.row.symbol, look, g.p)
         }
+        if !r.row.extra_actions.is_empty() { v.opens_menu(.PullDown, .ShowMenu(r.row.id)) }
+        if failed { text_tooltip(mut v, g, "line", r.row.title) }
     }
 }
 

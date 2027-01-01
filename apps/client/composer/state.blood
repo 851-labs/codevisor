@@ -32,8 +32,15 @@ pub struct State {
     priv picker_title: str = ""
     priv field: ui.Id = ui.Id.none()
 }
-@derive(Copy, Eq, Show) pub enum Availability { Unavailable, Blocked(Destination), Ready, Running, Updating }
-fn Availability.can_change_goal(a: Availability) -> bool { a is .Ready | .Running }
+@derive(Copy, Eq, Show) pub enum Availability {
+    Unavailable, Blocked(Destination), Ready, Running
+    /// The agent was told to stop, and hasn't yet.
+    Stopping
+    Updating
+}
+fn Availability.can_change_goal(a: Availability) -> bool { a is .Ready | .Running | .Stopping }
+/// Whether what is sent now comes while the agent works.
+fn Availability.is_working(a: Availability) -> bool { a is .Running | .Stopping }
 pub enum Msg {
     Tip(kit.TooltipMsg)
     Search(SearchMsg)
@@ -129,7 +136,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.find_suggestions()
             if out is .Submit { return s.submit(availability) }
         }
-        .QueuePressed => if availability == .Running && s.editor.focused && !s.editing_goal() {
+        .QueuePressed => if availability.is_working() && s.editor.focused && !s.editing_goal() {
             if move s.submit(availability) is .Some(.Submit(words, files)) {
                 return .Some(.Queue(move words, move files))
             }

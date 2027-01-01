@@ -124,8 +124,32 @@ test "a message that the machine refused can be sent again" {
             prompt: client.chats.Prompt { id: "no", text: "Hello" }, stage: .Refused { reason: "It is being updated." }
         }]))
         d.advance_ms(600)
-        d.click("Try Again")
-        assert d.page.state.asks.len() == 1 && d.page.state.asks[0] is .Retry("no")
+        pick_action(mut d, "no", SEND_AGAIN)
+        pick_action(mut d, "no", DELETE)
+        pick_action(mut d, "gone", DELETE)
+        assert d.page.state.asks.len() == 2
+        assert d.page.state.asks[0] is .Retry("no") && d.page.state.asks[1] is .Discard("no")
+    }
+}
+/// As in the menu of the line under a message.
+priv fn pick_action(mut d: kit.testing.TestWindow<Page, Msg>, prompt: str, key: str) {
+    d.send_msg(.Transcript(.RunRowAction { row: stage_row_id(prompt), key: key.clone() }))
+}
+test "a message that waits for a tool can be sent now or taken away, until the agent has it" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let prompt = client.chats.Prompt { id: "step", text: "Use pnpm" }
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .AwaitingStep }]))
+        d.advance_ms(600)
+        assert says(d, "Waiting on tool")
+        pick_action(mut d, "step", SEND_NOW)
+        pick_action(mut d, "step", DELETE)
+        let sent = client.chats.QueueChange.SendNow("step")
+        assert d.page.state.asks[0] is .Queue(change) && change == sent
+        assert d.page.state.asks[1] is .Queue(change) && change == .Delete("step")
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: move prompt, stage: .Accepted }]))
+        d.advance_ms(600)
+        assert says(d, "Use pnpm") && !says(d, "Waiting on tool")
     }
 }
 test "the first prompt stays put when history arrives, including the last page" {

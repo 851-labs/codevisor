@@ -10,6 +10,7 @@ pub enum Job {
     LoadEarlier(client.workspaces.ChatId)
     LoadDetails(client.workspaces.ChatId, str)
     Prompt { chat: client.workspaces.ChatId, change: PromptChange }
+    Queue { chat: client.workspaces.ChatId, change: client.chats.QueueChange }
     Stop(client.workspaces.ChatId)
     Flush(u64)
 }
@@ -44,6 +45,9 @@ pub layer LiveChats(
     }
     fn discard(chat: client.workspaces.ChatId, prompt: str) {
         pass_on(client_end, .Prompt { chat: chat.clone(), change: .Discard(prompt.clone()) })
+    }
+    fn change_queue(chat: client.workspaces.ChatId, change: client.chats.QueueChange) {
+        pass_on(client_end, .Queue { chat: chat.clone(), change: change.clone() })
     }
     fn stop(chat: client.workspaces.ChatId) { pass_on(client_end, .Stop(chat.clone())) }
     fn take_events() -> Vec<client.chats.ChatEvent> { client_end.take_events() }

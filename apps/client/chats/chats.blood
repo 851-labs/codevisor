@@ -68,7 +68,11 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
     Sending
     /// The machine doesn't answer. It is sent again until it gets there.
     Waiting
-    /// The machine has it, and the agent gets it later.
+    /// The machine has it, and its turn begins any moment.
+    Accepted
+    /// The machine has it, and the agent gets it when what it does for the turn now is done, such as a command.
+    AwaitingStep
+    /// The machine has it, and the agent gets it after this turn.
     Queued
     /// The machine doesn't take it.
     Refused { reason: str }
@@ -87,6 +91,9 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
     /// Oldest first.
     pub items: Vec<Item> = []
     pub waiting: Vec<WaitingPrompt> = []
+    pub stop: Stop = .None
+    /// Why the machine didn't do what the person asked for last: to stop, or to change the queue.
+    pub problem: Option<str> = .None
     /// Whether there are items before the first, which `Chats.load_earlier` gets.
     pub has_earlier: bool = false
 }

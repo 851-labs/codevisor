@@ -52,7 +52,7 @@ pub fn State.draw(
     s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
-    if !s.editing_goal() && s.editor.focused && availability == .Running && !s.composing() {
+    if !s.editing_goal() && s.editor.focused && availability.is_working() && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
     let glass = p.glass(p.clamped_radius(RADIUS))
@@ -90,8 +90,8 @@ pub fn State.draw(
             let x = c.w - SIDE - PAD
             let y = h - SIDE - PAD
             let words = (!s.editing_goal() && !s.files.is_empty()) || !std.text.trim(s.editor.text).is_empty()
-            let send = availability != .Running || words
-            let room = x - PAD - 4.0 - if availability == .Running && send { SIDE + 4.0 } else { 0.0 }
+            let send = !availability.is_working() || words
+            let room = x - PAD - 4.0 - if availability.is_working() && send { SIDE + 4.0 } else { 0.0 }
             if s.usage.current() is .Some(context) && room >= SIDE + 28.0 {
                 room -= 24.0
                 kit.place(mut v, "context", ui.Rect.new(PAD + room, y + 5.0, 16.0, 16.0)) { mut v =>
@@ -122,7 +122,7 @@ pub fn State.draw(
             kit.place(mut v, "configuration", config) { mut v =>
                 s.draw_picker(room, p, mut v)
             }
-            if availability == .Running {
+            if availability.is_working() {
                 let left = if send { x - SIDE - 4.0 } else { x }
                 kit.place(mut v, "stop", ui.Rect.new(left, y, SIDE, SIDE)) { mut v =>
                     draw_stop(p, mut v)

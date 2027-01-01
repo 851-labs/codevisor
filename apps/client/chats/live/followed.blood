@@ -21,10 +21,22 @@ struct Followed {
     record: Option<Record> = .None
     connection: client.chats.Connection = .Current
     outgoing: Vec<Outgoing> = []
+    /// What the person changed in the queue and the machine hasn't answered, oldest first.
+    changes: Vec<client.chats.QueueChange> = []
+    stop: client.chats.Stop = .None
+    problem: Option<str> = .None
     /// Whether a task sends what is unsent.
     is_sending: bool = false
 }
-fn Followed.has_unsent(f: Followed) -> bool { f.outgoing.any({ o => o.stage.is_unsent() }) }
+fn Followed.has_unsent(f: Followed) -> bool { !f.changes.is_empty() || f.outgoing.any({ o => o.stage.is_unsent() }) }
+/// All that is known of it.
+fn Followed.words(f: Followed) -> Option<client.chats.Chat> {
+    let .Some(r) = f.record else { return .None }
+    let all = r.words(f.outgoing)
+    all.stop = f.stop
+    all.problem = f.problem.clone()
+    .Some(all)
+}
 
 /// Opens a chat, or says again what is known of it. Gives the number of one that nobody follows yet.
 fn Hub.open(
@@ -42,7 +54,7 @@ fn Hub.open(
 /// Takes one away when there are too many: the one opened longest ago that has nothing left to send.
 fn Hub.close_oldest(mut h: Hub) -> Option<Followed> {
     if h.followed.len() <= MAX_FOLLOWED { return .None }
-    h.followed.try_remove(h.followed.find_index({ f => f.outgoing.is_empty() })?)
+    h.followed.try_remove(h.followed.find_index({ f => f.outgoing.is_empty() && f.changes.is_empty() })?)
 }
 fn Hub.index_of_chat(h: Hub, chat: client.workspaces.ChatId) -> Option<u64> {
     h.followed.find_index({ f => f.chat == chat })

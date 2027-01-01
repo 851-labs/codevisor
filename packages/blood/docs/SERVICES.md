@@ -73,7 +73,9 @@ When the program ends it waits for what is still to be sent, as long as quitting
 
 **What was read.** The window says which chats are in front of the person with `MachineService.look_at`: those on screen with their text, while the window has the keyboard and nothing is over it. What is new in them counts as read. The connection shows that at once, and `POST /v1/sessions/ID/read` tells the server up to where. A change that was on its way before the server heard doesn't bring the dot back. While the machine is away the mark waits, and only the newest of a chat is sent. A person who marks a chat as unread while looking at it is right until something new is said. A mark that waits is lost when the program ends, so the chat is unread again.
 
-**The stop button** stays until the last words are on screen, because the text is still being written there when the turn has ended. Pressing it then shows them at once, and asks the server nothing.
+**The stop button** stays until the last words are on screen, because the text is still being written there when the turn has ended. Pressing it then shows them at once, and asks the server nothing. While the turn runs, `Chats.stop` makes `Chat.stop` `Asked` until the turn is over. When the machine can't be reached three times, or the agent still works after five seconds, it is `None` again and `Chat.problem` says why.
+
+**The queue.** `Chats.change_queue` sends one now, deletes it, edits it or puts all in another order. The change shows at once and waits in a list until the machine has answered it. Each list that the machine tells in the meantime is changed once more by those that wait, so nothing jumps back. Changes go out one after another, before new messages, and are repeated like those. When the machine refuses one, its queue is asked for and shown, and `Chat.problem` says why. An edit of a message that has left the queue is queued as a new message, because the words would be lost otherwise. `Stage.AwaitingStep` is a message that the agent takes at its next step, after the tool that runs.
 
 ## What waits between threads
 

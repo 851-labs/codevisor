@@ -15,7 +15,10 @@ pub service Chats {
     /// Sends one again that was refused, or takes it away.
     fn retry(chat: client.workspaces.ChatId, prompt: str)
     fn discard(chat: client.workspaces.ChatId, prompt: str)
-    /// Stops what the agent does.
+    /// Changes what waits on the machine. It shows at once, and it is sent again until the machine has it. Should the
+    /// machine refuse, the queue is as before and `Chat.problem` says why.
+    fn change_queue(chat: client.workspaces.ChatId, change: QueueChange)
+    /// Stops what the agent does. `Chat.stop` is `Asked` until the turn is over.
     fn stop(chat: client.workspaces.ChatId)
     /// What is new since the last call, at most one for each chat.
     fn take_events() -> Vec<ChatEvent>
@@ -41,6 +44,7 @@ pub service Chats {
     Item(Item)
     /// All prompts that wait, in place of those before.
     Waiting(Vec<WaitingPrompt>)
+    Stop(Stop), Problem(Option<str>)
     /// They go before the first item.
     Earlier { items: Vec<Item>, has_earlier: bool }
     /// It can't be read, and why.
@@ -56,6 +60,8 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
     let old: Option<u64> = match change {
         .Item(item) => changes.find_index({ c => c is .Item(before) && before.id() == item.id() })
         .Waiting(_) => changes.find_index({ c => c is .Waiting(_) })
+        .Stop(_) => changes.find_index({ c => c is .Stop(_) })
+        .Problem(_) => changes.find_index({ c => c is .Problem(_) })
         .Request(_) => changes.find_index({ c => c is .Request(_) })
         .Gate(_) => changes.find_index({ c => c is .Gate(_) })
         .Todo(_) => changes.find_index({ c => c is .Todo(_) })
@@ -71,6 +77,8 @@ pub fn Chat.apply(mut c: Chat, move change: Change) {
         .Whole(all) => c = move all
         .Item(item) => c.put(move item)
         .Waiting(all) => c.waiting = move all
+        .Stop(stop) => c.stop = stop
+        .Problem(why) => c.problem = move why
         .Request(request) => c.request = move request
         .Gate(gate) => c.gate = move gate
         .Todo(tasks) => c.todo = move tasks
