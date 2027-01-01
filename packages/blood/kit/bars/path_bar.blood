@@ -54,6 +54,7 @@ fn draw_path<Msg: std.Clone>(
         if i >= gone.from && i < gone.to { hidden.push(steps[i].id.clone()) } else { keys.push(item_key(steps[i].id)) }
     }
     let last = steps.len().saturating_sub(1)
+    let back = v.focused_id()
     let stop = tab_stop(mut v, bar, keys, if steps.is_empty() { "" } else { item_key(steps[last].id) })
     let on_more = stop == OVERFLOW_KEY
     let near = false
@@ -70,7 +71,7 @@ fn draw_path<Msg: std.Clone>(
         }
         if i == gone.from && folds {
             let size = ui.Size { w: PATH_OVERFLOW_WIDTH, h: PATH_ITEM_HEIGHT }
-            let press = pressed(jump, bar, OVERFLOW_KEY, "", hidden.clone(), 0.0)
+            let press = pressed(jump, back, bar, OVERFLOW_KEY, "", hidden.clone(), 0.0)
             overflow_button(mut v, bar, size, on_more, p, hidden.clone(), move press, send)
             continue
         }
@@ -83,7 +84,7 @@ fn draw_path<Msg: std.Clone>(
             w: std.num.max(std.num.min(wants[i], most), PATH_ITEM_HEIGHT), h: PATH_ITEM_HEIGHT, is_tab_stop: own == stop
             color: if i == last { p.label } else { p.secondary }, is_on: !step.id.is_empty() && step.id == b.drop_target
             menu: if b.has_context_menus { .Some(step.id.clone()) } else { .None }
-            menu_press: pressed(jump, bar, own, step.id, [], text_inset(step.symbol, font.size_pt))
+            menu_press: pressed(jump, back, bar, own, step.id, [], text_inset(step.symbol, font.size_pt))
             open_menu_id: if jump is .Some(j) { j.open } else { ui.Id.none() }
         }
         draw_item(mut v, bar, own, f, p, .Item(step.id.clone()), send)
@@ -94,12 +95,13 @@ fn draw_path<Msg: std.Clone>(
     near
 }
 priv fn pressed(
-    jump: Option<PathMenuStyle>, bar: ui.Id, key: str, step: str, move hidden: Vec<str>, lead: f32
+    jump: Option<PathMenuStyle>, back: ui.Id, bar: ui.Id, key: str, step: str, move hidden: Vec<str>, lead: f32
 ) -> Option<StepPress> {
     let .Some(j) = jump else { return .None }
     let at = kit.hit_id(bar.child(key))
     .Some(StepPress {
-        step: step.clone(), hidden: move hidden, at, text_x: lead, is_custom_menu: j.is_custom_menu, is_dark: j.is_dark
+        step: step.clone(), hidden: move hidden, at, back, text_x: lead, is_custom_menu: j.is_custom_menu
+        is_dark: j.is_dark
     })
 }
 

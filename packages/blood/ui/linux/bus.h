@@ -6,10 +6,15 @@
 #include <poll.h>
 #include <stdint.h>
 
-typedef enum { BUS_SESSION, BUS_COUNT } BusName;
+typedef enum { BUS_SESSION, BUS_READERS, BUS_COUNT } BusName;
 
 // The line to a bus, made by the first call. NULL when there is none, and then nobody asks again.
 DBusConnection *bus_session(void);
+// The line to a bus that is there already, or NULL.
+DBusConnection *bus_line(BusName name);
+// The one where screen readers are. They ask us things, and `serve` gives the answer to each call, or NULL for none.
+typedef DBusMessage *(*BusServes)(DBusMessage *call);
+DBusConnection *bus_readers(const char *address, BusServes serve);
 
 // Sends `call`, which is then gone, and has `answer` told. It gets NULL when there was no answer, or an error.
 typedef void (*BusAnswer)(void *context, DBusMessage *answer);
@@ -30,13 +35,22 @@ void bus_handle(void);
 
 // ---- Reading messages
 
+// The next argument of a call, and `at` is then behind it. False when it is something else.
+bool bus_takes(DBusMessageIter *at, int type, void *out);
 // Goes into variants until there is something else. False at the end of a message.
 bool bus_enter(DBusMessageIter *at);
 bool bus_text(DBusMessageIter at, const char **out);
 bool bus_number(DBusMessageIter at, int64_t *out); // Any whole number, and a bool.
 bool bus_fraction(DBusMessageIter at, double *out);
 
-// ---- Writing options, a{sv}
+// ---- Writing
+
+void bus_puts(DBusMessageIter *to, const char *text);
+void bus_puti(DBusMessageIter *to, int32_t number);
+void bus_putb(DBusMessageIter *to, bool is);
+void bus_putd(DBusMessageIter *to, double number);
+
+// Options, a{sv}
 
 void bus_option(DBusMessageIter *all, const char *name, int type, const void *value);
 // A path, which D-Bus sends as bytes that end with a zero.

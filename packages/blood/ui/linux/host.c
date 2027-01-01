@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-#include "desktop.h"
+#include "a11y.h"
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -248,6 +248,7 @@ uint64_t blood_ui_open(uint64_t w_pt, uint64_t h_pt, const uint8_t *title, uint6
     const uint64_t handle = w->handle;
     if (!handle) { destroy(w); return 0; }
     (void)blood_ui_set_title(handle, title, title_len);
+    if (!headless) a11y_opens(w);
     if (!headless && w->shown == WINDOW_SHOWN) w->desktop->show(w);
     return handle;
 }
@@ -331,6 +332,7 @@ uint64_t blood_ui_set_title(uint64_t host, const uint8_t *title, uint64_t len) {
     free(w->title);
     w->title = copy;
     w->desktop->rename(w);
+    a11y_renamed(w);
     return 1;
 }
 uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
@@ -600,20 +602,6 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t cap) {
     const uint64_t n = ui_ime_commit_queue_pop(&w->commits, out, cap);
     pthread_mutex_unlock(&w->mu);
     return n;
-}
-
-// ---- Accessibility
-
-uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes, uint64_t count, const uint64_t *removed, uint64_t removed_count,
-                              const uint8_t *text, uint64_t text_len, uint64_t focus, uint64_t focus_changed) {
-    BORROW(w, host);
-    (void)nodes; (void)count; (void)removed; (void)removed_count; (void)text; (void)text_len; (void)focus; (void)focus_changed;
-    return w != NULL;
-}
-uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len, uint64_t polite) {
-    BORROW(w, host);
-    (void)polite;
-    return w && text && len;
 }
 
 static bool wake_each(void *window, void *context) {

@@ -252,6 +252,18 @@ test "press, drag and release choose in the kit's own menu" {
     assert d.page.did == ["open /p/src/kit/bar.c"] && !d.page.jump.is_open()
 }
 
+test "the keyboard goes back to the step when the kit's own menu closes" {
+    let d = page(true)
+    assert d.tab_to("row.c")
+    d.send_msg(.Filled)
+    d.key(.Space)
+    d.draw_frames(4)
+    assert d.page.jump.is_open()
+    d.key(.Escape)
+    d.draw_frames(4)
+    assert !d.page.jump.is_open() && d.focused_name().starts_with("row.c")
+}
+
 test "a step is a menu button for a screen reader, and the keyboard opens it" {
     let d = page(false)
     assert d.tab_to("row.c")

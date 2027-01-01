@@ -11,8 +11,9 @@
 namespace kit
 
 pub enum NativeMsg {
-    /// What `View.native_ask` gave, when it is new or its items are. `layer` covers the window.
-    Ask { ask: ui.NativeAsk, layer: ui.Id }
+    /// What `View.native_ask` gave, when it is new or its items are. `layer` covers the window, and `back` has the
+    /// keyboard.
+    Ask { ask: ui.NativeAsk, layer: ui.Id, back: ui.Id }
     /// The app closed it.
     Gone
     Menu(MenuMsg)
@@ -41,7 +42,7 @@ priv fn NativeState.shows(s: NativeState, ask: ui.NativeAsk) -> bool {
 
 pub fn NativeState.on<Msg>(mut s: NativeState, move m: NativeMsg, mut c: ui.Cmds<Msg>, send: (move NativeMsg) -> Msg) {
     match move m {
-        .Ask { ask, layer } => s.open(move ask, layer, mut c, send)
+        .Ask { ask, layer, back } => s.open(move ask, layer, back, mut c, send)
         .Gone => s.shown = .Closed(0)
         .Menu(m) => if s.shown is .Menu { ask, menu } && ask.what is .Menu { items, .. } {
             let now = menu.clone()
@@ -72,7 +73,8 @@ pub fn NativeState.on<Msg>(mut s: NativeState, move m: NativeMsg, mut c: ui.Cmds
     }
 }
 priv fn NativeState.open<Msg>(
-    mut s: NativeState, move ask: ui.NativeAsk, layer: ui.Id, mut c: ui.Cmds<Msg>, send: (move NativeMsg) -> Msg
+    mut s: NativeState, move ask: ui.NativeAsk, layer: ui.Id, back: ui.Id, mut c: ui.Cmds<Msg>
+    send: (move NativeMsg) -> Msg
 ) {
     let .Menu { items, style, owner, pointer } = ask.what else {
         let dialog = DialogState.new()
@@ -89,8 +91,8 @@ priv fn NativeState.open<Msg>(
     let place = match style {
         .Context => match pointer { .Some((x, y)) => MenuMsg.OpenAt { id: layer, x, y }, .None => MenuMsg.Toggle(owner) }
         .PullDown => MenuMsg.Toggle(owner)
-        .PopUp => MenuMsg.OpenOver { id: owner, lead: POP_UP_TITLE_INSET, row: checked_item(items) }
-        .Over { id, lead } => MenuMsg.OpenOver { id: owner, lead, row: id }
+        .PopUp => MenuMsg.OpenOver { id: owner, lead: POP_UP_TITLE_INSET, row: checked_item(items), back }
+        .Over { id, lead } => MenuMsg.OpenOver { id: owner, lead, row: id, back }
     }
     let _ = menu.on(place, items, mut c) { m => send(.Menu(m)) }
     s.shown = .Menu { ask: ask.clone(), menu: move menu }
@@ -123,7 +125,9 @@ priv fn AlertPlaces.of(buttons: [(str, ui.AlertRole)]) -> AlertPlaces {
 pub fn native_layer<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
     let ask = v.native_ask()
     match ask {
-        .Some(a) if !s.shows(a) => v.tell_first(send(.Ask { ask: a.clone(), layer: v.scope_id().child("native") }))
+        .Some(a) if !s.shows(a) => {
+            v.tell_first(send(.Ask { ask: a.clone(), layer: v.scope_id().child("native"), back: v.focused_id() }))
+        }
         .None if s.is_open() => v.tell_first(send(.Gone))
         _ => {}
     }

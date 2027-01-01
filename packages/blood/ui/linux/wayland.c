@@ -258,6 +258,11 @@ static bool wayland_display(Window *w, bool at_pointer, DisplayMetrics *out) {
     out->flags = UI_DISPLAY_TOP_LEFT_ORIGIN;
     return true;
 }
+static void wayland_lies(const Window *w, float *x, float *y, float *point) {
+    (void)w;
+    *x = *y = 0.0f;
+    *point = 1.0f;
+}
 static float wayland_refresh_hz(const Window *w) {
     const Output *o = native_of(w)->output ? native_of(w)->output : wl.outputs;
     return o ? (float)o->mhz / 1000.0f : 0.0f;
@@ -676,6 +681,6 @@ static void wayland_slept(short happened) {
 const Desktop wayland_desktop = {
     .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .point = wayland_point,
     .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .raise = wayland_raise, .foreign = wayland_foreign, .frame = wayland_frame, .no_frame = wayland_no_frame,
-    .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, 
+    .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, .lies = wayland_lies, 
     .types = wayland_types, .read = wayland_read, .write = wayland_write, .drag = wayland_drag, .answer = wayland_answer, .sleeps = wayland_sleeps, .slept = wayland_slept,
 };
