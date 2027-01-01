@@ -46,7 +46,7 @@ fn State.present(mut s: State, now: u64) {
     }
     let progress: Option<client.chats.Progress> = match s.attention {
         .Working => .Some(.Running(.Thinking))
-        .Question => .Some(.Running(.WaitingForAnswer))
+        .Question | .Approval => .Some(.Running(.WaitingForAnswer))
         .Failed { reason } => .Some(.Failed { reason: reason.clone() })
         .None | .Unread => .None
     }

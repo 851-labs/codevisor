@@ -1,6 +1,6 @@
 import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
-import type { Pen, Shape } from "../source/pen.ts"
+import type { LineStyle, Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { arc, circle, mirrored } from "../source/shapes.ts"
@@ -31,14 +31,27 @@ const ticked = (base: Icon, name: string, title: string, frame: ReadonlyArray<Co
   return { ...grown, filled: (pen) => [primary("frame", pen.solid(frame), cut(tick(pen)))] }
 }
 
+const dashed = (pen: Pen, r: number, reach: number, style?: LineStyle): Shape[] =>
+  Array.from({ length: 8 }, (_, i) => i * 45).flatMap((middle) =>
+    pen.line(arc(8, 8, r, middle - reach, middle + reach), style)
+  )
 const pending: Icon = {
   name: "pending",
   title: "Not started",
+  outlined: (pen) => [primary("dashes", dashed(pen, 6, 13.5))]
+}
+
+const yes = [at(5.1, 8.2), at(7.1, 10.3), at(10.9, 5.7)]
+const approval: Icon = {
+  name: "approval",
+  title: "Needs an approval",
   outlined: (pen) => [
-    primary(
-      "dashes",
-      ...Array.from({ length: 8 }, (_, i) => pen.line(arc(8, 8, 6, i * 45 - 13.5, i * 45 + 13.5)))
-    )
+    primary("dashes", dashed(pen, 6.1, 15.2, { width: 1.06 })),
+    primary("sign", pen.line(yes, { width: 1.1 }))
+  ],
+  filled: (pen) => [
+    primary("dashes", dashed(pen, 6.2, 14.8, { width: 1.35 })),
+    primary("sign", pen.line(yes, { width: 1.45 }))
   ]
 }
 
@@ -146,9 +159,11 @@ export const status: ReadonlyArray<Icon> = [
   checkbox,
   ticked(checkbox, "checkbox-on", "Chosen", tile),
   pending,
+  approval,
   inProgress,
   holding("failed", "Failed", disc, (pen) => turned(crossed(pen, 8, 8, 3.4), 45)),
   holding("cancelled", "Cancelled", disc, (pen) => pen.line([at(4.9, 11.1), at(11.1, 4.9)])),
+  holding("blocked", "Blocked", disc, (pen) => pen.line([at(3.8, 3.8), at(12.2, 12.2)])),
   holding("paused", "Paused", disc, bars),
   holding("removed", "Remove", disc, (pen) => pen.line([at(4.9, 8), at(11.1, 8)])),
   holding("added", "Add this", disc, (pen) => crossed(pen, 8, 8, 3.2)),

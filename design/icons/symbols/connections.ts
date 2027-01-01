@@ -4,7 +4,6 @@ import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { arc, body, circle, mirrored, rotated } from "../source/shapes.ts"
-import { privacy } from "./hands.ts"
 import { cloud } from "./machines.ts"
 import { exclamation, holding } from "./shared.ts"
 import { LOCKED, marked, slash } from "./states.ts"
@@ -197,6 +196,5 @@ export const connections: ReadonlyArray<Icon> = [
   lock,
   { ...lockOpen, turnsFrom: lock },
   marked(cloud, "cloud-private", "Private cloud", LOCKED),
-  key,
-  privacy
+  key
 ]

@@ -21,7 +21,7 @@ namespace kit
     ExclamationmarkBubble
     ExclamationmarkCircle, ExclamationmarkTriangle, ExclamationmarkTriangleFill, Eye, EyeSlash
     FilemenuAndSelection, Folder, FolderBadgePlus, GaugeWithDotsNeedle50percent
-    GaugeWithDotsNeedle67percent, Gearshape, Globe, HandRaised, Highlighter, InfoCircle
+    GaugeWithDotsNeedle67percent, Gearshape, Globe, Highlighter, InfoCircle
     InfoCircleFill, Italic, Key, Keyboard, Laptopcomputer
     Link, ListBullet, ListBulletIndent, ListBulletRectangle, ListNumber
     ListTriangle, Lock, LockOpen, Macmini, Macwindow, Magnifyingglass
@@ -139,7 +139,6 @@ priv fn Symbol.info(s: Symbol) -> (view str, f32) from { s } {
         .GaugeWithDotsNeedle67percent => ("codevisor.gauge-full", 17.0)
         .Gearshape => ("codevisor.settings", 15.0)
         .Globe => ("codevisor.web", 15.0)
-        .HandRaised => ("codevisor.privacy", 15.0)
         .Highlighter => ("highlighter", 17.0)
         .InfoCircle => ("codevisor.info", 15.0)
         .InfoCircleFill => ("codevisor.info.fill", 15.0)
