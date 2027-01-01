@@ -201,7 +201,12 @@ export const settingsRoutes = {
   "/v1/sandbox-providers": () => ({ providers: [vendor], capabilities: [] }),
   "/v1/sandbox-accounts": (machine) => ({ accounts: machine.emptySettings ? [] : [provider] }),
   "/v1/sandbox-profiles": (machine) => ({ profiles: machine.emptySettings ? [] : profiles }),
-  "/v1/sandbox-profiles/availability": () => ({ profiles: [] }),
+  "/v1/sandbox-profiles/availability": () => ({
+    profiles: [
+      { profileId: "full", disabledReason: "No GPU capacity available", full: true },
+      { profileId: "host", disabledReason: "No eligible host" }
+    ]
+  }),
   "/v1/sandboxes": () => []
 }
 

@@ -1,0 +1,70 @@
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import { test } from "node:test"
+
+import { botsOn, conversation } from "./bots.mjs"
+import { paneAnswer, sampleDiff, simulatorList, terminalReplay } from "./panes.mjs"
+import { chatsOn, navigation } from "./records.mjs"
+import { newSandbox, sandboxLog } from "./setup.mjs"
+import { transcriptOf } from "./transcripts.mjs"
+import { machines } from "./world.mjs"
+
+const sample = (name) =>
+  readFile(new URL("../../apps/client/samples/" + name + ".blood", import.meta.url), "utf8")
+
+test("the bot tour alone adds the client cast with corresponding sessions and panes", async () => {
+  const source = await sample("bots")
+  const names = []
+  for (const machine of machines) {
+    assert.deepEqual(botsOn(machine), [])
+    const host = { ...machine, bots: true }
+    const { sessions, panes, workspaces } = navigation(host)
+    for (const { record } of botsOn(host)) {
+      names.push(record.name)
+      const { color, hat, eyewear } = record.mascot
+      assert.ok(
+        source.includes(
+          "bot(" + [record.name, color, hat, eyewear].map((s) => JSON.stringify(s)).join(", ") + ")"
+        )
+      )
+      assert.ok(sessions.some((s) => s.id === record.sessionId))
+      assert.ok(workspaces.some((w) => w.id === record.workspaceId))
+      assert.ok(panes.some((p) => p.resourceId === record.sessionId))
+      const chat = chatsOn(host).find((c) => c.id === record.sessionId)
+      for (const { text } of conversation(chat).messages) assert.ok(source.includes(text))
+    }
+  }
+  assert.equal(new Set(names).size, 7)
+})
+
+test("sandbox startup and worktree failures stay in their own tours", async () => {
+  const source = await sample("sandbox/provider")
+  for (const line of sandboxLog) assert.ok(source.includes(line))
+  const request = { id: "orchard-1", profileId: "small" }
+  assert.equal(newSandbox(request, "prepared").state, "ready")
+  assert.equal(newSandbox(request, "progress").steps.at(-1).endedAt, undefined)
+  assert.match(newSandbox(request, "failed").error, /clone/)
+  for (const worktree of ["running", "failed"]) {
+    const chat = chatsOn({ ...machines[0], worktree })[0]
+    const page = transcriptOf(chat, 1)
+    assert.equal(page.setupActivities[0].state, worktree)
+    assert.equal(page.items.length, 1)
+  }
+  assert.deepEqual(transcriptOf(chatsOn(machines[0])[0], 1).setupActivities, [])
+})
+
+test("pane fixtures use client text, diffs, terminal and simulator names", async () => {
+  const document = paneAnswer(new URL("http://localhost/v1/fs/document?path=/sample/src/picker.ts"))
+  assert.ok((await sample("editor")).includes(JSON.stringify(document.content)))
+  assert.equal(paneAnswer(new URL("http://localhost/v1/fs/file?path=/not-a-sample")), undefined)
+  const diff = sampleDiff("/sample", "branch")
+  assert.match(diff.files[0].newText, /id\.trim/)
+  assert.deepEqual(sampleDiff("/sample", "staged").files, [])
+  const source = await sample("simulators/host")
+  for (const device of simulatorList.devices) assert.ok(source.includes(device.name))
+  const terminal = await sample("terminals")
+  for (const line of ["search by name", "match emoji variants", "2 passed"]) {
+    assert.ok(terminal.includes(line))
+    assert.ok(terminalReplay.data.includes(line))
+  }
+})
