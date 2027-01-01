@@ -73,7 +73,14 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
             .Page(.Project(.Add)) => s.adding.state.show()
             .Page(.Project(action)) => {
                 if action is .Run(_) | .Base(_) | .Picked(_) | .Retry(_) { s.chosen.project_disk.changed() }
+                let confirming = action is .Confirm
+                let retry = action is .Retry(_)
                 s.chosen.projects.on(move action, s.known.machines)
+                if confirming && s.chosen.projects.at_list() {
+                    links.push(client.settings.places.Link { place: .Projects })
+                } else if retry && s.chosen.projects.confirming() is .Some(group) {
+                    links.push(client.settings.places.Link { place: .Project(group.clone()) })
+                }
             }
             .Page(.Sandbox(action)) => s.chosen.sandboxes.on(move action)
             .Page(.Skill(action)) => s.chosen.skills.on(move action)

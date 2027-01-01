@@ -38,7 +38,7 @@ test "a file removal must be confirmed again after a refusal" {
     let host = machines[0].id
     let id = core.RequestId.new(3)
     s.on(.Remove(host.clone(), "local"), machines)
-    s.on(.Ask(host.clone(), "local", .Files), machines)
+    s.on(.Ask(.Files), machines)
     s.on(.Confirm, [])
     assert !s.hosts[0].items().is_empty()
     s.on(.Confirm, machines)
@@ -46,7 +46,7 @@ test "a file removal must be confirmed again after a refusal" {
     s.learn(.Saving(host.clone(), id))
     s.learn(.Answer(id, .Removed(.Err(.Unreachable { reason: "Offline" }))))
     s.on(.Retry(host.clone()), machines)
-    assert s.screen is .Confirm(_, _, _, .Files)
+    assert s.screen is .Confirm(_, .Files)
     assert !s.hosts[0].busy()
     s.on(.Cancel, machines)
     assert s.hosts[0].items()[0].id == "local"
@@ -276,4 +276,50 @@ test "copy the repository address in full, falling back to the public key for a 
     }
     p.repo_key = .None
     assert repository(p) is .None
+}
+
+test "linked deletion checks every folder again, then retries only the machine that refused" {
+    let s = project_page()
+    let peer = project_machine()
+    peer.id = client.workspaces.MachineId { text: "garden" }
+    peer.name = "Garden"
+    let other = s.hosts[0].items()[0].clone()
+    other.id = "second"
+    other.locations[0].folder_path = "/sample/garden"
+    let machines: Vec<client.workspaces.Machine> = [project_machine(), peer.clone()]
+    s.listed(peer, [other.clone()])
+    s.on(.RemoveAll, machines)
+    s.on(.Ask(.Project), machines)
+    s.on(.Confirm, [project_machine()])
+    assert !s.hosts[0].busy() && !s.hosts[1].busy()
+    other.locations[0].folder_path = "/sample/new-path"
+    s.listed(peer, [other.clone()])
+    s.on(.Confirm, machines)
+    assert !s.hosts[0].busy() && !s.hosts[1].busy()
+    s.on(.Cancel, machines)
+    s.on(.RemoveAll, machines)
+    s.on(.Ask(.Files), machines)
+    s.on(.Confirm, machines)
+    assert s.at_list() && s.hosts[0].items().is_empty() && s.hosts[1].items().is_empty()
+    assert s.hosts[0].change is .Queued(.Remove(id, .Files), _) && id == "local"
+    assert s.hosts[1].change is .Queued(.Remove(id, .Files), _) && id == "second"
+    let first = core.RequestId.new(10)
+    let second = core.RequestId.new(11)
+    s.learn(.Saving(machines[0].id.clone(), first))
+    s.learn(.Saving(peer.id.clone(), second))
+    s.learn(.Answer(first, .Removed(.Ok(()))))
+    s.learn(.Answer(second, .Removed(.Err(.Unreachable { reason: "Disconnected" }))))
+    assert s.hosts[0].items().is_empty() && s.hosts[1].items()[0] == other
+    s.listed(peer, [other.clone()])
+    s.on(.Retry(peer.id.clone()), machines)
+    assert s.screen is .Confirm(plan, .Files) && plan.targets.len() == 1
+    s.on(.Confirm, machines)
+    assert s.hosts[0].change is .Idle && s.hosts[1].change is .Queued(.Remove(_, .Files), _)
+}
+
+test "a lost deletion response followed by an empty catalog does not leave a retry" {
+    let s = project_page()
+    s.hosts[0].change = .Failed(.Remove("local", .Files), "No reply")
+    s.listed(project_machine(), [])
+    assert s.hosts[0].change is .Idle
 }

@@ -7,10 +7,10 @@ fn project_row(id: str, title: str, move buttons: Vec<client.settings.rows.Butto
     -> client.settings.rows.Row<Msg> {
     row(id, title, .Buttons { status: .Quiet, buttons })
 }
-priv fn removal(scope: client.projects.Removal) -> str {
+fn removal(scope: client.projects.Removal) -> str {
     if scope is .Files { "Delete Project and Files" } else { "Delete Project" }
 }
-priv fn location(p: api.Project) -> str {
+fn location(p: api.Project) -> str {
     if p.locations.is_empty() { "Folder unavailable" } else { p.locations[0].folder_path.clone() }
 }
 fn repository(p: api.Project) -> Option<str> {
@@ -42,8 +42,11 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
         if h.catalog is .Failed(why, _) {
             notices.push(project_row("retry-$id", h.name, [action("Try Again", .Refresh)]).about(why))
         }
-        if h.change is .Failed(_, why) {
-            notices.push(project_row("failed-$id", h.name, [action("Try Again", .Retry(h.machine.clone()))]).about(why))
+        let reviewing = screen is .Confirm(plan, _) && plan.targets.any({ t => t.machine == h.machine })
+        if !reviewing && h.change is .Failed(_, why) {
+            let retry = action("Try Again", .Retry(h.machine.clone()))
+            retry.is_enabled = project_online(k.machines, h.machine)
+            notices.push(project_row("failed-$id", h.name, [move retry]).about(why))
         }
         if !h.pending.is_empty() {
             notices.push(client.settings.rows.Row.value("pending-$id", h.name, "Waiting to sync changes…"))
@@ -76,33 +79,8 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
             sections.push(section("", move list))
             if move s.storage_rows(k.machines) is .Some(storage) { sections.push(move storage) }
         }
-        .Remove(_, machine, project) => {
-            let group = section("Delete “${project.name}”?", [
-                client.settings.rows.Row.value("folder", "Location", location(project))
-            ])
-            group.note = "Delete Project keeps the folder. Delete Project and Files also removes the folder."
-            group.buttons.push(action("Cancel", .Cancel))
-            for scope in [client.projects.Removal.Project, .Files] {
-                let b = action(removal(scope), .Ask(machine.clone(), project.id.clone(), scope))
-                b.is_enabled = project_online(k.machines, machine)
-                group.buttons.push(move b)
-            }
-            sections.push(move group)
-        }
-        .Confirm(_, machine, project, scope) => {
-            let name = if s.host(machine) is .Some(i) { s.hosts[i].name.clone() } else { "Unavailable" }
-            let group = section("Delete “${project.name}”?", [
-                client.settings.rows.Row.value("folder", name, location(project))
-            ])
-            let files = if scope is .Files { "The folder and all files in it will also be deleted." }
-                else { "The project folder will stay on disk." }
-            group.note = "This removes the project, chats and worktrees from $name. $files"
-            let button = action(removal(scope), .Confirm)
-            button.kind = .Destructive
-            button.is_enabled = project_online(k.machines, machine)
-            group.buttons = [action("Cancel", .Cancel), move button]
-            sections.push(move group)
-        }
+        .Remove(plan) => sections.push(s.deletion_rows(plan, .Choose, k.machines))
+        .Confirm(plan, scope) => sections.push(s.deletion_rows(plan, .Final(scope), k.machines))
         .Detail(group, branches) => {
             let copies: Vec<client.settings.rows.Row<Msg>> = []
             let buttons: Vec<client.settings.rows.Button<Msg>> = []
@@ -150,7 +128,12 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     break
                 }
                 if !info.rows.is_empty() { sections.push(move info) }
-                if copies.len() > 1 {
+                if s.deletion(group, .All) is .Some(_) {
+                    let all = action("Delete…", .RemoveAll)
+                    all.kind = .Removal
+                    all.is_enabled = buttons.any({ b => b.is_enabled })
+                    buttons = [move all]
+                } else {
                     for i in 0..copies.len() { buttons[i].title = "Delete from ${copies[i].title}…" }
                 }
                 let places = section(if copies.len() > 1 { "Machines" } else { "Location" }, move copies)

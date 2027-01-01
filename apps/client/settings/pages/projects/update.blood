@@ -63,8 +63,13 @@ pub fn Projects.learn(mut s: Projects, move u: ProjectUpdate) {
                     let all = h.items().to_owned()
                     all.retain { p => p.id != before.id }
                     all.push(before.clone())
-                    h.catalog = .Ready(move all)
-                    h.change = .Failed(op.clone(), "The machine refused the change. Check access and try again.")
+                    if op is .Remove(_, _) {
+                        h.catalog = .Initial(move all)
+                        h.change = .Failed(op.clone(), "Couldn’t confirm deletion. Check the folder and try again.")
+                    } else {
+                        h.catalog = .Ready(move all)
+                        h.change = .Failed(op.clone(), "The machine refused the change. Check access and try again.")
+                    }
                     return
                 }
             }
@@ -115,32 +120,36 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
             s.patch(machines, api.UpdateProjectRequest { default_run_location: .Some(.Some(move location)) })
         .Remove(machine, id) => {
             let .Detail(group, _) = s.screen else { return }
-            let i = s.host(machine) ?? return
-            for p in s.hosts[i].items() {
-                if p.id == id && project_group(p) == group {
-                    s.screen = .Remove(group.clone(), move machine, p.clone())
-                    return
-                }
+            if s.deletion(group, .One(machine.clone(), id.clone())) is .Some(plan) { s.screen = .Remove(plan.clone()) }
+        }
+        .RemoveAll => {
+            let .Detail(group, _) = s.screen else { return }
+            if s.deletion(group, .All) is .Some(plan) { s.screen = .Remove(plan.clone()) }
+        }
+        .Ask(scope) => if s.screen is .Remove(plan) && s.check_deletion(plan, machines).is_empty() {
+            s.screen = .Confirm(plan.clone(), scope)
+        }
+        .Confirm => if s.screen is .Confirm(plan, scope) && s.check_deletion(plan, machines).is_empty() {
+            let targets = plan.targets.clone()
+            let choice = scope
+            s.screen = .List
+            for target in targets {
+                let i = s.host(target.machine) ?? continue
+                s.hosts[i].queue(.Remove(target.project.id.clone(), choice))
             }
         }
-        .Ask(host, id, scope) => if s.screen is .Remove(group, machine, project)
-            && host == machine && project.id == id {
-            s.screen = .Confirm(group.clone(), move host, project.clone(), scope)
-        }
-        .Confirm => if s.screen is .Confirm(group, machine, project, scope) {
-            let i = s.host(machine) ?? return
-            if !project_online(machines, machine) || !s.hosts[i].items().any({ p => p == project }) { return }
-            s.hosts[i].queue(.Remove(project.id.clone(), scope))
-            s.screen = .Detail(group.clone(), .Initial)
-        }
-        .Cancel => if s.screen is .Confirm(group, _, _, _) | .Remove(group, _, _) {
-            s.screen = .Detail(group.clone(), .Initial)
+        .Cancel => if s.screen is .Confirm(plan, _) | .Remove(plan) {
+            s.screen = .Detail(plan.group.clone(), .Initial)
         }
         .Retry(machine) => if s.host(machine) is .Some(i) && s.hosts[i].change is .Failed(op, _) {
             if !project_online(machines, machine) { return }
             if op is .Remove(id, scope) {
                 for p in s.hosts[i].items() {
-                    if p.id == id { s.screen = .Confirm(project_group(p), machine.clone(), p.clone(), scope); return }
+                    if p.id != id { continue }
+                    let one = DeletionScope.One(machine.clone(), id.clone())
+                    let plan = s.deletion(project_group(p), one) ?? return
+                    s.screen = .Confirm(move plan, scope)
+                    return
                 }
                 return
             }

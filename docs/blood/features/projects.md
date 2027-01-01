@@ -63,6 +63,8 @@ The project list opens a group from the entire row. Each group has a Settings li
 
 Adding a folder from Settings opens its details and leaves the New Chat draft alone. If a project disappears on the server, Back to Projects returns to the list. Click the repository address or a machine’s folder path to copy it, or focus it and press Return or the system Copy shortcut. A single action copies the full value even when its middle is hidden, avoiding a partial selection. Offline labels stay out of the clipboard. URLs with user information, queries or fragments fall back to the public repository key.
 
+Delete… lists the linked machines and folders before asking whether to keep the files. A separate confirmation names the consequences so that removing all copies cannot be mistaken for removing the current checkout. Changing a folder or losing a machine invalidates confirmation. A refusal restores just that copy and Try Again asks for a fresh confirmation for that machine. If one machine holds multiple copies, use its individual actions.
+
 Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
 
 For the Swift Projects reference, use `./b drive start --samples --all-online --size 900x872 --light` or `--dark`. Open Settings and choose Projects. All three demo machines are online in the Swift capture. Without the flag the demo server is offline, as in the disconnected sidebar example.
@@ -103,6 +105,6 @@ The machine, project and run location menus point back to their own controls. Wh
 - [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
 - [ ] (M) Check copying only the environment files I select without showing their contents or credentials in progress or errors.
 - [ ] (S) Remember which machine I was adding to when I open Add Project again. waits for client-desktops
-- [ ] (M) Delete a project across its linked machines with a clear choice to keep or remove the files, including a refusal on one machine.
-- [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move.
+- [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with
+- [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move. waits for a second scratch disk
 - [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings

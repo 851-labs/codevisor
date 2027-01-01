@@ -22,8 +22,8 @@ enum Inventory {
 enum ProjectScreen {
     List
     Detail(str, Branches)
-    Remove(str, client.workspaces.MachineId, api.Project)
-    Confirm(str, client.workspaces.MachineId, api.Project, client.projects.Removal)
+    Remove(Deletion)
+    Confirm(Deletion, client.projects.Removal)
 }
 enum Branches {
     Initial
@@ -42,7 +42,7 @@ enum ProjectSave {
     Add, Open(str), Back, Refresh, Reload
     PickBranch, Picked(str), Base(Option<api.ProjectWorktreeBase>), Run(api.ProjectRunLocation)
     Remove(client.workspaces.MachineId, str)
-    Ask(client.workspaces.MachineId, str, client.projects.Removal), Confirm, Cancel
+    RemoveAll, Ask(client.projects.Removal), Confirm, Cancel
     Retry(client.workspaces.MachineId)
 }
 pub enum ProjectUpdate {
@@ -140,7 +140,8 @@ fn Projects.detail_title(s: Projects, group: str) -> str {
 fn Projects.showing(s: Projects, group: str) -> bool {
     match s.screen {
         .List => false
-        .Detail(id, _) | .Remove(id, _, _) | .Confirm(id, _, _, _) => id == group
+        .Detail(id, _) => id == group
+        .Remove(plan) | .Confirm(plan, _) => plan.group == group
     }
 }
 pub fn Projects.follow(mut s: Projects, place: client.settings.places.Place) {

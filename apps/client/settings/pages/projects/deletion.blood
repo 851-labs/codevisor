@@ -1,0 +1,73 @@
+namespace client.settings.pages
+
+/// Keep exactly the folders that were shown, even if a machine reports a new checkout during confirmation.
+@derive(Eq) enum DeletionScope { All, One(client.workspaces.MachineId, str) }
+@derive(Eq) struct Checkout { machine: client.workspaces.MachineId, name: str, project: api.Project }
+@derive(Eq) struct Deletion { group: str, scope: DeletionScope, targets: Vec<Checkout> }
+enum Decision { Choose, Final(client.projects.Removal) }
+
+pub fn Projects.at_list(s: Projects) -> bool { s.screen is .List }
+pub fn Projects.confirming(s: Projects) -> Option<str> {
+    if s.screen is .Confirm(plan, _) { .Some(plan.group.clone()) } else { .None }
+}
+
+fn Projects.deletion(s: Projects, group: str, scope: DeletionScope) -> Option<Deletion> {
+    let targets: Vec<Checkout> = []
+    for h in s.hosts {
+        for p in h.items() {
+            if project_group(p) != group { continue }
+            if scope is .One(machine, id) && (machine != h.machine || id != p.id) { continue }
+            // Only one change can be pending on a host. Show individual actions for duplicate checkouts.
+            if targets.any({ t => t.machine == h.machine }) { return .None }
+            targets.push(Checkout { machine: h.machine.clone(), name: h.name.clone(), project: p.clone() })
+        }
+    }
+    if targets.is_empty() { return .None }
+    .Some(Deletion { group: group.clone(), scope: scope.clone(), targets })
+}
+
+fn Projects.check_deletion(s: Projects, plan: Deletion, machines: Vec<client.workspaces.Machine>) -> str {
+    if s.deletion(plan.group, plan.scope) != .Some(plan.clone()) {
+        return "The locations changed. Cancel and check the folders again."
+    }
+    for target in plan.targets {
+        if !project_online(machines, target.machine) { return "Reconnect ${target.name} before deleting." }
+        let i = s.host(target.machine) ?? return "Check the project locations again."
+        let h: view ProjectHost = s.hosts[i]
+        if h.busy() { return "Wait for ${target.name} to finish saving." }
+        if !(h.catalog is .Ready(_)) { return "Waiting for current locations from ${target.name}." }
+    }
+    ""
+}
+
+fn Projects.deletion_rows(s: Projects, plan: Deletion, stage: Decision, machines: Vec<client.workspaces.Machine>)
+    -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    for t in plan.targets {
+        rows.push(client.settings.rows.Row.value("folder-${t.machine.text}", t.name, location(t.project)))
+    }
+    let group = section("Delete “${plan.targets[0].project.name}”?", move rows)
+    let issue = s.check_deletion(plan, machines)
+    group.buttons.push(action("Cancel", .Cancel))
+    match stage {
+        .Choose => {
+            group.note = "Delete Project keeps the folders. Delete Project and Files also removes the folders."
+            for scope in [client.projects.Removal.Project, .Files] {
+                let button = action(removal(scope), .Ask(scope))
+                button.is_enabled = issue.is_empty()
+                group.buttons.push(move button)
+            }
+        }
+        .Final(scope) => {
+            let files = if scope is .Files { "The listed folders and their files will also be deleted." }
+                else { "The listed folders will stay on disk." }
+            group.note = "This removes the project, chats and worktrees from the listed machines. $files"
+            let button = action(removal(scope), .Confirm)
+            button.kind = .Destructive
+            button.is_enabled = issue.is_empty()
+            group.buttons.push(move button)
+        }
+    }
+    if !issue.is_empty() { group.note = issue }
+    group
+}
