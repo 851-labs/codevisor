@@ -2,7 +2,7 @@ namespace client.questions
 
 priv const ROW: f32 = 34.0
 priv const PLAN_HEIGHT: f32 = 96.0
-priv const VISIBLE: u64 = 5
+const VISIBLE: u64 = 5
 pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
     let form = match s.state {
         .Editing(f) | .Failed(f, _) => f
@@ -17,7 +17,8 @@ pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
     }
     let message = if s.in_turn() && !form.request.message.is_empty() { 24.0 } else { 0.0 }
     let row = if s.in_turn() { 30.0 } else { ROW }
-    message + plan + 100.0 + row * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
+    let lines = if s.in_turn() { page.lines(form.request.message) } else { std.num.min(VISIBLE, page.count()) }
+    message + plan + 100.0 + row * lines.to_f32() + if input { 34.0 } else { 0.0 }
 }
 
 pub fn State.draw(
@@ -59,36 +60,48 @@ priv fn State.contents(
         let field = kit.field_id(v.scope_id().child("answer"))
         let secure = kit.field_id(v.scope_id().child("secret").child("answer"))
         let focused = v.focus_within(field) || v.focus_within(secure)
-        if inline && !f.request.message.is_empty() {
-            let text = kit.truncate(mut v, f.request.message, p.font(.Callout), width, .Tail)
-            let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Callout) })
-            v.text_box("context", text, .Fill, .Fixed(20.0), style)
-            v.describe_help(f.request.message, f.request.message)
-        }
-        let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
-        let prompt = kit.truncate(mut v, page.spec.title, font, width, .Tail)
         let count = if f.purpose is .Plan(_) { "Plan" }
             else if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
         let title = if s.state is .Failed(_, why) { why.clone() } else { count.clone() }
-        if !plan || s.state is .Failed(_, _) {
-            let info = kit.truncate(mut v, title, p.font(.Body), width, .Tail)
-            v.text("header", info, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
-            v.describe_help(title, title)
-        }
-        if !has_proposal && f.purpose is .Plan(doc) && !doc.is_empty() {
-            let style = v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })
-            v.scroll("Proposed plan", ui.Box { w: .Fill, h: .Fixed(PLAN_HEIGHT) }) { mut v =>
-                v.text_box("document", doc, .Fill, .Hug, style)
+        if inline {
+            v.scroll("Question and choices", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    if s.rows != v.scope_id() { v.tell_first(.Rows(v.scope_id())) }
+                    let sub = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Callout) })
+                    if !f.request.message.is_empty() {
+                        let space = ui.Box { w: .Fill, h: .Hug, min_h: 20.0 }
+                        v.col("context", space) { mut v => v.text_box("message", f.request.message, .Fill, .Hug, sub) }
+                    }
+                    let info = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) })
+                    v.text_box("header", title, .Fill, .Hug, info)
+                    let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+                    v.text_box("title", page.spec.title, .Fill, .Hug, v.style(ui.Style { color: .Some(p.label), font }))
+                    for row in 0..page.count() { page.draw_row(row, width, p, mut v, false) }
+                }
             }
+        } else {
+            if !plan || s.state is .Failed(_, _) {
+                let info = kit.truncate(mut v, title, p.font(.Body), width, .Tail)
+                v.text("header", info, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
+                v.describe_help(title, title)
+            }
+            if !has_proposal && f.purpose is .Plan(doc) && !doc.is_empty() {
+                let style = v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })
+                v.scroll("Proposed plan", ui.Box { w: .Fill, h: .Fixed(PLAN_HEIGHT) }) { mut v =>
+                    v.text_box("document", doc, .Fill, .Hug, style)
+                }
+            }
+            if plan { plan_title(page.spec.title, width, p, mut v) }
+            else {
+                let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+                let prompt = kit.truncate(mut v, page.spec.title, font, width, .Tail)
+                v.text("title", prompt, v.style(ui.Style { color: .Some(p.label), font }))
+                v.describe_help(page.spec.title, page.spec.title)
+            }
+            let first = (page.highlight + 1).saturating_sub(VISIBLE)
+            let end = std.num.min(page.count(), first + VISIBLE)
+            for row in first..end { page.draw_row(row, width, p, mut v, plan) }
         }
-        if plan { plan_title(page.spec.title, width, p, mut v) }
-        else {
-            v.text("title", prompt, v.style(ui.Style { color: .Some(p.label), font }))
-            v.describe_help(page.spec.title, page.spec.title)
-        }
-        let first = (page.highlight + 1).saturating_sub(VISIBLE)
-        let end = std.num.min(page.count(), first + VISIBLE)
-        for row in first..end { page.draw_row(row, width, p, mut v, plan) }
         let feedback = if plan { page.picked.contains(1) } else { page.spec.kind is .Approval }
         if page.other() || feedback {
             let hint = if page.other() { "Your answer" } else { "Optional feedback" }
@@ -148,7 +161,7 @@ priv fn Page.draw_row(page: Page, row: u64, w: f32, p: kit.Palette, mut v: ui.Vi
     let title = "Other"
     if row < page.spec.options.len() {
         let choice = page.spec.options[row]
-        title = choice.label.clone()
+        title = if plan { choice.label.clone() } else { option_title(choice.label) }
         if !plan && !choice.detail.is_empty() { title.push(" · ${choice.detail}") }
     }
     let selected = page.picked.contains(row)
@@ -163,11 +176,16 @@ priv fn Page.draw_row(page: Page, row: u64, w: f32, p: kit.Palette, mut v: ui.Vi
         pressed_bg: .Some(if active { ui.Color.mix_srgb(p.accent, ink, 0.15) } else { p.ink(0.22) })
     })
     let font = if plan { p.font_with_face(.Body, ui.FACE_SEMIBOLD) } else { p.font(.Body) }
-    let short = kit.truncate(mut v, title, font, std.num.max(0.0, w - 76.0), .Tail)
+    let wrap = page.spec.kind is .Choose
+    let short = if wrap { title.clone() } else { kit.truncate(mut v, title, font, std.num.max(0.0, w - 76.0), .Tail) }
     let height = if plan || page.spec.kind is .Choose { 26.0 } else { ROW - 4.0 }
-    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(height), style }) { mut v =>
+    let box = ui.Box { w: .Fixed(w), h: .Fixed(height), style }
+    if wrap { box.h = .Hug; box.min_h = height }
+    v.stack(key, box) { mut v =>
         let pad = ui.Insets { left: 10.0, right: 10.0 }
-        v.row("answer", ui.Box { w: .Fill, h: .Fill, pad, align: .Center, gap: 10.0 }) { mut v =>
+        let line = ui.Box { w: .Fill, h: .Fill, pad, align: .Center, gap: 10.0 }
+        if wrap { line.h = .Hug; line.min_h = height }
+        v.row("answer", line) { mut v =>
             let ring = if active { ink } else if selected { p.accent } else { p.secondary }
             if selected {
                 let icon = client.icons.Icon.Done.symbol()
