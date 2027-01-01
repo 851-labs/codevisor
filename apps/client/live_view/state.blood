@@ -1,0 +1,112 @@
+namespace client.live_view
+
+/// A viewer never has an input channel or permission to stop the agent.
+pub enum Msg {
+    Dismiss, Retry, Expand, Corner, Size(f32), Drag(ui.DragEvent, ui.Rect, ui.Size)
+    Waiting, Starting(str), Ended, Failed(str)
+    Picture(kit.video.Surface, u64), Cursor(kit.video.Cursor)
+}
+
+enum Playback {
+    Watching
+    Waiting
+    Starting(str)
+    Live { title: str, surface: kit.video.Surface, number: u64, cursor: Option<kit.video.Cursor> }
+    Ended
+    Failed(str)
+}
+enum Session { Away, Following(client.computer.Target, Playback), Dismissed(client.computer.Target) }
+pub struct State {
+    priv session: Session = .Away
+    priv generation: u64 = 0
+    priv placement: Placement = .Card(.BottomRight)
+    priv scale: f32 = 1.0
+    priv pending: Vec<client.computer.Request> = []
+}
+
+pub fn State.new() -> State { State {} }
+pub fn State.take_requests(mut s: State) -> Vec<client.computer.Request> { std.mem.take(mut s.pending) }
+pub fn State.accepts(s: State, generation: u64) -> bool {
+    generation == s.generation && s.session is .Following(_, _)
+}
+pub fn State.has_picture(s: State) -> bool { s.session is .Following(_, .Live { .. }) }
+pub fn State.follow(mut s: State, target: Option<client.computer.Target>) {
+    match target {
+        .None => {
+            if s.session is .Away { return }
+            s.session = .Away
+            s.pending.push(.Leave)
+        }
+        .Some(next) => {
+            if s.session is .Following(current, _) && current == next { return }
+            if s.session is .Dismissed(current) && current == next { return }
+            s.start(next)
+        }
+    }
+}
+
+fn State.start(mut s: State, t: client.computer.Target) {
+    s.generation += 1
+    s.session = .Following(t.clone(), .Watching)
+    s.pending.push(.Follow(t.clone(), s.generation))
+}
+
+pub fn State.on(mut s: State, move m: Msg) {
+    if !(s.session is .Following(_, _)) { return }
+    let .Following(t, playback) = move std.mem.replace(mut s.session, .Away) else {
+        return
+    }
+    let next: Playback = match move m {
+        .Dismiss => {
+            s.session = .Dismissed(move t)
+            s.pending.push(.Leave)
+            return
+        }
+        .Retry => { s.start(t); return }
+        .Expand => { s.placement.toggle(); move playback }
+        .Corner => { s.placement.rotate(); move playback }
+        .Size(factor) => { s.scale = std.num.clamp(s.scale * factor, 0.4, 4.0); move playback }
+        .Drag(e, r, room) => { s.placement.drag(e, r, room); move playback }
+        .Waiting => .Waiting
+        .Starting(title) => .Starting(move title)
+        .Ended => .Ended
+        .Failed(reason) => .Failed(move reason)
+        .Picture(surface, number) => match move playback {
+            .Starting(title) => .Live { title: move title, surface, number, cursor: .None }
+            .Live { title, surface: old, number: last, cursor } => if number > last {
+                let same = surface.width == old.width && surface.height == old.height
+                .Live { title: move title, surface, number, cursor: if same { cursor } else { .None } }
+            } else { .Live { title: move title, surface: old, number: last, cursor } }
+            .Watching => .Watching, .Waiting => .Waiting, .Ended => .Ended
+            .Failed(reason) => .Failed(move reason)
+        }
+        .Cursor(shape) => match move playback {
+            .Live { title, surface, number, .. } => .Live { title: move title, surface, number, cursor: .Some(shape) }
+            .Watching => .Watching, .Waiting => .Waiting, .Ended => .Ended
+            .Starting(title) => .Starting(move title), .Failed(reason) => .Failed(move reason)
+        }
+    }
+    s.session = .Following(move t, move next)
+}
+
+pub fn failed(why: client.desktops.Failure) -> Msg {
+    match why {
+        .NothingToView(_) => .Waiting
+        .StoppedOnHost | .SessionSwitched | .TakenOver(_) => .Ended
+        .PermissionMissing => .Failed("Allow Screen Recording on the host.")
+        .InUse(_) => .Failed("Too many viewers are watching this agent.")
+        .UpdateNeeded | .NoDisplay => .Failed("Update Codevisor on the host.")
+        .UnsupportedOnThisDevice => .Failed("Live view isn’t available on this device.")
+        .NoVideo => .Failed("No picture arrived from the host.")
+        .DisplayAsleep => .Failed("The display is asleep.")
+        .CantReach | .KeptDropping | .NetworkBlocked | .Unclassified(_) => .Failed("The live view lost its connection.")
+    }
+}
+
+pub fn State.expects(s: State, number: u64) -> bool {
+    match s.session {
+        .Following(_, .Starting(_)) => true
+        .Following(_, .Live { number: last, .. }) => number > last
+        .Dismissed(_) | .Away | .Following(_, _) => false
+    }
+}

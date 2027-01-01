@@ -9,6 +9,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { A
         .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
         .Machines(folders) => connection.last_seen(folders.cache, folders.servers())
     }
+    if source is .Samples && args.any({ arg => arg == "check-the-palette" }) {
+        known.workspaces.push(samples.preview_workspace())
+    }
     let a = App { window: window.State.new(move known), source: move source }
     if a.source is .Machines(folders) { a.window.restore_bots(connection.last_bots(folders.cache)) }
     let display: Option<str> = .None

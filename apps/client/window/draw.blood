@@ -71,7 +71,16 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.describe_name("Sidebar")
             let page = v.style(ui.Style { bg: .Some(p.content_background), clip_children: true })
             v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
-                s.draw_page(ui.Size { w: std.num.max(w - f.left - f.right, 1.0), h }, p, mut v)
+                let size = ui.Size { w: std.num.max(w - f.left - f.right, 1.0), h }
+                s.draw_page(size, p, mut v)
+                if s.computer.visible() && s.side is .Code && s.page_index() is .Some(_) {
+                    let room = ui.Size { w: size.w, h: std.num.max(0.0, h - 224.0) }
+                    kit.place(mut v, "preview-room", ui.Rect.new(0.0, 84.0, room.w, room.h)) { mut v =>
+                        v.scope("computer", { (move m: client.live_view.Msg) -> Msg => .Computer(move m) }) { mut v =>
+                            s.computer.draw(room, p, mut v)
+                        }
+                    }
+                }
             }
             v.describe_name("Page")
             v.stack("inspector", ui.Box { w: .Fixed(f.right), h: .Fill, style: clip }) { mut v =>

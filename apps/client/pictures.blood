@@ -5,7 +5,7 @@ namespace client
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Welcome, WelcomeReady, StartupFailure
     Bots, BotEditor, BotMascot, BotProjects
-    NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
+    ComputerUse, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
@@ -15,6 +15,7 @@ namespace client
 priv fn Picture.name(p: Picture) -> str {
     match p {
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
+        .ComputerUse => "computer-use"
         .BotMascot => "bot-mascot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
@@ -98,6 +99,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .CloseWindow => [
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
+        .ComputerUse => [window.Msg.open(workspaces.WorkspaceId { text: "check-the-palette" })]
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Quote | .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
@@ -178,6 +180,7 @@ fn App.next_picture(
     let snapshot = if picture is .Agents { samples.with_agents() } else if picture is .History {
         samples.long_snapshot(1)
     } else { samples.snapshot() }
+    if picture is .ComputerUse { snapshot.workspaces.push(samples.preview_workspace()) }
     if picture is .Archived {
         if snapshot.workspaces.find_index({ w => w.id.text == samples.WITH_TABS }) is .Some(i) {
             snapshot.archived.push(snapshot.workspaces[i].clone())

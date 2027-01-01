@@ -1,0 +1,117 @@
+namespace client.computer.live
+
+pub layer Live(line: view worker.ClientEnd<client.computer.Request, client.computer.Event>): client.computer.Preview {
+    fn send(move request: client.computer.Request) { line.send_latest(move request, { _ => true }) }
+    fn take_events() -> Vec<client.computer.Event> { line.take_events() }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.computer.Request, client.computer.Event>>) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let job = line.next()
+    while move job is .Some(request) {
+        match move request {
+            .Follow(t, generation) => {
+                let sub = Subscription { target: move t, generation }
+                job = sub.listen(line)
+            }
+            .Leave => job = line.next()
+        }
+    }
+}
+
+struct Subscription { target: client.computer.Target, generation: u64 }
+fn Subscription.post(
+    s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>,
+    move update: client.computer.Update
+) needs { worker.Wake } {
+    let event = client.computer.Event { generation: s.generation, update: move update }
+    if event.update is .Desktop(.Picture { .. }) {
+        line.post_latest(move event, { prev => prev.update is .Desktop(.Picture { .. }) })
+    } else { line.post(move event) }
+}
+
+@derive(std.Json) struct Announcement { type: str, tool: Option<str> }
+fn is_computer(text: str) -> bool {
+    // The socket also delivers browser events. Only a recognized tool announcement can start a viewer.
+    let a = std.json.decode<Announcement>(text) ?? return false
+    a.type == "tool" && a.tool == .Some("computer")
+}
+
+fn Subscription.listen(s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>)
+    -> Option<client.computer.Request> needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    let id = std.text.lower(s.target.chat.text)
+    if !valid_id(id) { return line.next() }
+    let path = "/v1/live-preview/socket?sessionId=$id"
+    let retry: u64 = 500
+    loop {
+        if client.calls.Addresses.address(s.target.machine) is .Ok(at) &&
+            move (try http_client.WebSocket.open(at.url, path, api.live.headers(at), 3000)) is .Ok(socket) {
+            loop {
+                if move line.try_next() is .Some(change) { socket.close(); return .Some(move change) }
+                match move (try socket.next(150)) {
+                    .Err(.TimedOut) => {}
+                    .Ok(.Text(text)) => if is_computer(text) { socket.close(); return s.view(line, id) }
+                    _ => break
+                }
+            }
+            socket.close()
+        }
+        match move line.next_within(retry) {
+            .Closed => return .None
+            .Job(request) => return .Some(move request)
+            .TimedOut => retry = std.num.min(10000, retry * 2)
+        }
+    }
+}
+
+fn Subscription.view(s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>, id: str)
+    -> Option<client.computer.Request> needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    loop {
+        let view = client.mac_viewer.live.Preview.open(s.target.machine, id)
+        defer client.mac_viewer.live.Preview.close(move view)
+        s.post(line, .Starting(view.title()))
+        loop {
+            if move view.next() is .Some(event) {
+                if event is .Connection(.Failed(.NothingToView(_))) {
+                    s.post(line, .Waiting)
+                    break
+                }
+                let done = event is .Connection(.Failed(_)) | .Connection(.Off)
+                s.post(line, .Desktop(move event))
+                if done { return .Some(.Leave) }
+            }
+            match move line.next_within(1) {
+                .Closed => return .None
+                .Job(request) => return .Some(move request)
+                .TimedOut => {}
+            }
+        }
+        match move line.next_within(2000) {
+            .Closed => return .None
+            .Job(request) => return .Some(move request)
+            .TimedOut => {}
+        }
+    }
+}
+
+fn valid_id(id: str) -> bool {
+    if id.len() != 36 { return false }
+    let bytes = std.bytes.of_str(id)
+    for i in 0..36 {
+        let c = bytes[i]
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 { return false }
+        } else if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+    }
+    true
+}

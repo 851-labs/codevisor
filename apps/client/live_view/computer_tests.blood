@@ -1,0 +1,60 @@
+namespace client.live_view
+
+priv fn target(id: str) -> client.computer.Target {
+    client.computer.Target {
+        machine: client.workspaces.MachineId { text: "local" }, chat: client.workspaces.ChatId { text: id.clone() }
+    }
+}
+
+priv fn frame() -> kit.video.Surface {
+    kit.video.Surface { width: 800, height: 500, image: ui.ImageId.external(ui.ExternalSlot { raw: 43 }) }
+}
+
+test "late frames cannot cross a chat switch or resurrect a dismissed view" {
+    let s = State.new()
+    s.follow(.Some(target("one")))
+    s.on(.Starting("Sketch"))
+    s.on(.Picture(frame(), 1))
+    assert s.has_picture() && s.accepts(1)
+    s.follow(.Some(target("two")))
+    assert !s.accepts(1) && !s.has_picture()
+    s.on(.Picture(frame(), 2))
+    assert !s.has_picture()
+    s.on(.Dismiss)
+    s.on(.Starting("Sketch"))
+    s.follow(.Some(target("two")))
+    assert !s.accepts(2) && !s.has_picture()
+    let requests = s.take_requests()
+    assert requests.len() == 3 && requests[2] is .Leave
+}
+
+test "target change, failure and retry each start without pixels" {
+    let s = State.new()
+    s.follow(.Some(target("one")))
+    s.on(.Starting("Notes"))
+    s.on(.Picture(frame(), 1))
+    s.on(.Starting("Sketch"))
+    assert !s.has_picture()
+    s.on(.Picture(frame(), 2))
+    s.on(.Failed("Connection lost"))
+    assert !s.has_picture()
+    s.on(.Retry)
+    assert !s.accepts(1) && s.accepts(2)
+    s.on(.Ended)
+    s.on(.Picture(frame(), 3))
+    assert !s.has_picture()
+}
+
+test "preview preserves the source aspect and four inset corners" {
+    let room = ui.Size { w: 940.0, h: 700.0 }
+    let place = Placement.Card(.BottomRight)
+    let r = place.rect(room, 1.6, 1.0)
+    assert r.w == 320.0 && r.h == 200.0
+    assert r.x + r.w == 928.0 && r.y + r.h == 688.0
+    for _ in 0..4 { place.rotate() }
+    assert place.rect(room, 1.6, 1.0) == r
+    place.toggle()
+    assert place.rect(room, 1.6, 1.0).w == 916.0
+    place.toggle()
+    assert place.rect(room, 1.6, 1.0) == r
+}

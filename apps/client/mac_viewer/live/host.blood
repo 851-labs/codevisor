@@ -25,6 +25,10 @@ fn Host.refusal(h: Host, display: str) -> Option<client.desktops.Failure> {
     if !engines.contains("v2") {
         return .Some(.UpdateNeeded)
     }
+    if display.starts_with("computer-use:") {
+        if h.status == "busy" { return .Some(.InUse(h.holder_name.clone())) }
+        if !h.displays.any({ d => d.id == display }) { return .Some(.UpdateNeeded) }
+    }
     if target { return .None }
     if h.displays.is_empty() { return .Some(.NoDisplay) }
     if display != "" && !h.displays.any({ d => d.id == display }) { return .Some(.NoDisplay) }
@@ -69,6 +73,7 @@ fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: 
 struct Owner {
     id: str, at: api.Address, display: str, session: Option<str> = .None
     initial: Displays = Displays {}
+    title: str = ""
 }
 
 fn Owner.ask(o: Owner, operation: str, app: Option<api.Json>) -> Option<Host> needs { api.Transport } {
@@ -86,6 +91,7 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
     let app = api.Json { text: std.text.from_utf8_lossy(data) }
     let host = o.ask("capabilities", .Some(app)) ?? return .Some(.CantReach)
     if host.refusal(o.display) is .Some(why) { return .Some(why.clone()) }
+    for d in host.displays { if d.id == o.display { o.title = d.name.clone() } }
     if target(o.display) is .None {
         o.initial.current = o.display.clone()
         o.initial.read(host)
@@ -102,6 +108,7 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
         if host.reason == .Some("proof-rejected") { continue }
         o.session = host.session.clone()
         if host.version != 1 || host.status != "connecting" { return .Some(host.failure()) }
+    for d in host.displays { if d.id == o.display { o.title = d.name.clone() } }
         if target(o.display) is .None { o.initial.read(host) }
         let grant = host.media ?? return .Some(.NetworkBlocked)
         if screen_media.channel.call(handle, 3, std.bytes.of_str(std.json.encode(grant))) is .None {

@@ -1,0 +1,6 @@
+/// Words: Computer Use activity and view-only pictures, scoped to a chat.
+Package {
+    name: "client.computer"
+    caps: []
+    deps: [Dep { name: "client.workspaces" }, Dep { name: "client.desktops" }, Dep { name: "rfb" }]
+}

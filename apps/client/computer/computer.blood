@@ -1,0 +1,16 @@
+namespace client.computer
+
+@derive(Eq) pub struct Target {
+    pub machine: client.workspaces.MachineId
+    pub chat: client.workspaces.ChatId
+}
+pub enum Request { Follow(Target, u64), Leave }
+pub enum Update {
+    Waiting, Starting(str), Desktop(client.desktops.Event)
+    Pointer { shape: rfb.Bitmap, x: u64, y: u64 }
+}
+pub struct Event { pub generation: u64, pub update: Update }
+pub service Preview {
+    fn send(move request: Request)
+    fn take_events() -> Vec<Event>
+}

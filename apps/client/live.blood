@@ -24,6 +24,8 @@ struct Workers {
     saves: worker.ClientEnd<saving.Job, media.Saved>
     priv local_end: std.sync.Channel<worker.WorkerEnd<profile.Job, launch.Change>>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
+    previews: worker.ClientEnd<computer.Request, computer.Event>
+    priv preview_end: std.sync.Channel<worker.WorkerEnd<computer.Request, computer.Event>>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
     mac: worker.ClientEnd<mac_viewer.live.Job, mac_viewer.live.Output>
@@ -101,6 +103,7 @@ fn Workers.open() -> Workers {
     let (starts, starts_end) = calls.Line.open<projects.live.Question, projects.Event>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
+    let (previews, preview_end) = worker.open<computer.Request, computer.Event>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
     let (mac, mac_end) = worker.open<mac_viewer.live.Job, mac_viewer.live.Output>()
     let (screens, desktop_end) = worker.open<desktops.Request, desktops.Event>()
@@ -111,6 +114,7 @@ fn Workers.open() -> Workers {
         browser: move browser, browser_end: move browser_end
         local: move local, local_end: move local_end
         saves: move saves, saves_end: move saves_end
+        previews: move previews, preview_end: move preview_end
         control_line: move control_line, control_end: move control_end
         mac: move mac, mac_end: move mac_end
         desktops: move screens, desktop_end: move desktop_end
@@ -200,6 +204,8 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         defer std.tasks.Task.cancel(move review)
         let documents = fork { calls.run_worker<checkout.DocumentQuestion, workspaces.DocumentEvent>(k.docs_end) }
         defer std.tasks.Task.cancel(move documents)
+        let watching = fork { computer.live.run(k.preview_end) }
+        defer std.tasks.Task.cancel(move watching)
         let directing = fork { if controls_workspace { control.live.run(k.control_end, servers[0].id) } }
         defer std.tasks.Task.cancel(move directing)
         let viewing = fork { mac_viewer.live.run(k.mac_end) }
@@ -237,7 +243,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
 }
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
-        control_line, control_end,
+        previews, preview_end, control_line, control_end,
         mac, mac_end,
         desktops, desktop_end,
         machines, chats, chats_end
@@ -274,6 +280,7 @@ fn Workers.close(move k: Workers) {
     browser.close(move browser_end)
     local.close(move local_end)
     saves.close(move saves_end)
+    previews.close(move preview_end)
     control_line.close(move control_end)
     mac.close(move mac_end)
     desktops.close(move desktop_end)

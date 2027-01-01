@@ -1,0 +1,26 @@
+namespace client.mac_viewer.live
+
+/// The preview can only read. In particular there is no transition to desktop control.
+pub struct Preview { priv stream: Stream }
+
+pub fn Preview.open(machine: client.workspaces.MachineId, chat: str) -> Preview needs {
+    client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock, screen_media.channel.Native
+} {
+    Preview { stream: Stream.open(machine, "computer-use:$chat") }
+}
+
+pub fn Preview.title(v: Preview) -> str {
+    if v.stream is .Connected { owner, .. } && !owner.title.is_empty() { return owner.title.clone() }
+    "Live View"
+}
+
+pub fn Preview.next(mut v: Preview) -> Option<client.desktops.Event> needs {
+    screen_media.channel.Native, screen_media.decode.Native, api.Transport, std.sys.Clock
+} {
+    let .Some(.Desktop(event)) = move v.stream.next() else { return .None }
+    .Some(move event)
+}
+
+pub fn Preview.close(move v: Preview) needs { screen_media.channel.Native, screen_media.decode.Native, api.Transport } {
+    Stream.close(move v.stream)
+}

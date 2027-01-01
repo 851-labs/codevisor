@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.launch" }
         Dep { name: "client.control" }
+        Dep { name: "client.computer" }
         Dep { name: "client.mac_viewer" }
         Dep { name: "client.samples.simulators" }
         Dep { name: "client.desktop_setup" }
