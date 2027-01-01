@@ -22,6 +22,8 @@ A chat draft belongs to its machine and chat ID. The editor reads it once before
 
 New Chat restores the project and chosen model options before requesting the machine’s catalog. Side Chat uses the same adapter with its persistent pane ID. Only a confirmed handoff clears a workspace draft. In a long draft, the text scrolls up to the rim, leaving the last line and its caret visible above the controls.
 
+At startup the client imports each Swift archive once, including `composer-chat-drafts` for open chats. A newer draft wins. Clearing it later does not bring back the Swift copy. Offline machines keep their own slots. Staged files stay in place. Older attachment bytes are copied from DraftAttachments or the database. When bytes are missing, the composer keeps an unreadable attachment visible so sending cannot silently omit it.
+
 Swift’s client SQLite `composer-drafts` and `composer-pane-drafts` retain text, project/server, staged attachment references, harness configuration, mode, goal edit and previous text. `composer-defaults` v7 stores new-workspace choices by machine. Preserve newer payloads. `composer.favoriteModels` stores favorites. Popup highlight and upload progress are ephemeral.
 
 GET `/v1/composer-skills`, file upload `/v1/files?name=…`, GET `/v1/files/{id}` including preview. Session `/v1/sessions/{id}/config`, `/mode`, `/goal`, `/fork`, `/context` and `/usage-limits`. Refresh on `session.updated`, `harness.lifecycle.updated`, `harness.auth.updated` and `session.updateGate.updated`. Delivery belongs to sessions.
@@ -40,7 +42,7 @@ Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift
 
 - [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and input methods on Mac and Windows, including Return to confirm text.
 - [ ] (L) Reopen a side chat with its own unsent message, project and choices. Check files, goal edits and refused sends across restarts in all three editors. Side Chat waits for client-layout.
-- [ ] (M) Bring my Swift drafts across once, including older attachments stored in the database. Leave newer drafts alone and never bring back one I cleared.
+- [ ] (S) Check my drafts and attachments after updating the signed Mac app, including a remote chat and a side chat. This waits for the Mac update test.
 - [ ] (M) Send with Return, queue with the primary modifier and Return, or stop the running answer without losing the next message. Check all three with a busy agent.
 - [ ] (S) Distinguish an empty message from a send in progress, a missing model, a connection in progress and a sandbox that is being checked, full or unavailable.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.

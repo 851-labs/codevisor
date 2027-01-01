@@ -129,3 +129,51 @@ priv fn SwiftEntry.workspace(e: SwiftEntry, root: str, machine: str) -> Option<S
     }
     .Some(move saved)
 }
+
+/// Only a validated UUID and a single filename may become a destination for an older attachment.
+pub struct SwiftBlob { pub index: u64, pub key: str, pub directory: str, pub path: str }
+pub struct SwiftImport {
+    pub place: client.drafts.DraftPlace
+    pub saved: SavedDraft
+    pub blobs: Vec<SwiftBlob> = []
+}
+
+priv fn append_import(mut all: Vec<SwiftImport>, place: Place, entry: SwiftEntry, move saved: SavedDraft, root: str) {
+    if saved.text.is_empty() && saved.files.is_empty() && saved.editing_goal is .None { return }
+    let item = SwiftImport { place: place.key(), saved: move saved }
+    for i in 0..entry.attachments.len() {
+        let file = entry.attachments[i]
+        if file.staged_path is .Some(_) || !uuid(file.id) { continue }
+        let id = std.text.lower(file.id)
+        let copy = SwiftFile {
+            id: id.clone(), name: file.name.clone(), kind: file.kind.clone(), staged_path: .Some("$id/${file.name}")
+        }
+        let path = copy.path(root) ?? continue
+        item.blobs.push(SwiftBlob { index: i, key: "composer-draft-attachment-$id", directory: "$root/$id", path })
+    }
+    all.push(move item)
+}
+
+/// Import every slot, including machines which are offline or absent at launch.
+pub fn SwiftDrafts.all(d: SwiftDrafts) -> Vec<SwiftImport> {
+    let drafts: Vec<SwiftImport> = []
+    for (key, entry) in d.chats.entries() {
+        let prompt = entry.prompt ?? continue
+        if key.len <= 37 { continue }
+        let slash = key.len - 37
+        if std.bytes.of_str(key)[slash] != 47 { continue }
+        let id = key[slash + 1..]
+        if !uuid(id) { continue }
+        let place = Place.Chat(key[..slash].clone(), std.text.lower(id))
+        append_import(mut drafts, place, entry, entry.saved(d.root, prompt), d.root)
+    }
+    for (key, entry) in d.machines.entries() {
+        let saved = entry.workspace(d.root, entry.project_server_id ?? key) ?? continue
+        append_import(mut drafts, .Machine(key.clone()), entry, move saved, d.root)
+    }
+    for (key, entry) in d.panes.entries() {
+        let saved = entry.workspace(d.root, entry.project_server_id ?? "local") ?? continue
+        append_import(mut drafts, .Pane(key.clone()), entry, move saved, d.root)
+    }
+    move drafts
+}
