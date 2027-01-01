@@ -32,7 +32,7 @@ These observations cover both light and dark at 1280 × 820, or 600 × 820 for t
 - Ink edges differ, most visibly on small light text in dark mode. Windows now fills partially
   covered pixels before spreading ink outside a stroke, using the same four ink amounts as Linux.
   Metal and wgpu also round antialiased edges differently on status dots, thin borders and shadows.
-- At this review the clients still requested system symbols. The wider pane toggles, pencil,
+- At this review the clients still requested system symbols. Windows uses MDL2 on both the desktop and the Server 2022 runner. The wider pane toggles, pencil,
   machine and connection marks, ellipses and the symbols below are temporary differences.
   Recheck all pictures when the shared Codevisor artwork replaces them. Native caption buttons
   belong to the live window and keep their Windows arrangement.

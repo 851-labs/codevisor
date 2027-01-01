@@ -1025,7 +1025,8 @@ UiText *ui_text_create(float scale) {
         ui_text_destroy(t);
         return NULL;
     }
-    init_default_slot(t, UI_FACE_ICON, L"Segoe Fluent Icons", L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_REGULAR);
+    // MDL2 ships on both Windows 11 and the Server 2022 picture runner.
+    init_default_slot(t, UI_FACE_ICON, L"Segoe MDL2 Assets", L"Segoe Fluent Icons", DWRITE_FONT_WEIGHT_REGULAR);
 
     return t;
 }
