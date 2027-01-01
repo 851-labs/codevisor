@@ -13,6 +13,19 @@ Client `machines` registry, per-machine navigation cache and cloud account roste
 
 **Reconsider** “Offline” can hide a permission block, trust change or minimum-version issue. Keep the actionable reason visible.
 
+## Left
+
+- [ ] (M) See my machines in Settings: this Mac, those of my account and old direct connections, each with its name, icon, system and whether it is reachable. There is no page yet.
+- [ ] (S) Refresh the list and see machines come, go and change while I look at it.
+- [ ] (S) Change the name and the icon of a machine, with Cancel and Save, and see the new one everywhere.
+- [ ] (S) Disconnect a machine after a question that says what stays on it.
+- [ ] (S) Understand why a machine is away: asleep or offline, blocked by a permission, too old, or with a new key. Each with the one thing that helps.
+- [ ] (M) Review a machine whose key has changed and trust the new key. Until then nothing is sent to it.
+- [ ] (M) Turn on Connect over LAN, and learn whether the app or the server lacks the Local Network permission, with a button to the right place.
+- [ ] (M) Add a machine: what to install there, and how it appears.
+- [ ] (L) Reach the machines of my account from anywhere, through the relay or over the LAN, and go on after sleep or a change of network. This waits for client-foundation.
+- [ ] (S) Adopt an old direct connection into my account without seeing the machine twice. This waits for client-foundation.
+
 ## Parity check
 
 Interrupt a direct connection while another machine remains usable. Refresh the roster, recover the route and catch up each machine independently. Keep the selected workspace associated with its original host.

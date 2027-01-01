@@ -1,0 +1,52 @@
+namespace sqlite
+
+@tag("live") test "what is written is there when the file is opened again, whatever kind of value it is" {
+    provide { std.sys.Host, Native } {
+        let folder = std.test.TempDir.with_prefix("sqlite")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let path = "${folder.path()}/a.sqlite"
+        let values: Vec<Value> = [.Null, .Int(-7), .Real(0.5), .Text("día 'x'"), .Text(""), .Bytes([0, 255]), .Bytes([])]
+        {
+            let db = Database.open(path, .OrCreate)?
+            defer Database.close(move db)
+            db.run_script("CREATE TABLE a (x); CREATE TABLE b (x)")?
+            for v in values { db.run("INSERT INTO a (x) VALUES (?)", [v.clone()])? }
+        }
+        let db = Database.open(path, .Existing)?
+        defer Database.close(move db)
+        let rows = db.read("SELECT x FROM a ORDER BY rowid", [])?
+        assert rows.len() == values.len()
+        for i in 0..rows.len() { assert rows[i] == [values[i].clone()] }
+    }
+}
+@tag("live") test "a file that isn't there, or is no database, says so and stays as it was" {
+    provide { std.sys.Host, Native } {
+        let folder = std.test.TempDir.with_prefix("sqlite")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let missing = "${folder.path()}/missing.sqlite"
+        assert reason(missing) == "The file can’t be opened."
+        assert !std.sys.Fs.exists(missing)?
+        let other = "${folder.path()}/other.sqlite"
+        let text = "This is a letter, and no database at all. ".repeat(40)
+        std.sys.Fs.write_atomic(other, std.bytes.of_str(text))?
+        assert reason(other) == "The file is damaged."
+        assert std.sys.Fs.read_text(other)? == text
+    }
+}
+@tag("live") test "a transaction that fails changes nothing" {
+    provide { std.sys.Host, Native } {
+        let db = Database.open(":memory:", .OrCreate)?
+        defer Database.close(move db)
+        db.run_script("CREATE TABLE a (x INTEGER CHECK (x > 0)); BEGIN IMMEDIATE; INSERT INTO a VALUES (1)")?
+        assert (try db.run("INSERT INTO a VALUES (?)", [.Int(0)])) is .Err(_)
+        db.roll_back()
+        // There is none any more.
+        db.roll_back()
+        assert db.read("SELECT count(*) FROM a", [])? == [[.Int(0)]]
+    }
+}
+priv fn reason(path: str) -> str needs { Native } {
+    let db = Database.open(path, .Existing) catch { Error { code, text } => return Error { code, text }.message() }
+    defer Database.close(move db)
+    match try db.read("SELECT * FROM sqlite_master", []) { .Ok(_) => "", .Err(why) => why.message() }
+}

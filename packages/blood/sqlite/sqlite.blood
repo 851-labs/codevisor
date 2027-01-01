@@ -1,0 +1,109 @@
+/// A database file of SQLite. Everything here waits until it is done, so a window leaves it to a worker.
+///
+///     let db = sqlite.Database.open(path, .OrCreate)?
+///     defer sqlite.Database.close(move db)
+///     let rows = db.read("SELECT name FROM people WHERE age > ?", [.Int(30)])?
+namespace sqlite
+
+/// An open file. Only one thread at a time uses it.
+pub linear struct Database { priv handle: u64 }
+@derive(Copy, Eq, Show) pub enum Opening { Existing, OrCreate }
+@derive(Eq, Show) pub enum Value { Null, Int(i64), Real(f64), Text(str), Bytes(Vec<u8>) }
+/// Why SQLite didn't do it: its number for that, and its words.
+@derive(Eq, Show) pub struct Error { pub code: i32, pub text: str }
+
+/// How long to wait while another program changes the file.
+priv const BUSY_TIMEOUT_MS: i32 = 5000
+/// Of `sqlite_host.c`. SQLite has no such number.
+priv const NO_LIBRARY: i32 = 255
+priv const OK: i32 = 0
+priv const MISUSE: i32 = 21
+priv const ROW: i32 = 100
+priv const DONE: i32 = 101
+
+pub fn Database.open(path: str, opening: Opening) -> Database needs { Native } fails { Error } {
+    let handle: u64 = 0
+    let create: i32 = if opening is .OrCreate { 1 } else { 0 }
+    let status = Native.open(std.bytes.of_str(path), create, BUSY_TIMEOUT_MS, mut handle)
+    if status == OK { return Database { handle } }
+    if handle == 0 { fail Error { code: status, text: if status == NO_LIBRARY { "" } else { "out of memory" } } }
+    let why = error_of(handle, status)
+    Native.close(handle)
+    fail why
+}
+pub fn Database.close(move d: Database) needs { Native } {
+    let Database { handle } = move d
+    Native.close(handle)
+}
+/// Runs one statement or several, without values.
+pub fn Database.run_script(d: Database, script: str) needs { Native } fails { Error } {
+    let status = Native.run_script(d.handle, std.bytes.of_str(script))
+    if status != OK { fail error_of(d.handle, status) }
+}
+/// Runs one statement with a value for each `?`.
+pub fn Database.run(d: Database, text: str, values: [Value]) needs { Native } fails { Error } {
+    let _ = d.read(text, values)?
+}
+/// The same, and gives its rows.
+pub fn Database.read(d: Database, text: str, values: [Value]) -> Vec<Vec<Value>> needs { Native } fails { Error } {
+    let stmt: u64 = 0
+    let status = Native.prepare(d.handle, std.bytes.of_str(text), mut stmt)
+    if status != OK { fail error_of(d.handle, status) }
+    defer Native.finalize(stmt)
+    if Native.parameters(stmt).to_u64() != values.len() { fail Error { code: MISUSE, text: "not a value for each ?" } }
+    for i in 0..values.len() {
+        let bound = bind(stmt, i.to_i32() + 1, values[i])
+        if bound != OK { fail error_of(d.handle, bound) }
+    }
+    let rows: Vec<Vec<Value>> = []
+    loop {
+        match Native.step(stmt) {
+            ROW => rows.push([column(stmt, at) for at in 0..Native.columns(stmt)])
+            DONE => return rows
+            other => fail error_of(d.handle, other)
+        }
+    }
+}
+/// Ends a transaction without its changes. SQLite ends some by itself when they fail.
+pub fn Database.roll_back(d: Database) needs { Native } {
+    if Native.is_in_transaction(d.handle) != 0 { let _ = try d.run_script("ROLLBACK") }
+}
+
+/// What happened, for a person.
+pub fn Error.message(e: Error) -> str {
+    if e.code == NO_LIBRARY { return "SQLite is missing on this computer." }
+    match e.code % 256 {
+        5 | 6 => "Another program is using the file.", 8 => "The file can’t be changed.", 10 => "The disk didn’t answer."
+        11 | 26 => "The file is damaged.", 13 => "The disk is full.", 14 => "The file can’t be opened."
+        _ => "The database said: ${e.text}."
+    }
+}
+
+priv fn error_of(handle: u64, code: i32) -> Error needs { Native } {
+    let none = std.bytes.Bytes.new()
+    let length = Native.message(handle, mut none.slice_mut(0, 0))
+    let text = std.bytes.Bytes.zeroed(length)
+    let _ = Native.message(handle, mut text.slice_mut(0, length))
+    Error { code, text: text.into_str_lossy() }
+}
+priv fn bind(stmt: u64, at: i32, value: Value) -> i32 needs { Native } {
+    match value {
+        .Null => Native.bind_null(stmt, at), .Int(n) => Native.bind_int(stmt, at, n)
+        .Real(n) => Native.bind_real(stmt, at, n), .Text(text) => Native.bind_text(stmt, at, std.bytes.of_str(text))
+        .Bytes(bytes) => Native.bind_bytes(stmt, at, bytes.view_of())
+    }
+}
+priv fn column(stmt: u64, at: i32) -> Value needs { Native } {
+    match Native.column_type(stmt, at) {
+        1 => .Int(Native.column_int(stmt, at)), 2 => .Real(Native.column_real(stmt, at))
+        3 => .Text(column_bytes(stmt, at).into_str_lossy()), 4 => .Bytes(column_bytes(stmt, at).into_vec())
+        _ => .Null
+    }
+}
+priv fn column_bytes(stmt: u64, at: i32) -> std.bytes.Bytes needs { Native } {
+    let none = std.bytes.Bytes.new()
+    let length = Native.column_bytes(stmt, at, mut none.slice_mut(0, 0))
+    let bytes = std.bytes.Bytes.zeroed(length)
+    let _ = Native.column_bytes(stmt, at, mut bytes.slice_mut(0, length))
+    bytes
+}

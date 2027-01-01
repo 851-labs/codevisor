@@ -1,0 +1,9 @@
+/// Adapter: client.sqlite, where this app keeps what belongs to this computer. Each feature has a line to it.
+Package {
+    name: "client.storage"
+    caps: [.Clock, .Fs]
+    test_caps: [.Env, .Scheduler]
+    deps: [
+        Dep { name: "core" }, Dep { name: "sqlite", allow_ffi: true }, Dep { name: "worker", caps: [.Clock] }
+    ]
+}

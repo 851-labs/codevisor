@@ -1,0 +1,50 @@
+/// The preferences that macOS keeps for the installed app. Without a bundle it would keep them by the name of the
+/// program, which all builds for developers share. So those have none, and neither has any other system.
+namespace client.profile
+
+pub shareable extern service Defaults {
+    /// 1 for off, 2 for on. 0 where there is no such thing.
+    fn flag(name: [u8]) -> u64 = "cv_profile_flag"
+    /// The same numbers, and 0 removes it. 1 when it is kept.
+    fn set_flag(name: [u8], value: u64) -> u64 = "cv_profile_set_flag"
+}
+@derive(Copy, Eq) enum Flag { Nowhere, Off, On }
+shareable service SystemDefaults {
+    fn flag(name: str) -> Flag
+    fn keep(name: str, is_on: bool) -> bool
+    fn forget(name: str)
+}
+layer LiveDefaults: SystemDefaults needs { Defaults } {
+    fn flag(name: str) -> Flag {
+        match Defaults.flag(std.bytes.of_str(name)) { 0 => .Nowhere, 1 => .Off, _ => .On }
+    }
+    fn keep(name: str, is_on: bool) -> bool {
+        Defaults.set_flag(std.bytes.of_str(name), if is_on { 2 } else { 1 }) == 1
+    }
+    fn forget(name: str) { let _ = Defaults.set_flag(std.bytes.of_str(name), 0) }
+}
+
+const MENU_BAR_MODE: str = "CodevisorRunsInMenuBar"
+/// The images for virtual Macs turned menu bar mode on by this name once.
+const FORMER_MENU_BAR_MODE: str = "CodevisorRunsAsSandbox"
+
+/// `main` asks before the first frame, since the app then starts without its window.
+pub fn starts_in_menu_bar(folder: str) -> bool needs { sqlite.Native, Defaults, std.sys.Fs } {
+    let row = read_value(folder, .Preferences, MENU_BAR_MODE) ?? .None
+    provide { LiveDefaults } { is_in_menu_bar(row) }
+}
+/// `row` is what client.sqlite says, which counts where the system keeps nothing.
+fn is_in_menu_bar(row: Option<str>) -> bool needs { SystemDefaults } {
+    match SystemDefaults.flag(MENU_BAR_MODE) {
+        .Nowhere => row == .Some("true")
+        .Off => SystemDefaults.flag(FORMER_MENU_BAR_MODE) is .On
+        .On => true
+    }
+}
+/// Nothing where the system keeps none. Otherwise whether it took this one.
+fn keep_in_system(is_on: bool) -> Option<bool> needs { SystemDefaults } {
+    if SystemDefaults.flag(MENU_BAR_MODE) is .Nowhere { return .None }
+    if !SystemDefaults.keep(MENU_BAR_MODE, is_on) { return .Some(false) }
+    SystemDefaults.forget(FORMER_MENU_BAR_MODE)
+    .Some(true)
+}

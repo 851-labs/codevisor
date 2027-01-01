@@ -1,0 +1,154 @@
+/// client.sqlite, the file of today's app, with the same tables. Two of them are lists of values by key, and every
+/// value is JSON. People go back to that app and come again, so nobody adds a table or changes one: a feature that
+/// keeps something new takes a key of its own. See docs/blood/UPDATE-PATH.md.
+///
+/// What the first frame needs is read before the window opens, with `Database`. Everything after that goes through a
+/// `Line`.
+namespace client.storage
+
+@derive(Copy, Eq, Show) pub enum Table {
+    /// `client_values`: what the app knows, such as layouts and drafts.
+    Values
+    /// `client_preferences`: what a person chose.
+    Preferences
+}
+/// Without `Show`, because it can hold what somebody is writing, and no log should have that by mistake.
+@derive(Eq) pub enum Change {
+    Put { table: Table, key: str, json: str }
+    /// Only if there is nothing under this key yet.
+    PutNew { table: Table, key: str, json: str }
+    /// One field of a value that is an object. The others stay, also those that this version doesn't know.
+    PutField { table: Table, key: str, field: str, json: str }
+    Remove { table: Table, key: str }
+    /// A file beside the database that others read too.
+    PutFile { path: str, text: str }
+}
+priv const FILE_NAME: str = "client.sqlite"
+
+/// Why it didn’t work, for a person.
+@derive(Eq, Show) pub struct Problem { pub reason: str }
+pub linear struct Database { priv file: sqlite.Database }
+
+/// Opens the one in `folder`. Without a file there is nothing to read, and that is no failure.
+pub fn Database.open_existing(folder: str) -> Option<Database> needs { sqlite.Native, std.sys.Fs } fails { Problem } {
+    // If nobody can say whether it is there, opening it says why.
+    if !(std.sys.Fs.exists("$folder/$FILE_NAME") ?? true) { return .None }
+    .Some(open(folder, .Existing)?)
+}
+/// Opens it, and makes what is missing.
+pub fn Database.open(folder: str) -> Database needs { sqlite.Native, std.sys.Fs } fails { Problem } {
+    // Without the folder the next line fails too, and says more.
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    open(folder, .OrCreate)?
+}
+/// The same for a worker that opens it with its first job. If that fails, the next job tries again.
+pub fn open_once(mut file: Option<Database>, folder: str) needs { sqlite.Native, std.sys.Fs } fails { Problem } {
+    if file is .Some(_) { return }
+    let now = Database.open(folder)?
+    if move std.mem.replace(mut file, .Some(move now)) is .Some(old) { Database.close(move old) }
+}
+priv fn open(folder: str, opening: sqlite.Opening) -> Database needs { sqlite.Native } fails { Problem } {
+    let file = sqlite.Database.open("$folder/$FILE_NAME", opening) catch { sqlite.Error { code, text } =>
+        fail Problem { reason: sqlite.Error { code, text }.message() }
+    }
+    match try prepare(file) {
+        .Ok(_) => Database { file: move file }
+        .Err(why) => {
+            sqlite.Database.close(move file)
+            fail why
+        }
+    }
+}
+pub fn Database.close(move d: Database) needs { sqlite.Native } {
+    let Database { file } = move d
+    sqlite.Database.close(move file)
+}
+
+pub fn Database.value(d: Database, table: Table, key: str) -> Option<str> needs { sqlite.Native } fails { Problem } {
+    let text = "SELECT CAST(value AS TEXT) FROM ${table.name()} WHERE key = ?"
+    let rows = d.read(text, [.Text(key.clone())])?
+    if rows.is_empty() { return .None }
+    if rows[0][0] is .Text(json) { .Some(json.clone()) } else { .None }
+}
+/// One that isn't JSON: the Swift app kept the bytes of some files this way.
+pub fn Database.bytes(
+    d: Database, table: Table, key: str
+) -> Option<Vec<u8>> needs { sqlite.Native } fails { Problem } {
+    let text = "SELECT CAST(value AS BLOB) FROM ${table.name()} WHERE key = ?"
+    let rows = d.read(text, [.Text(key.clone())])?
+    if rows.is_empty() { return .None }
+    if rows[0][0] is .Bytes(bytes) { .Some(bytes.clone()) } else { .None }
+}
+/// All whose key begins with `prefix`, with their keys. The one that changed last is at the end.
+pub fn Database.values_from(
+    d: Database, table: Table, prefix: str
+) -> Vec<(str, str)> needs { sqlite.Native } fails { Problem } {
+    let text = """
+        SELECT key, CAST(value AS TEXT) FROM ${table.name()}
+        WHERE substr(key, 1, length(?1)) = ?1 ORDER BY updated_at, rowid
+        """
+    let out: Vec<(str, str)> = []
+    for row in d.read(text, [.Text(prefix.clone())])? {
+        if row[0] is .Text(key) && row[1] is .Text(json) { out.push((key.clone(), json.clone())) }
+    }
+    out
+}
+/// Does all of them or none.
+pub fn Database.apply(d: Database, changes: [Change]) needs { sqlite.Native, std.sys.Fs } fails { Problem } {
+    match try d.change(changes) {
+        .Ok(_) => {}
+        .Err(why) => {
+            d.file.roll_back()
+            fail why
+        }
+    }
+}
+priv fn Database.change(d: Database, changes: [Change]) needs { sqlite.Native, std.sys.Fs } fails { Problem } {
+    d.run("BEGIN IMMEDIATE", [])?
+    for change in changes {
+        match change {
+            .Put { table, key, json } => d.run(
+                "INSERT INTO ${table.name()} (key, value, updated_at) VALUES (?, CAST(? AS BLOB), $NOW) $REPLACE"
+                [.Text(key.clone()), .Text(json.clone())]
+            )?
+            .PutNew { table, key, json } => d.run(
+                "INSERT INTO ${table.name()} (key, value, updated_at) VALUES (?, CAST(? AS BLOB), $NOW) ON CONFLICT DO NOTHING"
+                [.Text(key.clone()), .Text(json.clone())]
+            )?
+            .PutField { table, key, field, json } => d.run(
+                """
+                INSERT INTO ${table.name()} (key, value, updated_at)
+                VALUES (?1, CAST(json_object(?2, json(?3)) AS BLOB), $NOW)
+                ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at,
+                    value = CAST(json_set(CAST(value AS TEXT), '$$."' || ?2 || '"', json(?3)) AS BLOB)
+                """
+                [.Text(key.clone()), .Text(field.clone()), .Text(json.clone())]
+            )?
+            .Remove { table, key } => d.run("DELETE FROM ${table.name()} WHERE key = ?", [.Text(key.clone())])?
+            .PutFile { .. } => {}
+        }
+    }
+    // Last, because nothing takes them back.
+    for change in changes {
+        let .PutFile { path, text } = change else { continue }
+        if (try std.sys.Fs.write_atomic(path, std.bytes.of_str(text))) is .Err(_) {
+            fail Problem { reason: "The file “$path” can’t be written." }
+        }
+    }
+    d.run("COMMIT", [])?
+}
+/// The time as the Swift app writes it.
+priv const NOW: str = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+priv const REPLACE: str = "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+
+priv fn Database.read(
+    d: Database, text: str, values: [sqlite.Value]
+) -> Vec<Vec<sqlite.Value>> needs { sqlite.Native } fails { Problem } {
+    match try d.file.read(text, values) { .Ok(rows) => move rows, .Err(why) => fail Problem { reason: why.message() } }
+}
+priv fn Database.run(d: Database, text: str, values: [sqlite.Value]) needs { sqlite.Native } fails { Problem } {
+    let _ = d.read(text, values)?
+}
+priv fn Table.name(t: Table) -> str {
+    match t { .Values => "client_values", .Preferences => "client_preferences" }
+}

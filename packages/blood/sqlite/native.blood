@@ -1,0 +1,24 @@
+namespace sqlite
+
+/// `sqlite_host.c`. Zero is no database and no statement.
+pub shareable extern service Native {
+    fn open(path: [u8], create: i32, busy_ms: i32, mut opened: u64) -> i32 = "blood_sqlite_open"
+    fn close(db: u64) = "blood_sqlite_close"
+    fn message(db: u64, mut out: [u8]) -> u64 = "blood_sqlite_message"
+    fn is_in_transaction(db: u64) -> i32 = "blood_sqlite_is_in_transaction"
+    fn run_script(db: u64, script: [u8]) -> i32 = "blood_sqlite_run_script"
+    fn prepare(db: u64, text: [u8], mut prepared: u64) -> i32 = "blood_sqlite_prepare"
+    fn step(stmt: u64) -> i32 = "blood_sqlite_step"
+    fn finalize(stmt: u64) = "blood_sqlite_finalize"
+    fn parameters(stmt: u64) -> i32 = "blood_sqlite_parameters"
+    fn bind_null(stmt: u64, at: i32) -> i32 = "blood_sqlite_bind_null"
+    fn bind_int(stmt: u64, at: i32, value: i64) -> i32 = "blood_sqlite_bind_int"
+    fn bind_real(stmt: u64, at: i32, value: f64) -> i32 = "blood_sqlite_bind_real"
+    fn bind_text(stmt: u64, at: i32, text: [u8]) -> i32 = "blood_sqlite_bind_text"
+    fn bind_bytes(stmt: u64, at: i32, bytes: [u8]) -> i32 = "blood_sqlite_bind_bytes"
+    fn columns(stmt: u64) -> i32 = "blood_sqlite_columns"
+    fn column_type(stmt: u64, at: i32) -> i32 = "blood_sqlite_column_type"
+    fn column_int(stmt: u64, at: i32) -> i64 = "blood_sqlite_column_int"
+    fn column_real(stmt: u64, at: i32) -> f64 = "blood_sqlite_column_real"
+    fn column_bytes(stmt: u64, at: i32, mut out: [u8]) -> u64 = "blood_sqlite_column_bytes"
+}

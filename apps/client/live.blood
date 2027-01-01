@@ -14,6 +14,9 @@ struct Workers {
     reports: worker.ClientEnd<errors.live.Sharing, Replay>
     priv reports_end: std.sync.Channel<worker.WorkerEnd<errors.live.Sharing, Replay>>
     local: worker.ClientEnd<profile.Job, launch.Change>
+    /// client.sqlite, for what a feature keeps besides settings. Each has a `storage.Line` with a number of its own.
+    storage: worker.ClientEnd<storage.Job, storage.Saved>
+    priv storage_end: std.sync.Channel<worker.WorkerEnd<storage.Job, storage.Saved>>
     downloads: worker.ClientEnd<media.live.Job, media.Event>
     priv downloads_end: std.sync.Channel<worker.WorkerEnd<media.live.Job, media.Event>>
     records: worker.ClientEnd<projects.storage.Job, projects.Receipt>
@@ -95,6 +98,7 @@ fn Workers.open() -> Workers {
     let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
     let (reports, reports_end) = worker.open<errors.live.Sharing, Replay>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
+    let (storage, storage_end) = worker.open<storage.Job, storage.Saved>()
     let (downloads, downloads_end) = worker.open<media.live.Job, media.Event>()
     let (records, records_end) = worker.open<projects.storage.Job, projects.Receipt>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
@@ -135,6 +139,7 @@ fn Workers.open() -> Workers {
         audio: move audio, audio_end: move audio_end
         reports: move reports, reports_end: move reports_end
         local: move local, local_end: move local_end
+        storage: move storage, storage_end: move storage_end
         downloads: move downloads, downloads_end: move downloads_end
         records: move records, records_end: move records_end
         saves: move saves, saves_end: move saves_end
@@ -182,7 +187,8 @@ fn Workers.run_while(
     installed.Computer, std.sys.Stdio, errors.live.Symbols
     mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, sounds.Audio
-    projects.storage.Disk, profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
+    projects.storage.Disk, sqlite.Native, profile.Defaults, saving.Image
+    api.Transport, calls.Addresses, connection.AddressBook
     worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
@@ -202,6 +208,8 @@ fn Workers.run_while(
         }
         defer std.tasks.Task.cancel(move replay)
         let opening = fork { profile.run(k.local_end, folders.profile) }
+        let keeping = fork { storage.run_worker(k.storage_end, folders.profile) }
+        defer std.tasks.Task.cancel(move keeping)
         let downloading = fork { media.live.run(k.downloads_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
         let recording = fork { projects.storage.run(k.records_end, folders.project_folder()) }
@@ -291,6 +299,7 @@ fn Workers.run_while(
         let _ = k.chats.flush(deadline, { id => .Flush(id) })
         let _ = k.audio.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.local.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
+        let _ = k.storage.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.records.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.saves.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.shots.flush(deadline, { id => .Flush(id) })
@@ -319,6 +328,7 @@ fn Workers.run_while(
 }
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
+        storage, storage_end,
         reports, reports_end, downloads, downloads_end,
         records, records_end,
         previews, preview_end, control_line, control_end,
@@ -358,6 +368,7 @@ fn Workers.close(move k: Workers) {
     audio.close(move audio_end)
     reports.close(move reports_end)
     local.close(move local_end)
+    storage.close(move storage_end)
     downloads.close(move downloads_end)
     records.close(move records_end)
     saves.close(move saves_end)

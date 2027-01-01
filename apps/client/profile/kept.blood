@@ -1,0 +1,83 @@
+/// Where a setting is kept: `Setting.places` says it, and this puts it there and finds it again. A new setting needs
+/// nothing here.
+namespace client.profile
+
+/// The value of `client_values` with every setting that is a `SettingsField`.
+priv const SETTINGS: str = "settings"
+/// Why a setting isn't kept so far.
+priv const NOT_SHARED: str = "This version can’t change what counts on all your machines yet."
+priv const NOT_HERE: str = "This version can’t keep this one yet."
+
+/// Everything that has to be written for it.
+fn changes(
+    setting: client.preferences.Setting, value: client.preferences.Value
+) -> Vec<client.storage.Change> fails { client.storage.Problem } {
+    let json = match value { .On(on) => std.json.encode(on), .Text(text) => std.json.encode(text) }
+    let out: Vec<client.storage.Change> = []
+    for place in setting.places() {
+        match place {
+            .SettingsField(field) => out.push(field_of_settings(field, json))
+            .PreferenceRow(key) => out.push(.Put { table: .Preferences, key: key.clone(), json: json.clone() })
+            .PreferenceData(key) => {
+                let .Text(data) = value else { fail client.storage.Problem { reason: NOT_HERE } }
+                out.push(.Put { table: .Preferences, key: key.clone(), json: data.clone() })
+            }
+            .SystemDefault(key) => out.push(.Put { table: .Preferences, key: key.clone(), json: json.clone() })
+            .DataFile(_) => fail client.storage.Problem { reason: NOT_HERE }
+            // Until the shared list comes, what is kept here too counts at least here.
+            .Synced { .. } => if out.is_empty() { fail client.storage.Problem { reason: NOT_SHARED } }
+        }
+    }
+    out
+}
+fn field_of_settings(field: str, json: str) -> client.storage.Change {
+    .PutField { table: .Values, key: SETTINGS, field: field.clone(), json: json.clone() }
+}
+
+/// What the file says at the start.
+struct Kept {
+    has_finished_welcome: bool = false
+    settings: Vec<(client.preferences.Setting, client.preferences.Value)> = []
+}
+/// One that can't be read counts as never chosen, and stays as it is until the person chooses again.
+fn kept(
+    database: client.storage.Database
+) -> Kept needs { sqlite.Native, SystemDefaults } fails { client.storage.Problem } {
+    let fields: std.json.Value = .Null
+    if database.value(.Values, SETTINGS)? is .Some(json) {
+        fields = std.json.Value.parse(json) catch { _ =>
+            fail client.storage.Problem { reason: "The settings in the file can’t be read." }
+        }
+    }
+    let out = Kept { has_finished_welcome: (fields.get("hasCompletedOnboarding") ?? .Null) is .Bool { value: true } }
+    for setting in client.preferences.Setting.values() {
+        for place in setting.places() {
+            let found: Option<client.preferences.Value> = match place {
+                .SettingsField(field) => value_of(setting, fields.get(field) ?? .Null)
+                .PreferenceRow(key) => {
+                    let json = database.value(.Preferences, key)? ?? continue
+                    value_of(setting, std.json.Value.parse(json) ?? .Null)
+                }
+                .PreferenceData(key) => match move database.value(.Preferences, key)? {
+                    .Some(json) => .Some(.Text(move json)), .None => .None
+                }
+                .SystemDefault(key) => .Some(.On(is_in_menu_bar(database.value(.Preferences, key)?)))
+                .DataFile(_) | .Synced { .. } => .None
+            }
+            if move found is .Some(value) {
+                out.settings.push((setting, move value))
+                break
+            }
+        }
+    }
+    // Nobody allowed it as long as nothing says so, whatever a switch shows at first.
+    if !out.settings.any({ one => one.0 == .ShareCrashReports }) { out.settings.push((.ShareCrashReports, .On(false))) }
+    out
+}
+/// Nothing if it isn't of the kind that the setting has.
+priv fn value_of(setting: client.preferences.Setting, json: std.json.Value) -> Option<client.preferences.Value> {
+    match (setting.default_value(), json) {
+        (.On(_), .Bool { value }) => .Some(.On(value)), (.Text(_), .Str { value }) => .Some(.Text(value.clone()))
+        _ => .None
+    }
+}

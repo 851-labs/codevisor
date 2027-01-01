@@ -23,7 +23,7 @@ pub fn main() -> u8 {
     provide {
         errors.live.Symbols, errors.live.Native, errors.live.Live
         installed.Native, installed.ThisComputer
-        profile.Database
+        sqlite.Native, profile.Defaults
         playback.Native, control.native.Native, ui.MacUnsafeHost
         mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket

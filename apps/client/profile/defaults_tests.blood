@@ -1,0 +1,44 @@
+namespace client.profile
+
+/// An installed app, without the real one.
+priv layer Installed: SystemDefaults {
+    let kept: std.sync.Mutex<Vec<(str, Flag)>> = std.sync.Mutex.new([])
+    fn flag(name: str) -> Flag {
+        kept.with { mut all =>
+            for (one, value) in all { if one == name { return value } }
+            .Off
+        }
+    }
+    fn keep(name: str, is_on: bool) -> bool {
+        kept.with { mut all =>
+            all.retain { item => item.0 != name }
+            all.push((name.clone(), if is_on { Flag.On } else { Flag.Off }))
+        }
+        true
+    }
+    fn forget(name: str) { kept.with { mut all => all.retain { item => item.0 != name } } }
+}
+test "the installed app keeps menu bar mode where the Swift app did, and knows its former name" {
+    provide { Installed } {
+        assert !is_in_menu_bar(.None) && SystemDefaults.keep(FORMER_MENU_BAR_MODE, true)
+        assert is_in_menu_bar(.None)
+        assert keep_in_system(false) == .Some(true) && !is_in_menu_bar(.None)
+        // What the system says counts, whatever a build for developers left in the file.
+        assert !is_in_menu_bar(.Some("true"))
+        assert keep_in_system(true) == .Some(true) && is_in_menu_bar(.None)
+        assert SystemDefaults.flag("CodevisorRunsInMenuBar") is .On
+        assert SystemDefaults.flag(FORMER_MENU_BAR_MODE) is .Off
+    }
+    assert client.preferences.Setting.MenuBarMode.places() == [.SystemDefault(MENU_BAR_MODE)]
+}
+@tag("live") test "a build for developers keeps menu bar mode in its own folder" {
+    provide { std.sys.Host, sqlite.Native, Defaults } {
+        let folder = std.test.TempDir.with_prefix("profile")?
+        defer std.test.TempDir.close_quiet(move folder)
+        assert !starts_in_menu_bar(folder.path())
+        for is_on in [true, false] {
+            choose_once(folder.path(), .MenuBarMode, .On(is_on))?
+            assert starts_in_menu_bar(folder.path()) == is_on
+        }
+    }
+}

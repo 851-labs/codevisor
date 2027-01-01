@@ -1,29 +1,12 @@
 namespace client.profile
 
 pub enum Job {
+    /// Only what a window with nothing but a desktop needs.
     Viewer
-    Reporting(core.RequestId, bool)
     Local(client.launch.Action)
-    Set(core.RequestId, str)
-    Preference(core.RequestId, str, str)
-    MenuBarMode(core.RequestId, bool)
+    Choose(core.RequestId, client.preferences.Setting, client.preferences.Value)
     Draft(client.drafts.Draft)
     Flush(u64)
-}
-pub shareable extern service Database {
-    fn preference(folder: [u8], key: [u8], value: [u8], mut out: [u8]) -> u64 = "cv_profile_preference"
-    fn settings(folder: [u8], patch: [u8], mut out: [u8]) -> u64 = "cv_profile_settings"
-    /// 1 for off, 2 for on. 0 where there is no such thing.
-    fn flag(name: [u8]) -> u64 = "cv_profile_flag"
-    /// The same numbers, and 0 removes it. 1 when it is kept.
-    fn set_flag(name: [u8], value: u64) -> u64 = "cv_profile_set_flag"
-    /// What is read comes into `out`, and the answer is its size, or 0. When it doesn't fit, only its size comes.
-    fn value(folder: [u8], key: [u8], mut out: [u8]) -> u64 = "cv_profile_value"
-    fn drafts(folder: [u8], mut out: [u8]) -> u64 = "cv_profile_drafts"
-    fn draft(folder: [u8], place: [u8], value: [u8]) -> u64 = "cv_profile_draft"
-    /// 1 when the drafts were taken over now, 2 when they were before, and 0 when it has to be tried again. Without
-    /// drafts it only says whether they were.
-    fn take_over(folder: [u8], name: [u8], drafts: [u8]) -> u64 = "cv_profile_import"
 }
 pub layer Local(line: view worker.ClientEnd<Job, client.launch.Change>): client.launch.Local {
     fn send(action: client.launch.Action) { line.send_latest(.Local(action.clone()), { _ => false }) }
@@ -34,84 +17,21 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
     fn take_changes() -> Vec<client.preferences.Update> { [] }
     fn save(id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value)
         -> client.preferences.Answer {
-        let field = match setting {
-            .CallAnchor | .DesktopChoices | .InspectorTab | .InspectorPresented
-            | .InspectorCollapsed | .SidebarMode
-            | .SidebarCollapsed | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList
-            | .SidebarPinned | .Feed => preference_key(setting)
-            .ShareCrashReports | .ShareAnalytics => {
-                if value is .Text(_) { return .Failed("Expected a switch.") }
-                if setting is .ShareAnalytics { "shareAnalytics" } else { "shareCrashReports" }
-            }
-            .Notifications => "notificationsEnabled"
-            .Banners => "systemNotificationsEnabled"
-            .Sounds => "notificationSoundsEnabled"
-            .FinishedSound => "chatFinishedSoundPath"
-            .QuestionSound => "actionRequiredSoundPath"
-            .AskBeforeQuitting => "confirmBeforeQuitting"
-            .AskBeforeClosing => "confirmBeforeClosingWorkingChat"
-            .MenuBarMode => preference_key(setting)
-            .KeepArchived
-            | .Appearance | .Shortcuts | .UpdateChannel | .ConnectedAgents
-            | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice =>
-                return .Failed("This version doesn’t keep that setting yet.")
-        }
         let fresh = sent.with { mut all =>
             if all.any({ item => item.1 == id }) { return false }
             all.retain { item => item.0 != setting }
             all.push((setting, id))
             true
         }
-        if fresh {
-            if setting is .ShareCrashReports && value is .On(on) {
-                line.send_latest(.Reporting(id, on), { _ => false })
-                return .Pending
-            }
-            if setting is .MenuBarMode {
-                line.send_latest(.MenuBarMode(id, value == .On(true)), { _ => false })
-                return .Pending
-            }
-            let text = match value { .On(on) => std.json.encode(on), .Text(path) => std.json.encode(path) }
-            if local_row(setting) {
-                let raw = setting is .InspectorCollapsed | .SidebarGroups | .SidebarSelections
-                let json = if raw && value is .Text(data) { data.clone() } else { text }
-                line.send_latest(.Preference(id, field, move json), { _ => false })
-            } else {
-                let patch = "{${std.json.encode(field)}:$text}"
-                line.send_latest(.Set(id, move patch), { _ => false })
-            }
-        }
+        if fresh { line.send_latest(.Choose(id, setting, value.clone()), { _ => false }) }
         .Pending
     }
 }
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct Settings {
-    has_completed_onboarding: bool = false
-    confirm_before_quitting: bool = true
-    confirm_before_closing_working_chat: bool = true
-    share_crash_reports: bool = false
-    share_analytics: bool = true
-    notifications_enabled: bool = true
-    system_notifications_enabled: bool = true
-    notification_sounds_enabled: bool = true
-    chat_finished_sound_path: Option<str> = .None
-    action_required_sound_path: Option<str> = .None
-}
-fn Settings.preferences(s: Settings) -> client.preferences.Update {
-    let values: Vec<(client.preferences.Setting, client.preferences.Value)> = [
-        (.ShareCrashReports, .On(s.share_crash_reports))
-        (.ShareAnalytics, .On(s.share_analytics))
-        (.Notifications, .On(s.notifications_enabled)), (.Banners, .On(s.system_notifications_enabled))
-        (.Sounds, .On(s.notification_sounds_enabled))
-        (.AskBeforeQuitting, .On(s.confirm_before_quitting))
-        (.AskBeforeClosing, .On(s.confirm_before_closing_working_chat))
-    ]
-    if s.chat_finished_sound_path is .Some(path) { values.push((.FinishedSound, .Text(path.clone()))) }
-    if s.action_required_sound_path is .Some(path) { values.push((.QuestionSound, .Text(path.clone()))) }
-    .Loaded(move values)
-}
+
+/// The crash reports that were not sent yet begin with this name.
 pub fn pending_report(folder: str) -> str { "$folder/trial-report" }
 
-/// An absent report needs no cleanup. A failed preference write must not undo the deletion.
+/// An absent report needs no cleanup. A failed write of the choice must not undo the deletion.
 priv fn purge_reports(folder: str) needs { std.sys.Fs } {
     let path = pending_report(folder)
     // No pending file is the normal case.
@@ -122,158 +42,125 @@ priv fn purge_reports(folder: str) needs { std.sys.Fs } {
     }
 }
 
-fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
-    let .Some(s) = move read_settings(folder) else { purge_reports(folder); return .None }
-    if !s.share_crash_reports || revoked(folder) {
-        s.share_crash_reports = false
+/// Opens the file for the first job that needs it. If that fails, the next one tries again.
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str)
+    needs { sqlite.Native, Defaults, worker.Wake, std.sys.Fs, std.sys.Process } {
+    provide { LiveDefaults } { work(end, folder) }
+}
+priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str)
+    needs { sqlite.Native, SystemDefaults, worker.Wake, std.sys.Fs, std.sys.Process } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let file: Option<client.storage.Database> = .None
+    // What the disk didn't take, for another try before the app closes.
+    let unsaved: Vec<client.drafts.Draft> = []
+    while move line.next() is .Some(job) {
+        match move job {
+            .Viewer => line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(mut file, folder))))
+            .Flush(id) => {
+                let waiting = std.mem.take(mut unsaved)
+                for draft in move waiting { if !keep_draft(mut file, folder, draft) { unsaved.push(move draft) } }
+                line.mark_flushed(id)
+            }
+            .Draft(draft) => {
+                unsaved.retain { old => old.place != draft.place }
+                if !keep_draft(mut file, folder, draft) { unsaved.push(move draft) }
+            }
+            .Local(.Open) => match try load(mut file, folder) {
+                .Err(why) => line.post(.Launch(.Problem(.LocalData(why.reason.clone()))))
+                .Ok(all) => {
+                    line.post(.Preference(.Loaded(all.settings.clone())))
+                    let found: client.launch.Profile = if all.has_finished_welcome { .Returning } else { .Fresh }
+                    line.post(.Launch(.Opened(move found)))
+                }
+            }
+            .Local(.Install) => line.post(.Launch(.Installer(install())))
+            .Local(.OpenHelp(target)) => line.post(.Launch(.HelpResult(target, open_help(target, folder))))
+            .Local(.Finish) => match try save(mut file, folder, [field_of_settings("hasCompletedOnboarding", "true")]) {
+                .Ok(_) => line.post(.Launch(.Saved))
+                .Err(why) => line.post(.Launch(.Problem(.Save(why.reason.clone()))))
+            }
+            .Choose(id, setting, value) => match try choose(mut file, folder, setting, value) {
+                .Ok(_) => line.post(.Preference(.Saved(id)))
+                .Err(why) => line.post(.Preference(.Failed(id, why.reason.clone())))
+            }
+        }
+    }
+    if move file is .Some(open) { client.storage.Database.close(move open) }
+}
+/// Reports stay only while the file says that they may be sent, and nothing says otherwise.
+fn load(
+    mut file: Option<client.storage.Database>, folder: str
+) -> Kept needs { sqlite.Native, SystemDefaults, std.sys.Fs } fails { client.storage.Problem } {
+    let all = read(mut file, folder) catch {
+        client.storage.Problem { reason } => {
+            purge_reports(folder)
+            fail client.storage.Problem { reason }
+        }
+    }
+    if !all.settings.contains((.ShareCrashReports, .On(true))) || revoked(folder) {
+        all.settings.retain { one => one.0 != .ShareCrashReports }
+        all.settings.push((.ShareCrashReports, .On(false)))
         purge_reports(folder)
     }
-    .Some(move s)
+    all
 }
-
 /// An interrupted or refused opt-out must win over the stale on value in SQLite after a restart.
-fn revoked(folder: str) -> bool needs { std.sys.Fs } {
+priv fn revoked(folder: str) -> bool needs { std.sys.Fs } {
     let _ = std.sys.Fs.stat("$folder/reports-off") catch {
         // Only a missing marker permits reporting. An unreadable marker keeps the gate closed.
         std.sys.IoError { kind, .. } => return kind != .NotFound
     }
     true
 }
-fn save_reporting(folder: str, on: bool) -> bool needs { Database, std.sys.Fs } {
+priv fn save_reporting(
+    mut file: Option<client.storage.Database>, folder: str, is_on: bool
+) needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
     let marker = "$folder/reports-off"
-    if !on {
+    if !is_on {
         purge_reports(folder)
-        // Still try SQLite when the directory refuses creation of the empty marker.
+        // Still try the file when the folder refuses the empty marker.
         let _ = try std.sys.Fs.write_atomic(marker, std.bytes.of_str(""))
     }
-    if !save(folder, "{\"shareCrashReports\":${std.json.encode(on)}}") { return false }
+    let all = changes(.ShareCrashReports, .On(is_on))?
+    let outcome = try save(mut file, folder, all.view_of())
     // A leftover marker is safe after a successful opt-out. Never accept opt-in while one remains.
-    let _ = try std.sys.Fs.remove(marker)
-    !on || !revoked(folder)
-}
-
-priv fn read_settings(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
-    std.sys.Fs.make_dir_all(folder) catch { _ => return .None }
-    let limit = 1048576u64
-    let bytes = std.buf.filled<u8>(limit, 0)
-    let n = Database.settings(std.bytes.of_str(folder), std.bytes.of_str(""),
-        mut std.buf.slice_mut<u8>(mut bytes, 0, limit))
-    if n == 0 || n > limit { return .None }
-    let text = std.bytes.to_str(std.buf.slice<u8>(bytes, 0, n)) ?? return .None
-    .Some(std.json.decode<Settings>(text) ?? return .None)
-}
-fn save(folder: str, patch: str) -> bool needs { Database } {
-    let none = std.buf.filled<u8>(1, 0)
-    Database.settings(std.bytes.of_str(folder), std.bytes.of_str(patch), mut std.buf.slice_mut<u8>(mut none, 0, 0)) == 1
-}
-/// The standalone viewer skips onboarding, including its creation of the local profile folder.
-priv fn viewer_choices(folder: str) -> client.preferences.Value needs { Database, std.sys.Fs } {
-    let key = client.preferences.Setting.DesktopChoices
-    std.sys.Fs.make_dir_all(folder) catch { _ => return key.default_value() }
-    return read_preference(folder, key) ?? key.default_value()
-}
-
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str)
-    needs { Database, worker.Wake, std.sys.Fs, std.sys.Process } {
-    let line = end.recv() ?? return
-    defer worker.WorkerEnd.release(move line)
-    // What the disk didn't take, for another try before the app closes.
-    let unsaved: Vec<client.drafts.Draft> = []
-    while line.next() is .Some(job) {
-        match job {
-            .Reporting(id, on) => {
-                if save_reporting(folder, on) { line.post(.Preference(.Saved(id))) }
-                else { line.post(.Preference(.Failed(id, "Reporting is off. Try again to save your choice."))) }
-            }
-            .Viewer => {
-                line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(folder))))
-            }
-            .Flush(id) => {
-                unsaved.retain { draft => !keep_draft(folder, draft) }
-                line.mark_flushed(id)
-            }
-            .Draft(draft) => {
-                unsaved.retain { old => old.place != draft.place }
-                if !keep_draft(folder, draft) { unsaved.push(move draft) }
-            }
-            .Local(.Open) => match load(folder) {
-                .None => line.post(.Launch(.Problem(.LocalData("Check the permissions on the data folder."))))
-                .Some(s) => {
-                    line.post(.Preference(s.preferences()))
-                    for key in LOCAL_ROWS {
-                        if move read_preference(folder, key) is .Some(value) {
-                            line.post(.Preference(.Changed(key, move value)))
-                        }
-                    }
-                    let kind: client.launch.Profile = if s.has_completed_onboarding { .Returning } else { .Fresh }
-                    line.post(.Launch(.Opened(move kind)))
-                }
-            }
-            .Local(.Install) => line.post(.Launch(.Installer(install())))
-            .Local(.OpenHelp(target)) => line.post(.Launch(.HelpResult(target, open_help(target, folder))))
-            .Local(.Finish) => {
-                if save(folder, "{\"hasCompletedOnboarding\":true}") { line.post(.Launch(.Saved)) }
-                else { line.post(.Launch(.Problem(.Save("Check the space available on this device.")))) }
-            }
-            .Preference(id, key, value) => {
-                let none = std.buf.filled<u8>(1, 0)
-                let saved = Database.preference(std.bytes.of_str(folder), std.bytes.of_str(key),
-                    std.bytes.of_str(value), mut std.buf.slice_mut<u8>(mut none, 0, 0))
-                if saved == 1 { line.post(.Preference(.Saved(id))) }
-                else { line.post(.Preference(.Failed(id, "Couldn’t save the window setting."))) }
-            }
-            .MenuBarMode(id, on) => {
-                let is_kept = provide { LiveDefaults } { keep_menu_bar_mode(folder, on) }
-                if is_kept { line.post(.Preference(.Saved(id))) }
-                else { line.post(.Preference(.Failed(id, "Couldn’t save this setting."))) }
-            }
-            .Set(id, patch) => {
-                if save(folder, patch) { line.post(.Preference(.Saved(id))) }
-                else { line.post(.Preference(.Failed(id, "Couldn’t save this setting."))) }
-            }
-        }
+    if outcome is .Ok(_) { let _ = try std.sys.Fs.remove(marker) }
+    if outcome is .Err(_) || is_on && revoked(folder) {
+        fail client.storage.Problem { reason: "Reporting is off. Try again to save your choice." }
     }
 }
-/// The preferences that macOS keeps for the installed app. Without a bundle it would keep them by the name of the
-/// program, which all builds for developers share. So those have none, and neither has any other system.
-@derive(Copy, Eq) enum Flag { Nowhere, Off, On }
-shareable service SystemDefaults {
-    fn flag(name: str) -> Flag
-    fn keep(name: str, is_on: bool) -> bool
-    fn forget(name: str)
+priv fn read(
+    mut file: Option<client.storage.Database>, folder: str
+) -> Kept needs { sqlite.Native, SystemDefaults, std.sys.Fs } fails { client.storage.Problem } {
+    client.storage.open_once(mut file, folder)?
+    let .Some(database) = file else { return Kept {} }
+    kept(database)?
 }
-layer LiveDefaults: SystemDefaults needs { Database } {
-    fn flag(name: str) -> Flag {
-        match Database.flag(std.bytes.of_str(name)) { 0 => .Nowhere, 1 => .Off, _ => .On }
-    }
-    fn keep(name: str, is_on: bool) -> bool {
-        Database.set_flag(std.bytes.of_str(name), if is_on { 2 } else { 1 }) == 1
-    }
-    fn forget(name: str) { let _ = Database.set_flag(std.bytes.of_str(name), 0) }
+fn save(
+    mut file: Option<client.storage.Database>, folder: str, all: [client.storage.Change]
+) needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
+    client.storage.open_once(mut file, folder)?
+    if file is .Some(database) { database.apply(all)? }
 }
-/// The images for virtual Macs turned menu bar mode on by this name once.
-const FORMER_MENU_BAR_MODE: str = "CodevisorRunsAsSandbox"
-/// `main` asks before the first frame, since the app then starts without its window.
-pub fn starts_in_menu_bar(folder: str) -> bool needs { Database } {
-    provide { LiveDefaults } { menu_bar_mode(folder) }
-}
-fn menu_bar_mode(folder: str) -> bool needs { Database, SystemDefaults } {
-    match SystemDefaults.flag(preference_key(.MenuBarMode)) {
-        .Nowhere => read_preference(folder, .MenuBarMode) == .Some(.On(true))
-        .Off => SystemDefaults.flag(FORMER_MENU_BAR_MODE) is .On
-        .On => true
+fn choose(
+    mut file: Option<client.storage.Database>, folder: str, setting: client.preferences.Setting
+    value: client.preferences.Value
+) needs { sqlite.Native, SystemDefaults, std.sys.Fs } fails { client.storage.Problem } {
+    if setting is .ShareCrashReports && value is .On(on) { return save_reporting(mut file, folder, on)? }
+    if setting is .MenuBarMode && value is .On(on) && keep_in_system(on) is .Some(is_kept) {
+        if !is_kept { fail client.storage.Problem { reason: "The system didn’t take it." } }
+        return
     }
+    let all = changes(setting, value)?
+    save(mut file, folder, all.view_of())?
 }
-fn keep_menu_bar_mode(folder: str, is_on: bool) -> bool needs { Database, SystemDefaults } {
-    let name = preference_key(.MenuBarMode)
-    if SystemDefaults.flag(name) is .Nowhere {
-        let none = std.buf.filled<u8>(1, 0)
-        return Database.preference(std.bytes.of_str(folder), std.bytes.of_str(name),
-            std.bytes.of_str(std.json.encode(is_on)), mut std.buf.slice_mut<u8>(mut none, 0, 0)) == 1
-    }
-    if !SystemDefaults.keep(name, is_on) { return false }
-    SystemDefaults.forget(FORMER_MENU_BAR_MODE)
-    true
+priv fn viewer_choices(
+    mut file: Option<client.storage.Database>, folder: str
+) -> client.preferences.Value needs { sqlite.Native, SystemDefaults, std.sys.Fs } {
+    let all = load(mut file, folder) ?? Kept {}
+    for (setting, value) in all.settings { if setting == .DesktopChoices { return value.clone() } }
+    client.preferences.Setting.DesktopChoices.default_value()
 }
 priv fn install() -> client.launch.Installation needs { std.sys.Process } {
     if std.os.target_os() != 1 { return .Failed("Install Git with your system’s package manager.") }
@@ -303,42 +190,4 @@ priv fn open_help(target: client.launch.Target, folder: str) -> client.launch.Op
     }
     if move (try std.sys.Process.run_status(c)) is .Ok(o) && o.status is .Code(0) { return .Opened }
     .Failed
-}
-
-priv const LOCAL_ROWS: [client.preferences.Setting; 14] = [
-    .DesktopChoices, .InspectorPresented, .InspectorTab, .InspectorCollapsed, .SidebarCollapsed, .SidebarGroups,
-    .SidebarArchive, .SidebarList, .SidebarPinned, .SidebarSelections, .SidebarMode, .Feed, .CallAnchor, .Voice
-]
-fn local_row(setting: client.preferences.Setting) -> bool {
-    for row in LOCAL_ROWS { if row == setting { return true } }
-    false
-}
-fn preference_key(setting: client.preferences.Setting) -> str {
-    for place in move setting.places() {
-        if move place is .PreferenceRow(key) | .SystemDefault(key) { return key }
-    }
-    ""
-}
-fn read_preference(folder: str, setting: client.preferences.Setting)
-    -> Option<client.preferences.Value> needs { Database } {
-    let key = preference_key(setting)
-    let limit = if setting is .SidebarGroups | .DesktopChoices { 1048576u64 } else { 8192u64 }
-    let bytes = std.buf.filled<u8>(limit, 0)
-    let n = Database.preference(std.bytes.of_str(folder), std.bytes.of_str(key), std.bytes.of_str(""),
-        mut std.buf.slice_mut<u8>(mut bytes, 0, limit))
-    if n == 0 || n > limit { return .None }
-    let text = std.bytes.to_str(std.buf.slice<u8>(bytes, 0, n)) ?? return .None
-    if setting is .Voice | .InspectorPresented | .SidebarArchive | .SidebarList | .SidebarPinned
-        | .SidebarCollapsed | .Feed {
-        return .Some(.On(std.json.decode<bool>(text) ?? return .None))
-    }
-    if setting is .MenuBarMode { return .Some(.On(std.json.decode<bool>(text) ?? return .None)) }
-    if setting is .SidebarSelections { return .Some(.Text(text.clone())) }
-    if setting is .CallAnchor | .InspectorTab | .SidebarMode | .DesktopChoices {
-        return .Some(.Text(std.json.decode<str>(text) ?? return .None))
-    }
-    if setting is .InspectorCollapsed | .SidebarGroups && (try std.json.decode<Vec<str>>(text)) is .Ok(_) {
-        return .Some(.Text(text.clone()))
-    }
-    .None
 }
