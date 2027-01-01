@@ -38,7 +38,8 @@ pub enum Question { Session, Agents, Step(Step), Deed(Deed) }
 
 pub fn Account.new() -> Account { Account {} }
 pub fn Account.person(a: Account) -> Option<view Person> {
-    match a.session.value() { .Some(.SignedIn(who)) => .Some(who), .Some(_) | .None => .None }
+    let session = a.session.value() ?? return .None
+    match session { .SignedIn(who) => .Some(who), .SignedOut | .Expired(_) => .None }
 }
 pub fn Account.progress(a: Account, deed: Deed) -> client.remote.Ask { a.deeds.progress({ d => d == deed }) }
 
@@ -99,10 +100,15 @@ priv fn Account.send(mut a: Account, text: str) {
     }
     a.ask(move step)
 }
+priv fn characters(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}
 /// What the cloud would only refuse, said at once.
 priv fn missing_words(form: Form, email: str, text: str) -> str {
     if !email.contains("@") { return "Type your email address first." }
-    let is_short = form is .Create | .Reset && text.chars().count() < MIN_PASSWORD
+    let is_short = form is .Create | .Reset && characters(text) < MIN_PASSWORD
     if is_short { "A password has at least $MIN_PASSWORD characters." } else { "" }
 }
 priv fn Account.ask(mut a: Account, move step: Step) {

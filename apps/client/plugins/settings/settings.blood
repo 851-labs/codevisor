@@ -70,7 +70,7 @@ priv fn name_and_value(line: str) -> Option<(str, str)> {
     let equals = std.text.find(line, "=") catch { _ => line.len }
     let at = std.num.min(colon, equals)
     if at == 0 || at >= line.len { return .None }
-    let (name, value) = (std.text.trim(line[..at].to_owned()).clone(), std.text.trim(line[at + 1..].to_owned()).clone())
+    let (name, value) = (std.text.trim(line[..at]).clone(), std.text.trim(line[at + 1..]).clone())
     if name.is_empty() || value.is_empty() { .None } else { .Some((name, value)) }
 }
 

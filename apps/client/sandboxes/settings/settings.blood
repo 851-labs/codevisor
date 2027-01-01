@@ -80,8 +80,8 @@ pub fn list(s: client.sandboxes.Sandboxes) -> client.settings.rows.Page<Msg> {
             rows.push(client.settings.rows.Row.value<Msg>("none ${p.id}", "No size yet", "").about("A chat needs one to start here."))
         }
         sections.push(client.settings.rows.Section.new(p.name, move rows).with_buttons([
-            .new("Edit ${p.name}…", Msg.Show(.Form(.Provider(p.id.clone()))))
-            .new("Add a Size…", Msg.Show(.Form(.NewSize { provider: p.id.clone() })))
+            client.settings.rows.Button.new("Edit ${p.name}…", Msg.Show(.Form(.Provider(p.id.clone()))))
+            client.settings.rows.Button.new("Add a Size…", Msg.Show(.Form(.NewSize { provider: p.id.clone() })))
         ]))
     }
     sections.push(client.settings.rows.Section.new("", [

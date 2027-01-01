@@ -74,7 +74,7 @@ priv fn Known.storage_section(k: Known, m: client.workspaces.Machine) -> client.
     let load = k.settings.storage.load_of(m.id)
     let now = k.settings.storage.of(m.id)
     let .Some(now) = now else {
-        let row = client.settings.rows.Row.new("disk", "Disk", .Buttons { status: .Busy("Looking…"), buttons: [] })
+        let row = client.settings.rows.Row.new<Msg>("disk", "Disk", .Buttons { status: .Busy("Looking…"), buttons: [] })
         if load is .Some(load) && load.problem() is .Some(problem) {
             row = client.settings.rows.Row.value<Msg>("disk", "Disk", "").in_state(.Failed {
                 reason: client.settings.waiting.problem_words(problem, m.name), again: .Some(move look)
@@ -86,14 +86,14 @@ priv fn Known.storage_section(k: Known, m: client.workspaces.Machine) -> client.
     let row: client.settings.rows.Row<Msg> = match now.moving {
         .Copying { to, done_bytes, all_bytes } => {
             let percent = if all_bytes == 0 { 0 } else { done_bytes * 100 / all_bytes }
-            client.settings.rows.Row.new("disk", "Disk", .Buttons {
+            client.settings.rows.Row.new<Msg>("disk", "Disk", .Buttons {
                 status: .Busy("Copying to ${now.name_of(to)}, $percent %"), buttons: []
             }).about("Chats go on meanwhile.")
         }
-        .Switching { to } => client.settings.rows.Row.new("disk", "Disk", .Buttons {
+        .Switching { to } => client.settings.rows.Row.new<Msg>("disk", "Disk", .Buttons {
             status: .Busy("Switching to ${now.name_of(to)}…"), buttons: []
         }).about("Chats pause for a moment.")
-        .Cleaning { .. } => client.settings.rows.Row.new("disk", "Disk", .Buttons {
+        .Cleaning { .. } => client.settings.rows.Row.new<Msg>("disk", "Disk", .Buttons {
             status: .Busy("Removing the old copy…"), buttons: []
         })
         .Rest | .Failed(_) => {

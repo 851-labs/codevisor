@@ -22,7 +22,7 @@ pub fn Machines.of(s: Machines, id: client.workspaces.MachineId) -> Option<view 
 }
 /// The page of this one shows.
 pub fn Machines.open(mut s: Machines, id: client.workspaces.MachineId) {
-    if s.storage.load_of(id) is .Some(load) && load.ask() is .Rest && load.value() is .None { s.storage.want(.Some(id)) }
+    if s.storage.load_of(id) is .Some(load) && load.ask() is .Rest && load.value() is .None { s.storage.want(.Some(id.clone())) }
 }
 /// The last deed of this kind on a machine, with how far it is.
 pub fn Machines.deed(
@@ -34,15 +34,18 @@ pub fn Machines.deed(
 pub fn Machines.run(mut s: Machines, move act: Act) {
     match move act {
         .Begin(id, deed) => {
-            let is_same_kind = { (other: Deed) -> bool => match deed {
-                .Rename(_) => other is .Rename(_), .SetIcon(_) => other is .SetIcon(_), .TrustKey => other is .TrustKey
-                .Disconnect => other is .Disconnect, .MoveTo(_) => other is .MoveTo(_)
-            } }
-            s.deeds.drop_where({ one => one.0 == id && is_same_kind(one.1) })
+            s.deeds.drop_where({ one => one.0 == id && one.1.is_like(deed) })
             s.deeds.begin((id, deed))
         }
         .Look => s.details.want()
         .LookAtStorage(id) => s.storage.want(.Some(id))
+    }
+}
+/// Whether both change the same thing, so that the newer one is what counts.
+priv fn Deed.is_like(d: Deed, other: Deed) -> bool {
+    match d {
+        .Rename(_) => other is .Rename(_), .SetIcon(_) => other is .SetIcon(_), .TrustKey => other is .TrustKey
+        .Disconnect => other is .Disconnect, .MoveTo(_) => other is .MoveTo(_)
     }
 }
 /// Sends what is wanted, and brings what came in. The window calls it once a turn.

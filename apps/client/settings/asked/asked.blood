@@ -109,7 +109,7 @@ priv fn Answers.row<M: std.Clone + std.Storable>(a: Answers, f: Field, move msg:
 }
 
 test "what is missing is said once the person goes on, and a saved key can stay" {
-    let fields = [
+    let fields: Vec<Field> = [
         Field { key: "name", title: "Name" }, Field { key: "key", title: "Key", kind: .Secret { is_saved: true } }
         Field { key: "disk", title: "Disk", kind: .Number { least: 10, most: 100, unit: "GB" }, start: "20" }
         Field { key: "region", title: "Region", need: .Optional }

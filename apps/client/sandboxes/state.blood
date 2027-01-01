@@ -38,8 +38,14 @@ pub fn Sandboxes.open(mut s: Sandboxes, of: Subject) {
     let .Some(setup) = s.setup.value() else { return }
     match of {
         .NewProvider { vendor } => if setup.vendor(vendor) is .Some(v) { name = v.name.clone() }
-        .Provider(id) => if setup.provider(id) is .Some(p) { (name, values) = (p.name.clone(), p.values.clone()) }
-        .Size(id) => if setup.size(id) is .Some(p) { (name, values) = (p.name.clone(), p.values.clone()) }
+        .Provider(id) => if setup.provider(id) is .Some(p) {
+            name = p.name.clone()
+            values = p.values.clone()
+        }
+        .Size(id) => if setup.size(id) is .Some(p) {
+            name = p.name.clone()
+            values = p.values.clone()
+        }
         .NewSize { .. } => {}
     }
     s.form = .Some(Form { of: of.clone(), name, answers: client.settings.asked.answers_of(values) })
@@ -166,10 +172,14 @@ priv fn apply(mut all: Setup, deed: Deed) {
         }
         .DeleteSize(id) => all.sizes.retain { one => one.id != id }
         .SaveProvider { id: .Some(id), name, values, .. } => for one in mut all.providers {
-            if one.id == id { (one.name, one.values) = (name.clone(), values.clone()) }
+            if one.id != id { continue }
+            one.name = name.clone()
+            one.values = values.clone()
         }
         .SaveSize { id: .Some(id), name, values, .. } => for one in mut all.sizes {
-            if one.id == id { (one.name, one.values) = (name.clone(), values.clone()) }
+            if one.id != id { continue }
+            one.name = name.clone()
+            one.values = values.clone()
         }
         .SaveProvider { .. } | .SaveSize { .. } => {}
     }

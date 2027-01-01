@@ -18,7 +18,7 @@ pub enum Search {
 }
 /// One that the person is writing. Once they wanted to create it, `is_checked` says what is missing.
 @derive(Eq) pub struct Draft { pub name: str = "", pub about: str = "", pub text: str = "", pub is_checked: bool = false }
-pub fn Draft.is_ready(d: Draft) -> bool { ![d.name, d.about, d.text].any({ x => std.text.trim(x).is_empty() }) }
+pub fn Draft.is_ready(d: Draft) -> bool { ![d.name.clone(), d.about.clone(), d.text.clone()].any({ x => std.text.trim(x).is_empty() }) }
 
 /// What the person does.
 @derive(Eq) pub enum Act {
@@ -93,37 +93,30 @@ pub fn Skills.take_updates(s: Skills) -> Vec<Update> needs { SkillService } {
 pub fn Skills.on(mut s: Skills, move u: Update) -> bool {
     match move u {
         .Sent(.List, id) => s.list.sent(id)
-        .Sent(.Read, id) => if s.open is .Some((of, _)) {
-            let load = s.take_open()
-            load.sent(id)
-            s.open = .Some((of.clone(), move load))
-        }
+        .Sent(.Read, id) => s.change_open({ mut load => load.sent(id) })
         .Sent(.Find, id) => if s.search is .Looking { link, .. } {
             s.search = .Looking { link: link.clone(), ask: .Sent(id) }
         }
         .Sent(.Deed(deed), id) => s.deeds.sent(deed, id)
         .Event(.Listed(id, answer)) => s.list.take(id, move answer)
-        .Event(.Read(id, answer)) => if s.open is .Some((of, _)) {
-            let load = s.take_open()
+        .Event(.Read(id, answer)) => {
+            let .Some((of, load)) = std.mem.take(mut s.open) else { return false }
             load.take(id, move answer)
-            s.open = .Some((of.clone(), move load))
+            s.open = .Some((move of, move load))
         }
         .Event(.Found(id, answer)) => s.take_found(id, answer)
         .Event(.Done(id, answer)) => if s.deeds.take(id, answer) is .Some(deed) { return s.finish(deed) }
         .Event(.Changed) => {
             s.list.want()
-            if s.open is .Some((of, _)) {
-                let load = s.take_open()
-                load.want()
-                s.open = .Some((of.clone(), move load))
-            }
+            s.change_open({ mut load => load.want() })
         }
     }
     false
 }
-priv fn Skills.take_open(mut s: Skills) -> client.remote.Load<str> {
-    let .Some((_, load)) = std.mem.take(mut s.open) else { return .First(.Rest) }
-    move load
+priv fn Skills.change_open(mut s: Skills, change: (mut client.remote.Load<str>) -> ()) {
+    let .Some((of, load)) = std.mem.take(mut s.open) else { return }
+    change(mut load)
+    s.open = .Some((move of, move load))
 }
 priv fn Skills.take_found(mut s: Skills, id: core.RequestId, answer: Result<Vec<Candidate>, api.Failure>) {
     let .Looking { link, ask } = s.search else { return }

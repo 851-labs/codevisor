@@ -67,7 +67,7 @@ pub fn Projects.run(mut p: Projects, move act: Act) {
                 })
             }
         }
-        .Look(machine) => p.machines.want(move machine)
+        .Look(machine) => p.machines.want(machine)
         .LookAtBranches(id) => p.branches = .Some((id, .First(.Wanted)))
     }
 }
@@ -140,7 +140,9 @@ priv fn two_machines() -> Projects {
     let p = Projects.new()
     p.machines.follow([machine("a"), machine("b")])
     p.machines.want(.None)
-    for (id, number) in [("a", 1), ("b", 2)] {
+    let number: u64 = 0
+    for id in ["a", "b"] {
+        number += 1
         let n = core.RequestId.new(number)
         p.on(.Sent(.List(machine(id).id), n))
         p.on(.Event(.Listed(n, .Ok([repository("in-$id"), Project { id: "notes", name: "Notes", folder: "~/notes" }]))))
@@ -149,7 +151,7 @@ priv fn two_machines() -> Projects {
 }
 test "a repository on two machines is one project, and folders are their own" {
     let all = two_machines().all()
-    assert [g.name for g in all] == ["ledger", "Notes", "Notes"] && all[0].places.len() == 2
+    assert std.text.join([g.name.clone() for g in all], " ") == "ledger Notes Notes" && all[0].places.len() == 2
     assert all[0].repository() is .Some((url, base)) && url == "example.com/robin/ledger" && base.title() == "origin/main"
 }
 test "another base branch counts on every machine, and one that failed says so" {
