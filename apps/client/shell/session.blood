@@ -52,7 +52,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     }
     let update = match move event {
         .Answer(_, .Ok(value)) => { session.flight = .Ready; move value }
-        .Answer(_, .Err(e)) => {
+        .OpenFailed(_, e) | .Answer(_, .Err(e)) => {
             s.uncertain(mut session)
             s.connection = if e is .Unreachable { .. } | .Interrupted { .. } {
                 if session.id.is_empty() { .Offline(e.message()) } else { .Disconnected(move session) }

@@ -36,7 +36,9 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.Termina
             .Job(.Ask(id, target, request)) => {
                 let reply = answer(mut sessions, target, request)
                 let opened = reply is .Ok(.Attached { .. })
-                line.post(.Answer(id, move reply))
+                if request is .Attach(.Open | .Replace(_), _) && reply is .Err(why) {
+                    line.post(.OpenFailed(id, why.clone()))
+                } else { line.post(.Answer(id, move reply)) }
                 // The upgrade and the first screen can arrive in the same packet.
                 if opened {
                     let i = sessions.len() - 1

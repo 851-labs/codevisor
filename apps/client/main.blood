@@ -273,10 +273,7 @@ priv fn App.run_turn(
         }
         if a.recorder is .Recording(_) && a.window.may_report() {
             note_action(m)
-            if a.recorder is .Recording(.Quiet) && write_failed(m)
-                && errors.live.failure(.Write) is .Some(issue) {
-                a.recorder = .Recording(.Pending(issue.clone()))
-            }
+            a.recorder.notice(m)
         }
         if a.recorder is .Waiting && m is .Learned(.Preference(.Loaded(_))) | .Launch(.Problem(_)) {
             a.recorder = .Ready
@@ -288,6 +285,7 @@ priv fn App.run_turn(
     a.preview_turn(mut sh, mut w)
     if sent {
         for m in move a.window.echo() {
+            if a.recorder is .Recording(_) && a.window.may_report() { a.recorder.notice(m) }
             if m.has_echo() { a.window.tools.response() }
             a.send(id, mut w, move m)
         }

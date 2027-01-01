@@ -209,7 +209,7 @@ test "the reporter hides its own calls and compiler hashes" {
         defer disable(path)
         assert Native.start(std.bytes.of_str(path), 456) == 1
         Native.server(server_release("0.1.120"))
-        for kind in [Failure.ServerStart, .Upgrade, .Setup] {
+        for kind in [Failure.ServerStart, .Upgrade, .Setup, .TerminalOpen] {
             let .Some(issue) = failure(kind) else { return assert false }
             let r = std.json.decode<Record>(issue.record)?
             assert !r.frames.is_empty()
@@ -218,6 +218,7 @@ test "the reporter hides its own calls and compiler hashes" {
             assert raw.contains("\"server_version\":\"0.1.120\"")
             assert raw.contains(match kind {
                 .ServerStart => "ServerStartFailed", .Upgrade => "UpgradeFailed"
+                .TerminalOpen => "TerminalOpenFailed"
                 .Setup => "SetupFailed", .Write => "unexpected"
             })
         }
