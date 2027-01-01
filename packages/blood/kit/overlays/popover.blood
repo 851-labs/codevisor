@@ -228,7 +228,9 @@ fn open_popover<Msg>(
             }
         )
     }
-    v.glass("glass", ui.GlassLook { lift: 0.5, ..p.glass(radius) }, .Fill, .Fill)
+    // Compact menus already get the natural lift of a panel this size.
+    let lift: f32 = if rows is .Compact { 0.0 } else { 0.5 }
+    v.glass("glass", ui.GlassLook { lift, ..p.glass(radius) }, .Fill, .Fill)
     let on = v.open_col("on", ui.Box { h: .Fill })
     PopoverGroups { holder: move holder, inner: .Some((move side, move panel, move on)) }
 }

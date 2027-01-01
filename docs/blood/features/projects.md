@@ -75,12 +75,11 @@ With two disposable servers, New Chat lists a remote checkout, keeps its name vi
 
 With a disposable Git remote and the fake agent, choosing a base branch, advancing its remote tip, then starting a new worktree produced the latest files. Restarting reopened the same conversation and checkout. Choosing No project for the next message created a scratch session without a worktree and survived another restart. Both Linux appearances were exercised.
 
-The machine, project and run location menus point back to their own controls. When there is no room below, the pointer moves to the bottom of the menu. In both appearances, a keyboard-only switch between two scratch machines, a project and a new worktree kept the typed message intact.
+The machine, project and run location menus point back to their own controls. They use the shadow that the glass draws for the size of the menu. Adding the extra combo box shadow made the edges much darker than in Swift. When there is no room below, the pointer moves to the bottom of the menu. In both appearances, a keyboard-only switch between two scratch machines, a project and a new worktree kept the typed message intact.
 
 ## Left
 
-- [ ] (S) Match the corners of the Delete button and the picker in project details in both appearances. waits for client-look
-- [ ] (S) Match the folder and branch icons in the three menus and check the new glass shadow in both appearances. waits for client-look
+- [ ] (S) Match the folder and branch icons and the remaining faint shadow around the three menus to Swift. waits for client-look
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
 - [ ] (S) Start New Chat from a project heading even when that project has no open workspace. waits for client-sidebar
