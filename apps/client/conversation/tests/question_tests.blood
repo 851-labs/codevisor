@@ -87,3 +87,36 @@ test "Space advances after a quarter second on a single choice and stays on mult
         assert d.page.state.composer.text().is_empty()
     }
 }
+
+test "the plan replaces an empty field and feedback gets the keyboard only for changes" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        say(mut d, .Request(.Some(.PlanApproval("Use the existing test project"))))
+        d.draw_frames(3)
+        assert !d.shows("Message") && d.shows("Implement Plan") && !d.shows("Optional feedback")
+        d.key(.Char('2'))
+        d.draw_frames(3)
+        assert d.focused_name().starts_with("Optional feedback")
+        d.type_text("Check 42")
+        d.key(.Enter)
+        d.draw_frames(3)
+        assert !d.page.state.questions.showing() && d.shows("Message")
+    }
+}
+
+test "an arriving plan leaves the editor mounted even as I erase and replace the draft" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("x")
+        say(mut d, .Request(.Some(.PlanApproval("Check the draft"))))
+        d.draw_frames(3)
+        assert d.shows("Message") && d.shows("Request Changes")
+        d.key(.Backspace)
+        d.draw_frames(2)
+        assert d.shows("Message")
+        d.type_text("Try again")
+        assert d.page.state.composer.text() == "Try again"
+    }
+}

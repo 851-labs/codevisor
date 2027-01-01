@@ -140,3 +140,22 @@ pub fn State.different_machine(s: State, target: Target) -> bool {
 pub fn Defaults.retry(mut d: Defaults) {
     if d is .Failed(raw, _) { d = .Changed(raw.clone()) }
 }
+
+/// Each save owns its receipt, even when the person makes another choice before the disk replies.
+pub struct ChoiceWrites {
+    pub current: Defaults = .Protected
+    priv revision: u64 = 0
+}
+pub fn ChoiceWrites.new() -> ChoiceWrites { ChoiceWrites {} }
+pub fn ChoiceWrites.take(mut w: ChoiceWrites) -> Option<(core.RequestId, str)> {
+    let json = w.current.begin() ?? return .None
+    w.revision += 1
+    .Some((core.RequestId.new(w.revision), move json))
+}
+pub fn ChoiceWrites.finish(mut w: ChoiceWrites, id: core.RequestId, move result: ChoiceSave) -> Option<str> {
+    if id.number != w.revision { return .None }
+    if !(w.current is .Saving(_)) { return .None }
+    w.current.finish(move result)
+    if w.current is .Failed(_, why) { return .Some(why.clone()) }
+    .None
+}

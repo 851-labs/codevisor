@@ -41,7 +41,10 @@ fn Page.entry(p: Page) -> Option<api.QuestionAnswerEntry> {
     .Some(api.QuestionAnswerEntry { answers: move labels, note: move note })
 }
 
+/// Choose placement once so clearing a draft does not move the card under the pointer.
+pub enum Placement { Above, InPlace }
 struct Form {
+    placement: Placement = .Above
     purpose: Purpose = .Question
     request: client.chats.Questionnaire
     pages: Vec<Page>
