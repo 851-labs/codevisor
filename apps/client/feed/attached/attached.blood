@@ -77,6 +77,8 @@ pub fn take(mut all: Vec<File>, e: client.uploads.Event) -> bool {
     }
     true
 }
+/// In hundredths, for somebody who can't see the ring.
+pub fn File.percent(f: File) -> Option<u64> { percent([f.clone()]) }
 /// How much of it has gone up, from 0 to 1. None before anything did.
 pub fn File.share(f: File) -> Option<f32> {
     let .Sending { sent, .. } = f.upload else { return .None }

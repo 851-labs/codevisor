@@ -137,7 +137,8 @@ test "a large file says how much of it has gone up, in the sheet and under the p
         drop(mut d, [picture("${client.samples.UNANSWERED}.png")])
         hear(mut d)
         d.advance_ms(600)
-        assert d.says("Uploading") && d.says("42%")
+        // The ring is only for the eyes.
+        assert d.shows("${client.samples.UNANSWERED}.png, 42% uploaded")
         d.key(.Enter, ui.Mods {})
         rest(mut d)
         assert d.says("Sending… 42%")

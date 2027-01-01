@@ -70,8 +70,11 @@ fn Sheet.draw_tiles(
         }
     }
 }
-priv fn state_of(f: client.feed.attached.File) -> view str from {} {
-    match f.upload { .Wanted | .There { .. } => "", .Sending { .. } => ", uploading", .Failed { .. } => ", not uploaded" }
+priv fn state_of(f: client.feed.attached.File) -> str {
+    match f.upload {
+        .Wanted | .There { .. } => "", .Failed { .. } => ", not uploaded"
+        .Sending { .. } => if f.percent() is .Some(percent) { ", $percent% uploaded" } else { ", uploading" }
+    }
 }
 /// A button that is dark on every picture.
 priv struct Round { key: str, icon: client.icons.Icon, name: str, tip: str, msg: FileMsg }
