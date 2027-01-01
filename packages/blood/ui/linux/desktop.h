@@ -51,6 +51,9 @@ struct Desktop {
     void (*caret)(Window *w, CaretNews news); // `w->caret` changed: where an input method shows what it offers.
     bool (*display)(Window *w, bool at_pointer, DisplayMetrics *out);
     float (*refresh_hz)(const Window *w); // Of the screen it is on, or 0.
+    // Where the app's corner lies on the screen and how long a point of the desktop is there, as other apps count.
+    // Wayland doesn't say where a window is.
+    void (*lies)(const Window *w, float *x, float *y, float *point);
     // What another app left on a board: as which types it can be had, until the next event, and it as one of them, which
     // the caller frees.
     const char *const *(*types)(Board board, uint32_t *count);

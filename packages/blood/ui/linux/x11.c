@@ -253,6 +253,12 @@ static void x11_point(Window *w, uint32_t cursor) {
     xcb_flush(x11.c);
 }
 
+static void x11_lies(const Window *w, float *x, float *y, float *point) {
+    const float margin = frame_margin(w) * w->scale;
+    *x = (float)native_of(w)->x + margin;
+    *y = (float)native_of(w)->y + margin;
+    *point = w->scale;
+}
 static float x11_refresh_hz(const Window *w) {
     const Native *n = native_of(w);
     const int32_t at_x = n->x + n->width_px / 2, at_y = n->y + n->height_px / 2;
@@ -729,6 +735,6 @@ static void x11_slept(short happened) { if (happened) (void)x11_sleeps(); }
 
 const Desktop x11_desktop = {
     .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .point = x11_point, .move = x11_move, .pull = x11_pull,
-    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .raise = x11_raise, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz,
+    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .raise = x11_raise, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz, .lies = x11_lies,
     .types = x11_types, .read = x11_read, .write = x11_write, .drag = x11_drag, .answer = x11_answer, .sleeps = x11_sleeps, .slept = x11_slept,
 };

@@ -17,10 +17,17 @@ static struct {
     enum { LINE_UNTRIED, LINE_GOOD, LINE_NONE } state;
     DBusConnection *to; // LINE_GOOD
     Hearer *hearers;
+    BusServes serve; // Or NULL when nobody asks us anything there.
 } lines[BUS_COUNT];
 
 static DBusHandlerResult heard(DBusConnection *from, DBusMessage *message, void *line) {
-    (void)from;
+    const BusServes serve = ((typeof(&lines[0]))line)->serve;
+    if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_METHOD_CALL && serve) {
+        DBusMessage *answer = serve(message);
+        if (answer && !dbus_message_get_no_reply(message)) (void)dbus_connection_send(from, answer, NULL);
+        if (answer) dbus_message_unref(answer);
+        return answer ? DBUS_HANDLER_RESULT_HANDLED : DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    }
     if (dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_SIGNAL) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
     const char *interface = dbus_message_get_interface(message);
     for (const Hearer *h = ((typeof(&lines[0]))line)->hearers; interface && h; h = h->next) if (!strcmp(h->interface, interface)) h->news(message);
@@ -56,6 +63,13 @@ DBusConnection *bus_session(void) {
     if (address) return connect_to(BUS_SESSION, address);
     lines[BUS_SESSION].state = LINE_NONE;
     return NULL;
+}
+
+DBusConnection *bus_line(BusName name) { return lines[name].state == LINE_GOOD ? lines[name].to : NULL; }
+DBusConnection *bus_readers(const char *address, BusServes serve) {
+    if (lines[BUS_READERS].state == LINE_GOOD) return lines[BUS_READERS].to;
+    lines[BUS_READERS].serve = serve;
+    return connect_to(BUS_READERS, address);
 }
 
 static void answered(DBusPendingCall *call, void *context) {
@@ -130,6 +144,12 @@ void bus_wait(DBusConnection *to, bool (*done)(void), uint64_t until) {
     }
 }
 
+bool bus_takes(DBusMessageIter *at, int type, void *out) {
+    if (dbus_message_iter_get_arg_type(at) != type) return false;
+    dbus_message_iter_get_basic(at, out);
+    (void)dbus_message_iter_next(at);
+    return true;
+}
 bool bus_enter(DBusMessageIter *at) {
     while (dbus_message_iter_get_arg_type(at) == DBUS_TYPE_VARIANT) {
         DBusMessageIter in;
@@ -167,6 +187,11 @@ bool bus_fraction(DBusMessageIter at, double *out) {
     dbus_message_iter_get_basic(&at, out);
     return true;
 }
+
+void bus_puts(DBusMessageIter *to, const char *text) { (void)dbus_message_iter_append_basic(to, DBUS_TYPE_STRING, &text); }
+void bus_puti(DBusMessageIter *to, int32_t number) { (void)dbus_message_iter_append_basic(to, DBUS_TYPE_INT32, &number); }
+void bus_putb(DBusMessageIter *to, bool is) { (void)dbus_message_iter_append_basic(to, DBUS_TYPE_BOOLEAN, &(dbus_bool_t){ is }); }
+void bus_putd(DBusMessageIter *to, double number) { (void)dbus_message_iter_append_basic(to, DBUS_TYPE_DOUBLE, &number); }
 
 void bus_option(DBusMessageIter *all, const char *name, int type, const void *value) {
     DBusMessageIter pair, box;

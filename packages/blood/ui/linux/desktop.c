@@ -1,5 +1,6 @@
 // Windows on a screen: which system shows them, what it tells them, and when the next frame of each is due.
 #define _GNU_SOURCE
+#include "a11y.h"
 #include "bus.h"
 #include "drag.h"
 #include "portal.h"
@@ -46,6 +47,7 @@ void desktop_close(Window *w) {
     input_forget(w);
     portal_forget(w->handle);
     drag_forget(w->handle);
+    a11y_closes(w);
     if (w->native) w->desktop->close(w);
     free(w->title);
     w->wake = -1; // It belongs to all of them.
@@ -90,6 +92,7 @@ void window_focus(Window *w, WindowFocus focus) {
     w->focus = focus;
     window_push(w, (HostEvent){ .kind = focus == WINDOW_FOCUSED ? UI_EV_FOCUS : UI_EV_BLUR, .t_ns = host_now() });
     window_push(w, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
+    a11y_focus(w);
 }
 void window_seen(Window *w) {
     const bool stale = w->pace.state == PACE_UNSEEN_STALE;
@@ -164,6 +167,7 @@ bool desktop_withholds(const Window *w) { return w->desktop && w->pace.state == 
 
 void desktop_sleep(uint64_t ms) {
     const uint64_t end = blood_ui_probe_clock() + ms * 1000000uLL;
+    a11y_settle();
     for (;;) {
         bus_handle();
         const bool glass = windows_take_glass();
