@@ -58,7 +58,7 @@ pub enum Out {
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
     Profiles(core.RequestId), ReloadProfiles
-    SandboxChanged, SandboxAction(Action), Logs, LogList(kit.list.Msg), Connected(client.sandboxes.Workspace)
+    Backups, SandboxChanged, SandboxAction(Action), Logs, LogList(kit.list.Msg), Connected(client.sandboxes.Workspace)
     Setup
     Saving(u64, core.RequestId)
     Compose(client.composer.Msg)

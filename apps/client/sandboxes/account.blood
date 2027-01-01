@@ -5,6 +5,7 @@ namespace client.sandboxes
     pub id: str
     pub name: str
     pub host: Host
+    pub location: str = "West"
     pub profiles: Vec<Profile> = []
 }
 @derive(Eq) pub enum Host { Cloud, Mac(str) }
@@ -13,6 +14,8 @@ namespace client.sandboxes
     pub name: str
     pub size: Size
     pub image: str
+    pub startup: Startup = .Prepare
+    pub release: Release = .Current
 }
 @derive(Copy, Eq) pub enum Size { Small, Large, Gpu }
 pub fn Size.cost(size: Size) -> str {
@@ -64,4 +67,16 @@ pub struct Answer { pub id: core.RequestId, pub reply: Reply }
 pub service SandboxSettings {
     fn request(operation: Operation) -> core.RequestId
     fn answers() -> Vec<Answer>
+}
+
+/// Scenarios of the in-memory provider. They travel with a profile when it is edited.
+@derive(Copy, Eq) pub enum Startup { Prepare, Paused, Refuse(Problem), Interrupt(Problem) }
+@derive(Copy, Eq) pub enum Release { Current, Older, Partial, Missing }
+pub fn Release.report(r: Release) -> Version {
+    match r {
+        .Current => .Current("1.3")
+        .Older => .Available("1.2", "1.3", "Improves reconnecting after sleep.")
+        .Partial => .Partial("1.2")
+        .Missing => .Missing
+    }
 }

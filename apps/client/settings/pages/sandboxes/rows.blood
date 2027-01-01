@@ -35,12 +35,25 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
         .Provider(provider) => {
             let group = section("Orchard", [
                 sandbox_field("name", "Provider name", provider.name, .Name)
-                client.settings.rows.Row.value("key", "Provider key", "Generated for this sample")
             ])
+            match provider.host {
+                .Cloud => {
+                    group.rows.push(sandbox_field("region", "Region", provider.location, .Region))
+                    group.rows.push(client.settings.rows.Row.value("key", "Generated sample key", "demo-${provider.id}"))
+                }
+                .Mac(id) => {
+                    let host = k.machines.find({ m => m.id.text == id })
+                    let name = if host is .Some(m) { m.name.clone() } else { "Unavailable" }
+                    group.rows.push(client.settings.rows.Row.value("host", "Host", name))
+                }
+            }
             group.note = "Orchard is a mock provider. No credentials leave this computer."
             finish_form(move group)
         }
-        .Profile(_, profile) => profile_form(profile)
+        .Profile(id, profile) => {
+            let mac = s.account.providers.any({ p => p.id == id && p.host is .Mac(_) })
+            profile_form(profile, mac)
+        }
         .Environment(env) => environment_form(env)
         .Plugin(_, p) => plugin_form(p)
         .Details(id) => s.details(id)

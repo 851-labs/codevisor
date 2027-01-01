@@ -82,3 +82,25 @@ In New Bot, open Machine and choose a Sandbox entry. The list comes from the sam
 sample account as New Chat. A bot gets its own host and bot directory. The regular
 bot save runs only after a host has been reserved. A refusal leaves the name and
 mascot available to edit. Connected clients never offer these sample hosts.
+
+## Reproducing startup failures
+
+In Settings → Sandboxes, edit a profile and change Sample startup. Prepare ahead
+is the normal path. Each failure leaves the message in the draft or on the setup
+screen with a recovery action. The setting is specific to the sample provider.
+
+| Sample result                                                                         | Next step                                                   |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Capacity, unavailable provider, missing host, rejected request, machine being removed | Pick a profile before starting again.                       |
+| Clone, folder or device link failure, machine stopped                                 | Retry setup on the original machine.                        |
+| Timeout, unknown machine, lost reply, unknown state                                   | Check the existing allocation before sending anything else. |
+| No connection                                                                         | Reconnect without starting another machine.                 |
+| Archived                                                                              | Open Sandboxes to find a chat backup.                       |
+| Paused                                                                                | Wake the machine.                                           |
+
+Sample version can start with an incomplete report. Check Again fills in the missing
+parts, then offers the update. Choosing the missing Calendar plugin in Integrations
+simulates a refused save and preserves existing sign-ins.
+
+A client attached to a scratch server starts with consent and an empty simulated
+account. The preconfigured Orchard account is part of the sample app.

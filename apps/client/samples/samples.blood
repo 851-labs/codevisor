@@ -3,10 +3,10 @@ namespace client.samples
 
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
-    Search, Browser, Projects, Sandboxes, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
+    Search, Browser, Projects, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
     simulators.Host
     simulators.Screens, simulators.Screenshots
-    Terminals, Chats, SandboxBots,
+    Sandboxes, Terminals, Chats, SandboxBots,
     Models, Answers, Bodies, inspection.Inspections, Panes, Control, Preview, Uploads, Setup, Desktops, MacViewer
     Plugins, Skills, Preferences, Computer, Notifications, Reports, Startup, Local
 }
@@ -97,9 +97,13 @@ pub fn long_snapshot(count: u64) -> client.workspaces.Snapshot {
 }
 
 /// Lets the made-up machines say something, which the window hears in its next turn.
-pub service SampleWorld { fn say(update: client.workspaces.MachineUpdate) }
+pub service SampleWorld {
+    fn say(update: client.workspaces.MachineUpdate)
+    fn first_visit() -> Option<client.sandboxes.Account>
+}
 pub layer SampleMachines: client.workspaces.MachineService, SampleWorld {
     let updates: std.sync.Mutex<Vec<client.workspaces.MachineUpdate>> = std.sync.Mutex.new([])
+    fn first_visit() -> Option<client.sandboxes.Account> { .None }
     fn say(update: client.workspaces.MachineUpdate) { updates.with { mut all => all.push(update.clone()) } }
     fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {}
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { updates.with { mut all => std.mem.take(mut all) } }

@@ -100,7 +100,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         }
         .Retry => if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
         .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
-        .Edit => {
+        .Edit | .Backups => {
             if s.progress is .Sandbox(_, _) { s.place = .Host; s.setup = client.sandbox_setup.State.new() }
             s.progress = .Editing
             s.focus(mut c)

@@ -19,6 +19,7 @@ pub enum Change {
 }
 pub struct Event { pub id: core.RequestId, pub change: Change }
 pub service Sandboxes {
+    fn startup(profile: str) -> Startup
     fn ask(request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }

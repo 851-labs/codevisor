@@ -23,7 +23,7 @@ enum Screen {
     Archive(str, client.sandboxes.Backup)
 }
 @derive(Copy, Eq) pub enum SandboxField {
-    Name, Size, Image, Project, Repo, Host, Label, Address, Account, ClientId, Plugin, Auth
+    Name, Size, Image, Project, Repo, Region, Label, Address, Account, ClientId, Plugin, Auth, Startup, Release
 }
 @derive(Eq) pub enum SandboxAction {
     CopyImage, Consent, New, Vendor(client.sandboxes.Host), Provider(str), AddProfile(str), Profile(str, str)
@@ -58,7 +58,11 @@ pub fn Sandboxes.learn(mut s: Sandboxes, move update: SandboxUpdate) {
             let .Waiting(id, op, before) = s.change else { return }
             if event.id != id { return }
             match move event.reply {
-                .Snapshot(account) => { s.account = move account; s.screen = .Overview; s.change = .Ready }
+                .Snapshot(account) => {
+                    s.account = move account
+                    if !(op is .Check(_)) { s.screen = .Overview }
+                    s.change = .Ready
+                }
                 .Checked(backup) => if op is .ArchiveCheck(box) {
                     s.screen = .Confirm(.Archive(box.clone(), move backup))
                     s.change = .Ready
@@ -147,15 +151,20 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
 }
 
 fn Sandboxes.input(mut s: Sandboxes, field: SandboxField, move text: str) {
-    if s.screen is .Provider(provider) && field is .Name {
+    if s.screen is .Provider(provider) {
         let next = provider.clone()
-        next.name = move text
+        if field is .Name { next.name = move text }
+        else if field is .Region { next.location = move text }
         s.screen = .Provider(move next)
     } else if s.screen is .Profile(id, profile) {
         let next = profile.clone()
         if field is .Name { next.name = move text }
         else if field is .Image { next.image = move text }
-        else if field is .Size {
+        else if field is .Startup {
+            for item in scenarios() { if item.0 == text { next.startup = item.1 } }
+        } else if field is .Release {
+            for item in reports() { if item.0 == text { next.release = item.1 } }
+        } else if field is .Size {
             next.size = match text { "large" => .Large, "gpu" => .Gpu, _ => .Small }
         }
         s.screen = .Profile(id.clone(), move next)
@@ -169,7 +178,11 @@ fn Sandboxes.input(mut s: Sandboxes, field: SandboxField, move text: str) {
         if field is .Label { next.label = move text }
         else if field is .Account { next.account = move text }
         else if field is .Plugin {
-            next.plugin = if text == "https" { .Https("", .Bearer(.Missing)) } else { .Bundled("Issues") }
+            next.plugin = match text {
+                "https" => .Https("", .Bearer(.Missing))
+                "missing" => .Bundled("Calendar")
+                _ => .Bundled("Issues")
+            }
         } else if plugin.plugin is .Https(url, auth) {
             if field is .Address { next.plugin = .Https(move text, auth.clone()) }
             else if field is .Auth {
@@ -186,6 +199,10 @@ fn Sandboxes.save(mut s: Sandboxes) {
     match s.screen {
         .Provider(provider) => {
             if std.text.trim(provider.name).is_empty() { s.change = .Invalid("Enter a provider name."); return }
+            if provider.host is .Cloud && std.text.trim(provider.location).is_empty() {
+                s.change = .Invalid("Enter a region.")
+                return
+            }
             if next.providers.find_index({ p => p.id == provider.id }) is .Some(i) {
                 next.providers[i] = provider.clone()
             } else { next.providers.push(provider.clone()) }
@@ -196,6 +213,10 @@ fn Sandboxes.save(mut s: Sandboxes) {
                 return
             }
             let i = next.providers.find_index({ p => p.id == id }) ?? return
+            if next.providers[i].host is .Mac(_) && profile.size is .Gpu {
+                s.change = .Invalid("This host has no GPU available. Choose a CPU profile.")
+                return
+            }
             if next.providers[i].profiles.find_index({ f => f.id == profile.id }) is .Some(j) {
                 next.providers[i].profiles[j] = profile.clone()
             } else { next.providers[i].profiles.push(profile.clone()) }

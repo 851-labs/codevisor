@@ -48,3 +48,17 @@ test "archive confirmation follows a successful archive check and cancellation d
     s.on(.Cancel)
     assert s.screen is .Overview && s.change is .Ready
 }
+
+test "the sample settings expose every interrupted setup and every version response" {
+    let s = loaded()
+    for (name, value) in scenarios() {
+        s.on(.Profile("sample", "small"))
+        s.on(.Input(.Startup, name.clone()))
+        assert s.screen is .Profile(_, f) && f.startup == value
+        if value is .Interrupt(problem) | .Refuse(problem) { assert !problem.message().is_empty() }
+    }
+    for (name, version) in reports() {
+        s.on(.Input(.Release, name.clone()))
+        assert s.screen is .Profile(_, f) && f.release == version
+    }
+}

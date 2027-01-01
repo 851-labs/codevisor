@@ -7,13 +7,17 @@ fn finish_form(move group: client.settings.rows.Section<Msg>) -> client.settings
     group.buttons.push(move save)
     page_of([move group])
 }
-fn profile_form(f: client.sandboxes.Profile) -> client.settings.rows.Page<Msg> {
+fn profile_form(f: client.sandboxes.Profile, mac: bool) -> client.settings.rows.Page<Msg> {
     let sizes: Vec<client.settings.rows.Choice> = [
         client.settings.rows.Choice.new("small", "2 CPUs · 4 GB")
         client.settings.rows.Choice.new("large", "4 CPUs · 8 GB")
         client.settings.rows.Choice.new("gpu", "4 CPUs · 8 GB · GPU")
     ]
     let size = match f.size { .Small => "small", .Large => "large", .Gpu => "gpu" }
+    let startup = scenarios()
+    let release = reports()
+    let scenario = startup.find_index({ item => item.1 == f.startup }) ?? 0
+    let report = release.find_index({ item => item.1 == f.release }) ?? 0
     let group = section("Sandbox profile", [
         sandbox_field("name", "Profile name", f.name, .Name)
         client.settings.rows.Row.choice("size", "Machine", sizes, size, Msg.Sandbox(.Field(.Size)))
@@ -22,7 +26,14 @@ fn profile_form(f: client.sandboxes.Profile) -> client.settings.rows.Page<Msg> {
         sandbox_row("install", "Preinstall Git", [sandbox_button("Copy Instructions", .CopyImage)])
             .about("Add this line to a Debian image before starting the sandbox.")
     ])
-    group.note = "The host supports up to 4 CPUs, 8 GB of memory and one GPU. Choose an image with Git preinstalled."
+    group.rows.push(client.settings.rows.Row.choice("scenario", "Sample startup",
+        [client.settings.rows.Choice.new(x.0, x.0) for x in startup],
+        startup[scenario].0, Msg.Sandbox(.Field(.Startup))))
+    group.rows.push(client.settings.rows.Row.choice("release", "Sample version",
+        [client.settings.rows.Choice.new(x.0, x.0) for x in release],
+        release[report].0, Msg.Sandbox(.Field(.Release))))
+    group.note = if mac { "The sample Mac supports up to 4 CPUs and 8 GB of memory. No GPU is available." }
+        else { "The host supports up to 4 CPUs, 8 GB of memory and one GPU. Choose an image with Git preinstalled." }
     finish_form(move group)
 }
 fn environment_form(env: client.sandboxes.Environment) -> client.settings.rows.Page<Msg> {
@@ -45,11 +56,15 @@ fn environment_form(env: client.sandboxes.Environment) -> client.settings.rows.P
     finish_form(move group)
 }
 fn plugin_form(p: client.sandboxes.Integration) -> client.settings.rows.Page<Msg> {
-    let kind = if p.plugin is .Https(_, _) { "https" } else { "bundled" }
+    let kind = match p.plugin {
+        .Https(_, _) => "https"
+        .Bundled(name) => if name == "Issues" { "bundled" } else { "missing" }
+    }
     let group = section("Add plugin", [
         client.settings.rows.Row.choice("kind", "Source", [
             client.settings.rows.Choice.new("bundled", "Bundled · Issues")
             client.settings.rows.Choice.new("https", "HTTPS MCP")
+            client.settings.rows.Choice.new("missing", "Bundled · Calendar (missing)")
         ], kind, Msg.Sandbox(.Field(.Plugin)))
         sandbox_field("label", "Label", p.label, .Label)
         sandbox_field("account", "Account", p.account, .Account)
@@ -67,4 +82,20 @@ fn plugin_form(p: client.sandboxes.Integration) -> client.settings.rows.Page<Msg
         group.rows.push(sandbox_row("secret", title, [sandbox_button(button, .Secret)]))
     }
     finish_form(move group)
+}
+
+fn scenarios() -> Vec<(str, client.sandboxes.Startup)> {
+    [
+        ("Prepare ahead", .Prepare), ("Paused", .Paused), ("No capacity", .Refuse(.Full))
+        ("Provider unavailable", .Refuse(.Unavailable)), ("No eligible host", .Refuse(.NoHost))
+        ("Request rejected", .Refuse(.Rejected)), ("Clone fails", .Interrupt(.Clone))
+        ("Folder missing", .Interrupt(.MissingFolder)), ("Device link fails", .Interrupt(.Link))
+        ("Machine stops", .Interrupt(.Stopped)), ("Setup timeout", .Interrupt(.Timeout))
+        ("Unknown machine", .Interrupt(.UnknownMachine)), ("Never connects", .Interrupt(.NoConnection))
+        ("Lost reply", .Interrupt(.LostReply)), ("Being removed", .Interrupt(.Destroying))
+        ("Archived", .Interrupt(.Archived)), ("Unknown state", .Interrupt(.Unknown))
+    ]
+}
+fn reports() -> Vec<(str, client.sandboxes.Release)> {
+    [("Current", .Current), ("Update available", .Older), ("Partial", .Partial), ("Not reported", .Missing)]
 }

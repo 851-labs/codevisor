@@ -101,3 +101,25 @@ test "the bot gets its own host and an unrelated prewarm still completes" {
         assert prepared.len() == 1 && prepared[0] != box
     }
 }
+
+test "check again fills a partial report before an update can be applied" {
+    let store = Orchard {}
+    store.account.instances[0].version = .Missing
+    assert store.change(.Apply("demo")) is .Failed(_)
+    assert store.change(.Check("demo")) is .Snapshot(_)
+    assert store.account.instances[0].version is .Partial(_)
+    assert store.change(.Check("demo")) is .Snapshot(_)
+    assert store.account.instances[0].version is .Available(_, _, _)
+    assert store.change(.Apply("demo")) is .Snapshot(_)
+    assert store.account.instances[0].version is .Current(_)
+}
+test "a missing bundled plugin leaves saved sign-ins untouched" {
+    let store = Orchard {}
+    store.account.environment.git = .Saved
+    let edit = store.account.clone()
+    edit.environment.plugins.push(client.sandboxes.Integration {
+        label: "Dates", account: "Demo", plugin: .Bundled("Calendar")
+    })
+    assert store.change(.Save(edit)) is .Failed(_)
+    assert store.account.environment.plugins.is_empty() && store.account.environment.git is .Saved
+}
