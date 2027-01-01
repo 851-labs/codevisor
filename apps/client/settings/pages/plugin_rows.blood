@@ -37,6 +37,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
                 .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => "Removing…"
                 .SignIn(_, _) => "Opening browser…", .Detect(_) => "Checking sign-in options…",
                 .SignInOptions(_) => "Checking sign-in options…", .Details(_) => "Loading plugin…"
+                .Chrome(_) => "Checking Chrome…", .InstallChrome(_, _) => "Opening the installer…"
                 .Guide(_) => "Loading setup steps…", .Visit(_) => "Opening browser…"
                 .Configure(_, _, _) => "Loading account settings…", .SaveAccount(_, _, _) => "Saving account…"
                 .Update(_, _) => "Saving…", .Install(_, _) | .Create(_) => "Connecting…"
@@ -80,7 +81,7 @@ priv fn plugin_body(
             page_of([group])
         }
         .Installed => installed(p, machine, machines)
-        .Server(id) => {
+        .Server(id) | .Chrome(id, _) => {
             for s in p.servers { if s.id == id { return server_page(p, s, machine) } }
             page_of([plug_section("Plugin no longer installed", [])])
         }
@@ -184,7 +185,8 @@ priv fn server_page(p: Plugins, s: api.McpServer, m: client.workspaces.Machine) 
     if editable(s) {
         group.rows.push(client.settings.rows.Row.open("edit", "Connection Settings", .Quiet, Msg.Plugin(.Edit(id.clone()))))
     }
-    if s.catalog_id is .Some(_) {
+    if p.screen is .Chrome(_, chrome) { group.rows.push(chrome_row(chrome, id)) }
+    if s.kind is .Managed && s.catalog_id is .Some(_) {
         group.rows.push(client.settings.rows.Row.open(
             "accounts", "Accounts", .Quiet, Msg.Plugin(.Ask(.Accounts(id.clone())))
         ))
@@ -334,4 +336,18 @@ priv fn server_form(d: client.workspaces.ServerDraft) -> client.settings.rows.Pa
         }
     }
     page_of([group])
+}
+
+priv fn chrome_row(chrome: client.workspaces.Chrome, id: str) -> client.settings.rows.Row<Msg> {
+    let buttons: Vec<client.settings.rows.Button<Msg>> = []
+    let status: client.settings.rows.Status = match chrome {
+        .Connected => .Done("Connected")
+        .Unavailable => .Words("Unavailable")
+        .Disconnected => .Words("Disconnected")
+        .Install(source) => {
+            buttons.push(plug_button("Install Chrome Extension…", .Ask(.InstallChrome(id.clone(), source))))
+            .Quiet
+        }
+    }
+    row("chrome", "Google Chrome", .Buttons { status, buttons })
 }

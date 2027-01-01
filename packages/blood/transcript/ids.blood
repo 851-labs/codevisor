@@ -21,6 +21,7 @@ fn RowId.image_strip_id(step: RowId) -> RowId { RowId { raw: kit.markdown.mix(st
 /// What a reader did with one conversation, for when it comes back.
 pub struct SavedView {
     priv at: Option<ScrollAnchor> = .None
+    priv reading: Option<ReadingLine> = .None
     priv opened: Map<RowId, bool> = Map.new()
     priv wrapped: Set<u64> = Set.new()
     priv scroll_areas: kit.scroll.HorizontalAreas = kit.scroll.HorizontalAreas.new()
@@ -46,18 +47,20 @@ pub fn State.saved_view(s: State) -> SavedView {
         _ => .None
     }
     SavedView {
-        at, opened: s.expanded.clone(), wrapped: s.toggled_wraps.clone(), scroll_areas: s.scroll_areas.at_rest()
+        at, reading: s.reading, opened: s.expanded.clone(), wrapped: s.toggled_wraps.clone()
+        scroll_areas: s.scroll_areas.at_rest()
     }
 }
 /// Fills an empty transcript as the reader left it.
 pub fn State.restore_view(mut s: State, move m: SavedView, move rows: Vec<RowUpdate>, now: u64) {
-    let SavedView { at, opened, wrapped, scroll_areas } = move m
+    let SavedView { at, reading, opened, wrapped, scroll_areas } = move m
     s.expanded = move opened
     s.toggled_wraps = move wrapped
     s.scroll_areas = move scroll_areas
     s.sync(move rows, now)
     if at is .Some(hold) && s.row_index(hold.row) is .Some(row) {
         s.anchor = .Row { row, within: hold.within }
+        s.reading = reading
         s.prepare_nearby_rows()
     }
 }

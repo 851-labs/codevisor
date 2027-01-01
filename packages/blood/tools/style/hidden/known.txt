@@ -64,11 +64,9 @@ switches apps/server-blood/grok/grok.blood Grok
 switches apps/server-blood/harness/history_filter.blood HistoryFilter
 switches apps/server-blood/http/connection.blood Connection
 switches apps/server-blood/http/outbox.blood Waiting
-switches apps/server-blood/jobs/job.blood Job
 switches apps/server-blood/journal/state.blood State
 switches apps/server-blood/jsonc/layout.blood Cursor
 switches apps/server-blood/link/calls.blood Account
-switches apps/server-blood/link/link.blood State
 switches apps/server-blood/link/terminals.blood Backlog
 switches apps/server-blood/managed/branches.blood BranchWork
 switches apps/server-blood/managed/gate.blood Doors
@@ -91,7 +89,6 @@ switches apps/server-blood/tasks/task.blood Task
 switches apps/server-blood/terminals/saving.blood Saving
 switches apps/server-blood/terminals/shell.blood Shell
 switches apps/server-blood/terminals/shell_launch.blood ShellLaunch
-switches apps/server-blood/terminals/terminal.blood Terminal
 switches apps/server-blood/tunnel/gate.blood GateState
 switches apps/server-blood/updates/checking.blood Remembered
 switches apps/server-blood/upstream/site.blood Hearing
@@ -101,6 +98,5 @@ switches packages/blood/tools/regex/parse.blood CharSet
 switches packages/blood/tools/regex/parse.blood Parser
 words apps/server-blood/desktops/looking.blood Seen
 words apps/server-blood/installs/operating.blood Operation
-words apps/server-blood/jobs/job.blood Job
 words apps/server-blood/restarts/board.blood State
 words apps/server-blood/shared/probing.blood Standing

@@ -61,7 +61,21 @@ priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Fail
                 id: .Mode, title: "Mode", current: modes.current_mode_id.clone(), choices: move choices
             })
         }
-        out.push(client.models.Harness { id: h.id.clone(), title: h.name.clone(), options: move options })
+        let accounts: Vec<client.models.Account> = []
+        let account: Option<str> = .None
+        if h.auth is .Some(auth) {
+            account = auth.active_account_id.clone()
+            for a in auth.accounts {
+                accounts.push(client.models.Account {
+                    id: a.id.clone(), name: a.label.clone()
+                    available: a.auth_state is .Authenticated | .NotRequired
+                })
+            }
+        }
+        out.push(client.models.Harness {
+            id: h.id.clone(), title: h.name.clone(), options: move options
+            accounts: move accounts, account: move account
+        })
     }
     .Ok(move out)
 }

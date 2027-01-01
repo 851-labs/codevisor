@@ -102,10 +102,7 @@ priv fn Link.greet(link: Link, message: server.values.Value, outgoing: server.wi
 
 priv fn Link.open_gate(link: Link, outgoing: server.wire.Outgoing) needs { std.sys.Fs } {
     loop {
-        let waiting = link.state.with_mutex({ mut state =>
-            if state.waiting.len() == 0 { state.is_ready = true }
-            std.mem.replace(mut state.waiting, [])
-        })
+        let waiting = link.state.with_mutex({ mut state => state.take_waiting() })
         if waiting.len() == 0 { return }
         for frame in waiting { outgoing.send(frame) }
     }

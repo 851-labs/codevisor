@@ -9,6 +9,7 @@ pub struct Plugins {
 pub fn Plugins.new() -> Plugins { Plugins {} }
 enum TargetMachine { First, Chosen(client.workspaces.MachineId) }
 enum PluginScreen {
+    Chrome(str, client.workspaces.Chrome)
     Account(AccountDraft)
     SignIn(str, client.workspaces.Login, Progress)
     Installed, Server(str), Catalog(str, Vec<api.PluginCatalogEntry>), Entry(api.PluginCatalogEntry, InstallChoice)
@@ -80,7 +81,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
         .Tools(id, _) => .Queued(.Tools(id.clone()))
         .SignIn(id, login, .Waiting(_)) | .SignIn(id, login, .Pending(_)) => check_login(id, login)
         .SignIn(_, _, _) => .Ready
-        .Server(id) => .Queued(.Status(id.clone()))
+        .Server(id) | .Chrome(id, _) => .Queued(.Status(id.clone()))
         .Installed => .Needed
         .Account(_) | .Catalog(_, _) | .Entry(_, _) | .Add(_) => .Ready
     }
@@ -116,7 +117,8 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             } else { why.message() }
             p.task = .Failed(q, reason)
         }
-        .Ok(.Opened) => {}
+        .Ok(.Opened) => if q is .InstallChrome(server, _) { p.task = .Queued(.Chrome(server.clone())) }
+        .Ok(.Chrome(status)) => if q is .Chrome(server) { p.screen = .Chrome(server.clone(), status) }
         .Ok(.Guide(guide)) => if p.screen is .Account(d) && !guide.steps.is_empty() {
             let draft = d.clone()
             draft.setup = .Guide(guide, 0)
@@ -153,6 +155,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             p.servers.push(move server)
         }
         .Ok(.Enabled(state)) => {
+            if state.server.kind is .BrowserUse { p.task = .Queued(.Chrome(state.server.id.clone())) }
             for s in mut p.servers {
                 if s.id != state.server.id { continue }
                 s = state.server.clone()

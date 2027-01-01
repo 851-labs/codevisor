@@ -154,3 +154,25 @@ test "code that wraps at the end of the page pushes it down smoothly, and it com
     }
     assert d.page.view.is_at_end()
 }
+
+test "closing earlier output holds the reply at the same line throughout the fold" {
+    let s = State.new()
+    let work = WorkStep { title: "Worked", open: true, children: [call_step(12, "Read notes")] }
+    s.push(Row.work(work))
+    s.push(Row.reply(std.text.repeat("A line in the answer.\n\n", 64)))
+    s.scroll_to_row(s.rows[1].id, -11.0)
+    let d = desk_of(move s)
+    d.advance_ms(500)
+    let plan = plan_of(mut d)
+    let from = plan.anchor_by_id(d.page.view)
+    plan.release(mut d.scene.slab.v)
+    assert from is .Some(at) && at.row == d.page.view.rows[1].id
+    let line = d.page.view.rows[0].line_id(0)
+    d.send_msg(.ToggleStep { line, from })
+    for _ in 0..50 {
+        d.draw_frames(1)
+        let plan = plan_of(mut d)
+        assert plan.anchor_by_id(d.page.view) == from
+        plan.release(mut d.scene.slab.v)
+    }
+}

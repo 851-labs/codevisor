@@ -1,0 +1,67 @@
+/// For a workspace that only accepts insertion beside another pane. Shrinking a window can
+/// squeeze the tree, but adding or moving a pane may never squeeze one.
+namespace kit.dock
+
+priv fn Tree.fits(t: Tree, area: DockArea) -> bool {
+    let least = t.min_size(area.gap)
+    least.w <= area.rect.w && least.h <= area.rect.h
+}
+
+/// Also works before the first frame, when there is no measurement yet.
+pub fn State.can_split(s: State, side: Side) -> bool {
+    if s.area.rect.w <= 0.0 || s.area.rect.h <= 0.0 { return true }
+    let trial = s.tree.clone()
+    trial.split(s.focused(), side) is .Some(_) && trial.fits(s.area)
+}
+
+priv fn Tree.insert_beside(mut t: Tree, area: DockArea, own: PaneId, to: DropPosition) -> bool {
+    if to.pane == own { return false }
+    let .Split(side) = to.zone else { return false }
+    t.move_to(own, .Beside(to.pane, side)) && t.fits(area)
+}
+
+fn Tree.edge(t: Tree, area: DockArea, own: PaneId, x: f32, y: f32) -> Option<(DropPosition, ui.Rect)> {
+    let frames = t.layout(area)
+    let target = frames.pane_at(x, y)?
+    if target == own { return .None }
+    let rect = frames.pane_rect(target)?
+    let u = (x - rect.x) / rect.w
+    let v = (y - rect.y) / rect.h
+    let edges = [(Side.Left, u), (Side.Right, 1.0 - u), (Side.Top, v), (Side.Bottom, 1.0 - v)]
+    edges.sort_by { a, b => a.1.cmp(b.1) }
+    for (side, _) in edges {
+        let to = DropPosition { pane: target, zone: .Split(side) }
+        let trial = t.clone()
+        if trial.insert_beside(area, own, to) {
+            // Removing the source first can give its former neighbor more space.
+            return .Some((to, trial.layout(area).pane_rect(own)?))
+        }
+    }
+    .None
+}
+
+pub fn State.draw_edge_preview<M>(
+    s: State, mut v: ui.View<M>, key: str, drag: kit.reorder.DragSession, style: DockStyle, p: kit.Palette
+    send: (move DropPosition) -> M
+) {
+    let own = s.dragged(drag) ?? return
+    let origin = drag.hover_rect(mut v, v.scope_id().child(key)) ?? return
+    let item = drag.item() ?? return
+    let area = DockArea { rect: ui.Rect.new(0.0, 0.0, style.w, style.h), gap: style.gap }
+    let (to, preview) = s.tree.edge(area, own, item.x - origin.x, item.y - origin.y) ?? return
+    drag.on_drop(mut v, send(to))
+    draw_preview(mut v, preview, style, p)
+}
+
+/// Check again on release. The target may have closed or the window may have changed size.
+pub fn State.drop_at_edge<M>(
+    mut s: State, mut drag: kit.reorder.DragSession, to: DropPosition, mut cmds: ui.Cmds<M>
+) -> Option<Out> {
+    let own = s.dragged(drag) ?? return .None
+    let trial = s.tree.clone()
+    if !trial.insert_beside(s.area, own, to) {
+        let _ = drag.take_dropped()
+        return .None
+    }
+    s.drop_pane(mut drag, to, mut cmds)
+}

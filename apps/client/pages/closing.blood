@@ -37,10 +37,12 @@ pub fn State.stop_closed(s: State) -> bool needs { client.chats.Chats } {
 fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
     let i = s.index_of(id) ?? return
     let menu = ui.Menu.new<Msg>()
-    menu.item("Split Right", .Split(id.clone(), .Right))
-    menu.item("Split Down", .Split(id.clone(), .Bottom))
-    menu.item("Split Left", .Split(id.clone(), .Left))
-    menu.item("Split Up", .Split(id.clone(), .Top))
+    for (name, side) in [
+        ("Split Right", kit.dock.Side.Right), ("Split Down", .Bottom), ("Split Left", .Left), ("Split Up", .Top)
+    ] {
+        menu.item(name, .Split(id.clone(), side))
+        menu.enabled(s.tabs[i].panes.can_split(side))
+    }
     menu.line()
     menu.item("Close Tab", .Tab(.Close(id.clone())))
     menu.enabled(s.tabs.len() == 1 || s.strip[i].can_close)

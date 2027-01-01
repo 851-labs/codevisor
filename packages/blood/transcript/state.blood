@@ -40,6 +40,8 @@ pub struct State {
     /// The guessed height above each row.
     priv row_offsets: Vec<f32> = [0.0]
     priv anchor: Anchor = .End
+    /// The line measured at this scroll position. A different position invalidates it.
+    priv reading: Option<ReadingLine> = .None
     /// Moves what is drawn away from `at`, and dies out.
     priv slide: ui.motion.Track = ui.motion.Track.rest(0.0)
     /// How much taller the scroller takes the page to be than it is, right after rows came or went.

@@ -2,21 +2,28 @@
 namespace client.sidebar
 
 pub enum Msg {
+    Reveal(client.workspaces.WorkspaceId)
+    SelectTab(Tab), CloseTab(Tab), RenameTab(str), NewTab(client.workspaces.WorkspaceId)
     List(kit.navigation.Msg), Group(Grouping), Updates
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
 }
-/// As a click on its row.
+/// A link may point inside a folded group.
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
-    .List(.Press(Selection.Workspace(id.clone()).row_id()))
+    .Reveal(id.clone())
 }
 pub enum Out {
     Updates, NewChat, Open(client.workspaces.WorkspaceId)
+    Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
+
+pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 
 /// What is open in the window, which the list shows selected.
 @derive(Eq, Show) pub enum Selection { NewChat, Workspace(client.workspaces.WorkspaceId) }
 
 pub struct State {
+    priv expanded: Vec<client.workspaces.WorkspaceId> = []
+    priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
     priv groups: client.filing.Groups = client.filing.Groups.new()
     priv choice: Grouping = .Automatic
@@ -33,6 +40,10 @@ pub fn State.new() -> State {
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
     s.footer = footer(known)
     let selected = selection.row_id()
+    if selection is .Workspace(key) && s.expanded.contains(key) && (try s.strips.get(key)) is .Ok(strip)
+        && strip.items.len() > 1 {
+        selected = Tab { workspace: key.clone(), id: strip.active.clone() }.key()
+    }
     s.list.apply(s.rows(known), .Some(selected.clone()), .Some(selected), now)
 }
 /// Changing pages normally only moves the highlight. Rebuild only to reveal a folded destination.
@@ -53,6 +64,16 @@ pub fn State.on(
     mut s: State, move m: Msg, known: client.workspaces.Snapshot, selection: Selection, mut cmds: ui.Cmds<Msg>
 ) -> Option<Out> {
     let m = match move m {
+        .Reveal(id) => return .Some(.Open(move id))
+        .SelectTab(tab) => return .Some(.Tab(move tab, .Open))
+        .CloseTab(tab) => return .Some(.Tab(move tab, .Close))
+        .NewTab(id) => return .Some(.NewTab(move id))
+        .RenameTab(id) => {
+            cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
+                s.list.begin_rename(id, mut c)
+            }
+            return .None
+        }
         .Arrange(action) => {
             s.groups.on(move action)
             s.show(known, selection, cmds.now())
@@ -79,20 +100,45 @@ pub fn State.on(
             s.groups.on(.Retry)
             s.show(known, selection, cmds.now())
         }
-        .Some(.Selected { id, .. }) => return Selection.of_row(id).map({ move one => match move one {
-            .NewChat => Out.NewChat, .Workspace(id) => Out.Open(id)
-        } })
+        .Some(.Selected { id, .. }) => return s.target(id)
+        .Some(.Renamed { id, title }) => if s.tab(id) is .Some(tab) {
+            return .Some(.Tab(tab.clone(), .Rename(title.clone())))
+        }
+        .Some(.ActionPressed { id, action: "Close Tab" }) => if s.tab(id) is .Some(tab) {
+            return .Some(.Tab(tab.clone(), .Close))
+        }
         .Some(.Dropped { id, group, before }) => {
+            if s.tab(id) is .Some(tab) {
+                if group != .Some(Selection.Workspace(tab.workspace.clone()).row_id()) { return .None }
+                let index = s.tab_position(tab, before) ?? return .None
+                return .Some(.Tab(tab.clone(), .Move(index)))
+            }
             s.drop(id, group, before, known)
             s.show(known, selection, cmds.now())
         }
         .Some(.Toggled(id)) => {
+            if Selection.of_row(id) is .Some(.Workspace(key)) {
+                if s.expanded.contains(key) { s.expanded.retain { one => one != key } }
+                else { s.expanded.push(key.clone()) }
+                s.show(known, selection, cmds.now())
+                return .None
+            }
             let group = group_for(id, known, s.groups) ?? return .None
             if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }
             s.show(known, selection, cmds.now())
         }
         .Some(.Menu(key)) => {
             let menu = ui.Menu.new<Msg>()
+            if key is .Some(row) && s.tab(row) is .Some(tab) {
+                menu.item("Open Tab", .SelectTab(tab.clone()))
+                menu.item("Rename Tab…", .RenameTab(row.clone()))
+                menu.item("Close Tab", .CloseTab(tab.clone()))
+                cmds.context_menu_at(s.list.menu_id(key), move menu)
+                return .None
+            }
+            if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
+                menu.item("New Tab", .NewTab(id.clone()))
+            }
             s.filing_menu(key, mut menu)
             for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {
                 menu.item("Group by $title", .Group(mode))
@@ -120,19 +166,17 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
 }
 
 /// Walk the rendered order, including New Chat only for row stepping.
-pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Selection> {
+pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Out> {
     let rows = s.list.items()
-    let id = shown.row_id()
+    let id = if s.list.selected() is .Some(one) { one.to_owned() } else { shown.row_id() }
     let n = rows.len
     if n == 0 { return .None }
     let at = if back { 0u64 } else { n - 1 }
     for i in 0..n { if rows[i].id == id { at = i; break } }
     for _ in 0..n {
         at = (at + if back { n - 1 } else { 1 }) % n
-        if Selection.of_row(rows[at].id) is .Some(next) {
-            if workspaces && next is .NewChat { continue }
-            return .Some(next.clone())
-        }
+        if workspaces && !(Selection.of_row(rows[at].id) is .Some(.Workspace(_))) { continue }
+        if move s.target(rows[at].id) is .Some(next) { return .Some(move next) }
     }
     .None
 }

@@ -1,0 +1,44 @@
+/// A row can grow above the reader when a picture arrives or a paragraph wraps.
+/// The first visible line stays at the same height, even on the first frame with the new width.
+namespace transcript
+
+@derive(Copy, Eq) pub struct ReadingLine {
+    priv id: RowId, priv row: u64, priv within: f32, priv byte: u32, priv y: f32
+}
+
+/// Resolve the same character each time. Taking the new line's first character after each resize
+/// would walk the page backwards as the window grew and shrank.
+fn RowLayout.reading_offset(r: RowLayout, s: State, within: f32) -> f32 {
+    let .Some(line) = s.reading else { return within }
+    if line.id != s.rows[r.row].id || line.within != within { return within }
+    let doc = r.doc(s)
+    if line.byte.to_u64() >= doc.text.len() { return within }
+    let caret = kit.markdown.Caret { pos: kit.markdown.Pos { text_index: r.row, byte: line.byte } }
+    let .Some(at) = r.text_layout.line_of(doc, caret) else { return within }
+    let b: view kit.markdown.LaidText = r.text_layout.texts[at.text]
+    r.gap_above + b.y + b.line_top(at.line) - line.y
+}
+
+fn FrameLayout.remember_line(plan: FrameLayout, s: State, mut v: ui.View<Msg>) {
+    let .Row { row, within } = s.anchor else { return }
+    if row >= s.rows.len() { return }
+    if s.reading is .Some(line) && line.id == s.rows[row].id && line.within == within { return }
+    for shown in plan.rows {
+        if shown.y + shown.h <= s.top { continue }
+        let source = s.rows[shown.row]
+        if !(source.shape is .Prompt | .Reply) || !shown.removed_rows.is_empty() { return }
+        let y = s.top - shown.y - shown.gap_above
+        for b in shown.text_layout.texts {
+            if b.visible_lines == 0 || y < b.y || y >= b.y + b.height() || y >= b.clip_bottom { continue }
+            let at = b.line_at(y - b.y)
+            let byte = shown.doc(s).pieces[b.piece].start + b.text.lines[at].start
+            let line = ReadingLine {
+                row: shown.row, id: source.id, within: 0.0 - shown.y, byte
+                y: shown.y + shown.gap_above + b.y + b.line_top(at)
+            }
+            v.tell(.Reading { from: s.anchor, line })
+            return
+        }
+        return
+    }
+}

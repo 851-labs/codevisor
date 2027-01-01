@@ -22,9 +22,21 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
     pub cwd: Option<str> = .None
     pub config_selections: Option<std.Map<str, str>> = .None
 }
-pub struct Harness { pub id: str, pub title: str, pub options: Vec<Parameter> }
+pub struct Harness {
+    pub id: str, pub title: str, pub options: Vec<Parameter>
+    pub account: Option<str> = .None
+    pub accounts: Vec<Account> = []
+}
 @derive(Eq) pub enum OptionId { Mode, Config(str) }
 pub struct Parameter {
     pub id: OptionId, pub title: str, pub current: str, pub choices: Vec<Choice>
 }
 pub struct Choice { pub group: str = "", pub value: str, pub title: str }
+
+pub struct Selection {
+    pub harness_id: str
+    pub harness_account_id: Option<str>
+    pub config_selections: Map<str, str>
+    pub mode_id: Option<str>
+}
+pub struct Account { pub id: str, pub name: str, pub available: bool }

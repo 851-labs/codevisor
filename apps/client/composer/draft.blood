@@ -1,0 +1,132 @@
+/// The current project supplies the folder. Changing it rechecks the available models without remounting the editor.
+namespace client.composer
+
+@derive(Eq) pub struct Target {
+    pub machine: client.workspaces.MachineId
+    pub cwd: Option<str> = .None
+}
+enum DraftCatalog {
+    Loading(core.RequestId, Option<client.models.Selection>)
+    Failed(str)
+    Empty
+    Ready { all: Vec<client.models.Harness>, selected: u64 }
+}
+struct Draft { target: Target, catalog: DraftCatalog }
+
+pub fn State.ask_draft(
+    s: State, machine: client.workspaces.MachineId, cwd: Option<str>
+) -> Option<Msg> needs { client.models.Models } {
+    let target = Target { machine: machine.clone(), cwd: cwd.clone() }
+    if s.picker is .Draft(d) && d.target == target { return .None }
+    let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: cwd.clone() })
+    .Some(.DraftStarted(move target, id))
+}
+
+pub fn State.selection(s: State) -> Option<client.models.Selection> {
+    let .Draft(d) = s.picker else { return .None }
+    let .Ready { all, selected } = d.catalog else { return .None }
+    let h = all[selected]
+    let config = Map.new<str, str>()
+    let mode: Option<str> = .None
+    for opt in h.options {
+        if opt.current.is_empty() || !opt.choices.any({ choice => choice.value == opt.current }) { continue }
+        match opt.id {
+            .Mode => mode = .Some(opt.current.clone())
+            .Config(key) => { let _ = config.insert(key.clone(), opt.current.clone()) }
+        }
+    }
+    .Some(client.models.Selection {
+        harness_id: h.id.clone(), harness_account_id: h.account.clone()
+        config_selections: move config, mode_id: move mode
+    })
+}
+
+fn Draft.title(d: Draft) -> str {
+    match d.catalog {
+        .Loading(_, _) => "Loading harnesses…"
+        .Failed(reason) => "$reason · Retry"
+        .Empty => "No available harnesses · Retry"
+        .Ready { all, selected } => selected_title(all[selected])
+    }
+}
+fn Draft.menu(d: Draft, mut cmds: ui.Cmds<Msg>) {
+    let .Ready { all, selected } = d.catalog else { return }
+    let menu = ui.Menu.new<Msg>()
+    menu.header("Harness")
+    for h in all {
+        menu.item(h.title, .DraftPick(.Harness(h.id.clone())))
+        menu.checked(h.id == all[selected].id)
+    }
+    let h = all[selected]
+    if !h.accounts.is_empty() {
+        menu.line()
+        menu.header("Account")
+        for a in h.accounts {
+            menu.item(a.name, .DraftPick(.Account(h.id.clone(), a.id.clone())))
+            menu.checked(h.account is .Some(id) && id == a.id)
+            menu.enabled(a.available)
+        }
+    }
+    parameters(h, mut menu)
+    cmds.pull_down(move menu)
+}
+pub enum DraftPick { Harness(str), Account(str, str), Parameter(client.models.OptionId, str) }
+
+fn Draft.pick(mut d: Draft, move pick: DraftPick) {
+    if !(d.catalog is .Ready { .. }) { return }
+    let .Ready { all, selected } = std.mem.replace(mut d.catalog, .Empty) else { return }
+    let index = selected
+    match pick {
+        .Harness(id) => index = all.find_index({ h => h.id == id }) ?? selected
+        .Account(harness, id) => {
+            if all[index].id == harness && all[index].accounts.any({ a => a.available && a.id == id }) {
+                all[index].account = .Some(id.clone())
+            }
+        }
+        .Parameter(key, value) => for opt in mut all[index].options {
+            if opt.id == key && offers(opt, value) { opt.current = value.clone() }
+        }
+    }
+    d.catalog = .Ready { all: move all, selected: index }
+}
+fn State.pick_draft(mut s: State, move pick: DraftPick) {
+    if !(s.picker is .Draft(_)) { return }
+    let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
+    d.pick(move pick)
+    s.picker = .Draft(move d)
+}
+
+/// Retargeting keeps only choices the new machine offers. Account ids are local to the machine.
+fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
+    let previous = s.selection()
+    if s.picker is .Draft(old) && old.target.machine != target.machine {
+        if previous is .Some(_) {
+            let .Some(choice) = std.mem.replace(mut previous, .None) else { return }
+            choice.harness_account_id = .None
+            previous = .Some(move choice)
+        }
+    }
+    s.picker = .Draft(Draft { target: move target, catalog: .Loading(id, move previous) })
+}
+fn Draft.receive(mut d: Draft, move all: Vec<client.models.Harness>) {
+    if all.is_empty() { d.catalog = .Empty; return }
+    let index = 0u64
+    if d.catalog is .Loading(_, .Some(last)) && all.find_index({ h => h.id == last.harness_id }) is .Some(i) {
+        index = i
+        if last.harness_account_id is .Some(id) && all[i].accounts.any({ a => a.available && a.id == id }) {
+            all[i].account = .Some(id.clone())
+        }
+        for opt in mut all[i].options {
+            let value = match opt.id {
+                .Mode => (last.mode_id ?? continue).clone()
+                .Config(key) => (last.config_selections.get(key) ?? continue).clone()
+            }
+            if offers(opt, value) { opt.current = value.clone() }
+        }
+    }
+    d.catalog = .Ready { all: move all, selected: index }
+}
+priv fn offers(opt: client.models.Parameter, value: str) -> bool {
+    for choice in opt.choices { if choice.value == value { return true } }
+    false
+}

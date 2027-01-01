@@ -114,7 +114,6 @@ priv fn Keeper.converse(keeper: Keeper, incoming: server.wire.Incoming, outgoing
 fn Keeper.greet(keeper: Keeper, outgoing: server.wire.Outgoing) needs { LinkHost } {
     outgoing.send(hello_message(server.db.new_id()))
     keeper.link.attach(outgoing.share())
-    if keeper.link.is_shut() || keeper.link.is_held() { outgoing.finish() }
 }
 
 priv fn Keeper.wait_for_exit(keeper: Keeper, pid: i32) needs { LinkHost } {
@@ -146,12 +145,7 @@ fn Keeper.reap(keeper: Keeper, runner: i32) needs { LinkHost } {
 
 priv fn new_state() -> State {
     State {
-        outgoing: Vec.new_linear<server.wire.Outgoing>(),
-        waiting: [],
-        is_ready: false,
-        is_closing: false,
-        is_held: false,
-        has_stopped: false,
+        connection: .Connecting { waiting: [] },
         generation: 1,
         next_id: 0,
         next_ref: 0,
@@ -165,17 +159,15 @@ priv fn new_state() -> State {
     }
 }
 
-priv fn Link.attach(link: Link, move outgoing: server.wire.Outgoing) { link.state.with_mutex({ mut state => state.outgoing.push_linear(move outgoing) }) }
+priv fn Link.attach(link: Link, move outgoing: server.wire.Outgoing) { link.state.with_mutex({ mut state => state.connection.attach(move outgoing) }) }
 
-fn Link.is_shut(link: Link) -> bool { link.state.with_mutex({ mut state => state.is_closing }) }
+fn Link.is_shut(link: Link) -> bool { link.state.with_mutex({ mut state => state.connection is .Shut }) }
 
 priv fn Link.lose(link: Link) needs { std.sys.Fs } {
     link.state.with_mutex({ mut state =>
-        state.is_ready = false
+        state.connection.on(.Lost)
         state.loaded = []
-        state.waiting = []
         for listener in state.frames { listener.lose() }
-        std.Vec.drain_with(std.mem.replace(mut state.outgoing, Vec.new_linear<server.wire.Outgoing>()), { move last => server.wire.Outgoing.close(move last) })
     })
     link.settle_older()
     link.state.with_mutex({ mut state => state.generation += 1 })

@@ -10,23 +10,15 @@ pub struct Job {
     pub output_path: str,
     pub running: Vec<str> = [],
     pub logs: Vec<str> = [],
-    pub state: str = RUNNING,
-    pub is_detached: bool = false,
-    pub is_collected: bool = false,
+    phase: Phase = .Foreground,
     pub progress: Option<str> = .None,
-    pub stop: Option<Stop> = .None,
-    pub finished_at: Option<str> = .None,
-    pub result: Option<server.values.Value> = .None,
-    pub error: Option<str> = .None,
     pub timeout_ms: u64,
     began_ns: u64,
-    ended_ns: Option<u64> = .None,
 }
 
 pub enum Stop { Cancelled, Expired, Withdrawn, TooMany { message: str } }
 
 pub const LONGEST_MS: u64 = 1800000
-const RUNNING: str = "running"
 priv const LONGEST_MINUTES: u64 = 30
 priv const LOG_TAIL: u64 = 20
 priv const NS_PER_MS: u64 = 1000000
@@ -41,9 +33,9 @@ pub fn Stop.message(stop: Stop) -> str {
     }
 }
 
-pub fn Job.is_running(job: Job) -> bool { job.state == RUNNING }
+pub fn Job.is_running(job: Job) -> bool { !(job.phase is .Finished { .. }) }
 
-pub fn Job.deadline_ns(job: Job) -> u64 { job.began_ns + (if job.is_detached { LONGEST_MS } else { job.timeout_ms }) * NS_PER_MS }
+pub fn Job.deadline_ns(job: Job) -> u64 { job.began_ns + (if job.is_detached() { LONGEST_MS } else { job.timeout_ms }) * NS_PER_MS }
 
 pub fn Job.running_tools(job: Job) -> Vec<str> {
     let names: Vec<str> = []
@@ -56,39 +48,32 @@ pub fn Job.shown(job: Job, now_ns: u64) -> server.values.Value {
         .with_text("jobId", job.id)
         .with_text("sessionId", job.chat)
         .with_text("description", job.description)
-        .with_text("state", job.state)
+        .with_text("state", job.state())
         .with_text("startedAt", job.started_at)
-        .with_some_text("finishedAt", job.finished_at)
+        .with_some_text("finishedAt", if job.phase is .Finished { end, .. } { .Some(end.at.clone()) } else { .None })
         .with_number("elapsedMs", job.elapsed_ms(now_ns))
         .with("running", server.values.texts(job.running_tools()))
         .with_some_text("progress", job.progress)
         .with("logs", server.values.texts(job.recent_logs()))
         .with_text("outputPath", job.output_path)
-        .with_some("result", job.result.clone())
-        .with_some_text("error", job.error)
+        .with_some("result", job.result())
+        .with_some_text("error", job.error())
 }
 
-pub fn Job.report_body(job: Job) -> str { 
-    if job.state != COMPLETED { return if job.error is .Some(problem) { problem.clone() } else { job.state.clone() } }
-    if job.result is .Some(value) { value.to_json() } else { "undefined" }
+pub fn Job.report_body(job: Job) -> str {
+    if job.error() is .Some(message) { return message }
+    if !job.completed() { return job.state() }
+    if job.result() is .Some(value) { value.to_json() } else { "undefined" }
 }
 
-fn Job.elapsed_ms(job: Job, now_ns: u64) -> u64 { (job.ended_ns ?? now_ns).saturating_sub(job.began_ns) / NS_PER_MS }
+fn Job.elapsed_ms(job: Job, now_ns: u64) -> u64 { (job.end_time() ?? now_ns).saturating_sub(job.began_ns) / NS_PER_MS }
 
 fn Job.finish(mut job: Job, value: Option<server.values.Value>, problem: Option<str>, now_ns: u64, now: str) {
-    let error: Option<str> = if job.stop is .Some(stop) { .Some(stop.message()) } else { problem.clone() }
-    job.ended_ns = .Some(now_ns)
-    job.finished_at = .Some(now.clone())
-    job.state = finished_state(job.stop, error)
-    if error is .None { job.result = value.clone() }
-    job.error = error
-}
-
-pub const COMPLETED: str = "completed"
-
-priv fn finished_state(stop: Option<Stop>, error: Option<str>) -> str {
-    if stop is .Some(.Cancelled) { return "cancelled" }
-    if error is .Some(_) { "failed" } else { COMPLETED.clone() }
+    let outcome: Outcome = match problem {
+        .Some(message) => .Failed { message: message.clone() },
+        .None => .Completed { value: value.clone() },
+    }
+    job.phase.on(.Finish { outcome, end: End { ns: now_ns, at: now.clone() } })
 }
 
 priv fn Job.recent_logs(job: Job) -> Vec<str> { job.logs[job.logs.len().saturating_sub(LOG_TAIL)..].to_vec() }

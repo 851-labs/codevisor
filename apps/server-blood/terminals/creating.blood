@@ -5,7 +5,7 @@ pub struct Start { pub call: u64, pub launch: ShellLaunch, pub purpose: Purpose,
 pub enum Purpose { Create { session: str, launch: Launch }, Restart { terminal: str } }
 
 pub fn Terminals.create(mut terminals: Terminals, request: u64, session: str, shell: ShellRequest, attach_only: bool) needs { TerminalHost } {
-    if terminals.list.any({ terminal => terminal.is_closing && terminal.session == session }) {
+    if terminals.list.any({ terminal => terminal.life.closing() && terminal.session == session }) {
         return terminals.refuse(request, "createTerminal", "Terminal is stopping")
     }
     if !shell.size.is_possible() { return terminals.refuse(request, "createTerminal", "Terminal dimensions must be positive") }
@@ -69,8 +69,7 @@ priv fn Terminals.start_shell(mut terminals: Terminals, start: Start) needs { Te
 
 priv fn Terminals.open(mut terminals: Terminals, session: str, launch: Launch, started: ShellLaunch, key: u64) -> str needs { TerminalHost } {
     let id = server.files.unique_name()
-    let terminal = Terminal.new(id, session, started.size, .Shell { key })
-    terminal.launch = .Some(launch.clone())
+    let terminal = Terminal.new(id, session, started.size, .Shell { key, local: Local { launch: launch.clone() } })
     terminal.resumes = Resumes.new(started.token.clone())
     terminals.list.push_linear(move terminal)
     terminals.sessions.insert(session.clone(), id.clone())
@@ -79,12 +78,11 @@ priv fn Terminals.open(mut terminals: Terminals, session: str, launch: Launch, s
 
 priv fn Terminals.adopt(mut terminals: Terminals, id: str, started: ShellLaunch, key: u64) needs { TerminalHost } {
     let .Some(at) = terminals.position(id) else { return }
-    let queued = terminals.list[at].host.clone()
-    terminals.list[at].host = .Shell { key }
-    terminals.list[at].restoring = .None
+    let queued = terminals.list[at].life.clone()
+    terminals.list[at].life.on(.Adopt { key })
     terminals.list[at].resumes = Resumes.new(started.token.clone())
     terminals.resize_host(at, terminals.list[at].sizes.current)
-    if queued is .Queued { typed } { if typed != "" { terminals.type_into(at, typed) } }
+    if queued is .Queued { typed, .. } { if typed != "" { terminals.type_into(at, typed) } }
 }
 
 priv fn Terminals.give_up(mut terminals: Terminals, start: Start, message: str) needs { TerminalHost } {

@@ -36,6 +36,8 @@ pub enum Msg {
     Wheel { page: WheelInput, wheel: kit.scroll.AreaWheel }
     /// The end came into view after something folded.
     ReachedEnd
+    /// The first visible line of a stationary page, before it wraps or receives media.
+    Reading { from: Anchor, line: ReadingLine }
     ScrollTo(ScrollTarget)
     /// Takes the scroll thumb `at` below its top, and pulls it to a share of its way.
     ThumbGrabbed { at: f32, share: f32, height: f32 }

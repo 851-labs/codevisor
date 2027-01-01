@@ -69,24 +69,23 @@ pub fn Board.note_ended(board: Board, id: str, tool: str) needs { std.sys.Fs } {
 }
 
 pub fn Board.stop_of(board: Board, id: str) -> Option<Stop> needs { std.sys.Clock } {
-    let now = std.sys.Clock.now()
+    board.stop_at(id, std.sys.Clock.now())
+}
+
+fn Board.stop_at(board: Board, id: str, now: u64) -> Option<Stop> {
     board.held.with_mutex({ mut jobs =>
         let .Some(job) = jobs.lookup(id) else { return Option<Stop>.None }
-        if job.stop is .Some(stop) { return .Some(stop.clone()) }
-        if !job.is_detached || now.saturating_sub(job.began_ns) < LONGEST_NS { return .None }
+        if job.stop_reason() is .Some(stop) { return .Some(stop.clone()) }
+        if !(job.phase is .Background) || now.saturating_sub(job.began_ns) < LONGEST_NS { return .None }
         let expired = job.clone()
-        expired.stop = .Some(.Expired)
+        expired.phase.on(.Stop { reason: .Expired })
         jobs.insert(id.clone(), expired)
         .Some(.Expired)
     })
 }
 
-pub fn Board.stop(board: Board, id: str, reason: Stop) needs { std.sys.Fs } {
-    board.change(id, { mut job => if job.is_running() && job.stop is .None { job.stop = .Some(reason.clone()) } })
-}
-
 pub fn Board.withdraw(board: Board, id: str) needs { std.sys.Fs } {
-    board.change(id, { mut job => if job.is_running() && !job.is_detached && job.stop is .None { job.stop = .Some(.Withdrawn) } })
+    board.change(id, { mut job => if job.phase is .Foreground { job.phase.on(.Stop { reason: .Withdrawn }) } })
 }
 
 pub fn Board.deadline_ns(board: Board, id: str) -> Option<u64> {
@@ -98,13 +97,13 @@ pub fn Board.let_go(board: Board, id: str) -> Yielded needs { std.sys.Clock, std
     board.held.with_mutex({ mut jobs =>
         let .Some(known) = jobs.lookup(id) else { return .Finished }
         let job = known.clone()
-        if !job.is_running() || job.stop is .Some(_) { return .Finished }
+        if !(job.phase is .Foreground) { return .Finished }
         if running_in(jobs, job.chat) >= MOST_RUNNING {
-            job.stop = .Some(.TooMany { message: limit_message(job) })
+            job.phase.on(.Stop { reason: .TooMany { message: limit_message(job) } })
             jobs.insert(id.clone(), job)
             return .Refused
         }
-        job.is_detached = true
+        job.phase.on(.Detach)
         job.write_down(job.history())
         let shown = job.shown(now)
         jobs.insert(id.clone(), job)
@@ -119,7 +118,7 @@ pub fn Board.settle(board: Board, id: str, value: Option<server.values.Value>, p
         let .Some(known) = jobs.lookup(id) else { return Option<Job>.None }
         let job = known.clone()
         job.finish(value, problem, now_ns, now)
-        if !job.is_detached {
+        if !job.is_detached() {
             let _ = jobs.remove(id)
             return .Some(job)
         }
@@ -136,7 +135,7 @@ pub fn Board.get(board: Board, id: str) -> Option<Job> needs { std.sys.Clock, st
 
 pub fn Board.list(board: Board, chat: str) -> Vec<Job> needs { std.sys.Clock, std.sys.Fs } {
     board.prune()
-    let found = board.held.with_mutex({ mut jobs => [job.clone() for job in jobs.values_view() if job.is_detached && job.chat == chat] })
+    let found = board.held.with_mutex({ mut jobs => [job.clone() for job in jobs.values_view() if job.is_detached() && job.chat == chat] })
     found.sort_by_key({ job => job.began_ns })
     found
 }
@@ -151,8 +150,7 @@ pub fn Board.wait(board: Board, id: str, patience_ms: u64, is_given_up: () -> bo
 
 pub fn Board.cancel(board: Board, id: str, is_given_up: () -> bool) -> Option<Job> needs { std.sys.Clock, std.sys.Fs } {
     board.change(id, { mut job =>
-        job.is_collected = true
-        if job.is_running() && job.stop is .None { job.stop = .Some(.Cancelled) }
+        job.phase.on(.Cancel)
     })
     while board.is_running(id) && !is_given_up() { std.sys.Clock.sleep(std.time.millis(LOOK_MS)) }
     board.collected(id)
@@ -163,22 +161,21 @@ pub fn Board.cancel_chat(board: Board, chat: str) {
         for id in [job.id.clone() for job in jobs.values_view() if job.chat == chat && job.is_running()] {
             let .Some(known) = jobs.lookup(id) else { continue }
             let job = known.clone()
-            job.is_collected = true
-            if job.stop is .None { job.stop = .Some(.Cancelled) }
+            job.phase.on(.Cancel)
             jobs.insert(id.clone(), job.clone())
         }
     })
 }
 
-pub fn Board.is_collected(board: Board, id: str) -> bool { board.held.with_mutex({ mut jobs => if jobs.lookup(id) is .Some(job) { job.is_collected } else { true } }) }
+pub fn Board.is_collected(board: Board, id: str) -> bool { board.held.with_mutex({ mut jobs => if jobs.lookup(id) is .Some(job) { job.is_collected() } else { true } }) }
 
 priv fn Board.collected(board: Board, id: str) -> Option<Job> {
     board.held.with_mutex({ mut jobs =>
         let .Some(known) = jobs.lookup(id) else { return Option<Job>.None }
-        if !known.is_detached { return .None }
+        if !known.is_detached() { return .None }
         let job = known.clone()
-        if job.is_running() || job.is_collected { return .Some(job) }
-        job.is_collected = true
+        if job.is_running() || job.is_collected() { return .Some(job) }
+        job.phase.on(.Collect)
         jobs.insert(id.clone(), job.clone())
         .Some(job)
     })
@@ -198,14 +195,14 @@ priv fn Board.change(board: Board, id: str, work: (mut Job) -> ()) {
 priv fn Board.prune(board: Board) needs { std.sys.Clock, std.sys.Fs } {
     let now = std.sys.Clock.now()
     let stale = board.held.with_mutex({ mut jobs =>
-        let old = [job.clone() for job in jobs.values_view() if now.saturating_sub(job.ended_ns ?? now) > KEPT_NS]
+        let old = [job.clone() for job in jobs.values_view() if now.saturating_sub(job.end_time() ?? now) > KEPT_NS]
         for job in old { let _ = jobs.remove(job.id) }
         old
     })
     for job in stale { server.files.remove_quietly(job.output_path) }
 }
 
-priv fn running_in(jobs: Map<str, Job>, chat: str) -> u64 { [job.id.clone() for job in jobs.values_view() if job.is_detached && job.chat == chat && job.is_running()].len() }
+priv fn running_in(jobs: Map<str, Job>, chat: str) -> u64 { [job.id.clone() for job in jobs.values_view() if job.is_detached() && job.chat == chat && job.is_running()].len() }
 
 priv fn limit_message(job: Job) -> str {
     "execute reached timeout_ms ${job.timeout_ms} ${still_running(job)}, and this session already has $MOST_RUNNING background jobs running, so it was stopped and its pending tool calls were cancelled. Check or cancel the running jobs with jobs.list() and jobs.cancel({ jobId })."

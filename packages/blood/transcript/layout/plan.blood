@@ -70,6 +70,7 @@ fn FrameLayout.new<Msg>(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cover: f3
         }
         .Row { row, within } => {
             let first = layout_row(mut v, s, plan.page_size, std.num.min(row, n - 1))
+            let within = first.reading_offset(s, within)
             // Rows that fold away above the window take it along no further than their end.
             first.y = 0.0 - if first.removed_rows.is_empty() { within } else { std.num.min(within, first.h) }
             plan.rows.push(move first)

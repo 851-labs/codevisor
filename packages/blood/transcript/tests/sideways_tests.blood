@@ -328,3 +328,47 @@ test "whatever fingers, momentum, widths and new words do, code moves no further
         if d.scene.wants_frame() { "it doesn't come to rest" } else { "" }
     }
 }
+
+/// Where one character of the answer ended up on screen, even after it wrapped differently.
+priv fn reading_line(mut d: kit.testing.TestWindow<ResizablePage, Msg>, byte: u32) -> f32 {
+    let plan = FrameLayout.new(mut d.scene.slab.v, d.page.view, d.page.w, H, 0.0, kit.Metrics {})
+    let y: f32 = -10000.0
+    for shown in plan.rows {
+        if shown.row != 20 { continue }
+        let c = kit.markdown.Caret { pos: kit.markdown.Pos { text_index: 20, byte } }
+        if shown.text_layout.line_of(shown.doc(d.page.view), c) is .Some(at) {
+            let b = shown.text_layout.texts[at.text]
+            y = shown.y + shown.gap_above + b.y + b.line_top(at.line)
+        }
+    }
+    plan.release(mut d.scene.slab.v)
+    y
+}
+
+test "the same words stay under the top edge when the column narrows and a picture loads" {
+    let text = std.text.repeat("A trail through the hills. ", 400)
+    let d = window_of(text)
+    let id = d.page.view.rows[20].id
+    d.page.view.scroll_to_row(id, -480.0)
+    d.redraw()
+    d.draw_frames(4)
+    let byte = {
+        let plan = FrameLayout.new(mut d.scene.slab.v, d.page.view, d.page.w, H, 0.0, kit.Metrics {})
+        let hit = plan.hit(mut d.scene.slab.v, d.page.view, plan.page_size.x, 0.0)
+        plan.release(mut d.scene.slab.v)
+        if hit is .Some(h) { h.pos.byte } else { 0u32 }
+    }
+    assert byte > 0
+    let before = reading_line(mut d, byte)
+    assert before > -30.0 && before <= 0.0
+    for width in [460.0f32, W, 510.0f32] {
+        d.page.w = width
+        d.redraw()
+        d.draw_frames(3)
+        assert reading_line(mut d, byte) == before
+    }
+    let picture = kit.images.Image { source: "hill", name: "Hill", width: 200, height: 100 }
+    d.page.view.rows[20].attachments.push(RowAttachment { name: "Hill", image: .Some(picture) })
+    d.redraw()
+    assert reading_line(mut d, byte) == before
+}

@@ -1,0 +1,91 @@
+namespace server.jobs
+
+enum Phase {
+    Foreground,
+    Background,
+    Stopping { reason: Stop, delivery: Delivery },
+    Finished { outcome: Outcome, end: End, delivery: Delivery },
+}
+
+enum Delivery { Inline, Notify, Collected }
+struct End { at: str, ns: u64 }
+enum Outcome { Completed { value: Option<server.values.Value> }, Failed { message: str }, Stopped { reason: Stop } }
+enum Change { Detach, Stop { reason: Stop }, Collect, Cancel, Finish { outcome: Outcome, end: End } }
+
+fn Phase.delivery(phase: Phase) -> Delivery {
+    match phase {
+        .Foreground => .Inline,
+        .Background => .Notify,
+        .Stopping { delivery, .. } | .Finished { delivery, .. } => delivery.clone(),
+    }
+}
+
+fn Phase.on(mut phase: Phase, change: Change) {
+    match change {
+        .Detach => if phase is .Foreground { phase = .Background },
+        .Stop { reason } => if phase is .Foreground || phase is .Background {
+            phase = .Stopping { reason: reason.clone(), delivery: phase.delivery() }
+        },
+        .Cancel => {
+            phase.on(.Stop { reason: .Cancelled })
+            phase.on(.Collect)
+        },
+        .Collect => match phase {
+            .Foreground | .Background => {},
+            .Stopping { reason, delivery } => if delivery is .Notify {
+                phase = .Stopping { reason: reason.clone(), delivery: .Collected }
+            },
+            .Finished { outcome, end, delivery } => if delivery is .Notify {
+                phase = .Finished { outcome: outcome.clone(), end: end.clone(), delivery: .Collected }
+            },
+        },
+        .Finish { outcome, end } => {
+            let final: Outcome = match phase {
+                .Stopping { reason, .. } => .Stopped { reason: reason.clone() },
+                .Foreground | .Background => outcome.clone(),
+                .Finished { .. } => return,
+            }
+            phase = .Finished { outcome: final, end: end.clone(), delivery: phase.delivery() }
+        },
+    }
+}
+
+pub fn Job.is_detached(job: Job) -> bool { !(job.phase.delivery() is .Inline) }
+fn Job.is_collected(job: Job) -> bool { job.phase.delivery() is .Collected }
+
+fn Job.stop_reason(job: Job) -> Option<Stop> {
+    match job.phase {
+        .Stopping { reason, .. } | .Finished { outcome: .Stopped { reason }, .. } => .Some(reason.clone()),
+        .Foreground | .Background | .Finished { outcome: .Completed { .. }, .. } | .Finished { outcome: .Failed { .. }, .. } => .None,
+    }
+}
+
+fn Job.end_time(job: Job) -> Option<u64> {
+    if job.phase is .Finished { end, .. } { .Some(end.ns) } else { .None }
+}
+
+pub fn Job.completed(job: Job) -> bool { job.phase is .Finished { outcome: .Completed { .. }, .. } }
+
+pub fn Job.state(job: Job) -> str {
+    match job.phase {
+        .Foreground | .Background | .Stopping { .. } => "running",
+        .Finished { outcome, .. } => match outcome {
+            .Completed { .. } => "completed",
+            .Failed { .. } => "failed",
+            .Stopped { reason } => if reason is .Cancelled { "cancelled" } else { "failed" },
+        },
+    }
+}
+
+fn Job.error(job: Job) -> Option<str> {
+    let .Finished { outcome, .. } = job.phase else { return .None }
+    match outcome {
+        .Completed { .. } => .None,
+        .Failed { message } => .Some(message.clone()),
+        .Stopped { reason } => .Some(reason.message()),
+    }
+}
+
+fn Job.result(job: Job) -> Option<server.values.Value> {
+    if job.phase is .Finished { outcome: .Completed { value }, .. } { value.clone() } else { .None }
+}
