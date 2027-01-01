@@ -173,3 +173,19 @@ test "Automatic receipt is a local choice scoped to one native grant" {
     send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
     assert !s.receive_copies
 }
+
+test "a hidden tab drops queued input and releases held keys and drags before control" {
+    let s = State.new()
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    s.held = [97]
+    s.pointer = .Here(20, 40, 1)
+    s.timing.upload(1)
+    send(mut s, .Send)
+    let batch = s.hidden_batch()
+    assert !batch.receipt && batch.requests.len() == 3
+    assert batch.requests[0] is .Key(97, false) && batch.requests[1] is .Pointer(0, 20, 40)
+    assert batch.requests[2] is .Release
+    assert !s.connection.accepts_input() && s.hidden_batch().requests.is_empty()
+    assert s.batch().receipt
+}

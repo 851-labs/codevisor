@@ -19,12 +19,20 @@ pub fn State.screen(s: State) -> Option<Screen> {
     }
     .Some(.Pane(s.pages[i].id().to_owned(), move tab, pane))
 }
+pub fn State.hidden_desktop(s: State, route: Screen) -> bool {
+    let .Pane(space, tab, pane) = route else { return false }
+    if s.desktop is .Some(_) || s.settings is .Some(_) || s.simulator is .Some(_) { return false }
+    let i = s.page_index() ?? return false
+    s.pages[i].id() == space && s.pages[i].hidden_desktop(tab, pane)
+}
+
 pub fn State.desktop_batch(mut s: State, route: Screen) -> Option<client.desktop.Batch> {
     if route is .Window(id) { return s.viewer_batch(id) }
     if route is .Preview(_) { return s.inspector.desktop_batch() }
-    if route is .Pane(_, _, pane) {
+    if route is .Pane(space, tab, pane) {
         let i = s.page_index() ?? return .None
-        return s.pages[i].desktop_batch(pane)
+        if s.pages[i].id() != space { return .None }
+        return s.pages[i].desktop_batch(tab, pane)
     }
     let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return .None }
     let batch = part.batch()
