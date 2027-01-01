@@ -8,15 +8,14 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
 - [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. (waits for app-life)
 - [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
-- [ ] (S) Include which optional features I had enabled without sending any of my settings text. (waits for client-settings)
-- [ ] (M) Include the version, build and update channel I was using, my operating system and its version, and my graphics hardware. Keep test builds out of customer reports.
-- [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable.
+- [ ] (M) Include the version, build and update channel I was using, my operating system and its version, and my graphics hardware. Keep test builds out of customer reports. (waits for the release owner and client-look)
+- [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable. (waits for client-settings to verify consent when the store cannot open)
 - [ ] (S) Report when a terminal cannot open. (waits for client-files)
-- [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
+- [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code. (waits for client-mac)
 - [ ] (M) On Linux ARM64, show where the installed app crashed. (waits for Linux ARM64 testing)
-- [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory.
+- [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory. (waits for Windows testing)
 - [ ] (M) On Mac and Windows, show support where a window stopped responding for five seconds. Leave an idle window alone. (waits for client-mac and Windows testing)
-- [ ] (M) Keep the trace readable if I install an update before reopening the app.
+- [ ] (M) Keep the trace readable if I install an update before reopening the app. (waits for updater and release symbols)
 - [ ] (S) Report a failure to relaunch after an update. (waits for updater)
 - [ ] (S) After a crash in the installed app, let support see the right version and readable functions in Sentry. (waits for the release owner)
 
@@ -29,6 +28,12 @@ A missing or unreadable store must leave the reporter off. The default value dis
 General uses Swift’s two switch titles and order. The sample starts with both switches off, as in the Swift pictures. The footer lists the excluded content but omits the account-wide promise until remote changes are honored.
 
 Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest timestamp so an existing opt-out wins. `ErrorReporter.swift` suppresses a repeated error, keeps at most three entries and dismisses errors after ten seconds. `ReportedError.swift` separates expected interruptions from failures. `Diagnostics.swift` names the storage, terminal and relaunch errors. The Swift SDK disables automatic hang tracking. Blood adds a five-second window check to diagnose stalls without collecting input.
+
+## Optional features
+
+Freeze the six Swift feature choices with the last actions. The pending file holds a number from 0 to 63. Bits from low to high stand for Connected Agents, Developer Mode, Feed, iOS Distribution, the Sentry plugin and Voice. Older records default to zero. A higher bit invalidates the report. Build the sorted `feature_flags` and individual `flag_` tags from this list alone, never from a saved or synced key. The recording uses this window’s choices. Account-wide updates still depend on settings sync.
+
+On Linux, a scratch profile enabled Developer Mode and Feed and included an unknown key. The recording held 6. Turning both choices off before restart still produced exactly those two names on the crash. The unknown key stayed local.
 
 ## Failed writes
 

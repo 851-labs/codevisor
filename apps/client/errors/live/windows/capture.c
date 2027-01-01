@@ -10,6 +10,7 @@ static HANDLE pending = INVALID_HANDLE_VALUE;
 static LPTOP_LEVEL_EXCEPTION_FILTER previous;
 static wchar_t file[32768];
 static LONG64 steps;
+static LONG flags;
 static uint64_t build;
 static HANDLE window, timer;
 
@@ -44,7 +45,7 @@ static size_t trace(char record[1024], CONTEXT context, unsigned kind) {
 #endif
         }
     }
-    return encode(record, kind, build, InterlockedCompareExchange64(&steps, 0, 0), frames, count);
+    return encode(record, kind, build, InterlockedCompareExchange64(&steps, 0, 0), InterlockedCompareExchange(&flags, 0, 0), frames, count);
 }
 uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
     if (room < 1024 || pending == INVALID_HANDLE_VALUE) return 0;
@@ -69,6 +70,9 @@ void cv_report_fault(uint8_t kind) {
     CONTEXT context;
     RtlCaptureContext(&context);
     save(context, kind);
+}
+void cv_report_flags(uint8_t value) {
+    InterlockedExchange(&flags, value);
 }
 void cv_report_note(uint8_t step) {
     if (step > 0 && step <= 36)
@@ -122,6 +126,7 @@ void cv_report_stop(void) {
         DeleteFileW(file);
     }
     InterlockedExchange64(&steps, 0);
+    cv_report_flags(0);
 }
 uint64_t cv_report_symbol(uint32_t pc, char *out, size_t room) {
     HANDLE process = GetCurrentProcess();

@@ -18,6 +18,7 @@
 
 static _Atomic int pending = -1;
 static _Atomic uint64_t steps;
+static _Atomic uint8_t flags;
 static uint64_t build;
 static uintptr_t base, first, last;
 static char file[PATH_MAX];
@@ -39,7 +40,7 @@ static size_t trace(char record[1024], unsigned kind, uintptr_t pc, uintptr_t fp
         fp = pair[0];
         pc = (pair[1] & 0x0000ffffffffffffULL) - 1;
     }
-    return encode(record, kind, build, atomic_load(&steps), frames, count);
+    return encode(record, kind, build, atomic_load(&steps), atomic_load(&flags), frames, count);
 }
 uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
     if (room < 1024 || atomic_load(&pending) < 0) return 0;
@@ -64,6 +65,9 @@ static void capture(int number, siginfo_t *info, void *opaque) {
     save(4, context->uc_mcontext->__ss.__rip, context->uc_mcontext->__ss.__rbp);
 #endif
     raise(number);
+}
+void cv_report_flags(uint8_t value) {
+    atomic_store(&flags, value);
 }
 void cv_report_note(uint8_t step) {
     if (atomic_load(&pending) >= 0 && step >= 1 && step <= 36)
@@ -117,6 +121,7 @@ void cv_report_stop(void) {
         close(fd);
     }
     atomic_store(&steps, 0);
+    cv_report_flags(0);
 }
 int cv_report_start(const char *path, size_t length, uint64_t number) {
     if (installed || !number || !length || length >= sizeof file || memchr(path, 0, length)) return 0;
