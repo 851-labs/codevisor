@@ -11,6 +11,7 @@ pub enum TurnError {
     Forbidden { message: str, retry: Retry },
     Unclassified { message: str, retry: Retry },
     HarnessFailed { message: str, retry: Retry },
+    Refused { message: str },
 }
 
 enum Retry { Allowed, Never }
@@ -18,7 +19,7 @@ enum Retry { Allowed, Never }
 fn TurnError.message(error: TurnError) -> str {
     match error {
         .SignedOut => SIGNED_OUT.clone(),
-        .UsageLimit { message } | .Forbidden { message, .. } | .Unclassified { message, .. } | .HarnessFailed { message, .. } => message.clone(),
+        .UsageLimit { message } | .Forbidden { message, .. } | .Unclassified { message, .. } | .HarnessFailed { message, .. } | .Refused { message } => message.clone(),
     }
 }
 
@@ -35,6 +36,7 @@ fn TurnError.describe(error: TurnError, move event: server.values.Value, limits:
             shown = shown.with_text("stopKind", "harnessFailed")
             retry.clone()
         },
+        .Refused { .. } => return shown.with_text("stopKind", server.harness.REFUSED),
         .Unclassified { retry, .. } => retry.clone(),
     }
     if retry is .Allowed { shown.with_flag("retryable", true) } else { shown }

@@ -80,12 +80,12 @@ impl std.Json for PluginSetupRequestAuth {
     @std.Json(omit_empty: true) pub note: Option<str> = .None
 }
 
-@derive(Eq, Show) pub enum TurnStopKind { UsageLimit, AuthRequired, Forbidden, HarnessFailed, NotInstalled, Interrupted, PausedForUpdate, Unrecognized(str) }
+@derive(Eq, Show) pub enum TurnStopKind { UsageLimit, AuthRequired, Forbidden, HarnessFailed, Refused, NotInstalled, Interrupted, PausedForUpdate, Unrecognized(str) }
 pub fn TurnStopKind.text(x: TurnStopKind) -> str {
-    match x { .UsageLimit => "usageLimit", .AuthRequired => "authRequired", .Forbidden => "forbidden", .HarnessFailed => "harnessFailed", .NotInstalled => "notInstalled", .Interrupted => "interrupted", .PausedForUpdate => "pausedForUpdate", .Unrecognized(text) => text.clone() }
+    match x { .UsageLimit => "usageLimit", .AuthRequired => "authRequired", .Forbidden => "forbidden", .HarnessFailed => "harnessFailed", .Refused => "refused", .NotInstalled => "notInstalled", .Interrupted => "interrupted", .PausedForUpdate => "pausedForUpdate", .Unrecognized(text) => text.clone() }
 }
 pub fn TurnStopKind.from_text(text: str) -> TurnStopKind {
-    match text { "usageLimit" => .UsageLimit, "authRequired" => .AuthRequired, "forbidden" => .Forbidden, "harnessFailed" => .HarnessFailed, "notInstalled" => .NotInstalled, "interrupted" => .Interrupted, "pausedForUpdate" => .PausedForUpdate, _ => .Unrecognized(text.clone()) }
+    match text { "usageLimit" => .UsageLimit, "authRequired" => .AuthRequired, "forbidden" => .Forbidden, "harnessFailed" => .HarnessFailed, "refused" => .Refused, "notInstalled" => .NotInstalled, "interrupted" => .Interrupted, "pausedForUpdate" => .PausedForUpdate, _ => .Unrecognized(text.clone()) }
 }
 impl std.Json for TurnStopKind {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }

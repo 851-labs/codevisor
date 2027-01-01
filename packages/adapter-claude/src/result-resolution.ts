@@ -193,7 +193,13 @@ const terminalResolution = (
 ): TurnResolution => {
   if (subtype === "success" && !transient) {
     const stopDetail = successStopDetail(stopReasonRaw, truncated)
-    return { kind: "end", stopReason: "end_turn", stopDetail }
+    const isRefusal = stopReasonRaw === "refusal"
+    return {
+      kind: "end",
+      stopReason: "end_turn",
+      stopDetail,
+      ...(isRefusal ? { stopKind: "refused" } : {})
+    }
   }
   return {
     kind: "end",

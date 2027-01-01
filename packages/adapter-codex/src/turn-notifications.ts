@@ -168,17 +168,14 @@ const announceTurnEnd = (session: CodexSession, ending: TurnEnding): Promise<voi
 const classifiedFailure = (ending: TurnEnding, error: TurnError): TurnError => {
   if (!unclassifiedFailure(ending, error)) return error
 
-  return { ...error, stopKind: "harnessFailed" }
+  return { ...error, stopKind: isProviderRefusal(error.message) ? "refused" : "harnessFailed" }
 }
 
 const unclassifiedFailure = (
   ending: TurnEnding,
   error: TurnError
 ): error is NonNullable<TurnError> =>
-  error !== undefined &&
-  error.stopKind === undefined &&
-  ending.stopReason === "end_turn" &&
-  !isProviderRefusal(error.message)
+  error !== undefined && error.stopKind === undefined && ending.stopReason === "end_turn"
 
 const emitTurnEnded = async (
   session: CodexSession,

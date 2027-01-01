@@ -160,8 +160,8 @@ priv fn Session.checked_error(session: Session, ending: Ending) -> Option<TurnEr
 
 priv fn Ending.classified(ending: Ending, error: Option<TurnError>) -> Option<TurnError> {
     let known = error.clone()?
-    if known is .Unclassified { message, retry } && !ending.outcome.cancelled() && !server.harness.is_refusal(message) {
-        return .Some(.HarnessFailed { message: message.clone(), retry: retry.clone() })
+    if known is .Unclassified { message, retry } && !ending.outcome.cancelled() {
+        return .Some(if server.harness.is_refusal(message) { .Refused { message: message.clone() } } else { .HarnessFailed { message: message.clone(), retry: retry.clone() } })
     }
     .Some(known)
 }

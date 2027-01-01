@@ -44,7 +44,10 @@ priv fn State.recovery(state: State, progress: Progress, kind: str, stop: str) -
     if is_passing && progress.retries < MOST_RETRIES {
         return .Retry { after_ms: pause_before(progress.retries), attempt: progress.retries + 1 }
     }
-    if kind == "success" && !is_passing { return .End { reason: "end_turn", more: server.values.object().with_some_text("stopDetail", success_detail(stop, is_cut_off)) } }
+    if kind == "success" && !is_passing {
+        let more = server.values.object().with_some_text("stopDetail", success_detail(stop, is_cut_off))
+        return .End { reason: "end_turn", more: if stop == "refusal" { more.with_text("stopKind", server.harness.REFUSED) } else { more } }
+    }
     let detail: Option<str> = if is_passing { progress.last_error.clone() } else { .None }
     let more = server.values.object().with_text("stopDetail", detail ?? ending_text(kind, fault))
     if is_passing { more.put("retryable", server.values.flag(true)) }

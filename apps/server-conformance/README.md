@@ -106,7 +106,7 @@ Where the TypeScript server is wrong and Blood is right:
   started. Both say plainly when the agent isn't installed (`routes/missing-harness`), and neither
   reports it as an error.
 
-When a provider refuses a prompt, both servers end the turn normally, show the provider's own words and
+When a provider refuses a prompt, both servers end the turn with `stopKind: "refused"`, show its words and
 report nothing (`runner/codex-work.test.mjs`, "explains failed turns").
 
 The kits import the server's and the packages' TypeScript by name, as `@codevisor/runner/src/…`.
