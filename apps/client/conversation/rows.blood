@@ -29,7 +29,10 @@ fn rows_of(c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>) -> Vec<
             continue
         }
         match item {
-            .Prompt(p) => out.push(.Changed(prompt_row(p)))
+            .Prompt(p) => {
+                if p.more is .Some(source) { out.push(.Changed(message_control(source, bodies))) }
+                out.push(.Changed(prompt_row(p, bodies)))
+            }
             .Turn(t) => { for row in move turn_rows(t, bodies) { out.push(.Changed(move row)) } }
         }
     }
@@ -44,6 +47,7 @@ fn rows_of(c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>) -> Vec<
 /// Keep the ids alone. In particular, never parse the notes of old turns for a new token.
 priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if item is .Prompt(p) {
+        if p.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
         out.push(.Unchanged(row_id(p.id, "prompt")))
         return
     }
@@ -52,6 +56,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
         let n = t.parts.len()
         if n > 0 && t.parts[n - 1] is .Said(last) {
+            if last.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
             out.push(.Unchanged(message_row_id(t.id, last.id)))
             out.push(.Unchanged(row_id(t.id, "actions")))
         }
@@ -59,7 +64,10 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     }
     for part in t.parts {
         let id = match part {
-            .Said(m) => message_row_id(t.id, m.id)
+            .Said(m) => {
+                if m.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
+                message_row_id(t.id, m.id)
+            }
             .Did(step) => row_id(t.id, "tool ${step.id}")
         }
         out.push(.Unchanged(id))
@@ -71,8 +79,11 @@ priv fn shows_work(t: client.chats.Turn, seconds: u64) -> bool {
     seconds > 0 || !(t.details is .Here) || t.parts.len() > 1 || t.parts.len() == 1 && t.parts[0] is .Did(_)
 }
 
-priv fn prompt_row(p: client.chats.Prompt) -> transcript.Row {
-    transcript.Row.prompt(p.text).with_id(row_id(p.id, "prompt"))
+priv fn message_control(source: client.chats.Body, bodies: Vec<Reading>) -> transcript.Row {
+    transcript.Row.work(message_disclosure(source, bodies)).with_id(body_id(source))
+}
+priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>) -> transcript.Row {
+    transcript.Row.prompt(message_text(p.text, p.more, bodies).to_owned()).with_id(row_id(p.id, "prompt"))
 }
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
 priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>) -> Vec<transcript.Row> {
@@ -81,8 +92,10 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>) -> Vec<transcript.
     if t.progress is .Ended { seconds } {
         if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
         if n > 0 && t.parts[n - 1] is .Said(last) {
-            out.push(transcript.Row.reply(last.text).with_id(message_row_id(t.id, last.id)))
-            let actions = transcript.Row.actions(last.text)
+            if last.more is .Some(source) { out.push(message_control(source, bodies)) }
+            let text = message_text(last.text, last.more, bodies).to_owned()
+            out.push(transcript.Row.reply(text).with_id(message_row_id(t.id, last.id)))
+            let actions = transcript.Row.actions(text)
             actions.can_speak = false
             out.push(actions.with_id(row_id(t.id, "actions")))
         }
@@ -96,7 +109,9 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>) -> Vec<transcript.
             continue
         }
         let .Said(m) = t.parts[i] else { continue }
-        let row = transcript.Row.reply(m.text).with_id(message_row_id(t.id, m.id))
+        if m.more is .Some(source) { out.push(message_control(source, bodies)) }
+        let text = message_text(m.text, m.more, bodies).to_owned()
+        let row = transcript.Row.reply(text).with_id(message_row_id(t.id, m.id))
         out.push(if is_writing && i == n - 1 { row.streaming() } else { move row })
     }
     match t.progress {
@@ -125,7 +140,9 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
     for part in t.parts[..earlier] {
         if part is .Did(step) { notes.push(tool_step(t.id, step, bodies)) }
         if part is .Said(m) {
-            notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: m.text.clone() })
+            if m.more is .Some(source) { notes.push(message_disclosure(source, bodies)) }
+            let text = message_text(m.text, m.more, bodies).to_owned()
+            notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: move text })
         }
     }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
@@ -154,7 +171,7 @@ priv fn first_line(text: str) -> str { text[..text.find("\n") ?? text.len()].clo
 priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool) -> Vec<transcript.Row> {
     let id = row_id(w.prompt.id, "stage")
     let out: Vec<transcript.Row> = []
-    if !shown { out.push(prompt_row(w.prompt)) }
+    if !shown { out.push(prompt_row(w.prompt, [])) }
     match w.stage {
         .Sending => {}
         .Queued => out.push(transcript.Row.note("Queued").with_id(id))

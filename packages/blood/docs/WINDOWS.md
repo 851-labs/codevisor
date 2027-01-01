@@ -72,6 +72,10 @@ client job runs the comparison after the renderer test. Changed or removed pictu
 It then keeps them as the artifact `client-pictures-windows`, so you can look at them without a PC.
 The shared picture tool lists new scenes for review.
 
+The approved set uses the Windows 11 generation of Segoe UI Emoji, also on the Server 2025
+runner. Server 2022 has older glyphs with black outlines and different advances. A single
+hand can shift the rest of a line. Compare on the same OS generation before approving.
+
 ### First full-size review
 
 These observations cover both light and dark at 1280 × 820, or 600 × 820 for the drawer.
@@ -209,6 +213,13 @@ the renderer on WARP to compile stages. Subsequent builds reuse a static library
 `build/windows-shaders` keyed by architecture and source. Without a matching cache or
 native Rust toolchain the script warns and uses stock wgpu. Direct Blood builds also use
 stock wgpu. The installed executable needs none of these build tools.
+
+The baker and client select FXC explicitly for Direct3D 12. Check for WARP and
+`d3dcompiler_47.dll` if device creation fails. Leaving compiler selection on automatic
+lets wgpu choose DXC when the SDK places `dxcompiler.dll` on PATH. The pipelines then
+succeed without calling the FXC recorder. On the original failing revision, adding the
+SDK bin directory to PATH took the stage count from 25 to zero. With explicit selection
+both builds emitted the same 25 bytecode files, byte for byte.
 
 ## First command palette
 

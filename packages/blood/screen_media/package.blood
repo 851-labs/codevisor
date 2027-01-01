@@ -1,0 +1,2 @@
+/// Tool: Codevisor screen sharing v2 media carried by the native channel.
+Package { name: "screen_media", caps: [] }

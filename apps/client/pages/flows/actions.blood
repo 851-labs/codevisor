@@ -1,0 +1,174 @@
+/// Client control resolves IDs before changing anything. Background requests preserve
+/// the focused leaf in each tab and follow the current leaf if it moved across tabs.
+namespace client.pages
+
+pub enum LayoutAction {
+    NewTab, Split(str, kit.dock.Side), Move(str, str, kit.dock.Side), Detach(str)
+    Resize(str, Vec<i64>, Vec<f64>, Vec<Vec<str>>), ReorderTabs(Vec<str>)
+}
+
+@derive(Copy, Eq, Show) pub enum LayoutError {
+    MissingLeaf, CannotSplit, MissingTarget, InvalidTarget, CannotMove, CannotSplitTarget
+    MissingTab, StaleSplit, InvalidFractions, InvalidOrder
+}
+
+pub fn LayoutError.message(e: LayoutError) -> str {
+    match e {
+        .MissingLeaf => "Source leaf is unavailable"
+        .CannotSplit => "Cannot split this pane"
+        .MissingTarget => "Target leaf is unavailable"
+        .InvalidTarget => "Choose a different docked leaf"
+        .CannotMove => "Cannot move this pane there"
+        .CannotSplitTarget => "Cannot split the target"
+        .MissingTab => "Tab is unavailable"
+        .StaleSplit => "Split changed or is unavailable. Read client context again."
+        .InvalidFractions => "Fractions must match the children, be positive and sum to one"
+        .InvalidOrder => "Supply every current tab ID exactly once"
+    }
+}
+
+priv fn State.find_leaf(s: State, key: str) -> Option<(u64, u64)> {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].leaves.find_index({ l => l.wire_id == key }) is .Some(j) { return .Some((i, j)) }
+    }
+    .None
+}
+
+priv fn State.append_blank(mut s: State) {
+    s.opened += 1
+    let id = client.workspaces.TabId { text: "new-${s.opened}" }
+    s.selected = s.tabs.len()
+    s.tabs.push(Tab.new(id, NEW_TAB_TITLE, .Empty))
+}
+
+priv fn State.split_at(
+    mut s: State, i: u64, j: u64, side: kit.dock.Side, now: u64
+) -> Option<kit.dock.PaneId> {
+    let own = s.tabs[i].leaves[j].pane
+    let trial = s.tabs[i].panes.tree.clone()
+    if trial.is_hidden(own) { return .None }
+    let pane = trial.split(own, side)?
+    if !s.tabs[i].panes.accepts_tree(trial) { return .None }
+    s.tabs[i].panes.change(now) { mut tree => tree = trial.clone() }
+    s.tabs[i].lifetime = .Permanent
+    .Some(pane)
+}
+
+/// A transfer keeps the same controller. It is neither a server close nor an entry in Reopen.
+priv fn State.transfer(mut s: State, i: u64, j: u64, to: u64, pane: kit.dock.PaneId, now: u64) {
+    let leaf = s.tabs[i].leaves.remove(j) catch { std.NotFound => return }
+    let previous = leaf.pane
+    if leaf.address is .None { leaf.address = .Some((s.tabs[i].id.text.clone(), previous)) }
+    for k in 0..s.touched.len() {
+        if s.touched[k].0 == s.tabs[i].id.text && s.touched[k].1 == previous {
+            s.touched[k] = (s.tabs[to].id.text.clone(), pane)
+        }
+    }
+    leaf.pane = pane
+    s.tabs[to].leaves.push(move leaf)
+    s.selected = to
+    if s.tabs[i].leaves.is_empty() {
+        let _ = s.tabs.remove(i) catch { std.NotFound => return }
+        if i < to { s.selected -= 1 }
+    } else {
+        let _ = s.tabs[i].panes.change(now) { mut tree => tree.close(previous) }
+    }
+}
+
+priv fn State.reorder_all(mut s: State, ids: Vec<str>) -> bool {
+    if ids.len() != s.tabs.len() { return false }
+    let seen: Set<str> = Set.new()
+    for id in ids { if !seen.insert(id.clone()) || s.index_of(id) is .None { return false } }
+    let active = s.selected_id().to_owned()
+    for i in 0..ids.len() {
+        let at = s.index_of(ids[i]) ?? return false
+        if at != i {
+            kit.reorder.move_item(mut s.tabs, at, i)
+            s.publish_move(i)
+        }
+    }
+    s.selected = s.index_of(active) ?? 0
+    true
+}
+
+priv fn State.change_layout(mut s: State, a: LayoutAction, now: u64) -> Result<(), LayoutError> {
+    match a {
+        .NewTab => s.append_blank()
+        .Split(id, side) => {
+            let (i, j) = s.find_leaf(id) ?? return .Err(.MissingLeaf)
+            let pane = s.split_at(i, j, side, now) ?? return .Err(.CannotSplit)
+            let key = leaf_key(s.tabs[i].id.text, pane)
+            s.tabs[i].leaves.push(Leaf {
+                wire_id: key, pane, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty)
+            })
+            s.selected = i
+        }
+        .Detach(id) => {
+            let (i, j) = s.find_leaf(id) ?? return .Err(.MissingLeaf)
+            if s.tabs[i].leaves.len() == 1 { s.selected = i; return .Ok(()) }
+            s.append_blank()
+            let to = s.selected
+            let pane = s.tabs[to].panes.focused()
+            s.tabs[to].leaves.clear()
+            s.transfer(i, j, to, pane, now)
+            s.publish_move(s.selected)
+        }
+        .Move(id, target, side) => {
+            let (i, j) = s.find_leaf(id) ?? return .Err(.MissingLeaf)
+            let (to, at) = s.find_leaf(target) ?? return .Err(.MissingTarget)
+            let own = s.tabs[i].leaves[j].pane
+            if id == target || s.tabs[i].panes.tree.is_hidden(own) { return .Err(.InvalidTarget) }
+            if i == to {
+                let other = s.tabs[i].leaves[at].pane
+                let trial = s.tabs[i].panes.tree.clone()
+                if !trial.move_beside(own, other, side) || !s.tabs[i].panes.accepts_tree(trial) {
+                    return .Err(.CannotMove)
+                }
+                s.tabs[i].panes.change(now) { mut tree => tree = trial.clone() }
+                s.selected = i
+            } else {
+                let pane = s.split_at(to, at, side, now) ?? return .Err(.CannotSplitTarget)
+                s.transfer(i, j, to, pane, now)
+            }
+        }
+        .Resize(id, path, fractions, expected) => {
+            let i = s.index_of(id) ?? return .Err(.MissingTab)
+            let snapshot = s.layout_snapshot()
+            if !snapshot.tabs[i].splits.any({ b => b.branch_path == path && b.children == expected }) {
+                return .Err(.StaleSplit)
+            }
+            let valid = s.tabs[i].panes.change(now) { mut tree => tree.set_shares(path, fractions) }
+            if !valid { return .Err(.InvalidFractions) }
+        }
+        .ReorderTabs(ids) => if !s.reorder_all(ids) { return .Err(.InvalidOrder) }
+    }
+    .Ok(())
+}
+
+pub fn State.apply_layout(
+    mut s: State, move action: LayoutAction, focus: bool, mut cmds: ui.Cmds<Msg>
+) -> Result<(), LayoutError> {
+    let previous = [(t.id.text.clone(), t.leaves[t.focused_leaf()].wire_id.clone()) for t in s.tabs]
+    let selected = s.selected
+    let activate = focus && match action {
+        .Resize(_, _, _, _) | .ReorderTabs(_) => false
+        .NewTab | .Split(_, _) | .Move(_, _, _) | .Detach(_) => true
+    }
+    if s.change_layout(action, cmds.now()) is .Err(reason) { return .Err(reason) }
+    if !activate {
+        for (tab, leaf) in previous {
+            let i = s.index_of(tab) ?? continue
+            let j = s.tabs[i].leaves.find_index({ l => l.wire_id == leaf }) ?? continue
+            let pane = s.tabs[i].leaves[j].pane
+            let _ = s.tabs[i].panes.tree.focus_on(pane)
+        }
+        if s.find_leaf(previous[selected].1) is .Some((i, j)) {
+            s.selected = i
+            let pane = s.tabs[i].leaves[j].pane
+            let _ = s.tabs[i].panes.tree.focus_on(pane)
+        }
+    }
+    s.refresh_strip()
+    if activate { s.enter(mut cmds) }
+    .Ok(())
+}

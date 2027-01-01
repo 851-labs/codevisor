@@ -32,20 +32,34 @@ fn Board.drop(board: Board, record: Record) {
     })
 }
 
-fn Board.change(board: Board, key: str, work: (mut Copy) -> ()) {
+fn Board.change(board: Board, key: str, mirror: str, work: (mut Copy) -> ()) {
     board.held.with_mutex({ mut copies =>
         let .Some(known) = copies.lookup(key) else { return () }
+        if known.record.mirror != mirror { return () }
         let copy = known.clone()
         work(mut copy)
         copies.insert(key.clone(), copy)
     })
 }
 
-fn Board.want_pass(board: Board, key: str) -> u64 {
-    let wanted: u64 = 0
-    board.change(key, { mut copy =>
-        copy.wanted = std.num.max(copy.wanted, copy.begun + 1)
-        wanted = copy.begun + 1
+fn Board.want_pass(board: Board, key: str) -> Option<Ticket> {
+    board.held.with_mutex({ mut copies =>
+        let .Some(known) = copies.lookup(key) else { return Option<Ticket>.None }
+        let copy = known.clone()
+        let ticket = copy.pass.ticket(copy.record.mirror)
+        copy.pass.on(.Request)
+        copies.insert(key.clone(), copy)
+        .Some(ticket)
     })
-    wanted
+}
+
+fn Board.claim_saved(board: Board, record: Record, save: () -> Result<(), server.thrown.Thrown>) -> bool fails { server.thrown.Thrown } {
+    if !board.claim(record) { return false }
+    match save() {
+        .Ok(_) => true,
+        .Err(error) => {
+            board.drop(record)
+            fail error.clone()
+        },
+    }
 }

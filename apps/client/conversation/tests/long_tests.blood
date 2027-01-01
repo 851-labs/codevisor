@@ -1,0 +1,32 @@
+namespace client.conversation
+
+test "a prompt and an answer load full text by row and release it on collapse" {
+    provide { client.samples.Chats, client.samples.Bodies } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let machine = client.workspaces.MachineId { text: "laptop" }
+        for prompt in [true, false] {
+            let resource = client.chats.Body { item: "t", key: "message:m", field: "text", bytes: 106, revision: 1 }
+            let item: client.chats.Item = if prompt {
+                .Prompt(client.chats.Prompt { id: "p", text: "Cache", more: .Some(resource.clone()) })
+            } else {
+                .Turn(client.chats.Turn { id: "t", progress: .Ended { seconds: 0 }, parts: [
+                    .Said(client.chats.Message { id: "m", text: "Cache", more: .Some(resource.clone()) })
+                ] })
+            }
+            say(mut d, .Whole(client.chats.Chat { items: [move item] }))
+            d.advance_ms(1000)
+            d.press_with_keyboard("Show full message")
+            for _ in 0..2 {
+                let .Some(m) = d.page.state.ask_body(machine) else { assert false; return }
+                d.send_msg(m)
+                for e in move client.chats.Bodies.take_events() { d.send_msg(.Body(move e)) }
+                d.advance_ms(500)
+            }
+            assert d.page.state.transcript.row_texts()[1].starts_with("Cache miss. Expected")
+            d.click("Show less")
+            d.advance_ms(500)
+            assert d.page.state.bodies.is_empty()
+            assert d.page.state.transcript.row_texts()[1] == "Cache"
+        }
+    }
+}

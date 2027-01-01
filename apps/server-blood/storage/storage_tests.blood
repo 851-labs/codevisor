@@ -10,7 +10,7 @@ priv struct Desk { folder: str, root: str, disk: str }
 
 priv fn new_desk() -> Desk needs { std.sys.Fs, std.sys.Random, std.sys.ProcSys } fails { server.thrown.Thrown } {
     let folder = server.files.canonical(server.files.make_temporary_folder("codevisor-storage-")?)?
-    let desk = Desk { root: "$folder/home/codevisor", disk: "$folder/disk/codevisor", folder }
+    let desk = Desk { root: server.files.join(folder, "home/codevisor"), disk: server.files.join(folder, "disk/codevisor"), folder }
     server.files.create_folders(desk.root)?
     server.files.create_folders("${desk.folder}/disk")?
     server.files.write_text("${desk.root}/file", "content")?
@@ -110,8 +110,13 @@ test "copies contents, links, permissions and times, and only what changed" {
         let copied = server.files.item_info("${desk.disk}/bin/run")?
         assert copied.mode == original.mode
         assert copied.modified.ns == original.modified.ns
-        assert copied.nlink == 2
-        assert std.sys.Fs.read_link("${desk.disk}/shortcut")? == "bin/run"
+        if std.os.target() == .Windows {
+            assert copied.nlink == 3
+            assert server.files.item_info("${desk.disk}/shortcut")?.file_id() == copied.file_id()
+        } else {
+            assert copied.nlink == 2
+            assert std.sys.Fs.read_link("${desk.disk}/shortcut")? == "bin/run"
+        }
         assert server.files.item_info("${desk.disk}/locked")?.mode == server.files.item_info("${desk.root}/locked")?.mode
 
         server.files.write_text("${desk.disk}/extra", "gone")?
@@ -122,7 +127,8 @@ test "copies contents, links, permissions and times, and only what changed" {
         assert server.files.text_of("${desk.disk}/file")? == "CONTENT"
         let _ = copy_tree(CopyRequest { source: desk.root.clone(), destination: desk.disk.clone(), trust_before: .Some(0.0) }, { bytes => })?
         assert server.files.text_of("${desk.disk}/file")? == "content"
-        assert tree_bytes(desk.root, { bytes => })? == 7 + 10 + 7 + 4
+        let shortcut_bytes: u64 = if std.os.target() == .Windows { 0 } else { 7 }
+        assert tree_bytes(desk.root, { bytes => })? == 7 + 10 + shortcut_bytes + 4
         remove_everything(desk.disk)?
         assert !server.files.exists_itself(desk.disk)
         server.files.set_mode("${desk.root}/locked", 493)

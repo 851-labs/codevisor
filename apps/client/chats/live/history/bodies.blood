@@ -49,3 +49,26 @@ test "long output must belong to this revision and page, and make progress" {
     page.next_position = .Some(1)
     assert q.page(.Answered(api.Json.of(page))) is .Err(_)
 }
+
+/// The server counts two bytes per UTF-16 code unit. Short texts have resources too.
+/// Text pages report the generation, which stays the same as the writer appends more chunks.
+fn remaining_text(text: str, resource: Option<api.TranscriptBodyResource>) -> Option<client.chats.Body> {
+    let .Some(source) = resource else { return .None }
+    for field in source.fields {
+        if field.name == "text" && field.size_bytes > 0 && field.size_bytes.to_u64() > 2 * utf16_len(text) {
+            return .Some(client.chats.Body {
+                item: source.item_id.clone(), key: source.entry_key.clone(), field: "text"
+                bytes: field.size_bytes, revision: field.generation ?? field.revision
+            })
+        }
+    }
+    .None
+}
+
+test "text resources count UTF-16, even for a four-byte emoji" {
+    let source = api.TranscriptBodyResource { item_id: "one", entry_key: "message", fields: [
+        api.TranscriptBodyResourceField { name: "text", size_bytes: 6, encoding: .Text, revision: 3, generation: .Some(0) }
+    ] }
+    assert remaining_text("👋é", .Some(source.clone())) is .None
+    assert remaining_text("👋", .Some(source)) is .Some(body) && body.revision == 0
+}

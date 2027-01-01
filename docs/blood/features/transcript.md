@@ -16,6 +16,8 @@
 
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
+**Long messages.** Put Show full message above a shortened prompt or answer so it stays within reach when reading from the start. Fetch the remaining content on demand and swap the full text into the same row once all pages arrive. This keeps Find, selection and Copy on the same text and avoids moving the reader for each page. Show less drops the loaded body. A short message can also have a text resource, so compare its UTF-16 length with the resource size before offering the control.
+
 **Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy.
 
 ## Parity check

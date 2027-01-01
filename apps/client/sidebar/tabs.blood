@@ -11,6 +11,19 @@ struct Strip {
     active: str
 }
 
+priv fn main_index(w: client.workspaces.Workspace) -> u64 {
+    w.tabs.find_index({ t => t.content is .Chat { id, .. } && w.main_chat == .Some(id.clone()) }) ?? 0
+}
+
+fn Strip.main(strip: Strip) -> u64 { strip.items.find_index({ t => !t.can_close }) ?? 0 }
+
+fn Strip.selected(strip: Strip, key: client.workspaces.WorkspaceId) -> str {
+    if strip.items.len() < 2 || strip.items[strip.main()].id == strip.active {
+        return Selection.Workspace(key.clone()).row_id()
+    }
+    Tab { workspace: key.clone(), id: strip.active.clone() }.key()
+}
+
 fn State.append_workspace(
     s: State, mut rows: Vec<kit.navigation.Item>, w: client.workspaces.Workspace,
     move row: kit.navigation.Item
@@ -18,19 +31,26 @@ fn State.append_workspace(
     let strip = try s.strips.get(w.id)
     let count = if strip is .Ok(data) { data.items.len() } else { w.tabs.len() }
     if count < 2 { rows.push(move row); return }
-    let expanded = s.expanded.contains(w.id)
+    let expanded = !s.folded_tabs.contains(w.id)
     row.is_expanded = .Some(expanded)
-    let indentation = row.indentation + 20.0
+    let indentation = row.indentation + 8.0
     let owner = row.id.clone()
     rows.push(move row)
     if !expanded { return }
     if strip is .Ok(data) {
-        for t in data.items { rows.push(nested(w.id, t.id, t.title, t.symbol, owner, indentation, t.can_close)) }
+        let main = data.main()
+        for i in 0..data.items.len() {
+            if i == main { continue }
+            let t = data.items[i]
+            rows.push(nested(w.id, t.id, t.title, t.symbol, owner, indentation, t.can_close))
+        }
     } else {
-        for t in w.tabs {
+        let main = main_index(w)
+        for i in 0..w.tabs.len() {
+            if i == main { continue }
+            let t = w.tabs[i]
             let symbol = client.icons.for_tab(t.content).symbol()
-            let main = t.content is .Chat { id, .. } && w.main_chat == .Some(id.clone())
-            rows.push(nested(w.id, t.id.text, t.title, symbol, owner, indentation, !main))
+            rows.push(nested(w.id, t.id.text, t.title, symbol, owner, indentation, true))
         }
     }
 }
@@ -68,34 +88,48 @@ pub fn State.follow(
     let first = !s.strips.contains(id)
     if first || changed {
         let _ = s.strips.insert(id.clone(), Strip { items: items.clone(), active: active.clone() })
-        if changed || s.expanded.contains(id) { s.show(known, selection, now) }
+        if changed || items.len() > 1 && !s.folded_tabs.contains(id) { s.show(known, selection, now) }
     } else if (try s.strips.get(id)) is .Ok(strip) {
         if strip.active == active { return }
         let _ = s.strips.insert(id.clone(), Strip { items: items.clone(), active: active.clone() })
     }
-    if selection is .Workspace(key) && key == id && s.expanded.contains(id) {
-        s.list.select(Tab { workspace: id.clone(), id: active.clone() }.key(), now)
+    if selection is .Workspace(key) && key == id && !s.folded_tabs.contains(id)
+        && (try s.strips.get(id)) is .Ok(strip) {
+        let target = strip.selected(id)
+        s.list.select(target, now)
     }
 }
 
-fn State.target(s: State, id: str) -> Option<Out> {
+fn State.target(s: State, id: str, shown: Selection) -> Option<Out> {
     if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Open)) }
+    if shown is .Workspace(key) && shown.row_id() == id && !s.folded_tabs.contains(key)
+        && (try s.strips.get(key)) is .Ok(strip) && strip.items.len() > 1 {
+        let main = strip.items[strip.main()]
+        if main.id != strip.active {
+            return .Some(.Tab(Tab { workspace: key.clone(), id: main.id.clone() }, .Open))
+        }
+    }
     Selection.of_row(id).map({ move one => match move one {
         .NewChat => Out.NewChat, .Workspace(key) => Out.Open(key), .Archived(key) => Out.Archived(key)
     } })
 }
 
-fn State.tab_position(s: State, tab: Tab, before: Option<str>) -> Option<u64> {
-    let owner = Selection.Workspace(tab.workspace.clone()).row_id()
-    let at = 0u64
-    for row in s.list.items() {
-        if row.parent != .Some(owner.clone()) || row.id == tab.key() { continue }
-        if before == .Some(row.id.clone()) { return .Some(at) }
-        at += 1
+fn State.tab_position(s: State, tab: Tab, before: Option<str>, known: client.workspaces.Snapshot) -> Option<u64> {
+    let ids: Vec<str> = if (try s.strips.get(tab.workspace)) is .Ok(strip) {
+        [t.id.clone() for t in strip.items if t.id != tab.id]
+    } else {
+        let w = known.workspace(tab.workspace) ?? return .None
+        [t.id.text.clone() for t in w.tabs if t.id.text != tab.id]
     }
-    if before.is_none() { .Some(at) } else { .None }
+    if before is .Some(row) {
+        let other = s.tab(row) ?? return .None
+        return ids.find_index({ key => key == other.id })
+    }
+    .Some(ids.len())
 }
 
 pub fn State.focus_id(s: State) -> ui.Id { s.list.focus_id() }
 
-pub fn State.select_tab(mut s: State, tab: Tab, now: u64) { s.list.select(tab.key(), now) }
+pub fn State.select_tab(mut s: State, tab: Tab, now: u64) {
+    if s.list.item(tab.key()).is_some() { s.list.select(tab.key(), now) }
+}

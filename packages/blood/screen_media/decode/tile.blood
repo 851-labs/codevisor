@@ -1,0 +1,33 @@
+namespace screen_media.decode
+
+pub extern service Native {
+    fn byte_stream() -> bool = "cv_tile_byte_stream"
+    fn open() -> u64 = "cv_tile_open"
+    fn close(handle: u64) = "cv_tile_close"
+    fn decode(handle: u64, bytes: [u8], width: u64, height: u64, mut rgba: [u8]) -> bool = "cv_tile_decode"
+}
+
+pub enum Failure { Unsupported, Malformed, LostSession }
+pub linear struct Tile { priv handle: u64 }
+
+pub fn Tile.open() -> Tile needs { Native } fails { Failure } {
+    let handle = Native.open()
+    if handle == 0 { fail Failure.Unsupported }
+    Tile { handle }
+}
+
+pub fn Tile.close(move t: Tile) needs { Native } {
+    let Tile { handle } = move t
+    Native.close(handle)
+}
+
+pub fn Tile.picture(mut t: Tile, move access_unit: Vec<u8>, width: u64, height: u64, mut rgba: Vec<u8>)
+    needs { Native } fails { Failure } {
+    if width == 0 || height == 0 || width > 16384 || height > 16384 || width * height > 33554432 {
+        fail Failure.Malformed
+    }
+    let format: screen_media.Format = if Native.byte_stream() { .AnnexB } else { .LengthPrefixed }
+    let _ = screen_media.prepare(mut access_unit, format) ?? fail Failure.Malformed
+    rgba.resize_u8(width * height * 4, 0)
+    if !Native.decode(t.handle, access_unit, width, height, mut rgba) { fail Failure.LostSession }
+}

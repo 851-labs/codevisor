@@ -70,7 +70,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             .Sidebar(.Move("workspace:${samples.WITH_TABS}", .Some("workspace:cache-prompt-prefixes-between-runs")))
         ]
         .Archived => [.Sidebar(.List(.Toggle("archive"))), .Sidebar(.List(.Press("archived:${samples.WITH_TABS}")))]
-        .Nested => [open, .Sidebar(.List(.Toggle("workspace:${samples.WITH_TABS}")))]
+        .Nested => [.Sidebar(.Group(.None)), open]
         .Floating => [
             open, .Run("pane.split-right"), .Page(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() }, .FloatFocused)
         ]
@@ -138,6 +138,8 @@ fn App.next_picture(
         let events: Vec<(u32, i32, i32)> = [
             (ui.engine.EV_MOVE, 510, 90), (ui.engine.EV_DOWN, 510, 90)
             (ui.engine.EV_MOVE, 560, 154), (ui.engine.EV_MOVE, 620, 198), (ui.engine.EV_UP, 620, 198)
+            // A later picture must not inherit the hover at the end of the drag.
+            (ui.engine.EV_MOVE, -1, -1)
         ]
         for (kind, x, y) in events {
             drag.push(dev_tools.script.Step {

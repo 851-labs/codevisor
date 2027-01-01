@@ -1,6 +1,5 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
 combination apps/server-blood/harness/prompt.blood Attachment
-minus apps/server-blood/computer/waiting.blood patience_in
 minus apps/server-blood/elements/locators.blood check_index
 minus apps/server-blood/elements/snapshots.blood line_offset
 minus apps/server-blood/files/ownership.blood NOT_ASKED
@@ -33,10 +32,6 @@ opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/computer/desk.blood Table
-switches apps/server-blood/copies/record.blood Copy
-switches apps/server-blood/cursor/agents.blood Task
-switches apps/server-blood/cursor/stream.blood Turn
 switches apps/server-blood/delivery/tracked_calls.blood TrackedCall
 switches apps/server-blood/environment/environments.blood FolderEntry
 switches apps/server-blood/gateway/recorder.blood Record

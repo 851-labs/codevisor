@@ -2,13 +2,41 @@ namespace server.cursor
 
 pub struct Agents { priv tasks: Vec<Task>, priv children: std.Map<str, Child> }
 
-priv struct Task {
-    session: str,
-    call: str,
+priv struct Task { session: str, call: str, phase: TaskPhase }
+
+priv enum TaskPhase {
+    Announced,
+    Standalone { input: TaskInput },
+    Streaming { input: TaskInput },
+}
+
+priv enum TaskEvent { Spawn, Tool { source: server.values.Value } }
+
+priv struct TaskInput {
     description: Option<str> = .None,
     prompt: Option<str> = .None,
     kind: Option<str> = .None,
-    streams: bool = false,
+}
+
+priv fn TaskPhase.details(phase: TaskPhase) -> TaskInput {
+    match phase {
+        .Announced => TaskInput {},
+        .Standalone { input } | .Streaming { input } => input.clone(),
+    }
+}
+
+priv fn TaskPhase.on(mut phase: TaskPhase, event: TaskEvent) {
+    match event {
+        .Spawn => if phase is .Standalone { input } { phase = .Streaming { input: input.clone() } },
+        .Tool { source } => {
+            let input = phase.details()
+            input.learn(source)
+            phase = match phase {
+                .Announced | .Streaming { .. } => .Streaming { input },
+                .Standalone { .. } => .Standalone { input },
+            }
+        },
+    }
 }
 
 priv struct Child { root: str, call: str }
@@ -34,7 +62,7 @@ pub fn Agents.as_child(agents: Agents, session: str, events: Vec<server.journal.
 pub fn Agents.task_event(agents: Agents, params: server.values.Value, session: str) -> Option<server.journal.Event> {
     let call = server.acp.filled_text(params, "toolCallId")?
     let known = agents.position_of(session, call)
-    let task = if known is .Some(at) { agents.tasks[at].clone() } else { Task { session: session.clone(), call: call.clone() } }
+    let task = if known is .Some(at) { agents.tasks[at].phase.details() } else { TaskInput {} }
     task.learn(params)
     let id = server.acp.filled_text(params, "agentId")
     let output = server.values.object()
@@ -70,7 +98,11 @@ priv fn Agents.note_spawned(mut agents: Agents, session: str, id: str, update: s
         call: if parent is .Some(_) { "$session:$call" } else { call.clone() },
     }
     let _ = agents.children.put(id.clone(), child.clone())
-    if agents.position_of(session, call) is .Some(at) { agents.tasks[at].streams = true }
+    if agents.position_of(session, call) is .Some(at) {
+        agents.tasks[at].phase.on(.Spawn)
+    } else {
+        agents.tasks.push(Task { session: session.clone(), call, phase: .Announced })
+    }
     [changed_call(child, server.values.object().with("_meta", agent_meta(server.acp.filled_text(about, "agentId") ?? id)))]
 }
 
@@ -81,13 +113,13 @@ priv fn Agents.mapped_tool(mut agents: Agents, session: str, update: server.valu
     let known = agents.position_of(session, call)
     if known is .None && !input.is_text("_toolName", "task") { return update.clone() }
     let at = known ?? agents.tasks.len()
-    if known is .None { agents.tasks.push(Task { session: session.clone(), call }) }
-    agents.tasks[at].learn(input)
+    if known is .None { agents.tasks.push(Task { session: session.clone(), call, phase: .Standalone { input: TaskInput {} } }) }
+    agents.tasks[at].phase.on(.Tool { source: input.clone() })
 
-    let task = agents.tasks[at].clone()
+    let task = agents.tasks[at].phase.details()
     let mapped = update.clone().with_text("kind", "agent").with("rawInput", task.input())
     if task.description is .Some(description) { mapped.put("title", server.values.text(description)) }
-    let runs_on = server.acp.object_in(update, "rawOutput").is_on("isBackground") && task.streams
+    let runs_on = server.acp.object_in(update, "rawOutput").is_on("isBackground") && agents.tasks[at].phase is .Streaming { .. }
     if update.is_text("status", "completed") && runs_on { mapped.remove("status") }
     mapped
 }
@@ -96,13 +128,13 @@ priv fn Agents.position_of(agents: Agents, session: str, call: str) -> Option<u6
     agents.tasks.find_index { task => task.session == session && task.call == call }
 }
 
-priv fn Task.learn(mut task: Task, source: server.values.Value) {
+priv fn TaskInput.learn(mut task: TaskInput, source: server.values.Value) {
     if server.acp.filled_text(source, "description") is .Some(text) { task.description = .Some(text) }
     if server.acp.filled_text(source, "prompt") is .Some(text) { task.prompt = .Some(text) }
     if agent_kind(server.harness.field_of(source, "subagentType") ?? server.values.null()) is .Some(kind) { task.kind = .Some(kind) }
 }
 
-priv fn Task.input(task: Task) -> server.values.Value {
+priv fn TaskInput.input(task: TaskInput) -> server.values.Value {
     server.values.object().with_some_text("description", task.description).with_some_text("prompt", task.prompt).with_some_text("subagent_type", task.kind)
 }
 
@@ -128,4 +160,32 @@ priv fn agent_meta(id: str) -> server.values.Value { server.values.object().with
 
 priv fn changed_call(child: Child, move change: server.values.Value) -> server.journal.Event {
     server.acp.output_event(child.root, change.with_text("sessionUpdate", "tool_call_update").with_text("toolCallId", child.call))
+}
+
+test "background completion defers to the child in either spawn order" {
+    let about = server.values.object().with_text("toolCallId", "a")
+    let spawn = server.values.object().with("_meta", server.values.object().with("cursor", about))
+    let input = server.values.object().with_text("_toolName", "task").with_text("description", "Sample")
+    let start = server.values.object().with_text("sessionUpdate", "tool_call").with_text("toolCallId", "a").with("rawInput", input)
+    let done = server.values.object().with_text("sessionUpdate", "tool_call_update").with_text("toolCallId", "a").with_text("status", "completed")
+    let background = done.clone().with("rawOutput", server.values.object().with_flag("isBackground", true))
+    for early in [true, false] {
+        let agents = Agents.new()
+        if early { let _ = agents.note_spawned("chat", "child", spawn) }
+        let _ = agents.mapped_tool("chat", start)
+        if !early { let _ = agents.note_spawned("chat", "child", spawn) }
+        let update = agents.mapped_tool("chat", background)
+        assert !update.has("status")
+        assert update.is_text("title", "Sample")
+        assert agents.mapped_tool("chat", done).is_text("status", "completed")
+        assert agents.mapped_tool("other", background).is_text("status", "completed")
+    }
+}
+
+test "background completion without a child remains visible" {
+    let agents = Agents.new()
+    let input = server.values.object().with_text("_toolName", "task")
+    let update = server.values.object().with_text("sessionUpdate", "tool_call").with_text("toolCallId", "a").with("rawInput", input)
+        .with_text("status", "completed").with("rawOutput", server.values.object().with_flag("isBackground", true))
+    assert agents.mapped_tool("chat", update).is_text("status", "completed")
 }

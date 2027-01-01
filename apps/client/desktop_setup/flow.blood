@@ -1,0 +1,100 @@
+namespace client.desktop_setup
+
+/// A setup attempt moves forward only. Rechecking a busy host must never repeat a mutation.
+@derive(Copy, Eq) pub enum Step { Inspect, Prepare, RemovedOld, Installed, Finish }
+@derive(Copy, Eq) pub enum Confirmation { ReplaceOld, ReplaceUnmanaged, Remove, StopSharing }
+pub enum Phase {
+    Checking
+    Pending(core.RequestId, Operation, Step)
+    Waiting(Step)
+    NoDesktop(api.DesktopStatus)
+    Ready(api.DesktopStatus)
+    Stopped(api.DesktopStatus)
+    Asking(Confirmation, api.DesktopStatus)
+    NeedsAdministrator(str, str)
+    Unavailable
+    Failed(str)
+}
+pub enum Msg { Check, SetUp, Remove, Confirm, Cancel, Answer(Event) }
+
+pub struct State {
+    pub machine: client.workspaces.MachineId
+    pub phase: Phase = .Checking
+}
+
+priv fn State.ask(mut s: State, op: Operation, after: Step) needs { Setup } {
+    s.phase = .Pending(Setup.ask(s.machine, op), op, after)
+}
+
+priv fn resting(move status: api.DesktopStatus) -> Phase {
+    match status.state {
+        .Running => .Ready(move status)
+        .Stopped => .Stopped(move status)
+        .None | .Outdated => .NoDesktop(move status)
+        .Unrecognized(_) => .Unavailable
+    }
+}
+
+priv fn admin(status: api.DesktopStatus, action: str) -> Phase {
+    .NeedsAdministrator("$action needs an administrator.", status.setup_command.clone() ?? "codevisor desktop setup")
+}
+
+fn State.advance(mut s: State, move status: api.DesktopStatus, step: Step) needs { Setup } {
+    if status.busy is .Some(_) { s.phase = .Waiting(step); return }
+    if step is .Inspect | .Finish { s.phase = resting(move status); return }
+    if step is .Installed && status.failure is .Some(reason) { s.phase = .Failed(reason.clone()); return }
+    if status.state is .Unrecognized(_) { s.phase = .Unavailable; return }
+    if status.old_desktop is .Some(_) {
+        s.phase = if step is .Prepare { Phase.Asking(.ReplaceOld, move status) }
+            else { Phase.Failed("The older desktop is still running. Stop it, then try again.") }
+    } else if !status.missing.is_empty() {
+        if status.package_manager is .None {
+            s.phase = .Failed("Install Xfce and TigerVNC on ${status.system}, then try again.")
+        } else if !(status.sudo is .Some(.Passwordless)) {
+            s.phase = admin(status, "Installing packages")
+        } else if step is .Installed {
+            s.phase = .Failed("Xfce and TigerVNC are still missing after the install.")
+        } else { s.ask(.Install, .Installed) }
+    } else if status.state is .Running && status.keeps_running == .Some(true) {
+        s.phase = .Ready(move status)
+    } else if status.unmanaged == .Some(true) {
+        s.phase = .Asking(.ReplaceUnmanaged, move status)
+    } else { s.ask(.Start, .Finish) }
+}
+
+pub fn State.on(mut s: State, move msg: Msg) needs { Setup } {
+    match move msg {
+        .Check => match s.phase {
+            .Asking(_, _) | .Pending(_, _, _) => {}
+            .Waiting(step) => s.ask(.Status, step)
+            .Checking | .Ready(_) | .Stopped(_) | .NoDesktop(_) | .Unavailable | .Failed(_)
+            | .NeedsAdministrator(_, _) => s.ask(.Status, .Inspect)
+        }
+        .SetUp => if s.phase is .NoDesktop(_) | .Stopped(_) | .Failed(_) | .NeedsAdministrator(_, _) {
+            s.ask(.Status, .Prepare)
+        }
+        .Remove => if s.phase is .Ready(status) | .Stopped(status) {
+            let question = if status.unmanaged == .Some(true) { Confirmation.StopSharing } else { Confirmation.Remove }
+            s.phase = .Asking(question, status.clone())
+        }
+        .Cancel => if s.phase is .Asking(_, status) { s.phase = resting(status.clone()) }
+        .Confirm => if s.phase is .Asking(question, status) {
+            match question {
+                .Remove => s.ask(.Remove, .Finish)
+                .StopSharing => s.ask(.StopSharing, .Finish)
+                .ReplaceUnmanaged => s.ask(.ReplaceUnmanaged, .Finish)
+                .ReplaceOld => if status.sudo is .Some(.Passwordless) { s.ask(.ReplaceOld, .RemovedOld) }
+                    else { s.phase = admin(status, "Removing the older desktop") }
+            }
+        }
+        .Answer(event) => {
+            let .Pending(id, _, step) = s.phase.clone() else { return }
+            if id != event.id { return }
+            match event.result {
+                .Ok(status) => s.advance(status.clone(), step)
+                .Err(.Refused { status, .. }) if status == 404 || status == 501 => { s.phase = .Unavailable }
+                .Err(reason) => { s.phase = .Failed(reason.message()) }
+            }
+        }
+    }
+}

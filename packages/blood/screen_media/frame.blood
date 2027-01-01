@@ -1,0 +1,62 @@
+namespace screen_media
+
+/// ScreenSharingV2FrameMeta. Clock domains are distinct, so retain the sender's clock id.
+pub struct Frame {
+    pub update: u32, pub tiles: u8, pub count: u8
+    pub width: u16, pub height: u16, pub tile_height: u16
+    pub refresh: bool, pub refinement: bool
+    pub source_ns: u64, pub clock: u64
+    pub capture_us: u32, pub admission_us: u32, pub encode_us: u32, pub hand_off_us: u32
+    pub encoder: Option<u32>
+}
+
+pub fn metadata(bytes: [u8]) -> Option<Frame> {
+    let r = std.bytes.Reader.new(bytes)
+    if (r.u8() ?? return .None) != 2 { return .None }
+    let flags = r.u8() ?? return .None
+    let update = r.u32_be() ?? return .None
+    let tiles = r.u8() ?? return .None
+    let count = r.u8() ?? return .None
+    let width = r.u16_be() ?? return .None
+    let height = r.u16_be() ?? return .None
+    let tile_height = r.u16_be() ?? return .None
+    if count == 0 || count > 8 || width == 0 || height == 0 || tile_height == 0 { return .None }
+    .Some(Frame {
+        update, tiles, count, width, height, tile_height
+        refresh: (flags & 1) != 0, refinement: (flags & 2) != 0
+        source_ns: r.u64_be() ?? return .None, clock: r.u64_be() ?? return .None
+        capture_us: r.u32_be() ?? return .None, admission_us: r.u32_be() ?? return .None
+        encode_us: r.u32_be() ?? return .None, hand_off_us: r.u32_be() ?? return .None
+        encoder: r.u32_be()
+    })
+}
+
+@derive(Copy) pub enum Format { LengthPrefixed, AnnexB }
+
+/// The host sends length-prefixed HEVC. Validate the whole access unit before replacing
+/// the lengths with Annex B start codes for a byte-stream decoder.
+pub fn prepare(mut bytes: Vec<u8>, format: Format) -> Option<u64> {
+    let offset = 0u64
+    let first_slice: Option<u64> = .None
+    while offset < bytes.len() {
+        if bytes.len() - offset < 6 { return .None }
+        let length = 0u64
+        for i in 0..4 { length = length * 256 + bytes[offset + i].to_u64() }
+        if length < 2 || length > bytes.len() - offset - 4 { return .None }
+        let kind = (bytes[offset + 4] >> 1) & 63
+        if kind < 32 && first_slice is .None { first_slice = .Some(offset) }
+        offset += length + 4
+    }
+    if first_slice is .None || format is .LengthPrefixed { return first_slice }
+    offset = 0
+    while offset < bytes.len() {
+        let length = 0u64
+        for i in 0..4 {
+            length = length * 256 + bytes[offset + i].to_u64()
+            bytes[offset + i] = 0
+        }
+        bytes[offset + 3] = 1
+        offset += length + 4
+    }
+    first_slice
+}

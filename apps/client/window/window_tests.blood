@@ -685,8 +685,11 @@ test "a pinned workspace moves to a named section and keeps its open page when f
         assert d.shows("Today") && !d.shows("Pinned")
         d.click("Today")
         rest(mut d)
-        assert !d.shows("Add skin tones to the picker, unread")
+        assert d.shows("Add skin tones to the picker, unread")
         assert d.page.state.title() == "Add skin tones to the picker"
+        d.click("New Chat")
+        rest(mut d)
+        assert !d.shows("Add skin tones to the picker, unread")
         d.click("Today")
         rest(mut d)
         assert d.shows("Add skin tones to the picker, unread")
@@ -745,9 +748,13 @@ test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
 test "the sidebar opens and closes one nested tab on its own page" {
     let d = open_window(1280.0, client.samples.snapshot())
     let key = "workspace:${client.samples.WITH_TABS}"
-    d.send_msg(.Sidebar(.List(.Toggle(key.clone()))))
-    rest(mut d)
+    assert !d.shows("Add skin tones to the picker, nested tab")
     d.click("Terminal, nested tab")
+    rest(mut d)
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker"
+    press(mut d, .NextRow)
     rest(mut d)
     assert d.page.state.title() == "Terminal"
     press(mut d, .NextRow)

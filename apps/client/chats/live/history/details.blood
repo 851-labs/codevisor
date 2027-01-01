@@ -113,9 +113,11 @@ priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bo
                 let message = client.chats.Message {
                     id: id.clone(), revision, position: said.state_position ?? 0, text: (said.text ?? "").clone()
                 }
+                message.more = remaining_text(message.text, said.detail_resource)
                 let at = turn.parts.find_index({ p => p is .Said(m) && m.id == id })
                 if at is .Some(i) && turn.parts[i] is .Said(old) {
-                    if old.revision > revision || newer && old.revision == revision { continue }
+                    if old.revision > revision { continue }
+                    if old.revision == revision && (newer || old.text.len() >= message.text.len()) { continue }
                     message.attachments = old.attachments.clone()
                     turn.parts[i] = .Said(move message)
                 } else { turn.parts.push(.Said(move message)) }

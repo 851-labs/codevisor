@@ -1,0 +1,39 @@
+namespace server.cursor
+
+enum Input {
+    Echo { previous: Option<HeldText> },
+    Open,
+    Prefix { held: HeldText },
+    Error { held: HeldText, error: TerminalError },
+}
+
+enum InputEvent { Prompt, Receive, Hold { held: HeldText }, Clear }
+
+fn Input.held(input: Input) -> Option<HeldText> {
+    match input {
+        .Echo { previous } => previous.clone(),
+        .Open => .None,
+        .Prefix { held } | .Error { held, .. } => .Some(held.clone()),
+    }
+}
+
+fn Input.on(mut input: Input, event: InputEvent) {
+    match event {
+        .Prompt => input = .Echo { previous: input.held() },
+        .Receive => if input is .Echo { previous } {
+            input = match previous {
+                .None => .Open,
+                .Some(held) => classified(held),
+            }
+        },
+        .Hold { held } => input = classified(held),
+        .Clear => input = .Open,
+    }
+}
+
+priv fn classified(held: HeldText) -> Input {
+    match terminal_error(held.text) {
+        .Some(error) => .Error { held: held.clone(), error: error.clone() },
+        .None => .Prefix { held: held.clone() },
+    }
+}

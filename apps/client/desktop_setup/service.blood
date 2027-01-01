@@ -1,0 +1,11 @@
+namespace client.desktop_setup
+
+@derive(Copy, Eq, Show) pub enum Operation {
+    Status, Install, ReplaceOld, Start, ReplaceUnmanaged, Remove, StopSharing
+}
+pub struct Event { pub id: core.RequestId, pub result: Result<api.DesktopStatus, api.Failure> }
+
+pub service Setup {
+    fn ask(machine: client.workspaces.MachineId, operation: Operation) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
