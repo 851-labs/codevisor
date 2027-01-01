@@ -168,12 +168,17 @@ pub fn State.file(s: State) -> Option<str> {
 pub fn State.ask(
     s: State, space: client.workspaces.Workspace, tab: str, pane: u64, shows: bool, original: Option<str> = .None
     simulators: client.workspaces.SimulatorSupport = .Unavailable
+    desktop: client.workspaces.DesktopSupport = .Missing
 ) -> Option<Msg> needs {
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies, client.uploads.Uploads
     client.answers.Answers
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     if shows && s is .NewTab(part) && part.simulators != simulators { return .Some(.NewTab(.Simulators(simulators))) }
+    if shows && s is .Desktop(part) {
+        if part is .Choose(_) { return .Some(.Desktop(.Offer(desktop))) }
+        if part is .Offered(old, _) && old != desktop { return .Some(.Desktop(.Offer(desktop))) }
+    }
     if shows && s is .Desktop(.Requested(_)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
     if s is .Chat(part) {
         if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }

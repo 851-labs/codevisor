@@ -109,6 +109,8 @@ priv fn follow(
                 let cursor = all.event_cursor
                 worker.shared_lock(state).with { mut l =>
                     l.state.machines[i].machine.name = info.name.clone()
+                    l.state.machines[i].machine.desktop = desktop_support(
+                        info.platform, info.features, server.place is .Folder(_))
                     l.state.machines[i].machine.simulators = simulator_support(info.features)
                     l.state.machines[i].machine.kind = reported_kind(info.icon)
                     l.state.machines[i].icon = info.icon.clone()
@@ -129,6 +131,15 @@ priv fn follow(
     stream.close()
     end
 }
+fn desktop_support(platform: str, features: Option<Vec<str>>, local: bool) -> client.workspaces.DesktopSupport {
+    if local && platform == "darwin" { return .ThisMac }
+    let .Some(all) = features else { return .Unsupported }
+    if platform == "linux" && all.contains("desktop-setup-v1") { return .LinuxSetup }
+    if !all.contains("screen-sharing-v1") { return .Unsupported }
+    if platform == "linux" { .Vnc } else if platform == "darwin" { .Mac } else { .Unsupported }
+}
+
+
 fn simulator_support(features: Option<Vec<str>>) -> client.workspaces.SimulatorSupport {
     if features is .Some(all) && all.contains("simulator-v1") { .Available } else { .Unavailable }
 }

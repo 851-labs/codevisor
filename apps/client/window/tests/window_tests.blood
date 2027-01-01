@@ -1129,15 +1129,52 @@ test "a simulator tab and split use the workspace machine and unmount on close" 
     }
 }
 
+priv fn desktop_sample(support: client.workspaces.DesktopSupport) -> client.workspaces.Snapshot {
+    let known = client.samples.snapshot()
+    for machine in mut known.machines { if machine.id.text == "laptop" { machine.desktop = support } }
+    move known
+}
+
+priv fn desktop_news(mut d: kit.testing.TestWindow<Page, Msg>) {
+    provide { client.samples.Everything } {
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+    }
+}
+
+test "the desktop tab offers only the transport that the machine can serve" {
+    for support in [client.workspaces.DesktopSupport.Mac, .Vnc, .ThisMac, .Unsupported] {
+        let d = open_window(1440.0, desktop_sample(support))
+        open_workspace(mut d, "Chart token spend per model")
+        press(mut d, .NewTab)
+        rest(mut d)
+        d.click("Desktop")
+        desktop_news(mut d)
+        rest(mut d)
+        assert d.shows("View Mac Display") == (support is .Mac)
+        assert d.shows("Open Linux Desktop") == (support is .Vnc)
+        assert !d.shows("Desktop Setup")
+    }
+}
+
+test "the local Mac shows machine stats without a desktop or a preview" {
+    let d = open_window(1440.0, desktop_sample(.ThisMac))
+    open_workspace(mut d, "Chart token spend per model")
+    if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
+    d.send_msg(Msg.machine_stats())
+    rest(mut d)
+    assert !d.shows("Desktop") && !d.shows("Preview Desktop")
+}
+
 test "a desktop opens on its workspace machine in a tab or split, and closing the pane ends its route" {
     for command in [Command.NewTab, .SplitRight] {
-        let d = open_window(1440.0, client.samples.snapshot())
+        let d = open_window(1440.0, desktop_sample(.LinuxSetup))
         open_workspace(mut d, "Chart token spend per model")
         press(mut d, command)
         rest(mut d)
         d.type_text("screen sharing")
         d.key(.Enter)
         rest(mut d)
+        desktop_news(mut d)
         assert d.shows("Open Linux Desktop") && d.page.state.screen() is .None
         d.click("Open Linux Desktop")
         provide { client.samples.Everything } {
@@ -1157,13 +1194,14 @@ test "a desktop opens on its workspace machine in a tab or split, and closing th
 }
 
 test "leaving a desktop tab releases input and returning uses the existing stream" {
-    let d = open_window(1440.0, client.samples.snapshot())
+    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
     open_workspace(mut d, "Chart token spend per model")
     press(mut d, .NewTab)
     rest(mut d)
     d.type_text("screen sharing")
     d.key(.Enter)
     rest(mut d)
+    desktop_news(mut d)
     d.click("Open Linux Desktop")
     provide { client.samples.Everything } {
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
@@ -1187,7 +1225,7 @@ test "leaving a desktop tab releases input and returning uses the existing strea
 }
 
 test "the Machine inspector checks the desktop, previews without control and opens the viewer in a tab" {
-    let d = open_window(1440.0, client.samples.snapshot())
+    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
     open_workspace(mut d, "Chart token spend per model")
     if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
     d.send_msg(Msg.machine_stats())
@@ -1206,7 +1244,7 @@ test "the Machine inspector checks the desktop, previews without control and ope
 }
 
 test "reopening the same machine raises its window and closing a parked window leaves the other viewer active" {
-    let d = open_window(1280.0, client.samples.snapshot())
+    let d = open_window(1280.0, desktop_sample(.LinuxSetup))
     let a = client.workspaces.MachineId { text: "first" }
     let b = client.workspaces.MachineId { text: "second" }
     d.page.state.open_viewer(a, "First", .Vnc)
@@ -1223,7 +1261,7 @@ test "reopening the same machine raises its window and closing a parked window l
 }
 
 test "Desktop Setup reveals the Machine card and cancel leaves the desktop running" {
-    let d = open_window(1440.0, client.samples.snapshot())
+    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
     open_workspace(mut d, "Chart token spend per model")
     rest(mut d)
     if !(d.page.state.panes.placement(.Inspector) is .Hidden) { press(mut d, .ToggleInspector) }
@@ -1231,6 +1269,7 @@ test "Desktop Setup reveals the Machine card and cancel leaves the desktop runni
     rest(mut d)
     d.click("Desktop")
     rest(mut d)
+    desktop_news(mut d)
     d.click("Desktop Setup")
     rest(mut d)
     provide { client.samples.Everything } {

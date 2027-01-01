@@ -38,6 +38,7 @@ fn machine(
 ) -> client.workspaces.Machine {
     client.workspaces.Machine {
         id: client.workspaces.MachineId { text: id.clone() }, name: name.clone(), kind, reach: reach.clone()
+        desktop: if id == "laptop" { .ThisMac } else if id == "studio" { .Mac } else { .LinuxSetup }
         simulators: if id == "laptop" || id == "studio" { .Available } else { .Unavailable }
     }
 }

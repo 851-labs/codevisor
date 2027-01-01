@@ -2,10 +2,10 @@
 
 ## Left
 
-- [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab.
-- [ ] (M) Preview a live desktop from the Machine card without sending input, then open it in a tab or window. Match the light and dark Machine card pictures.
-- [ ] (M) Reopen the same window for the same machine and keep two machines visible at once. Today starting another viewer pauses the first.
-- [ ] (M) Offer the right desktop for the machine. Explain when the machine is missing, unsupported or has no desktop, and keep me from viewing this Mac through itself.
+- [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference
+- [ ] (M) Match Swift’s live remote preview in the Machine card and the separate viewer window in light and dark. waits for swift-reference
+- [ ] (M) Keep two machines visible at once. Today starting another viewer pauses the first. Live verification waits for client-foundation
+- [ ] (M) Check the messages on a missing or unsupported machine, a Linux machine without a desktop and this Mac itself. The live Mac check waits for client-mac
 - [ ] (L) View a real Mac from Linux, Mac and Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. waits for client-mac and client-windows
 - [ ] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. waits for client-mac
 - [ ] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. waits for client-mac
@@ -23,14 +23,14 @@
 - [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
 - [ ] (S) Check the Linux reconnect, View Here and stopped screens against Swift after a real interruption, takeover and stop.
 - [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
-- [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-control and client-mac
-- [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-control and client-mac
+- [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-mac
+- [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-mac
 - [ ] (M) Read Connection Details on a real session, including route, engine, round trip, recovery, connection time, streams, dimensions, received, shown and skipped pictures, key delay and capture, encode and decode timings. Leave unknown values blank. waits for client-mac
 - [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation on a disposable machine.
 - [ ] (M) Enable and remember HDR only on displays and machines that support it. waits for client-mac
 - [ ] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator. waits for client-mac
-- [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-control and client-mac
-- [ ] (M) After a stop, crash or replacement, release held input, stop sound and capture, remove temporary displays and let the Mac sleep again. waits for client-control and client-mac
+- [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-mac
+- [ ] (M) After a stop, crash or replacement, release held input, stop sound and capture, remove temporary displays and let the Mac sleep again. waits for client-mac
 
 ## Desktop lifecycle
 
@@ -40,7 +40,9 @@
 - Use Shared Clipboard or Send/Get manually. Handle denied, unavailable, oversized, interrupted and canceled transfers. Distinguish 64 KiB plain-text protocol from chunked transfer up to 32 MiB. Sound and volume, dynamic resolution, HDR and display support are machine-specific. Explain when resolution cannot change.
 - Connection Details includes route, engine, RTT, recovery, connect time, streams, dimensions, receiving/presented frames, decode and frame-stage latency percentiles. Keep connection-only metrics empty until ready.
 
-The Machine card checks status as soon as it opens. Preview starts only when requested, because even a view-only VNC connection may displace someone already watching. The preview has no remote input surface. Opening a second machine parks the earlier window until its viewer explicitly resumes.
+The Machine card shows Desktop above Stats only when the server offers sharing or Linux setup. It omits Desktop on the local Mac, matching the light and dark Machine reference. The server platform and features determine whether a pane offers Linux setup, VNC or a Mac display. A missing setup endpoint never implies a Mac.
+
+On a scratch Linux server the preview opened in a tab or its own window in both appearances. Clicking the preview left the remote pointer in place. Opening the same window again kept its window identity and connection. The Machine card checks Linux setup status as soon as it opens. Preview starts only when requested, because even a view-only VNC connection may displace someone already watching. The preview has no remote input surface. Opening a second machine parks the earlier window until its viewer explicitly resumes.
 
 ## Share this Mac
 

@@ -252,3 +252,13 @@ test "creator and fork links use the connection name only for this server" {
         }
     }
 }
+
+test "desktop support follows advertised features and never offers this Mac to itself" {
+    let shared: Option<Vec<str>> = .Some(["screen-sharing-v1"])
+    assert desktop_support("darwin", shared, true) is .ThisMac
+    assert desktop_support("darwin", shared, false) is .Mac
+    assert desktop_support("darwin", .None, false) is .Unsupported
+    assert desktop_support("linux", shared, true) is .Vnc
+    assert desktop_support("linux", .Some(["desktop-setup-v1"]), false) is .LinuxSetup
+    assert desktop_support("win32", shared, false) is .Unsupported
+}
