@@ -33,6 +33,7 @@ pub enum Msg {
     Show(Section), Files(client.files.Msg)
 }
 pub enum Out {
+    Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
@@ -145,6 +146,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let out = cmds.scope({ (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut c =>
                 s.files.on(move msg, mut c)
             }
+            if out is .Some(.Attach) { return .Some(.Attach) }
+            if out is .Some(.Copies(chat, items)) { return .Some(.Copies(chat.clone(), items.clone())) }
             if out is .Some(.Renamed(old, next)) { return .Some(.Renamed(old.clone(), next.clone())) }
             if out is .Some(.Open(path, how)) { return .Some(.Open(path.clone(), how)) }
         }
@@ -155,12 +158,16 @@ pub fn State.awaits_files(s: State, event: client.workspaces.FileEvent) -> bool 
     !(event is .Listed(_, _)) || s.files.awaits_listing(event.id())
 }
 pub fn Msg.event(move event: client.workspaces.FileEvent) -> Msg { .Files(.Event(move event)) }
-pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
+pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
+    needs { client.workspaces.Files, client.media.Library } {
+    if move s.files.prepare(space) is .Some(m) { return .Some(.Files(move m)) }
     if !(s.section is .Files) { return .None }
     let m = s.files.ask(space) ?? return .None
     .Some(.Files(move m))
 }
+pub fn State.attach(mut s: State, chat: Option<client.workspaces.ChatId>) { s.files.attach(chat) }
 pub fn State.change_workspace(mut s: State) {
+    if s.files.attachment() is .Some(id) { s.cancel.push(id) }
     s.reader = .Closed
     s.stop_images()
     s.desktop = .Idle

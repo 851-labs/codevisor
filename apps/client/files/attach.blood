@@ -1,0 +1,62 @@
+namespace client.files
+
+/// A batch has one destination. Nothing enters the composer until every file has a private snapshot.
+struct Batch { chat: client.workspaces.ChatId, paths: Vec<str>, ready: Vec<ui.Parcel> = [] }
+enum Copying { Next, Waiting(core.RequestId), Loading(core.RequestId, Option<f32>) }
+pub fn State.attach(mut s: State, chat: Option<client.workspaces.ChatId>) {
+    let paths = s.visible().selected_ids()
+    let .Some(id) = chat else { s.transfer = .Status("Open a chat to add files"); return }
+    if paths.is_empty() || paths.any({ path => s.visible().is_folder(path) }) {
+        s.transfer = .Status("Choose files to add to chat")
+        return
+    }
+    s.transfer = .Attaching(Batch { chat: id.clone(), paths }, .Next)
+}
+pub fn State.attachment(s: State) -> Option<core.RequestId> {
+    if s.transfer is .Attaching(_, .Loading(id, _) | .Waiting(id)) { return .Some(id) }
+    .None
+}
+pub fn State.prepare(s: State, w: client.workspaces.Workspace) -> Option<Msg> needs { client.media.Library } {
+    let .Attaching(batch, .Next) = s.transfer else { return .None }
+    let root = w.root ?? return .Some(.NoFolder)
+    let path = batch.paths[batch.ready.len()]
+    let separator = if root.ends_with("/") || root.ends_with("\\") { "" } else { "/" }
+    let origin = client.media.Origin.Workspace { machine: w.machine.text.clone(), path: "$root$separator$path" }
+    let parts = path.split("/")
+    let item = client.media.Source { origin, kind: client.media.kind(path, ""), name: parts[parts.len() - 1].clone() }
+    .Some(.Preparing(client.media.Library.load(item, .Full)))
+}
+fn State.received(mut s: State, move event: client.media.Event) -> Option<Out> {
+    if s.attachment() != .Some(event.id) { return .None }
+    let .Attaching(batch, _) = std.mem.replace(mut s.transfer, .Idle) else { return .None }
+    match move event.state {
+        .Waiting => s.transfer = .Attaching(move batch, .Waiting(event.id))
+        .Loading { share } => s.transfer = .Attaching(move batch, .Loading(event.id, share))
+        .Failed(reason) => s.transfer = .Status(move reason)
+        .Stream(_) => s.transfer = .Status("Couldn’t make a copy")
+        .Ready(copy) => {
+            let parts = batch.paths[batch.ready.len()].split("/")
+            let name = parts[parts.len() - 1]
+            let kind: ui.ParcelKind = if client.media.kind(name, "") is .Picture { .Image } else { .Other }
+            batch.ready.push(ui.Parcel {
+                name: name.clone(), source: "file:${copy.path}", kind
+                width: copy.width.to_u32(), height: copy.height.to_u32()
+            })
+            if batch.ready.len() == batch.paths.len() { return .Some(.Copies(batch.chat, batch.ready)) }
+            s.transfer = .Attaching(move batch, .Next)
+        }
+    }
+    .None
+}
+fn progress_text(b: Batch, stage: Copying) -> str {
+    let label = "Preparing ${b.ready.len() + 1} of ${b.paths.len()}"
+    match stage {
+        .Waiting(_) => "Waiting for a copy"
+        .Loading(_, .Some(f)) => "$label · ${(f * 100.0).to_i64()}%"
+        .Next | .Loading(_, .None) => label.clone()
+    }
+}
+
+fn State.busy(s: State) -> bool {
+    s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) | .Attaching(_, _)
+}

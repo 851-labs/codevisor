@@ -199,7 +199,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     s.inspector.cancel_images()
     let images: Vec<client.contents.PaneEvent> = []
     for e in move client.media.Library.take_events() {
-        if s.inspector.expects_image(e.id) { out.push(.Inspector(.Gallery(.Image(move e)))) }
+        if s.inspector.expects_image(e.id) { out.push(.Inspector(s.inspector.image_event(move e))) }
         else if s.feed.expects_image(e.id) { out.push(.Feed(.Picture(move e))) }
         else { images.push(.Image(move e)) }
     }

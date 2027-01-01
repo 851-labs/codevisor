@@ -14,7 +14,7 @@ fn State.request_name(mut s: State, id: str, name: str) {
     // The kit commits the label immediately. Keep the old path and label together until the machine agrees.
     if s.query.is_empty() { s.tree.rename(id, old, { path => path.clone() }) }
     else { s.matches.rename(id, old, { path => path.clone() }) }
-    if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Dragging(_) | .Active(_, _) { return }
+    if s.busy() || s.transfer is .Dragging(_) { return }
     if name == "." || name == ".." || name.contains("\\") || name.contains("/") || name.is_empty() {
         s.transfer = .Status("Choose a different name")
         return
