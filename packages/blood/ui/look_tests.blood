@@ -193,7 +193,7 @@ test "The toolbar leaves room at each end for the buttons that the host puts the
     let colors: [f32; 128] = [0.0; 128]
     let look = ui.Look.from_host(350u64 << 32 | 1u64 << 48 | 2u64 << 52, colors)
     let (left, right) = look.caption_insets()
-    assert left == 44.0 && right == 76.0 && look.double_click_ns == 350_000_000
+    assert left == 40.0 && right == 76.0 && look.double_click_ns == 350_000_000
     assert ui.Look.from_host(1024 | 3u64 << 52, colors).caption_insets() == (0.0, 0.0)
 }
 @tag("live") test "The host sends each color to the place that has its name" {

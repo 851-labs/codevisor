@@ -14,6 +14,7 @@
 - [ ] (S) Tell why draft and sent attachments are read-only and stop editing when a file changes to an unsupported type.
 - [ ] (S) Use Find, Show Replace, replace selection, Go to Line, clipboard and undo commands in just the focused editor, including after changing splits.
 - [ ] (M) Switch between source and rendered previews or Show Editor, and reach reload, new tab and transfers from File Actions.
+- [ ] (M) Select text by dragging, a word with a double click and a line with a triple click. Delete removes the letter after the cursor. Move and delete by word with Option on a Mac and with Ctrl on PCs, where Ctrl+Left goes to the start of the line now.
 
 ## Open and edit
 

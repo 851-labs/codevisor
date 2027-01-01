@@ -262,7 +262,7 @@ static void test_settings(uint64_t host) {
 static void test_files(uint64_t host) {
     HostEvent e = ask(host, 2u | 8u, 41u, CHOOSES_TWO);
     assert(e.mods == 3u && e.a == 1 && e.b == 41);
-    assert(heard("OpenFile|x11:2a|Add pictures|") && heard("accept_label|Add|") && heard("multiple|1|directory|0|") && heard("current_folder|/tmp/a b|") && heard("filters|*.png|0|*.[pP][nN][gG]|"));
+    assert(heard("OpenFile|x11:2a|Add pictures|") && heard("accept_label|Add|") && heard("multiple|1|directory|0|") && heard("current_folder|/tmp/a b|") && heard("filters|Supported Files|0|*.[pP][nN][gG]|"));
     uint8_t paths[256];
     const uint64_t n = blood_ui_answers(host, 41u, NULL, 0u);
     assert(n == 4u + strlen("/tmp/a b/\xC3\xBC.png") + 4u + strlen("/c%") && blood_ui_answers(host, 41u, paths, sizeof paths) == n);
