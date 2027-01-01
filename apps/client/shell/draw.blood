@@ -1,6 +1,6 @@
 namespace client.shell
 
-const PAD: f32 = 12.0
+priv const PAD: f32 = 12.0
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let width = kit.cells.CodeFont {}.char_width(mut v)
@@ -65,19 +65,21 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let clip = v.style(ui.Style { clip_children: true })
         let group = v.open_stack("surface", ui.Box { w: .Fill, h: .Fill, style: clip })
         let first = s.first()
-        for i in 0..s.visible.len() { s.paint_line(i, first, width, p, mut v) }
+        let cells = kit.terminal.CellGrid { cell_width: width, line_height: h, x: PAD, y: PAD }
+        for i in 0..s.visible.len() {
+            let marks = s.marks(first + i)
+            cells.strip(mut v, p, s.screen.pool(), s.visible[i].strip, PAD + i.to_f32() * h, marks, focused)
+        }
         let caret = ui.Rect.new(PAD, PAD, width, h)
-        if s.cursor is .Some(c) && c.shown && c.at.line >= first && c.at.line < first + rows {
+        if s.cursor is .Some(c) && c.shown && c.at.line >= first && c.at.line < first + s.visible.len() {
             let x = PAD + c.at.col.to_f32() * width
             let y = PAD + (c.at.line - first).to_f32() * h
             let w = c.cols.to_f32() * width
-            caret = match c.shape {
-                .Block => ui.Rect.new(x, y, w, h), .Bar => ui.Rect.new(x, y, 1.5, h)
-                .Underline => ui.Rect.new(x, y + h - 2.0, w, 2.0)
-            }
-            let fill = p.accent.scale_alpha(if !focused { 0.18 } else if c.shape is .Block { 0.46 } else { 1.0 })
-            let _ = v.paint_rect(ui.PaintRect { at: caret, fill })
-            if !s.marked.is_empty() {
+            caret = ui.Rect.new(x, y, w, h)
+            if s.marked.is_empty() {
+                let look = kit.terminal.CursorLook { focused, beat: s.epoch + 1 }
+                cells.cursor(mut v, p, c, caret, s.visible[c.at.line - first].strip, look)
+            } else {
                 let at = ui.Rect.new(x, y, size.w - x, h)
                 let _ = v.paint_text(s.marked, ui.PaintText { at, color: p.label, font: kit.cells.font() })
             }
