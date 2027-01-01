@@ -73,8 +73,9 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         }
         .Buttons { status, buttons } => {
             v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
-                draw_status(status, widest, p, mut v)
+                if r.indent == 0.0 { draw_status(status, widest, p, mut v) }
                 for k in 0..buttons.len() { s.draw_button("button $k", buttons[k], place.is_enabled, p, mut v) }
+                if r.indent > 0.0 { draw_status(status, widest, p, mut v) }
             }
         }
         .Open { status, .. } => {
@@ -154,6 +155,12 @@ fn State.draw_button<M: std.Clone + std.Storable>(
 ) {
     let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
     let role: kit.ButtonRole = match b.kind {
+        .Toggle(on) => {
+            kit.switch(mut v, key, b.title, on, kit.Switch { state }, p) { value =>
+                .Send(b.msg.clone(), .Switch(value))
+            }
+            return
+        }
         .Plain | .Link => .Plain, .Primary => .Primary, .Destructive => .Destructive, .Removal => .Removal
     }
     let send: Msg<M> = .Send(b.msg.clone(), .Press)

@@ -5,7 +5,7 @@ priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
 priv const GONE: api.Failure = .Unreachable { reason: "It’s off" }
 priv fn codex(wanted: Wanted) -> Harness {
     Harness {
-        id: "codex", name: "Codex", wanted, program: .Installed { version: "1", update: .None }
+        id: "codex", name: "Codex", wanted, program: .Installed { version: "1", update: .Current }
         methods: [Method { id: "browser", name: "Browser", kind: .Browser }, Method { id: "key", name: "Key", kind: .Key }]
     }
 }
@@ -135,4 +135,67 @@ test "a saved installation choice asks each reachable machine to apply it" {
     let _ = h.on(.Event(.Done(id(4), .Ok(()))))
     assert h.deed_on(on("a"), "codex") is .Some((.Apply(.No), .Wanted))
     assert h.deed_on(on("b"), "codex") is .Some((.Apply(.No), .Wanted))
+}
+
+test "the latest choice reaches an offline machine once when it answers again" {
+    let h = known()
+    h.run(.Look(.Some(on("b"))))
+    let _ = h.on(.Sent(.List(on("b")), id(3)))
+    let _ = h.on(.Event(.Listed(id(3), .Err(GONE))))
+    for (wanted, n) in [(Wanted.On, 4u64), (Wanted.No, 5)] {
+        let target = Target.Want { harness: "codex", name: "Codex", wanted }
+        h.run(.Begin(target.clone()))
+        let _ = h.on(.Sent(.Deed(target), id(n)))
+        let _ = h.on(.Event(.Done(id(n), .Ok(()))))
+        assert h.ready_deeds().len() == 1
+        assert h.ready_deeds()[0] is .Do { machine, .. } && machine == on("a")
+    }
+    h.run(.Look(.Some(on("b"))))
+    let _ = h.on(.Sent(.List(on("b")), id(6)))
+    assert h.ready_deeds().len() == 1
+    let _ = h.on(.Event(.Listed(id(6), .Ok([codex(.No)]))))
+    assert h.ready_deeds().len() == 2
+    let remove = Target.Do { machine: on("b"), harness: "codex", deed: .Apply(.No) }
+    assert h.ready_deeds().any({ t => t == remove })
+    let _ = h.on(.Sent(.Deed(remove), id(7)))
+    assert h.ready_deeds().len() == 1
+    let _ = h.on(.Event(.Done(id(7), .Ok(()))))
+    let _ = h.on(.Sent(.List(on("b")), id(8)))
+    let _ = h.on(.Event(.Listed(id(8), .Ok([codex(.No)]))))
+    assert h.deed_on(on("b"), "codex") is .None
+}
+
+test "waiting for chats belongs to one machine and ends without submitting a second update" {
+    let h = known()
+    let update = Target.Do { machine: on("a"), harness: "codex", deed: .Update }
+    h.run(.Begin(update.clone()))
+    let _ = h.on(.Sent(.Deed(update), id(3)))
+    let _ = h.on(.Event(.Done(id(3), .Ok(()))))
+    let _ = h.on(.Sent(.Run(on("a")), id(4)))
+    let _ = h.on(.Event(.Run(id(4), .Ok(.Pausing(["codex"])))))
+    assert h.pausing(on("a"), "codex") && !h.pausing(on("b"), "codex")
+    assert !h.pausing(on("a"), "pi") && h.schedule()
+    let _ = h.on(.Poll)
+    assert h.ready_deeds().is_empty()
+    let _ = h.on(.Sent(.Run(on("a")), id(5)))
+    let _ = h.on(.Event(.Run(id(5), .Ok(.Other))))
+    assert !h.pausing(on("a"), "codex") && !h.schedule()
+}
+
+test "a cached list does not authorize an install after a disconnect" {
+    let h = known()
+    let machine = client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Connecting }
+    h.follow([machine.clone()])
+    let add = Target.Want { harness: "codex", name: "Codex", wanted: .On }
+    h.run(.Begin(add.clone()))
+    let _ = h.on(.Sent(.Deed(add), id(3)))
+    let _ = h.on(.Event(.Done(id(3), .Ok(()))))
+    assert h.ready_deeds().is_empty()
+    machine.reach = .Online(.Relay)
+    h.follow([machine])
+    h.run(.Look(.Some(on("a"))))
+    assert h.ready_deeds().is_empty()
+    let _ = h.on(.Sent(.List(on("a")), id(4)))
+    let _ = h.on(.Event(.Listed(id(4), .Ok([codex(.On)]))))
+    assert h.ready_deeds().len() == 1
 }

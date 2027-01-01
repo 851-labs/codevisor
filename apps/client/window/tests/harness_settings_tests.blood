@@ -26,7 +26,7 @@ test "the list says with one phrase how each harness is, and that a machine is s
         ] { assert d.shows(words) }
     }
 }
-test "a row leads to its page by keyboard, and Escape back to it" {
+test "a row opens its accounts by keyboard and Manage opens the full page" {
     provide { client.samples.Everything } {
         let d = open_page(.Harnesses)
         turn(mut d, 4)
@@ -34,11 +34,14 @@ test "a row leads to its page by keyboard, and Escape back to it" {
         d.advance_ms(200)
         d.key(.Enter)
         d.advance_ms(200)
-        assert title(d) == "Codex" && d.focused_name().starts_with("Use Codex")
+        assert title(d) == "Harnesses" && d.shows("Codex Accounts")
         d.key(.Escape)
         d.advance_ms(200)
         assert title(d) == "Harnesses" && d.focused_name().starts_with("Codex")
-        // There is nothing above it, and the window stays.
+        d.click("Manage Codex")
+        d.advance_ms(200)
+        assert title(d) == "Codex"
+
         d.key(.Escape)
         d.advance_ms(200)
         assert title(d) == "Harnesses"
@@ -83,6 +86,8 @@ test "a harness is added on all machines, and its switch counts at once" {
     provide { client.samples.Everything } {
         let d = open_page(.Harnesses)
         turn(mut d, 4)
+        d.click("Add Harness")
+        d.advance_ms(200)
         d.click("Add")
         turn(mut d, 4)
         assert d.page.state.chosen.harnesses.wanted("opencode") is .On && d.shows("OpenCode\nInstalling…")

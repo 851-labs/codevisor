@@ -1,0 +1,75 @@
+namespace client.harnesses.settings
+
+const WAITING_FOR_CHATS: str = "Waiting for chats to pause…"
+
+fn Known.add_group(k: Known, id: str, name: str, mut rows: Vec<client.settings.rows.Row<Msg>>) {
+    let .Some(one) = k.harnesses.any_of(id) else { return }
+    let buttons: Vec<client.settings.rows.Button<Msg>> = []
+    let first = k.machines.find({ m =>
+        m.reach is .Online(_) && k.harnesses.machines.load_of(m.id) is .Some(load) && load.problem() is .None
+            && k.harnesses.on_machine(m.id, id) is .Some(h) && h.program is .Installed { .. }
+    })
+    let accounts = if first is .Some(m) { client.harnesses.Inspection.Accounts(id.clone(), m.id.clone()) }
+        else { client.harnesses.Inspection.Details(id.clone()) }
+    let open = if one.accounts_count_for is .AllMachines { accounts.clone() }
+        else { client.harnesses.Inspection.Details(id.clone()) }
+    if one.new_scope is .AllMachines || one.accounts_count_for is .AllMachines {
+        let login = client.settings.rows.Button.new("Sign In…", Msg.Act(.Inspect(accounts.clone())))
+        login.is_enabled = first is .Some(_)
+        buttons.push(move login)
+    }
+    let use = client.settings.rows.Button.new("Use $name", Msg.Switch { harness: id.clone(), name: name.clone() })
+    use.kind = .Toggle(k.harnesses.wanted(id) is .On)
+    buttons.push(move use)
+    buttons.push(.with_icon("Manage $name", .MachineActions, .Show(.Some(id.clone()))))
+    let label = spoken(name, k.summary(id))
+    let head = client.settings.rows.Row.new<Msg>(id, name, .Buttons { status: .Quiet, buttons })
+        .with_symbol(client.icons.for_harness(id)).found_by("harness agent cli").in_state(k.choice_state(id, name))
+    head.title_action = .Some(.new(label, .Act(.Inspect(move open))))
+    rows.push(move head)
+    for m in k.machines {
+        let row = k.machine_line(m, id, name)
+        row.indent = 30.0
+        rows.push(move row)
+    }
+}
+priv fn spoken(name: str, status: client.settings.rows.Status) -> str {
+    match status {
+        .Words(text) | .Done(text) | .Warning(text) | .Busy(text) | .Offline(text) | .Online(text)
+        | .Progress { words: text, .. } => "$name\n$text"
+        .Quiet => name.clone()
+    }
+}
+priv fn Known.machine_line(
+    k: Known, m: client.workspaces.Machine, id: str, name: str
+) -> client.settings.rows.Row<Msg> {
+    let (status, words): (client.settings.rows.Status, str) = (.Offline(""), "Offline")
+    let buttons: Vec<client.settings.rows.Button<Msg>> = []
+    let show = Msg.Show(.Some(id.clone()))
+    if m.reach is .Online(_) && k.harnesses.machines.load_of(m.id) is .Some(load) && load.problem() is .None
+        && k.harnesses.on_machine(m.id, id) is .Some(one) {
+        if k.harnesses.pausing(m.id, id) {
+            words = WAITING_FOR_CHATS
+            status = .Busy(words.clone())
+        } else if k.work_on(m.id, one) is .Some(work) {
+            words = work_words(work)
+            status = .Busy(words.clone())
+        } else {
+            match one.needs() {
+                .Nothing => { words = "Ready"; status = .Done("") }
+                .SignIn => { words = "Sign in"; status = .Offline("") }
+                .Repair => { words = "Needs attention"; status = .Warning("") }
+                .Install => { words = "Not installed"; status = .Offline("") }
+            }
+            if one.new_scope is .ThisMachine && one.accounts_count_for is .ThisMachine {
+                let action: Msg = if one.accounts.is_empty() || id == "pi" || id == "opencode" { show.clone() }
+                    else { .Act(.Inspect(.Accounts(id.clone(), m.id.clone()))) }
+                buttons.push(.new("Accounts…", move action))
+            }
+        }
+    }
+    let line = client.settings.rows.Row.new<Msg>("$id on ${m.id.text}", m.name, .Buttons { status, buttons })
+        .with_icon(client.icons.for_machine(m.kind))
+    line.title_action = .Some(.new("${m.name} · $name\n$words", move show))
+    line
+}
