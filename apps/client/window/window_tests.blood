@@ -1092,3 +1092,26 @@ test "reopening the same machine raises its window and closing a parked window l
     d.send_msg(.Viewer(1, .Close))
     assert d.page.state.screen_window() is .Main
 }
+
+test "Desktop Setup reveals the Machine card and cancel leaves the desktop running" {
+    let d = open_window(1440.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    if !(d.page.state.panes.placement(.Inspector) is .Hidden) { press(mut d, .ToggleInspector) }
+    press(mut d, .NewTab)
+    rest(mut d)
+    d.click("Desktop")
+    rest(mut d)
+    d.click("Desktop Setup")
+    rest(mut d)
+    provide { client.samples.Everything } {
+        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Remove Desktop…")
+        d.click("Remove Desktop…")
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert d.shows("Cancel")
+        d.click("Cancel")
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert d.shows("Open Desktop")
+    }
+}

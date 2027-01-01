@@ -41,3 +41,10 @@ pub fn State.open_desktop(mut s: State, move target: client.desktop.Transport) {
     s.tabs[s.selected] = move tab
     s.refresh_strip()
 }
+
+/// Open a shell in the same workspace. Never run text supplied by a host on the user's behalf.
+pub fn State.setup_terminal(mut s: State) {
+    s.open_tab()
+    s.tabs[s.selected] = Tab.new(s.tabs[s.selected].id, "Terminal", .Terminal)
+    s.refresh_strip()
+}

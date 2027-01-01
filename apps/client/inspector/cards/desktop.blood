@@ -22,6 +22,9 @@ fn State.on_desktop(mut s: State, move m: DesktopMsg, mut c: ui.Cmds<Msg>) -> Op
         .Setup(.Open) => if s.desktop is .Status(flow, _) && flow.phase is .Ready(_) {
             return .Some(.Desktop(.Vnc))
         }
+        .Setup(.Terminal) => if s.desktop is .Status(flow, _) && flow.phase is .NeedsAdministrator(_, _) {
+            return .Some(.Terminal)
+        }
         .Setup(.CopyCommand(command)) => c.copy_text(command.clone())
         .Setup(.Setup(msg)) => if s.desktop is .Status(_, _) {
             let .Status(flow, queue) = move std.mem.replace(mut s.desktop, .Idle) else { return .None }
@@ -46,6 +49,15 @@ fn State.on_desktop(mut s: State, move m: DesktopMsg, mut c: ui.Cmds<Msg>) -> Op
         .Stop => if s.desktop is .Watching(_) { s.desktop = .Idle }
     }
     .None
+}
+
+pub fn State.show_desktop(mut s: State) {
+    s.select(.Machine)
+    s.folded.retain { card => !(card is .Desktop) }
+    if s.desktop is .Status(flow, _) && flow.phase is .Pending(_, _, _) | .Waiting(_) | .Asking(_, _) { return }
+    if s.desktop is .Status(_, _) {
+        s.desktop = .Idle
+    }
 }
 
 pub fn State.previewing_desktop(s: State) -> bool {

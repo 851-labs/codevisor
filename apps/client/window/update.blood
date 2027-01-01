@@ -63,6 +63,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let .Some(.Managing(setup, queue)) = move std.mem.take(mut s.desktop) else { return }
             match move m {
                 .Setup(action) => queue.push(move action)
+                .Terminal => {}
                 .CopyCommand(command) => cmds.copy_text(move command)
                 .Open => if setup.phase is .Ready(_) {
                     s.desktop = .Some(.Viewing(client.desktop.State.open(setup.machine.clone(), .Vnc)))
@@ -172,6 +173,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>
                 s.inspector.on(move m, mut c)
             }
+            if out is .Some(.Terminal) && s.page_index() is .Some(i) { s.pages[i].setup_terminal() }
             if out is .Some(.Window(target)) && s.page_index() is .Some(i)
                 && s.known.workspace(s.pages[i].id()) is .Some(space)
                 && s.known.machine(space.machine) is .Some(machine) {
@@ -201,6 +203,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Panes(m) => s.panes.on(m, now)
         .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
+            if m is .Content { msg: .Desktop(.Setup), .. } && s.page_index() == .Some(i) {
+                if s.panes.placement(.Inspector) is .Hidden { s.panes.toggle(.Inspector, now) }
+                s.inspector.show_desktop()
+            }
             if m is .Content { msg: .Desktop(.Start(_)), .. } { s.park_viewers() }
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
                 s.pages[i].on(move m, mut c)

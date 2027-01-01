@@ -7,7 +7,7 @@ pub enum Pane {
     Viewing(State)
 }
 pub enum PaneMsg {
-    Linux, Mac, Start(client.workspaces.MachineId), Detach, Viewer(Msg)
+    Linux, Mac, Setup, Start(client.workspaces.MachineId), Detach, Viewer(Msg)
 }
 
 pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
@@ -15,7 +15,7 @@ pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
         .Linux => if s is .Choose(_) { s = .Requested(.Vnc) }
         .Mac => if s is .Choose(display) { s = .Requested(.Native(display.clone() ?? "")) }
         .Start(machine) => if s is .Requested(target) { s = .Viewing(State.open(machine.clone(), target.clone())) }
-        .Detach | .Viewer(.Stop) => if s is .Viewing(part) {
+        .Setup | .Detach | .Viewer(.Stop) => if s is .Viewing(part) {
             let display: Option<str> = if part.transport is .Native(id) && !id.is_empty() { .Some(id.clone()) }
                 else { .None }
             s = .Choose(move display)
@@ -30,7 +30,10 @@ pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
 
 pub fn Pane.draw(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>) {
     if s is .Viewing(part) {
-        v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v =>
+        let setup = part.transport is .Vnc && part.connection is .Failed(_)
+        v.scope("viewer", { (move m: Msg) -> PaneMsg =>
+            if setup && m is .Stop { .Setup } else { .Viewer(move m) }
+        }) { mut v =>
             part.draw(size, p, mut v)
         }
         return
@@ -41,6 +44,7 @@ pub fn Pane.draw(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>
         let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         v.text("title", "View the desktop on this machine.", label)
         kit.button(mut v, "linux", "Open Linux Desktop", kit.Button {}, p, .Linux)
+        kit.button(mut v, "setup", "Desktop Setup", kit.Button {}, p, .Setup)
         kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac)
     }
 }
