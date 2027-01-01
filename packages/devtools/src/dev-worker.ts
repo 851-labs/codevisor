@@ -430,7 +430,9 @@ export async function runDevelopmentWorker(
       "-n",
       "-W",
       ...launchEnvironment.flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-      appBundle
+      appBundle,
+      "--args",
+      "--disable-component-update"
     ]
     app = spawn("/usr/bin/open", openArguments, {
       cwd: repoRoot,
