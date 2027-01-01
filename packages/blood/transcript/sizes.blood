@@ -25,6 +25,12 @@ fn bubble_extra_padding(lines: u64) -> f32 { if lines > 1 { 2.0 } else { 0.0 } }
     pub small_code: bool = false
 }
 
+/// Shared by the transcript and the field from which a new message moves into it.
+@budget(max_heap_allocs: 0)
+pub fn PageStyle.reading_width(page: PageStyle, viewport: f32) -> f32 {
+    std.num.min(page.column_width, std.num.max(120.0, viewport - page.side_margins))
+}
+
 /// The baseline of a line of work, in a row `h` tall.
 @budget(max_heap_allocs: 0)
 fn DrawContext.row_baseline(g: DrawContext, h: f32) -> f32 { h / 2.0 + 4.5 * g.p.size(.Body) / kit.BODY_FONT_SIZE }

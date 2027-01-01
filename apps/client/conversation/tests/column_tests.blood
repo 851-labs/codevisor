@@ -1,0 +1,10 @@
+/// The transcript and composer share the Swift chat column even when panes disappear.
+namespace client.conversation
+
+test "chat leaves 24 points on each side until its column reaches 832" {
+    let page = State.new(client.workspaces.ChatId { text: "example" }).transcript.page
+    assert page.reading_width(380.0) == 332.0
+    assert page.reading_width(750.0) == 702.0
+    assert page.reading_width(880.0) == 832.0
+    assert page.reading_width(1280.0) == 832.0
+}

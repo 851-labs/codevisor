@@ -50,7 +50,7 @@ struct RowLayout {
 /// sizes for the controls in it.
 @derive(Copy) struct PageSize { w: f32, h: f32, x: f32, column: f32, m: kit.Metrics, cover: f32 = 0.0 }
 fn frame(w: f32, h: f32, cover: f32, page: PageStyle, m: kit.Metrics) -> PageSize {
-    let column = std.num.min(page.column_width, std.num.max(120.0, w - page.side_margins))
+    let column = page.reading_width(w)
     PageSize { w, h, cover, m, x: std.f32.floor((w - column) / 2.0), column }
 }
 
