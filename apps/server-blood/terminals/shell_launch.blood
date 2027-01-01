@@ -62,13 +62,15 @@ priv fn Launcher.environment(launcher: Launcher, overrides: Option<server.enviro
     env.set("TERM", if std.os.target() != .MacOs { PORTABLE_TERM } else { GHOSTTY_TERM })
     env.set("TERM_PROGRAM", "ghostty")
     if std.os.target() != .MacOs { env.remove("TERMINFO") } else { env.set("TERMINFO", server.files.join(launcher.resources, "terminfo")) }
-    if needs_locale(env) { env.set("LANG", "en_US.UTF-8") }
+    if missing_language(env, std.os.target()) is .Some(language) { env.set("LANG", language) }
     env
 }
 
-priv fn needs_locale(env: server.environment.Environment) -> bool {
-    if std.os.target() != .MacOs { return false }
-    env.filled("LC_ALL") is .None && env.filled("LC_CTYPE") is .None && env.filled("LANG") is .None
+/// Without a language a shell drops every letter that isn't plain English, and programs print question marks for them. An app
+/// on a Mac gives its programs none, and neither does a Linux server that was started over SSH or in a container.
+fn missing_language(env: server.environment.Environment, system: std.os.Os) -> Option<str> {
+    for name in ["LC_ALL", "LC_CTYPE", "LANG"] { if env.filled(name) is .Some(_) { return .None } }
+    match system { .MacOs => .Some("en_US.UTF-8"), .Linux => .Some("C.UTF-8"), _ => .None }
 }
 
 priv fn default_shell(env: server.environment.Environment) -> str needs { server.files.Access, server.environment.Account } {

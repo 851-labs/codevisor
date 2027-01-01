@@ -16,3 +16,12 @@ test "a shell that only runs one command is left alone" {
     assert nushell_arguments(["--lsp"]) == .None
     assert nushell_arguments(["-l"]) == .Some(["--execute", "use ghostty *", "-l"])
 }
+
+test "a shell gets a language that has all letters, unless it was given one" {
+    let none = server.environment.Environment.of(["HOME=/home/someone", "LANG="])
+    assert missing_language(none, .Linux) == .Some("C.UTF-8")
+    assert missing_language(none, .MacOs) == .Some("en_US.UTF-8")
+    for given in ["LANG=de_DE.UTF-8", "LC_ALL=C", "LC_CTYPE=ja_JP.UTF-8"] {
+        assert missing_language(server.environment.Environment.of([given.clone()]), .Linux) == .None
+    }
+}
