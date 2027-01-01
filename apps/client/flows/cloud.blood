@@ -1,0 +1,31 @@
+namespace client
+
+fn cloud_mode(args: [str], installed: bool) -> cloud.live.Mode {
+    if installed { return .Installed }
+    let instance = std.text.trim(value_after(args, "--instance-id"))
+    if instance.is_empty() { return .Local }
+    let port = std.num.parse_u64(value_after(args, "--dev-cloud-port")) ?? return .Local
+    if port == 0 || port > 65535 { return .Local }
+    .Scratch { instance, port: port.to_u16() }
+}
+
+fn run_cloud(
+    end: std.sync.Channel<worker.WorkerEnd<cloud.live.Job, cloud.live.Event>>, mode: cloud.live.Mode, folder: str
+) needs {
+    api.Transport, calls.Addresses, https.Client, cloud.vault.Native, sqlite.Native
+    std.sys.Clock, std.sys.Fs, std.sys.Random, worker.Wake
+} {
+    match mode {
+        .Installed => provide { cloud.vault.Keychain } { cloud.live.run(end, mode, folder) }
+        .Scratch { .. } | .Local => provide { cloud.vault.Temporary } { cloud.live.run(end, mode, folder) }
+    }
+}
+
+test "a development launch needs its own instance and loopback port and cannot select the installed vault" {
+    assert cloud_mode([], false) is .Local
+    assert cloud_mode(["--dev-cloud-port", "8123"], false) is .Local
+    assert cloud_mode(["--instance-id", "test", "--dev-cloud-port", "0"], false) is .Local
+    assert cloud_mode(["--instance-id", "test", "--dev-cloud-port", "8123"], false)
+        is .Scratch { instance: "test", port: 8123 }
+    assert cloud_mode([], true) is .Installed
+}

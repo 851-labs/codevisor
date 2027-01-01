@@ -1,0 +1,159 @@
+namespace client.cloud.live
+
+pub enum Mode { Installed, Scratch { instance: str, port: u16 }, Local }
+struct State {
+    store: client.cloud.vault.Scope
+    origin: str
+    folder: str
+    account: client.cloud.Account = client.cloud.Account {}
+    device: Option<str> = .None
+    fresh_until_ms: u64 = 0
+}
+pub bundle Host = {
+    api.Transport, client.calls.Addresses, https.Client, client.cloud.vault.Items
+    sqlite.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, worker.Wake
+}
+fn State.token(s: State) -> Result<str, api.Failure> needs { client.cloud.vault.Items } {
+    let saved = s.store.read(.Session) ?? return .Err(locked())
+    .Ok(saved ?? return .Err(denied(401)))
+}
+
+priv fn State.session(s: State) -> Result<client.account.Session, api.Failure> needs {
+    Web, client.cloud.vault.Items
+} {
+    match s.account.session {
+        .SignedOut => .Ok(.SignedOut)
+        .Checking | .Offline(_) => .Err(unavailable())
+        .Locked => .Err(locked())
+        .Expired(user) => {
+            let last = if user is .Some(one) { person(one) } else { client.account.Person { email: "" } }
+            .Ok(.Expired(move last))
+        }
+        .SignedIn(user) => {
+            let .Ok(token) = s.token() else { return .Err(locked()) }
+            let .Ok(all) = linked(token) else { return .Err(unavailable()) }
+            let who = person(user)
+            who.linked = move all
+            .Ok(.SignedIn(move who))
+        }
+    }
+}
+
+fn State.update(mut s: State, decision: Option<(str, str)>) needs { Web, Host } {
+    let result = try reload(s.store, s.origin, decision)
+    s.fresh_until_ms = worker.now_ms() + 1000
+    match move result {
+        .Ok(account) => s.account = move account
+        .Err(_) => s.account = client.cloud.Account { session: .Locked }
+    }
+    if s.account.session is .SignedIn(_) && (try s.store.ensure_identity()) is .Err(_) {
+        s.account = client.cloud.Account { session: .Locked }
+    } else { s.register() }
+}
+
+priv fn State.roster(mut s: State) -> client.machines.Roster needs { Host } {
+    let home = client.workspaces.Machine { id: here(), name: "This computer", kind: .IMac, reach: .Connecting }
+    let version = ""
+    let system = ""
+    if local(api.get_info()).read<api.ServerInfo>() is .Ok(info) {
+        home.name = info.name.clone()
+        home.kind = client.workspaces.reported_kind(info.icon)
+        home.reach = .Online(.ThisComputer)
+        version = info.version.clone()
+        system = info.platform.clone()
+    }
+    if s.device is .None { s.register() }
+    let list = s.account.roster(home, s.device, lan(s.folder), client.workspaces.reported_kind)
+    list.all[0].version = move version
+    list.all[0].system = move system
+    list
+}
+
+priv fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) needs { Web, Host } {
+    match job {
+        .Load(id) => {
+            if s.account.session is .Offline(_) | .Locked && worker.now_ms() >= s.fresh_until_ms { s.update(.None) }
+            end.post(.Account(.Loaded(id, s.session())))
+        }
+        .Resume => {
+            if s.account.session is .Offline(_) | .Locked | .SignedIn(_) { s.update(.None); changed(end) }
+        }
+        .Providers(id) => end.post(.Account(.Providers(id, offered(s.origin))))
+        .Agents(id) => {
+            let result: Result<client.account.ConnectedAgents, api.Failure> = match move s.token() {
+                .Ok(token) => agents(token), .Err(why) => .Err(move why)
+            }
+            end.post(.Account(.Agents(id, move result)))
+        }
+        .SignIn(id, step) => {
+            let answer = email_step(s.store, s.origin, step)
+            let signed = answer is .Ok(.SignedIn(_))
+            end.post(.Account(.Stepped(id, move answer)))
+            if signed { s.update(.None); changed(end) }
+        }
+        .Cancel => {}
+        .Act(id, deed) => {
+            let result = act(s.store, s.origin, deed)
+            if result is .Ok(.Done) && deed is .SignOut | .DeleteAccount {
+                s.account = client.cloud.Account { session: .SignedOut }
+                if disconnect(s.origin) is .Err(why) { result = .Err(why.clone()) }
+            }
+            end.post(.Account(.Done(id, move result)))
+            changed(end)
+        }
+        .Refresh(id) => {
+            if !s.origin.is_empty() && !(s.account.session is .Expired(_)) && worker.now_ms() >= s.fresh_until_ms {
+                s.update(.None)
+            }
+            end.post(.Machine(.Loaded(id, .Ok(s.roster()))))
+        }
+        .SetLan(id, on) => {
+            end.post(.Machine(.Done(id, set_lan(s.folder, on))))
+            end.post(.Machine(.Changed))
+        }
+        .Change(id, machine, deed) => {
+            let answer = s.edit(machine, deed)
+            s.fresh_until_ms = 0
+            end.post(.Machine(.Done(id, move answer)))
+            end.post(.Machine(.Changed))
+        }
+    }
+}
+
+priv fn changed(end: worker.WorkerEnd<Job, Event>) needs { worker.Wake } {
+    end.post_latest(.Account(.Changed), { e => e is .Cached(_) | .Account(.Changed) })
+    end.post(.Machine(.Changed))
+}
+
+pub fn run(
+    channel: std.sync.Channel<worker.WorkerEnd<Job, Event>>, mode: Mode, folder: str
+) needs { Host } {
+    let end = channel.recv() ?? return
+    defer worker.WorkerEnd.release(move end)
+    let s: State = match mode {
+        .Installed => State { store: .Installed, origin: "https://cloud.codevisor.dev", folder: folder.clone() }
+        .Scratch { instance, port } => State {
+            store: .Development(instance.clone()), origin: "http://127.0.0.1:$port", folder: folder.clone()
+        }
+        .Local => State { store: .Development("local"), origin: "", folder: folder.clone() }
+    }
+    provide { Remote(s.origin.clone()) } {
+        if s.origin.is_empty() {
+            s.account.session = .SignedOut
+        } else {
+            if mode is .Scratch { port, .. } && scratch_login(s.store, port) is .Err(_) {
+                s.account.session = .Offline(.None)
+            } else {
+                // Keep the account locked on a storage error. Retrying never replaces unreadable keys.
+                s.account = restore(s.store, s.origin) ?? client.cloud.Account { session: .Locked }
+            }
+            if s.account.session is .Offline(.Some(user)) {
+                end.post(.Cached(person(user)))
+                end.post(.Account(.Changed))
+            }
+            s.update(.None)
+            changed(end)
+        }
+        while move end.next() is .Some(job) { s.handle(end, job) }
+    }
+}

@@ -4,6 +4,9 @@ Package {
     entry: "client.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "client.account" }, Dep { name: "client.machines" }
+        Dep { name: "client.cloud.live", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "client.cloud.vault", caps: [.Random], allow_ffi: true }, Dep { name: "https", allow_ffi: true }
         Dep { name: "client.pages", allow_ffi: true }
         Dep { name: "client.drafts" }
         Dep { name: "client.composer", allow_ffi: true }

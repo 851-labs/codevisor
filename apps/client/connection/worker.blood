@@ -131,7 +131,7 @@ priv fn follow(
                 let has_marks = worker.shared_lock(state).with { mut l =>
                     l.state.machines[i].machine.name = info.name.clone()
                     apply_features(mut l.state.machines[i].machine, info, server)
-                    l.state.machines[i].machine.kind = reported_kind(info.icon)
+                    l.state.machines[i].machine.kind = client.workspaces.reported_kind(info.icon)
                     l.state.machines[i].icon = info.icon.clone()
                     l.state.machines[i].records = .Some(move all)
                     let has_marks = l.state.read_watched(i)

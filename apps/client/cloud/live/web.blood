@@ -20,3 +20,18 @@ pub fn connect(
         account
     }
 }
+
+/// Only the explicit loopback development mode reaches this endpoint. The store is in memory.
+fn scratch_login(
+    store: client.cloud.vault.Scope, port: u16
+) -> Result<client.account.After, api.Failure> needs { https.Client, Web, client.cloud.vault.Items } {
+    if !(store is .Development(_)) { return .Err(invalid()) }
+    let request = https.Request {
+        url: "http://127.0.0.1:$port/dev/login", method: "POST", response_header: .Some("set-auth-token")
+    }
+    let answer = https.Client.send(request) ?? return .Err(unavailable())
+    if answer.status != 200 { return .Err(denied(answer.status)) }
+    if answer.header is .Some(token) { return accept(store, token) }
+    let data = std.json.decode<AuthReply>(answer.body) ?? return .Err(invalid())
+    accept(store, data.token ?? "")
+}

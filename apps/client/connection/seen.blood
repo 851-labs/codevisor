@@ -23,7 +23,7 @@ pub fn last_seen(folder: str, servers: Vec<Server>) -> client.workspaces.Snapsho
         let machine = server.machine()
         if seen.machines.find_index({ m => m.id == server.id.text }) is .Some(i) {
             machine.name = seen.machines[i].name.clone()
-            machine.kind = reported_kind(seen.machines[i].icon)
+            machine.kind = client.workspaces.reported_kind(seen.machines[i].icon)
             out.sessions.append_move(bot_sessions(seen.machines[i].records, server.id))
             out.workspaces.append_move(workspaces_of(seen.machines[i].records, server.id))
         }

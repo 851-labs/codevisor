@@ -23,7 +23,7 @@ pub fn main() -> u8 {
     provide {
         errors.live.Symbols, errors.live.Native, errors.live.Live
         installed.Native, installed.ThisComputer
-        sqlite.Native, profile.Defaults
+        sqlite.Native, profile.Defaults, cloud.vault.Native, https.Native, https.Live
         playback.Native, control.native.Native, ui.MacUnsafeHost
         mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
@@ -37,6 +37,7 @@ pub fn main() -> u8 {
             if !one.claim() { return 0 }
             args = ["--server-data", one.data(), "--cache", one.cache()]
         }
+        let mode = cloud_mode(args, app is .Some(_))
         let own = installed.Launch.begin(move app) ?? return 1
         defer installed.Launch.close(move own)
         let a = App.from_args(args) catch { ArgumentError { reason } =>
@@ -75,6 +76,8 @@ pub fn main() -> u8 {
                 let testing = trial(args)
                 defer { if testing is .Some(_) { errors.live.Native.stop() } }
                 let workers = Workers.open()
+                let (account_line, account_end) = worker.open<cloud.live.Job, cloud.live.Event>()
+                defer account_line.close(move account_end)
                 let layouts = storage.Line.new(1, workers.storage)
                 let choices = storage.Line.new(2, workers.storage)
                 if a.window.desktop is .Some(.Restoring(_)) {
@@ -82,6 +85,7 @@ pub fn main() -> u8 {
                 }
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
+                    cloud.live.Account(account_line), cloud.live.Machines(account_line)
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
                     sidebar_server.Live(workers.filing)
                     launch.live.Live(workers.startup)
@@ -125,67 +129,75 @@ pub fn main() -> u8 {
                 } {
                     let controls_workspace = a.window.controls_workspace()
                     workers.run_while(folders, controls_workspace, own, testing) {
-                        while r.next(mut a, windows, { id, a, mut v =>
-                            if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
-                            draw_window(id, a, mut v)
-                            if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
-                        }, { mut a, move m, move cmds =>
-                            if a.recorder is .Recording(_) {
-                                errors.live.Native.busy(1)
-                                note_action(m)
-                            }
-                            let out = on(mut a, move m, move cmds)
-                            a.window.record_drafts()
-                            if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
-                            if a.recorder is .Recording(_) | .Replaying && !a.window.may_report() {
-                                workers.reports.send_latest(.Off, { _ => false })
-                                errors.live.disable(profile.pending_report(folders.profile))
-                                a.recorder = if a.recorder is .Replaying { .Purging } else { .Off }
-                            }
-                            move out
-                        }, {
-                            (mut a, id, mut sh, mut w, move t) -> (bool, u64) => {
-                                if id is .Main {
-                                    let active = w.slab.v.look.active
-                                    let refresh = a.window.computer_setup.take_refresh()
-                                    if (refresh || active && a.activation is .Away) && std.os.target_os() == MAC_OS {
-                                        workers.audio.send_latest(.Refresh, { job => job is .Refresh })
-                                    }
-                                    a.activation = if active { .Active } else { .Away }
-                                }
+                        scope {
+                            let cloud_task = fork { run_cloud(account_end, mode, folders.profile) }
+                            defer std.tasks.Task.cancel(move cloud_task)
+                            while r.next(mut a, windows, { id, a, mut v =>
                                 if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
-                                let result = a.run_turn(id, mut sh, mut w, t)
+                                draw_window(id, a, mut v)
+                                if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
+                            }, { mut a, move m, move cmds =>
+                                if a.recorder is .Recording(_) {
+                                    errors.live.Native.busy(1)
+                                    note_action(m)
+                                }
+                                let out = on(mut a, move m, move cmds)
                                 a.window.record_drafts()
-                                for ack in move choices.take_saved() {
-                                    let saved: composer.ChoiceSave = match ack.outcome {
-                                        .Ok(_) => .Done, .Err(e) => .Failed(e.reason.clone())
-                                    }
-                                    if a.window.finish_choices(ack.id, move saved) is .Some(m) {
-                                        a.send(mut w, move m)
-                                    }
+                                if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
+                                if a.recorder is .Recording(_) | .Replaying && !a.window.may_report() {
+                                    workers.reports.send_latest(.Off, { _ => false })
+                                    errors.live.disable(profile.pending_report(folders.profile))
+                                    a.recorder = if a.recorder is .Replaying { .Purging } else { .Off }
                                 }
-                                for ack in move layouts.take_saved() {
-                                    let outcome: Result<(), pages.LayoutFailure> = match ack.outcome {
-                                        .Ok(_) => .Ok(()), .Err(e) => .Err(.Write(e.reason.clone()))
+                                move out
+                            }, {
+                                (mut a, id, mut sh, mut w, move t) -> (bool, u64) => {
+                                    if id is .Main {
+                                        let active = w.slab.v.look.active
+                                        let refresh = a.window.computer_setup.take_refresh()
+                                        let resumed = active && a.activation is .Away
+                                        if resumed {
+                                            account_line.send_latest(.Resume, { job => job is .Resume })
+                                        }
+                                        if (refresh || resumed) && std.os.target_os() == MAC_OS {
+                                            workers.audio.send_latest(.Refresh, { job => job is .Refresh })
+                                        }
+                                        a.activation = if active { .Active } else { .Away }
                                     }
-                                    if a.window.finish_layout(ack.id, outcome) is .Some(m) { a.send(mut w, move m) }
+                                    if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
+                                    let result = a.run_turn(id, mut sh, mut w, t)
+                                    a.window.record_drafts()
+                                    for ack in move choices.take_saved() {
+                                        let saved: composer.ChoiceSave = match ack.outcome {
+                                            .Ok(_) => .Done, .Err(e) => .Failed(e.reason.clone())
+                                        }
+                                        if a.window.finish_choices(ack.id, move saved) is .Some(m) {
+                                            a.send(mut w, move m)
+                                        }
+                                    }
+                                    for ack in move layouts.take_saved() {
+                                        let outcome: Result<(), pages.LayoutFailure> = match ack.outcome {
+                                            .Ok(_) => .Ok(()), .Err(e) => .Err(.Write(e.reason.clone()))
+                                        }
+                                        if a.window.finish_layout(ack.id, outcome) is .Some(m) { a.send(mut w, move m) }
+                                    }
+                                    record_layouts(mut a.window, layouts)
+                                    record_choices(mut a.window, choices)
+                                    if testing is .Some(target) {
+                                        if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
+                                        a.reporting(workers.reports, folders.profile, target)
+                                    }
+                                    result
                                 }
-                                record_layouts(mut a.window, layouts)
-                                record_choices(mut a.window, choices)
-                                if testing is .Some(target) {
-                                    if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
-                                    a.reporting(workers.reports, folders.profile, target)
-                                }
-                                result
+                            }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
+                                a.window.tools.look(r)
                             }
-                        }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
-                            a.window.tools.look(r)
+                            a.window.finish_layout_drags()
+                            record_layouts(mut a.window, layouts)
+                            record_choices(mut a.window, choices)
+                            a.window.record_drafts(true)
+                            a.window.record_projects()
                         }
-                        a.window.finish_layout_drags()
-                        record_layouts(mut a.window, layouts)
-                        record_choices(mut a.window, choices)
-                        a.window.record_drafts(true)
-                        a.window.record_projects()
                     }
                 }
                 workers.close()
@@ -285,35 +297,6 @@ priv fn App.run_turn(
 }
 fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
     ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(.Main, a, mut v) }, on)
-}
-
-layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
-    fn take_workspace() -> Option<workspaces.WorkspaceId> {
-        let .Some(id) = ui.engine.activation(host) else { return .None }
-        .Some(workspaces.WorkspaceId { text: move id })
-    }
-    fn publish(event: workspaces.DesktopEvent) {
-        match event {
-            .Register => ui.engine.status_item(host, "Codevisor")
-            .Question => ui.engine.notify(host, "An agent is waiting for your answer.")
-        }
-    }
-}
-
-/// Sample machines must never enter a connected window.
-priv layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts, sandboxes.BotHosts {
-    let first: std.sync.Mutex<Option<sandboxes.Account>> = std.sync.Mutex.new(.Some(sandboxes.Account {}))
-    fn first_visit() -> Option<sandboxes.Account> { first.with { mut a => std.mem.take(mut a) } }
-    fn choices() -> Vec<api.SandboxProfile> { [] }
-    fn reserve(profile: str, title: str) -> sandboxes.Reservation { .Refused(.Unavailable) }
-    fn seed(chat: str, text: str) {}
-    fn checkpoint(chat: str, backup: str) {}
-    fn catch_up(backup: str, chat: str, title: str) {}
-    fn forget(key: str) {}
-    fn pause(box: str) {}
-    fn wake_requests() -> Vec<str> { [] }
-    fn reconnected(box: str) {}
-    fn say(update: workspaces.MachineUpdate) {}
 }
 
 /// Take over each Swift archive once. The profile transaction also records an empty import.

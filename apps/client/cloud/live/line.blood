@@ -1,0 +1,88 @@
+namespace client.cloud.live
+
+pub enum Job {
+    Resume
+    Load(core.RequestId)
+    Providers(core.RequestId)
+    Agents(core.RequestId)
+    SignIn(core.RequestId, client.account.Step)
+    Cancel
+    Act(core.RequestId, client.account.Deed)
+    Refresh(core.RequestId)
+    SetLan(core.RequestId, bool)
+    Change(core.RequestId, client.workspaces.MachineId, client.machines.Deed)
+}
+pub enum Event { Account(client.account.Event), Machine(client.machines.Event), Cached(client.account.Person) }
+
+priv fn next(serial: std.sync.Mutex<u64>) -> core.RequestId {
+    serial.with { mut n => n += 1; core.RequestId.new(n) }
+}
+pub layer Account(line: worker.ClientEnd<Job, Event>): client.account.AccountService {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let immediate: std.sync.Mutex<Vec<client.account.Event>> = std.sync.Mutex.new([])
+    fn load() -> core.RequestId {
+        let id = next(serial)
+        for e in move line.take_events_if({ x => x is .Cached(_) }) {
+            if move e is .Cached(user) {
+                immediate.with { mut events => events.push(.Loaded(id, .Ok(.SignedIn(move user)))) }
+                return id
+            }
+        }
+        line.send_latest(.Load(id), { _ => false })
+        id
+    }
+    fn providers() -> core.RequestId {
+        let id = next(serial)
+        line.send_latest(.Providers(id), { _ => false })
+        id
+    }
+    fn agents() -> core.RequestId {
+        let id = next(serial)
+        line.send_latest(.Agents(id), { _ => false })
+        id
+    }
+    fn sign_in(step: client.account.Step) -> core.RequestId {
+        let id = next(serial)
+        line.send_latest(.SignIn(id, step.clone()), { _ => false })
+        id
+    }
+    fn cancel() { line.send_latest(.Cancel, { _ => false }) }
+    fn act(deed: client.account.Deed) -> core.RequestId {
+        let id = next(serial)
+        line.send_latest(.Act(id, deed.clone()), { _ => false })
+        id
+    }
+    fn take_events() -> Vec<client.account.Event> {
+        let out = immediate.with { mut events => move std.mem.replace(mut events, []) }
+        for e in move line.take_events_if({ x => x is .Account(_) }) {
+            if move e is .Account(a) { out.push(move a) }
+        }
+        move out
+    }
+}
+
+pub layer Machines(line: worker.ClientEnd<Job, Event>): client.machines.MachineSettingsService {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn refresh() -> core.RequestId {
+        let id = next(serial)
+        line.send_latest(.Refresh(id), { _ => false })
+        id
+    }
+    fn set_lan(on: bool) -> core.RequestId {
+        let id = next(serial)
+        line.send_latest(.SetLan(id, on), { _ => false })
+        id
+    }
+    fn act(machine: client.workspaces.MachineId, deed: client.machines.Deed) -> core.RequestId {
+        let id = next(serial)
+        line.send_latest(.Change(id, machine.clone(), deed.clone()), { _ => false })
+        id
+    }
+    fn take_events() -> Vec<client.machines.Event> {
+        let out: Vec<client.machines.Event> = []
+        for e in move line.take_events_if({ x => x is .Machine(_) }) {
+            if move e is .Machine(a) { out.push(move a) }
+        }
+        move out
+    }
+}
