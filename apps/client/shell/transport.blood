@@ -93,3 +93,22 @@ test "restart opens a new shell after exit and replaces only a running session" 
     s.on(.Restart, mut c)
     assert s.connection is .Opening(.Open)
 }
+
+test "synchronized terminal output presents only the final revision" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    let target = client.workspaces.Target {
+        machine: client.workspaces.MachineId { text: "local" }
+        workspace: client.workspaces.WorkspaceId { text: "test" }, tab: "tab", pane: 1
+    }
+    s.connection = .Live(Session { id: "session", sequence: 0, next: 1 })
+    s.refresh()
+    s.on(.Event(.Stream {
+        target: target.clone(), session: "session", update: .Batch(4, "\u{1b}[?2026hintermediate")
+    }), mut cmds)
+    assert s.display is .Held(_) && !s.visible[0].strip.text.contains("intermediate")
+    s.on(.Event(.Stream {
+        target, session: "session", update: .Batch(8, "\r\u{1b}[2Kcomplete\u{1b}[?2026l")
+    }), mut cmds)
+    assert s.display is .Current && s.visible[0].strip.text.starts_with("complete")
+}

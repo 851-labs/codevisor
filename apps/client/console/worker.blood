@@ -2,21 +2,21 @@ namespace client.console
 
 /// Wait for keys and readable sockets together. No timer runs while the shell is quiet.
 priv enum Turn { Job(Job), Read(u64), Stop }
-priv fn next(line: worker.WorkerEnd<Job, client.workspaces.TerminalEvent>, sessions: Vec<Session>) -> Turn needs {
+priv fn next(receiver: std.sync.Receiver<Job>, sessions: Vec<Session>) -> Turn needs {
     std.sys.Poll
 } {
-    if sessions.is_empty() { let job = line.next() ?? return .Stop; return .Job(move job) }
+    if sessions.is_empty() { let job = receiver.recv() ?? return .Stop; return .Job(move job) }
     let slot = std.sync.IoSlot.new()
     // Closing the slot also drops its descriptor watches.
     defer { let _ = try std.sync.IoSlot.close(move slot) }
     let sources: Vec<std.sync.WaitSource> = []
     for s in sessions { sources.push(s.socket.watch(mut slot) ?? return .Stop) }
-    let jobs = line.watch(mut slot)
+    let jobs = slot.chan(receiver)
     sources.push(jobs.source())
-    let selected = try std.sync.wait_any(mut slot, sources, .None)
+    let selected = std.sync.wait_any(mut slot, sources, .None) ?? .None
     if move slot.remove_chan(move jobs) is .Some(job) { return .Job(move job) }
-    let .Ok(.Some(at)) = selected else { return .Stop }
-    if at.to_u64() == sessions.len() { let job = line.next() ?? return .Stop; return .Job(move job) }
+    let .Some(at) = selected else { return .Stop }
+    if at.to_u64() == sessions.len() { let job = receiver.recv() ?? return .Stop; return .Job(move job) }
     .Read(at.to_u64())
 }
 
@@ -25,15 +25,23 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.Termina
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
+    let receiver = line.receiver()
+    defer std.sync.Receiver.release(move receiver)
     let sessions: Vec<Session> = []
     loop {
-        match move next(line, sessions) {
+        match move next(receiver, sessions) {
             .Stop => break
             .Read(i) => if !sessions[i].read(line) { drop_at(mut sessions, i) }
             .Job(.Flush(id)) => line.mark_flushed(id)
             .Job(.Ask(id, target, request)) => {
                 let reply = answer(mut sessions, target, request)
+                let opened = reply is .Ok(.Attached { .. })
                 line.post(.Answer(id, move reply))
+                // The upgrade and the first screen can arrive in the same packet.
+                if opened {
+                    let i = sessions.len() - 1
+                    if !sessions[i].read(line) { drop_at(mut sessions, i) }
+                }
             }
         }
     }
@@ -74,7 +82,7 @@ priv fn Session.read(mut s: Session, line: worker.WorkerEnd<Job, client.workspac
     worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     loop {
-        let update = match move (try s.socket.message(1)) {
+        let update: Incoming = match move (try s.socket.message(1)) {
             .Ok(message) => s.protocol.read(message)
             .Err(.TimedOut) => return true
             .Err(_) => .Lost

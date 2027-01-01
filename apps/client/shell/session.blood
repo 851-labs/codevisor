@@ -63,7 +63,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     }
     s.epoch += 1
     if update is .Output { acknowledged, .. } { session.confirm(acknowledged) }
-    if update is .Batch(n, _) && n > session.sequence { session.sequence = n - 1 }
+    let batched = update is .Batch(_, _)
     match move update {
         .Attached { session: id, acknowledged, sequence, replay } => {
             if replay.len() > OUTPUT_BYTES { s.connection = .Failed("Replay exceeds 4 MiB"); return }
@@ -109,7 +109,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
         .Pong | .Ready => {}
         .Ack(through) => session.confirm(through)
         .Output { sequence, data, .. } | .Batch(sequence, data) => {
-            if sequence > session.sequence + 1 || data.len() > OUTPUT_BYTES {
+            if (!batched && sequence > session.sequence + 1) || data.len() > OUTPUT_BYTES {
                 s.connection = .Disconnected(move session)
                 return
             }

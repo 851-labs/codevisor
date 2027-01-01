@@ -126,3 +126,17 @@ priv fn serve(worker_end: std.sync.Channel<WorkerEnd<Job, Event>>, gate: std.syn
         close_worker_end<Job, Event>(move worker_end)
     }
 }
+
+test "dropping a temporary socket watch keeps the worker ready for the next key" {
+    let (near, far) = both_ends()?
+    let receiver = far.receiver()
+    for n in 1..4 {
+        let watch = receiver.share()
+        std.sync.Receiver.release(move watch)
+        near.asks(n)
+        assert far.try_next() is .Some(.Ask(i)) && i == n
+    }
+    std.sync.Receiver.release(move receiver)
+    WorkerEnd.release<Job, Event>(move far)
+    ClientEndState.release<Job, Event>(move near)
+}
