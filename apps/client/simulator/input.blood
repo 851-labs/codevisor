@@ -30,6 +30,7 @@ priv fn usage(key: ui.KeyIn) -> Option<u8> {
 enum Gesture { Idle, Drag(Vec<client.simulators.Touch>) }
 struct Contacts {
     keys: Vec<u8> = []
+    hardware: Option<str> = .None
     gesture: Gesture = .Idle
 }
 
@@ -45,6 +46,7 @@ priv fn Contacts.key(mut s: Contacts, code: u8, down: bool, mut out: Vec<client.
 
 fn Contacts.release(mut s: Contacts) -> Vec<client.simulators.Input> {
     let out: Vec<client.simulators.Input> = []
+    if move std.mem.take(mut s.hardware) is .Some(name) { out.push(.Hardware(move name, false)) }
     while (try s.keys.pop()) is .Ok(code) { out.push(.Key(code, false)) }
     if move std.mem.replace(mut s.gesture, .Idle) is .Drag(points) { out.push(.Touch(.Cancelled, move points)) }
     move out

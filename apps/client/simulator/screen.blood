@@ -2,6 +2,7 @@ namespace client.simulator
 
 pub enum ScreenEvent {
     Hardware(client.simulators.StreamId, str)
+    Hold(client.simulators.StreamId, str, bool)
     Focused(client.simulators.StreamId, ui.Id, Responder)
     Attach(client.simulators.Target, client.simulators.StreamId)
     Picture(client.simulators.StreamId, kit.video.Surface)
@@ -62,6 +63,18 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
     let messages: Vec<client.simulators.Input> = []
     let family = device.device_type.product_family
     match move event {
+        .Hold(id, name, down) if a.id == id => if frame is .Some(image) {
+            if down && a.contacts.hardware is .None {
+                let layout = a.bezel.layout(a.geometry, image)
+                if layout.controls.any({ button => button.name == name }) {
+                    a.contacts.hardware = .Some(name.clone())
+                    messages.push(.Hardware(name.clone(), true))
+                }
+            } else if !down && a.contacts.hardware == .Some(name.clone()) {
+                a.contacts.hardware = .None
+                messages.push(.Hardware(name.clone(), false))
+            }
+        }
         .Hardware(id, name) if a.id == id => if frame is .Some(image) {
             let layout = a.bezel.layout(a.geometry, image)
             if layout.controls.any({ button => button.name == name }) {
@@ -77,7 +90,9 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
             frame = .Some(image)
         }
         .Geometry(id, geometry) if a.id == id => a.geometry = .Some(geometry.clone())
-        .Input(id, e) if a.id == id && frame is .Some(_) => messages = a.contacts.input(e)
+        .Input(id, e) if a.id == id && frame is .Some(_) => {
+            if !(e.kind is .Wheel { .. }) || family == "Apple Watch" { messages = a.contacts.input(e) }
+        }
         .Press(id, button) if a.id == id && frame is .Some(_) && a.allows(family, button) => {
             messages = [.Button(button, true), .Button(button, false)]
         }
@@ -87,7 +102,8 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         .Posture(id, name) if a.id == id && frame is .Some(_) => {
             if a.geometry is .Some(g) && g.postures.contains(name) { messages.push(.Posture(name.clone())) }
         }
-        .Hardware(_, _) | .Focused(_, _, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _)
+        .Hold(_, _, _) | .Hardware(_, _)
+        | .Focused(_, _, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _)
         | .Lost(_, _) | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
     }
     let id = a.id
@@ -111,7 +127,7 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
     })
     let box = ui.Box { w: .Fixed(fit.outer.w), h: .Fixed(fit.outer.h), style: bezel }
     v.stack("device", box) { mut v =>
-        layout.hardware(fit, a.id, mut v)
+        layout.hardware(fit, a.id, a.contacts.hardware, mut v)
         kit.place(mut v, "display", fit.screen) { mut v =>
             let clip = v.style(ui.Style { clip_children: true, radius: layout.radius * fit.scale })
             v.stack("mask", ui.Box { w: .Fixed(room.w), h: .Fixed(room.h), style: clip }) { mut v =>

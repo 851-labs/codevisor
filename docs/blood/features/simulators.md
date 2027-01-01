@@ -14,7 +14,8 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (M) Start, shut down or restart a device, see progress and get a fresh picture when it is ready. Notice power changes made elsewhere. waits for client-mac-2
 - [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac-2
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
-- [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. Press and hold the side buttons in their correct positions.
+- [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. waits for client-mac-2 for device dimensions and the Swift comparison
+- [ ] (S) Press and hold the side buttons in their correct positions. waits for client-mac-2
 - [ ] (M) Open Manage Simulators from the picker and add, rename or delete another device without leaving the one I am using. waits for client-mac-2
 - [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
 - [ ] (S) Switch between Light and Dark, adjust Liquid Glass and see the saved values when I reopen Device Settings. waits for client-mac-2
@@ -26,7 +27,7 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (S) Cancel deletion safely or confirm that deleting a disposable simulator removes its apps and data, then see the updated list. waits for client-mac-2
 - [ ] (S) Drive Apple TV with Back, TV, ⇧⌘H and Play/Pause, without phone keyboard or rotation commands. waits for client-mac-2
 - [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-mac-2
-- [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face.
+- [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. waits for client-mac-2 to capture a folding simulator and its display changes
 - [ ] (L) View a simulator on a Mac running Blood without needing the Swift app open. waits for client-desktops
 
 ## Manage and drive
@@ -39,6 +40,8 @@ A check stays open until it works on a real Mac and the matching view has been c
 ## State and service
 
 Pane preferences retain device UDID and schema version. Host owns installed devices, apps and settings. Device selection and stream readiness can diverge after restart. GET `/v1/simulators`, `/device-type` and `/chrome` by identifier, POST `/devices`, `/devices/rename`, `/devices/action`, GET/POST `/settings`, GET `/screenshot` by UDID under that root. Live screen and input use simulator stream events.
+
+Blood currently draws the measured outline and controls. The Swift artwork path composites PDF corners, edges or a nine-slice bezel and a PDF display mask. The remaining renderer needs those layers with transparent cutouts and two independently projected faces for a fold. Compare against a Mac capture without committing device assets.
 
 **Reconsider** The same shortcuts invoke palette, editor or simulator commands. Keep menu state tied to actual responder and target.
 

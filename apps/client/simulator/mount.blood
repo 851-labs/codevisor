@@ -57,7 +57,7 @@ pub fn poll(mut mounts: Vec<Mount>, now: u64) -> bool
 /// Closing a split can destroy the part while its sibling still owns the same stream.
 pub fn State.release_on_close(s: State) -> Vec<Delivery> {
     if s.screen is .Showing(a, _) {
-        if a.contacts.keys.is_empty() && a.contacts.gesture is .Idle { return [] }
+        if a.contacts.keys.is_empty() && a.contacts.gesture is .Idle && a.contacts.hardware is .None { return [] }
         let held = a.contacts.clone()
         return deliveries(a.id, held.release())
     }

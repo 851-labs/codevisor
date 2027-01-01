@@ -127,7 +127,8 @@ fn Layout.fit(l: Layout, area: ui.Size, image: kit.video.Surface) -> Fit {
 }
 
 /// The side controls travel with the device. Their hit areas extend into the margin.
-fn Layout.hardware(l: Layout, fit: Fit, id: client.simulators.StreamId, mut v: ui.View<Msg>) {
+fn Layout.hardware(l: Layout, fit: Fit, id: client.simulators.StreamId,
+    pressed: Option<str>, mut v: ui.View<Msg>) {
     let sideways = l.turns % 2 == 1
     let w = if sideways { fit.outer.h } else { fit.outer.w }
     let h = if sideways { fit.outer.w } else { fit.outer.h }
@@ -153,12 +154,23 @@ fn Layout.hardware(l: Layout, fit: Fit, id: client.simulators.StreamId, mut v: u
         }
         kit.place(mut v, button.name, rect) { mut v =>
             let key = v.scope_id().child("switch")
-            let color: u32 = if v.is_held(key) { 0x38383c } else if v.is_hovered(key) { 0x98989e } else { 0x636366 }
+            let held = pressed is .Some(name) && name == button.name
+            let color: u32 = if held || v.is_held(key) { 0x38383c }
+                else if v.is_hovered(key) { 0x98989e } else { 0x636366 }
             let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)), radius: 2.5, focus_for: key })
             let action = Msg.Screen(.Hardware(id, button.name.clone()))
             v.button_box("switch", "", .Fixed(rect.w), .Fixed(rect.h), style, move action)
             v.describe_name(button.accessibility_title.clone() ?? button.name.clone())
             v.always_tab()
+            v.on_input { move e =>
+                if e.kind is .Down { button: .Left, .. } {
+                    return .Send(.Screen(.Hold(id, button.name.clone(), true)))
+                }
+                if e.kind is .Up { button: .Left } | .Cancel | .Blur {
+                    return .Send(.Screen(.Hold(id, button.name.clone(), false)))
+                }
+                .Pass
+            }
         }
     }
 }

@@ -26,3 +26,11 @@ test "Touches remember the pinch until release and focus loss cancels all contac
     assert released[0] == .Key(43, false) && released[1] is .Touch(.Cancelled, _)
     assert s.release().is_empty()
 }
+
+test "the Digital Crown scales precise scrolling and keeps wheel steps" {
+    let contacts = Contacts {}
+    let precise = event(.Wheel { dx: 0.0, dy: 20.0, precise: true, phase: .Changed, momentum: .None })
+    let step = event(.Wheel { dx: 0.0, dy: -1.0, precise: false, phase: .None, momentum: .None })
+    assert contacts.input(precise) == [.Crown(0.5)]
+    assert contacts.input(step) == [.Crown(-1.0)]
+}
