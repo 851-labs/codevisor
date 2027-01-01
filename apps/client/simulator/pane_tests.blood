@@ -157,3 +157,40 @@ test "Frame uses display-specific insets and rotates a non-square screen with th
     let fit = layout.fit(ui.Size { w: 830.0, h: 420.0 }, screen)
     assert fit.screen.w == 800.0 && fit.screen.h == 400.0
 }
+
+test "the device menu keeps the current choice on Escape and switches on Return" {
+    let pane = State.new(client.workspaces.MachineId { text: "studio" }, client.simulators.Preferences {})
+    let d = kit.testing.TestWindow.open(600.0, 500.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    d.send_msg(.Device(.Choose(.Some("two"))))
+    d.advance_ms(100)
+    assert d.shows("Start")
+    d.click("Choose Simulator")
+    d.advance_ms(200)
+    assert d.shows("Search simulators")
+    d.key(.Escape)
+    d.advance_ms(200)
+    assert d.page.pane.manager.preferences.udid == .Some("two")
+    assert !d.page.pane.picker.is_open()
+    d.click("Choose Simulator")
+    d.advance_ms(200)
+    d.type_text("iPhone")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert d.page.pane.manager.preferences.udid == .Some("one")
+    assert !d.page.pane.picker.is_open()
+}
+
+test "device order follows family order even when the host lists a tablet first" {
+    let pane = State.new(client.workspaces.MachineId { text: "studio" }, client.simulators.Preferences {})
+    provide { client.samples.simulators.Host } {
+        pane.manager.on(.Show)
+        for event in move client.simulators.Simulators.take_events() { pane.manager.on(.Answer(move event)) }
+    }
+    let catalog = std.mem.replace(mut pane.manager.catalog, .Closed)
+    let .Ready(list) = move catalog else { return assert false }
+    list.devices.swap(0, 1)
+    pane.manager.catalog = .Ready(move list)
+    pane.populate()
+    assert pane.menu.options[0].id == "one" && pane.menu.options[1].id == "two"
+}

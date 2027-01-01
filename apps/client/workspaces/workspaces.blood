@@ -21,7 +21,11 @@ namespace client.workspaces
     CatchingUp
     Offline { reason: str }
 }
-@derive(Eq, Show) pub struct Machine { pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach }
+@derive(Copy, Eq, Show) pub enum SimulatorSupport { Unavailable, Available }
+@derive(Eq, Show) pub struct Machine {
+    pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
+    pub simulators: SimulatorSupport = .Unavailable
+}
 
 /// What a chat needs from the person, from nothing to an answer.
 @derive(Eq, Show) pub enum Attention {

@@ -202,7 +202,9 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
             for m in move s.pages[i].thumbnails(space.machine) { out.push(.Page(space.id.clone(), move m)) }
         }
         if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
-        for m in move s.pages[i].ask(space, shows) { out.push(.Page(space.id.clone(), move m)) }
+        let support: client.workspaces.SimulatorSupport = if s.known.machine(space.machine) is .Some(host)
+            && host.reach is .Online { host.simulators } else { .Unavailable }
+        for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
     }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())

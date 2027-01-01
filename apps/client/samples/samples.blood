@@ -38,6 +38,7 @@ fn machine(
 ) -> client.workspaces.Machine {
     client.workspaces.Machine {
         id: client.workspaces.MachineId { text: id.clone() }, name: name.clone(), kind, reach: reach.clone()
+        simulators: if id == "laptop" || id == "studio" { .Available } else { .Unavailable }
     }
 }
 /// The workspace with several tabs.

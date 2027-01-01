@@ -6,7 +6,7 @@ pub fn State.draw(
 ) {
     match s {
         .Simulator(part) => v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
-            part.draw(size, p, mut v)
+            part.draw_pane(size, p, mut v)
         }
         .Desktop(part) => v.scope("desktop", { (move m: client.desktop.PaneMsg) -> Msg => .Desktop(move m) }) { mut v =>
             part.draw(size, p, mut v)
@@ -41,6 +41,11 @@ priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
 }
 
 pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s is .Simulator(part) {
+        v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
+            part.draw_picker(p, mut v)
+        }
+    }
     if s is .Chat(part) {
         v.scope("chat", { (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut v => part.draw_tips(p, mut v) }
     }

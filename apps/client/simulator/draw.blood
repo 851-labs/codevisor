@@ -1,6 +1,11 @@
 namespace client.simulator
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    s.draw_pane(size, p, mut v)
+    s.draw_picker(p, mut v)
+}
+
+pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let w = std.num.clamp(size.w - 40.0, 100.0, 480.0)
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0, style }
@@ -70,14 +75,14 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         }
         if s.page is .Devices && s.manager.device() is .Some(d) {
             if s.screen is .Showing(access, image) {
-                access.canvas(image, d, size, s.shot, p, mut v)
+                access.canvas(image, d, size, s, p, mut v)
                 return
             }
             v.text("device", d.name, title)
             v.text("runtime", "${d.runtime.name} Simulator", note)
             if client.simulators.power(d) is .Shutdown {
                 kit.button(mut v, "start", "Start", primary, p, .Device(.Start))
-                v.key(.Enter, ui.Mods {}, .Device(.Start))
+                if !s.picker.is_open() { v.key(.Enter, ui.Mods {}, .Device(.Start)) }
             } else if client.simulators.power(d) is .Booted {
                 if s.screen is .Failed(why) {
                     v.text("reason", why, note)
@@ -89,7 +94,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             } else { v.text("status", "${d.state}…", note) }
             kit.button(mut v, "rename", "Rename…", button, p, .Rename)
             kit.button(mut v, "delete", "Delete…", button, p, .Device(.Delete))
-            kit.button(mut v, "back", "Choose Simulator", button, p, .Device(.Choose(.None)))
+            s.device_button(w, p, mut v)
+            kit.button(mut v, "new", "New Simulator…", button, p, .New)
             return
         }
         let prompt = match s.page {
@@ -111,4 +117,17 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         if s.page is .Devices { kit.button(mut v, "new", "New Simulator…", button, p, .New) }
         else { kit.button(mut v, "cancel", "Cancel", button, p, .Cancel) }
     }
+}
+
+/// The kit positions popovers in window coordinates, outside a split pane’s clip.
+pub fn State.draw_picker(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.picker.is_open() {
+        let look = kit.ComboMenuStyle { prompt: "Search simulators", max_w: 480.0 }
+        kit.combo_menu(mut v, "devices", s.picker, s.menu, look, p) { move m => .Switch(move m) }
+    }
+}
+
+fn State.device_button(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let look = kit.ComboButton { label: "Choose Simulator", w: std.num.clamp(width, 90.0, 200.0) }
+    kit.combo_button(mut v, "choose", s.picker, s.menu, look, p) { move m => .Switch(move m) }
 }

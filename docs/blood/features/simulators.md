@@ -2,10 +2,10 @@
 
 ## Left
 
-A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices.
+A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices. The new tab checks the Mac’s advertised simulator support. Opening the searchable device menu keeps the current device selected until another is chosen.
 
-- [ ] (M) Offer Simulator in a new tab or split only when the workspace’s Mac supports it.
-- [ ] (M) Find a device by name, model or OS in the same family order as Swift, see which are running and switch from the current device’s menu without losing my selection.
+- [ ] (S) Check that Simulator appears in a new tab or split on a supported Mac and stays hidden on other machines. waits for client-mac
+- [ ] (S) Find a device by name, model or OS in the same family order as Swift, see which are running and switch from the current device’s menu without losing my selection. waits for client-mac
 - [ ] (S) Reopen a workspace on the same device, or return to the picker if it was removed. Keep my previous choice if the server refuses a switch. waits for client-mac
 - [ ] (M) Tap, drag, swipe from an edge, pinch with Option and type with the US keyboard on the selected iPhone or iPad. Check that the picture keeps up. waits for client-mac
 - [ ] (M) Rotate either way with the buttons or ⌘← and ⌘→. Check that taps and edge swipes still land where I point, even when the picture was still. waits for client-mac
