@@ -256,6 +256,15 @@ priv fn hear(
                 if event.kind is .ServerFeaturesUpdated {
                     refresh_features(at, i, server, state)
                 }
+                // A bot transfer publishes the new creator as a session update before any navigation change.
+                if event.kind is .SessionUpdated && (try event.payload.read<api.SessionSummary>()) is .Ok(chat) {
+                    let moved = worker.shared_lock(state).with { mut l =>
+                        if !l.state.machines[i].moved_agent(chat) { return false }
+                        if l.state.machines[i].machine.reach is .Online(_) { post_workspaces(l, i) }
+                        true
+                    }
+                    if moved { let _ = changed.try_send(()) }
+                }
                 if !(event.kind is .NavigationChanged) {
                     worker.shared_lock(state).with { mut l =>
                         let machine = l.state.machines[i].machine.id.clone()

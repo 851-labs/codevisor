@@ -151,3 +151,19 @@ test "what is new in a chat in front of the person is read at once, and stays so
     h.watch([])
     assert hear_summary(mut h, 3, 2) == (false, true)
 }
+
+test "a bot transfer changes only the owner and keeps read marks and the navigation cursor" {
+    let machine = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "m" }, name: "m", kind: .Laptop, reach: .Online(.Relay)
+    }
+    let h = Hub { machines: [Known { machine }], seen: [] }
+    let _ = hear_summary(mut h, 5, 5)
+    let moved = summary(2, 0)
+    moved.created_by_agent_id = .Some("parent")
+    moved.created_by_agent_machine_id = .Some("remote")
+    assert h.machines[0].moved_agent(moved)
+    assert !h.machines[0].moved_agent(moved)
+    assert h.machines[0].records is .Some(all) && all.event_cursor == 1
+        && all.sessions[0].last_seen_attention_sequence == .Some(5)
+        && all.sessions[0].created_by_agent_machine_id == .Some("remote")
+}
