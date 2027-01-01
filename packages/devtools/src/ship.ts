@@ -23,6 +23,7 @@ async function main(): Promise<void> {
 
   rebaseOntoMain()
   forgetDeletedBranches()
+  checkChange()
   pushBranch()
   const pullRequest = openPullRequest(branch, options)
   if (options.review) {
@@ -61,11 +62,20 @@ function forgetDeletedBranches(): void {
   git("remote", "prune", "origin")
 }
 
+function checkChange(): void {
+  reporter.step("Checking the change (static checks only)")
+  runVisible(
+    process.execPath,
+    ["scripts/check.mjs", "--base=origin/main", "--pre-push"],
+    "The checks failed, so nothing was pushed; fix them, then ship again"
+  )
+}
+
 function pushBranch(): void {
-  reporter.step("Pushing (static checks only)")
+  reporter.step("Pushing")
   runVisible(
     "git",
-    ["push", "--force-with-lease", "--set-upstream", "origin", "HEAD"],
+    ["push", "--no-verify", "--force-with-lease", "--set-upstream", "origin", "HEAD"],
     "Push failed"
   )
 }
