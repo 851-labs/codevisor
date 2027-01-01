@@ -77,9 +77,9 @@ static const uint32_t greens[16] = { 0x00FF00, 0x00FF00, 0x00FF00, 0x00FF00, 0x0
 static const float square[] = { 0,0, 16,0, 16,16, 0,16 };
 static const UiOutline outlines[] = {
     { "test.glow", { 0, 0, 16, 16 }, 0, false, "MLLLZ", square, NULL, (const uint8_t[]){ 100 }, (const uint32_t[]){ 0 },
-      (const UiOutlineFade[]){ { 0 } }, (const UiOutlineMesh[]){ { 0, 4, greens }, { 0 } }, 0, false },
+      (const UiOutlineFade[]){ { 0 } }, (const UiOutlineMesh[]){ { 0, 4, greens }, { 0 } }, 0, false, NULL, NULL },
     { "test.flat", { 0, 0, 16, 16 }, 0, false, "MLLLZ", square, NULL, (const uint8_t[]){ 100 }, (const uint32_t[]){ 0x00FF00 },
-      NULL, NULL, 0, false },
+      NULL, NULL, 0, false, NULL, NULL },
 };
 UI_OUTLINES(outlines);
 

@@ -23,7 +23,9 @@ int main(void) {
         CHECK(menu.numberOfItems == 2);
         NSMenuItem *folder = [menu itemAtIndex:1];
         CHECK(folder.image && !folder.image.template && folder.submenu.numberOfItems == 1);
+#if defined(__MAC_27_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_27_0
         if (@available(macOS 27.0, *)) CHECK(folder.preferredImageVisibility == NSMenuItemImageVisibilityVisible);
+#endif
 
         // Icons give up their colors on the selection, and get them back.
         NSMenuItem *gear = [menu itemAtIndex:0];
@@ -31,7 +33,9 @@ int main(void) {
         CHECK(!gear.image.template);
         [menu.delegate menu:menu willHighlightItem:folder];
         CHECK(folder.image.template && NSEqualSizes(folder.image.size, colored.size) && !gear.image.template);
+#if defined(__MAC_27_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_27_0
         if (@available(macOS 27.0, *)) CHECK(folder.preferredImageVisibility == NSMenuItemImageVisibilityVisible);
+#endif
         // The row stays lit while the pointer is in its submenu.
         [menu.delegate menu:folder.submenu willHighlightItem:[folder.submenu itemAtIndex:0]];
         CHECK(folder.image.template);
