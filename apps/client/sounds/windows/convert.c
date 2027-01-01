@@ -79,7 +79,8 @@ static uint64_t convert_wave(FILE *file, const wchar_t *target) {
 
 uint64_t cv_sound_convert(const uint8_t *input, uint64_t n, const uint8_t *dest, uint64_t m) {
     wchar_t *source = sound_path(input, n), *path = sound_path(dest, m);
-    FILE *f = source && path ? _wfopen(source, L"rb") : NULL;
+    FILE *f = NULL;
+    if (source && path) _wfopen_s(&f, source, L"rb");
     uint64_t code = f ? convert_wave(f, path) : 0;
     if (f) fclose(f);
     free(source);

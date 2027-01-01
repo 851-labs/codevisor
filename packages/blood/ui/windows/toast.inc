@@ -3,6 +3,8 @@
 #include <roapi.h>
 #include <windows.ui.notifications.h>
 #include <mmsystem.h>
+#pragma comment(lib, "runtimeobject.lib")
+#pragma comment(lib, "winmm.lib")
 typedef __x_ABI_CWindows_CUI_CNotifications_CIToastNotification WinToast;
 typedef __x_ABI_CWindows_CUI_CNotifications_CIToastNotifier WinNotifier;
 typedef __x_ABI_CWindows_CUI_CNotifications_CIToastNotificationFactory ToastFactory;
@@ -122,7 +124,8 @@ static void toast_sound(const WCHAR *path) {
     if (!wcscmp(path, L"/System/Library/Sounds/Glass.aiff"))
         PlaySoundW(L"SystemNotification", NULL, SND_ASYNC | SND_ALIAS);
     else if (wcslen(path) > 4 && !_wcsicmp(path + wcslen(path) - 4, L".caf")) {
-        FILE *f = _wfopen(path, L"rb");
+        FILE *f = NULL;
+        _wfopen_s(&f, path, L"rb");
         if (f) { caf_play(f); fclose(f); }
     } else PlaySoundW(path, NULL, SND_ASYNC | SND_FILENAME | SND_NODEFAULT);
 }
