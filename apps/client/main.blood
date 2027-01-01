@@ -69,6 +69,7 @@ pub fn main() -> u8 {
                     links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
                     NoMedia, NoPreferences, NoComputer, notifications.live.Live
+                    samples.Sandboxes, NoSampleWorld
                 } {
                     workers.run_while(folders) {
                         while r.next(mut a, windows, draw_window, on, {
@@ -167,4 +168,10 @@ priv layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
             .Question => ui.engine.notify(host, "An agent is waiting for your answer.")
         }
     }
+}
+
+/// Sample machines must never enter a connected window.
+priv layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts {
+    fn seed(chat: str, text: str) {}
+    fn say(update: workspaces.MachineUpdate) {}
 }

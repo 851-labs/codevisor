@@ -65,3 +65,63 @@ fn State.add_profiles(s: State, mut menu: kit.ComboMenu) {
     }
     if s.place is .Sandbox(profile) { menu.selected = profile.clone() }
 }
+
+pub enum Action { Send, Follow, Retry, Wake }
+enum Disclosure { Closed, Open }
+
+/// Only profiles offered by the sample provider use the in-memory service.
+fn State.preview(s: State, known: client.workspaces.Snapshot) -> Option<client.sandboxes.Target> {
+    let .Sandbox(profile) = s.place else { return .None }
+    let .Ready(all) = s.profiles else { return .None }
+    if !all.any({ p => p.id == profile && p.provider is .Unrecognized(v) && v == "Orchard" }) { return .None }
+    let project = if s.project() is .Some(p) { p.id.clone() } else { "scratch" }
+    .Some(client.sandboxes.Target {
+        host: s.host(known)?.id.text.clone(), profile: profile.clone(), project, channel: .Stable
+    })
+}
+pub fn State.sandbox_news(
+    mut s: State, known: client.workspaces.Snapshot, visible: bool, release: str
+) -> Option<Msg>
+    needs { client.sandboxes.Sandboxes } {
+    let events = client.sandboxes.Sandboxes.take_events()
+    if !events.is_empty() {
+        for e in move events {
+            if move s.setup.on(.Event(move e)) is .Some(.Open(space)) { return .Some(.Connected(move space)) }
+        }
+        return .Some(.SandboxChanged)
+    }
+    let target = s.preview(known)
+    if target is .Some(t) && release == "alpha" {
+        target = .Some(client.sandboxes.Target { channel: .Alpha, ..t.clone() })
+    }
+    if s.progress is .Editing {
+        if visible && target is .Some(t) && t.profile == "small" {
+            if s.setup.run is .Preparing(old, _, _) | .Staged(old, _) && old == t { return .None }
+            if s.setup.run is .Interrupted(_, _, _) { return .None }
+            let _ = s.setup.on(.Prepare(t.clone()))
+        } else if s.setup.run is .Preparing(_, _, _) | .Staged(_, _) {
+            let _ = s.setup.on(.Cancel)
+        } else { return .None }
+        return .Some(.SandboxChanged)
+    }
+    let .Sandbox(prompt, action) = s.progress else { return .None }
+    let msg: client.sandbox_setup.Msg = match action {
+        .Follow => return .None
+        .Send => .Send(target ?? return .Some(.Edit), prompt.text.clone())
+        .Retry => .Retry
+        .Wake => .Wake
+    }
+    s.progress = .Sandbox(prompt.clone(), .Follow)
+    if s.setup.on(move msg) is .Some(.ChooseProfile) { return .Some(.Edit) }
+    .Some(.SandboxChanged)
+}
+
+fn State.profile_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.profiles is .Failed(reason) {
+        note(mut v, reason, p)
+        kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
+    }
+    if !(s.place is .Sandbox(_)) { return }
+    if s.setup.run is .Preparing(_, _, stage) { note(mut v, stage.title(), p) }
+    if s.setup.run is .Staged(_, _) { note(mut v, "Sandbox prepared. Send to open the workspace.", p) }
+}

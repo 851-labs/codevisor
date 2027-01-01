@@ -1,10 +1,19 @@
 /// A chat in each made-up workspace. What is sent gets an answer, which comes a few words at a time.
 namespace client.samples
 
-pub layer Chats: client.chats.Chats {
+pub service SandboxPrompts { fn seed(chat: str, text: str) }
+pub layer Chats: client.chats.Chats, SandboxPrompts {
+    let prompts: std.sync.Mutex<std.Map<str, str>> = std.sync.Mutex.new(Map.new<str, str>())
+    fn seed(chat: str, text: str) {
+        prompts.with { mut all => let _ = all.insert(chat.clone(), text.clone()) }
+    }
     let desk: std.sync.Mutex<ChatDesk> = std.sync.Mutex.new(ChatDesk {})
     fn open(_machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
-        desk.with { mut d => d.tell(chat, .Whole(sample_chat(chat.text))) }
+        let text: Option<str> = prompts.with { mut all => .Some(all.get(chat.text) ?? return .None) }
+        let history = if text is .Some(words) {
+            client.chats.Chat { items: [prompt("first", words)] }
+        } else { sample_chat(chat.text) }
+        desk.with { mut d => d.tell(chat, .Whole(move history)) }
     }
     fn load_details(chat: client.workspaces.ChatId, item: str) {
         let all = sample_chat(chat.text)

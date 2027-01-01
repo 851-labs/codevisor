@@ -21,6 +21,7 @@ struct Prompt {
 enum Progress {
     Editing
     NeedsHost(Prompt)
+    Sandbox(Prompt, Action)
     Preparing(Prompt)
     Checkout(Prompt, str, Option<str>), Next(Prompt, Step)
     Waiting(Prompt, Step, core.RequestId)
@@ -37,6 +38,9 @@ pub struct State {
     priv catalog: Catalog = .Initial
     priv target: Target = .Default
     priv choices: Vec<Choice> = []
+    priv setup: client.sandbox_setup.State = client.sandbox_setup.State.new()
+    priv lines: kit.list.State
+    priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
     priv place: Place = .Host
     priv progress: Progress = .Editing
@@ -44,14 +48,15 @@ pub struct State {
     priv projects: kit.ComboBox = kit.ComboBox.new()
     priv locations: kit.ComboBox = kit.ComboBox.new()
 }
-pub fn State.new() -> State { State {} }
+pub fn State.new() -> State { State { lines: kit.list.State.new("Sandbox setup log") } }
 pub enum Out {
     Open(client.workspaces.WorkspaceId, client.workspaces.ChatId, Option<client.models.Selection>)
     Setup(client.workspaces.MachineId, Source)
 }
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
-    Profiles(core.RequestId)
+    Profiles(core.RequestId), ReloadProfiles
+    SandboxChanged, SandboxAction(Action), Logs, LogList(kit.list.Msg), Connected(client.sandboxes.Workspace)
     Setup
     Saving(u64, core.RequestId)
     Compose(client.composer.Msg)
@@ -163,7 +168,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
             let _ = client.chats.Chats.send(session.chat, text.text, text.attachments)
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
-        .Editing | .NeedsHost(_) | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
+        .Editing | .Sandbox(_, _) | .NeedsHost(_) | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
         .Mode(session, mode) => .Mode(session.chat.text.clone(), mode.clone())

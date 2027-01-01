@@ -67,6 +67,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
                 s.composer.draw(layout, layout.height(), s.availability(known), p, mut v)
             }
             s.pickers(known, w, p, mut v)
+            s.profile_status(p, mut v)
             if s.target is .Remembered(_) && s.catalog is .Ready(_) {
                 note(mut v, "The previous project is no longer here. Choose another project.", p)
             }
@@ -146,6 +147,6 @@ priv fn split(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
     v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
     v.decorative()
 }
-priv fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
+fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
     v.text("notice", text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
 }

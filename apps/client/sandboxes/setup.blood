@@ -1,0 +1,63 @@
+namespace client.sandboxes
+
+/// A change of project or channel makes an unused preparation obsolete.
+@derive(Eq) pub struct Target {
+    pub host: str
+    pub profile: str
+    pub project: str
+    pub channel: api.CreateSandboxRequestReleaseChannel
+}
+
+@derive(Copy, Eq) pub enum Stage {
+    Availability, Create, Boot, Install, Sync, Clone, Harness, Join, Verify, Claim, Connect, CatchUp
+}
+pub fn Stage.title(stage: Stage) -> str {
+    match stage {
+        .Availability => "Checking availability…"
+        .Create => "Creating sandbox…"
+        .Boot => "Starting sandbox…"
+        .Install => "Installing Codevisor…"
+        .Sync => "Syncing files…"
+        .Clone => "Cloning repository…"
+        .Harness => "Setting up the agent…"
+        .Join => "Joining your account…"
+        .Verify => "Verifying device…"
+        .Claim => "Opening workspace…"
+        .Connect => "Connecting to the sandbox…"
+        .CatchUp => "Catching up on messages…"
+    }
+}
+
+@derive(Copy, Eq) pub enum Problem {
+    Full, Unavailable, NoHost, Rejected, Clone, MissingFolder, Link, Stopped, Timeout, UnknownMachine
+    NoConnection, LostReply, Destroying, Archived, Unknown
+}
+pub fn Problem.message(p: Problem) -> str {
+    match p {
+        .Full => "This profile is at capacity. Choose another profile or try again later."
+        .Unavailable => "The provider is unavailable. Check the provider or choose a different profile."
+        .NoHost => "No eligible host is online. Connect a compatible Mac or choose another profile."
+        .Rejected => "The provider declined the request. Check the profile and send again."
+        .Clone => "The repository couldn’t be cloned. Check repository access, then retry on this sandbox."
+        .MissingFolder => "The project folder is missing. Restore the folder, then retry setup."
+        .Link => "The device couldn’t join your account. Verify the device, then retry setup."
+        .Stopped => "The sandbox stopped during setup. Retry on this sandbox to continue."
+        .Timeout => "Setup took too long. Check the status of this sandbox before continuing."
+        .UnknownMachine => "This machine isn’t in your device list. Check the host connection and check again."
+        .NoConnection => "The sandbox started but never connected. Check your network and reconnect."
+        .LostReply => "The provider didn’t confirm the request. Check its status to avoid starting a second sandbox."
+        .Destroying => "This sandbox is being removed. Choose another profile for a new chat."
+        .Archived => "This sandbox was archived. Restore the saved chat to continue."
+        .Unknown => "The provider returned an unknown state. Check the sandbox status again."
+    }
+}
+@derive(Copy, Eq) pub enum Recovery { ChangeProfile, RetrySetup, CheckStatus, Reconnect, Restore }
+pub fn Problem.recovery(p: Problem) -> Recovery {
+    match p {
+        .Full | .Unavailable | .NoHost | .Rejected | .Destroying => .ChangeProfile
+        .Clone | .MissingFolder | .Link | .Stopped => .RetrySetup
+        .Timeout | .UnknownMachine | .LostReply | .Unknown => .CheckStatus
+        .NoConnection => .Reconnect
+        .Archived => .Restore
+    }
+}

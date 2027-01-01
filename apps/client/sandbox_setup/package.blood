@@ -1,0 +1,10 @@
+/// Part: progress and recovery while preparing, starting and waking a sandbox.
+Package {
+    name: "client.sandbox_setup"
+    caps: []
+    deps: [
+        Dep { name: "client.sandboxes" }, Dep { name: "core" }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+    test_deps: [Dep { name: "client.samples" }]
+}

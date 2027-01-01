@@ -1,0 +1,27 @@
+namespace client.sandboxes
+
+/// The allocation id survives every status check and retry. A request id identifies only one reply.
+pub enum Request {
+    Prepare(Target), Cancel(core.RequestId), Abandon(str), Claim(str, str), Start(Target, str)
+    Resume(str), Status(str), Reconnect(str), Wake(str)
+    CheckVersion(str), Update(str), CheckArchive(str), Archive(str), Restore(str, Target)
+    Share(str, str), DeleteBackup(str)
+}
+@derive(Eq) pub struct Workspace { pub machine: str, pub workspace: str, pub chat: str }
+@derive(Eq) pub enum Version {
+    Current(str), Partial(str), Missing, Available(str, str, str)
+}
+@derive(Eq) pub struct Backup {
+    pub id: str
+    pub workspace: str
+    pub recipients: Vec<str>
+}
+pub enum Change {
+    Progress(str, Stage, str), Prepared(str), Failed(str, Problem), Ready(str, Workspace), Paused(str)
+    Version(Version), ArchiveCheck(Backup), Archived(Backup), Shared(Backup), Deleted, Refused(str)
+}
+pub struct Event { pub id: core.RequestId, pub change: Change }
+pub service Sandboxes {
+    fn ask(request: Request) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}

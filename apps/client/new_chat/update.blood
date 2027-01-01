@@ -4,13 +4,31 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
     -> Option<Out> {
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
-    let refresh = m is .Asked(_, _) | .Event(_) | .Retry
+    let refresh = m is .Asked(_, _) | .Event(_) | .Retry | .SandboxChanged | .Connected(_)
     match move m {
         .Typed(at) => s.typed = .Some(at)
         .Transcript(m) => {
             let _ = c.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut cmds =>
                 s.landing.on(move m, mut cmds)
             }
+        }
+        .ReloadProfiles => s.profiles = .Initial
+        .SandboxChanged => {
+            if s.setup.run is .Interrupted(_, _, _) { s.disclosure = .Open }
+            if s.disclosure is .Open { s.sync_log() }
+        }
+        .LogList(m) => {
+            let _ = c.scope({ (move m: kit.list.Msg) -> Msg => .LogList(move m) }) { mut cmds =>
+                s.lines.on(move m, mut cmds)
+            }
+        }
+        .SandboxAction(action) => if s.progress is .Sandbox(text, .Follow) {
+            s.progress = .Sandbox(text.clone(), action)
+        }
+        .Logs => s.disclosure = if s.disclosure is .Closed { s.sync_log(); .Open } else { .Closed }
+        .Connected(space) => if s.progress is .Sandbox(text, _) {
+            s.progress = .Remote(text.clone(), client.workspaces.WorkspaceId { text: move space.workspace },
+                client.workspaces.ChatId { text: move space.chat })
         }
         .Profiles(id) => s.profiles = .Loading(id)
         .Setup => if s.target is .Missing(source) && s.machine is .Some(machine) {
@@ -39,7 +57,8 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
                 let prompt = Prompt { text: move words, attachments: move attachments }
                 s.progress = if s.place is .Sandbox(_) && !prompt.attachments.is_empty() {
                     .NeedsHost(move prompt)
-                } else { .Preparing(move prompt) }
+                } else if s.preview(known) is .Some(_) { .Sandbox(move prompt, .Send) }
+                else { .Preparing(move prompt) }
                 s.refresh(c.now())
             }
         }
@@ -70,13 +89,19 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         }
         .Retry => if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
         .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
-        .Edit => { s.progress = .Editing; s.focus(mut c) }
+        .Edit => {
+            if s.progress is .Sandbox(_, _) { s.place = .Host; s.setup = client.sandbox_setup.State.new() }
+            s.progress = .Editing
+            s.focus(mut c)
+        }
         .Sent(id, chat) => {
             let choice: Option<client.models.Selection> = if s.progress is .Joining(_, _) {
                 s.composer.selection()
             } else { .None }
             s.progress = .Editing
             s.landing = transcript.State.new()
+            s.setup = client.sandbox_setup.State.new()
+            s.disclosure = .Closed
             s.lookup = .Pending
             s.composer = client.composer.State.new()
             return .Some(.Open(move id, move chat, move choice))

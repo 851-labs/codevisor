@@ -1,0 +1,147 @@
+/// Orchard is an in-memory provider. Nothing here opens a connection.
+namespace client.samples
+
+pub layer Sandboxes: client.sandboxes.Sandboxes needs { SampleWorld, SandboxPrompts } {
+    let store: std.sync.Mutex<Orchard> = std.sync.Mutex.new(Orchard {})
+    fn ask(request: client.sandboxes.Request) -> core.RequestId {
+        store.with { mut s =>
+            s.serial += 1
+            let id = core.RequestId.new(s.serial)
+            s.ask(id, request)
+            id
+        }
+    }
+    fn take_events() -> Vec<client.sandboxes.Event> {
+        let updates: Vec<client.workspaces.MachineUpdate> = []
+        let prompts: Vec<(str, str)> = []
+        let events = store.with { mut s =>
+            // The window sees one stage per turn. Finishing a claim always follows its last log line.
+            let events: Vec<client.sandboxes.Event> = []
+            if !s.events.is_empty() {
+                let next = s.events.remove(0) catch { std.NotFound => return events }
+                events.push(move next)
+            }
+            for e in events {
+                if e.change is .Ready(box, space) {
+                    if s.machines.find_index({ m => m.id == box }) is .Some(i) && s.machines[i].use is .Chat(text) {
+                        prompts.push((space.chat.clone(), text.clone()))
+                    }
+                    s.publish(box, space, mut updates)
+                }
+            }
+            events
+        }
+        for (chat, text) in prompts { SandboxPrompts.seed(chat, text) }
+        for u in updates { SampleWorld.say(u) }
+        events
+    }
+}
+
+priv struct Orchard {
+    serial: u64 = 0
+    events: Vec<client.sandboxes.Event> = []
+    machines: Vec<Instance> = []
+}
+priv struct Instance {
+    id: str
+    request: core.RequestId
+    target: client.sandboxes.Target
+    use: Purpose
+    visibility: Visibility = .Private
+}
+priv enum Visibility { Private, Published }
+priv enum Purpose { Prepare, Chat(str), Restore(str) }
+
+priv fn Orchard.emit(mut s: Orchard, id: core.RequestId, move change: client.sandboxes.Change) {
+    s.events.push(client.sandboxes.Event { id, change: move change })
+}
+priv fn Orchard.ask(mut s: Orchard, id: core.RequestId, r: client.sandboxes.Request) {
+    match r {
+        .Prepare(target) => s.allocate(id, target, .Prepare)
+        .Start(target, text) => s.allocate(id, target, .Chat(text.clone()))
+        .Restore(saved, target) => s.allocate(id, target, .Restore(saved.clone()))
+        .Cancel(old) => {
+            s.events.retain { e => e.id != old }
+            s.machines.retain { m => m.request != old }
+        }
+        .Abandon(box) => s.machines.retain { m => m.id != box }
+        .Claim(box, _) | .Resume(box) => {
+            let i = s.machines.find_index({ m => m.id == box }) ?? {
+                s.emit(id, .Failed(box.clone(), .UnknownMachine))
+                return
+            }
+            if r is .Claim(_, prompt) { s.machines[i].use = .Chat(prompt.clone()) }
+            s.finish(id, box, s.machines[i].use.clone())
+        }
+        .Wake(box) | .Reconnect(box) | .Status(box) => {
+            if s.machines.find_index({ m => m.id == box }) is .Some(i) {
+                s.finish(id, box, s.machines[i].use.clone())
+            } else { s.emit(id, .Failed(box.clone(), .UnknownMachine)) }
+        }
+        .CheckVersion(_) | .Update(_) | .CheckArchive(_) | .Archive(_) | .Share(_, _) | .DeleteBackup(_) =>
+            s.emit(id, .Refused("This operation isn’t available on Orchard."))
+    }
+}
+priv fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes.Target, move use: Purpose) {
+    let box = "orchard-${id.number}"
+    let problem: Option<client.sandboxes.Problem> = match target.profile {
+        "full" => .Some(.Full), "offline" => .Some(.Unavailable), "host" => .Some(.NoHost)
+        "rejected" => .Some(.Rejected)
+        _ => .None
+    }
+    if problem is .Some(why) { s.emit(id, .Failed(box, why)); return }
+    s.machines.push(Instance { id: box.clone(), request: id, target: target.clone(), use: use.clone() })
+    let stages = [
+        (client.sandboxes.Stage.Create, "Allocated a Linux machine on Orchard")
+        (.Boot, "Started the system image"), (.Install, "Installed Codevisor")
+        (.Sync, "Synced project settings"), (.Clone, "Cloning the project repository")
+    ]
+    for (stage, line) in stages { s.emit(id, .Progress(box.clone(), stage, line.clone())) }
+    let failure: Option<client.sandboxes.Problem> = match target.profile {
+        "clone" => .Some(.Clone), "stopped" => .Some(.Stopped), "folder" => .Some(.MissingFolder)
+        "link" => .Some(.Link), "timeout" => .Some(.Timeout), "lost" => .Some(.LostReply)
+        "disconnected" => .Some(.NoConnection)
+        _ => .None
+    }
+    if failure is .Some(why) { s.emit(id, .Failed(box, why)); return }
+    if target.profile == "paused" { s.emit(id, .Paused(box)); return }
+    s.finish(id, box, move use)
+}
+priv fn Orchard.finish(mut s: Orchard, id: core.RequestId, box: str, move use: Purpose) {
+    if use is .Prepare { s.emit(id, .Prepared(box.clone())); return }
+    for stage in [client.sandboxes.Stage.Harness, .Join, .Verify, .Claim, .Connect] {
+        s.emit(id, .Progress(box.clone(), stage, stage.title()))
+    }
+    if use is .Restore(_) { s.emit(id, .Progress(box.clone(), .CatchUp, "Restoring messages…")) }
+    s.emit(id, .Ready(box.clone(), client.sandboxes.Workspace {
+        machine: box.clone(), workspace: "workspace-$box", chat: "chat-$box"
+    }))
+}
+
+pub fn orchard_profiles() -> Vec<api.SandboxProfile> {
+    let names = [
+        ("small", "Linux"), ("full", "GPU · At capacity"), ("clone", "Linux · Private repository")
+        ("stopped", "Linux · Interrupted setup"), ("disconnected", "Linux · Offline")
+        ("lost", "Linux · Unconfirmed start"), ("paused", "Linux · Paused")
+        ("host", "Desktop · No eligible host")
+    ]
+    [api.SandboxProfile {
+        id: id.clone(), name: name.clone(), provider: .Unrecognized("Orchard"), values: Map.new(), created_at: ""
+    } for (id, name) in names]
+}
+priv fn Orchard.publish(
+    mut s: Orchard, box: str, space: client.sandboxes.Workspace, mut out: Vec<client.workspaces.MachineUpdate>
+) {
+    let i = s.machines.find_index({ m => m.id == box }) ?? return
+    s.machines[i].visibility = .Published
+    let all = snapshot().machines
+    for m in s.machines {
+        if m.visibility is .Published { all.push(machine(m.id, "Orchard · Linux", .Sandbox, .Online)) }
+    }
+    out.push(.Machines(move all))
+    let title = if s.machines[i].use is .Chat(text) { text.clone() } else { "Restored chat" }
+    let w = workspace(box, s.machines[i].target.project, title, .None)
+    w.id.text = space.workspace.clone()
+    w.tabs = [chat(space.chat, title, .None)]
+    out.push(.Workspaces { machine: w.machine.clone(), workspaces: [move w], archived: [] })
+}
