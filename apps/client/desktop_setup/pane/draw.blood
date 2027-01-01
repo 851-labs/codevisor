@@ -1,7 +1,7 @@
 namespace client.desktop_setup.pane
 
 @derive(Copy) pub enum Size { Pane, Card }
-pub enum Msg { Setup(client.desktop_setup.flow.Msg), Open, CopyCommand(str) }
+pub enum Msg { Setup(client.desktop_setup.flow.Msg), Open, Terminal, CopyCommand(str) }
 
 priv fn progress(op: client.desktop_setup.Operation, machine: str) -> str {
     match op {
@@ -16,10 +16,13 @@ priv fn progress(op: client.desktop_setup.Operation, machine: str) -> str {
 
 priv fn question(q: client.desktop_setup.flow.Confirmation, machine: str) -> (str, str, str, kit.ButtonRole) {
     match q {
-        .Remove => ("Remove the desktop on $machine?", "This closes everything open in it.", "Remove Desktop", .Destructive)
+        .Remove => ("Remove the desktop on $machine?",
+            "All apps in this desktop will close, including terminals and the programs running in them.",
+            "Remove Desktop", .Destructive)
         .StopSharing => ("Stop sharing the desktop on $machine?", "The desktop keeps running. Codevisor only forgets it.",
             "Stop Sharing", .Plain)
-        .ReplaceOld => ("Replace the older desktop on $machine?", "It runs as root. Everything open in it will close.",
+        .ReplaceOld => ("Replace the older desktop on $machine?",
+            "All apps in the old root desktop will close, including terminals and their running programs.",
             "Replace", .Destructive)
         .ReplaceUnmanaged => ("Replace the desktop on $machine?", "The other desktop keeps running but is no longer shared.",
             "Replace", .Plain)
@@ -84,9 +87,11 @@ pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p:
                     let action = if old { "Set Up Again" } else { "Set Up a Desktop" }
                     kit.button(mut v, "start", action, button, p, .Setup(.SetUp))
                 }
-                .Stopped(_) => {
+                .Stopped(status) => {
                     v.text("message", "The desktop on $machine isn’t running.", quiet)
                     kit.button(mut v, "start", "Start Desktop", button, p, .Setup(.SetUp))
+                    let action = if status.unmanaged == .Some(true) { "Stop Sharing…" } else { "Remove Desktop…" }
+                    kit.button(mut v, "remove", action, button, p, .Setup(.Remove))
                 }
                 .Failed(reason) => {
                     v.text("message", reason, quiet)
@@ -95,6 +100,7 @@ pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p:
                 .NeedsAdministrator(reason, command) => {
                     v.text("message", reason, quiet)
                     v.text("command", command, label)
+                    if !pane { kit.button(mut v, "terminal", "Open Terminal", button, p, .Terminal) }
                     kit.button(mut v, "copy", "Copy Command", button, p, .CopyCommand(command.clone()))
                     kit.button(mut v, "check", "Check Again", button, p, .Setup(.Check))
                 }
