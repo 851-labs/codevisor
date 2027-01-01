@@ -17,7 +17,7 @@ pub shareable extern service Tunnels {
 
 pub linear struct Endpoint { priv handle: u64 }
 
-pub struct Plan { pub secret: Vec<u8>, pub policy: str, pub relays: Vec<server.values.Value>, pub trusted: Vec<str>, pub addresses: Vec<str> }
+pub struct Plan { pub secret: Vec<u8>, pub policy: PathPolicy, pub relays: Vec<server.values.Value>, pub trusted: Vec<str>, pub addresses: Vec<str> }
 
 pub struct Address { pub endpoint: str, pub relay: Option<str>, pub direct: Vec<str> }
 
@@ -49,7 +49,7 @@ pub fn endpoint_id_of(secret: Vec<u8>) -> str needs { Tunnels } {
 }
 
 pub fn Plan.bind(plan: Plan) -> Endpoint needs { Tunnels } fails { Unbound } {
-    let handle = Tunnels.plan(plan.secret, std.bytes.of_str(plan.policy), std.bytes.of_str(SERVICE))
+    let handle = Tunnels.plan(plan.secret, std.bytes.of_str(plan.policy.name()), std.bytes.of_str(SERVICE))
     if handle == 0 { fail Unbound { message: "the tunnel's key or path policy is invalid" } }
     for relay in plan.relays { Tunnels.plan_relay(handle, std.bytes.of_str(relay.said("url")), (relay.number_of("quicPort") ?? 0.0).to_u64().to_u32()) }
     for pem in plan.trusted { Tunnels.plan_trust(handle, std.bytes.of_str(pem)) }
