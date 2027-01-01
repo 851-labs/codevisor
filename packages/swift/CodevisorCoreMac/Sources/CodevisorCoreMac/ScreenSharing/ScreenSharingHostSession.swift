@@ -74,7 +74,8 @@ final class ScreenSharingHostSession {
   init(
     owner: ScreenSharingHostLease.Owner, request: ServerScreenSharingRequest, display: ServerScreenSharingDisplay,
     displayID: UInt32,
-    viewerEndpointId: String, encoder: ScreenSharingV2EncoderKind, identity: ScreenSharingDisplayIdentity? = nil,
+    viewerEndpointId: String, encoder: ScreenSharingV2EncoderKind, codec: ScreenSharingVideoCodec = .hevc,
+    identity: ScreenSharingDisplayIdentity? = nil,
     displayBounds: @escaping @Sendable (CGDirectDisplayID) -> CGRect = { CGDisplayBounds($0) }
   ) throws {
     self.owner = owner
@@ -88,7 +89,12 @@ final class ScreenSharingHostSession {
     metrics = ScreenSharingMetrics()
     configuration = try ScreenSharingV2Profile.captureConfiguration(width: display.width, height: display.height)
     peer = ScreenSharingV2HostLink(configuration: configuration, metrics: metrics) { configuration, metrics in
-      try await ScreenSharingV2Encoders.make(encoder, configuration: configuration, metrics: metrics)
+      if codec == .h264 {
+        return try ScreenSharingVideoToolboxTileEncoder(
+          configuration: configuration, layout: ScreenSharingV2Profile.tileLayout(for: configuration),
+          metrics: metrics, longTermReferences: false, codec: codec)
+      }
+      return try await ScreenSharingV2Encoders.make(encoder, configuration: configuration, metrics: metrics)
     }
     v2 = V2(token: Self.makeToken(), viewerEndpointId: viewerEndpointId)
     physicalConfiguration = configuration

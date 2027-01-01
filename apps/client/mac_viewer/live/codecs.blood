@@ -1,0 +1,40 @@
+namespace client.mac_viewer.live
+
+@derive(std.Json) struct Decoders { hardware: Vec<str> = [], software: Vec<str> = [] }
+
+fn decoders() -> Decoders needs { screen_media.decode.Native } {
+    let offered = Decoders {}
+    for name in ["hevc", "h264"] {
+        let codec: screen_media.Codec = if name == "hevc" { .Hevc } else { .H264 }
+        match screen_media.decode.probe(codec) {
+            .Hardware => offered.hardware.push(name.clone())
+            .Software => offered.software.push(name.clone())
+            .Missing => {}
+        }
+    }
+    move offered
+}
+
+priv fn Decoders.has(d: Decoders, codec: str) -> bool {
+    d.hardware.contains(codec) || d.software.contains(codec)
+}
+
+fn Decoders.refusal(d: Decoders, negotiates: bool) -> Option<client.desktops.Failure> {
+    if d.has("hevc") { return .None }
+    if !negotiates {
+        return .Some(.Unclassified(.Some(
+            "This Mac only sends HEVC. Update Codevisor on the Mac or enable HEVC decoding on this device."
+        )))
+    }
+    if !d.has("h264") {
+        return .Some(.Unclassified(.Some("This device needs an H.264 or HEVC video decoder.")))
+    }
+    .None
+}
+
+fn Decoders.agreed(d: Decoders, selection: Option<str>, negotiates: bool) -> Option<screen_media.Codec> {
+    if !negotiates { return if d.has("hevc") { .Some(.Hevc) } else { .None } }
+    let name = selection ?? return .None
+    if !d.has(name) { return .None }
+    match name { "hevc" => .Some(.Hevc), "h264" => .Some(.H264), _ => .None }
+}

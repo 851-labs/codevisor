@@ -41,6 +41,16 @@ public struct ServerScreenSharingRequest: Codable, Sendable {
   public var scale: Int?
   public var engine: String?
   public var media: ServerScreenSharingMediaAddress?
+  public struct VideoDecoders: Codable, Sendable {
+    public let hardware: [String]
+    public let software: [String]
+    public init(hardware: [String], software: [String]) {
+      self.hardware = hardware
+      self.software = software
+    }
+  }
+
+  public var videoDecoders: VideoDecoders?
   public var chroma: String?
   public var app: ServerScreenSharingApp?
   public var intent: Intent?
@@ -65,6 +75,7 @@ public struct ServerScreenSharingReply: Codable, Sendable {
   public var unavailable: [ServerScreenSharingUnavailableDisplay]?
   public var provider: String?
   public var controlLease: Bool?
+  public var videoCodec: String?
   public var engines: [String]?
   public var media: ServerScreenSharingMediaGrant?
   public var abilities: [String]?
@@ -75,6 +86,7 @@ public struct ServerScreenSharingReply: Codable, Sendable {
   public var session: String?
 
   public static let appSessions = "app-sessions"
+  public static let videoCodecs = "video-codecs"
   public static let displaySwitch = "display-switch"
 
   public init(

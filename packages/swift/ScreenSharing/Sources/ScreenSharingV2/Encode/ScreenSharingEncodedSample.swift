@@ -33,10 +33,12 @@ struct ScreenSharingEncodedSample {
   private static func parameterSets(of format: CMFormatDescription) throws -> Data {
     var count = 0
     var headerLength: Int32 = 0
+    let read =
+      CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264
+      ? CMVideoFormatDescriptionGetH264ParameterSetAtIndex : CMVideoFormatDescriptionGetHEVCParameterSetAtIndex
     try check(
-      CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
-        format, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil,
-        parameterSetCountOut: &count, nalUnitHeaderLengthOut: &headerLength), "Read HEVC parameter sets")
+      read(
+        format, 0, nil, nil, &count, &headerLength), "Read video parameter sets")
     guard Int(headerLength) == lengthSize else { throw ScreenSharingError.invalid("Unexpected NAL length size.") }
 
     return try (0..<count).reduce(into: Data()) { data, index in data += try parameterSet(format, index: index) }
@@ -45,11 +47,13 @@ struct ScreenSharingEncodedSample {
   private static func parameterSet(_ format: CMFormatDescription, index: Int) throws -> Data {
     var pointer: UnsafePointer<UInt8>?
     var size = 0
+    let read =
+      CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264
+      ? CMVideoFormatDescriptionGetH264ParameterSetAtIndex : CMVideoFormatDescriptionGetHEVCParameterSetAtIndex
     try check(
-      CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
-        format, parameterSetIndex: index, parameterSetPointerOut: &pointer, parameterSetSizeOut: &size,
-        parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil), "Read HEVC parameter set")
-    guard let pointer else { throw ScreenSharingError.invalid("Missing HEVC parameter set.") }
+      read(
+        format, index, &pointer, &size, nil, nil), "Read video parameter set")
+    guard let pointer else { throw ScreenSharingError.invalid("Missing video parameter set.") }
 
     var length = UInt32(size).bigEndian
     return Data(bytes: &length, count: lengthSize) + Data(bytes: pointer, count: size)

@@ -13,7 +13,10 @@ extension ScreenSharingHostService {
     _ reply: ServerScreenSharingReply, for request: ServerScreenSharingRequest
   ) -> ServerScreenSharingReply {
     var reply = reply
-    reply.abilities = [ServerScreenSharingReply.appSessions, ServerScreenSharingReply.displaySwitch]
+    reply.abilities = [
+      ServerScreenSharingReply.appSessions, ServerScreenSharingReply.displaySwitch,
+      ServerScreenSharingReply.videoCodecs,
+    ]
     guard let current, ["connecting", "viewing"].contains(reply.status) else {
       return reply
     }

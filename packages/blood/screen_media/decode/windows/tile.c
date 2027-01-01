@@ -16,6 +16,8 @@ typedef struct {
 
 bool cv_tile_byte_stream(void) { return true; }
 
+bool cv_tile_hardware(uint64_t handle) { (void)handle; return false; }
+
 void cv_tile_close(uint64_t handle) {
     Tile *t = (Tile *)(uintptr_t)handle;
     if (!t) return;

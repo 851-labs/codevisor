@@ -76,3 +76,11 @@ The setup view uses the Swift pane’s 24-point inset, 12-point spacing and 380-
 ## Desktop toolbar
 
 The native display picker and volume controls move to their own row in a narrow window. At the smallest widths a separate row keeps Fit Display and clipboard actions reachable. The pointer conversion uses the remaining picture area. A refused switch leaves the last confirmed display selected. Control–Option–Escape releases the keyboard and any drag without leaving Control mode. Switching to View Only also returns the control lease.
+
+### Native video compatibility
+
+A desktop host advertising `video-codecs` receives separate hardware and software decoder lists in the start request. The viewer tests a small refresh through the same parser, system decoder and RGBA conversion it will use for viewing. Only usable paths are listed. The host checks its low-delay VideoToolbox encoder before replacing the current viewer, tries HEVC first, and returns the selected codec in the grant. An older viewer sends no lists and keeps HEVC. An older host receives the original request only if the viewer can decode HEVC. Otherwise the viewer explains how to update the host or enable HEVC locally.
+
+H.264 uses High Profile 4:2:0 for compatibility with the [Microsoft decoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder). On repeated captures the encoder asks for twice the moving-picture rate up to the profile ceiling. This reduces ringing around small text. Fine colored edges still lose chroma detail compared with 4:4:4. A Linux software comparison is a proxy for this tradeoff. Check the actual Mac encoder with the Swift text fidelity benchmark.
+
+Use the platform's VideoToolbox, Media Foundation or distribution-provided GStreamer decoder. No codec binaries are copied into the package. See [GStreamer licensing](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) and [FFmpeg licensing](https://www.ffmpeg.org/legal.html) for the distinction between software terms and patent coverage. The Linux probe may use the installed libav plugin. It does not redistribute FFmpeg.

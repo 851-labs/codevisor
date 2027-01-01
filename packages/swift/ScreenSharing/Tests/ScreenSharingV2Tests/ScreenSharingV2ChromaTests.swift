@@ -21,3 +21,14 @@ extension HardwareCodecTests {
     }
   }
 }
+
+extension ScreenSharingV2ChromaTests {
+  @Test func choosesTheFirstMutuallyAvailableCodec() {
+    let both: Set<String> = ["h264", "hevc"]
+    #expect(ScreenSharingV2Encoders.preferredCodec(both, available: { _ in true }) == .hevc)
+    #expect(ScreenSharingV2Encoders.preferredCodec(both, available: { $0 == .h264 }) == .h264)
+    #expect(ScreenSharingV2Encoders.preferredCodec(["h264"], available: { _ in true }) == .h264)
+    #expect(ScreenSharingV2Encoders.preferredCodec(["hevc"], available: { $0 == .h264 }) == nil)
+    #expect(ScreenSharingV2Encoders.preferredCodec([], available: { _ in true }) == nil)
+  }
+}

@@ -56,3 +56,20 @@ test "a Computer Use viewer requires the exact app target and cannot fall back t
         assert query("viewer", op, .None, chat, .None).body.contains(chat)
     }
 }
+
+test "Legacy hosts get the original offer or a specific HEVC requirement" {
+    let d = Decoders { software: ["h264"] }
+    assert d.refusal(false) is .Some(.Unclassified(.Some(message))) && message.contains("HEVC")
+    assert d.refusal(true) is .None
+    assert d.agreed(.Some("hevc"), true) is .None
+    assert d.agreed(.None, true) is .None
+    assert d.agreed(.Some("h264"), true) is .Some(.H264)
+    d.hardware.push("hevc")
+    assert d.agreed(.None, false) is .Some(.Hevc)
+    let o = Offer { host_key: "a", nonce: "b", viewer_id: "c", display_id: "d", video_decoders: .None }
+    assert !std.json.encode(o).contains("videoDecoders")
+    o.video_decoders = .Some(move d)
+    let text = std.json.encode(o)
+    assert text.contains("videoDecoders") && text.contains(r#""hardware":["hevc"]"#)
+    assert text.contains(r#""software":["h264"]"#)
+}

@@ -20,7 +20,7 @@ public final class ScreenSharingVideoToolboxTileEncoder: ScreenSharingTileEncode
 
   public init(
     configuration: ScreenSharingVideoConfiguration, layout: ScreenSharingV2TileLayout, metrics: ScreenSharingMetrics,
-    longTermReferences: Bool = true
+    longTermReferences: Bool = true, codec: ScreenSharingVideoCodec = .hevc
   ) throws {
     self.layout = layout
     self.metrics = metrics
@@ -28,10 +28,11 @@ public final class ScreenSharingVideoToolboxTileEncoder: ScreenSharingTileEncode
     cutter = ScreenSharingV2TileCutter(layout: layout)
     sessions = try Self.sessions(
       layout: layout, configuration: configuration, longTermReferences: longTermReferences, metrics: metrics,
-      relay: relay)
+      relay: relay, codec: codec)
+    let profile = codec == .h264 ? "H.264 High" : "HEVC Main"
     metrics.label(
       "encoder",
-      "VideoToolbox HEVC Main, low-latency rate control, \(longTermReferences ? "LTR" : "no LTR"), no periodic keyframe"
+      "VideoToolbox \(profile), low-latency rate control, \(longTermReferences ? "LTR" : "no LTR"), no periodic keyframe"
     )
     metrics.label("encoderSize", "\(layout.width)x\(layout.height)")
     metrics.label("encoderTiles", "\(layout.count) of \(layout.width)x\(layout.tileHeight)")
@@ -41,7 +42,7 @@ public final class ScreenSharingVideoToolboxTileEncoder: ScreenSharingTileEncode
 
   private static func sessions(
     layout: ScreenSharingV2TileLayout, configuration: ScreenSharingVideoConfiguration, longTermReferences: Bool,
-    metrics: ScreenSharingMetrics, relay: ScreenSharingTileOutputRelay
+    metrics: ScreenSharingMetrics, relay: ScreenSharingTileOutputRelay, codec: ScreenSharingVideoCodec
   ) throws -> [ScreenSharingVideoToolboxTileSession] {
     let tiles = layout.tiles.sorted()
     let built = Mutex([Result<ScreenSharingVideoToolboxTileSession, any Error>?](repeating: nil, count: tiles.count))
@@ -49,7 +50,8 @@ public final class ScreenSharingVideoToolboxTileEncoder: ScreenSharingTileEncode
       let factory = ScreenSharingVideoToolboxSessionFactory(
         width: layout.width, height: layout.rows(of: tiles[index]).count,
         framesPerSecond: configuration.framesPerSecond, bitrate: configuration.bitrate,
-        openingBitrate: ScreenSharingV2Profile.openingBitrate / layout.count, longTermReferences: longTermReferences)
+        openingBitrate: ScreenSharingV2Profile.openingBitrate / layout.count, longTermReferences: longTermReferences,
+        codec: codec)
       let session = Result {
         try ScreenSharingVideoToolboxTileSession(tile: tiles[index], factory: factory, metrics: metrics, relay: relay)
       }
