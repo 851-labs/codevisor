@@ -41,7 +41,7 @@ pub fn State.ask(mut s: State, space: client.workspaces.Workspace, shows: bool =
     for (id, pane) in s.touched {
         if shows && id == s.selected_id() { continue }
         let i = s.index_of(id) ?? continue
-        if s.tabs[i].panes.tree.is_hidden(pane) && (shows || s.in_window(id, pane)) { continue }
+        if s.tabs[i].panes.tree.is_hidden(pane) && (shows || s.window_of(id, pane).is_some()) { continue }
         let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? continue
         let l = s.tabs[i].leaves[j]
         if l.content.has_edits() || l.content is .Chat(_) | .Shell(_) { l.poll(space, id, false, mut out) }

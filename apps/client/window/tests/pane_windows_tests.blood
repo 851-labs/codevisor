@@ -24,6 +24,9 @@ test "a new window draws only the moved controller and closes back into the work
     other.advance_ms(400)
     assert other.shows("Search new tab options") && !other.shows("Message")
     assert other.shows("Close Pane") && other.shows("Return to Workspace")
+    let (_, controls) = other.scene.slab.v.look.caption_insets()
+    assert other.rect_of("Close Pane").right() <= 820.0 - controls
+    assert other.focused_name().starts_with("Search new tab options")
     other.click("Return to Workspace")
     assert other.page.state.pages[i].windows().is_empty()
     let home = other.page.state.pages[i].layout_snapshot()

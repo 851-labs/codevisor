@@ -19,12 +19,15 @@ test "a pane window keeps its identity, stays live and returns to its slot after
     assert s.windows().len() == 1 && s.pending_content()
     assert s.tabs[0].panes.focused() == first && s.tabs[0].panes.tree.is_hidden(right)
     let key = s.windows()[0].key
+    assert s.window_of("a", right) == .Some(key)
+    assert s.window_of("other", right).is_none() && s.window_of("a", first).is_none()
     let _ = s.on(.Card("a", right, .Raise), mut c)
     assert s.windows()[0].raised == 2 && s.windows()[0].key == key
     let saved = s.device_layout() ?? return assert false
     let back = State.from_layout(w, saved)
     assert back.windows().len() == 1 && back.windows()[0].key == key
     let _ = back.on(.ReturnWindow(key), mut c)
+    assert back.window_of("a", right).is_none()
     assert back.windows().is_empty() && back.tabs[0].panes.focused() == right
     assert back.tabs[0].panes.tree.docked_count() == 2
     let _ = back.on(.FloatFocused, mut c)

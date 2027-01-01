@@ -139,7 +139,7 @@ priv fn State.on_content(
     let tab = s.tabs[i].id.text.clone()
     let pane = s.tabs[i].leaves[j].pane
     if m is .NewTab(.Mounted(id)) {
-        if s.in_window(tab, pane) { cmds.focus(id) }
+        if s.window_of(tab, pane).is_some() { cmds.focus(id) }
         else if s.selected != i || s.tabs[i].panes.focused() != pane { m = .NewTab(.MountedQuietly(id)) }
     }
     let before = s.tabs[i].leaves[j].content.has_edits()

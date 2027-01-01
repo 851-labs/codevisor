@@ -135,7 +135,7 @@ pub fn State.from_layout(w: client.workspaces.Workspace, text: str) -> State {
             let i = s.index_of(outside.tab) ?? continue
             let pane = kit.dock.PaneId { n: outside.pane }
             let key = s.window_key(i, pane) ?? continue
-            if !s.in_window(outside.tab, pane) {
+            if s.window_of(outside.tab, pane).is_none() {
                 s.cards.push(Card { tab: outside.tab.clone(), pane, frame: .Window(key, 1) })
             }
         }
