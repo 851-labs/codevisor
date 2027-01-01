@@ -247,7 +247,8 @@ int main(void) {
     assert(host);
     HWND hwnd = ui_win_hwnd_for_host(host);
     assert(hwnd && !IsWindowVisible(hwnd));
-    assert(!blood_ui_ask(host, 7, 0, (void *)"Window", 6));
+    assert(blood_ui_ask(host, 7, 0, (void *)"Window", 6));
+    assert(!blood_ui_ask(host, 8, 0, (void *)"Test", 4));
     test_panels();
     test_drop(host);
     test_file_drop(host);

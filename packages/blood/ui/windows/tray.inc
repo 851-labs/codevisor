@@ -17,6 +17,7 @@ static bool tray_text(WCHAR *out, int cap, const uint8_t *text, uint64_t n) {
 }
 
 static bool tray_install(WinShell *s) {
+    s->taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     NOTIFYICONDATAW data = tray_data(s);
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = WM_TRAY;
@@ -33,17 +34,17 @@ static bool tray_install(WinShell *s) {
 }
 
 static bool tray_request(WinShell *s, unsigned kind, const uint8_t *text, uint64_t n) {
-    if (!s->hwnd || s->headless || s->hidden)
+    if (!s->hwnd || s->headless)
         return false;
     if (kind == ASK_TRAY) {
         WCHAR title[64];
         if (!tray_text(title, ARRAYSIZE(title), text, n))
             return false;
         wcscpy_s(s->tray_title, ARRAYSIZE(s->tray_title), title);
-        s->taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
-        return tray_install(s);
+        // The runner registers on its first turn and reveals the window after its second frame.
+        return s->hidden || tray_install(s);
     }
-    if (!*s->tray_title || GetForegroundWindow() == s->hwnd)
+    if (s->hidden || !*s->tray_title || GetForegroundWindow() == s->hwnd)
         return false;
     NOTIFYICONDATAW data = tray_data(s);
     data.uFlags = NIF_INFO | NIF_REALTIME;
