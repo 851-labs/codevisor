@@ -1,0 +1,127 @@
+namespace client.screen_host
+
+@derive(std.Json) struct App { key: str, name: str }
+@derive(std.Json) struct Display { id: str, name: str, width: u64, height: u64 }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Request {
+    version: u64, operation: str, viewer_id: str
+    app: Option<App> = .None, display_id: Option<str> = .None
+    session: Option<str> = .None, intent: Option<str> = .None
+}
+@derive(std.Json) struct Envelope { request: Request }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Reply {
+    version: u64 = 1, status: str
+    displays: Vec<Display> = []
+    engines: Vec<str> = ["v2"]
+    abilities: Vec<str> = ["app-sessions", "display-switch", "video-codecs"]
+    @std.Json(omit_empty: true) reason: Option<str> = .None
+    @std.Json(omit_empty: true) message: Option<str> = .None
+    @std.Json(omit_empty: true) challenge: Option<api.Json> = .None
+    @std.Json(omit_empty: true) media: Option<api.Json> = .None
+    @std.Json(omit_empty: true) display: Option<Display> = .None
+    @std.Json(omit_empty: true) session: Option<str> = .None
+    @std.Json(omit_empty: true) video_codec: Option<str> = .None
+    @std.Json(omit_empty: true) holder_name: Option<str> = .None
+}
+@derive(std.Json) struct Event {
+    ticket: u64, kind: str, displays: Vec<Display> = []
+    challenge: Option<api.Json> = .None, media: Option<api.Json> = .None
+    token: Option<str> = .None, codec: Option<str> = .None
+}
+@derive(std.Json) struct Start { display: Display, viewer: App, codec: str }
+
+struct Viewer {
+    ticket: u64, id: str, app: App, display: Display, displays: Vec<Display>
+    token: str, codec: str, expires: u64
+}
+enum Session {
+    Idle, Opening(Viewer), Connecting(Viewer, Option<str>)
+    Watching(Viewer), Controlling(Viewer), Switching(Viewer, Display)
+}
+struct Pending { ticket: u64, peer: u64, request: Request }
+enum Effect { Answer(u64, Reply), Native(u64, u64, str) }
+struct Host {
+    session: Session = .Idle
+    ended: Vec<Ending> = []
+    pending: Vec<Pending> = []
+    effects: Vec<Effect> = []
+    now: u64 = 0
+}
+
+fn Session.viewer(s: Session) -> Option<Viewer> {
+    match s {
+        .Idle => .None
+        .Opening(v) | .Connecting(v, _) | .Watching(v) | .Controlling(v) | .Switching(v, _) => .Some(v.clone())
+    }
+}
+
+fn Host.answer(mut h: Host, ticket: u64, move reply: Reply) {
+    h.effects.push(.Answer(ticket, move reply))
+}
+
+fn Host.end(mut h: Host) {
+    let v = h.session.viewer() ?? return
+    if h.session is .Opening(_) { h.answer(v.ticket, Reply { status: "stopped" }) }
+    h.effects.push(.Native(203, v.ticket, ""))
+    h.session = .Idle
+}
+
+fn simulator(display: Option<str>) -> bool {
+    display is .Some(id) && id.starts_with("simulator:")
+}
+
+fn Host.request(mut h: Host, peer: u64, ticket: u64, json: str) {
+    let .Ok(envelope) = try std.json.decode<Envelope>(json) else {
+        h.answer(ticket, Reply { status: "failed" })
+        return
+    }
+    let q = envelope.request
+    if q.version != 1 {
+        h.answer(ticket, Reply { status: "unavailable", reason: .Some("update-needed") })
+        return
+    }
+    if simulator(q.display_id) {
+        h.effects.push(.Native(211, ticket, json.clone()))
+        return
+    }
+    if q.display_id is .Some(target) && target.starts_with("computer-use:") {
+        h.answer(ticket, Reply { status: "unavailable", reason: .Some("nothing-to-view") })
+        return
+    }
+    match q.operation {
+        "capabilities" | "start" if q.app is .Some(_) => {
+            h.pending.push(Pending { ticket, peer, request: q.clone() })
+            h.effects.push(.Native(201, ticket, json.clone()))
+        }
+        "heartbeat" => h.heartbeat(ticket, q)
+        "stop" => {
+            if h.session.viewer() is .Some(v) && (q.session == .Some(v.token.clone())
+                || (q.session is .None && q.viewer_id == v.id)) { h.end() }
+            if q.session is .None { h.cancel_starts(.Some(q.viewer_id.clone())) }
+            h.answer(ticket, Reply { status: "stopped" })
+        }
+        _ => h.answer(ticket, Reply { status: "unsupported" })
+    }
+}
+
+fn Host.cancel_starts(mut h: Host, viewer: Option<str>) {
+    let i = h.pending.len()
+    while i > 0 {
+        i -= 1
+        if h.pending[i].request.operation != "start" { continue }
+        if viewer is .Some(id) && h.pending[i].request.viewer_id != id { continue }
+        let p = h.pending.remove(i) catch { std.NotFound => return }
+        h.effects.push(.Native(205, p.ticket, ""))
+        h.answer(p.ticket, Reply { status: "stopped" })
+    }
+}
+
+fn Host.disconnect(mut h: Host, peer: u64) {
+    let i = h.pending.len()
+    while i > 0 {
+        i -= 1
+        if h.pending[i].peer == peer {
+            let p = h.pending.remove(i) catch { std.NotFound => return }
+            h.effects.push(.Native(205, p.ticket, ""))
+        }
+    }
+}

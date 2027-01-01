@@ -1,11 +1,8 @@
 namespace client.screen_host
 
 test "only simulator requests use the simulator host throughout a stream" {
-    let target = "simulator:11111111-2222-3333-4444-555555555555"
-    for op in ["capabilities", "start", "heartbeat", "stop"] {
-        assert simulator("{\"request\":{\"operation\":\"$op\",\"displayId\":\"$target\"}}")
-        assert !simulator("{\"request\":{\"operation\":\"$op\"}}")
-    }
-    assert !simulator("{\"request\":{\"displayId\":\"computer-use:other\"}}")
-    assert !simulator("{\"request\":{\"displayId\":\"display\"}}")
+    assert simulator(.Some("simulator:11111111-2222-3333-4444-555555555555"))
+    assert !simulator(.None)
+    assert !simulator(.Some("computer-use:other"))
+    assert !simulator(.Some("display"))
 }

@@ -1,0 +1,114 @@
+namespace client.screen_host
+
+priv fn attempt(ticket: u64, viewer: str) -> Pending {
+    let app = App { key: viewer.clone(), name: "Viewer" }
+    let request = Request {
+        version: 1, operation: "start", viewer_id: viewer.clone(), intent: .Some("open"), app: .Some(move app)
+    }
+    Pending { ticket, peer: ticket, request: move request }
+}
+
+priv fn verified(ticket: u64) -> Event {
+    let screen = Display { id: "main", name: "Built-in", width: 1800, height: 1200 }
+    Event { ticket, kind: "ready", displays: [move screen], token: .Some("session"), codec: .Some("hevc") }
+}
+
+test "a failed proof and an absent preview never open the desktop" {
+    let h = Host { pending: [attempt(1, "a"), attempt(2, "a")] }
+    h.event(Event { ticket: 1, kind: "proof-rejected" })
+    assert h.session is .Idle
+    assert h.effects[0] is .Answer(1, reply) && reply.reason == .Some("proof-rejected")
+    h.pending[0].request.display_id = .Some("computer-use:other")
+    h.event(verified(2))
+    assert h.session is .Idle
+    assert h.effects[1] is .Answer(2, reply) && reply.reason == .Some("no-display")
+}
+
+test "a cancelled start cannot capture after a delayed display listing" {
+    let h = Host { pending: [attempt(1, "a")] }
+    h.request(2, 2, "{\"request\":{\"version\":1,\"operation\":\"stop\",\"viewerId\":\"a\"}}")
+    h.event(verified(1))
+    assert h.session is .Idle
+    assert h.pending.is_empty()
+    assert h.effects.len() == 3
+}
+
+test "a viewer lasts across request sockets and only its token renews or ends the session" {
+    let h = Host { pending: [attempt(1, "a")] }
+    h.event(verified(1))
+    assert h.session is .Opening(_)
+    h.event(Event { ticket: 1, kind: "offer", media: .Some(api.Json { text: "{}" }) })
+    h.disconnect(1)
+    assert h.session is .Connecting(_, _)
+    h.event(Event { ticket: 1, kind: "viewing" })
+    h.now = 12000
+    h.request(2, 2, "{\"request\":{\"version\":1,\"operation\":\"heartbeat\",\"viewerId\":\"a\",\"session\":\"wrong\"}}")
+    assert h.session is .Watching(v) && v.expires == 25000
+    h.request(3, 3, "{\"request\":{\"version\":1,\"operation\":\"heartbeat\",\"viewerId\":\"a\",\"session\":\"session\"}}")
+    assert h.session is .Watching(v) && v.expires == 37000
+    h.request(4, 4, "{\"request\":{\"version\":1,\"operation\":\"stop\",\"viewerId\":\"a\",\"session\":\"wrong\"}}")
+    assert h.session is .Watching(_)
+    h.request(5, 5, "{\"request\":{\"version\":1,\"operation\":\"stop\",\"viewerId\":\"a\",\"session\":\"session\"}}")
+    assert h.session is .Idle
+    assert h.effects.any({ effect => effect is .Native(203, 1, _) })
+}
+
+test "simulator lifecycle requests stay separate from an active desktop" {
+    let h = Host { pending: [attempt(1, "desktop")] }
+    h.event(verified(1))
+    let target = "simulator:11111111-2222-3333-4444-555555555555"
+    for op in ["capabilities", "start", "heartbeat", "stop"] {
+        let json = "{\"request\":{\"version\":1,\"operation\":\"$op\",\"viewerId\":\"desktop\",\"displayId\":\"$target\"}}"
+        h.request(2, 2, json)
+        assert h.session is .Opening(v) && v.id == "desktop"
+        assert h.effects[h.effects.len() - 1] is .Native(211, 2, body) && body == json
+    }
+}
+
+test "a passive attach cannot displace a viewer and explicit takeover retires the old token" {
+    let h = Host { pending: [attempt(1, "first")] }
+    h.event(verified(1))
+    let passive = attempt(2, "second")
+    passive.request.intent = .Some("attach")
+    h.pending.push(move passive)
+    h.event(verified(2))
+    assert h.session is .Opening(v) && v.id == "first"
+    h.pending.push(attempt(3, "second"))
+    let next = verified(3)
+    next.token = .Some("replacement")
+    h.event(next)
+    assert h.session is .Opening(v) && v.id == "second"
+    assert h.terminal(.Some("session")).reason == .Some("taken-over")
+    h.event(Event { ticket: 1, kind: "ended" })
+    assert h.session is .Opening(v) && v.ticket == 3
+}
+
+test "host stop cancels a pending takeover and ignores a late control request" {
+    let h = Host { pending: [attempt(1, "first"), attempt(2, "second")] }
+    h.event(verified(1))
+    h.event(Event { ticket: 1, kind: "offer", media: .Some(api.Json { text: "{}" }) })
+    h.event(Event { ticket: 1, kind: "viewing" })
+    h.event(Event { ticket: 1, kind: "control", token: .Some("lease") })
+    assert h.effects.any({ effect => effect is .Native(207, 1, "lease") })
+    h.event(Event { ticket: 1, kind: "controlling" })
+    assert h.session is .Controlling(_)
+    h.event(Event { ticket: 1, kind: "stopped-on-host" })
+    assert h.effects.any({ effect => effect is .Native(205, 2, _) })
+    assert h.terminal(.Some("session")).reason == .Some("stopped-on-host")
+    let count = h.effects.len()
+    h.event(verified(2))
+    h.event(Event { ticket: 1, kind: "control", token: .Some("late") })
+    assert h.session is .Idle
+    assert h.effects.len() == count
+}
+
+test "a control request racing the first frame waits for capture to start" {
+    let h = Host { pending: [attempt(1, "viewer")] }
+    h.event(verified(1))
+    h.event(Event { ticket: 1, kind: "offer", media: .Some(api.Json { text: "{}" }) })
+    h.event(Event { ticket: 1, kind: "control", token: .Some("lease") })
+    assert h.session is .Connecting(_, .Some("lease"))
+    assert !h.effects.any({ effect => effect is .Native(207, _, _) })
+    h.event(Event { ticket: 1, kind: "viewing" })
+    assert h.effects.any({ effect => effect is .Native(207, 1, "lease") })
+}
