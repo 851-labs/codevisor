@@ -113,7 +113,12 @@ export const startComparing = (service = "files", inNode = localFiles) => {
     else process.env.GIT_CEILING_DIRECTORIES = ceiling
     started.runner.close()
     await started.runner.process.exited
-    await fs.promises.rm(started.base, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 })
+    await fs.promises.rm(started.base, {
+      recursive: true,
+      force: true,
+      maxRetries: 12,
+      retryDelay: 100
+    })
   })
 
   const same = async (prepare, act) => {
