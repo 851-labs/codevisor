@@ -29,16 +29,12 @@ priv fn migrate_everything(app: server.app.App, on_pending: () -> ()) -> Option<
     let env = app.environments.of_shell()
     let .Some(program) = server.opencode.newest_program(app.installs.memory, env) else { return .None }
     if !server.opencode.has_server(app.installs.memory, program, env) { return .None }
-    let unreachable: Option<str> = .None
-    let has_reached = false
+    let survey: Survey = .Empty
     for place in distinct_places(server.signins.launch_environments(app, OPENCODE, env)) {
-        match migrate(app, program, place, on_pending) {
-            .Done => { has_reached = true },
-            .Unreachable { problem } => { unreachable = .Some(unreachable ?? problem) },
-            .Broken { problem } => return .Some(problem),
-        }
+        survey.record(migrate(app, program, place, on_pending))
+        if survey is .Broken { .. } { break }
     }
-    if has_reached { .None } else { unreachable }
+    survey.problem()
 }
 
 priv fn migrate(app: server.app.App, program: str, env: server.environment.Environment, on_pending: () -> ()) -> Migration needs { server.app.AppHost } {
@@ -119,4 +115,37 @@ test "startup and post-install migrations hold prompts until both have finished"
     assert board.setup.with_mutex({ mut setup => setup.finish() })
     assert !board.is_gated(OPENCODE)
     assert !board.setup.with_mutex({ mut setup => setup.finish() })
+}
+
+priv enum Survey { Empty, Unreachable { first: str }, Reached, Broken { reason: str } }
+
+priv fn Survey.record(mut survey: Survey, result: Migration) {
+    if survey is .Broken { .. } { return }
+    match result {
+        .Done => survey = .Reached,
+        .Unreachable { problem } => if survey is .Empty { survey = .Unreachable { first: problem.clone() } },
+        .Broken { problem } => survey = .Broken { reason: problem.clone() },
+    }
+}
+
+priv fn Survey.problem(survey: Survey) -> Option<str> {
+    match survey {
+        .Empty | .Reached => .None,
+        .Unreachable { first } => .Some(first.clone()),
+        .Broken { reason } => .Some(reason.clone()),
+    }
+}
+
+test "one completed migration supersedes unavailable locations but never a broken migration" {
+    let survey: Survey = .Empty
+    assert survey.problem() is .None
+    survey.record(.Unreachable { problem: "first" })
+    survey.record(.Unreachable { problem: "second" })
+    assert survey.problem() == .Some("first")
+    survey.record(.Done)
+    survey.record(.Unreachable { problem: "last" })
+    assert survey.problem() is .None
+    survey.record(.Broken { problem: "broken" })
+    survey.record(.Done)
+    assert survey.problem() == .Some("broken")
 }
