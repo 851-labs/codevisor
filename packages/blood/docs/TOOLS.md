@@ -135,6 +135,15 @@ A frame has 8.3 ms at 120 Hz, and that includes the GPU.
 
 ### Windows desktop measurements
 
+Run `./b speed --startup` from a Windows developer shell on an idle desktop. It opens five real
+sample windows one at a time, each with an empty profile and only Windows on PATH. It returns
+failure above 1,300 ms median startup or 150 MB median private bytes two seconds after showing.
+The time limit allows for normal variation around the one-second target. This is separate from
+the headless speed suite because it repeatedly takes foreground focus. See
+[the launch trace](WINDOWS.md#windows-startup) for what changed.
+
+#### Before the Windows startup work
+
 One visible sample window on InstaBox, Windows Server 2025 Datacenter build 26100 x64,
 AMD EPYC 9554P with 8 virtual processors and 16 GiB, using D3D12 WARP. The client opened
 `add-skin-tones-to-the-picker` with `--samples`, a fresh profile and only Windows on PATH.

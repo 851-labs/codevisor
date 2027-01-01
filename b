@@ -42,8 +42,6 @@ build_app() (
     esac
     case "$platform" in
     win32-*)
-        # Put the Windows build of the pinned static library before Blood's
-        # archive. Other packages and cross builds keep the original archive.
         . "$root/packages/blood/ui/windows/shaders/link.sh"
         next=build/client-next-$$.exe
         queue "$blood" build client.main -o "$next" "$@" ${BLOOD_FLAGS:-} >&2

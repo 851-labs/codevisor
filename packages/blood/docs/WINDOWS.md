@@ -97,3 +97,113 @@ These observations cover both light and dark at 1280 × 820, or 600 × 820 for t
 | Files | Search, upload, folder, image and document symbols differ. The manifest has a dot in place of the list symbol. Search, tree rows and status letters align. |
 | Editor | Braces replace angle brackets in the breadcrumb. The gutter, indentation, current row and code columns align. |
 | Palette | Search glyph and shadow edges differ. Ctrl, Shift and Alt labels take more room than Mac key symbols and describe the actual Windows bindings. The right edge, caret and selection align. |
+
+
+## Windows startup
+
+The [earlier desktop run](TOOLS.md#windows-desktop-measurements) on the same InstaBox x64
+Windows Server 2025 desktop took 5,335 ms and 400.35 MB private. It has 8 virtual processors,
+an EPYC 9554P, 16 GiB and Microsoft Basic Display Adapter. The client loaded D3D12 and
+`d3d10warp.dll`. All runs below used the software adapter, a fresh private sample profile and
+`--samples --open add-skin-tones-to-the-picker`. They exclude the compiler and the server.
+
+### Where it went
+
+A diagnostic build of `87056f36c` logged process creation time, private bytes, working set and
+read counters at each boundary. Times below are cumulative milliseconds since process creation.
+The external stopwatch also includes the launch call, polling for a responsive uncloaked window
+and flushing the compositor. That run took 5,366 ms.
+
+| Boundary | ms | Private MB |
+| --- | ---: | ---: |
+| C runtime initializer after the loader | 64 | 2.34 |
+| First Blood UI clock call and window open | 66 | 5.36 |
+| Start creating renderer | 70 | 5.58 |
+| Adapter selected | 93 | 7.66 |
+| Device created | 95 | 278.39 |
+| WGSL module and shared objects ready | 106 | 280.50 |
+| DirectWrite factory, fallback, fonts and CPU atlas ready | 117 | 288.38 |
+| First layout submitted to renderer | 134 | 298.27 |
+| Shaped 326 glyphs and uploaded atlas | 139 | 298.30 |
+| Quad and glyph pipelines ready | 540 | 301.60 |
+| Blur and contrast pipelines ready | 584 | 302.91 |
+| General glass pipeline ready | 3,992 | 308.14 |
+| Swap chain and final copy pipeline ready | 4,040 | 375.48 |
+| First hidden frame presented | 4,075 | 392.09 |
+| Second frame presented | 4,953 | 399.75 |
+| Activation repaint presented | 5,234 | 399.93 |
+
+The 17 ms between fonts and rendering also includes host setup and layout. DirectWrite opened
+all three bundled font files and initialized nine slots plus the symbol fallback. It rasterized
+glyphs on demand. The font phase includes the 4 MiB CPU atlas. The GPU atlas is another 4 MiB.
+At 1,216 × 692 the target, the copy under glass and two near textures need about 13.46 MB
+together. Two half-size blur mip chains add about 2.24 MB. Those are logical texture sizes
+inside allocator blocks. Adding them to private bytes would count them twice.
+
+Device creation alone cost 270.73 MB before any window textures. Reducing the D3D12
+descriptor count from one million to 65,536 saved about 60 MB with the same stock library.
+A separate run with wgpu's memory usage hint instead of its default performance hint cut the
+device step from 271 to 82 MB with the original descriptor count. Both changes plus 4 MiB
+blocks brought the step to about 18 MB. Private bytes count committed memory. At 400 MB
+private the original working set was only 113 MB. These deltas isolate allocation policy
+but do not identify the owner of every allocation.
+
+The original binary shipped shader source. Pipeline creation included translation, FXC and
+driver work. The first frame used individual glass pieces with no lens, ripple or theme
+transition. Compiling that case separately cut its pipeline from 3,408 to about 410 ms.
+The Windows build now runs the same pipeline descriptions through wgpu on WARP during the
+build and embeds the 25 resulting stages. The match includes generated HLSL, entry point,
+stage and compiler flags. Other inputs still compile normally. No shader is read from a
+user-writable cache at launch. The measured single-glass pipeline then took about 26 ms.
+
+The original trace recorded 0.00 MB of process read transfers through presentation. This
+does not count mapped executable pages, the OS file cache or another process's reads.
+
+With Defender running, copying the executable and runtime into three new directories took
+10, 7 and 10 ms. First launch versus immediate relaunch took 1,100/989, 1,053/1,006 and
+1,073/957 ms. The profile was new every time. This measures the effect of a new copy with
+warm filesystem caches. Scanner CPU counters were inaccessible, so none of the 47–116 ms
+difference can be assigned specifically to Defender.
+
+### After
+
+In an intermediate trace the device was ready at 89 ms (24.97 MB private), fonts at 111,
+the atlas at 133 and the first hidden presentation at 233. Acquiring the next swap chain
+image took another 646 ms on WARP. The requested workspace used to arrive as a second
+frame. The client now opens it before layout and paints the active caption before showing
+the window. This also avoids an extra activation repaint. At 30 fps the first visible
+frame showed the workspace with no white or empty frame.
+
+| Run | Usable window, median ms | Private MB, median |
+| --- | ---: | ---: |
+| Earlier desktop measurement (one launch) | 5,335 | 400.35 |
+| Five launches immediately after rebuilding | 1,058 | 100.70 |
+| Eleven launches on the idle desktop | 957 | 100.70 |
+
+The idle series ranged from 941 to 1,005 ms. The very first launch after the build took
+1,760 ms. The one-second goal holds for typical repeats, not consistently on first use.
+Run `./b speed --startup` to check for a regression. It rejected the instrumented original
+at 5,520 ms and 401.72 MB. All 36 light and dark sample PNGs were byte-identical to the
+same checkout linked with stock wgpu. This comparison does not approve new references.
+
+The first native archive menu, command palette and quit sheet showed complete content
+and glass together in desktop recordings. A diagnostic run timed keydown to submission,
+then waited for GPU completion and DWM. The first Ctrl+K took 5.71 ms to submit and
+220.69 ms total. Four repeats took 110–194 ms total. Ctrl+Q took 3.01 ms to submit and
+79.40 ms total on first use, 109 ms total on repeat. These waits include previously queued
+work and force synchronization. The palette can still feel slow on software rendering.
+
+WARP executes graphics work on the CPU and uses system memory for graphics resources.
+The D3D12 descriptor and heap reservations and FXC compilation also exist with hardware.
+There is no paired GPU run to isolate how much of the wait or private memory is unique
+to software rendering. Repeat on Windows 11 with a physical GPU and on Arm64.
+
+### Building the optimized client
+
+Use the Windows client commands in `./b` with the Visual Studio developer environment,
+Git, Clang and a native MSVC Rust toolchain with Cargo. Arm64 needs `LIBCLANG_PATH` if Clang
+does not include libclang. The first build fetches the pinned wgpu-native sources and runs
+the renderer on WARP to compile stages. Subsequent builds reuse a static library under
+`build/windows-shaders` keyed by architecture and source. Without a matching cache or
+native Rust toolchain the script warns and uses stock wgpu. Direct Blood builds also use
+stock wgpu. The installed executable needs none of these build tools.
