@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { statSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -10,6 +10,8 @@ import {
 import { IDENTITY } from "./identity.mjs"
 import { checkApp, ENTITLEMENTS, programsIn } from "./sign.mjs"
 
+const repo = join(import.meta.dirname, "../../..")
+const MOST_OUTPUT = 16 * 1024 * 1024
 const SERVER = "Contents/Resources/server/darwin-arm64"
 const CHROMIUM = "Contents/Frameworks/Chromium Embedded Framework.framework"
 const helpers = chromiumHelperSuffixes.map((suffix) => {
@@ -87,6 +89,7 @@ export function checkRelease(folder, { version, build, isSigned = true }) {
   if (missing.length > 0) throw new Error(`The app misses:\n${missing.join("\n")}`)
   const problems = [
     ...wrongDetails(folder, { version, build }),
+    ...updateProblems(folder, { version, build }),
     ...programsIn(folder).flatMap((program) => wrongSignature(folder, program, isSigned))
   ]
   if (problems.length > 0) throw new Error(`The app isn't right:\n${problems.join("\n")}`)
@@ -108,6 +111,23 @@ function wrongDetails(folder, { version, build }) {
     const found = valueIn(join(folder, file), key)
     return found === value ? [] : [`${file}: ${key} is ${found}, not ${value}`]
   })
+}
+
+export function updateProblems(folder, { version, build }) {
+  const problems = []
+  const server = JSON.parse(readFileSync(join(folder, SERVER, "BUILD.json"), "utf8"))
+  if (server.version !== version || server.buildNumber !== Number(build))
+    problems.push(
+      `the server is ${server.version} (${server.buildNumber}), not ${version} (${build})`
+    )
+  const published = valueIn(join(repo, "apps/macos/Info.plist"), "SUPublicEDKey")
+  const key = valueIn(join(folder, "Contents/Info.plist"), "SUPublicEDKey")
+  if (!key || key !== published) problems.push("the key of the update feed isn't the published one")
+  const program = join(folder, "Contents/MacOS", IDENTITY.name)
+  const commands = spawnSync("otool", ["-l", program], { encoding: "utf8", maxBuffer: MOST_OUTPUT })
+  if (!commands.stdout.includes("LC_UUID"))
+    problems.push("the client has no LC_UUID, which the permission for the local network goes by")
+  return problems
 }
 
 function valueIn(file, key) {

@@ -15,7 +15,7 @@ import { dirname, join } from "node:path"
 import { test } from "node:test"
 
 import { bundleApp, clientLibraries } from "./blood-app/bundle.mjs"
-import { checkRelease, missingParts, PARTS } from "./blood-app/check.mjs"
+import { checkRelease, missingParts, PARTS, updateProblems } from "./blood-app/check.mjs"
 import { signApp, unsignedPrograms } from "./blood-app/sign.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
@@ -185,6 +185,24 @@ test("the check names each part that is missing or empty", (t) => {
   writeFileSync(join(folder, helper), "")
   assert.deepEqual(missingParts(folder).toSorted(), [helper, adapter].toSorted())
   assert.throws(() => checkRelease(folder, { version: "1.0.0", build: 1 }), /WebPage\.dylib/)
+})
+
+test("an app that could not update itself is refused", onMac, (t) => {
+  const contents = bundled(t)
+  const folder = dirname(contents)
+  const about = { version: "2.0.0", build: 6 }
+  const server = (buildNumber) =>
+    writeFileSync(
+      join(contents, "Resources/server/darwin-arm64/BUILD.json"),
+      JSON.stringify({ version: "2.0.0", buildNumber })
+    )
+  copyFileSync("/bin/ls", join(contents, "MacOS/Codevisor"))
+  server(6)
+  assert.deepEqual(updateProblems(folder, about), [
+    "the key of the update feed isn't the published one"
+  ])
+  server(5)
+  assert.match(updateProblems(folder, about)[0], /the server is 2\.0\.0 \(5\), not 2\.0\.0 \(6\)/)
 })
 
 test("a real rehearsal client requires both libraries in its own folder", (t) => {
