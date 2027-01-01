@@ -1,4 +1,4 @@
-/// Portable caret map for hosts without a native caret map (Linux, and Windows fallback lines):
+/// Portable caret map for lines that a host has no carets for (Windows, when letters run in both directions):
 /// grapheme byte stops to x offsets in visual order. Spans are measured in bounded
 /// 128-byte chunks so a large paste stays linear in its length, and right-to-left and mixed runs
 /// are laid out with UAX #9 (P2/P3, W1-W7, N1-N2, I1-I2, L1-L2), matching CoreText, DirectWrite
@@ -286,8 +286,8 @@ fn bidi_cells(text: Vec<u8>, bytes: Vec<u64>, xs: Vec<f32>, base_rtl: bool) -> V
 }
 
 /// Caret offsets for `bytes` stops in `text` on `host`: the host's own caret map where it has one
-/// (Core Text on macOS; DirectWrite on Windows for LTR lines, falling back on RTL/bidi, invalid,
-/// over-cap, or incompletely shaped lines), else `bidi_offsets` over `WindowHost.measure_text`.
+/// (Core Text on macOS; HarfBuzz on Linux; DirectWrite on Windows for LTR lines, falling back on
+/// RTL/bidi, invalid, over-cap, or incompletely shaped lines), else `bidi_offsets` over `WindowHost.measure_text`.
 /// Returns `bytes.len()` with `out` filled, or zero.
 pub fn host_field_offsets(host: u64, text: Vec<u8>, size_pt: f32, face: u64, bytes: Vec<u64>, mut out: Vec<f32>) -> u64 needs { ui.WindowHost } {
     out.clear()
