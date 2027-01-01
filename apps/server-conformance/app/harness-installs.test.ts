@@ -29,11 +29,14 @@ esac
 `
 
 const openMachine = async () => {
-  const stand = await startWithStandIns([], {}, {})
+  const windows = process.platform === "win32"
+  const stand = await startWithStandIns(windows ? ["curl"] : [], {}, {})
   const { server, home, agents } = stand
-  const shell = join(home, "shell")
-  writeFileSync(shell, installerShell(home))
-  chmodSync(shell, 0o755)
+  if (!windows) {
+    const shell = join(home, "shell")
+    writeFileSync(shell, installerShell(home))
+    chmodSync(shell, 0o755)
+  }
   Object.assign(agents, {
     discoverHarnesses: Effect.sync(() => [
       {
