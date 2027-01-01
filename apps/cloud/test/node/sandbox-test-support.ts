@@ -138,6 +138,16 @@ export const fakeSandboxWorld = async (
       }
       return ok(JSON.stringify({ failedSteps: [], reply }))
     }
+    const detached = /-X '\\''([A-Z]+)'\\''.*http:\/\/127\.0\.0\.1:49361([^']*)'/.exec(
+      request.script
+    )
+    if (detached !== null) {
+      const [, method = "", path = ""] = detached
+      const body: unknown = JSON.parse(request.stdin ?? "{}")
+      calls.push({ method, path, body })
+      const { exitCode, stdout, stderr } = await answer(method, path, body)
+      return { exitCode: 0, stdout: `${exitCode}\n${stdout}`, stderr }
+    }
     const encodedArgs = /\$arguments = .*FromBase64String\('([^']+)'/.exec(request.script)?.[1]
     const windowsArgs = Buffer.from(encodedArgs ?? "", "base64").toString("utf8")
     const target =

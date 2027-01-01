@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer"
 
 import { SANDBOX_SERVER_PORT, shellQuote } from "./bootstrap.js"
+import { beginDetached, detachedState, lookAtDetached } from "./detached-request.js"
 import { linuxBatch } from "./linux-batch.js"
 import type { ExecRequest, ExecResult, MachinePlatform, SandboxProvider } from "./provider.js"
 import { windowsBatch, windowsLoopback } from "./windows-loopback.js"
@@ -22,6 +23,21 @@ export interface SandboxRemote {
   readonly batch?: (requests: ReadonlyArray<SandboxBatchRequest>) => Promise<SandboxBatchResult>
   readonly request: (method: string, path: string, body?: unknown) => Promise<unknown>
   readonly putBytes: (path: string, bytes: Uint8Array) => Promise<void>
+  readonly slowly?: SlowRequests
+}
+
+export type SlowAnswer =
+  | { readonly state: "running" }
+  | { readonly state: "answered"; readonly reply: unknown }
+
+export interface SlowRequests {
+  readonly begin: (
+    name: string,
+    method: string,
+    path: string,
+    body?: unknown
+  ) => Promise<SlowAnswer>
+  readonly look: (name: string) => Promise<SlowAnswer>
 }
 
 interface RemoteMachine {
@@ -62,9 +78,27 @@ export const sandboxRemote = (provider: SandboxProvider, machine: RemoteMachine)
   return {
     request,
     ...batchTransport(provider, providerMachineId, machine.platform),
+    ...(machine.platform === "win32" ? {} : { slowly: slowRequests(provider, providerMachineId) }),
     putBytes: async (path, bytes) => {
       await send("PUT", path, Buffer.from(bytes).toString("base64"), true)
     }
+  }
+}
+
+const slowRequests = (provider: SandboxProvider, id: string): SlowRequests => {
+  const answer = async (request: ExecRequest, what: string): Promise<SlowAnswer> => {
+    const detached = detachedState(await provider.exec(id, request))
+    if (detached.state === "running") return detached
+    if (detached.result.exitCode !== 0)
+      throw new SandboxRemoteError(
+        `${what} failed on the sandbox: ${failureOf(provider, detached.result)}`
+      )
+    return { state: "answered", reply: parsed(detached.result.stdout) }
+  }
+  return {
+    begin: (name, method, path, body) =>
+      answer(beginDetached(name, { method, path, body }), `${method} ${path}`),
+    look: (name) => answer(lookAtDetached(name), name)
   }
 }
 

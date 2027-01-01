@@ -60,6 +60,7 @@ export const CloudMachinePresence = Schema.Struct({
   icon: Schema.optional(Schema.String),
   os: Schema.optional(Schema.String),
   appVersion: Schema.optional(Schema.String),
+  releaseChannel: Schema.optional(Schema.Literals(["stable", "alpha"])),
   publicKey: Schema.String,
   serverId: Schema.optional(Schema.String),
   machinePeers: Schema.optional(Schema.Boolean),

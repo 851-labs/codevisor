@@ -7,6 +7,7 @@ import {
   WaitForSandboxRequest
 } from "@codevisor/api"
 import { FLEET_SANDBOX_CHATS_PATH, type Sandbox } from "@codevisor/api"
+import type { SandboxReleaseChannel } from "@codevisor/sandboxes"
 
 import type { CloudSandboxClient } from "../infra/cloud-sandbox-client.js"
 import {
@@ -47,6 +48,7 @@ export interface SandboxesService {
   ) => Promise<RestoredPackage>
   readonly catalog: SandboxCatalogDeps
   readonly cloud?: CloudSandboxes
+  readonly releaseChannel?: () => SandboxReleaseChannel | undefined
   readonly bindEvents?: (publish: SandboxEventPublisher) => void
   readonly environmentChanged?: () => void
 }

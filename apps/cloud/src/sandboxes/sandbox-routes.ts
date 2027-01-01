@@ -112,7 +112,7 @@ sandboxRoutes.post("/api/sandboxes", bodyLimit({ maxSize: 256_000 }), (c) =>
       if (source.runner && source.profileId !== request.profileId)
         throw new SandboxFailure(403, "Sign in to move a workspace to another profile")
     }
-    return c.json(await context.manager.create(request), 201)
+    return c.json(await context.manager.create(request, caller.deviceId), 201)
   })
 )
 

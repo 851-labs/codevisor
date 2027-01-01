@@ -101,7 +101,7 @@ pub fn definition(name: str) -> str {
         "CloseWorkspacePaneResponse" => r##"["o",["pane?","@WorkspacePane"]]"##,
         "CloudDeviceInfo" => r##"["o",["deviceId","s"],["kind","@CloudDeviceKind"],["name","s"],["os?","s"],["icon?","s"],["appVersion?","s"],["publicKey","s"],["serverId?","s"],["tunnelEndpointId?","s"],["releaseChannel?",["l","stable","alpha"]],["tunnelOnly?","b"]]"##,
         "CloudDeviceKind" => r##"["l","app","machine"]"##,
-        "CloudMachinePresence" => r##"["o",["deviceId","s"],["name","s"],["icon?","s"],["os?","s"],["appVersion?","s"],["publicKey","s"],["serverId?","s"],["machinePeers?","b"],["connectedAgents?","b"],["tunnel?","@CloudTunnelInfo"],["addedBy?",["o",["deviceId","s"],["name","s"]]],["ephemeral?","@SandboxOrigin"],["online","b"],["lastSeenAt","s"]]"##,
+        "CloudMachinePresence" => r##"["o",["deviceId","s"],["name","s"],["icon?","s"],["os?","s"],["appVersion?","s"],["releaseChannel?",["l","stable","alpha"]],["publicKey","s"],["serverId?","s"],["machinePeers?","b"],["connectedAgents?","b"],["tunnel?","@CloudTunnelInfo"],["addedBy?",["o",["deviceId","s"],["name","s"]]],["ephemeral?","@SandboxOrigin"],["online","b"],["lastSeenAt","s"]]"##,
         "CloudRelayInfo" => r##"["o",["url","s"],["quicPort?","n"]]"##,
         "CloudRoleCandidate" => r##"["o",["deviceId","s"],["name?","s"],["availability","@RoleAvailability"],["online","b"],["onlineSince?","s"],["recentDrops","n"],["rank?","n"]]"##,
         "CloudRoleStatus" => r##"["o",["role","s"],["version","n"],["holder?","s"],["leaseExpiresAt?","s"],["handingOff?","b"],["candidates",["a","@CloudRoleCandidate"]]]"##,
