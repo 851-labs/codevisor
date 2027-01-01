@@ -31,6 +31,9 @@ build_app() (
     mkdir -p build
     arch=${platform#*-}
     profile=${1:-debug}
+    if [ "${2:-}" = host ] && [ "${platform%-*}" = darwin ]; then
+        queue node "$scripts/mac-host.mjs" "$arch" "$profile" >&2
+    fi
     case "$platform:${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
     win32-arm64:* | win32-*:ARM64)
         if [ -n "${VCToolsInstallDir:-}" ] && [ -n "${WindowsSdkDir:-}" ] && [ -n "${WindowsSDKVersion:-}" ]; then
@@ -63,11 +66,15 @@ server)
     ;;
 client)
     shift
-    build_app
-    if [ $# = 0 ]; then set -- --server-data "$(node "$scripts/server.mjs" --folder)" --cache build/client-cache; fi
+    companion=host
     for argument in "$@"; do
-        case "$argument" in --bench | --script | --shot | --pictures | --headless) export MISO_BACKGROUND=1 ;; esac
+        case "$argument" in
+        --samples) companion=off ;;
+        --bench | --script | --shot | --pictures | --headless) companion=off; export MISO_BACKGROUND=1 ;;
+        esac
     done
+    build_app debug "$companion"
+    if [ $# = 0 ]; then set -- --server-data "$(node "$scripts/server.mjs" --folder)" --cache build/client-cache; fi
     exec build/client "$@"
     ;;
 drive)
@@ -105,7 +112,7 @@ compare)
 package)
     shift
     BLOOD_FLAGS="--release ${BLOOD_FLAGS:-}"
-    build_app release
+    build_app release host
     case "$platform" in
     linux-*) exec node "$scripts/linux/package.mjs" "$@" ;;
     *) exec node "$scripts/package-desktop.mjs" "$@" ;;

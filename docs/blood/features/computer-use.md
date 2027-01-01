@@ -70,3 +70,9 @@ A separate profile isolates the client and the server. It does not isolate macOS
 ### Stop menu
 
 Show up to four app icons and keep one menu action per activity. The menu uses the Swift cursor shape, colors, and spacing. A recording has a separate Stop Recording action so a person can end a recording without closing the agent's chat. Closing a preview leaves that action available. Match the exact activity when a user clicks Stop, even if an app has since been replaced. A terminated app fails its active recording.
+
+### Building the shared host
+
+On macOS, `./b client` and `./b package` stage the same in-process CodevisorMacHost library that screen sharing uses. The store keys on the Swift sources, package manifest, builder, architecture, build profile, compiler and SDK. Samples, pictures and headless runs skip the Swift build.
+
+The local package uses an ad hoc signature and a development bundle identifier. Use a signed release with the Swift app's designated requirement to test permission continuity. A development run cannot establish this.
