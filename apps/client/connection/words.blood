@@ -131,6 +131,7 @@ priv fn tab_of(
     if tab.content is .Chat { .. } && !session.is_empty() {
         tab.harness = session[0].harness_id.clone()
         tab.server_id = session[0].server_id.clone()
+        tab.attention_sequence = session[0].latest_attention_sequence ?? 0
         tab.parent = parent_of(session[0], machine)
         tab.created = session[0].created_at.clone()
         if session[0].working_started_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(date) {

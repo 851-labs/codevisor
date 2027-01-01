@@ -38,7 +38,7 @@ pub fn State.ask(
     }
     for c in s.cards {
         if shows && c.tab == s.selected_id() { continue }
-        if !shows && !(c.frame is .Window(_, _)) { continue }
+        if !(c.frame is .Window(_, _)) { continue }
         let i = s.index_of(c.tab) ?? continue
         let j = s.tabs[i].leaves.find_index({ l => l.pane == c.pane }) ?? continue
         s.tabs[i].leaves[j].poll(space, c.tab, true, mut out, options)
@@ -46,7 +46,7 @@ pub fn State.ask(
     for (id, pane) in s.touched {
         if shows && id == s.selected_id() { continue }
         let i = s.index_of(id) ?? continue
-        if s.tabs[i].panes.tree.is_hidden(pane) && (shows || s.window_of(id, pane).is_some()) { continue }
+        if s.window_of(id, pane).is_some() { continue }
         let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? continue
         let l = s.tabs[i].leaves[j]
         if l.content.has_edits() || l.content is .Chat(_) | .Shell(_) | .Side(_) {

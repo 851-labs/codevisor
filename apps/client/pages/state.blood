@@ -18,7 +18,7 @@ pub enum Msg {
     ClosedAnswer(client.contents.PaneEvent)
     ReturnWindow(ui.Id), FloatFocused
     PaneMenu(str, kit.dock.PaneId), SplitPane(str, kit.dock.PaneId, kit.dock.Side)
-    Unread(client.workspaces.ChatId)
+    Unread(client.workspaces.ChatId), MarkRead(client.workspaces.ChatId, i64)
     Card(str, kit.dock.PaneId, CardAction)
     Drop(kit.dock.DropPosition)
     TabMenu(str), Reopen, Split(str, kit.dock.Side)
@@ -37,7 +37,7 @@ pub enum Msg {
 @derive(Eq, Show) pub enum Out {
     /// The last pane of the last tab was closed. What becomes of the page is for the window to say.
     ClosedLast
-    Working(Confirmation), Unread(client.workspaces.WorkspaceChange)
+    Working(Confirmation), Attention(client.workspaces.WorkspaceChange)
     Preview(Vec<client.chats.Attachment>, i64, ui.Id)
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn
@@ -191,8 +191,11 @@ pub fn State.allows(s: State, a: Action) -> bool {
         .ShowFind => place is .Shell | .Editor
         .Save | .Jump | .Undo | .Redo => place is .Editor
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => place is .Review
-        .SplitLeft | .SplitUp | .CloseTab => true
-        .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .SplitRight | .SplitDown => true
+        .SplitLeft => s.tabs[s.selected].panes.can_split(.Left)
+        .SplitRight => s.tabs[s.selected].panes.can_split(.Right)
+        .SplitUp => s.tabs[s.selected].panes.can_split(.Top)
+        .SplitDown => s.tabs[s.selected].panes.can_split(.Bottom)
+        .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .CloseTab => true
     }
 }
 

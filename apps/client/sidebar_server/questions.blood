@@ -34,6 +34,9 @@ pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.Fi
 priv fn request_change(change: client.workspaces.WorkspaceChange) -> api.Request {
     let patch = api.UpdateWorkspaceRequest {}
     match change.edit {
+        .MarkRead(chat, through) => return api.post_session_read(chat.text, api.MarkSessionReadRequest {
+            through_sequence: through
+        })
         .Unread(chat) => return api.post_session_unread(chat.text)
         .Rename(title) => {
             patch.name = .Some(title.clone())

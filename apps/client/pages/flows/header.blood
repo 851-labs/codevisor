@@ -39,10 +39,36 @@ fn Leaf.header_icon(l: Leaf, tabs: Vec<client.workspaces.Tab>, p: kit.Palette) -
 fn State.pane_menu(s: State, pane: kit.dock.PaneId, mut cmds: ui.Cmds<Msg>) {
     let tab = s.tabs[s.selected]
     let j = tab.leaves.find_index({ l => l.pane == pane }) ?? return
-    if tab.panes.tree.is_hidden(pane) { return }
     let leaf = tab.leaves[j]
     let main = leaf.is_main(s.main_chat)
     let menu = ui.Menu.new<Msg>()
+    if tab.panes.tree.is_hidden(pane) {
+        if s.window_of(tab.id.text, pane).is_some() { return }
+        menu.item("Return to Workspace", .Card(tab.id.text.clone(), pane, .Return))
+        kit.add_menu_symbol(mut menu, client.icons.Icon.ReturnPane.symbol())
+    } else {
+        tab.split_items(pane, main, mut menu)
+    }
+    if leaf.content is .Chat(_) && leaf.descriptor is .Chat { id, attention } {
+        menu.line()
+        if attention is .Unread {
+            let at = s.remote.find({ t => t.content is .Chat { id: other, .. } && id == other })
+            if at is .Some(t) { menu.item("Mark as Read", .MarkRead(id.clone(), t.attention_sequence)) }
+        } else {
+            menu.item("Mark as Unread", .Unread(id.clone()))
+            kit.add_menu_symbol(mut menu, client.icons.Icon.Unread.symbol())
+        }
+    }
+    if !main {
+        menu.line()
+        menu.item("Close", .ClosePane(tab.id.text.clone(), pane))
+        kit.add_menu_symbol(mut menu, client.icons.Icon.Dismiss.symbol())
+        menu.destructive()
+    }
+    cmds.pull_down(move menu)
+}
+
+priv fn Tab.split_items(tab: Tab, pane: kit.dock.PaneId, main: bool, mut menu: ui.Menu<Msg>) {
     for (name, side) in [
         ("Split Right", kit.dock.Side.Right), ("Split Left", .Left), ("Split Down", .Bottom), ("Split Up", .Top)
     ] {
@@ -62,16 +88,4 @@ fn State.pane_menu(s: State, pane: kit.dock.PaneId, mut cmds: ui.Cmds<Msg>) {
         menu.item("Move to New Window", .Card(tab.id.text.clone(), pane, .Window))
         menu.enabled(!main && tab.panes.tree.docked_count() > 1)
     }
-    if leaf.content is .Chat(_) && leaf.descriptor is .Chat { id, .. } {
-        menu.line()
-        menu.item("Mark as Unread", .Unread(id.clone()))
-        kit.add_menu_symbol(mut menu, client.icons.Icon.Unread.symbol())
-    }
-    if !main {
-        menu.line()
-        menu.item("Close", .ClosePane(tab.id.text.clone(), pane))
-        kit.add_menu_symbol(mut menu, client.icons.Icon.Dismiss.symbol())
-        menu.destructive()
-    }
-    cmds.pull_down(move menu)
 }

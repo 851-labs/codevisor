@@ -75,6 +75,13 @@ pub fn apply_change(mut known: client.workspaces.Snapshot, c: client.workspaces.
             known.archived.push(move w)
         }
         .Restore => {}
+        .MarkRead(chat, through) => {
+            for tab in mut known.workspaces[i].tabs {
+                if tab.attention_sequence <= through && tab.content is .Chat { id, attention: .Unread } && id == chat {
+                    tab.content = .Chat { id: chat.clone(), attention: .None }
+                }
+            }
+        }
         .Unread(chat) => {
             for tab in mut known.workspaces[i].tabs {
                 if tab.content is .Chat { id, .. } && id == chat {
@@ -99,6 +106,9 @@ fn confirmed(c: client.workspaces.WorkspaceChange, rows: Vec<client.workspaces.W
         .Restore => true
         .Rename(name) => w.title == name
         .Order { position, revision } => w.position == position || (w.revision ?? 0) > (revision ?? 0)
+        .MarkRead(chat, through) => !w.tabs.any({ t =>
+            t.attention_sequence <= through && t.content is .Chat { id, attention: .Unread } && id == chat
+        })
         .Unread(chat) => w.tabs.any({ t => t.content is .Chat { id, attention: .Unread } && id == chat })
     }
 }
@@ -215,4 +225,25 @@ fn State.add_setup(s: State, mut out: Vec<kit.navigation.Item>) {
         row.accessibility_label = "${item.0}, ${item.1}"
         out.push(move row)
     }
+}
+
+test "reading an inactive pane cannot hide an answer that arrived after its menu opened" {
+    let id = client.workspaces.ChatId { text: "side" }
+    let tab = client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "card" }, title: "Palette", attention_sequence: 4
+        content: .Chat { id: id.clone(), attention: .Unread }
+    }
+    let w = client.workspaces.Workspace {
+        title: "Notes", machine: client.workspaces.MachineId { text: "m" }
+        id: client.workspaces.WorkspaceId { text: "notes" }, tabs: [tab.clone()]
+    }
+    let known = client.workspaces.Snapshot { workspaces: [w.clone()] }
+    let old = edit(w, .MarkRead(id.clone(), 3))
+    apply_change(mut known, old)
+    assert known.workspaces[0].tabs[0].content == tab.content && confirmed(old, known.workspaces)
+    let current = edit(w, .MarkRead(id, 4))
+    assert !confirmed(current, known.workspaces)
+    apply_change(mut known, current)
+    assert known.workspaces[0].tabs[0].content is .Chat { attention: .None, .. }
+    assert confirmed(current, known.workspaces)
 }

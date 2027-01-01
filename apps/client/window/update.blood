@@ -359,7 +359,7 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
             let space = s.known.workspace(s.pages[i].id()) ?? return
             s.preview_files(space.machine.text, files, at, me, mut cmds)
         }
-        .Some(.Unread(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
+        .Some(.Attention(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Some(.ClosedLast) => {
             let alert = ui.Alert.new<Msg>("Close this window?", "Are you sure you want to close this window?")
             alert.button("Close", .Normal, .Run(Command.CloseWindow.id()))

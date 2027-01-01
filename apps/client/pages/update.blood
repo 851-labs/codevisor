@@ -28,7 +28,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if s.apply_layout(move action, true, mut cmds) is .Err(e) { cmds.announce(e.message()) }
             return .None
         }
-        .Unread(chat) => return .Some(.Unread(client.workspaces.WorkspaceChange {
+        .MarkRead(chat, through) => return .Some(.Attention(client.workspaces.WorkspaceChange {
+            workspace: s.id.clone(), machine: s.machine.clone(), edit: .MarkRead(move chat, through)
+        }))
+        .Unread(chat) => return .Some(.Attention(client.workspaces.WorkspaceChange {
             workspace: s.id.clone(), machine: s.machine.clone(), edit: .Unread(move chat)
         }))
         .ClosedAnswer(e) => { s.closed_answer(move e, mut cmds); return .None }
@@ -173,17 +176,6 @@ priv fn State.on_content(
         .None => if before == edited { return .None }
     }
     s.refresh_strip()
-    .None
-}
-/// The tab after it is selected when it was the one that showed, or else the one before.
-fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
-    if s.tabs.len() == 1 { return .Some(.ClosedLast) }
-    let tab = s.tabs.remove(i) catch { std.NotFound => return .None }
-    let focus = tab.focused_leaf()
-    let last = tab.leaves.len() - 1
-    tab.leaves.swap(focus, last)
-    for leaf in move tab.leaves { s.record(i, tab.id.text, move leaf) }
-    if s.selected > i || s.selected == s.tabs.len() { s.selected -= 1 }
     .None
 }
 priv fn State.move_tab(mut s: State, from: u64, to: u64) {

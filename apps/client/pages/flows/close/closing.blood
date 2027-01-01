@@ -112,3 +112,15 @@ fn State.change_content(
     s.tabs[i].leaves[j].descriptor = content.clone()
     true
 }
+
+/// Closing the active tab selects the next tab, or its predecessor at the end.
+priv fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
+    if s.tabs.len() == 1 { return .Some(.ClosedLast) }
+    let tab = s.tabs.remove(i) catch { std.NotFound => return .None }
+    let focus = tab.focused_leaf()
+    let last = tab.leaves.len() - 1
+    tab.leaves.swap(focus, last)
+    for leaf in move tab.leaves { s.record(i, tab.id.text, move leaf) }
+    if s.selected > i || s.selected == s.tabs.len() { s.selected -= 1 }
+    .None
+}
