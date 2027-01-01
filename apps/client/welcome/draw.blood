@@ -34,8 +34,9 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
                 border: .Some(kit.white(0.16)), border_w: 0.75
                 shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: p.shadow(0.12)
             })
-            v.system_symbol_styled("logo", client.icons.MARK, 58.0, 36.0, ui.SYMBOL_REGULAR,
-                .Color { color: kit.white(1.0) }, logo)
+            v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0), style: logo }) { mut v =>
+                v.system_symbol("mark", client.icons.MARK, 58.0, 36.0, ui.SYMBOL_REGULAR, .Color { color: kit.white(1.0) })
+            }
             let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
             v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
             v.describe_heading(1)
