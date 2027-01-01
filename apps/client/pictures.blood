@@ -138,7 +138,10 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
         .ComputerUse => [window.Msg.open(workspaces.WorkspaceId { text: "check-the-palette" })]
-        .ComputerSetup => [window.Msg.open(workspaces.WorkspaceId { text: "review-the-palette" })]
+        .ComputerSetup => [
+            .Learned(.Device(.Facts(samples.computer(.Mac))))
+            window.Msg.open(workspaces.WorkspaceId { text: "review-the-palette" })
+        ]
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Quote | .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
