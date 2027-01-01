@@ -3,9 +3,6 @@
 ## Left
 
 - [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for client-look to publish Open File.
-- [ ] (S) Reopen one of the last 20 files for this machine and checkout. Move reopened files to the top and keep the order across restarts.
-- [ ] (S) Verify an empty folder, a failed listing and retry on a live machine in Open File. Check long paths in a narrow split.
-- [ ] (S) Keep both the search limit and skipped folders visible with real results, even when there are matches.
 - [ ] (M) Add the selection to chat without editing a saved attachment.
 - [ ] (M) Rename with Return or the menu and follow the new path in open tabs, drafts and nested folders.
 - [ ] (M) Use ⌘Delete to move local selections to Trash. Warn before permanently deleting remote selections and report anything that could not be removed.
