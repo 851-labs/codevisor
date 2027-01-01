@@ -10,6 +10,7 @@ codevisor-update resume <record>           start the guard again if the change i
 codevisor-update restore <record>          go back to the kept version because the person wants to
 codevisor-update tidy <record>             give up the kept version when its time is over
 codevisor-update status <record>           say where the change stands
+codevisor-update check <source>            say whether there is a newer version, and change nothing
 codevisor-update fetch <source>            get the newest version ready, without installing it
 ```
 

@@ -1,7 +1,7 @@
 /// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
 namespace updater
 
-priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | tidy <record> | status <record> | fetch <source>"
+priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | tidy <record> | status <record> | check <source> | fetch <source>"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
@@ -13,6 +13,7 @@ pub fn main() -> u8 {
             ("restore", 2) => follow(args[1], true)
             ("tidy", 2) => tidy(args[1])
             ("status", 2) => status(args[1])
+            ("check", 2) => provide { updater.live.NativeDownloads } { check(args[1]) }
             ("fetch", 2) => provide { updater.live.NativeDownloads } { fetch(args[1]) }
             _ => refuse(USAGE, 64)
         }
@@ -132,11 +133,31 @@ priv fn status(record: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     0
 }
 
-/// Gets the newest version ready and says how that went. It installs nothing.
+priv fn source_in(path: str) -> Option<updater.Source> needs { std.sys.Fs } {
+    (try std.json.decode<updater.Source>((try std.sys.Fs.read_text(path)).ok()?)).ok()
+}
+
+/// Says on its output whether there is a newer version, and changes nothing.
+priv fn check(path: str) -> u8 needs { updater.Downloads, updater.Machine, std.sys.Fs, std.sys.Stdio } {
+    let .Some(source) = source_in(path) else { return refuse("$path is no source", 1) }
+    let fetching = source.look()
+    let _ = try std.sys.Stdio.write_out("${std.json.encode(fetching)}\n")
+    if fetching.state is .Failed { .. } { 1 } else { 0 }
+}
+
+/// Gets the newest version ready and says how that went. It installs nothing. Only one works at a time: a second one
+/// waits, and then finds what the first one got ready.
 priv fn fetch(path: str) -> u8 needs { updater.Downloads, updater.Machine, std.sys.Fs, std.sys.Stdio } {
-    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
-    let .Some(source) = (try std.json.decode<updater.Source>(text)).ok() else { return refuse("$path is no source", 1) }
-    let fetching = source.fetch()
+    let .Some(source) = source_in(path) else { return refuse("$path is no source", 1) }
+    let fetching = try {
+        std.sys.Fs.make_dir_all(source.folder)?
+        let lock = std.sys.Fs.open("${source.folder}/fetch.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        source.fetch()
+    } catch {
+        std.sys.IoError { .. } => return refuse("${source.folder} can't be written", 1)
+    }
     std.sys.Stdio.eprintln(std.json.encode(fetching))
     if fetching.state is .Failed { .. } { 1 } else { 0 }
 }

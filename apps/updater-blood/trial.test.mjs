@@ -71,8 +71,9 @@ test("a newer version takes over, and can give its place back", async () => {
   assert.equal(currentBuild(), 1)
 })
 
-test("a newer version is fetched", { skip: cannotFetch }, async () => {
+test("a newer version is seen, and then fetched", { skip: cannotFetch }, async () => {
   publish(3, "crashes")
+  assert.equal(JSON.parse((await askFeed("check")).answer).state, "offered")
   const { state, staged } = await fetchNewest()
   assert.equal(state, "ready")
   assert.equal(buildIn(staged), 3)
@@ -260,6 +261,10 @@ async function prepare(build, staged, old) {
 }
 
 async function fetchNewest() {
+  return JSON.parse((await askFeed("fetch")).said)
+}
+
+async function askFeed(command) {
   const source = {
     feeds: [address("feed.json")],
     key: publicKey,
@@ -270,16 +275,18 @@ async function fetchNewest() {
   }
   const path = join(root, "source.json")
   writeFileSync(path, JSON.stringify(source))
-  return JSON.parse((await run("fetch", path)).said)
+  return run(command, path)
 }
 
 async function run(...words) {
   const env = { ...process.env, CURL_CA_BUNDLE: join(root, "certificate.pem") }
-  const child = spawn(updater, words, { env, stdio: ["ignore", "ignore", "pipe"], timeout: 40_000 })
+  const child = spawn(updater, words, { env, stdio: ["ignore", "pipe", "pipe"], timeout: 40_000 })
   let said = ""
+  let answer = ""
   child.stderr.on("data", (part) => (said += part))
-  const [status] = await once(child, "exit")
-  return { status, said }
+  child.stdout.on("data", (part) => (answer += part))
+  const [status] = await once(child, "close")
+  return { status, said, answer }
 }
 
 function currentFolder() {
