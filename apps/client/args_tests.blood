@@ -49,3 +49,16 @@ test "only the installed Mac server inherits the Swift profile" {
     assert profile_folder("work/tmp/.codevisor/data", "", "home", true) == "work/tmp/.codevisor/data/client"
     assert profile_folder(path, "", "home", false) == "home/.codevisor/data/client"
 }
+
+@tag("live") test "an additional trial server has a separate address and leaves the first machine local" {
+    provide { std.sys.Host } {
+        let a = App.from_args(["--server-data", "orchard", "--also-server", "garden"])?
+        let .Machines(folders) = a.source else { return assert false }
+        let servers = folders.servers()
+        assert servers.len() == 2
+        assert servers[0].id.text == "local" && servers[0].place is .Folder(first) && first == "orchard"
+        assert servers[1].id.text == "second" && servers[1].place is .Folder(second) && second == "garden"
+        assert (try App.from_args(["--also-server", "garden"])) is .Err(_)
+        assert (try App.from_args(["--server-data", "garden", "--also-server", "garden"])) is .Err(_)
+    }
+}
