@@ -6,6 +6,7 @@ work. It is separate from the app and the server because it has to live on while
 ```
 codevisor-update prepare <plan> <record>   keep this version and leave a guard behind
 codevisor-update watch <record>            follow the change to its end; one guard works at a time
+codevisor-update resume <record>           start the guard again if the change isn't over, after a power cut for example
 codevisor-update restore <record>          go back to the kept version because the person wants to
 codevisor-update tidy <record>             give up the kept version when its time is over
 codevisor-update status <record>           say where the change stands
@@ -32,9 +33,17 @@ writes it.
   copied. A damaged database isn't deleted: it stays beside the good one as `<name>.damaged-<build>`.
 - **The guard counts its own waiting** and never asks a clock, so a computer that slept doesn't look like a version that
   hangs.
+- **Without room there is no change.** A disk that can't clone needs room for real copies and 1 GB more. Otherwise
+  `prepare` says so, and the old version stays.
 - **Only programs that run from the version's own folder are ended**, found by their path.
 
 `power_cut_tests.blood` copies the disk before every step of the guard and goes on from each copy.
+
+## Linux
+
+When systemd stops a service, it ends everything that was ever started from it. So the guard of a service gets a service
+of its own through `systemd-run`. `service.test.mjs` updates a made-up server from inside its own service. It runs where
+systemd answers for this account.
 
 ## Windows
 

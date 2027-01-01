@@ -108,7 +108,10 @@ priv fn add_program(folder: str) needs { std.sys.Fs, std.sys.Process } fails { s
 
 /// Node is large, so on Windows all versions share one. macOS would mix up the names of a program that has several.
 fn share_program(from: str, to: str) needs { std.sys.Fs, std.sys.Process } {
-    if !is_windows() { let _ = updater.live.copy_tree(from, to); return }
+    if !is_windows() {
+        let _ = updater.live.tool("cp", [if std.os.target_os() == 1 { "-cRp" } else { "-Rp" }, from.clone(), to.clone()], 30_000)
+        return
+    }
     let _ = try std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))
 }
 

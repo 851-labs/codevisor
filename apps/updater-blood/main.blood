@@ -1,7 +1,7 @@
 /// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
 namespace updater
 
-priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | restore <record> | tidy <record> | status <record> | fetch <source>"
+priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | tidy <record> | status <record> | fetch <source>"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
@@ -9,6 +9,7 @@ pub fn main() -> u8 {
         match (args.get_cloned(0) ?? "", args.len()) {
             ("prepare", 3) => prepare(args[1], args[2])
             ("watch", 2) => watch(args[1])
+            ("resume", 2) => resume(args[1])
             ("restore", 2) => restore(args[1])
             ("tidy", 2) => tidy(args[1])
             ("status", 2) => status(args[1])
@@ -33,7 +34,7 @@ priv fn prepare(plan: str, record: str) -> u8 needs { updater.Machine, std.sys.C
     attempt.since_ms = attempt.begun_ms
     updater.Machine.remove(attempt.report)
     if (try attempt.save(record)) is .Err(_) { return give_up(attempt, "$record could not be written") }
-    if leave_guard(record) { return 0 }
+    if leave_guard(record, attempt.runs) { return 0 }
     updater.Machine.remove(record)
     give_up(attempt, "The guard could not be started")
 }
@@ -44,9 +45,9 @@ priv fn give_up(attempt: updater.Attempt, why: str) -> u8 needs { updater.Machin
 }
 
 /// The guard runs from a copy beside the record, because the folder this program is in gets replaced.
-priv fn leave_guard(record: str) -> bool needs { updater.Machine, std.sys.Fs, std.sys.Process } {
+priv fn leave_guard(record: str, runs: updater.Runs) -> bool needs { updater.Machine, std.sys.Fs, std.sys.Process } {
     let .Some(this) = (try std.sys.Process.self_path()).ok() else { return false }
-    let .Some(home) = folder_of(record) else { return false }
+    let .Some(home) = updater.live.folder_of(record) else { return false }
     let name = if std.os.target_os() == 2 { "codevisor-update.exe" } else { "codevisor-update" }
     let copy = "$home/$name"
     if copy != this {
@@ -54,18 +55,22 @@ priv fn leave_guard(record: str) -> bool needs { updater.Machine, std.sys.Fs, st
         if (try updater.Machine.copy(this, copy)) is .Err(_) { return false }
         if std.os.target_os() == 2 { take_runtime(this, home) }
     }
-    updater.live.launch(copy, ["watch", record.clone()])
+    let words: Vec<str> = ["watch", record.clone()]
+    if runs is .Unit { is_system, .. } { return updater.live.launch_outside(copy, words, is_system) }
+    updater.live.launch(copy, words)
 }
 
-/// Windows gives names with `\`, which `std.path` takes for a letter.
-priv fn folder_of(path: str) -> Option<str> {
-    let plain = if std.os.target_os() == 2 { path.replace("\\", "/") } else { path.clone() }
-    (try std.path.parent(plain)).ok()
+/// For a version that finds an open change when it starts. After a power cut nobody else brings the guard back. If one
+/// is still at work, the second one waits for it.
+priv fn resume(record: str) -> u8 needs { updater.Machine, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(record) else { return 0 }
+    if attempt.state.is_final() || leave_guard(record, attempt.runs) { return 0 }
+    refuse("The guard could not be started", 1)
 }
 
 /// A Blood program for Windows needs this library from Microsoft beside it, unless Windows has it.
 priv fn take_runtime(this: str, home: str) needs { updater.Machine, std.sys.Fs } {
-    let .Some(folder) = folder_of(this) else { return }
+    let .Some(folder) = updater.live.folder_of(this) else { return }
     let library = "$folder/vcruntime140.dll"
     if !(std.sys.Fs.exists(library) ?? false) { return }
     let copy = "$home/vcruntime140.dll"

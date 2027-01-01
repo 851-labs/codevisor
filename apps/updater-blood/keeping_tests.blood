@@ -34,3 +34,18 @@ test "nothing goes while the new version hasn't shown that it works" {
 test "once the old version is back the copies can go" {
     assert kept_since(0, State.Restored { why: .Crashed }).should_forget(1, PLENTY)
 }
+
+test "a copy is whole, whether the disk can clone or not" {
+    provide { std.sys.Host, updater.live.Native } {
+        let dir = std.r#test.TempDir.with_prefix("updater-copies")?
+        defer dir.close_quiet()
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/from/inside")?
+        std.sys.write_text("$root/from/inside/note", "precious")?
+        assert updater.live.copy_tree("$root/from", "$root/to") == .Done
+        assert std.sys.Fs.read_text("$root/to/inside/note")? == "precious"
+        assert updater.live.copy_tree("$root/from/inside/note", "$root/note") == .Done
+        assert std.sys.Fs.read_text("$root/note")? == "precious"
+        assert updater.live.copy_tree("$root/nothing", "$root/copy of nothing") == .Failed
+    }
+}

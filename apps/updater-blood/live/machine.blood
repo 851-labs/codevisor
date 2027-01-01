@@ -14,7 +14,11 @@ pub layer NativeMachine: updater.Machine needs { Native, std.sys.Clock, std.sys.
         }
     }
     fn copy(from: str, to: str) fails { updater.Refusal } {
-        if !copy_tree(from, to) { fail updater.Refusal { what: "$from could not be copied to $to" } }
+        match copy_tree(from, to) {
+            .Done => {}
+            .NoRoom => fail updater.Refusal { what: "The disk is too full for a copy of $from" }
+            .Failed => fail updater.Refusal { what: "$from could not be copied to $to" }
+        }
     }
     fn remove(path: str) {
         // A file, a folder, or nothing. What stays only takes up room.

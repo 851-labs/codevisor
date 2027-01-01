@@ -38,3 +38,18 @@ pub fn launch(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
         }
     }
 }
+
+/// When systemd stops a service, it ends everything that the service ever started. So the guard gets a service of its
+/// own.
+pub fn launch_outside(program: str, args: Vec<str>, is_system: bool) -> bool needs { std.sys.Process } {
+    let words: Vec<str> = if is_system { [] } else { ["--user"] }
+    words.append_cloned(["--quiet", "--collect", "--description=Codevisor update", "--", program.clone()])
+    words.append_cloned(args)
+    tool("systemd-run", words, SHORT_MS) is .Some(_)
+}
+
+/// Windows gives names with `\`, which `std.path` takes for a letter.
+pub fn folder_of(path: str) -> Option<str> {
+    let plain = if std.os.target_os() == 2 { path.replace("\\", "/") } else { path.clone() }
+    (try std.path.parent(plain)).ok()
+}

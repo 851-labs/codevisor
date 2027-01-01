@@ -35,6 +35,15 @@ jobs:
         run: node ../../scripts/blood.mjs test .
       - name: Change between made-up versions with the real program
         run: node --test apps/updater-blood/trial.test.mjs
+      - name: Update a made-up server from inside its own service
+        if: runner.os == 'Linux'
+        env:
+          CODEVISOR_TRIAL_SERVICE: "1"
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in {1..50}; do [[ -S "$XDG_RUNTIME_DIR/bus" ]] && break; sleep 0.2; done
+          node --test apps/updater-blood/service.test.mjs
 
   windows:
     runs-on: windows-2022
