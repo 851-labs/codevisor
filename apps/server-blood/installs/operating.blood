@@ -22,7 +22,7 @@ priv const VERSION_LOOK_MS: i64 = 500
 
 pub fn begin_operation(app: server.app.App, operation: Operation) -> str needs { server.app.AppHost } fails { server.http.Refused } {
     let terminal = open_operation(app, operation)?
-    app.later(.RunInstall, operation.packed(terminal))
+    launch(app, .Command { operation: operation.clone(), terminal: terminal.clone() })
     terminal
 }
 
@@ -31,9 +31,8 @@ pub fn run_operation(app: server.app.App, operation: Operation) -> bool needs { 
     carry_out(app, operation, terminal)
 }
 
-pub fn finish_operation(app: server.app.App, packed: server.values.Value) needs { server.app.AppHost } {
-    let .Some(operation) = unpacked(packed) else { return }
-    let _ = carry_out(app, operation, packed.said("terminalId"))
+fn finish_operation(app: server.app.App, operation: Operation, terminal: str) needs { server.app.AppHost } {
+    let _ = carry_out(app, operation, terminal)
     match operation.action {
         .Install { .. } | .Uninstall { .. } => release_gate(app, operation.harness),
         .Update { .. } => {},
@@ -176,7 +175,7 @@ priv fn hear(app: server.app.App, terminal: str, text: str, mut tail: str) needs
 
 priv fn show_output(app: server.app.App, terminal: str, text: str) needs { server.app.AppHost } { if text != "" { tell_terminal(app, "externalTerminalOutput", server.values.object().with_text("terminalId", terminal).with_text("data", text)) } }
 
-priv fn tell_terminal(app: server.app.App, method: str, params: server.values.Value) needs { server.app.AppHost } { let _: Option<server.values.Value> = try app.runner.ask(server.link.Request { method: method.clone(), params: params.clone() }) }
+fn tell_terminal(app: server.app.App, method: str, params: server.values.Value) needs { server.app.AppHost } { let _: Option<server.values.Value> = try app.runner.ask(server.link.Request { method: method.clone(), params: params.clone() }) }
 
 priv fn exit_number(ended: Option<std.sys.Exit>) -> Option<f64> {
     let .Some(exit) = ended else { return .None }
@@ -184,50 +183,4 @@ priv fn exit_number(ended: Option<std.sys.Exit>) -> Option<f64> {
         .Code { code } => .Some(code.to_f64()),
         _ => .None,
     }
-}
-
-priv fn Operation.packed(operation: Operation, terminal: str) -> server.values.Value {
-    let packed = server.values.object()
-        .with_text("terminalId", terminal)
-        .with_text("harness", operation.harness)
-        .with_text("phase", operation.action.phase())
-        .with_text("command", operation.command)
-        .with("env", server.values.texts(operation.env))
-    match operation.action {
-        .Install { method } => packed.with_text("method", method),
-        .Update { method, target } => packed.with_some_text("method", method).with_some_text("target", target),
-        .Uninstall { path } => packed.with_text("removes", path),
-    }
-}
-
-priv fn unpacked(packed: server.values.Value) -> Option<Operation> {
-    let action: Action = match packed.said("phase") {
-        "installing" => .Install { method: packed.owned("method")? },
-        "updating" => .Update { method: packed.owned("method"), target: packed.owned("target") },
-        "uninstalling" => .Uninstall { path: packed.owned("removes")? },
-        _ => return .None,
-    }
-    .Some(Operation { harness: packed.said("harness"), action, command: packed.said("command"), env: packed.texts_of("env") })
-}
-
-test "uninstall carries its removal check only to the worker" {
-    let operation = Operation { harness: "sample", action: .Uninstall { path: "example" }, command: "sample" }
-    let packed = operation.packed("terminal")
-    let .Some(work) = unpacked(packed) else { assert false; return }
-    assert work.action is .Uninstall { path: "example" }
-    assert !work.action.tagged(server.values.object()).has("removes")
-    assert unpacked(packed.without("removes")) is .None
-}
-
-test "the worker keeps install methods and optional update versions distinct" {
-    let install = Operation { harness: "sample", action: .Install { method: "package" }, command: "sample" }
-    let packed = install.packed("terminal")
-    assert unpacked(packed.clone().without("method")) is .None
-    let .Some(work) = unpacked(packed) else { assert false; return }
-    assert work.action is .Install { method: "package" }
-    let update = Operation { harness: "sample", action: .Update { method: .None, target: .Some("2") }, command: "sample" }
-    let .Some(next) = unpacked(update.packed("terminal")) else { assert false; return }
-    let .Update { method, target } = next.action else { assert false; return }
-    assert method is .None
-    assert target == .Some("2")
 }
