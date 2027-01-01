@@ -1,0 +1,65 @@
+namespace client.mac_viewer.live
+
+/// The host explicitly confirms rich content on channel 3. Sharing remains off.
+@derive(Copy, Eq) enum Format { Plain, Archive }
+priv const ARCHIVE_LIMIT: u64 = 33554432
+priv const UTF8_TYPE: str = "public.utf8-plain-text"
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ClipOffer { rich_content: bool }
+@derive(std.Json) struct ClipOptions { host: ClipOffer }
+@derive(std.Json) struct ClipHandshake { version: u64, message: ClipOptions }
+
+fn handshake(text: str) -> Format {
+    if text.len() > 1024 { return .Plain }
+    let reply = std.json.decode<ClipHandshake>(text) ?? return .Plain
+    if reply.version == 1 && reply.message.host.rich_content { .Archive } else { .Plain }
+}
+
+fn Format.chunk(f: Format) -> u64 { if f is .Plain { 2048 } else { 49152 } }
+fn Format.limit(f: Format) -> u64 { if f is .Plain { 65536 } else { ARCHIVE_LIMIT } }
+
+/// Swift's ScreenSharingClipboardContent, one item with a plain UTF-8 representation.
+fn archive(text: str) -> Option<Vec<u8>> {
+    if text.len() + 16 + UTF8_TYPE.len() > ARCHIVE_LIMIT { return .None }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(1)
+    b.push_u32_be(1)
+    b.push_u32_be(UTF8_TYPE.len().to_u32())
+    b.push_bytes(std.bytes.of_str(UTF8_TYPE))
+    b.push_u32_be(text.len().to_u32())
+    b.push_bytes(std.bytes.of_str(text))
+    .Some(b.view_of().to_vec())
+}
+
+priv fn count(data: [u8], mut at: u64) -> Option<u64> {
+    if at + 4 > data.len() { return .None }
+    let r = std.bytes.Reader.new(data[at..at + 4])
+    at += 4
+    .Some((r.u32_be() ?? return .None).to_u64())
+}
+
+/// Validate the entire archive before returning even the first text representation.
+fn unarchive(data: [u8]) -> Option<str> {
+    if data.len() > ARCHIVE_LIMIT { return .None }
+    let at = 0u64
+    let items = count(data, mut at) ?? return .None
+    if items == 0 || items > data.len() / 13 { return .None }
+    let text: Option<str> = .None
+    for _ in 0..items {
+        let reps = count(data, mut at) ?? return .None
+        if reps == 0 || reps > (data.len() - at) / 9 { return .None }
+        for _ in 0..reps {
+            let n = count(data, mut at) ?? return .None
+            if n == 0 || n > 256 || n > data.len() - at { return .None }
+            let name = std.text.from_utf8(data[at..at + n].to_vec()) ?? return .None
+            at += n
+            let length = count(data, mut at) ?? return .None
+            if length > data.len() - at { return .None }
+            if text is .None && name == UTF8_TYPE {
+                text = .Some(std.text.from_utf8(data[at..at + length].to_vec()) ?? return .None)
+            }
+            at += length
+        }
+    }
+    if at == data.len() { move text } else { .None }
+}
