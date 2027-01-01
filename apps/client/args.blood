@@ -94,7 +94,9 @@ priv fn source_of(args: [str], second: str) -> Source needs { std.sys.Env } {
     let folder = value_after(args, "--client-data")
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     let profile = profile_folder(server_data, folder, home, std.os.target_os() == MAC_OS)
-    .Machines(Folders { server_data, second: second.clone(), cache: value_after(args, "--cache"), profile })
+    let user = if std.os.target_os() == 2 { std.sys.Env.var_non_empty("USERPROFILE") ?? home } else { home }
+    let downloads = std.sys.Env.var_non_empty("XDG_DOWNLOAD_DIR") ?? if user.is_empty() { "" } else { "$user/Downloads" }
+    .Machines(Folders { server_data, second: second.clone(), cache: value_after(args, "--cache"), profile, downloads })
 }
 fn value_after(args: [str], name: str) -> str {
     for i in 1..args.len { if args[i - 1] == name { return args[i].clone() } }
@@ -113,7 +115,7 @@ fn profile_folder(server: str, folder: str, home: str, mac: bool) -> str {
 
 /// `server_data` is where the server of this machine keeps its things, and `cache` where the window keeps what it saw
 /// last. Without a cache it starts empty each time.
-struct Folders { server_data: str, second: str, cache: str, profile: str }
+struct Folders { server_data: str, second: str, cache: str, profile: str, downloads: str }
 fn Folders.project_folder(f: Folders) -> str {
     if f.cache.is_empty() { f.profile.clone() } else { f.cache.clone() }
 }
