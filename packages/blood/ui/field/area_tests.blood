@@ -449,13 +449,35 @@ test "marked text shows in place, then commits as one undo step" {
     assert r.s.a.text == "ab"
 }
 
-test "marked text can be cancelled, and replaces a selection" {
+test "cancelling marked text leaves the selection and history unchanged" {
     let r = rig("abc")
     r.at(1, 2)
     r.input(.Preedit { text: "x" })
     assert r.s.a.shown() == "axc"
     r.input(.Preedit { text: "" })
-    assert r.s.a.shown() == "ac"
+    assert r.s.a.shown() == "abc" && r.now() == (1, 2)
+    r.ch('z', CMD)
+    assert r.s.a.text == "abc" && r.now() == (1, 2)
+    r.ch('z', CMD_SHIFT)
+    assert r.s.a.text == "abc"
+}
+
+test "one undo restores the directed selection before conversion and redo restores the final caret" {
+    for reverse in [false, true] {
+        let r = rig("a😀c")
+        if reverse { r.at(5, 1) } else { r.at(1, 5) }
+        let before = r.now()
+        r.input(.Preedit { text: "ㅎ" })
+        r.input(.Preedit { text: "한", cursor_start: 3, cursor_end: 3 })
+        assert r.s.a.shown() == "a한c" && r.s.a.text == "a😀c"
+        assert r.w.slab.shown.ime_cursor.sel_start == 1
+        r.input(.Commit { text: "한", composed: true })
+        assert r.s.a.text == "a한c" && r.now() == (4, 4)
+        r.ch('z', CMD)
+        assert r.s.a.text == "a😀c" && r.now() == before
+        r.ch('z', CMD_SHIFT)
+        assert r.s.a.text == "a한c" && r.now() == (4, 4)
+    }
 }
 
 test "a click keeps the marked text and tells the input method to let go" {

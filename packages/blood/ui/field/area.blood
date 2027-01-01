@@ -16,7 +16,7 @@ pub struct TextArea {
     up: bool = false
     /// The x that Up and Down keep to on their way through shorter lines.
     goal: Option<f32> = .None
-    /// The input method's unfinished text, drawn at `head`, and the clause it is converting.
+    /// The input method's unfinished text, drawn over the selection, and the clause it is converting.
     marked: str = ""
     mark_lo: u64 = 0
     mark_hi: u64 = 0
@@ -200,7 +200,7 @@ pub fn TextArea.composing(a: TextArea) -> bool { a.marked.len > 0 }
 
 /// The text with the input method's unfinished text in place.
 pub fn TextArea.shown(a: TextArea) -> str {
-    if a.marked.len == 0 { a.text.clone() } else { splice(a.text, a.head, a.head, a.marked) }
+    if a.marked.len == 0 { a.text.clone() } else { splice(a.text, a.lo(), a.hi(), a.marked) }
 }
 
 /// Replaces everything and forgets the undo steps, as after sending.
@@ -264,7 +264,7 @@ priv fn TextArea.insert(mut a: TextArea, text: str, run: AreaRun) {
 priv fn TextArea.take_marked(mut a: TextArea) {
     if !a.composing() { return }
     let m = std.mem.replace(mut a.marked, "")
-    a.insert(m, .Typing)
+    a.insert(m, .None)
     a.epoch += 1
 }
 
@@ -446,8 +446,9 @@ pub fn TextArea.on(mut a: TextArea, move m: AreaMsg, mut cmds: ui.Cmds<AreaMsg>)
             return .Nothing
         }
         .Insert { text } => {
+            let run: AreaRun = if a.composing() { .None } else { .Typing }
             a.marked = ""
-            a.insert(text, .Typing)
+            a.insert(text, run)
         }
         // For the owner, before it hands the message on.
         .Items { .. } => return .Nothing
@@ -456,7 +457,7 @@ pub fn TextArea.on(mut a: TextArea, move m: AreaMsg, mut cmds: ui.Cmds<AreaMsg>)
             a.insert(area_clean(text), .None)
         }
         .Compose { text, from, caret } => {
-            if text.len > 0 && a.anchor != a.head { a.insert("", .None) }
+            // Preview the replacement only. Commit needs both ends for undo, and cancellation changes nothing.
             a.mark_lo = std.num.min<u64>(from, text.len)
             a.mark_hi = std.num.min<u64>(caret, text.len)
             a.marked = move text
@@ -791,6 +792,7 @@ priv fn pressed_in(flow: TextFlow, x: f32, y: f32, lo: u64, hi: u64) -> bool {
 
 /// The selection as drawn: while the pointer is held, it follows the pointer.
 priv fn TextArea.live(a: TextArea, flow: TextFlow, b: [u8], scroll: f32) -> (u64, u64, bool) {
+    if a.composing() { return (a.lo(), a.lo(), false) }
     let .Some(p) = TextPress.selecting(a.press) else { return (a.anchor, a.head, a.up) }
     let y = std.num.min<f32>(std.num.max<f32>(p.y, -1.0), a.view_h + 1.0) + scroll
     let spot = flow.hit(p.x, y)
@@ -810,7 +812,7 @@ pub fn TextArea.offset(a: TextArea, flow: TextFlow, view_h: f32) -> f32 {
     let most = std.num.max<f32>(flow.height() - view_h, 0.0)
     let s = std.num.min<f32>(std.num.max<f32>(a.scroll, 0.0), most)
     if !a.reveal { return s }
-    let spot = if a.composing() { FlowSpot { at: a.head + a.mark_hi } } else { FlowSpot { at: a.head, up: a.up } }
+    let spot = if a.composing() { FlowSpot { at: a.lo() + a.mark_hi } } else { FlowSpot { at: a.head, up: a.up } }
     let y = flow.caret(spot).1
     if y < s { y } else if y + flow.line_h > s + view_h { y + flow.line_h - view_h } else { s }
 }
@@ -864,13 +866,13 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
     let (anchor, head, up) = a.live(flow, b, scroll)
     let lo = std.num.min<u64>(anchor, head)
     let hi = std.num.max<u64>(anchor, head)
-    let spot = if a.composing() { FlowSpot { at: a.head + a.mark_hi } } else { FlowSpot { at: head, up } }
+    let spot = if a.composing() { FlowSpot { at: a.lo() + a.mark_hi } } else { FlowSpot { at: head, up } }
     let (cx, cy) = flow.caret(spot)
     let bar = v.spring("bar", if a.bar && most > 0.0 { 1.0 } else { 0.0 }, motion.SWIFT)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack(key, ui.Box { w: .Fixed { pt: flow.width + 2.0 }, h: .Fixed { pt: std.num.max<f32>(box_h, 0.0) }, style: clip }) { mut v =>
         if a.composing() {
-            let from = a.head
+            let from = a.lo()
             let end = from + a.marked.len
             paint_span(flow, from, end, flow.line_h - 1.5, 1.0, scroll, box_h, false, ui.Color { a: look.color.alpha() * 0.6, ..look.color }, mut v)
             if a.mark_hi > a.mark_lo && a.mark_hi - a.mark_lo < a.marked.len {
@@ -980,11 +982,11 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
         }
     })
     let real: [u8] = a.text
-    let u_lo = ui.edit_utf16(real, 0, real.len, if a.composing() { a.head } else { a.lo() })
-    let u_hi = ui.edit_utf16(real, 0, real.len, if a.composing() { a.head } else { a.hi() })
+    let u_lo = ui.edit_utf16(real, 0, real.len, a.lo())
+    let u_hi = ui.edit_utf16(real, 0, real.len, if a.composing() { a.lo() } else { a.hi() })
     let chosen: [u8] = if a.composing() { real[0..0] } else { real[std.num.min<u64>(a.lo(), real.len)..std.num.min<u64>(a.hi(), real.len)] }
     // The candidates line up with the start of the clause.
-    let (ix, iy) = if a.composing() { flow.caret(FlowSpot { at: a.head + std.num.min<u64>(a.mark_lo, a.mark_hi) }) } else { (cx, cy) }
+    let (ix, iy) = if a.composing() { flow.caret(FlowSpot { at: a.lo() + std.num.min<u64>(a.mark_lo, a.mark_hi) }) } else { (cx, cy) }
     let caret = ui.Rect.new(ix, iy - scroll, 1.0, flow.line_h)
     if !a.composing() && look.selection_text is .Some(value) {
         let bytes: [u8] = value
