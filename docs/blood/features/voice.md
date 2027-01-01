@@ -16,7 +16,6 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 
 - [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
 - [ ] (M) Keep hearing a call when changing audio devices on Windows.
-- [ ] (S) Keep the floating call controls in reach after changing displays on Windows.
 
 ## Parity check
 

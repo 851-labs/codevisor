@@ -26,6 +26,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] Clicking the banner of a finished chat restored the minimized window and opened that chat. Windows delivers the click to the multithreaded apartment, which used to end before.
 - [x] Notification area mode: the icon stays when the window closes, a click opens the window again, and its menu has Open, Settings and Quit. Quit asks first, also without a window. The menu key opens the menu of a row.
 - [x] Asked to end as at a sign-out, with a message half written, the app ended by itself after about 0.1 s and had the message after the next start.
+- [x] The main window and the settings come back where they were, with their size and maximized if they were. The floating call controls move into view when their display goes away. The host test plays both, as the rehearsal machine has one display.
 
 ## Left
 

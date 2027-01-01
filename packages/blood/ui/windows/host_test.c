@@ -338,6 +338,58 @@ static void test_picture(uint64_t host, HWND window) {
     }
 }
 
+extern uint64_t blood_ui_remember_place(uint64_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t);
+extern uint64_t blood_ui_set_visible(uint64_t, uint64_t);
+static void forget_place(void) {
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Codevisor\\Windows", L"host-test");
+}
+static uint64_t placed_window(uint64_t *size) {
+    const uint64_t host = blood_ui_open(600, 400, (void *)"Place", 5, UI_WINDOW_START_HIDDEN | UI_WINDOW_UNIFIED_TOOLBAR);
+    assert(host);
+    *size = blood_ui_remember_place(host, (void *)"host-test", 9, NULL, 0);
+    return host;
+}
+// A window comes back where it was, and maximized if it was. One that no display shows any more is moved into reach.
+static void test_places(void) {
+    uint64_t size;
+    forget_place();
+    uint64_t host = placed_window(&size);
+    assert(!size);
+    RECT room, r, now;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &room, 0);
+    const RECT where = {room.left + 40, room.top + 30, room.left + 740, room.top + 530};
+    SetWindowPos(ui_win_hwnd_for_host(host), NULL, where.left, where.top, 700, 500, SWP_NOZORDER | SWP_NOACTIVATE);
+    blood_ui_close(host);
+
+    host = placed_window(&size);
+    HWND hwnd = ui_win_hwnd_for_host(host);
+    const float scale = GetDpiForWindow(hwnd) / 96.f;
+    GetWindowRect(hwnd, &now);
+    assert(EqualRect(&now, &where) && !IsWindowVisible(hwnd));
+    assert(size >> 32 == (uint64_t)lroundf(700 / scale) && (uint32_t)size == (uint32_t)lroundf(500 / scale));
+    SetWindowPos(hwnd, NULL, room.right + 9000, room.top, 700, 500, SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+    blood_ui_close(host);
+
+    host = placed_window(&size);
+    hwnd = ui_win_hwnd_for_host(host);
+    GetWindowRect(hwnd, &r);
+    assert(!IsWindowVisible(hwnd) && MonitorFromRect(&r, MONITOR_DEFAULTTONULL));
+    blood_ui_set_visible(host, 1);
+    assert(IsZoomed(hwnd));
+    blood_ui_close(host);
+    forget_place();
+
+    // A floating panel stays where it is until its display goes away.
+    host = blood_ui_open(200, 80, (void *)"Panel", 5, UI_WINDOW_START_HIDDEN | UI_WINDOW_FLOATING_PANEL);
+    hwnd = ui_win_hwnd_for_host(host);
+    SetWindowPos(hwnd, NULL, room.right + 9000, room.top + 50, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(hwnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(room.right, room.bottom));
+    GetWindowRect(hwnd, &r);
+    assert(r.right <= room.right && r.top == room.top + 50);
+    blood_ui_close(host);
+}
+
 static BOOL CALLBACK find_app_window(HWND hwnd, LPARAM found) {
     WCHAR name[32];
     if (!GetClassNameW(hwnd, name, 32) || wcscmp(name, L"BloodUiApp")) return TRUE;
@@ -511,6 +563,8 @@ int main(void) {
     assert(!memcmp(copy, "chat-7", 6));
     assert(!blood_ui_answers(host, token, NULL, 0));
     RemovePropW(hwnd, L"BloodDesktopActivation");
+
+    test_places();
 
     // The app goes on without a window, and what is posted to it wakes it.
     uint64_t app = blood_ui_app_open(0);
