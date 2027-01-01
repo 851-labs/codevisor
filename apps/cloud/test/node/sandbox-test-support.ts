@@ -179,6 +179,9 @@ export const fakeSandboxWorld = async (
     if (path === "/v1/sandbox-archive") {
       if (!world.archiveStores)
         return { exitCode: 22, stdout: JSON.stringify({ error: "disk full" }), stderr: "" }
+      if (field(body, "checkpoint") === true && world.saved.chats === 0) {
+        return ok(JSON.stringify(world.saved))
+      }
       const sandboxId = String(field(body, "sandboxId"))
       await store.putArchive(userId, sandboxId, "sealed-for-your-machines")
       return ok(JSON.stringify(world.saved))

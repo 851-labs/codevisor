@@ -11,14 +11,14 @@ pub fn store_archive(app: server.app.App, request: server.values.Value) -> serve
     let identity = server.sandboxes.own_identity(app)?
     let recipients = [recipient_of(machine) for machine in request.items_of("recipients")]
     if recipients.is_empty() { fail server.http.refused(500, "there's no machine to seal it for") }
-    let branch = branch_of(app, request)
     let folder = server.http.allowed(try server.files.make_temporary_folder("codevisor-sandbox-archive-"))?
     defer server.files.remove_tree_quietly(folder)
 
     let shelf = shelf_in(server.files.join(folder, "chats"))
     let chats = saved_into(app, request, shelf)?
-    if chats == 0 && (request.is_on("checkpoint") || request.is_on("requireChats")) { fail server.http.refused(500, "No chats to checkpoint") }
+    if skip_empty_checkpoint(request, chats)? { return server.values.object().with_number("chats", 0).with_flag("work", false) }
 
+    let branch = branch_of(app, request)
     let sandbox = request.said("sandboxId")
     let paths = if chats == 0 { no_paths() } else { files_under(shelf.folder, "") }
     let is_chunked = request.is_on("chunked")
@@ -87,7 +87,9 @@ priv fn saved_into(app: server.app.App, request: server.values.Value, shelf: She
     if kept.owned("chatsLost") is .Some(lost) { fail server.http.refused(500, lost) }
     if !kept.is_on("hasSavedChats") { return 0 }
     let manifest = shelf.manifest() ?? fail server.http.refused(500, "Missing chat manifest")
-    manifest.items_of("chats").len
+    let count = manifest.items_of("chats").len
+    if count == 0 { fail server.http.refused(500, "Saved chats missing from manifest") }
+    count
 }
 
 priv fn archive_payload(app: server.app.App, request: server.values.Value, branch: Option<str>, format: f64, files: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } {
@@ -142,3 +144,27 @@ priv fn is_worth_retrying(refused: server.http.Refused) -> bool { refused.status
 priv fn refuse_too_large(bytes: f64) fails { server.http.Refused } { if bytes > MOST_UPLOADED { fail server.http.refused(413, "Its chats take ${megabytes(bytes)} to upload, more than the ${megabytes(MOST_UPLOADED)} Codevisor Cloud accepts") } }
 
 priv fn megabytes(bytes: f64) -> str { "${server.text.number_text((bytes / 1000000.0).ceil())} MB" }
+
+/// An empty periodic checkpoint leaves any previous archive untouched. A final save must never replace a required backup with an empty one.
+fn skip_empty_checkpoint(request: server.values.Value, chats: u64) -> bool fails { server.http.Refused } {
+    if chats != 0 { return false }
+    if request.is_on("checkpoint") {
+        if request.owned("workspaceId") is .None { fail server.http.bad_request("A checkpoint needs a workspace") }
+        return true
+    }
+    if request.is_on("requireChats") { fail server.http.refused(409, "No chats to checkpoint") }
+    false
+}
+
+test "empty checkpoints are harmless and required final archives stay protected" {
+    let missing = server.values.object().with_flag("checkpoint", true)
+    assert (try skip_empty_checkpoint(missing, 0)) is .Err(problem) && problem.status == 400
+    let save = server.values.object().with_text("workspaceId", "example")
+    let required = save.clone().with_flag("requireChats", true)
+    let periodic = required.clone().with_flag("checkpoint", true)
+    assert skip_empty_checkpoint(periodic, 0)?
+    assert skip_empty_checkpoint(save.clone().with_flag("checkpoint", true), 0)?
+    assert !skip_empty_checkpoint(periodic, 1)?
+    assert !skip_empty_checkpoint(save, 0)?
+    assert (try skip_empty_checkpoint(required, 0)) is .Err(reason) && reason.status == 409
+}
