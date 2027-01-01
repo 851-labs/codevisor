@@ -40,7 +40,6 @@ pub fn file_symbol(name: str) -> kit.Symbol {
 @derive(Copy) pub struct IconProvider {
     pub size: f32 = kit.BODY_FONT_SIZE
     pub inset: f32 = 0.0
-    pub tone_for: Option<fn(str, Kind) -> kit.Tone> = .None
     pub icon_for: fn(str, Kind) -> kit.Symbol
     /// The folder with this name between closed and open, for a set that can draw one: 0 is its closed folder and 1
     /// its open one. In the other sets it switches at once.
@@ -213,10 +212,7 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     let turn = if n.is_folder {
         draw_arrow(mut v, r, p, x, s.nodes.ref(l.node), e.is_open, name, s.turned(l.node, f.now))
     } else { 0.0 }
-    let quiet = if n.status is .Ignored { r.color(p, p.tertiary) }
-    else if f.icons.tone_for is .Some(tone) {
-        r.symbol_color(p, tone(n.name.clone(), if n.is_folder { .Folder } else { .File }).color(p))
-    } else { r.symbol_color(p, p.secondary) }
+    let quiet = if n.status is .Ignored { r.color(p, p.tertiary) } else { r.symbol_color(p, p.secondary) }
     let symbol = f.icons.of_row(n, e.is_open, turn)
     let taken = f.is_dragged && r.is_selected
     let faint: f32 = if taken { 0.45 } else { 1.0 }

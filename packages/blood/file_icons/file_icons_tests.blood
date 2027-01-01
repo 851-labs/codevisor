@@ -1,0 +1,26 @@
+namespace file_icons
+
+test "a file goes by its name, and then by its longest ending" {
+    for (path, name) in [
+        ("package.json", "file.npm"), ("/w/src/main.ts", "file.typescript"), ("MAIN.TS", "file.typescript")
+        ("types.d.ts", "file.typescriptdef"), ("a.b.ts", "file.typescript"), (".babelrc", "file.babel")
+    ] {
+        assert sign_of(path) is .Some(sign) && sign.symbol_name == name
+    }
+    for path in ["", "ts", "a.unheard-of", "src/", "a.ts/readme-of-mine", "a."] { assert sign_of(path) is .None }
+}
+test "a sign says which colors it has" {
+    for (path, colors) in [("a.ts", Colors.Own), ("a.js", .OwnWithLight), ("a.md", .Text)] {
+        assert sign_of(path) is .Some(sign) && sign.colors == colors
+    }
+}
+test "the first and the last line of each list are found" {
+    for lines in [NAMES, ENDINGS] {
+        let all = lines.split("\n")
+        for i in [0u64, all.len() / 2, all.len() - 2] {
+            let line = all[i]
+            let .Ok(tab) = try line.find("\t") else { assert false; return }
+            assert said_of(lines, line[..tab]) is .Some(said) && said == line[tab + 1..]
+        }
+    }
+}

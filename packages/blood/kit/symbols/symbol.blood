@@ -253,9 +253,10 @@ pub fn Symbol.is_none(s: Symbol) -> bool { s is .None }
 pub fn Symbol.has_colors(s: Symbol) -> bool {
     s is .Colored { .. } || s is .Multicolor { .. } || s is .Gradient { .. }
 }
-/// How large it is in a tab.
+/// How large it is in a tab. A small picture fills its square, so 14 points of it look as large as the others.
 @budget(max_heap_allocs: 0)
 pub fn Symbol.tab_size(s: Symbol) -> f32 {
+    if s is .Multicolor { .. } { return 14.0 * BODY_FONT_SIZE / 16.0 }
     // One with colors is drawn on a grid that is sharp at the size of controls.
     if s.has_colors() || s is .Logo { .. } { BODY_FONT_SIZE } else { TAB_ICON_SIZE }
 }
@@ -274,6 +275,11 @@ pub fn Symbol.tint(s: Symbol, color: ui.Color, is_monochrome: bool, opacity: f32
 }
 /// The name to pass to `View.system_symbol`.
 pub fn Symbol.name(s: Symbol) -> view str from { s } { s.info().0 }
+
+/// The name for a light background or a `dark` one, where a picture can have a version of its own.
+pub fn Symbol.name_on(s: Symbol, dark: bool) -> str {
+    if !dark && s is .Multicolor { name, has_light_version: true, .. } { "$name.light" } else { s.name().to_owned() }
+}
 
 /// The width of its image at `pt` points: how much room it takes beside a title in a control.
 @budget(max_heap_allocs: 0)
@@ -345,11 +351,9 @@ priv fn tinted_at<Msg>(
 }
 /// `draw_symbol` for a symbol that may have colors of its own.
 pub fn draw_icon<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, l: IconStyle, p: Palette) {
-    if symbol is .Multicolor { name, width, has_light_version: pale } {
+    if symbol is .Multicolor { width, .. } {
         let tint = symbol.tint(l.color, l.is_monochrome, l.opacity)
-        if pale && !p.dark {
-            tinted_at(mut v, key, .Custom { name: "$name.light", width }, l.x, l.pt, 0, tint)
-        } else { tinted_at(mut v, key, symbol, l.x, l.pt, 0, tint) }
+        tinted_at(mut v, key, .Custom { name: symbol.name_on(p.dark), width }, l.x, l.pt, 0, tint)
         return
     }
     if !l.is_monochrome && symbol is .Colored { name, width, color: ink, under } {
@@ -371,9 +375,7 @@ pub fn draw_icon<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, l: IconStyl
 /// The symbol for a menu, with its colors for a `dark` one or a light one.
 pub fn Symbol.menu_icon(s: Symbol, dark: bool) -> ui.MenuIcon {
     match s {
-        .Multicolor {
-            name, has_light_version: pale, ..
-        } => ui.MenuIcon.painted(if pale && !dark { "$name.light" } else { name.clone() })
+        .Multicolor { .. } => ui.MenuIcon.painted(s.name_on(dark))
         .Colored { name, color: ink, under, .. } => ui.MenuIcon {
             name: name.clone(), tint: .Some(ink.menu_tint(dark))
             under: if under is .Some(back) { .Some(back.menu_tint(dark)) } else { .None }

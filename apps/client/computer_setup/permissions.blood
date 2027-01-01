@@ -8,7 +8,7 @@ fn permission_step(device: client.device.Device, permission: client.device.Permi
     match device.progress(.Ask(permission)) {
         .Some(.Failed(reason)) => .Failed(reason.clone())
         .Some(.Pending) => .Waiting
-        .None | .Some(.Done) => if access is .Unknown { .Waiting } else { .Ask }
+        .None | .Some(.Done | .Imported(_)) => if access is .Unknown { .Waiting } else { .Ask }
     }
 }
 

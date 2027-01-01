@@ -43,7 +43,8 @@ fn State.append_archive(
         for i in 0..w.tabs.len() {
             if i == main { continue }
             let t = w.tabs[i]
-            let item = nested(w.id, t.id.text, t.title, client.icons.for_tab(t.content).symbol(), owner, indent, false)
+            let symbol = client.icons.for_tab(t.content, t.harness)
+            let item = nested(w.id, t.id.text, t.title, symbol, owner, indent, false)
             item.accessibility_label = "${t.title}, archived tab"
             item.is_fixed = true
             rows.push(move item)

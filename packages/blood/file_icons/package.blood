@@ -1,0 +1,13 @@
+/// Tool: the signs of the types of files, such as TS, as symbols that the engine draws, and which file has which. Most
+/// are logos of those who make the languages and tools, and `THIRD_PARTY_NOTICES.md` says where they are from.
+/// `node design/icons/build.ts` makes the files in `generated`.
+Package {
+    name: "file_icons"
+    caps: []
+    test_deps: [Dep { name: "ui", allow_ffi: true }]
+    ffi: Ffi {
+        macos: Link { c_sources: ["generated/file_icons.c"], c_flags: ["-std=c23"] }
+        linux: Link { c_sources: ["generated/file_icons.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["generated/file_icons.c"], c_flags: ["-std=c23"] }
+    }
+}
