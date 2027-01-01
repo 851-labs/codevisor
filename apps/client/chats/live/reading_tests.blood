@@ -336,3 +336,17 @@ test "the current steps replace the previous list and nested work cannot overwri
     let _ = h.hear("session.output", r#"{"sessionUpdate":"plan","entries":[]}"#)
     assert h.shown.todo.is_empty()
 }
+
+test "reopening a chat recalls a complete inline prompt even when the server also offers pages" {
+    let extra = r#","textResource":{"itemId":"x","entryKey":"body","fields":[
+        {"name":"text","revision":0,"encoding":"text","sizeBytes":8,"pageCount":1,"generation":0}
+    ]}"#
+    let h = hearing(page(1, [
+        item("x", "user", "Hi🐚", extra)
+        item("y", "user", "Hi", extra)
+        item("z", "user", "Hi🐚", "$extra,\"origin\":\"event\"")
+    ], ""))?
+    assert h.shown.items[0] is .Prompt(p) && p.source == .Written
+    assert h.shown.items[1] is .Prompt(p) && p.source == .External
+    assert h.shown.items[2] is .Prompt(p) && p.source == .Event
+}
