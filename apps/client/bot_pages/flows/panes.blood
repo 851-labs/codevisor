@@ -62,16 +62,22 @@ priv fn State.retry_turn(s: State) -> Option<str> {
     .None
 }
 
-priv fn reply(id: str, text: str, move attachments: Vec<client.chats.Attachment>) -> client.chats.Item {
-    let message = client.chats.Message { id: id.clone(), text: text.clone(), attachments: move attachments }
+priv fn reply(
+    id: str, text: str, move attachments: Vec<client.chats.Attachment>, move style: client.chats.MessageStyle
+) -> client.chats.Item {
+    let message = client.chats.Message {
+        id: id.clone(), text: text.clone(), attachments: move attachments, style
+    }
     .Turn(client.chats.Turn { id: id.clone(), parts: [.Said(message)], progress: .Ended { seconds: 0 } })
 }
-fn published_item(m: api.BotMessage) -> client.chats.Item {
+fn published_item(m: api.BotMessage, move time: Option<str> = .None) -> client.chats.Item {
     let attachments = client.chats.files_of(m.attachments)
     if m.sender is .User {
-        return .Prompt(client.chats.Prompt { id: m.id.clone(), text: m.text.clone(), attachments: move attachments })
+        return .Prompt(client.chats.Prompt {
+            id: m.id.clone(), text: m.text.clone(), attachments: move attachments, style: .Direct(move time)
+        })
     }
-    reply(m.id, m.text, move attachments)
+    reply(m.id, m.text, move attachments, .Direct(move time))
 }
 fn State.present(mut s: State, now: u64) {
     let end = s.history.messages.len()
@@ -93,7 +99,13 @@ fn State.present(mut s: State, now: u64) {
         }
         .None | .Unread => .None
     }
-    let items = [published_item(s.history.messages[i]) for i in 0..end]
+    let items: Vec<client.chats.Item> = []
+    let previous: Option<i64> = .None
+    for i in 0..end {
+        let m = s.history.messages[i]
+        let stamp = separator(m.created_at, i == 0, mut previous, s.clock)
+        items.push(published_item(m, move stamp))
+    }
     if progress is .Some(current) {
         items.push(.Turn(client.chats.Turn { id: move id, progress: current.clone() }))
     }

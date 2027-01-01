@@ -119,7 +119,7 @@ test "a plugin action stays beside the summary and disappears when connected" {
 test "authored replies reserve the portrait beside wrapped words and group by speaker and timestamp" {
     let a = Author { id: "a", name: "Orbit" }
     let first = Row.reply("The new icons are ready to review. Here is what changed in the sidebar.")
-    first.author = .Some(Author { timestamp: .Some("Today 04:30"), ..a.clone() })
+    first.style = .Thread(Author { timestamp: .Some("Today 04:30"), ..a.clone() })
     let d = one_row(move first)
     let size = single_row_size(230.0, kit.Metrics {})
     let row = layout_row(mut d.scene.slab.v, d.page.view, size, 0)
@@ -128,14 +128,32 @@ test "authored replies reserve the portrait beside wrapped words and group by sp
     assert row.text_layout.texts[0].x > row.bubble.x
     row.release(mut d.scene.slab.v)
     let next = Row.reply("Ready.")
-    next.author = .Some(a.clone())
+    next.style = .Thread(a.clone())
     d.page.view.push(move next)
     assert d.page.view.continues(1)
     let second = layout_row(mut d.scene.slab.v, d.page.view, size, 1)
     assert second.gap_above == 2.0 && second.bubble.y == 0.0
     second.release(mut d.scene.slab.v)
-    d.page.view.rows[1].author = .Some(Author { id: "b", name: "Orbit" })
+    d.page.view.rows[1].style = .Thread(Author { id: "b", name: "Orbit" })
     assert !d.page.view.continues(1)
-    d.page.view.rows[1].author = .Some(Author { timestamp: .Some("Today 05:00"), ..a })
+    d.page.view.rows[1].style = .Thread(Author { timestamp: .Some("Today 05:00"), ..a })
     assert !d.page.view.continues(1)
+}
+
+test "direct messages use opposite sides and keep the time above attached files" {
+    let first = Row.prompt("Check the draft")
+    first.style = .Direct(.Some("Today 04:30"))
+    let d = one_row(move first)
+    let size = single_row_size(280.0, kit.Metrics {})
+    let row = layout_row(mut d.scene.slab.v, d.page.view, size, 0)
+    assert row.bubble.right() == 280.0 && row.bubble.y == 42.0
+    row.release(mut d.scene.slab.v)
+    let answer = Row.reply("Ready.")
+    answer.style = .Direct(.Some("Today 05:00"))
+    answer.attachments = [RowAttachment { name: "draft.txt" }]
+    d.page.view.push(move answer)
+    let next = layout_row(mut d.scene.slab.v, d.page.view, size, 1)
+    assert next.bubble.x == 0.0 && next.bubble.right() < 280.0
+    assert next.given[0].y == 42.0 && next.bubble.y > next.given[0].bottom()
+    next.release(mut d.scene.slab.v)
 }

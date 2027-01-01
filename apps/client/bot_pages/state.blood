@@ -91,6 +91,7 @@ pub fn State.ask(s: State) -> Vec<Msg> needs {
     match s.page {
         .Full | .Agent(_) => {}
         .Conversation => if s.history.request() is .Some(q) {
+            out.push(.Clock(client.local_time.LocalTime.clock()))
             let request = client.workspaces.BotRequest.Conversation(s.session.clone(), q.before())
             out.push(.Sent(.Home, client.workspaces.Bots.ask(s.machine, request)))
         }

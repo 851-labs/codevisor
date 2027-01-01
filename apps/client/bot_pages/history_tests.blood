@@ -164,7 +164,7 @@ test "a thread keeps the sender out of the Markdown and stamps gaps over fifteen
     for i in 0..3 {
         let .Turn(t) = items[i] else { assert false; return }
         let .Said(m) = t.parts[0] else { assert false; return }
-        let .Some(a) = m.author else { assert false; return }
+        let .Thread(a) = m.style else { assert false; return }
         assert m.text == "Hello" && a.name == "A * B" && a.id == "bot"
         assert a.timestamp.is_some() == (i != 1)
     }

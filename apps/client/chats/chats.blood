@@ -9,8 +9,11 @@ namespace client.chats
     Written, Event, ForkMarker, External
     Agent { chat: str, machine: Option<str> }, App(str)
 }
+/// Direct messages carry the time heading for the first message of a group.
+@derive(Eq, Show) pub enum MessageStyle { Chat, Direct(Option<str>), Thread(MessageAuthor) }
 /// What a person sent. Its id is given when it is sent, and the server keeps it.
 @derive(Eq, Show) pub struct Prompt {
+    pub style: MessageStyle = .Chat
     pub source: PromptSource = .Written
     pub via: Option<str> = .None
     pub delivery: Delivery = .Automatic
@@ -27,7 +30,7 @@ namespace client.chats
 }
 /// Some text of the agent, as Markdown. It can say several things in a turn, with work between them.
 @derive(Eq, Show) pub struct Message {
-    pub author: Option<MessageAuthor> = .None
+    pub style: MessageStyle = .Chat
     pub revision: i64 = 0
     pub position: i64 = 0
     pub id: str

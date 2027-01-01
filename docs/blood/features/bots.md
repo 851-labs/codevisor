@@ -27,7 +27,6 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) Read the time, my outgoing messages in blue and the bot’s replies in bubbles in the conversation and in a split.
 - [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
 - [ ] (M) Set and change the instructions my bot follows.
 - [ ] (M) Rename my bot even when its harness is offline and keep my edits if saving fails.
@@ -60,6 +59,8 @@ Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot
 [All areas](README.md)
 
 ## Blood client notes
+
+The shared transcript draws outgoing messages in the accent color and replies in bubbles. Both direct conversations and threads show local time on the first message and after gaps over fifteen minutes. A scratch server delivered a reply after an eighteen-minute gap. Its timestamp and both sides of the conversation stayed in place after splitting. The comparison sample keeps the bot working to cover the animated face and stop control.
 
 On a Linux scratch server, Retry submitted one more copy of the failed question, kept a different draft intact and went away while the bot worked. Retry requires the latest public question to match the session’s retryable prompt by ID. Full Transcript stays read-only. Hiding the sidebar shows the face and name above the conversation. Opening a split leaves the name in its pane header.
 

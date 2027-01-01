@@ -5,18 +5,11 @@ fn thread_items(messages: Vec<api.ThreadMessage>, clock: client.local_time.WallC
     let items: Vec<client.chats.Item> = []
     let previous: Option<i64> = .None
     for m in messages {
-        let stamp: Option<str> = .None
-        if (try std.time.parse_rfc3339(m.created_at)) is .Ok(t) {
-            let ms = t.ns / 1_000_000
-            if items.is_empty() || previous is .Some(before) && ms - before > 900_000 {
-                stamp = .Some(timestamp(clock, ms))
-            }
-            previous = .Some(ms)
-        } else { previous = .None }
+        let stamp = separator(m.created_at, items.is_empty(), mut previous, clock)
         let author = client.chats.MessageAuthor {
             id: m.from_.bot_id.clone() ?? m.from_.agent_id.clone(), name: m.from_.name.clone(), timestamp: move stamp
         }
-        let message = client.chats.Message { id: m.id.clone(), text: m.text.clone(), author: .Some(move author) }
+        let message = client.chats.Message { id: m.id.clone(), text: m.text.clone(), style: .Thread(move author) }
         items.push(.Turn(client.chats.Turn {
             id: m.id.clone(), parts: [.Said(move message)], progress: .Ended { seconds: 0 }
         }))
@@ -33,4 +26,16 @@ priv fn timestamp(clock: client.local_time.WallClock, ms: i64) -> str {
     let then = client.local_time.WallClock { now_ms: ms, ..clock.clone() }
     if clock.at(then.next_day_ms()).date == today { return "Yesterday $time" }
     "${std.time.month_short(at.date.month)} ${at.date.day.to_u64()}, ${at.date.year} $time"
+}
+
+fn separator(at: str, first: bool, mut previous: Option<i64>, clock: client.local_time.WallClock) -> Option<str> {
+    let stamp: Option<str> = .None
+    if (try std.time.parse_rfc3339(at)) is .Ok(t) {
+        let ms = t.ns / 1_000_000
+        if first || previous is .Some(before) && ms - before > 900_000 {
+            stamp = .Some(timestamp(clock, ms))
+        }
+        previous = .Some(ms)
+    } else { previous = .None }
+    move stamp
 }
