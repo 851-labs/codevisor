@@ -1,0 +1,59 @@
+namespace server.environment
+
+struct Folders { entries: Vec<FolderEntry> = [], next: u64 = 0 }
+
+struct FolderEntry { folder: str, generation: u64, phase: Resolution }
+
+struct Answer { environment: Environment, at: u64 }
+
+enum Resolution {
+    Loading { ticket: u64 },
+    Ready { answer: Answer },
+    Refreshing { ticket: u64, previous: Answer },
+}
+
+fn Folders.known(folders: Folders, folder: str, generation: u64) -> Option<Environment> {
+    let at = folders.entries.find_index { entry => entry.folder == folder && entry.generation == generation }?
+    match folders.entries[at].phase {
+        .Loading { .. } => .None,
+        .Ready { answer } => .Some(answer.environment.clone()),
+        .Refreshing { previous, .. } => .Some(previous.environment.clone()),
+    }
+}
+
+fn Folders.begin(mut folders: Folders, folder: str, generation: u64, now: u64) -> Option<Refresh> {
+    let ticket = folders.next
+    if folders.entries.find_index({ entry => entry.folder == folder && entry.generation == generation }) is .Some(at) {
+        match folders.entries[at].phase {
+            .Loading { .. } | .Refreshing { .. } => return .None,
+            .Ready { answer } => {
+                if now.saturating_sub(answer.at) < FRESH_FOR_NS { return .None }
+                folders.entries[at].phase = .Refreshing { ticket, previous: answer.clone() }
+            },
+        }
+    } else {
+        folders.entries.retain { entry => entry.generation == generation }
+        if folders.entries.len() >= MOST_FOLDERS { let _ = try folders.entries.remove(0) }
+        folders.entries.push(FolderEntry { folder: folder.clone(), generation, phase: .Loading { ticket } })
+    }
+    folders.next += 1
+    .Some(Refresh { folder: folder.clone(), ticket })
+}
+
+fn Folders.finish(mut folders: Folders, refresh: Refresh, result: Option<Answer>) {
+    let at = folders.entries.find_index({ entry => entry.folder == refresh.folder }) ?? return
+    let previous: Option<Answer> = .None
+    match folders.entries[at].phase {
+        .Ready { .. } => return,
+        .Loading { ticket } => if ticket != refresh.ticket { return },
+        .Refreshing { ticket, previous: saved } => {
+            if ticket != refresh.ticket { return }
+            previous = .Some(saved.clone())
+        },
+    }
+    if result is .Some(value) { previous = .Some(value.clone()) }
+    match previous {
+        .Some(answer) => folders.entries[at].phase = .Ready { answer: answer.clone() },
+        .None => { let _ = try folders.entries.remove(at) },
+    }
+}
