@@ -293,6 +293,9 @@ static bool is_later(UiMenuPick *pick) {
         if (g_popup.answered || pick.token != g_popup.token) return;
         g_popup.answered = true;
     }
+    // A status item belongs to the app even when its last window closed. Activate during the
+    // person's menu selection, before the next turn restores the Dock icon and opens the window.
+    if (pick.kind == UI_ANSWER_ITEM && !getenv("MISO_BACKGROUND")) [NSApp activate];
     if (pick.kind == UI_ANSWER_BAR && pane_chose(pick.host, pick.number, pick.token)) return;
     push_answer(pick.kind == UI_ANSWER_BAR ? bar_host(pick) : pick.host, pick.kind, pick.number, pick.token);
 }

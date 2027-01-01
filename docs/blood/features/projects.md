@@ -75,6 +75,8 @@ For the Swift Projects reference, use `./b drive start --samples --all-online --
 
 ## Live checks
 
+- [x] In Settings → Projects on Mac, cancel the system folder chooser, reopen it and add a local Git folder. Its project page opened and the server stored it once.
+
 With two disposable servers, New Chat lists a remote checkout, keeps its name visible offline, and offers setup after reconnecting. Setup cloned a local Git fixture into the other server without clearing the draft. Adding a checkout while searching kept the query. Deleting the selection and then adding a folder with the same name left Send disabled until the new ID was chosen.
 
 With a disposable Git remote and the fake agent, choosing a base branch, advancing its remote tip, then starting a new worktree produced the latest files. Restarting reopened the same conversation and checkout. Choosing No project for the next message created a scratch session without a worktree and survived another restart. Both Linux appearances were exercised.
@@ -100,7 +102,6 @@ With two local servers and a test agent, sending to a missing checkout kept the 
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
-- [ ] (M) Add a folder on this Mac with the system folder chooser. waits for client-mac
 - [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
 - [ ] (S) Check that I can retry a clone after freeing disk space.
 - [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
