@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, copyFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync
+} from "node:fs"
 import { dirname, join } from "node:path"
 
 import { infoPlist } from "./identity.mjs"
@@ -8,6 +16,9 @@ const repo = join(import.meta.dirname, "../../..")
 const macApp = join(repo, "apps/macos/Codevisor")
 
 export function bundleApp({ folder, program, updater, icons, server, ...about }) {
+  if (!existsSync(join(server, "darwin-arm64/main.js"))) {
+    throw new Error(`There is no server for this Mac in ${server}`)
+  }
   const contents = join(folder, "Contents")
   const resources = join(contents, "Resources")
   rmSync(folder, { recursive: true, force: true })
