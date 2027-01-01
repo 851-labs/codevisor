@@ -5,7 +5,7 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
     if k.nothing_yet() is .Some(body) { return client.settings.rows.Page { body: move body } }
     let (own, others): (Vec<client.settings.rows.Row<Msg>>, Vec<client.settings.rows.Row<Msg>>) = ([], [])
     for (id, name) in k.harnesses.all() {
-        if k.harnesses.wanted(id) is .No {
+        if !k.listed(id) {
             others.push(k.offered(id, name))
         } else {
             own.push(
@@ -103,6 +103,8 @@ fn Known.work_on(
     let (deed, ask) = k.harnesses.deed_on(machine, one.id)?
     if ask is .Failed(_) { return .None }
     match deed {
+        .Apply(.No) => .Some(.Uninstalling)
+        .Apply(_) => if one.program is .Missing { .. } { .Some(.Installing) } else { .None }
         .Install(_) => .Some(.Installing), .Update => .Some(.Updating)
         .AddProfile(_) | .Check | .CheckUpdates | .Rename(_, _) | .Use(_) | .SignOut(_) | .Remove(_) => .None
     }
@@ -115,4 +117,20 @@ fn Known.choice_state(k: Known, id: str, name: str) -> client.settings.rows.RowS
     client.settings.waiting.row_state(
         k.harnesses.choice_progress(id), "This wasn’t saved.", want(id, name, k.harnesses.last_choice(id))
     )
+}
+
+/// Stay on the detail page during removal, also when the machine needs help.
+fn Known.listed(k: Known, id: str) -> bool {
+    if !(k.harnesses.wanted(id) is .No) { return true }
+    if k.harnesses.choice_progress(id) is .Wanted | .Sent(_) | .Outdated(_) { return true }
+    for m in k.machines {
+        if k.harnesses.deed_on(m.id, id) is .Some((.Apply(.No), _)) { return true }
+        if k.harnesses.machines.load_of(m.id) is .Some(load)
+            && load.ask() is .Wanted | .Sent(_) | .Outdated(_)
+            && k.harnesses.on_machine(m.id, id) is .Some(previous)
+            && previous.program is .Installed { .. } { return true }
+        if k.harnesses.on_machine(m.id, id) is .Some(one)
+            && one.program is .Working(.Uninstalling) | .Failed { work: .Uninstalling, .. } { return true }
+    }
+    false
 }

@@ -240,7 +240,7 @@ priv fn on_harness(
         .Some(.Act(act)) => {
             let next: Option<client.settings.places.Link> = match act {
                 .SignIn { harness, .. } | .ChooseMethod { harness, .. } => .Some(sign_in_row(harness))
-                .Provider(_) | .Rescan | .Begin(_) | .Give { .. } | .SignInAgain { .. }
+                .Files | .Provider(_) | .Rescan | .Begin(_) | .Give { .. } | .SignInAgain { .. }
                 | .CancelSignIn { .. } | .Look(_) => .None
             }
             let out: Vec<Out> = [.Harness(move act)]

@@ -2,6 +2,9 @@
 /// the person has to do for it.
 namespace client.harnesses
 
+/// Only accounts created by this window, until a sign-in finishes or the user removes them.
+struct Unfinished { machine: client.workspaces.MachineId, harness: str, account: str }
+
 /// Of one harness on one machine there is one at a time.
 pub struct SignInRun { pub machine: client.workspaces.MachineId, pub harness: str, pub stage: Stage }
 pub enum Stage {
@@ -25,11 +28,21 @@ pub fn Harnesses.sign_in_of(
 /// `account` is one that is there. Without it there will be a new one.
 fn Harnesses.sign_in(mut h: Harnesses, machine: client.workspaces.MachineId, harness: str, account: Option<str>) {
     let .Some(one) = h.on_machine(machine, harness) else { return }
+    let target = account.clone()
+    if target is .None {
+        for draft in h.unfinished {
+            if draft.machine == machine && draft.harness == harness
+                && one.accounts.any({ a => a.id == draft.account && !(a.sign_in is .SignedIn) }) {
+                target = .Some(draft.account.clone())
+                break
+            }
+        }
+    }
     let methods = one.methods.clone()
     if methods.is_empty() { return }
     h.end_sign_in(machine, harness)
-    let stage: Stage = if methods.len() == 1 { begin_with(account, methods[0]) } else {
-        .Choosing { account: account.clone(), methods }
+    let stage: Stage = if methods.len() == 1 { begin_with(target, methods[0]) } else {
+        .Choosing { account: move target, methods }
     }
     h.sign_ins.push(SignInRun { machine: machine.clone(), harness: harness.clone(), stage: move stage })
 }
@@ -85,7 +98,8 @@ fn Harnesses.take_step(mut h: Harnesses, id: core.RequestId, move answer: Result
     let i = h.sign_ins.find_index({ run => run.stage.awaits(id) }) ?? return .None
     let (machine, harness) = (h.sign_ins[i].machine.clone(), h.sign_ins[i].harness.clone())
     match answer {
-        .Ok(Flow { step: .Done, .. }) => {
+        .Ok(Flow { step: .Done, account, .. }) => {
+            h.unfinished.retain { one => one.machine != machine || one.account != account }
             h.end_sign_in(machine, harness)
             h.machines.want(.Some(machine))
             .None
@@ -119,7 +133,10 @@ fn Harnesses.end_finished_sign_ins(mut h: Harnesses) {
             over.push((run.machine.clone(), run.harness.clone()))
         }
     }
-    for (machine, harness) in over { h.end_sign_in(machine, harness) }
+    for (machine, harness) in over {
+        h.unfinished.retain { one => one.machine != machine || one.harness != harness }
+        h.end_sign_in(machine, harness)
+    }
 }
 /// Asks the machine for the next step, if that is wanted.
 fn SignInRun.ask_for_step(run: SignInRun) -> Option<core.RequestId> needs { HarnessService } {
@@ -158,6 +175,10 @@ fn Harnesses.created(mut h: Harnesses, id: core.RequestId, account: str) {
             run.stage = .Beginning {
                 account: .Some(account.clone()), method: method.clone(), key: key.clone(), ask: .Wanted
             }
+            h.unfinished.retain { one => one.machine != run.machine || one.harness != run.harness }
+            h.unfinished.push(Unfinished {
+                machine: run.machine.clone(), harness: run.harness.clone(), account: account.clone()
+            })
             h.machines.want(.Some(run.machine.clone()))
             return
         }

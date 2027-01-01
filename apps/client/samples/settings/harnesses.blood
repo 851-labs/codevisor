@@ -108,6 +108,14 @@ pub layer Harnesses: client.harnesses.HarnessService {
             id
         }
     }
+    fn files() -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            let file = client.harnesses.SharedFile { harness: "pi", report: .Found([("Sample", "API key")]) }
+            w.at(ANSWER_TURNS, .Tell(.Files(id, .Ok([file]))))
+            id
+        }
+    }
     fn provider(site: client.harnesses.Site, request: client.harnesses.ProviderRequest) -> core.RequestId {
         world.with { mut w =>
             let id = w.ask()
@@ -168,7 +176,7 @@ pub layer Harnesses: client.harnesses.HarnessService {
                 .AddProfile(label) => h.accounts.push(client.harnesses.Account {
                     name: label.clone(), id: "profile ${h.accounts.len()}", can_remove: true
                 })
-                .Check | .CheckUpdates => {}
+                .Apply(_) | .Check | .CheckUpdates => {}
                 .Rename(account, name) => for a in mut h.accounts { if a.id == account { a.name = name.clone() } }
                 .Use(account) => for a in mut h.accounts { a.is_used = a.id == account }
                 .SignOut(account) => for a in mut h.accounts { if a.id == account { a.sign_in = .SignedOut } }
