@@ -8,8 +8,18 @@ describe("parseShipArguments", () => {
     expect(parseShipArguments(["--review", "--title", "Fix it", "--body-file", "body.md"])).toEqual(
       {
         review: true,
+        takesBack: [],
         pullRequestDetails: ["--title", "Fix it", "--body-file", "body.md"]
       }
+    )
+  })
+
+  it("requires a single list of distinct PR numbers", () => {
+    for (const value of ["", "0", "1,", "1,1", "1,abc", "#2"]) {
+      expect(() => parseShipArguments(["--takes-back", value])).toThrow(/--takes-back/)
+    }
+    expect(() => parseShipArguments(["--takes-back", "1", "--takes-back", "2"])).toThrow(
+      /--takes-back/
     )
   })
 
