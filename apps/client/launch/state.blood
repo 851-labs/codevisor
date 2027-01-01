@@ -32,6 +32,9 @@ pub enum Prompt {
     Waiting(core.RequestId, Question)
     Refused(Question, str)
 }
+@derive(Copy, Eq) pub enum Target { Data, Report }
+pub enum OpenResult { Opened, Failed }
+@derive(Copy, Eq) pub enum Help { Idle, Queued(Target), Opening(Target), Failed(Target) }
 pub enum Msg {
     Begin
     Opened(Profile)
@@ -50,6 +53,8 @@ pub enum Msg {
     Catalog(Step)
     Allow(api.FirstRunFolderAnswerAccess)
     Login(api.FirstRunClaudeCodeLoginAnswerChoice)
+    Help(Target)
+    HelpResult(Target, OpenResult)
     Retry
     Continue
     Start

@@ -107,8 +107,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
-        .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
-        .Keys(m) => {
+        .Run(id) => if command_named(id) is .Some(c) {
+            if !s.launch.covered() || c is .Quit | .CloseWindow { s.run(c, mut cmds) }
+        }
+        .Keys(m) => if !s.launch.covered() {
             let places = s.places()
             let ran = s.commands.strokes.on(m, s.commands.keymap, places, mut cmds) { move m => .Keys(m) }
             if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }

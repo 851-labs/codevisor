@@ -23,7 +23,7 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         let size = ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height()), style: bg }
         v.stack("window", size) { mut v =>
             v.scope("launch", { (move m: client.launch.Msg) -> Msg => .Launch(move m) }) { mut v =>
-                client.welcome.draw(s.launch.gate, p, mut v)
+                client.welcome.draw(s.launch, p, mut v)
             }
         }
         return

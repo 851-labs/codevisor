@@ -88,3 +88,36 @@ test "an upgrade can lead to missing Git and then reveal a returning workspace" 
     health.git = .Some(.Ready)
     assert s.on(.Health(id, .Ok(move health))) is .Reveal
 }
+
+test "repeated status during a permission request cannot send a second answer" {
+    let s = started(.Fresh)
+    let status = complete_setup()
+    status.folders = .Some([api.FirstRunFolder { id: "d", name: "Documents", path: "Documents", projects: ["Paper"] }])
+    let _ = s.on(.Updated(status.clone()))
+    let _ = s.on(.Allow(.Allow))
+    let _ = s.on(.Updated(status.clone()))
+    assert s.question() is .Some(.Folder("d", .Allow))
+    let id = core.RequestId.new(7)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Allow(.Allow))
+    assert s.gate is .Setup(_, .Waiting(_, _))
+    let _ = s.on(.Updated(complete_setup()))
+    assert s.gate is .Setup(_, .None)
+}
+test "failure actions are scoped to the current problem" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Problem(.LocalData("Unavailable")))
+    let _ = s.on(.Help(.Data))
+    let _ = s.on(.Help(.Report))
+    assert s.help == .Queued(.Data)
+    let _ = s.on(.Retry)
+    let _ = s.on(.HelpResult(.Data, .Failed))
+    assert s.help == .Idle
+    let _ = s.on(.Problem(.Server("Unavailable")))
+    let _ = s.on(.Help(.Data))
+    assert s.help == .Idle
+    let _ = s.on(.Help(.Report))
+    assert s.help == .Queued(.Report)
+}

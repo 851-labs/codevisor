@@ -88,6 +88,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
                 }
             }
             .Local(.Install) => line.post(.Launch(.Installer(install())))
+            .Local(.OpenHelp(target)) => line.post(.Launch(.HelpResult(target, open_help(target, folder))))
             .Local(.Finish) => {
                 if save(folder, "{\"hasCompletedOnboarding\":true}") { line.post(.Launch(.Saved)) }
                 else { line.post(.Launch(.Problem(.Save("Check the space available on this device.")))) }
@@ -105,4 +106,26 @@ priv fn install() -> client.launch.Installation needs { std.sys.Process } {
     command.args.push("--install")
     if move (try std.sys.Process.run_status(command)) is .Ok(o) && o.status is .Code(0) { return .Waiting }
     .Failed("Apple’s installer didn’t open. Try again.")
+}
+
+priv fn open_help(target: client.launch.Target, folder: str) -> client.launch.OpenResult needs { std.sys.Process } {
+    let c = match std.os.target_os() {
+        1 => std.sys.command("/usr/bin/open")
+        2 => {
+            let cmd = std.sys.command("rundll32.exe")
+            cmd.args.push("url.dll,FileProtocolHandler")
+            cmd
+        }
+        _ => std.sys.command("xdg-open")
+    }
+    match target {
+        .Data => c.args.push(folder.clone())
+        .Report => {
+            let os = match std.os.target_os() { 1 => "macOS", 2 => "Windows", _ => "Linux" }
+            let url = "https://github.com/851-labs/codevisor/issues/new"
+            c.args.push("${url}?title=Codevisor%20startup%20on%20$os&body=During%20startup%20I%20saw%3A%20")
+        }
+    }
+    if move (try std.sys.Process.run_status(c)) is .Ok(o) && o.status is .Code(0) { return .Opened }
+    .Failed
 }
