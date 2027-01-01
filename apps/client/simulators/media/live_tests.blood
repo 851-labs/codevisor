@@ -23,3 +23,9 @@ namespace client.simulators.media
         client.simulators.Video.close(id)
     }
 }
+
+test "a stream failure does not claim the machine is offline" {
+    assert reason(.CantReach) == "Can’t connect to the simulator stream."
+    assert reason(.NetworkBlocked) == "Can’t establish the simulator video connection."
+    assert reason(.StoppedOnHost) == "The Mac stopped sharing the simulator."
+}

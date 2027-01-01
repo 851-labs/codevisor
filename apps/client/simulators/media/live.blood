@@ -100,7 +100,8 @@ pub layer Live(
 
 priv fn reason(why: client.desktops.Failure) -> str {
     match why {
-        .CantReach | .NetworkBlocked => "The Mac is unreachable."
+        .CantReach => "Can’t connect to the simulator stream."
+        .NetworkBlocked => "Can’t establish the simulator video connection."
         .UnsupportedOnThisDevice => "Simulator video is unavailable on this computer."
         .TakenOver(_) | .InUse(_) => "The simulator is in use."
         .PermissionMissing => "The Mac needs permission to share this simulator."
