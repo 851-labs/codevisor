@@ -14,6 +14,7 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
                 }
             }
         }
+        v.main_stop()
     }
 }
 pub fn State.page(

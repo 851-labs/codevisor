@@ -1,0 +1,281 @@
+/// The regions of a window: parts that the keyboard goes to as one, such as a sidebar or a pane. Each remembers which
+/// of its controls had the keyboard last, and a window with regions never loses it.
+namespace ui.engine
+
+/// What the person used last.
+@derive(Copy, Eq)
+enum LastInput { Pointer, Keys }
+
+/// What can have the keyboard in a region.
+@derive(Copy, Eq)
+enum Part {
+    Control(ui.Id)
+    /// A region in it. It has the keyboard itself while nothing in it can take it, such as a pane that loads. The first
+    /// control that can gets it.
+    Region(ui.Id)
+}
+
+@derive(Copy, Eq)
+enum Reason {
+    Chosen
+    /// The region had no main control then, so it was the first one that there was.
+    StandIn
+}
+/// What had the keyboard in the region `area`.
+@derive(Copy, Eq)
+struct Visit { area: ui.Id, part: Part, reason: Reason }
+
+struct Regions {
+    /// What has the keyboard.
+    holder: Option<Part> = .None
+    /// The regions around the holder, from the inside out. A region that holds it is the first.
+    around: Vec<ui.Id> = []
+    /// The latest is the last. A control is a visit of the region around it, which is one of the region around that.
+    visits: Vec<Visit> = []
+}
+
+/// How many visits a window remembers. The oldest go.
+priv const MOST_VISITS: u64 = 256
+/// How deep regions can lie in each other.
+priv const MOST_AROUND: u64 = 16
+
+/// With room for everything from the start, because a frame must not ask for memory.
+fn Regions.new() -> Regions {
+    Regions { around: Vec.with_capacity(MOST_AROUND), visits: Vec.with_capacity(MOST_VISITS) }
+}
+
+/// The region that `node` begins.
+@budget(max_heap_allocs: 0)
+priv fn region_at(d: Decl, node: u32) -> Option<ui.Id> {
+    let i = first_mark(d, node)
+    while i < d.marks.len() && d.marks[i].node == node {
+        if d.marks[i].area is .Some(id) { return .Some(id) }
+        i += 1
+    }
+    .None
+}
+
+@budget(max_heap_allocs: 0)
+priv fn region_node(d: Decl, area: ui.Id) -> Option<u32> {
+    for m in d.marks { if m.area == .Some(area) { return .Some(m.node) } }
+    .None
+}
+
+@budget(max_heap_allocs: 0)
+priv fn has_main_stop(d: Decl, start: u32) -> bool {
+    for i in first_mark(d, start + 1)..d.marks.len() {
+        if d.marks[i].node >= d.end[start.to_u64()] { break }
+        if d.marks[i].main_stop { return true }
+    }
+    false
+}
+
+/// Fills `around` with the regions from `node` outwards, `node` included.
+priv fn Regions.look_around(mut r: Regions, d: Decl, node: u32) {
+    r.around.clear()
+    loop (at: u32 = node) {
+        if at == ui.NO_NODE || r.around.len() == MOST_AROUND { break }
+        if region_at(d, at) is .Some(id) { r.around.push(id) }
+        continue(d.parent[at.to_u64()])
+    }
+}
+
+/// Gives `part` the keyboard, and remembers it in the regions around it.
+priv fn Regions.hold(mut r: Regions, d: Decl, part: Part) {
+    r.holder = .Some(part)
+    let node = match part { .Control(id) => d.find(id), .Region(area) => region_node(d, area) }
+    let .Some(from) = node else { r.around.clear(); return }
+    r.look_around(d, from)
+    let inner = part
+    for area in r.around {
+        if inner == .Region(area) { continue }
+        let has_main = region_node(d, area) is .Some(at) && has_main_stop(d, at)
+        let now = Visit { area, part: inner, reason: if has_main { .Chosen } else { .StandIn } }
+        let kept: u64 = 0
+        for i in 0..r.visits.len() {
+            let v = r.visits[i]
+            if v == now { continue }
+            r.visits[kept] = v
+            kept += 1
+        }
+        r.visits.truncate(kept)
+        if kept == MOST_VISITS { let _ = r.visits.try_remove(0) }
+        r.visits.push(now)
+        inner = .Region(area)
+    }
+}
+
+/// Sees that `focus` has the keyboard. `d` is the newest declaration. While nothing has it, such as when what had it is
+/// gone or what gets it is still to come, the holder stays, so that `settle_focus` knows where to look.
+fn Regions.note(mut r: Regions, d: Decl, focus: ui.Id) {
+    if focus.is_none() { return }
+    if r.holder != .Some(.Control(focus)) { r.hold(d, .Control(focus)) }
+}
+
+/// The app takes the keyboard away from everything on purpose.
+@budget(max_heap_allocs: 0)
+fn Regions.release(mut r: Regions) {
+    r.holder = .None
+    r.around.clear()
+}
+
+/// Remembers what has the keyboard before something changes that.
+fn note_focus<Msg>(mut w: ui.Scene<Msg>) {
+    if w.staged { w.regions.note(w.draft.decl, w.eph.focus) } else { w.regions.note(w.slab.v.decl, w.eph.focus) }
+}
+
+/// What gets the keyboard in the region `area`: what had it last, or else its main control, or else the first. A region
+/// in it that is the one but has no control answers itself.
+@budget(max_heap_allocs: 0)
+priv fn stop_in<Msg>(w: ui.Scene<Msg>, d: Decl, area: ui.Id) -> Option<Part> {
+    let start = region_node(d, area)?
+    let end = d.end[start.to_u64()]
+    let has_main = has_main_stop(d, start)
+    let k = w.regions.visits.len()
+    while k > 0 {
+        k -= 1
+        let v = w.regions.visits[k]
+        if v.area != area || (v.reason is .StandIn && has_main) { continue }
+        let node = match v.part { .Control(id) => d.find(id), .Region(inner) => region_node(d, inner) }
+        if node is .Some(at) && at > start && at < end {
+            match v.part {
+                .Control(id) => if focus_target(w, id) is .Some(_) && !is_hidden(w, d, at, start) { return .Some(v.part) }
+                .Region(inner) => return .Some(stop_in(w, d, inner) ?? v.part)
+            }
+        }
+    }
+    let nested = Option<Part>.None
+    for i in first_mark(d, start + 1)..d.marks.len() {
+        let m = d.marks[i]
+        if m.node >= end { break }
+        if !m.main_stop { continue }
+        let stop: Option<Part> = match region_at(d, m.node) {
+            .Some(inner) => .Some(stop_in(w, d, inner) ?? .Region(inner))
+            .None => first_stop(w, d, m.node, d.end[m.node.to_u64()])
+        }
+        if stop is .None { continue }
+        if is_part_of(d, m.node, start) { return stop }
+        if nested is .None { nested = stop }
+    }
+    if nested is .Some(_) { return nested }
+    first_stop(w, d, start, end)
+}
+/// Whether the region that begins at `start` shows and the control at `node` doesn't, such as one that only the pointer
+/// brings out. While a whole region fades in, nothing in it is hidden.
+@budget(max_heap_allocs: 0)
+priv fn is_hidden<Msg>(w: ui.Scene<Msg>, d: Decl, node: u32, start: u32) -> bool {
+    let (s, i, from): (view Shown, u64, u64) = (w.slab.shown, node.to_u64(), start.to_u64())
+    i < s.live_row_len() && s.id[i] == d.id[i] && !(s.alpha[i] > 0.0) && s.alpha[from] > 0.0
+}
+@budget(max_heap_allocs: 0)
+priv fn first_stop<Msg>(w: ui.Scene<Msg>, d: Decl, from: u32, end: u32) -> Option<Part> {
+    for node in from..end {
+        let id = d.id[node.to_u64()]
+        if id.is_none() || skips_tab(d, node) || is_hidden(w, d, node, from) { continue }
+        if focus_target(w, id) is .Some(_) { return .Some(.Control(id)) }
+    }
+    .None
+}
+
+/// Whether the region that begins at `region` is the innermost one around `node`.
+@budget(max_heap_allocs: 0)
+priv fn is_part_of(d: Decl, node: u32, area: u32) -> bool {
+    loop (at: u32 = d.parent[node.to_u64()]) {
+        if at == ui.NO_NODE { break false }
+        if at == area { break true }
+        if region_at(d, at) is .Some(_) { break false }
+        continue(d.parent[at.to_u64()])
+    }
+}
+
+/// How close around the keyboard the container is that a key is bound in. The closest counts: of two editors beside each
+/// other, Escape is for the one with the keyboard. 0 if the keyboard is elsewhere.
+@budget(max_heap_allocs: 0)
+fn nearness(d: Decl, node: u32, focus: Option<u32>) -> u32 {
+    let .Some(at) = focus else { return 0 }
+    if node == ui.NO_NODE { return 1 }
+    if node <= at && node.to_u64() < d.len() && at < d.end[node.to_u64()] { node + 1 } else { 0 }
+}
+
+/// Gives the keyboard to the region `area`.
+fn ask_region<Msg>(mut w: ui.Scene<Msg>, area: ui.Id) {
+    note_focus(mut w)
+    let to = if w.staged { stop_in(w, w.draft.decl, area) } else { stop_in(w, w.slab.v.decl, area) }
+    match to ?? .Region(area) {
+        .Control(id) => {
+            if w.eph.focus == id { return }
+            ask_focus(mut w, id, .Region)
+            // Where it was left may be scrolled away.
+            ask_scroll(mut w, id, .Reveal, false)
+        }
+        .Region(inner) => {
+            if !w.eph.focus.is_none() { ask_focus(mut w, ui.Id.none(), .Region) }
+            if w.staged { w.regions.hold(w.draft.decl, .Region(inner)) } else { w.regions.hold(w.slab.v.decl, .Region(inner)) }
+        }
+    }
+}
+
+/// After a build: finds a new place for the keyboard when what had it is gone, and gives it to the region that waits.
+fn settle_focus<Msg>(mut w: ui.Scene<Msg>) {
+    if !w.eph.focus.is_none() || focus_waiting(w) || w.regions.holder is .None { return }
+    let next = if w.staged { w.regions.nearest(w.draft.decl) } else { w.regions.nearest(w.slab.v.decl) }
+    if next is .Some(area) { ask_region(mut w, area) } else { w.regions.holder = .None }
+}
+
+/// What had the keyboard before a layer over it, `key`, went away meanwhile, such as with the page that it was on. Then
+/// its region gets it, or the one that had it last. One that is only out of sight is waited for.
+fn give_back_to_region<Msg>(mut w: ui.Scene<Msg>, key: ui.Id) {
+    let next = if w.staged { w.regions.before(w.draft.decl, key) } else { w.regions.before(w.slab.v.decl, key) }
+    let .Some(area) = next else { return }
+    ui.clear_pending_focus(mut w)
+    ask_region(mut w, area)
+}
+/// The control that the keyboard waited for never came. The region that had it last has it again, and if there is
+/// nothing to have now either, the next draw looks again.
+fn stop_waiting<Msg>(mut w: ui.Scene<Msg>) {
+    let last = if w.staged { w.regions.nearest(w.draft.decl) } else { w.regions.nearest(w.slab.v.decl) }
+    let .Some(area) = last else { return }
+    let to = if w.staged { stop_in(w, w.draft.decl, area) } else { stop_in(w, w.slab.v.decl, area) }
+    if to is .Some(.Control(id)) && w.control(id) is .Some(_) { ask_focus(mut w, id, .Region) }
+}
+@budget(max_heap_allocs: 0)
+priv fn Regions.before(r: Regions, d: Decl, key: ui.Id) -> Option<ui.Id> {
+    if d.find(key) is .Some(_) { return .None }
+    for v in r.visits { if v.part == .Control(key) && region_node(d, v.area) is .Some(_) { return .Some(v.area) } }
+    r.nearest(d)
+}
+
+/// The innermost region around the holder that is still there, or else the one that had the keyboard last.
+@budget(max_heap_allocs: 0)
+priv fn Regions.nearest(r: Regions, d: Decl) -> Option<ui.Id> {
+    for area in r.around { if region_node(d, area) is .Some(_) { return .Some(area) } }
+    let k = r.visits.len()
+    while k > 0 {
+        k -= 1
+        if region_node(d, r.visits[k].area) is .Some(_) { return .Some(r.visits[k].area) }
+    }
+    .None
+}
+
+namespace ui
+
+/// Makes the target container a region, which `Cmds.focus_in` and `View.focus_within` know as `id`. Regions can be in
+/// regions. Give it an `id` that stays the same wherever it is drawn. Call it first in the container or right after it,
+/// since in between the target is what was drawn last.
+pub fn View.focus_region<Msg>(mut v: ui.View<Msg>, id: ui.Id) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, area: .Some(id), flags: 0u8, value_at: 0u32, value_len: 0u32 })
+    v.memo_edit(node.to_u64())
+}
+
+/// Makes the target control the one that its region gives the keyboard to first. On a container that is the first
+/// control in it, and on a region in a region what that one chooses.
+pub fn View.main_stop<Msg>(mut v: ui.View<Msg>) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, main_stop: true, flags: 0u8, value_at: 0u32, value_len: 0u32 })
+    v.memo_edit(node.to_u64())
+}
+
+/// Whether a key moved the keyboard to where it is now, and no click since. A control gets its ring by itself: this is for
+/// what shows the same for a whole region.
+pub fn View.focus_moved_by_keys<Msg>(mut v: ui.View<Msg>) -> bool { reads(mut v).moved_by is .Keys }

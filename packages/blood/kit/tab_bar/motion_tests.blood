@@ -37,7 +37,7 @@ impl ui.App<FuzzMsg> for FuzzPage {
         match msg.clone() {
             .Drag(m) => s.drag.on(m.clone(), mut c)
             .Strip(m) => match s.strip.on(mut s.drag, m.clone(), mut c) {
-                .Some(.Select(id)) => s.selected = id
+                .Some(.Select(id) | .Open(id)) => s.selected = id
                 .Some(.Close(id)) => s.close(id)
                 .Some(.Move { id, to }) => if s.tabs.find_index({ t => t.id == id }) is .Some(i) {
                     kit.reorder.move_item(mut s.tabs, i, to)

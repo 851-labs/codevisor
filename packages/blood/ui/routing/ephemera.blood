@@ -152,6 +152,9 @@ pub struct Ephemera {
     /// and reattached key cannot inherit focus while it is offscreen.
     focus_owner: Option<ui.authority.Owner> = .None
     pointer_focus: bool = false
+    /// What the person used last, and what moved the keyboard to `focus`.
+    hand: ui.engine.LastInput = .Pointer
+    moved_by: ui.engine.LastInput = .Pointer
     /// When the pointer went down last.
     press_since: u64 = 0
     /// The control a key pressed, and when it lets go.
@@ -344,6 +347,7 @@ pub fn Ephemera.focus_to(mut e: ui.engine.Ephemera, id: ui.Id) -> bool {
         e.focus_owner = .None
         e.declared_selection = .None
         e.deferred_selection = .None
+        e.moved_by = e.hand
     }
     e.pointer_focus = false
     e.focus = id

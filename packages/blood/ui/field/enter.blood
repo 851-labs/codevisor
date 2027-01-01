@@ -11,6 +11,8 @@ enum FieldEntry {
     Kept
     /// What had taken the keyboard closed. The field has the selection from before.
     Back
+    /// Its region got the keyboard. The field has the selection from before, and no ring if that was for a click.
+    Region
     /// With the pointer, which then places the caret itself.
     Pressed
 }
@@ -22,7 +24,7 @@ fn entry_selection<Msg>(w: ui.Scene<Msg>, f: FieldBinding, entry: FieldEntry) ->
         .All => all
         .Asked => if f.selection.is_empty() { all } else { f.selection }
         .Pressed | .Kept => f.selection
-        .Back => {
+        .Back | .Region => {
             for old in w.eph.left {
                 if old is .Some(s) && s.field == f.id {
                     return ui.doc.Selection { anchor: s.anchor.to_u64(), caret: s.head.to_u64() }
@@ -53,6 +55,7 @@ fn ask_focus<Msg>(mut w: ui.Scene<Msg>, key: ui.Id, entry: FieldEntry) {
     if focus_waits(mut w, key, entry) { return }
     ui.clear_pending_focus(mut w)
     if key.is_none() {
+        if !(entry is .Region) { w.regions.release() }
         if ui.focus_button(mut w.eph, key) { w.pending = w.pending.join(.Paint) }
         return
     }
@@ -94,7 +97,7 @@ struct FocusWait {
 fn focus_waiting<Msg>(w: ui.Scene<Msg>) -> bool { w.pending_focus is .Some(_) || !w.focus_wait.key.is_none() }
 
 @budget(max_heap_allocs: 0)
-priv fn focus_target<Msg>(w: ui.Scene<Msg>, key: ui.Id) -> Option<ui.authority.Target> {
+fn focus_target<Msg>(w: ui.Scene<Msg>, key: ui.Id) -> Option<ui.authority.Target> {
     let r = w.authority.right(key.bits)?
     let takes = r.target.action == Action.Press.to_u32() || r.target.action == Action.Field.to_u32()
     if r.enabled && r.target.window == w.routing.window && takes { .Some(r.target) } else { .None }
@@ -105,7 +108,10 @@ priv fn focus_target<Msg>(w: ui.Scene<Msg>, key: ui.Id) -> Option<ui.authority.T
 fn find_waited_focus<Msg>(mut w: ui.Scene<Msg>) {
     let key = w.focus_wait.key
     if key.is_none() { return }
-    let .Some(target) = focus_target(w, key) else { return }
+    let .Some(target) = focus_target(w, key) else {
+        if w.focus_entry is .Back { give_back_to_region(mut w, key) }
+        return
+    }
     w.focus_wait.key = ui.NO_KEY
     if w.eph.focus.is_none() { w.pending_focus = .Some(target) }
 }
@@ -121,6 +127,9 @@ fn tick_focus_wait<Msg>(mut w: ui.Scene<Msg>) {
     if !focus_waiting(w) { return }
     match w.focus_wait.until {
         .None => w.focus_wait.until = .Some(w.now_ns + FOCUS_WAIT_NS)
-        .Some(end) => if w.now_ns >= end { ui.clear_pending_focus(mut w) }
+        .Some(end) => if w.now_ns >= end {
+            ui.clear_pending_focus(mut w)
+            if w.eph.focus.is_none() { stop_waiting(mut w) }
+        }
     }
 }

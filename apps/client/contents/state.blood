@@ -56,19 +56,6 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .Browser { .. } | .Simulator { .. } => .Placeholder(content.clone())
     }
 }
-/// What a person types into or goes through in it, when it has been on screen.
-pub fn State.surface(s: State) -> Option<ui.Id> {
-    let id = match s {
-        .Side(part) => part.surface()
-        .Picker(part) => part.surface_id()
-        .Desktop(_) => return .None
-        .Chat(part) => part.surface_id(), .Shell(part) => part.surface_id(), .Editor(part) => part.surface_id()
-        .Simulator(part) => part.surface_id()
-        .Review(part) => part.surface_id()
-        .NewTab(part) => part.surface_id(), .Placeholder(_) => return .None
-    }
-    if id.is_none() { .None } else { .Some(id) }
-}
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
         .Editor(part) => return client.icons.for_file(part.path())

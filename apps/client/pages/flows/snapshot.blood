@@ -96,7 +96,7 @@ pub fn State.navigate(
             s.card(key, pane, .Raise, mut cmds)
         }
         s.refresh_strip()
-        s.enter(mut cmds)
+        s.go_to_pane(i, pane, mut cmds)
         return true
     }
     false

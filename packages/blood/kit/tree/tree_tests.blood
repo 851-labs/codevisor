@@ -129,7 +129,7 @@ impl ui.App<PageMsg> for Page {
                         let _ = s.carry.take_dropped()
                         s.said.push("drop ${to ?? "top"}")
                     }
-                    .Some(.Opened { id, is_permanent: keep }) => s.said.push(if keep { "keep $id" } else { "open $id" })
+                    .Some(.Opened { id, how }) => s.said.push(if how is .Keep { "keep $id" } else { "open $id" })
                     .Some(.Load(id)) => s.said.push("load $id")
                     .Some(.Renamed { id, name }) => s.said.push("$id is $name")
                     .Some(.Created { parent, name, .. }) => s.said.push("make $name in ${parent ?? "top"}")

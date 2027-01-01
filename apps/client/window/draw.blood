@@ -87,6 +87,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         return
     }
     if !s.panes.is_window_width(w) { v.tell_first(.Resized(w)) }
+    s.watch_region(mut v)
     let f = s.panes.frame(w, p, mut v)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
@@ -131,6 +132,8 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             s.panes.draw_dividers(f, ui.Size { w, h }, p, mut v)
         }
         v.stack("bar", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            v.focus_region(Region.Toolbar.id())
+            v.arrow_keys()
             s.draw_toolbar(f, w, p, mut v)
         }
         s.draw_drawer(f, ui.Size { w, h }, p, mut v)
@@ -173,7 +176,10 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.scope("preview", { (move m: client.preview.Msg) -> Msg => .Preview(move m) }) { mut v =>
                 s.preview.draw(ui.Size { w, h }, p, mut v)
             }
-        } else { kit.tooltip_layer(mut v, s.overlays.tooltips, p) { move m => .Tooltip(move m) } }
+        } else {
+            kit.tooltip_layer(mut v, s.overlays.tooltips, p) { move m => .Tooltip(move m) }
+            if !(s.commands.keyboard is .Page) { v.key(.Escape, ui.Mods {}, .Leave) }
+        }
     }
 }
 /// What lies over the page, and over the settings as well.
@@ -199,6 +205,7 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
 }
 /// The sidebar `w` wide, on its material. While it slides, it goes along with its right edge.
 priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.focus_region(Region.Sidebar.id())
     v.material("material", .Sidebar, ui.CornerRadii {})
     v.row("slide", ui.Box { h: .Fill, justify: .End }) { mut v =>
         v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
@@ -222,6 +229,7 @@ priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.V
     }
 }
 priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.focus_region(Region.Inspector.id())
     v.material("material", .Sidebar, ui.CornerRadii {})
     let .Workspace(id) = s.shown else { return }
     let .Some(workspace) = s.known.workspace(id) else { return }
@@ -241,6 +249,7 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
 }
 /// The page under the toolbar.
 priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.focus_region(Region.Page.id())
     let room = ui.Rect.new(0.0, kit.TOOLBAR_HEIGHT, size.w, std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0))
     if s.shows_feed() {
         // Its posts go on under the bar.
@@ -263,7 +272,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             }
         } else if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
-            v.scope("page", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
+            v.scope(id.text, { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
                 s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
         } else {
@@ -283,25 +292,28 @@ priv fn State.draw_drawer(s: State, f: client.panes.Frame, size: ui.Size, p: kit
     let slide = p.scaled_motion(kit.PANEL_RESIZE)
     let left = v.spring("sidebar drawer", if has_sidebar { 1.0 } else { 0.0 }, slide)
     let right = v.spring("inspector drawer", if has_inspector { 1.0 } else { 0.0 }, slide)
-    if left <= 0.0 && right <= 0.0 { return }
+    if left <= 0.0 && right <= 0.0 && !has_sidebar && !has_inspector { return }
     v.stack("drawers", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         if has_sidebar || has_inspector {
             v.key(.Escape, ui.Mods {}, .Panes(.CloseDrawer))
             kit.place(mut v, "beside", ui.Rect.new(0.0, 0.0, size.w, size.h)) { mut v =>
                 kit.invisible_button(mut v, "Close", size.w, size.h, p, .Panes(.CloseDrawer))
+                // Escape does it for the keyboard.
+                v.skip_tab()
             }
         }
         let panel = ui.Style {
             bg: .Some(p.window_background), clip_children: true, shadow_blur: 24.0, shadow_dy: 4.0, shadow_alpha: 0.3
         }
-        if left > 0.0 {
+        // From the first frame on, so that the keyboard can go there.
+        if left > 0.0 || has_sidebar {
             let at = ui.Rect.new((left - 1.0) * f.sidebar, 0.0, f.sidebar, size.h)
             kit.place_styled(mut v, "sidebar", at, panel) { mut v =>
                 s.draw_sidebar(f.sidebar, size.h, p, mut v)
                 s.draw_drawer_button(.ToggleSidebar, .ShowSidebar, f.sidebar, p, mut v)
             }
         }
-        if right > 0.0 {
+        if right > 0.0 || has_inspector {
             let at = ui.Rect.new(size.w - right * f.inspector, 0.0, f.inspector, size.h)
             kit.place_styled(mut v, "inspector", at, panel) { mut v =>
                 s.draw_inspector(f.inspector, p, mut v)

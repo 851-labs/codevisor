@@ -1,0 +1,164 @@
+/// Where Tab and the arrow keys take the keyboard. Both also reach what a scroll view has scrolled away, and bring it
+/// into sight.
+namespace ui.engine
+
+/// Whether only scroll views keep `node` out of sight, so that scrolling can show it.
+@budget(max_heap_allocs: 0)
+priv fn can_scroll_to(d: Decl, s: Shown, node: u64) -> bool {
+    if node >= s.live_row_len() || s.id[node] != d.id[node] || !(s.alpha[node] > 0.0) { return false }
+    let seen = s.presented[node]
+    let scrolls = false
+    loop (p: u32 = d.parent[node]) {
+        if !(seen.w > 0.0 && seen.h > 0.0) { break false }
+        if p == ui.NO_NODE { break scrolls && seen.x < s.viewport_w && seen.y < s.viewport_h && seen.x + seen.w > 0.0 && seen.y + seen.h > 0.0 }
+        let i = p.to_u64()
+        if d.kind[i] is .Scroll {
+            // All of its content can come to where it shows some of it.
+            seen = s.presented[i]
+            scrolls = true
+        } else if d.clips_children(i) || s.style[i].clip_children {
+            seen = clip_to(s.presented[i], seen)
+        }
+        continue(d.parent[i])
+    }
+}
+
+/// Whether Tab stops at a control: always, or only with Keyboard Navigation.
+@derive(Copy, Eq)
+priv enum Stop { Never, WithNavigation, Always }
+
+@budget(max_heap_allocs: 0)
+priv fn stop_at<Msg>(w: ui.Scene<Msg>, node: u64) -> Stop {
+    let d = w.slab.v.decl
+    let id = d.id[node]
+    if id.is_none() || !is_clickable(d, node, d.kind[node]) { return .Never }
+    for t in w.routing.displayed.tabs {
+        if t.target.owner.key != id.bits { continue }
+        let p = ui.authority.Pick { stamp: w.latch.routes().stamp, target: t.target }
+        if ui.authority.admit(w.authority, p) is .None { return .Never }
+        return if t.always { .Always } else { .WithNavigation }
+    }
+    let .Some(target) = focus_target(w, id) else { return .Never }
+    if skips_tab(d, node.to_u32()) || w.routing.displayed.is_occluded(id) || !can_scroll_to(d, w.slab.shown, node) { return .Never }
+    if target.action == Action.Field.to_u32() || always_tab(d, node.to_u32()) { .Always } else { .WithNavigation }
+}
+
+/// Where the keyboard is in the page: at a control, or at the start of a region that waits for one.
+@budget(max_heap_allocs: 0)
+priv fn holder_node<Msg>(w: ui.Scene<Msg>) -> Option<u32> {
+    if !w.eph.focus.is_none() { return w.slab.v.decl.find(w.eph.focus) }
+    if w.regions.holder is .Some(.Region(area)) { region_node(w.slab.v.decl, area) } else { .None }
+}
+
+/// The control after or before the one with the keyboard, around the ends. Without Keyboard Navigation only text and
+/// lists.
+@budget(max_heap_allocs: 0)
+fn next_stop<Msg>(w: ui.Scene<Msg>, reverse: bool) -> ui.Id {
+    let n = w.slab.v.decl.len()
+    if n == 0 { return ui.Id.none() }
+    let start = match holder_node(w) { .Some(node) => node.to_u64(), .None => if reverse { 0u64 } else { n - 1 } }
+    for k in 1..n + 1 {
+        let i = if reverse { (start + n - k) % n } else { (start + k) % n }
+        let goes = match stop_at(w, i) { .Never => false, .WithNavigation => w.slab.v.look.keyboard_navigation, .Always => true }
+        if goes { return w.slab.v.decl.id[i] }
+    }
+    ui.Id.none()
+}
+
+/// Moves the keyboard to `to` for a key, and shows it.
+fn move_to_stop<Msg>(mut w: ui.Scene<Msg>, to: ui.Id) -> FrameKind {
+    let moved = ui.focus_button(mut w.eph, to)
+    let field_moved = place_field_focus(mut w, to, .All)
+    let revealed = moved && scroll_to(mut w, to, .Reveal, true)
+    ui.paint_if(moved || field_moved || revealed)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn has_arrow_keys(d: Decl, node: u32) -> bool {
+    let i = first_mark(d, node)
+    while i < d.marks.len() && d.marks[i].node == node {
+        if d.marks[i].arrow_keys { return true }
+        i += 1
+    }
+    false
+}
+
+/// Moves the keyboard to the control on that side, in the groups of `View.arrow_keys` around it from the inside out.
+/// None when there is no group, or nothing on that side.
+fn arrow_key<Msg>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> Option<FrameKind> {
+    if !(key is .Left | .Right | .Up | .Down) || mods.shift || mods.cmd || mods.ctrl || mods.opt { return .None }
+    // In text they move the caret, and only up and down lead out of a line.
+    if key is .Left | .Right && focused_single_field(w) is .Some(_) { return .None }
+    let to = arrow_target(w, key)?
+    .Some(move_to_stop(mut w, to))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn arrow_target<Msg>(w: ui.Scene<Msg>, key: ui.KeyIn) -> Option<ui.Id> {
+    if w.eph.focus.is_none() { return .None }
+    let node = w.slab.v.decl.find(w.eph.focus)?
+    loop (group: u32 = w.slab.v.decl.parent[node.to_u64()]) {
+        if group == ui.NO_NODE { break .None }
+        if has_arrow_keys(w.slab.v.decl, group) && nearest_stop(w, group, node.to_u64(), key) is .Some(id) { break .Some(id) }
+        continue(w.slab.v.decl.parent[group.to_u64()])
+    }
+}
+
+/// How much of the two is at the same height: more than half of the lower one, and they are in one line.
+@budget(max_heap_allocs: 0)
+priv fn in_line(a: ui.Rect, b: ui.Rect) -> bool {
+    let shared = std.f32.min(a.y + a.h, b.y + b.h) - std.f32.max(a.y, b.y)
+    shared > std.f32.min(a.h, b.h) * 0.5
+}
+
+/// The space between two along one side, and 0 where they overlap.
+@budget(max_heap_allocs: 0)
+priv fn gap(a_from: f32, a_len: f32, b_from: f32, b_len: f32) -> f32 {
+    std.f32.max(0.0, std.f32.max(a_from - (b_from + b_len), b_from - (a_from + a_len)))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn nearest_stop<Msg>(w: ui.Scene<Msg>, group: u32, node: u64, key: ui.KeyIn) -> Option<ui.Id> {
+    let d = w.slab.v.decl
+    let boxes = w.slab.shown.presented
+    if node >= boxes.len() { return .None }
+    let from = boxes[node]
+    let (sideways, ahead) = (key is .Left | .Right, key is .Right | .Down)
+    // Up and down first find the next line, then what is nearest in it.
+    let line = from
+    if !sideways {
+        let least = std.f32.INFINITY
+        for i in group.to_u64() + 1..d.end[group.to_u64()].to_u64() {
+            if i == node || i >= boxes.len() || in_line(from, boxes[i]) || (boxes[i].y > from.y) != ahead { continue }
+            let away = gap(from.y, from.h, boxes[i].y, boxes[i].h)
+            if away >= least || stop_at(w, i) is .Never { continue }
+            least = away
+            line = boxes[i]
+        }
+        if least == std.f32.INFINITY { return .None }
+    }
+    let best = Option<ui.Id>.None
+    let (least, offset) = (std.f32.INFINITY, std.f32.INFINITY)
+    for i in group.to_u64() + 1..d.end[group.to_u64()].to_u64() {
+        if i == node || i >= boxes.len() || !in_line(line, boxes[i]) { continue }
+        let to = boxes[i]
+        if sideways && (to.x + to.w / 2.0 > from.x + from.w / 2.0) != ahead { continue }
+        let away = gap(from.x, from.w, to.x, to.w)
+        let aside = (to.x - from.x).abs()
+        if away > least || (away == least && aside >= offset) || stop_at(w, i) is .Never { continue }
+        least = away
+        offset = aside
+        best = .Some(d.id[i])
+    }
+    best
+}
+
+namespace ui
+
+/// Lets the arrow keys move between the controls in the target container, each to the nearest one on that side: for a
+/// form, or buttons beside each other. What a control does with an arrow key itself comes first.
+pub fn View.arrow_keys<Msg>(mut v: ui.View<Msg>) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, arrow_keys: true, flags: 0u8, value_at: 0u32, value_len: 0u32 })
+    v.memo_edit(node.to_u64())
+}

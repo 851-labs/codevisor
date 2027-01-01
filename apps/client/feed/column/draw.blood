@@ -79,6 +79,7 @@ pub fn Column.close<M>(
         input(move e)
     }
     v.always_tab()
+    v.main_stop()
     let zone = ui.Rect.new(0.0, c.room.bar, c.room.w, c.room.h - c.room.bar)
     let always = v.scrollers_take_room
     if c.scroll.vertical_scroller(zone, c.scroll.content_len, offset, v.now_ns, always) is .Some(k) {

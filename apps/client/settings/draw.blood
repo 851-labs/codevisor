@@ -10,9 +10,13 @@ priv const PAGE_PADDING: f32 = 20.0
 priv const PAGE_TOP: f32 = PAGE_PADDING
 priv const PAGE_BOTTOM: f32 = 28.0
 
+/// A dialog over the settings gives the keyboard back to what had it in here.
+pub fn region_id() -> ui.Id { ui.key("settings") }
+
 /// In all of `size`.
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     v.stack("settings", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        v.focus_region(region_id())
         v.describe_name("Settings")
         let panes = v.scope_id().child("panes")
         let ids = Ids {

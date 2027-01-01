@@ -59,6 +59,10 @@ pub enum Msg {
     Native(kit.NativeMsg)
     /// How wide the window is drawn.
     Resized(f32)
+    /// The keyboard is in another region.
+    Went(Region)
+    /// Escape, when nothing in the region had a use for it.
+    Leave
     SetAppearance(ui.Appearance), ToggleHud
     Settings(client.settings.Msg)
     /// Opens the settings at a row, from anywhere in the app.
@@ -171,33 +175,25 @@ priv fn State.ensure_page(mut s: State, id: client.workspaces.WorkspaceId) -> Op
 fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     s.history.restore = .Idle
     s.shell.requested = .None
-    if s.shown != what {
-        if s.page_index() is .Some(i) { s.pages[i].cancel_entry() }
-        s.inspector.change_workspace()
-    }
+    if s.shown != what { s.inspector.change_workspace() }
     s.shown = move what
     if s.page_index() is .Some(i) { s.pages[i].observe_children(s.known.workspaces) }
     s.panes.show_page(s.shown is .Workspace(_))
     s.sidebar.select(s.known, s.shown, now)
 }
-priv fn State.handle_tab(
+priv fn State.edit_tab(
     mut s: State, tab: client.sidebar.Tab, move action: client.sidebar.TabAction, mut cmds: ui.Cmds<Msg>
 ) {
-    let now = cmds.now()
-    if action is .Open {
-        s.open(tab.workspace, now)
-        if s.shown != .Workspace(tab.workspace.clone()) { return }
-        s.sidebar.select_tab(tab, now)
-    } else { let _ = s.ensure_page(tab.workspace) ?? return }
+    let _ = s.ensure_page(tab.workspace) ?? return
     let change: client.pages.TabAction = match move action {
-        .Open => .Select(tab.id.clone()), .Close => .Close(tab.id.clone())
+        .Close => .Close(tab.id.clone())
         .Rename(title) => .Rename { id: tab.id.clone(), title: move title }
         .Move(to) => .Move { id: tab.id.clone(), to }
     }
     s.handle(.Page(tab.workspace.clone(), .Tab(move change)), mut cmds)
 }
 fn State.step_sidebar(mut s: State, back: bool, workspaces: bool, mut cmds: ui.Cmds<Msg>) {
-    if move s.sidebar.step(s.shown, back, workspaces) is .Some(target) { s.visit(move target, mut cmds) }
+    if move s.sidebar.step(s.shown, back, workspaces) is .Some(target) { s.visit(.Show(move target), mut cmds) }
 }
 
 pub fn Msg.files() -> Msg { .Inspector(.Show(.Files)) }
@@ -234,7 +230,6 @@ pub fn State.open_initial_workspace(mut s: State) {
     let .Some(id) = s.shell.requested else { return }
     if s.known.workspace(id) is .Some(_) {
         s.open(id.clone(), 0)
-        if s.page_index() is .Some(i) { s.pages[i].await_entry() }
     }
 }
 
@@ -284,13 +279,14 @@ pub fn Msg.gallery_links() -> Msg { .Inspector(.Show(.Links)) }
 fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move target {
-        .Archived(id) => {
-            if client.sidebar.archived(s.known, id) is .Some(w) && s.sidebar.preview_tab(w, .None) {
+        .Show(.Row(to)) | .GoIn(.Row(to)) => match to {
+            .NewChat => s.show(.NewChat, now), .Feed => s.show(.Feed, now), .Workspace(id) => s.open(id, now)
+            .Archived(id) => if client.sidebar.archived(s.known, id) is .Some(w) && s.sidebar.preview_tab(w, .None) {
                 s.side = .Code
-                s.show(.Archived(move id), now)
+                s.show(.Archived(id.clone()), now)
             }
         }
-        .ArchivedTab(tab) => {
+        .Show(.ArchivedTab(tab)) | .GoIn(.ArchivedTab(tab)) => {
             if client.sidebar.archived(s.known, tab.workspace) is .Some(w)
                 && s.sidebar.preview_tab(w, .Some(tab.id.clone())) {
                 s.side = .Code
@@ -308,12 +304,15 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
                 if s.shown == .Workspace(change.workspace.clone()) { s.show(.NewChat, now) }
             }
         }
+        .Show(.Tab(tab)) | .GoIn(.Tab(tab)) => {
+            s.open(tab.workspace, now)
+            if s.shown != .Workspace(tab.workspace.clone()) { return }
+            s.sidebar.select_tab(tab, now)
+            s.handle(.Page(tab.workspace.clone(), .Tab(.Select(tab.id.clone()))), mut cmds)
+        }
         .Disclosures => s.remember_groups()
         .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
         .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
-        .NewChat => s.show(.NewChat, now)
-        .Feed => s.show(.Feed, now)
-        .Open(id) => s.open(id, now)
         .NewTab(id) => {
             s.open(id, now)
             if s.shown == .Workspace(id.clone()) && s.page_index() is .Some(i) { s.run_in_page(i, .NewTab, mut cmds) }
@@ -324,6 +323,6 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
                 s.handle(.Page(tab.workspace.clone(), .MoveTabIntoSplit(tab.id.clone(), side)), mut cmds)
             }
         }
-        .Tab(tab, action) => s.handle_tab(tab, move action, mut cmds)
+        .Tab(tab, action) => s.edit_tab(tab, move action, mut cmds)
     }
 }

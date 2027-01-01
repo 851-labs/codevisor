@@ -55,7 +55,7 @@ pub struct Rows {
 }
 
 /// `Beside`: a double click with Command, for something that opens in a tab.
-@derive(Copy, Eq) pub enum InputSource { Pointer, Keyboard, PointerWithCommand }
+@derive(Copy, Eq) pub enum InputSource { Pointer, Keyboard, Space, PointerWithCommand }
 
 pub enum RowsMsg {
     /// Draw saw a new size or setting.
@@ -397,7 +397,7 @@ priv fn Rows.on_key(
         .Space => {
             if r.type_ahead.is_active(now) { return r.type_ahead(" ", now, row_info, starts) }
             if r.selection.focused_row() is .Some(i) && row_info(i).is_selectable {
-                return .Some(.Opened { row: i, source: .Keyboard })
+                return .Some(.Opened { row: i, source: .Space })
             }
         }
         .Char { ch } => if ch == SELECT_ALL && mods.cmd && r.selection.allows_multiple {

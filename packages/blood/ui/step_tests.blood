@@ -752,7 +752,8 @@ test "Shift+Tab wraps cleanly across hidden/disabled subtrees, recovers when foc
     w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Tab, mods: shift }, wrap_focus_app_draw, wrap_focus_app_on)
     assert w.eph.focus == b3
 
-    // Focus b2, then disable its parent subtree: Shift+Tab wraps to last enabled (b3), Tab to first (b1).
+    // Focus b2, then disable its parent subtree: Shift+Tab wraps to last enabled (b3). From a control that is disabled
+    // but still has the focus, Tab goes on to the one after it (b3).
     let _ = w.eph.focus_to(b2)
     ui.dispatch_with(mut w, mut app, WrapFocusMsg.ToggleMid, wrap_focus_app_draw, wrap_focus_app_on)
     let _ = w.step_with(app, mut sh, ui.OutlineText {}, wrap_focus_app_draw)
@@ -760,7 +761,7 @@ test "Shift+Tab wraps cleanly across hidden/disabled subtrees, recovers when foc
     assert w.eph.focus == b3
     let _ = w.eph.focus_to(b2)
     w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Tab }, wrap_focus_app_draw, wrap_focus_app_on)
-    assert w.eph.focus == b1
+    assert w.eph.focus == b3
 
     // Warm Shift+Tab / Tab cycle allocates nothing.
     let a0 = std.perf.heap_allocs()

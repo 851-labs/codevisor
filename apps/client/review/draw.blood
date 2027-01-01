@@ -32,6 +32,7 @@ pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit
     let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S }
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad }
     v.row("options", bar) { mut v =>
+        v.arrow_keys()
         let note = kit.field_id(v.scope_id().child("note"))
         if s.note != note { v.tell_first(.Note(note)) }
         if s.draft is .Some(c) {
@@ -107,6 +108,7 @@ pub fn State.draw(
                     let b = s.block(r.row)
                     s.draw_row(files[b.file], b, r, viewed_key, p, mut v)
                 }
+                v.main_stop()
                 if s.rows.row_at(0.0, v.now_ns) is .Some(row) {
                     let i = s.block(row).file
                     if s.rows.top(s.files[i].start, v.now_ns) < 0.0 {
@@ -163,6 +165,8 @@ priv fn State.header(
         s.tool("eye", label, eye, viewed_key, .Mark(i), p, mut v)
     }
 }
+/// What a screen reader says for a line of code.
+priv fn spoken(line: str) -> view str from { line } { if line.trim().is_empty() { "Blank line" } else { line } }
 priv fn State.draw_row(
     s: State, f: client.workspaces.Change, b: Block, r: kit.list.RowView, viewed_key: str
     p: kit.Palette, mut v: ui.View<Msg>
@@ -211,7 +215,7 @@ priv fn State.draw_row(
             match h.body {
                 .Context(words) => {
                     let line = words[r.row - b.start]
-                    r.describe(mut v, line, "")
+                    r.describe(mut v, spoken(line), "")
                     old.mark = .None
                     new.mark = .None
                     if s.layout is .Split { s.cell(old, f, line, "", p, mut v) }
@@ -220,12 +224,12 @@ priv fn State.draw_row(
                 .Replace { removed, added } => {
                     if pair.before is .Some(n) {
                         let i = n - h.old
-                        r.describe(mut v, removed[i], "Removed")
+                        r.describe(mut v, spoken(removed[i]), "Removed")
                         s.cell(old, f, removed[i], if i < added.len() { added[i] } else { "" }, p, mut v)
                     }
                     if pair.after is .Some(n) {
                         let i = n - h.new
-                        r.describe(mut v, added[i], "Added")
+                        r.describe(mut v, spoken(added[i]), "Added")
                         s.cell(new, f, added[i], if i < removed.len() { removed[i] } else { "" }, p, mut v)
                     }
                 }

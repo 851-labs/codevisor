@@ -53,7 +53,56 @@ pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
         s.groups.refresh()
     }
 }
-fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
+/// The menu of a row, or of the list where no row is.
+fn State.open_menu(s: State, key: Option<str>, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
+    let menu = ui.Menu.new<Msg>()
+    if key is .Some(row) && s.tab_under(row, true) is .Some(tab) {
+        if archived(known, tab.workspace) is .Some(w) && !s.busy(w.id) {
+            menu.item("Restore Workspace", .Edit(edit(w, .Restore)))
+            cmds.context_menu_at(s.list.menu_id(key), move menu)
+        }
+        return
+    }
+    if key is .Some(row) && Selection.of_row(row) is .Some(.Archived(id)) {
+        if archived(known, id) is .Some(w) && !s.busy(id) {
+            menu.item("Restore", .Edit(edit(w, .Restore)))
+            cmds.context_menu_at(s.list.menu_id(key), move menu)
+        }
+        return
+    }
+    if key is .Some(row) && s.tab(row) is .Some(tab) {
+        s.tab_menu(row, tab, mut menu)
+        cmds.context_menu_at(s.list.menu_id(key), move menu)
+        return
+    }
+    if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
+        menu.item("New Tab", .NewTab(id.clone()))
+        if known.workspace(id) is .Some(w) && !s.busy(id) {
+            for t in w.tabs {
+                if t.content is .Chat { id: chat, attention: .None }
+                    && (w.main_chat.is_none() || w.main_chat == .Some(chat.clone())) {
+                    menu.item("Mark as Unread", .Edit(edit(w, .Unread(chat.clone()))))
+                    break
+                }
+            }
+            menu.item("Rename…", .RenameRow(row.clone()))
+            if !s.family.quiet.contains(id) { s.move_menu(row, mut menu) }
+            menu.item("Archive", .Edit(edit(w, .Archive)))
+        }
+    }
+    if key is .Some(row) && s.list.item(row) is .Some(h) && h.role is .Group && h.can_move {
+        if !h.actions.is_empty() { menu.item("New Chat", .StartIn(row.clone())) }
+        s.move_menu(row, mut menu)
+    }
+    s.filing_menu(key, mut menu)
+    s.properties(mut menu)
+    for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {
+        menu.item("Group by $title", .Group(mode))
+        menu.checked(s.choice == mode)
+    }
+    cmds.context_menu_at(s.list.menu_id(key), move menu)
+}
+priv fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
     if !(s.groups.sync is .Ready) { return }
     let pinned = client.filing.PINNED
     if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {

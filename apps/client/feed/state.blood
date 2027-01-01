@@ -4,8 +4,6 @@ namespace client.feed
 pub enum Msg {
     Column(column.Msg)
     Key(ui.KeyIn), Letter(str)
-    /// Somebody came here with a key, so the posts get the keyboard.
-    TakeKeyboard
     /// Something pressed in a post, by the key of its row.
     Post(u64, post.Action)
     Pointer(Pointer)
@@ -39,11 +37,7 @@ struct Page { place: Place, list: List }
 @derive(Copy, Eq, Show) enum Reading { Latest, Since(i64) }
 
 /// Whether the page shows in the window.
-@derive(Copy, Eq) enum Presence {
-    Away, Shown
-    /// It shows, and gets the keyboard as soon as it is drawn.
-    Arriving
-}
+@derive(Copy, Eq) enum Presence { Away, Shown }
 
 /// A web page that the person wants to see in their browser.
 @derive(Eq) enum WebPage { None, Wanted(str), Opening(core.RequestId, str) }

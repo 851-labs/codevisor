@@ -12,6 +12,10 @@ pub fn toolbar_title<Msg>(mut v: ui.View<Msg>, key: str, title: str, x: f32, w: 
     place(mut v, key, ui.Rect.new(x, y, w, line)) { mut v =>
         v.text_box("title", words, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
         v.describe_heading(1)
-        match move menu { .Some(m) => v.on_menu(move m), .None => {} }
+        if move menu is .Some(m) {
+            v.on_menu(move m)
+            // The keyboard reaches what is in it where it also is, such as in the menu of a row.
+            v.skip_tab()
+        }
     }
 }

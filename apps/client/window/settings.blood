@@ -57,7 +57,10 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
     let links: Vec<client.settings.places.Link> = []
     for one in move out {
         match move one {
-            .Close => s.settings = .None
+            .Close => {
+                s.settings = .None
+                s.go_to(s.commands.keyboard, mut cmds)
+            }
             .Page(.Voice(action)) => s.voice_choice(move action)
             .Page(.Choose(setting, value)) => s.choose(setting, move value)
             .Page(.Retry(setting)) => {

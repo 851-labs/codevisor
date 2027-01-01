@@ -1,0 +1,86 @@
+/// The keys of every command. docs/KEYBOARD.md says why they are these.
+namespace client.window
+
+/// Its keys, and others in a shell.
+fn Command.mac_keys(c: Command) -> (str, str) {
+    let usual = match c {
+        .Back => "cmd+[", .Forward => "cmd+]"
+        .PreviousRow => "shift+cmd+[", .NextRow => "shift+cmd+]"
+        .NewBot => "", .ArchiveBot | .ArchiveWorkspace => "shift+cmd+a"
+        .Bots => "opt+cmd+left", .Code => "opt+cmd+right", .Feed => "shift+cmd+h"
+        .NewProject | .CloseTab => "", .Reopen => "shift+cmd+t"
+        .Tab1 => "cmd+1", .Tab2 => "cmd+2", .Tab3 => "cmd+3"
+        .Tab4 => "cmd+4", .Tab5 => "cmd+5", .Tab6 => "cmd+6"
+        .Tab7 => "cmd+7", .Tab8 => "cmd+8", .Tab9 => "cmd+9"
+        .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
+        .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
+        .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
+        .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "ctrl+tab", .PreviousTab => "shift+ctrl+tab"
+        .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"
+        .AddToChat => "cmd+l"
+        .FindChat => "cmd+f", .FindNext => "cmd+g", .FindPrevious => "shift+cmd+g"
+        .NextRegion => "f6", .PreviousRegion => "shift+f6", .FocusLeft => "ctrl+cmd+left"
+        .FocusRight => "ctrl+cmd+right", .FocusUp => "ctrl+cmd+up", .FocusDown => "ctrl+cmd+down"
+        .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
+        .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
+        .Previous => "ctrl+up", .Next => "ctrl+down", .Viewed => "shift+cmd+v", .Comment => "shift+cmd+l"
+        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ""
+        .Settings => "cmd+,", .Quit => "cmd+q"
+    }
+    (usual, if c is .ShowFind { "cmd+f" } else { "" })
+}
+/// Command is Control on a PC (`ui.Mods`), which a shell gives to its program. So most have Shift beside it there. The
+/// key with the logo belongs to the desktop, and so do Control and Option with the arrows.
+fn Command.pc_keys(c: Command) -> (str, str) {
+    match c {
+        .Back => ("cmd+[", "cmd+["), .Forward => ("cmd+]", "cmd+]")
+        .PreviousRow => ("shift+cmd+[", "shift+cmd+["), .NextRow => ("shift+cmd+]", "shift+cmd+]")
+        .NewBot => ("", ""), .ArchiveBot | .ArchiveWorkspace => ("shift+cmd+a", "")
+        .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
+        .Feed => ("shift+cmd+h", "shift+cmd+h")
+        .NewProject | .CloseTab => ("", ""), .Reopen => ("shift+cmd+r", "shift+cmd+r")
+        .Tab1 => ("cmd+1", "shift+cmd+1"), .Tab2 => ("cmd+2", "shift+cmd+2"), .Tab3 => ("cmd+3", "shift+cmd+3")
+        .Tab4 => ("cmd+4", "shift+cmd+4"), .Tab5 => ("cmd+5", "shift+cmd+5"), .Tab6 => ("cmd+6", "shift+cmd+6")
+        .Tab7 => ("cmd+7", "shift+cmd+7"), .Tab8 => ("cmd+8", "shift+cmd+8"), .Tab9 => ("cmd+9", "shift+cmd+9")
+        .NewChat => ("cmd+n", "shift+cmd+n"), .NewTab => ("cmd+t", "shift+cmd+t")
+        // Not Control-Shift-W for the window, which closes only the shell in one.
+        .Close => ("cmd+w", "shift+cmd+w"), .CloseWindow => ("opt+f4", "opt+f4")
+        .ShowCommands => ("cmd+k or shift+cmd+p", "shift+cmd+p")
+        .ToggleSidebar => ("cmd+b", "shift+cmd+b"), .ToggleInspector => ("opt+cmd+b", "opt+cmd+b")
+        .SplitRight => ("cmd+d", "shift+cmd+e"), .SplitDown => ("shift+cmd+d", "shift+cmd+d")
+        .NextPane => ("opt+pagedown", "opt+pagedown"), .PreviousPane => ("opt+pageup", "opt+pageup")
+        .NextTab => ("cmd+tab or cmd+pagedown", "cmd+tab or cmd+pagedown")
+        .PreviousTab => ("shift+cmd+tab or cmd+pageup", "shift+cmd+tab or cmd+pageup")
+        .NextWorkspace => ("opt+down", "shift+cmd+down"), .PreviousWorkspace => ("opt+up", "shift+cmd+up")
+        .AddToChat => ("cmd+l", "")
+        .FindChat => ("cmd+f", ""), .FindNext => ("cmd+g", ""), .FindPrevious => ("shift+cmd+g", "")
+        .NextRegion => ("f6", ""), .PreviousRegion => ("shift+f6", "")
+        .FocusLeft => ("shift+opt+left", ""), .FocusRight => ("shift+opt+right", "")
+        .FocusUp => ("shift+opt+up", ""), .FocusDown => ("shift+opt+down", "")
+        .Save => ("cmd+s", ""), .ShowFind => ("cmd+f", "shift+cmd+f"), .Jump => ("cmd+g", "")
+        .Undo => ("cmd+z", ""), .Redo => ("shift+cmd+z or cmd+y", "")
+        .Scope => ("shift+cmd+m", ""), .Files => ("shift+cmd+f", ""), .Switch => ("shift+cmd+u", "")
+        .Previous => ("cmd+up", ""), .Next => ("cmd+down", ""), .Viewed => ("shift+cmd+v", "")
+        .Comment => ("shift+cmd+l", "")
+        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ("", "")
+        .Settings => ("cmd+,", "cmd+,"), .Quit => ("cmd+q", "shift+cmd+q")
+    }
+}
+/// Where its usual keys count, or nothing for the whole window.
+fn Command.place(c: Command) -> str {
+    match c {
+        .AddToChat | .FindChat | .FindNext | .FindPrevious => "chat"
+        .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
+        .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
+        .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => "workspace"
+        .Back | .Forward => "navigation"
+        .ArchiveBot => "bots", .ArchiveWorkspace => "workspace"
+        .NextRow | .PreviousRow | .NewProject | .NewBot
+        | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar
+        | .ToggleInspector | .SplitRight | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab
+        | .NextWorkspace | .PreviousWorkspace
+        | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .SplitLeft | .SplitUp
+        | .CloseTab | .Reopen
+        | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => ""
+    }
+}

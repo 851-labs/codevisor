@@ -92,6 +92,7 @@ fn State.open_chat(mut s: State, target: client.notifications.Target, mut cmds: 
         s.panes.show_page(false)
         s.bots.show(s.known, cmds.now())
         s.bots.reopen(key, s.known, cmds.now())
+        s.go_to(.Page, mut cmds)
         s.handle(.Bots(.Talk(move key, move page)), mut cmds)
         return true
     }
@@ -108,6 +109,7 @@ fn State.open_chat(mut s: State, target: client.notifications.Target, mut cmds: 
         let i = s.page_index() ?? return false
         let (tab, pane) = s.pages[i].locate_chat(target.chat) ?? return false
         s.handle(.Page(workspace.clone(), .Tab(.Select(tab))), mut cmds)
+        s.go_to(.Page, mut cmds)
         s.handle(.Page(workspace, .Panes(.Press(pane))), mut cmds)
         return true
     }

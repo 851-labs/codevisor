@@ -197,7 +197,7 @@ test "the archive reveals ten at a time and stepping skips Show More" {
     let last = Selection.Archived(client.workspaces.WorkspaceId { text: "9" })
     s.select(known, last, 0)
     assert s.list.item("archive-more").is_some() && s.list.item("archived:10").is_none()
-    assert s.step(last, false, false) is .Some(.NewChat)
+    assert s.step(last, false, false) is .Some(.Row(.NewChat))
     s.select(known, .Archived(client.workspaces.WorkspaceId { text: "20" }), 0)
     assert s.list.item("archive-more").is_none() && s.list.item("archived:20").is_some()
 }

@@ -133,7 +133,7 @@ test "keyboard open keeps a file and Command A selects the siblings in server or
     s.tree.set_children(.None, [kit.tree.Node.file("z", "z"), kit.tree.Node.file("a", "a")])
     let _ = s.tree.select("z", 0)
     let opened = s.on(.Tree(.Rows(.Key { key: .Down, mods: command })), mut c)
-    assert opened is .Some(.Open(path, true)) && path == "z"
+    assert opened is .Some(.Open(path, .Keep)) && path == "z"
     let _ = s.on(.Tree(.Rows(.Key { key: .Char('a'), mods: command })), mut c)
     assert s.tree.selected_ids() == ["z", "a"]
 }

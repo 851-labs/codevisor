@@ -94,10 +94,19 @@ pub fn State.new(name: str, options: Options = Options {}) -> State {
 /// A title being edited in its row.
 struct Rename { id: str, text: str, had_focus: bool = false }
 
+/// What selected a row.
+@derive(Copy, Eq, Show) pub enum SelectedBy {
+    Click
+    /// An arrow, a letter or Space. The keyboard stays in the list.
+    Move
+    /// Return, which goes into what the row opens.
+    Return
+}
+
 /// What the list asks its owner to do.
 @derive(Eq, Show) pub enum Event {
-    /// A row was selected, with the keyboard or not. The list already shows it selected.
-    Selected { id: str, keys: bool }
+    /// A row was selected. The list already shows it so.
+    Selected { id: str, by: SelectedBy }
     /// A Command-click on a row, with `State.opens_beside`. The selection stays where it is.
     OpenedBeside(str)
     /// The pointer moved the selection of a `Menu` list, without selecting.

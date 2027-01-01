@@ -215,7 +215,7 @@ test "folding, selecting and a row's buttons are apart" {
     d.click_at(112.0, 13.0)
     d.click_at(224.0, 13.0)
     assert d.page.events == [
-        .Toggled("0"), .Selected { id: "0", keys: false }, .ActionPressed { id: "0", action: "Pin" }
+        .Toggled("0"), .Selected { id: "0", by: .Click }, .ActionPressed { id: "0", action: "Pin" }
     ]
     assert d.scene.eph.focus == list_id(d)
     assert speak(d, "0").contains("Thread") && speak(d, "0").contains("selected")
@@ -223,7 +223,7 @@ test "folding, selecting and a row's buttons are apart" {
     d.redraw()
     d.draw_frames(1)
     d.click_at(224.0, 13.0)
-    assert d.page.events.len() == 4 && d.page.events[3] == .Selected { id: "0", keys: false }
+    assert d.page.events.len() == 4 && d.page.events[3] == .Selected { id: "0", by: .Click }
     d.key(.Down)
     assert d.page.list.selected() == .Some("1")
 }
@@ -258,7 +258,7 @@ test "a short slip still clicks, a drag doesn't choose, and a release outside do
     d.send_input(.Down { x: 120.0, y: 12.0 })
     d.send_input(.Move { x: 121.0, y: 12.0 })
     d.send_input(.Up { x: 121.0, y: 12.0 })
-    assert d.page.events == [.Selected { id: "a", keys: false }]
+    assert d.page.events == [.Selected { id: "a", by: .Click }]
     d.send_input(.Down { x: 120.0, y: 12.0 })
     d.send_input(.Move { x: 122.0, y: 20.0 })
     d.send_input(.Move { x: 122.0, y: 77.0 })
@@ -372,7 +372,7 @@ test "a menu list follows the pointer and leaves the keyboard alone" {
     d.send_input(.Move { x: 100.0, y: 60.0 })
     assert d.page.events == [.Highlighted("2")]
     d.click_at(100.0, 60.0)
-    assert d.page.events[1] == .Selected { id: "2", keys: false }
+    assert d.page.events[1] == .Selected { id: "2", by: .Click }
     assert d.scene.eph.focus != list_id(d)
 }
 
@@ -483,7 +483,7 @@ test "rows that open beside still scroll the list, have menus and are selected b
     assert d.page.events == [.OpenedBeside("1")] && d.page.list.selected() == .Some("0")
     d.right_click_at(100.0, 40.0)
     d.click_at(100.0, 40.0)
-    assert d.page.events[1] == .Menu(.Some("1")) && d.page.events[2] == .Selected { id: "1", keys: false }
+    assert d.page.events[1] == .Menu(.Some("1")) && d.page.events[2] == .Selected { id: "1", by: .Click }
     d.send_input(.Wheel { x: 100.0, y: 50.0, dy: 300.0, precise: true })
     d.draw_frames(2)
     assert d.page.list.offset(d.scene.now_ns) > 0.0

@@ -99,10 +99,6 @@ pub enum Msg {
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
     SentToMachine, CheckTree(str), Resume(core.RequestId), Folder, Retry, Edit, Reload, Failed(str)
 }
-pub fn State.focus<M>(s: State, mut c: ui.Cmds<M>) {
-    let id = s.composer.surface_id()
-    if !id.is_none() { c.focus(id) }
-}
 fn State.host(s: State, known: client.workspaces.Snapshot) -> Option<view client.workspaces.Machine> {
     if s.machine is .Some(id) { return known.machine(id) }
     for m in known.machines { if m.reach is .Online(_) { return .Some(m) } }

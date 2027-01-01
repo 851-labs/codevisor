@@ -4,6 +4,9 @@ namespace client.sidebar
     pub workspace: client.workspaces.WorkspaceId
     pub id: str
 }
+/// What a row shows.
+pub enum Target { Row(Selection), Tab(Tab), ArchivedTab(Tab) }
+pub enum TabAction { Close, Rename(str), Move(u64) }
 fn Tab.key(t: Tab) -> str { "tab:${t.workspace.text.len()}:${t.workspace.text}:${t.id}" }
 
 struct Strip {
@@ -112,20 +115,15 @@ pub fn State.follow(
     }
 }
 
-fn State.target(s: State, id: str, shown: Selection) -> Option<Out> {
-    if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Open)) }
+fn State.target(s: State, id: str, shown: Selection) -> Option<Target> {
+    if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone())) }
     if s.tab_under(id, true) is .Some(tab) { return .Some(.ArchivedTab(tab.clone())) }
     if shown is .Workspace(key) && shown.row_id() == id
         && (try s.strips.get(key)) is .Ok(strip) && strip.items.len() > 1 {
         let main = strip.items[strip.main()]
-        if main.id != strip.active {
-            return .Some(.Tab(Tab { workspace: key.clone(), id: main.id.clone() }, .Open))
-        }
+        if main.id != strip.active { return .Some(.Tab(Tab { workspace: key.clone(), id: main.id.clone() })) }
     }
-    Selection.of_row(id).map({ move one => match move one {
-        .NewChat => Out.NewChat, .Feed => Out.Feed
-        .Workspace(key) => Out.Open(key), .Archived(key) => Out.Archived(key)
-    } })
+    Selection.of_row(id).map({ move one => Target.Row(move one) })
 }
 
 fn State.tab_position(s: State, tab: Tab, before: Option<str>, known: client.workspaces.Snapshot) -> Option<u64> {
@@ -143,14 +141,12 @@ fn State.tab_position(s: State, tab: Tab, before: Option<str>, known: client.wor
     .Some(ids.len())
 }
 
-pub fn State.focus_id(s: State) -> ui.Id { s.list.focus_id() }
-
 pub fn State.select_tab(mut s: State, tab: Tab, now: u64) {
     if s.list.item(tab.key()).is_some() { s.list.select(tab.key(), now) }
 }
 
 /// Walk the rendered order, including New Chat only for row stepping.
-pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Out> {
+pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Target> {
     let rows = s.list.items()
     let id = if s.list.selected() is .Some(one) { one.to_owned() } else { shown.row_id() }
     let n = rows.len

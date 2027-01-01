@@ -70,7 +70,7 @@ What the server could use too, or a second program, goes to `packages/blood`. It
    | An icon                                     | A case of `Icon` in `icons/icons.blood`                                                                                                                       |
    | A sheet, or something over the whole window | A field in `window.State`, its message, and a line at the end of `draw`                                                                                       |
    | An option of the command line               | `args.blood`                                                                                                                                                  |
-   | A service that answers                      | `take_news` in `window/news.blood`, its message in `window/state.blood`, and its layer in `main.blood`                                                        |
+   | A service that answers                      | `take_news` in `window/flows/news.blood`, its message in `window/state.blood`, and its layer in `main.blood`                                                  |
 
 3. **Keep what you change elsewhere small.** Someone else is in the same file. If your feature needs more than a few lines in `window` or `pages`, the way they join parts is wrong: say so before you work around it. Joining needs nobody's permission: keep to the lines that your part needs, run the tests of what you touched, and name the area's owner at the top of the pull request. Ask only before you change how someone else's part works.
 4. **Show it in `samples`,** so that it can be seen without a server, and add a case to `Picture` if it has a look of its own.
@@ -98,7 +98,7 @@ It is a feature of every change, not a later step.
 - An idle window draws nothing. No timer runs to look whether something has changed.
 - What was seen last is kept, so that the first frame is full.
 
-`apps/client/window/speed_tests.blood` fails when an idle window draws or a long list costs more than a short one. `./b speed` measures the rest. Run it after a change to what scrolls, streams or starts.
+`apps/client/window/tests/speed_tests.blood` fails when an idle window draws or a long list costs more than a short one. `./b speed` measures the rest. Run it after a change to what scrolls, streams or starts.
 
 ## Before you ship
 

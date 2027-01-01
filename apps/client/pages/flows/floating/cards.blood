@@ -2,6 +2,13 @@
 namespace client.pages
 
 struct Card { tab: str, pane: kit.dock.PaneId, frame: Frame }
+/// A card is a region of the keyboard, as a pane of the dock is.
+priv fn card_region(tab: str, pane: kit.dock.PaneId) -> ui.Id { ui.key("floating").child(tab).child("pane-${pane.n}") }
+/// Gives the keyboard to what is in the pane, in the dock or on its card.
+fn State.go_to_pane(s: State, i: u64, pane: kit.dock.PaneId, mut cmds: ui.Cmds<Msg>) {
+    let t = s.tabs[i]
+    cmds.focus_in(if t.panes.tree.is_hidden(pane) { card_region(t.id.text, pane) } else { t.panes.pane_id(pane) })
+}
 pub enum CardAction {
     Float, Window, Return, Raise
     Drag(Handle, ui.Size, ui.DragEvent)
@@ -65,7 +72,7 @@ fn State.card(
                 }
             } else { let _ = tree.focus_on(pane) }
         }
-        if !(a is .Window) { s.enter(mut cmds) }
+        if !(a is .Window) { s.go_to_pane(i, pane, mut cmds) }
     } else {
         let _ = s.tabs[i].panes.tree.focus_on(pane)
     }
@@ -178,6 +185,11 @@ fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.P
             }
             v.describe_role(.Group)
             v.describe_name("Floating ${leaf.title}")
+            let at = card_region(c.tab, c.pane)
+            v.focus_region(at)
+            if tab.panes.focused() != c.pane {
+                if v.focus_within(at) { v.tell(.Card(c.tab.clone(), c.pane, .Raise)) }
+            } else if i == s.selected { v.main_stop() }
             v.on_input { move e =>
                 if e.kind is .Down { button: .Left, .. } { return .Send(.Card(c.tab.clone(), c.pane, .Raise)) }
                 .Pass
