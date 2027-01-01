@@ -14,6 +14,10 @@ pub struct Reader {
     priv content: client.conversation.State
 }
 
+pub fn State.target(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    let .Showing(r) = s else { return .None }
+    .Some((r.machine.clone(), r.chat.clone()))
+}
 pub fn State.ask(s: State) -> Option<Msg> needs { client.chats.Chats } {
     if s is .Showing(r) {
         if move r.content.ask(r.machine, true) is .Some(m) { return .Some(.Content(r.chat.clone(), move m)) }

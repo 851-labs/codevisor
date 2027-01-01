@@ -3,10 +3,11 @@ namespace client.notifications
 @derive(Eq) pub enum Effect { None, Clear, ReadThrough(i64), Announce(Kind) }
 @derive(Copy, Eq) enum Reading { Automatic, Held }
 enum Focus { Away, Here { owner: u64, target: Target, reading: Reading } }
+@derive(Copy) struct Entry { attention: Attention, audience: Audience }
 pub struct Coordinator {
     priv focus: Focus = .Away
     priv open: Map<u64, Target> = Map.new<u64, Target>()
-    priv known: Map<Target, Attention> = Map.new<Target, Attention>()
+    priv known: Map<Target, Entry> = Map.new<Target, Entry>()
 }
 pub fn Coordinator.new() -> Coordinator { Coordinator {} }
 pub fn Coordinator.follow(mut c: Coordinator, owner: u64, target: Option<Target>) {
@@ -24,7 +25,7 @@ pub fn Coordinator.focus(mut c: Coordinator, owner: u64, target: Target) -> Effe
     c.focus = .Here { owner, target: target.clone(), reading }
     let a = c.known.lookup(target) ?? return .None
     if reading == .Held { return .None }
-    a.read()
+    a.attention.read()
 }
 priv fn Coordinator.reading(c: Coordinator) -> Reading {
     match c.focus { .Here { reading, .. } => reading, .Away => .Automatic }
@@ -37,9 +38,12 @@ priv fn Attention.read(a: Attention) -> Effect {
 pub fn Coordinator.change(
     mut c: Coordinator, target: Target, origin: Origin, a: Attention, audience: Audience
 ) -> Effect {
-    let previous = c.known.lookup(target)
+    let previous: Option<Attention> = match c.known.lookup(target) {
+        .Some(entry) => .Some(entry.attention)
+        .None => .None
+    }
     if previous is .Some(old) && a.latest < old.latest { return .None }
-    let _ = c.known.insert(target.clone(), a)
+    let _ = c.known.insert(target.clone(), Entry { attention: a, audience })
     let quiet = previous is .Some(before) && !before.quiet() && a.quiet()
     if c.focus is .Here { owner, target: t, reading } && t == target {
         if origin == .MarkUnread {
@@ -71,4 +75,8 @@ pub fn Coordinator.hold(mut c: Coordinator, target: Target) {
 }
 pub fn Coordinator.watching(c: Coordinator, target: Target) -> bool {
     c.focus is .Here { target: t, .. } && t == target
+}
+/// An owned agent may have no tab when the user clicks its banner.
+pub fn Coordinator.owned(c: Coordinator, target: Target) -> bool {
+    c.known.lookup(target) is .Some(entry) && entry.audience == .Followers
 }

@@ -324,13 +324,21 @@ fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
     let (machine, chat) = s.pages[i].visible_chat() ?? return .None
     .Some(client.notifications.Target { machine, chat })
 }
+/// The reader covers the workspace without changing the selected tab.
+fn State.attention_chat(s: State) -> Option<client.notifications.Target> {
+    if move s.inspector.transcript() is .Some((machine, chat)) {
+        if s.launch.covered() || s.settings is .Some(_) || !s.is_open() || !s.controls_workspace() { return .None }
+        return .Some(client.notifications.Target { machine, chat })
+    }
+    s.visible_chat()
+}
 pub fn State.test_sound(s: State) -> Option<str> {
     if s.chosen.preferences.is_on(.Sounds) { .Some(s.chosen.preferences.text(.FinishedSound)) } else { .None }
 }
 pub fn State.notifications(
     mut s: State, host: u64, active: bool, news: Vec<Msg>
 ) -> Vec<Msg> needs { client.notifications.Desktop, client.workspaces.Filing } {
-    let open = s.visible_chat()
+    let open = s.attention_chat()
     s.alerts.follow(host, open)
     if active && open is .Some(target) {
         if !s.alerts.watching(target) {
