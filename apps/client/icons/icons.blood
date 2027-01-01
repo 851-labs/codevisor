@@ -27,7 +27,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
     TaskList, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
     /// The pages of the settings.
-    General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
+    General, Appearance, Notifications, Shortcuts, Plugins, Skills, Voice, Developer
     /// The feed.
     Feed, Like, Liked, Reply, Copy, OpenChat, Person, Play, Back
 }
@@ -46,6 +46,12 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     }
     let name = i.drawing().symbol_name()
     .Custom { name: if i.is_solid() { "$name.fill" } else { name }, width: ICON_SIDE }
+}
+/// As a solid shape, for a place where thin lines would get lost, such as a colored tile.
+pub fn Icon.solid(i: Icon) -> kit.Symbol {
+    let name = i.drawing().symbol_name()
+    // These have one drawing for both.
+    .Custom { name: if i is .Harness | .Appearance | .Voice { name } else { "$name.fill" }, width: ICON_SIDE }
 }
 /// Those that color a few words stand on a solid shape, because a thin line shows too little of the color. Stop and
 /// Play are as every player has them, and a person without a picture is a shape on a color.
@@ -87,7 +93,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
         .Key => .Key, .SkillBook => .Book, .SkillActions => .More
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
-        .Plugins => .Plugin, .Skills => .Skills, .Developer => .Tools
+        .Plugins => .Plugin, .Skills => .Skills, .Voice => .Voice, .Developer => .Build
         .Feed => .Feed, .Like | .Liked => .Like, .Reply => .Chat, .Copy => .Copy, .OpenChat => .GoTo
         .Person => .Person, .Play => .Play, .Back => .Back
     }
@@ -116,9 +122,18 @@ pub fn for_place(place: client.settings.places.Place) -> Icon {
         .General => .General, .Updates => .Updates, .Appearance => .Appearance, .Notifications => .Notifications
         .Shortcuts => .Shortcuts, .Projects | .Project(_) => .Project, .Sandboxes | .SandboxProfile(_) => .Sandbox
         .Harnesses | .Harness(_) => .Harness
-        .Voice => .Mute
-        .Plugins => .Plugins, .Skills => .Skills, .Developer => .Developer
+        .Plugins => .Plugins, .Skills => .Skills, .Voice => .Voice, .Developer => .Developer
     }
+}
+/// The tile of a page in the list of the settings. A page below another one has that of its parent.
+pub fn tile_for_place(place: client.settings.places.Place) -> (kit.Symbol, kit.TileColor) {
+    let color: kit.TileColor = match place {
+        .Projects | .Project(_) => .Cyan, .Sandboxes | .SandboxProfile(_) => .Orange
+        .General | .Shortcuts => .Gray, .Notifications => .Red, .Appearance => .Indigo
+        .Harnesses | .Harness(_) => .Pink, .Plugins => .Purple, .Skills => .Brown, .Voice => .Teal
+        .Developer => .Graphite, .Updates => .Green
+    }
+    (for_place(place).solid(), color)
 }
 priv const MODEL_ENDINGS: [str; 11] = [
     ".glb", ".gltf", ".obj", ".stl", ".ply", ".fbx", ".usd", ".usda", ".usdc", ".usdz", ".3mf"

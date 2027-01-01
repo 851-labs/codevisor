@@ -89,7 +89,7 @@ pub fn title(place: client.settings.places.Place, known: Known) -> str {
 /// Every page that there is now, each before those below it.
 pub fn all(known: Known) -> Vec<client.settings.places.Place> {
     let out: Vec<client.settings.places.Place> = []
-    for (_, group) in client.settings.places.groups() {
+    for group in client.settings.places.groups() {
         for place in group {
             if place is .Voice && !known.preferences.is_on(.Voice) { continue }
             out.push(place.clone())

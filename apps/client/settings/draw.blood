@@ -1,4 +1,4 @@
-/// How the settings look: the list of pages under the search, and to its right the page under its bar.
+/// How the settings look: the list of pages, and to its right the page under its bar. The search opens over the list.
 namespace client.settings
 
 priv const LIST_WIDTH: f32 = 185.0
@@ -7,8 +7,15 @@ priv const MAX_LIST_SHARE: f32 = 0.38
 /// Longer lines than on a page this wide are hard to read, and a switch is too far from its name.
 priv const MAX_PAGE_WIDTH: f32 = 675.0
 priv const PAGE_PADDING: f32 = 20.0
+/// Before the buttons of the bar, and between them and the name of the page.
+priv const BAR_PADDING: f32 = 7.0
+priv const TITLE_GAP: f32 = 13.0
 priv const PAGE_TOP: f32 = PAGE_PADDING
 priv const PAGE_BOTTOM: f32 = 28.0
+/// Where the first page of the list is, and how far the field moves it down.
+const LIST_TOP: f32 = kit.TOOLBAR_HEIGHT + kit.SPACE_S
+priv const SEARCH_SHIFT: f32 = kit.navigation.SEARCH_HEADER_HEIGHT - LIST_TOP
+priv const FIND_BUTTON: f32 = 28.0
 
 /// A dialog over the settings gives the keyboard back to what had it in here.
 pub fn region_id() -> ui.Id { ui.key("settings") }
@@ -20,10 +27,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.describe_name("Settings")
         let panes = v.scope_id().child("panes")
         let ids = Ids {
-            search: kit.navigation.search_id(panes.child("list"))
+            search: kit.navigation.search_id(panes.child("list").child("search"))
             view: kit.scroll.content_id(panes.child("page").child("area"))
         }
-        if s.ids != ids && v.place_of(ids.search) is .Some(_) { v.tell(.Drawn(ids)) }
+        if (s.ids != ids || !(s.keyboard is .Settled)) && s.is_drawn(ids, mut v) { v.tell(.Drawn(ids)) }
         s.bind_keys(ids.search, mut v)
         let left = std.num.min(LIST_WIDTH, (size.w * MAX_LIST_SHARE).round())
         v.row("panes", ui.Box { h: .Fill }) { mut v =>
@@ -46,10 +53,14 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
     }
 }
+/// Whether the last frame had what the keyboard goes to.
+priv fn State.is_drawn(s: State, ids: Ids, mut v: ui.View<Msg>) -> bool {
+    if v.place_of(ids.view) is .None { return false }
+    if s.keyboard is .Search | .Typing { v.place_of(ids.search) is .Some(_) } else { true }
+}
+/// Back, Forward and Close are commands of the app, whose keys can be others.
 priv fn State.bind_keys(s: State, search: ui.Id, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Escape)
-    v.key(.Char { ch: '[' }, ui.Mods { cmd: true }, .GoInHistory(-1))
-    v.key(.Char { ch: ']' }, ui.Mods { cmd: true }, .GoInHistory(1))
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .FocusSearch)
     if v.is_focused(search) {
         v.key_first(.Down, ui.Mods {}, .StepMatch(1))
@@ -63,15 +74,36 @@ priv fn State.bind_keys(s: State, search: ui.Id, mut v: ui.View<Msg>) {
 }
 priv fn State.draw_list(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     v.material("material", .Sidebar, ui.CornerRadii {})
-    v.scope("rows", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
-        s.list.draw(p.on_pane(), mut v, w, h)
+    let wanted: f32 = if s.search is .Idle { 0.0 } else { 1.0 }
+    let open = v.spring("field", wanted, p.scaled_motion(kit.PANEL_RESIZE))
+    // The field pushes the rows down.
+    let at = ui.Rect.new(0.0, SEARCH_SHIFT * open, w, h - SEARCH_SHIFT * wanted)
+    kit.place(mut v, "pages", at) { mut v =>
+        v.scope("rows", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+            s.list.draw(p.on_pane(), mut v, at.w, at.h)
+        }
     }
     if s.search is .Found { matches, .. } && matches.is_empty() {
         let y = kit.navigation.SEARCH_HEADER_HEIGHT + kit.SPACE_M
         let room = ui.Rect.new(kit.SPACE_L, y, w - kit.SPACE_L * 2.0, p.line_height(.Body))
         kit.place_text(mut v, "nothing", "No settings found", room, p.centered(.Body), p.on_pane().secondary)
     }
-    s.list.draw_search(mut v, s.query(), "Search settings", w, p) { move text => .Search(move text) }
+    let over = ui.Style { overlay: true, blocks_input: false, opacity: ui.clamp01(open) }
+    if open > 0.01 {
+        v.stack("search", ui.Box { h: .Fill, style: v.style(over) }) { mut v =>
+            s.list.draw_search(mut v, s.query(), "Search settings", w, p) { move text => .Search(move text) }
+        }
+    }
+    if s.search is .Idle {
+        let top = (kit.TOOLBAR_HEIGHT - FIND_BUTTON) / 2.0
+        let spot = ui.Rect.new(w - kit.SPACE_S - FIND_BUTTON, top, FIND_BUTTON, FIND_BUTTON)
+        kit.place(mut v, "find", spot) { mut v =>
+            let name = kit.tooltip_text("Search Settings", kit.key_symbols("cmd+f"))
+            let look = kit.IconButton { role: .Ghost, side: FIND_BUTTON, symbol_size: kit.BODY_FONT_SIZE }
+            kit.icon_button(mut v, "button", name, client.icons.Icon.Search.symbol(), look, p.on_pane(), .FocusSearch)
+            kit.tooltip(mut v, "button", s.tooltips, name) { move m => .Tooltip(move m) }
+        }
+    }
 }
 priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let w = std.num.min(size.w - PAGE_PADDING * 2.0, MAX_PAGE_WIDTH)
@@ -106,14 +138,12 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     // The list is wide enough for the buttons of the window on the other side.
     let (_, buttons) = v.look().caption_insets()
     let end = std.num.max(PAGE_PADDING, buttons + kit.SPACE_S)
-    let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: PAGE_PADDING, right: end } }
-    let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: kit.SPACE_M, style: v.style(look) }
+    let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: BAR_PADDING, right: end } }
+    let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: TITLE_GAP, style: v.style(look) }
     v.row("bar", line) { mut v =>
         let h = p.metrics.toolbar_control_height
         v.stack("history", ui.Box { w: .Fixed(kit.HISTORY_WIDTH), h: .Fixed(h) }) { mut v =>
-            let can = kit.ToolbarHistory {
-                can_go_back: !s.history.back.is_empty(), can_go_forward: !s.history.forward.is_empty()
-            }
+            let can = kit.ToolbarHistory { can_go_back: s.can_go(-1), can_go_forward: s.can_go(1) }
             kit.toolbar_history(mut v, "buttons", "History", can, p) { step => .GoInHistory(step) }
             let tips = [
                 kit.tooltip_text("Back", kit.key_symbols("cmd+[")), kit.tooltip_text("Forward", kit.key_symbols("cmd+]"))

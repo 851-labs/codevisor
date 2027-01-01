@@ -1,8 +1,19 @@
 /// The menus of the app: the menu bar, and the menu of its item there in menu bar mode. Both come from the commands.
 namespace client.window
 
-/// What the menu bar says, to give it to the system only when that changes.
-struct MenuBar { says: str = "", simulator: Option<client.simulator.Commands> = .None }
+struct MenuBar {
+    /// What it says, to give it to the system only when that changes.
+    says: str = ""
+    simulator: Option<client.simulator.Commands> = .None
+    /// The commands as the page of shortcuts lists them.
+    groups: Vec<client.settings.pages.CommandGroup> = groups_for_settings()
+}
+priv fn groups_for_settings() -> Vec<client.settings.pages.CommandGroup> {
+    [
+        client.settings.pages.CommandGroup { title: title.clone(), commands: [c.for_kit() for c in all] }
+        for (title, all) in command_groups()
+    ]
+}
 
 fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
     if s.preview.is_open() || !(s.windows.main is .Front(_)) { return .None }
@@ -20,7 +31,8 @@ fn State.refresh_menu_bar(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let device = s.simulator_commands()
     if says == s.commands.menu_bar.says && s.commands.menu_bar.simulator == device { return }
     cmds.menu_bar(s.menu_bar())
-    s.commands.menu_bar = MenuBar { says: move says, simulator: device }
+    s.commands.menu_bar.says = move says
+    s.commands.menu_bar.simulator = device
 }
 priv fn State.add_items(s: State, mut m: ui.Menu<Msg>, all: [Command]) {
     for c in all { s.command_now(c).add_to_menu(mut m, s.commands.keymap, .Run(c.id())) }

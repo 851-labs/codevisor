@@ -58,6 +58,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
         }
         .Press(id) => {
             s.is_drag_cancelled = false
+            s.touch = .Pointer
             return s.activate(id, .Click, now, mut cmds)
         }
         .OpenBeside(id) => return .Some(.OpenedBeside(move id))
@@ -73,11 +74,17 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
             if keys && id is .Some(row) { s.reveal(row, now) }
             return .Some(.Menu(move id))
         }
-        .Key(key) => return s.key(key, now, mut cmds)
+        .Key(key) => {
+            s.touch = .Keys
+            return s.key(key, now, mut cmds)
+        }
         .Type(text) => return if s.forwards_typing { .Some(.Typed(move text)) } else {
             s.type_ahead(text, now, mut cmds)
         }
-        .Blur => s.focus_group = .None
+        .Blur => {
+            s.focus_group = .None
+            s.touch = .Keys
+        }
         .Drag { id, drag: pull } => if !s.is_drag_cancelled { s.drag_to(id, pull, now, mut cmds) }
         .AutoScroll(turn) => s.auto_scroll(turn, now, mut cmds)
         .Drop => return s.drop(now)
@@ -103,7 +110,7 @@ priv fn State.activate(
 ) -> Option<Event> {
     let .Some(i) = s.layout.index.get_cloned(id) else { return .None }
     if !(s.layout.slots[i].item.role is .Item) { return s.toggle(id) }
-    if s.style is .Sidebar { cmds.focus(s.focus_id()) }
+    if !(s.style is .Menu) { cmds.focus(s.focus_id()) }
     s.focus_group = .None
     s.selection = .Some(id.clone())
     if !(by is .Click) { s.reveal(id, now) }
@@ -167,7 +174,7 @@ priv fn State.next(s: State, key: ui.KeyIn, current: Option<u64>) -> Option<u64>
     while i >= 0 && i < n {
         let item = s.items[i.to_u64()]
         went += item.height + s.layout.extra_height
-        if !(item.role is .Heading) || s.focuses_headings && item.is_expanded.is_some() {
+        if !(item.role is .Heading | .Gap) || s.focuses_headings && item.is_expanded.is_some() {
             found = .Some(i.to_u64())
             if !pages || went >= s.scroll.viewport_len - s.top { break }
         }

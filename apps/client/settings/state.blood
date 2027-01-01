@@ -47,33 +47,41 @@ pub struct State {
     priv ids: Ids = Ids {}
     /// So many updates are offered, for the list.
     priv update_count: u64 = 0
-    /// The search gets the keyboard once it is on screen.
-    priv awaits_search: bool = false
+    priv keyboard: Keyboard = .Settled
     /// How often their window was asked to come to the front.
     priv raised: u64 = 0
+}
+/// Where the keyboard goes as soon as that is on screen.
+@derive(Copy, Eq) enum Keyboard {
+    Settled, List, Search
+    /// To the search as well, behind what the person already typed in the list.
+    Typing
 }
 /// Where the last frame had the search and what scrolls. Nothing here knows which window that is in.
 @derive(Copy, Eq) pub struct Ids { priv search: ui.Id = ui.NO_KEY, priv view: ui.Id = ui.NO_KEY }
 /// What the list beside the page has.
 enum Search {
-    /// The pages.
+    /// The pages, and no field over them.
     Idle
+    /// The same under the empty field.
+    Open
     /// What was found, with the one that shows. None shows if nothing was found.
     Found { query: str, matches: Vec<Match>, at: u64 }
 }
 
-/// At this row or page. Without one it is the first page, with the keyboard in the search: whoever opens the settings
-/// looks for something.
+/// At this row or page, or else at the general ones. The keyboard is in the list, where typing starts the search.
 pub fn State.open(
     link: Option<places.Link>, known: pages.Known, now: u64
 ) -> State {
     let place: places.Place = if link is .Some(l) { l.place.clone() } else { .General }
     let s = State {
         title: pages.title(place, known), page: pages.page(place, known), place: move place, form: form.State.new()
-        list: kit.navigation.State.new("Settings", top: kit.navigation.SEARCH_HEADER_HEIGHT)
-        tooltips: kit.TooltipState.new(), awaits_search: link is .None
+        list: kit.navigation.State.new("Settings", top: LIST_TOP)
+        tooltips: kit.TooltipState.new()
     }
-    if link is .Some(l) && !l.row.is_empty() { s.form.lead_to(l.row, true) }
+    s.list.style = .Sections
+    s.list.forwards_typing = true
+    if link is .Some(l) && !l.row.is_empty() { s.form.lead_to(l.row, true) } else { s.keyboard = .List }
     s.refresh(known, now)
     s
 }
@@ -103,7 +111,11 @@ priv fn State.find_again(mut s: State, known: pages.Known) {
     let at = same ?? std.num.min(at, std.num.max(matches.len(), 1) - 1)
     s.search = .Found { query: query.clone(), matches, at }
 }
-pub fn State.is_at(s: State, place: places.Place) -> bool { s.search is .Idle && s.place == place }
+pub fn State.is_at(s: State, place: places.Place) -> bool { !(s.search is .Found { .. }) && s.place == place }
+/// Whether there is a page before this one, with -1, or after it, with 1.
+pub fn State.can_go(s: State, step: i32) -> bool {
+    if step < 0 { !s.history.back.is_empty() || s.place.parent() is .Some(_) } else { !s.history.forward.is_empty() }
+}
 pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.raise(mut s: State) { s.raised += 1 }
 pub fn State.raised(s: State) -> u64 { s.raised }
@@ -111,19 +123,15 @@ pub fn State.raised(s: State) -> u64 { s.raised }
 /// The rows of the list, and which of them shows.
 fn State.apply_list(mut s: State, known: pages.Known, now: u64) {
     match s.search {
-        .Idle => {
+        .Idle | .Open => {
             let rows: Vec<kit.navigation.Item> = []
-            for (title, group) in places.groups() {
-                let heading: Option<str> = if title.is_empty() { .None } else { .Some("group $title") }
-                if heading is .Some(id) { rows.push(.heading(id, title)) }
+            for group in places.groups() {
+                if !rows.is_empty() { rows.push(.gap("before ${group[0].id()}", GROUP_GAP)) }
                 for place in group {
                     if place is .Voice && !known.preferences.is_on(.Voice) { continue }
-                    let icon = client.icons.for_place(place).symbol()
-                    let count: u64 = if place is .Updates { s.update_count } else { 0 }
-                    rows.push(kit.navigation.Item {
-                        parent: heading.clone(), detail: if count > 0 { "$count" } else { "" }
-                        ..kit.navigation.Item.new(place.id(), place.title(), icon)
-                    })
+                    let row = page_item(place.id(), place.title(), place)
+                    if place is .Updates && s.update_count > 0 { row.indicator = .Count(s.update_count) }
+                    rows.push(move row)
                 }
             }
             s.list.apply(move rows, .Some(s.place.in_list().id()), .None, now)
@@ -135,14 +143,20 @@ fn State.apply_list(mut s: State, known: pages.Known, now: u64) {
         }
     }
 }
+priv fn page_item(id: str, title: str, place: places.Place) -> kit.navigation.Item {
+    let (symbol, color) = client.icons.tile_for_place(place)
+    kit.navigation.Item {
+        tile: .Some(color), height: kit.navigation.SECTION_HEIGHT, ..kit.navigation.Item.new(id, title, move symbol)
+    }
+}
+priv const GROUP_GAP: f32 = 12.0
 /// The page is under the title, as the same words can be on several.
 priv fn Match.item(m: Match) -> kit.navigation.Item {
     kit.navigation.Item {
-        subtitle: m.page.clone(), height: MATCH_HEIGHT
-        ..kit.navigation.Item.new(m.link.to_text(), m.title, m.symbol.clone())
+        subtitle: m.page.clone(), height: MATCH_HEIGHT, ..page_item(m.link.to_text(), m.title, m.link.place)
     }
 }
-priv const MATCH_HEIGHT: f32 = 40.0
+priv const MATCH_HEIGHT: f32 = 44.0
 fn State.query(s: State) -> str { if s.search is .Found { query, .. } { query.clone() } else { "" } }
 pub fn State.place(s: State) -> places.Place { s.place.clone() }
 

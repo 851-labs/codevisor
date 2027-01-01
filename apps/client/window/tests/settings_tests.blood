@@ -35,13 +35,23 @@ test "what the search found follows what becomes known" {
     assert !d.shows("No custom sounds") && title(d) == "Notifications"
 }
 
-test "a key opens the settings with the keyboard in the search, and Escape only ends a search" {
+test "the keyboard starts in the list of pages, where typing searches and Escape goes back" {
     let d = open_settings()
-    assert title(d) == "General" && d.focused_name().starts_with("Search settings")
+    assert title(d) == "General" && d.focused_name().starts_with("Settings") && !d.shows("Search settings")
+    // The rows begin under the buttons of the window, and make room for the field while it shows.
+    let top = d.rect_of("Projects").y
+    assert top == 60.0
     d.type_text("dark")
+    d.advance_ms(200)
+    assert d.focused_name().starts_with("Search settings") && title(d) == "Appearance"
+    assert d.page.state.settings is .Some(s) && s.is_at(.Appearance) == false
     d.key(.Escape)
-    d.key(.Escape)
-    assert title(d) == "Appearance"
+    d.advance_ms(600)
+    assert d.focused_name().starts_with("Settings") && !d.shows("Search settings") && title(d) == "Appearance"
+    assert d.rect_of("Projects").y == top
+    d.key(.Char('f'), CMD)
+    d.advance_ms(200)
+    assert d.focused_name().starts_with("Search settings")
 }
 test "what is typed shows its row, and Return gives that the keyboard" {
     let d = open_settings()
@@ -60,7 +70,7 @@ test "what is typed shows its row, and Return gives that the keyboard" {
 }
 test "the arrow keys go from the list to the page and back" {
     let d = open_settings()
-    for _ in 0..3 { d.key(.Down) }
+    for _ in 0..4 { d.key(.Down) }
     d.advance_ms(200)
     assert title(d) == "Appearance"
     d.key(.Right)
@@ -69,7 +79,7 @@ test "the arrow keys go from the list to the page and back" {
     d.key(.Left)
     d.key(.Down)
     d.advance_ms(200)
-    assert title(d) == "Notifications"
+    assert title(d) == "Harnesses"
 }
 test "Back and Forward go through the pages, and a link leads to a row of another page" {
     let d = open_settings()
@@ -120,6 +130,19 @@ test "Close is for the settings while they are in front, and what shows in the m
     assert d.page.state.front() == .Settings
     d.send_msg(.OpenSettings(client.settings.places.Link { place: .Appearance }))
     assert title(d) == "Appearance"
+}
+test "a project is added in the settings when that was asked for there" {
+    let d = open_settings()
+    d.send_msg(.OpenSettings(client.settings.places.Link { place: .Projects }))
+    d.advance_ms(200)
+    d.click("Add Project")
+    rest(mut d)
+    assert d.page.state.adding.state.modal() && d.page.state.front() == .Settings && d.shows("Add Project")
+    // Close is for the sheet first, as in the main window.
+    d.send_msg(.Run("pane.close"))
+    assert title(d) == "Projects" && !d.page.state.adding.state.modal()
+    d.send_msg(.Run("pane.close"))
+    assert title(d) == "closed" && d.page.state.is_open()
 }
 
 priv layer NoPluginWrites: client.preferences.Store {

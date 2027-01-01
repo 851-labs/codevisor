@@ -5,8 +5,8 @@ namespace kit.navigation
 @derive(Eq) pub struct Action { pub symbol: kit.Symbol, pub label: str }
 
 /// Rows with children either fold on a click (`Group` and `Heading`) or are selected by it and have
-/// a chevron of their own (`Item`).
-@derive(Copy, Eq) pub enum Role { Item, Heading, Group }
+/// a chevron of their own (`Item`). A `Gap` is only room between two groups that have no heading.
+@derive(Copy, Eq) pub enum Role { Item, Heading, Group, Gap }
 
 /// Where a dragged row can be dropped in a group: nowhere, at a place among its rows, or only somewhere in it.
 @derive(Copy, Eq) pub enum DropPolicy { None, Reorder, Into }
@@ -64,6 +64,8 @@ fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     /// A color that is the same in every look, instead of `symbol_tint`.
     pub symbol_color: Option<ui.Color> = .None
     pub symbol_size: f32 = kit.BODY_FONT_SIZE
+    /// The symbol stands in white on a tile of this color.
+    pub tile: Option<kit.TileColor> = .None
     pub actions: Vec<Action> = []
     /// For a group: what a row dragged onto it does.
     pub drop_policy: DropPolicy = DropPolicy.Reorder
@@ -79,6 +81,8 @@ pub fn Item.new(id: str, title: str, move symbol: kit.Symbol) -> Item {
 }
 /// The title of a group of rows, which name it as their `parent`.
 pub fn Item.heading(id: str, title: str) -> Item { Item { id: id.clone(), title: title.clone(), role: .Heading } }
+/// Room between two groups, `height` high.
+pub fn Item.gap(id: str, height: f32) -> Item { Item { id: id.clone(), title: "", role: .Gap, height } }
 fn Item.spoken(i: Item) -> view str {
     if i.accessibility_label.is_empty() { i.title[0..] } else { i.accessibility_label[0..] }
 }
@@ -87,8 +91,18 @@ fn Item.spoken(i: Item) -> view str {
 fn Item.is_branch(i: Item) -> bool { i.role is .Item && i.is_expanded.is_some() }
 /// A heading that can't be opened is only a label.
 fn Item.is_label(i: Item) -> bool { i.role is .Heading && i.is_expanded.is_none() }
+/// Whether the keyboard and the pointer can be on it.
+fn Item.takes_input(i: Item) -> bool { !(i.role is .Gap) && !i.is_label() }
 
-/// `Menu` is for choices in a panel: the pointer moves the selection, and a field above has the keyboard.
-@derive(Copy, Eq) pub enum Style { Sidebar, Menu }
+/// `Menu` is for choices in a panel: the pointer moves the selection, and a field above has the keyboard. `Sections` is
+/// for the pages of a settings window: taller rows with room between them, each `SECTION_HEIGHT`. The chosen one is gray
+/// for the pointer, and has the accent once the keyboard moves through them.
+@derive(Copy, Eq) pub enum Style { Sidebar, Menu, Sections }
 @budget(max_heap_allocs: 0)
-fn Style.inset(s: Style) -> f32 { if s is .Menu { 6.0 } else { 10.0 } }
+fn Style.inset(s: Style) -> f32 { match s { .Menu => 6.0, .Sidebar => 10.0, .Sections => 8.0 } }
+/// What lies between the fills of two rows.
+@budget(max_heap_allocs: 0)
+fn Style.row_gap(s: Style) -> f32 { if s is .Sections { 2.0 } else { 1.0 } }
+/// A row of `Style.Sections` with the gap under it, and its tile.
+pub const SECTION_HEIGHT: f32 = 34.0
+const SECTION_TILE: f32 = 20.0

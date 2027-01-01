@@ -11,7 +11,16 @@ pub fn State.on(
             let event = cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
                 s.list.on(move m, mut c)
             }
-            if event is .Some(.Selected { id, by }) { out = s.select(id, !(by is .Click), known, mut cmds) }
+            match move event {
+                .Some(.Selected { id, by }) => out = s.select(id, !(by is .Click), known, mut cmds)
+                .Some(.Typed(text)) => {
+                    // Who types fast is ahead of the field.
+                    let before = if s.keyboard is .Typing { s.query() } else { "" }
+                    s.keyboard = .Typing
+                    out = s.find("$before$text", known, mut cmds)
+                }
+                _ => {}
+            }
         }
         .Search(query) => out = s.find(query, known, mut cmds)
         .StepMatch(by) => out = s.step_match(by, known, mut cmds)
@@ -65,19 +74,30 @@ pub fn State.on(
                 out = s.leave_page(mut cmds)
                 s.search = .Idle
                 s.show(to, known, mut cmds)
+            } else if step < 0 && s.place.parent() is .Some(parent) {
+                out = s.show_link(places.Link { place: parent }, false, false, known, mut cmds)
             }
         }
         .TakeKeyboard => cmds.focus_in(region_id())
-        .FocusSearch => if s.ids.search.is_none() { s.awaits_search = true } else { cmds.focus(s.ids.search) }
+        .FocusSearch => {
+            if s.search is .Idle { s.search = .Open }
+            s.keyboard = .Search
+        }
         .Drawn(ids) => {
             s.ids = ids
-            if s.awaits_search { cmds.focus(ids.search) }
-            s.awaits_search = false
+            match s.keyboard {
+                .List => cmds.focus(s.list.focus_id())
+                .Search => cmds.focus(ids.search)
+                .Typing => cmds.focus_caret(ids.search)
+                .Settled => {}
+            }
+            s.keyboard = .Settled
         }
         // One step at a time: out of the search, and then up to the page that this one lies below.
-        .Escape => if s.search is .Found { .. } {
+        .Escape => if !(s.search is .Idle) {
             s.search = .Idle
             s.apply_list(known, now)
+            cmds.focus(s.list.focus_id())
         } else if s.place.parent() is .Some(parent) {
             out = s.show_link(places.Link { place: parent }, false, false, known, mut cmds)
         }
@@ -170,7 +190,7 @@ priv fn State.find(
     mut s: State, query: str, known: pages.Known, mut cmds: ui.Cmds<Msg>
 ) -> Vec<Out> {
     if std.text.trim(query).is_empty() {
-        s.search = .Idle
+        s.search = .Open
         s.apply_list(known, cmds.now())
         return []
     }

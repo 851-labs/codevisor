@@ -125,6 +125,7 @@ fn State.can_run(s: State, c: Command) -> bool {
     if c is .Settings | .Updates | .Shortcuts { return s.controls_workspace() }
     if s.front() is .Settings && c is .Close | .CloseWindow { return true }
     if s.setup_blocks_commands() { return c is .CloseWindow && s.is_open() }
+    if s.settings is .Some(page) && s.for_settings(c) is .Some(m) { return !(m is .GoInHistory(by)) || page.can_go(by) }
     if !(s.windows.main is .Front(_)) { return c.shows_in_main() && (!(c is .Feed) || s.has_feed()) }
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.is_open() { return c is .Close | .CloseWindow | .Undo | .Redo }
@@ -182,6 +183,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
     if s.front() is .Settings && c is .Close && s.adds_in(.Settings) { return s.handle(.AddProject(.Cancel), mut cmds) }
     if s.front() is .Settings && c is .Close | .CloseWindow { return s.on_settings(.Close, mut cmds) }
+    if s.for_settings(c) is .Some(m) { return s.on_settings(move m, mut cmds) }
     if !(s.windows.main is .Front(_)) && c.shows_in_main() {
         s.show_window()
         // What it shows would be under what was open there.
@@ -302,7 +304,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 
 /// Where the keyboard is, in the words of `Command.place`.
 fn State.places(s: State) -> Vec<str> {
-    if s.front() is .Settings { return [] }
+    if s.front() is .Settings { return ["navigation"] }
     if s.inspector.reading() { return ["navigation"] }
     if s.side is .Bots { return ["navigation", "bots"] }
     let i = s.page_index() ?? return ["navigation"]

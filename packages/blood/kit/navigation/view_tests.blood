@@ -603,3 +603,21 @@ test "a count at the end of a row grows to the left" {
     let (few, many) = (count_in_row(3), count_in_row(300))
     assert few.h > 0.0 && few.w >= few.h && many.w > few.w && many.x + many.w == few.x + few.w
 }
+
+test "the pages of settings are gray for the pointer, have the accent for the keys, and the keys pass over a gap" {
+    let list = listed([
+        Item { tile: .Some(.Gray), height: SECTION_HEIGHT, detail: "2", ..Item.new("a", "General", .Gearshape) }
+        Item.gap("gap", 12.0), Item { height: SECTION_HEIGHT, detail: "3", ..Item.new("b", "Skills", .Book) }
+    ], "a")
+    list.style = .Sections
+    let d = desk(move list)
+    let p = kit.standard_palette(true)
+    d.click_at(90.0, top_of(d, "a") + 10.0)
+    assert strength(d, "2") == p.secondary.alpha()
+    d.key(.Down)
+    d.draw_frames(1)
+    assert d.page.list.selected() == .Some("b") && strength(d, "3") == p.selected_color(true, p.secondary).alpha()
+    assert top_of(d, "b") - top_of(d, "a") == SECTION_HEIGHT + 12.0
+    d.click_at(90.0, top_of(d, "b") - 4.0)
+    assert d.page.list.selected() == .Some("b")
+}
