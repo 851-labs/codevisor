@@ -58,7 +58,7 @@ test "what shows through is the background behind the window" {
     provide { std.sys.MemFs, std.sys.SystemStdio, ui.WindowHost, ui.ProbeHost } {
         let a = PictureCheck.new("x", .Named, true)
         a.check_picture(ui.Window.headless(.Dark).host_handle(), .None, "one-dark", true)
-        assert a.finish(["one"]) == 1
+        assert a.finish(["one"]) == dev_tools.pictures.FAILED_STATUS
     }
 }
 
@@ -77,13 +77,13 @@ test "a change fails until it is approved, and a new picture is only listed" {
 
         let changed = PictureCheck.new("x", .Every, false)
         changed.compare("one-light", flat(9, 9, 0xFF_FFFF))
-        assert changed.finish(["one"]) == 1
+        assert changed.finish(["one"]) == dev_tools.pictures.DIFFERENT_STATUS
         assert dev_tools.png.decode(std.sys.Fs.read("${approve.approved_folder()}/one-light.png")?)? == flat(9, 9, 0)
         assert std.sys.Fs.exists("build/pictures/x/one-light.diff.png")?
 
         // The page is gone, and its picture with the next approval.
         let gone = PictureCheck.new("x", .Every, false)
-        assert gone.finish(["two"]) == 1
+        assert gone.finish(["two"]) == dev_tools.pictures.DIFFERENT_STATUS
         let removed = PictureCheck.new("x", .Every, true)
         assert removed.finish(["two"]) == 0
         assert !std.sys.Fs.exists("${approve.approved_folder()}/one-light.png")?
@@ -96,6 +96,6 @@ test "a picture that can’t be saved is no approved one" {
         std.sys.Fs.write("apps", [1])?
         let a = PictureCheck.new("x", .Named, true)
         a.compare("one-light", flat(9, 9, 0))
-        assert a.finish(["one"]) == 1
+        assert a.finish(["one"]) == dev_tools.pictures.FAILED_STATUS
     }
 }

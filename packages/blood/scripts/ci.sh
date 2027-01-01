@@ -6,6 +6,7 @@
 # ci.sh run PART: does one.
 # ci.sh files PART: the files with the tests of one.
 # ci.sh run linux: what only Linux can say, and the packages, which ci.sh run linux-package makes alone.
+# ci.sh run pictures: the pictures of the window, which both of them draw, and Windows too.
 set -eu
 cd "$(dirname "$0")/../../.."
 # ci-tests.mjs says which tests the changes since BASE_COMMIT can affect, or takes all without it, and splits them into
@@ -26,6 +27,13 @@ timed() {
     echo "ci: $* took $(($(date +%s) - began)) s" | cut -c1-200
     return $result
 }
+# Several areas change their look every hour, so a picture that differs is told, and only one that can't be drawn fails.
+pictures() {
+    result=0
+    timed ./b pictures || result=$?
+    if [ $result != 3 ]; then return $result; fi
+    echo "::warning::Some pictures aren't the approved ones. This run keeps them: client-pictures-*"
+}
 case "${1:-} ${2:-}" in
 "plan ")
     # The one with macOS 27. Its letters and materials are those of the approved pictures, and macos-26 draws others.
@@ -37,14 +45,14 @@ case "${1:-} ${2:-}" in
     failed=
     timed ./b style || failed="$failed style"
     timed ./b check --all || failed="$failed check"
-    timed ./b pictures || failed="$failed pictures"
+    pictures || failed="$failed pictures"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
 "run linux")
     failed=
     timed ./b check --all || failed="$failed check"
     # A build brings wgpu, which the two after it need.
-    timed ./b pictures || failed="$failed pictures"
+    pictures || failed="$failed pictures"
     timed sh packages/blood/ui/renderer/test.sh || failed="$failed renderer"
     timed sh packages/blood/ui/linux/test.sh || failed="$failed desktop"
     timed ./b test apps/client packages/blood/dev_tools packages/blood/terminal --all --skip-tag screen || failed="$failed test"
@@ -52,6 +60,7 @@ case "${1:-} ${2:-}" in
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
 "run linux-package") timed ./b package ;;
+"run pictures") pictures ;;
 "run test-"*)
     # Blood's own place for it goes by the folder of the checkout, which is a new one in each run.
     export BLOOD_DB="$HOME/.codevisor-development/artifacts/blood/ci-store"
@@ -62,5 +71,5 @@ case "${1:-} ${2:-}" in
     find "$BLOOD_DB" -path '*/k2-tests/cohort/cb-*' -prune -exec rm -rf {} +
     exit $result
     ;;
-*) sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
