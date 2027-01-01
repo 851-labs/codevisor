@@ -43,6 +43,8 @@ const start = (command, args, options = {}) => {
   return child
 }
 
+const stillStarting = 503
+
 const waitFor = async (label, predicate, attempts = 160) => {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const value = await predicate().catch(() => undefined)
@@ -309,7 +311,16 @@ async function main() {
     log(`${label}: GET /v1/info -> ${response.status}`)
   }
 
-  const relayed = await dial("E2E Relayed")
+  const dialStarted = async (name) => {
+    const machine = await dial(name)
+    await waitFor(`${name} to finish starting`, async () => {
+      const { status } = await machine.get("/v1/info")
+      return status !== stillStarting
+    })
+    return machine
+  }
+
+  const relayed = await dialStarted("E2E Relayed")
   await expectInfo("relayed", relayed.get)
   const relayedPaths = relayed.connection.paths()
   if (relayedPaths.length === 0 || !relayedPaths.every((path) => path.isRelay)) {
@@ -329,7 +340,7 @@ async function main() {
   if (!(await waitForDevRelays(devNet))) throw new Error("relays unhealthy after restart")
   await expectInfo("relayed after relay restart (same connection)", relayed.get)
 
-  const direct = await dial("E2E Direct")
+  const direct = await dialStarted("E2E Direct")
   await expectInfo("direct", direct.get)
   await waitFor("a selected direct path", async () =>
     direct.connection.paths().some((path) => path.selected && !path.isRelay)
