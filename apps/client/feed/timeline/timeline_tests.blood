@@ -1,0 +1,196 @@
+/// Two machines that copy each other's posts, and a person who reads them.
+namespace client.feed.timeline
+
+/// What was asked, as "machine before" or "machine thread post".
+priv service Questions { fn take() -> Vec<(core.RequestId, str)> }
+/// Notes what is asked, with numbers after `last`. The tests answer it themselves.
+priv layer Noting(last: u64): client.feed.posts.FeedService, Questions {
+    let all: std.sync.Mutex<Vec<(core.RequestId, str)>> = std.sync.Mutex.new([])
+    fn load(machine: client.workspaces.MachineId, before: Option<client.feed.posts.Cursor>) -> core.RequestId {
+        all.with { mut all => note(mut all, last, "${machine.text} ${if before is .Some(c) { c.text } else { "" }}") }
+    }
+    fn load_thread(machine: client.workspaces.MachineId, post: str) -> core.RequestId {
+        all.with { mut all => note(mut all, last, "${machine.text} thread $post") }
+    }
+    fn like(_machine: client.workspaces.MachineId, _post: str, _is_liked: bool) -> core.RequestId {
+        core.RequestId.new(0)
+    }
+    fn delete(_machine: client.workspaces.MachineId, _post: str) -> core.RequestId { core.RequestId.new(0) }
+    fn take_events() -> Vec<client.feed.posts.FeedEvent> { [] }
+    fn take() -> Vec<(core.RequestId, str)> { all.with { mut all => std.mem.take(mut all) } }
+}
+priv fn note(mut all: Vec<(core.RequestId, str)>, last: u64, move what: str) -> core.RequestId {
+    let id = core.RequestId.new(last + all.len() + 1)
+    all.push((id, move what))
+    id
+}
+/// Asks what is wanted. `last` is the number of the last question before.
+priv fn ask(mut t: Timeline, last: u64) -> Vec<(core.RequestId, str)> {
+    provide { Noting(last) } {
+        let asked = t.ask()
+        t.take_asked(asked)
+        Questions.take()
+    }
+}
+
+priv fn id(text: str) -> client.workspaces.MachineId { client.workspaces.MachineId { text: text.clone() } }
+priv fn machines(studio: client.workspaces.Reach) -> Vec<client.workspaces.Machine> {
+    [
+        client.workspaces.Machine { id: id("laptop"), name: "Laptop", kind: .Laptop, reach: .Online }
+        client.workspaces.Machine { id: id("studio"), name: "Studio", kind: .Desktop, reach: studio.clone() }
+    ]
+}
+priv fn agent() -> client.feed.posts.Person {
+    client.feed.posts.Person { role: .Agent { chat: "s", machine: id("studio"), harness: "codex" }, handle: "fixer", name: "Fix it" }
+}
+priv fn post(name: str, root: str, at_ms: i64) -> client.feed.posts.Post {
+    client.feed.posts.Post {
+        id: name.clone(), root: root.clone(), machine: id("studio"), author: agent(), text: name.clone(), at_ms
+    }
+}
+priv fn yours(name: str, root: str, at_ms: i64) -> client.feed.posts.Post {
+    client.feed.posts.Post { author: client.feed.posts.Person.you(), ..post(name, root, at_ms) }
+}
+priv fn cursor(at_ms: i64) -> Option<client.feed.posts.Cursor> { .Some(client.feed.posts.Cursor { text: "$at_ms", at_ms }) }
+priv fn page(
+    move posts: Vec<client.feed.posts.Post>, older: Option<client.feed.posts.Cursor>
+) -> Result<client.feed.posts.Page, api.Failure> {
+    .Ok(client.feed.posts.Page { posts, older: older.clone() })
+}
+/// The page as "root+replies", with a star before what is new.
+priv fn shown(t: Timeline, since: Option<i64>) -> Vec<str> {
+    [(if one.is_new { "*${shown_one(t, one)}" } else { shown_one(t, one) }) for one in t.listed(since)]
+}
+priv fn shown_one(t: Timeline, one: Listed) -> str { "${t.at(one.thread).id}+${one.count - 1}" }
+/// With everything of both machines: `a` and `b` are on both, `c` only on the studio.
+priv fn filled() -> Timeline {
+    let t = Timeline.new()
+    t.set_machines(machines(.Online))
+    let asked = ask(mut t, 0)
+    t.take_page(asked[0].0, page([post("b", "b", 20), post("a", "a", 10)], .None))
+    t.take_page(asked[1].0, page([post("c", "c", 30), post("b", "b", 20), post("a", "a", 10)], .None))
+    t
+}
+
+test "two machines make one timeline, and each post is there once" {
+    let t = filled()
+    assert shown(t, .None) == ["c+0", "b+0", "a+0"] && t.ending() == Ending.Complete
+    assert t.holder("c", id("laptop")) == .Some(id("studio"))
+    assert t.holder("a", id("studio")) == .Some(id("studio")) && t.holder("a", id("laptop")) == .Some(id("laptop"))
+    // The laptop goes: what only it had goes too, and that is nothing.
+    t.set_machines([m.clone() for m in machines(.Online) if m.id == id("laptop")])
+    assert shown(t, .None) == ["b+0", "a+0"]
+}
+test "an answer brings a thread up only when the person had written in it" {
+    let t = filled()
+    t.apply(.Posted(post("a1", "a", 40)), id("studio"))
+    assert shown(t, .None) == ["c+0", "b+0", "a+1"]
+    t.apply(.Posted(yours("b1", "b", 41)), id("studio"))
+    assert shown(t, .None) == ["c+0", "b+1", "a+1"]
+    t.apply(.Posted(post("b2", "b", 42)), id("studio"))
+    assert shown(t, .None) == ["b+2", "c+0", "a+1"]
+}
+test "while somebody reads, what comes waits and the rest stays where it is" {
+    let t = filled()
+    t.apply(.Posted(yours("a1", "a", 31)), id("laptop"))
+    let since = t.newest_ms()
+    t.apply(.Posted(post("a2", "a", 40)), id("studio"))
+    t.apply(.Posted(post("d", "d", 50)), id("laptop"))
+    assert shown(t, .Some(since)) == ["c+0", "b+0", "a+1"] && t.waiting(since) == 2
+    assert shown(t, .None) == ["d+0", "a+2", "c+0", "b+0"]
+    // What is deleted goes at once. Nobody should answer it.
+    t.apply(.Deleted("b"), id("laptop"))
+    assert shown(t, .Some(since)) == ["c+0", "a+1"]
+}
+test "a deleted post doesn't come back from a machine that was away" {
+    let t = filled()
+    t.apply(.Posted(post("a1", "a", 40)), id("studio"))
+    t.apply(.Deleted("a"), id("laptop"))
+    t.apply(.Posted(post("a", "a", 10)), id("studio"))
+    t.apply(.Posted(post("a1", "a", 40)), id("studio"))
+    assert shown(t, .None) == ["c+0", "b+0"] && t.post("a1") is .None && t.is_deleted("a")
+}
+test "the last like counts, in whatever order the machines say it" {
+    let t = filled()
+    let like = your_like(true, 60)
+    t.apply(like, id("laptop"))
+    t.apply(your_like(false, 50), id("studio"))
+    assert t.post("a").map({ move p => p.is_liked_by_you() }) == .Some(true)
+    t.apply(your_like(false, 70), id("studio"))
+    assert t.post("a").map({ move p => p.likes.len() }) == .Some(0)
+}
+priv fn your_like(is_liked: bool, at_ms: i64) -> client.feed.posts.Change {
+    .Liked { post: "a", by: client.feed.posts.Person.you(), is_liked, at_ms }
+}
+test "a reply whose thread isn't here brings the thread" {
+    let t = filled()
+    t.apply(.Posted(post("z1", "z", 90)), id("studio"))
+    assert shown(t, .None) == ["c+0", "b+0", "a+0"] && t.emptiness() is .None
+    let asked = ask(mut t, 0)
+    assert [what.clone() for (_, what) in asked] == ["studio thread z1"]
+    t.take_thread(asked[0].0, page([yours("z", "z", 1), post("z1", "z", 90)], .None))
+    assert shown(t, .None) == ["z+1", "c+0", "b+0", "a+0"] && ask(mut t, 10).is_empty()
+}
+test "older threads wait until no machine can have something between them" {
+    let t = Timeline.new()
+    t.set_machines(machines(.Online))
+    assert t.emptiness() == .Some(Emptiness.Loading)
+    let asked = ask(mut t, 0)
+    t.take_page(asked[0].0, page([post("e", "e", 50), post("a", "a", 10)], .None))
+    t.take_page(asked[1].0, page([post("d", "d", 40)], cursor(40)))
+    assert shown(t, .None) == ["e+0", "d+0"] && t.ending() == Ending.More
+    t.want_older()
+    t.want_older()
+    let more = ask(mut t, 10)
+    assert [what.clone() for (_, what) in more] == ["studio 40"] && t.ending() == Ending.Loading
+    t.take_page(more[0].0, .Err(.Unreachable { reason: "It’s asleep" }))
+    assert t.ending() is .Failed(_)
+    t.retry()
+    let again = ask(mut t, 20)
+    t.take_page(again[0].0, page([post("c", "c", 30)], .None))
+    assert shown(t, .None) == ["e+0", "d+0", "c+0", "a+0"] && t.ending() == Ending.Complete
+}
+test "a machine that comes back is asked until the gap is closed" {
+    let t = filled()
+    t.set_machines(machines(.Offline { reason: "It’s off" }))
+    assert t.unreachable() == ["Studio"] && shown(t, .None) == ["c+0", "b+0", "a+0"]
+    assert t.holder("c", id("laptop")) is .None
+    t.set_machines(machines(.Online))
+    let first = ask(mut t, 0)
+    assert [what.clone() for (_, what) in first] == ["studio "]
+    t.take_page(first[0].0, page([post("g", "g", 70)], cursor(70)))
+    let second = ask(mut t, 10)
+    assert [what.clone() for (_, what) in second] == ["studio 70"]
+    // `c` was deleted while it was away, and `b` is only on the laptop now.
+    t.take_page(second[0].0, page([post("f", "f", 60), post("a", "a", 10)], .None))
+    assert shown(t, .None) == ["g+0", "f+0", "b+0", "a+0"]
+    assert ask(mut t, 20).is_empty() && t.holder("b", id("studio")) == .Some(id("laptop"))
+}
+test "an answer that is late or from a server without a feed changes nothing" {
+    let t = Timeline.new()
+    t.set_machines(machines(.Online))
+    let asked = ask(mut t, 0)
+    t.take_page(asked[1].0, .Err(.Refused { status: 404, message: "Not found" }))
+    t.take_page(asked[1].0, page([post("x", "x", 1)], .None))
+    t.take_page(asked[0].0, page([], .None))
+    assert t.emptiness() == .Some(Emptiness.NoPosts)
+    t.set_machines([])
+    assert t.emptiness() == .Some(Emptiness.NoMachine)
+}
+test "the line under what is new stays until the page is left" {
+    let t = filled()
+    assert t.see() && t.unread_count() == 0 && !t.see()
+    t.apply(.Posted(post("d", "d", 50)), id("studio"))
+    t.apply(.Posted(yours("e", "e", 60)), id("studio"))
+    assert t.unread_count() == 1
+    assert t.see() && shown(t, .None) == ["e+0", "*d+0", "c+0", "b+0", "a+0"]
+    t.apply(.Posted(post("f", "f", 70)), id("studio"))
+    assert t.see() && shown(t, .None) == ["*f+0", "e+0", "*d+0", "c+0", "b+0", "a+0"]
+    t.leave()
+    assert shown(t, .None) == ["f+0", "e+0", "d+0", "c+0", "b+0", "a+0"]
+    // A thread that is opened by itself is read, and the others aren't.
+    t.apply(.Posted(post("g", "g", 80)), id("studio"))
+    t.apply(.Posted(post("h", "h", 90)), id("studio"))
+    t.see_thread("g")
+    assert t.unread_count() == 1
+}

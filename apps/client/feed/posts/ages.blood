@@ -1,0 +1,66 @@
+/// How long ago a post was written, as it says so, and when.
+namespace client.feed.posts
+
+/// The clock on the wall where the person is.
+@derive(Eq) pub struct WallClock {
+    pub now_ms: i64 = 0
+    /// From when on the place was how many seconds ahead of UTC, in order. Summer time makes two of them each year.
+    pub utc_offsets: Vec<UtcOffset> = []
+    pub is_24h: bool = true
+}
+@derive(Copy, Eq) pub struct UtcOffset { pub since_ms: i64, pub seconds: i64 }
+
+priv const MINUTE_MS: i64 = 60_000
+priv const HOUR_MS: i64 = 3_600_000
+priv const DAY_MS: i64 = 86_400_000
+
+priv fn WallClock.at(c: WallClock, ms: i64) -> std.time.DateTime {
+    let seconds: i64 = 0
+    // What was before the first one is as it was then.
+    for i in 0..c.utc_offsets.len() {
+        if i == 0 || c.utc_offsets[i].since_ms <= ms { seconds = c.utc_offsets[i].seconds }
+    }
+    std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, seconds)
+}
+/// "now", "5m", "3h", "6d", and after a week the day.
+pub fn WallClock.age(c: WallClock, at_ms: i64) -> str {
+    // The clock of another machine may be ahead.
+    let ago = std.num.max(c.now_ms - at_ms, 0)
+    if ago < MINUTE_MS { return "now" }
+    if ago < HOUR_MS { return "${ago / MINUTE_MS}m" }
+    if ago < DAY_MS { return "${ago / HOUR_MS}h" }
+    if ago < 7 * DAY_MS { return "${ago / DAY_MS}d" }
+    let day = c.at(at_ms).date
+    let label = "${std.time.month_short(day.month)} ${day.day.to_u64()}"
+    if day.year != c.at(c.now_ms).date.year { label.push(", ${day.year}") }
+    label
+}
+/// How long `age` stays what it says.
+pub fn WallClock.age_changes_in_ms(c: WallClock, at_ms: i64) -> i64 {
+    let ago = std.num.max(c.now_ms - at_ms, 0)
+    let unit = if ago < HOUR_MS { MINUTE_MS } else if ago < DAY_MS { HOUR_MS } else { DAY_MS }
+    unit - ago % unit
+}
+/// "January 5, 2026 at 3:07 PM"
+pub fn WallClock.written(c: WallClock, at_ms: i64) -> str {
+    let t = c.at(at_ms)
+    let (hour, minute) = (t.time.hour.to_u64(), t.time.minute.to_u64())
+    let two = if minute < 10 { "0$minute" } else { "$minute" }
+    let half = if hour < 12 { "AM" } else { "PM" }
+    let time = if c.is_24h { "$hour:$two" } else { "${(hour + 11) % 12 + 1}:$two $half" }
+    "${std.time.month_long(t.date.month)} ${t.date.day.to_u64()}, ${t.date.year} at $time"
+}
+
+test "a post says how long ago it was written, and after a week the day" {
+    let c = WallClock { now_ms: read_time("2026-08-12T10:00:00Z"), is_24h: false, utc_offsets: [
+        UtcOffset { since_ms: 0, seconds: 3600 }, UtcOffset { since_ms: read_time("2026-03-29T01:00:00Z"), seconds: 7200 }
+    ] }
+    let said = [c.age(read_time(t)) for t in [
+        "2026-08-12T10:00:30Z", "2026-08-12T09:59:01Z", "2026-08-12T09:54:10Z", "2026-08-12T06:30:00Z"
+        "2026-08-06T11:00:00Z", "2026-08-02T22:30:00Z", "2025-12-31T23:30:00Z", "2025-12-31T22:30:00Z"
+    ]]
+    assert said == ["now", "now", "5m", "3h", "5d", "Aug 3", "Jan 1", "Dec 31, 2025"]
+    assert c.age_changes_in_ms(read_time("2026-08-12T09:54:10Z")) == 10_000
+    assert c.written(read_time("2026-01-05T12:07:00Z")) == "January 5, 2026 at 1:07 PM"
+    assert c.written(read_time("2026-07-05T22:07:00Z")) == "July 6, 2026 at 12:07 AM"
+}

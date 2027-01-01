@@ -1,0 +1,228 @@
+/// The threads that the posts of all machines make. Machines copy posts to each other, so the same one comes from
+/// several of them, in any order.
+namespace client.feed.timeline
+
+/// A post, and the machines that have it.
+pub struct Entry { pub post: client.feed.posts.Post, priv holders: Vec<client.workspaces.MachineId> }
+/// A post that isn't a reply, and its replies after it, the oldest first.
+pub struct Thread {
+    pub id: str
+    pub entries: Vec<Entry>
+    /// Where it stands among the others: when it was last answered after the person wrote in it, or when it began.
+    pub bumped_ms: i64 = 0
+    /// When somebody else last brought news. What the person wrote themselves isn't news.
+    pub news_ms: Option<i64> = .None
+}
+/// Its first post is here. A reply can come before it, and then the thread waits for the rest.
+pub fn Thread.has_root(t: Thread) -> bool { !t.entries.is_empty() && !t.entries[0].post.is_reply() }
+/// The thread with its replies up to `since`: how many of its posts that are, or none when it began later.
+pub fn Thread.count_until(t: Thread, since: Option<i64>) -> u64 {
+    let .Some(ms) = since else { return t.entries.len() }
+    std.slice.partition_point(t.entries, { e => e.post.at_ms <= ms })
+}
+/// Where it stood when it had only its first `count` posts, and the news in them.
+pub fn Thread.standing(t: Thread, count: u64) -> (i64, Option<i64>) {
+    let began = t.entries[0].post
+    let asked: Option<i64> = .None
+    let answered: Option<i64> = .None
+    for i in 0..count {
+        let p = t.entries[i].post
+        if p.author.is_you() { if asked is .None { asked = .Some(p.at_ms) } }
+        else if p.is_reply() && asked is .Some(ms) && p.at_ms > ms { answered = .Some(p.at_ms) }
+    }
+    let first: Option<i64> = if began.author.is_you() { .None } else { .Some(began.at_ms) }
+    let news = if answered is .Some(_) { answered } else { first }
+    (answered ?? began.at_ms, news)
+}
+fn Thread.add(mut t: Thread, post: client.feed.posts.Post, from: client.workspaces.MachineId) {
+    if t.entries.find_index({ e => e.post.id == post.id }) is .Some(i) {
+        t.entries[i].post = post.clone()
+        if !t.entries[i].holders.contains(from) { t.entries[i].holders.push(from.clone()) }
+    } else {
+        let at = std.slice.partition_point(t.entries, { e => e.is_before(post) })
+        // `partition_point` never gives a place past the end.
+        let _ = try t.entries.insert(at, Entry { post: post.clone(), holders: [from.clone()] })
+    }
+    t.refresh()
+}
+/// The first post comes first, whatever the clocks of two machines say.
+priv fn Entry.is_before(e: Entry, post: client.feed.posts.Post) -> bool {
+    if e.post.is_reply() != post.is_reply() { return post.is_reply() }
+    e.post.at_ms < post.at_ms || e.post.at_ms == post.at_ms && e.post.id.cmp(post.id) is .Less
+}
+fn Thread.refresh(mut t: Thread) {
+    if !t.has_root() { return }
+    let (bumped, news) = t.standing(t.entries.len())
+    t.bumped_ms = bumped
+    t.news_ms = news
+}
+
+pub struct Timeline {
+    /// The newest first. Those that wait for their first post are among them.
+    priv threads: Vec<Thread> = []
+    /// Which thread a post is in.
+    priv roots: std.BTreeMap<str, str> = std.BTreeMap.new()
+    /// A machine that was away can still have what was deleted.
+    priv deleted: std.BTreeSet<str> = std.BTreeSet.new()
+    /// When each person last liked each post, or stopped to.
+    priv like_times: std.BTreeMap<str, i64> = std.BTreeMap.new()
+    priv sources: Vec<Source> = []
+    priv lookups: Vec<Lookup> = []
+    priv seen: Seen = Seen {}
+}
+pub fn Timeline.new() -> Timeline { Timeline {} }
+
+pub fn Timeline.thread(t: Timeline, root: str) -> Option<view Thread> {
+    for one in t.threads { if one.id == root && one.has_root() { return .Some(one) } }
+    .None
+}
+pub fn Timeline.post(t: Timeline, id: str) -> Option<view client.feed.posts.Post> {
+    let .Some(root) = t.roots.get_view(id) else { return .None }
+    for one in t.threads {
+        if one.id != root { continue }
+        for e in one.entries { if e.post.id == id { return .Some(e.post) } }
+    }
+    .None
+}
+pub fn Timeline.is_deleted(t: Timeline, id: str) -> bool { t.deleted.contains(id) }
+/// A machine that has the post and answers now. `first` goes before the others.
+pub fn Timeline.holder(
+    t: Timeline, id: str, first: client.workspaces.MachineId
+) -> Option<client.workspaces.MachineId> {
+    let out: Option<client.workspaces.MachineId> = .None
+    let .Some(root) = t.roots.get_view(id) else { return .None }
+    for one in t.threads {
+        if one.id != root { continue }
+        for e in one.entries {
+            if e.post.id != id { continue }
+            for m in e.holders {
+                if !t.is_online(m) { continue }
+                if m == first { return .Some(m.clone()) }
+                if out is .None { out = .Some(m.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// Something happened on a machine.
+pub fn Timeline.apply(
+    mut t: Timeline, change: client.feed.posts.Change, from: client.workspaces.MachineId
+) {
+    match change {
+        .Posted(post) => {
+            t.add(post, from)
+            if !t.roots.contains(post.root) { t.look_up(from, post.id) }
+            t.sort()
+        }
+        .Liked { post, by, is_liked, at_ms } => t.change_like(post, by, is_liked, at_ms)
+        .Deleted(id) => t.delete(id)
+    }
+}
+/// The person likes it, or doesn't any more, before any machine knows. It is newer than all that is known.
+pub fn Timeline.like(mut t: Timeline, post: str, is_liked: bool, now_ms: i64) {
+    let you = client.feed.posts.Person.you()
+    let last = t.like_times.get_cloned(like_key(post, you)) ?? 0
+    t.change_like(post, you, is_liked, std.num.max(now_ms, last + 1))
+}
+priv fn like_key(post: str, by: client.feed.posts.Person) -> str { "$post ${by.key()}" }
+priv fn Timeline.change_like(mut t: Timeline, post: str, by: client.feed.posts.Person, is_liked: bool, at_ms: i64) {
+    let liker = like_key(post, by)
+    if at_ms < (t.like_times.get_cloned(liker) ?? 0) { return }
+    t.like_times.insert(move liker, at_ms)
+    let key = by.key()
+    let .Some(root) = t.roots.get_cloned(post) else { return }
+    for one in mut t.threads {
+        if one.id != root { continue }
+        for e in mut one.entries {
+            if e.post.id != post { continue }
+            e.post.likes.retain { p => p.key() != key }
+            if is_liked { e.post.likes.push(by.clone()) }
+        }
+    }
+}
+fn Timeline.add(mut t: Timeline, post: client.feed.posts.Post, from: client.workspaces.MachineId) {
+    if t.deleted.contains(post.id) || t.deleted.contains(post.root) { return }
+    t.roots.insert(post.id.clone(), post.root.clone())
+    if t.threads.find_index({ one => one.id == post.root }) is .Some(i) { return t.threads[i].add(post, from) }
+    let one = Thread { id: post.root.clone(), entries: [] }
+    one.add(post, from)
+    t.threads.push(move one)
+}
+/// It is gone for good, and a thread goes with its first post.
+pub fn Timeline.delete(mut t: Timeline, id: str) {
+    let _ = t.deleted.insert(id.clone())
+    let .Some(root) = t.roots.remove(id) else { return }
+    if root == id {
+        for one in t.threads { if one.id == id { for e in one.entries { let _ = t.roots.remove(e.post.id) } } }
+        t.threads.retain { one => one.id != id }
+        return
+    }
+    for one in mut t.threads {
+        if one.id != root { continue }
+        one.entries.retain { e => e.post.id != id }
+        one.refresh()
+    }
+    t.threads.retain { one => !one.entries.is_empty() }
+    t.sort()
+}
+/// The machine doesn't have these any more, though it has what is around them. Nobody else has some of them.
+fn Timeline.forget(mut t: Timeline, machine: client.workspaces.MachineId, ids: Vec<str>) {
+    let gone: Vec<str> = []
+    for one in mut t.threads {
+        for e in mut one.entries {
+            if !ids.contains(e.post.id) { continue }
+            e.holders.retain { m => m != machine }
+            if e.holders.is_empty() { gone.push(e.post.id.clone()) }
+        }
+        one.entries.retain { e => !e.holders.is_empty() }
+        one.refresh()
+    }
+    for id in gone { let _ = t.roots.remove(id) }
+    t.threads.retain { one => !one.entries.is_empty() }
+}
+fn Timeline.sort(mut t: Timeline) {
+    t.threads.sort_by { a, b =>
+        if a.bumped_ms != b.bumped_ms { b.bumped_ms.cmp(a.bumped_ms) } else { b.id.cmp(a.id) }
+    }
+}
+
+/// A thread in the order of the page, with its first `count` posts.
+@derive(Copy, Eq, Show) pub struct Listed { pub thread: u64, pub count: u64, pub is_new: bool }
+/// The page. Somebody who reads gives the time since when they do: what came later waits, and nothing moves. What is
+/// older than all of a machine's posts that are here waits too, because something may be missing between it and them.
+pub fn Timeline.listed(t: Timeline, since: Option<i64>) -> Vec<Listed> {
+    let complete = t.complete_ms()
+    let out: Vec<(i64, Listed)> = []
+    for i in 0..t.threads.len() {
+        let one: view Thread = t.threads[i]
+        if !one.has_root() || one.bumped_ms < complete { continue }
+        let count = one.count_until(since)
+        if count == 0 { continue }
+        let (bumped, news) = if count == one.entries.len() { (one.bumped_ms, one.news_ms) } else { one.standing(count) }
+        let is_new = t.seen.divider_ms is .Some(ms) && news is .Some(at) && at > ms
+        out.push((bumped, Listed { thread: i, count, is_new }))
+    }
+    // Without `since` they are in order already.
+    if since is .Some(_) { out.sort_by { a, b => b.0.cmp(a.0) } }
+    [one for (_, one) in out]
+}
+pub fn Timeline.at(t: Timeline, index: u64) -> view Thread { t.threads[index] }
+pub fn Timeline.post_at(t: Timeline, index: u64, entry: u64) -> view client.feed.posts.Post {
+    t.threads[index].entries[entry].post
+}
+/// Which one that is for `at`, as long as nothing changes.
+pub fn Timeline.index(t: Timeline, root: str) -> Option<u64> {
+    t.threads.find_index({ one => one.id == root && one.has_root() })
+}
+/// How many threads have come or come up since then.
+pub fn Timeline.waiting(t: Timeline, since: i64) -> u64 {
+    let complete = t.complete_ms()
+    t.threads.count { one => one.has_root() && one.bumped_ms > since && one.bumped_ms >= complete }
+}
+/// When the last post that is here was written.
+pub fn Timeline.newest_ms(t: Timeline) -> i64 {
+    let out: i64 = 0
+    for one in t.threads { for e in one.entries { out = std.num.max(out, e.post.at_ms) } }
+    out
+}

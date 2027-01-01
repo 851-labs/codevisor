@@ -1,0 +1,244 @@
+/// How much of each machine's feed is here, and what to ask it next.
+namespace client.feed.timeline
+
+/// Everything newer than this is here, without a gap.
+@derive(Eq, Show) pub enum Depth { Nothing, Since(client.feed.posts.Cursor), All }
+@derive(Eq, Show) pub enum Question {
+    /// What is new, page by page until it meets what was here before: `was`, whose newest was from `known_ms`.
+    Newest { before: Option<client.feed.posts.Cursor>, pages: u64, known_ms: i64, was: Depth }
+    Older(client.feed.posts.Cursor)
+}
+@derive(Eq) pub enum Load {
+    Resting
+    Wanted(Question)
+    Waiting(core.RequestId, Question)
+    Failed(Question, str)
+    /// A server from before there was a feed.
+    Unsupported
+}
+pub struct Source {
+    pub machine: client.workspaces.MachineId
+    pub name: str
+    pub reach: client.workspaces.Reach
+    pub depth: Depth = .Nothing
+    pub load: Load = .Resting
+}
+pub fn Source.is_online(s: Source) -> bool { s.reach is .Online | .CatchingUp }
+/// A reply came whose thread isn't here.
+struct Lookup { machine: client.workspaces.MachineId, post: str, state: LookupState }
+@derive(Eq) enum LookupState { Wanted, Waiting(core.RequestId) }
+
+/// So many pages close a gap. What is missing after that comes when somebody scrolls there.
+priv const MAX_CATCH_UP_PAGES: u64 = 10
+
+pub fn Timeline.sources(t: Timeline) -> view Vec<Source> { t.sources }
+pub fn Timeline.is_online(t: Timeline, id: client.workspaces.MachineId) -> bool {
+    t.sources.any { s => s.machine == id && s.is_online() }
+}
+
+/// The machines there are now. One that can be reached again is asked what is new.
+pub fn Timeline.set_machines(mut t: Timeline, machines: Vec<client.workspaces.Machine>) {
+    let left = [s.machine.clone() for s in t.sources if !machines.any({ m => m.id == s.machine })]
+    for id in left {
+        let all: Vec<str> = []
+        for one in t.threads { for e in one.entries { if e.holders.contains(id) { all.push(e.post.id.clone()) } } }
+        t.forget(id, all)
+        t.sources.retain { s => s.machine != id }
+        t.lookups.retain { l => l.machine != id }
+    }
+    for m in machines {
+        if t.sources.find_index({ s => s.machine == m.id }) is .Some(i) {
+            let was_online = t.sources[i].is_online()
+            t.sources[i].name = m.name.clone()
+            t.sources[i].reach = m.reach.clone()
+            if !was_online && t.sources[i].is_online() { t.ask_newest(i) }
+        } else {
+            t.sources.push(Source { machine: m.id.clone(), name: m.name.clone(), reach: m.reach.clone() })
+            if t.sources[t.sources.len() - 1].is_online() { t.ask_newest(t.sources.len() - 1) }
+        }
+    }
+}
+/// What happened on a machine didn't all get here, so it is asked what is new.
+pub fn Timeline.refresh(mut t: Timeline, machine: client.workspaces.MachineId) {
+    let i = t.sources.find_index({ s => s.machine == machine }) ?? return
+    if t.sources[i].is_online() { t.ask_newest(i) }
+}
+priv fn Timeline.ask_newest(mut t: Timeline, i: u64) {
+    let id = t.sources[i].machine.clone()
+    let known: i64 = 0
+    for one in t.threads {
+        let is_there = one.has_root() && one.entries.any({ e => e.holders.contains(id) })
+        if is_there { known = std.num.max(known, one.bumped_ms) }
+    }
+    t.sources[i].load = .Wanted(.Newest { before: .None, pages: 0, known_ms: known, was: t.sources[i].depth.clone() })
+    // What the machine was asked before its connection ended has no answer any more.
+    for l in mut t.lookups { if l.machine == id { l.state = .Wanted } }
+}
+fn Timeline.look_up(mut t: Timeline, machine: client.workspaces.MachineId, post: str) {
+    if t.lookups.any({ l => l.post == post }) { return }
+    t.lookups.push(Lookup { machine: machine.clone(), post: post.clone(), state: .Wanted })
+}
+
+/// Somebody opened a thread, which may have more than what is here.
+pub fn Timeline.refresh_thread(mut t: Timeline, root: str) {
+    let post = t.post(root) ?? return
+    let first = post.machine.clone()
+    if t.holder(root, first) is .Some(machine) { t.look_up(machine, root) }
+}
+/// Somebody is near the end of the page.
+pub fn Timeline.want_older(mut t: Timeline) {
+    for s in mut t.sources {
+        if !s.is_online() || !(s.load is .Resting) { continue }
+        if s.depth is .Since(cursor) { s.load = .Wanted(.Older(cursor.clone())) }
+    }
+}
+/// Somebody asks again for what failed.
+pub fn Timeline.retry(mut t: Timeline) {
+    for s in mut t.sources { if s.load is .Failed(question, _) { s.load = .Wanted(question.clone()) } }
+}
+
+/// What has been asked.
+pub struct Asked { priv id: core.RequestId, priv machine: client.workspaces.MachineId, priv post: Option<str> }
+/// Asks the machines for what is wanted. `take_asked` takes in what this gives.
+pub fn Timeline.ask(t: Timeline) -> Vec<Asked> needs { client.feed.posts.FeedService } {
+    let out: Vec<Asked> = []
+    for s in t.sources {
+        if !s.is_online() { continue }
+        let .Wanted(question) = s.load else { continue }
+        let before: Option<client.feed.posts.Cursor> = match question {
+            .Newest { before, .. } => before.clone(), .Older(cursor) => .Some(cursor.clone())
+        }
+        let id = client.feed.posts.FeedService.load(s.machine, before)
+        out.push(Asked { id, machine: s.machine.clone(), post: .None })
+    }
+    for l in t.lookups {
+        if !(l.state is .Wanted) || !t.is_online(l.machine) { continue }
+        let id = client.feed.posts.FeedService.load_thread(l.machine, l.post)
+        out.push(Asked { id, machine: l.machine.clone(), post: .Some(l.post.clone()) })
+    }
+    out
+}
+pub fn Timeline.take_asked(mut t: Timeline, all: Vec<Asked>) {
+    for a in all {
+        if a.post is .Some(post) {
+            for l in mut t.lookups { if l.post == post { l.state = .Waiting(a.id) } }
+            continue
+        }
+        for s in mut t.sources {
+            if s.machine == a.machine && s.load is .Wanted(question) { s.load = .Waiting(a.id, question.clone()) }
+        }
+    }
+}
+
+/// An answer to `ask`. One that nobody waits for any more changes nothing.
+pub fn Timeline.take_page(
+    mut t: Timeline, id: core.RequestId, answer: Result<client.feed.posts.Page, api.Failure>
+) {
+    let waiting = t.sources.find_index({ s => s.load is .Waiting(asked, _) && asked == id }) ?? return
+    let machine = t.sources[waiting].machine.clone()
+    let .Waiting(_, asked) = t.sources[waiting].load else { return }
+    let question = asked.clone()
+    let page: view client.feed.posts.Page = match answer {
+        .Ok(page) => page
+        .Err(failure) => {
+            let is_old_server = failure is .Refused { status, .. } && status == 404
+            t.sources[waiting].load = if is_old_server { .Unsupported } else { .Failed(question, failure.message()) }
+            return
+        }
+    }
+    let from: Option<i64> = match question {
+        .Newest { before: .Some(cursor), .. } | .Older(cursor) => .Some(cursor.at_ms), .Newest { .. } => .None
+    }
+    t.forget_missing(machine, page, from)
+    for p in page.posts { t.add(p, machine) }
+    t.sort()
+    let depth: Depth = match page.older { .Some(cursor) => .Since(cursor.clone()), .None => .All }
+    match question {
+        .Older(_) => t.sources[waiting].rest(move depth)
+        .Newest { pages, known_ms, was, .. } => {
+            let .Since(cursor) = depth else { return t.sources[waiting].rest(.All) }
+            let has_met = !(was is .Nothing) && cursor.at_ms <= known_ms
+            if has_met { return t.sources[waiting].rest(was.clone()) }
+            // The first time, all that wasn't read is worth a few pages.
+            let goal = if was is .Nothing { t.seen.until_ms } else { known_ms }
+            let goes_on = goal > 0 && cursor.at_ms > goal && pages + 1 < MAX_CATCH_UP_PAGES
+            if !goes_on { return t.sources[waiting].rest(move depth) }
+            let next = Question.Newest { before: .Some(cursor.clone()), pages: pages + 1, known_ms, was: was.clone() }
+            t.sources[waiting].load = .Wanted(move next)
+        }
+    }
+}
+priv fn Source.rest(mut s: Source, move depth: Depth) {
+    s.depth = move depth
+    s.load = .Resting
+}
+/// The page has everything of its stretch of time, so what was here from the machine and isn't on it was deleted.
+priv fn Timeline.forget_missing(
+    mut t: Timeline, machine: client.workspaces.MachineId, page: client.feed.posts.Page, from: Option<i64>
+) {
+    let to = if page.older is .Some(cursor) { cursor.at_ms } else { 0 }
+    let listed: std.BTreeSet<str> = std.BTreeSet.new()
+    for p in page.posts { let _ = listed.insert(p.id.clone()) }
+    let missing: Vec<str> = []
+    for one in t.threads {
+        if !one.has_root() || one.bumped_ms < to || from is .Some(ms) && one.bumped_ms >= ms { continue }
+        for e in one.entries {
+            if e.holders.contains(machine) && !listed.contains(e.post.id) { missing.push(e.post.id.clone()) }
+        }
+    }
+    if !missing.is_empty() { t.forget(machine, missing) }
+}
+pub fn Timeline.take_thread(
+    mut t: Timeline, id: core.RequestId, answer: Result<client.feed.posts.Page, api.Failure>
+) {
+    let at = t.lookups.find_index({ l => l.state is .Waiting(asked) && asked == id }) ?? return
+    let machine = t.lookups[at].machine.clone()
+    let _ = t.lookups.try_remove(at)
+    let .Ok(page) = answer else { return }
+    for p in page.posts { t.add(p, machine) }
+    t.sort()
+}
+
+/// What is older than this can have a gap. A machine that doesn't answer isn't waited for.
+fn Timeline.complete_ms(t: Timeline) -> i64 {
+    let out: i64 = 0
+    for s in t.sources { if s.is_online() && s.depth is .Since(cursor) { out = std.num.max(out, cursor.at_ms) } }
+    out
+}
+
+/// What the end of the page says.
+@derive(Eq, Show) pub enum Ending {
+    /// More is there, and it comes when somebody gets near.
+    More
+    Loading
+    Failed(str)
+    /// That was all.
+    Complete
+}
+pub fn Timeline.ending(t: Timeline) -> Ending {
+    let out: Ending = .Complete
+    for s in t.sources {
+        if !s.is_online() { continue }
+        match s.load {
+            .Failed(_, reason) => return .Failed(reason.clone())
+            .Wanted(_) | .Waiting(_, _) => out = .Loading
+            .Resting => if s.depth is .Since(_) && out is .Complete { out = .More }
+            .Unsupported => {}
+        }
+    }
+    out
+}
+/// Why the page is empty, when it is.
+@derive(Eq, Show) pub enum Emptiness { Loading, Failed(str), NoMachine, NoPosts }
+pub fn Timeline.emptiness(t: Timeline) -> Option<Emptiness> {
+    if t.threads.any({ one => one.has_root() }) { return .None }
+    if t.sources.any({ s => s.reach is .Connecting }) { return .Some(.Loading) }
+    if !t.sources.any({ s => s.is_online() }) { return .Some(.NoMachine) }
+    .Some(match t.ending() {
+        .Loading | .More => .Loading, .Failed(reason) => .Failed(reason.clone()), .Complete => .NoPosts
+    })
+}
+/// The machines whose newest posts can't be here, by their names.
+pub fn Timeline.unreachable(t: Timeline) -> Vec<str> {
+    [s.name.clone() for s in t.sources if s.reach is .Offline { .. }]
+}

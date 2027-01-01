@@ -1,0 +1,243 @@
+/// What the page does with each message.
+namespace client.feed
+
+/// More is asked for when so much is left below.
+priv const LOAD_AHEAD: f32 = 1500.0
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let out = s.handle(move m, mut cmds)
+    s.settle(cmds.now())
+    out
+}
+priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let now = cmds.now()
+    match move m {
+        .Column(m) => {
+            let top = s.top()
+            s.pages[top].list.column.on(move m, now)
+            if s.presence is .Arriving { s.take_keyboard(mut cmds) }
+            s.load_ahead()
+        }
+        .Key(key) => return s.on_key(key, mut cmds)
+        .TakeKeyboard => s.take_keyboard(mut cmds)
+        .Letter(letter) => return s.on_letter(letter, mut cmds)
+        .Post(key, action) => return s.on_post(key, move action, mut cmds)
+        .Pointer(m) => return s.on_pointer(m, mut cmds)
+        .OpenPressed(serial) => if s.press is .Opening { key, serial: last } && last == serial {
+            s.press = .None
+            s.open_thread(key, .Pointer, mut cmds)
+        }
+        .Menu { key, link } => if s.menu(key, link) is .Some(menu) { cmds.context_menu(menu) }
+        .CopyText(key) => if s.post_with_key(key) is .Some(post) { cmds.copy_text(post.text.clone()) }
+        .CopySelection => {
+            let words = s.selected_words()
+            if !words.is_empty() { cmds.copy_text(move words) } else if s.list().at is .Some(key) {
+                return s.handle(.CopyText(key), mut cmds)
+            }
+        }
+        .SelectAll => if s.chosen is .Some(c) {
+            s.chosen = .Some(Chosen { key: c.key, selection: kit.markdown.Selection.all(.end_of(0)) })
+        }
+        .CopyAddress(address) => cmds.copy_text(address)
+        .ShowThread(key) => s.open_thread(key, .Pointer, mut cmds)
+        .Back => s.go_back()
+        .ShowLatest => {
+            s.release(now)
+            s.set_current(.None)
+            s.pages[0].list.column.go_to_top(now)
+        }
+        .Retry => s.timeline.retry()
+        .AskToDelete(key) => s.ask_to_delete(key, mut cmds)
+        .Delete(id) => if s.holder_of(id, mut cmds) is .Some(machine) { s.errands.delete(id, machine) }
+        .News(events) => for e in events { s.take_answer(e, mut cmds) }
+        .Asked(all) => s.timeline.take_asked(all)
+        .Sent(all) => s.errands.sent(all)
+        .PageAsked(id) => if s.web_page is .Wanted(address) { s.web_page = .Opening(id, address.clone()) }
+        .PageAnswered(answer) => if s.web_page is .Opening(id, page) && id == answer.id() {
+            let address = page.clone()
+            s.web_page = .None
+            if answer is .Failed(_) { s.complain("The link couldn’t be opened", address, mut cmds) }
+        }
+        .Clock(wall) => s.set_clock(move wall, mut cmds)
+        .Tick(serial) => if s.clock_state == .Running(serial) && s.is_open() { s.clock_state = .Wanted }
+        .Toast(m) => { let _ = s.toasts.on(m, mut cmds) { m => .Toast(m) } }
+        .Tip(m) => s.tips.on(move m, mut cmds) { move m => .Tip(move m) }
+    }
+    .None
+}
+priv fn State.take_keyboard(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.is_open() { return }
+    s.presence = if s.focus_id().is_none() { .Arriving } else { .Shown }
+    if s.presence is .Shown { cmds.focus(s.focus_id()) }
+}
+/// What is done to a post with its own controls, by the pointer or by a key.
+fn State.on_post(mut s: State, key: u64, move action: post.Action, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    if action is .Tip(m) { s.tips.on(m.clone(), mut cmds) { move m => .Tip(move m) }; return .None }
+    let post = (s.post_with_key(key) ?? return .None).to_owned()
+    match move action {
+        .OpenAuthor => return chat_of(post.author)
+        .Like => if s.holder_of(post.id, mut cmds) is .Some(machine) {
+            let is_liked = !post.is_liked_by_you()
+            s.timeline.like(post.id, is_liked, s.now_ms(cmds.now()))
+            s.errands.like(post.id, machine, is_liked)
+        }
+        .Reply | .ShowAll => if !s.shows_thread() { s.open_thread(key, .Pointer, mut cmds) }
+        .OpenMedia(_) => {}
+        .OpenLink(label) => {
+            let target = (s.text_of(key) ?? return .None).target_called(label)
+            return s.follow(target)
+        }
+        .Tip(_) => {}
+    }
+    .None
+}
+/// A machine that has the post. Without one, somebody has to know why nothing happens.
+priv fn State.holder_of(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) -> Option<client.workspaces.MachineId> {
+    let first = (s.timeline.post(id) ?? return .None).machine.clone()
+    let found = s.timeline.holder(id, first)
+    if found is .None {
+        s.complain("No machine with this post is connected", "Try again when one is back.", mut cmds)
+    }
+    found
+}
+priv fn State.complain(mut s: State, what: str, why: str, mut cmds: ui.Cmds<Msg>) {
+    let toast = kit.Toast { text: what.clone(), detail: why.clone(), kind: .Error }
+    s.toasts.show(move toast, mut cmds) { m => .Toast(m) }
+}
+
+fn State.open_thread(mut s: State, key: u64, from: Source, mut cmds: ui.Cmds<Msg>) {
+    if s.shows_thread() { return }
+    let now = cmds.now()
+    let i = s.list().column.index_of(key) ?? return
+    let (thread, is_post) = match s.list().rows[i] {
+        .Post { thread, .. } => (thread, true), .More { thread, .. } => (thread, false), .New | .Away | .End => return
+    }
+    let root = s.timeline.at(thread).id.clone()
+    let first = post_key(root)
+    let start = if is_post { key } else { first }
+    let list = List {}
+    list.column.start_like(s.list().column)
+    if from is .Keyboard {
+        list.at = .Some(start)
+        // The keyboard comes back to the post that it went in from.
+        s.set_current(.Some(key))
+    }
+    s.pages.push(Page { place: .Thread(root.clone()), list: move list })
+    s.chosen = .None
+    s.hovered_link = .None
+    s.press = .None
+    s.timeline.refresh_thread(root)
+    s.arrange(now)
+    let top = s.top()
+    if start == first { s.pages[top].list.column.start_at_top() } else { s.pages[top].list.column.start_at(start) }
+    cmds.focus(s.focus_id())
+}
+fn State.go_back(mut s: State) {
+    if s.pages.len() > 1 { let _ = s.pages.try_pop() }
+    s.chosen = .None
+    s.hovered_link = .None
+    s.press = .None
+}
+/// What came while somebody was reading comes into the timeline.
+fn State.release(mut s: State, now: u64) {
+    if s.reading is .Latest { return }
+    s.reading = .Latest
+    s.arrange(now)
+}
+priv fn State.load_ahead(mut s: State) {
+    if !s.shows_thread() && s.list().column.left_below() < LOAD_AHEAD { s.timeline.want_older() }
+}
+
+priv fn State.take_answer(mut s: State, e: posts.FeedEvent, mut cmds: ui.Cmds<Msg>) {
+    match e {
+        .Loaded(id, answer) => s.timeline.take_page(id, answer)
+        .LoadedThread(id, answer) => s.timeline.take_thread(id, answer)
+        .Liked(id, answer) => {
+            let .Some(.Like { post, is_liked, .. }) = s.errands.take(id) else { return }
+            let .Err(failure) = answer else { return }
+            // Somebody who changed their mind since doesn't want the old state back.
+            if !s.errands.wants_like(post) { s.timeline.like(post, !is_liked, s.now_ms(cmds.now())) }
+            let what = if is_liked { "The post couldn’t be liked" } else { "The like couldn’t be taken back" }
+            s.complain(what, failure.message(), mut cmds)
+        }
+        .Deleted(id, answer) => {
+            let .Some(errand) = s.errands.take(id) else { return }
+            match answer {
+                .Ok(_) => s.timeline.delete(errand.post().to_owned())
+                .Err(failure) => s.complain("The post couldn’t be deleted", failure.message(), mut cmds)
+            }
+        }
+    }
+    s.arrange(cmds.now())
+    s.load_ahead()
+}
+
+/// What time it is at `now`, the time of a frame.
+priv fn State.now_ms(s: State, now: u64) -> i64 {
+    s.clock.now_ms + (now.saturating_sub(s.clock_read_ns) / 1_000_000).to_i64()
+}
+/// The ages that show go by this clock. It runs again when the first of them is another one.
+priv fn State.set_clock(mut s: State, move wall: posts.WallClock, mut cmds: ui.Cmds<Msg>) {
+    s.clock = move wall
+    s.clock_read_ns = cmds.now()
+    s.serial += 1
+    s.clock_state = .Running(s.serial)
+    if !s.is_open() { return }
+    let soonest: Option<i64> = .None
+    for i in 0..s.list().rows.len() {
+        let .Some(post) = s.post_in_row(i) else { continue }
+        let left = s.clock.age_changes_in_ms(post.at_ms)
+        if soonest is .None || soonest is .Some(ms) && left < ms { soonest = .Some(left) }
+    }
+    if soonest is .Some(ms) { cmds.after(std.time.millis(ms + 1), .Tick(s.serial)) }
+}
+
+priv fn State.ask_to_delete(s: State, key: u64, mut cmds: ui.Cmds<Msg>) {
+    let post = s.post_with_key(key) ?? return
+    let replies = if post.is_reply() { 0 } else {
+        let i = s.timeline.index(post.id) ?? return
+        s.timeline.at(i).entries.len() - 1
+    }
+    let text = if replies > 0 { "Its replies are deleted too, on all your machines." } else {
+        "It’s removed from all your machines."
+    }
+    let a = ui.Alert.new<Msg>("Delete this post?", text)
+    a.button("Delete Post", .Destructive, .Delete(post.id.clone()))
+    a.cancel("Cancel")
+    cmds.alert(move a)
+}
+/// Everything that can be done to a post, with the keys for it.
+priv fn State.menu(s: State, key: u64, link: Option<u32>) -> Option<ui.Menu<Msg>> {
+    let post = s.post_with_key(key) ?? return .None
+    let m = ui.Menu.new<Msg>()
+    if link is .Some(i) && s.text_of(key) is .Some(text) && text.target(i) is .Some(.Web(address)) {
+        m.item("Open Link", .Post(key, .OpenLink(address.clone())))
+        kit.add_menu_symbol(mut m, client.icons.Icon.Browser.symbol())
+        m.item("Copy Link", .CopyAddress(address))
+        kit.add_menu_symbol(mut m, client.icons.Icon.Copy.symbol())
+        m.line()
+    }
+    m.item("Reply", .Post(key, .Reply))
+    kit.add_menu_symbol(mut m, client.icons.Icon.Reply.symbol())
+    let is_liked = post.is_liked_by_you()
+    m.item(if is_liked { "Unlike" } else { "Like" }, .Post(key, .Like))
+    kit.add_menu_symbol(mut m, (if is_liked { client.icons.Icon.Liked } else { client.icons.Icon.Like }).symbol())
+    if chat_of(post.author) is .Some(_) {
+        m.item("Open “${post.author.name}”", .Post(key, .OpenAuthor))
+        kit.add_menu_symbol(mut m, client.icons.Icon.OpenChat.symbol())
+    }
+    m.line()
+    if s.chosen is .Some(c) && c.key == key && !s.selected_words().is_empty() {
+        m.item("Copy", .CopySelection)
+        kit.add_menu_symbol(mut m, client.icons.Icon.Copy.symbol())
+    }
+    if !post.text.is_empty() {
+        m.item("Copy Text", .CopyText(key))
+        kit.add_menu_symbol(mut m, client.icons.Icon.Copy.symbol())
+    }
+    m.line()
+    m.item("Delete Post…", .AskToDelete(key))
+    kit.add_menu_symbol(mut m, client.icons.Icon.Remove.symbol())
+    m.destructive()
+    .Some(move m)
+}

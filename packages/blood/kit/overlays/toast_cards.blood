@@ -29,11 +29,17 @@ priv const TOAST_FADE: motion.Token = motion.Token {
 
 /// Goes at the end of the window's root, in every draw. Presses beside the toasts go through it.
 pub fn toast_layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: ToastState, p: Palette, send: ToastMsg -> Msg) {
+    toast_layer_in(mut v, key, s, ui.Size { w: v.width(), h: v.height() }, p, send)
+}
+/// The same for a page that isn't the whole window. They are in its corner, and `size` is how large it is.
+pub fn toast_layer_in<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: ToastState, size: ui.Size, p: Palette, send: ToastMsg -> Msg
+) {
     let layer = v.open_stack(
         key, ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }
     )
     let id = v.scope_id()
-    let (spots, top) = toast_frames(mut v, s, p, send)
+    let (spots, top) = toast_frames(mut v, s, size, p, send)
     // One that leaves goes behind the others, which may already be on their way to its place.
     for leaving in [true, false] {
         for i in 0..s.entries.len() {
@@ -41,7 +47,7 @@ pub fn toast_layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: ToastState,
             if o.is_leaving != leaving || spots[i].visibility <= 0.0 { continue }
             if s.swipe_offset(o.id) is .Some(_) {
                 // Fingers on the trackpad swipe on where the pointer is, also when the toast is no longer under it.
-                let at = ui.Rect.new(v.width() - SPACE_L - spots[i].w, spots[i].y, spots[i].w + SPACE_L, spots[i].h)
+                let at = ui.Rect.new(size.w - SPACE_L - spots[i].w, spots[i].y, spots[i].w + SPACE_L, spots[i].h)
                 let hold = open_place_at(mut v, "under", at.x, at.y)
                 v.rect("hand", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h) })
                 v.decorative()
@@ -59,7 +65,7 @@ pub fn toast_layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: ToastState,
         let half = 1.0 - 4.0 * spots[i].visibility * (1.0 - spots[i].visibility)
         clear *= half * half
     }
-    hidden_toast_count(mut v, s.count() - shown, top, clear, p)
+    hidden_toast_count(mut v, s.count() - shown, top, size.w, clear, p)
     v.end(move layer)
     let over = shown > 0 && (s.swiped is .Some(_) || v.hover_within(id) || v.focus_within(id))
     if over != s.is_paused { v.tell(send(.Pause(over))) }
@@ -67,9 +73,8 @@ pub fn toast_layer<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: ToastState,
 
 /// The place of each toast, and where the highest one that shows starts.
 priv fn toast_frames<Msg>(
-    mut v: ui.View<Msg>, s: ToastState, p: Palette, send: ToastMsg -> Msg
+    mut v: ui.View<Msg>, s: ToastState, vp: ui.Size, p: Palette, send: ToastMsg -> Msg
 ) -> (Vec<ToastFrame>, f32) {
-    let vp = ui.Size { w: v.width(), h: v.height() }
     let w = std.num.min(TOAST_WIDTH, vp.w - SPACE_L * 2.0)
     let shows = s.visible()
     let (glide, fade) = (p.scaled_motion(TOAST_MOVE), p.scaled_motion(TOAST_FADE))
@@ -107,7 +112,7 @@ priv fn toast_frames<Msg>(
 }
 
 /// How many wait for room, over the highest one.
-priv fn hidden_toast_count<Msg>(mut v: ui.View<Msg>, n: u64, top: f32, clear: f32, p: Palette) {
+priv fn hidden_toast_count<Msg>(mut v: ui.View<Msg>, n: u64, top: f32, w: f32, clear: f32, p: Palette) {
     let seen = ui.clamp01(v.spring("waiting", bool_to_f32(n > 0), p.scaled_motion(TOAST_FADE)))
     if seen <= 0.0 { return }
     let look = v.style(ui.Style { font: p.centered(.Subheadline), color: .Some(p.secondary), opacity: seen * clear })
@@ -116,7 +121,7 @@ priv fn hidden_toast_count<Msg>(mut v: ui.View<Msg>, n: u64, top: f32, clear: f3
         h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: std.num.max(top - h, 0.0), right: SPACE_L, bottom: 0.0 }
     })
     v.text_box("words", "${std.num.max(n, 1)} more", .Fixed(
-        std.num.min(TOAST_WIDTH, v.width() - SPACE_L * 2.0)
+        std.num.min(TOAST_WIDTH, w - SPACE_L * 2.0)
     ), .Fixed(h), look)
     v.end(move at)
 }

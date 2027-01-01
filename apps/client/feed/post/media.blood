@@ -1,0 +1,65 @@
+/// Where the pictures and videos of a post go. Their sizes are in the post, so nothing moves when they have loaded.
+namespace client.feed.post
+
+/// A picture alone is no taller than this.
+priv const MAX_ALONE: f32 = 320.0
+priv const MIN_ALONE: f32 = 48.0
+/// Several share a box of this shape.
+priv const SHARED_SHAPE: f32 = 16.0 / 9.0
+/// The shape of one whose size nobody knows, for posts from older servers.
+priv const UNKNOWN_SHAPE: f32 = 16.0 / 10.0
+priv const MEDIA_GAP: f32 = 3.0
+pub const MEDIA_RADIUS: f32 = 12.0
+/// Pictures of screens have so many pixels to a point.
+priv const PIXELS_PER_POINT: f32 = 2.0
+
+/// The place of each in a box at (`x`, `y`) that is at most `w` wide.
+fn media_frames(media: Vec<client.feed.posts.Media>, x: f32, y: f32, w: f32) -> Vec<ui.Rect> {
+    if media.len() == 0 { return [] }
+    if media.len() == 1 { return [alone(media[0].size, x, y, w)] }
+    let h = (w / SHARED_SHAPE).round()
+    let (half_w, half_h) = (((w - MEDIA_GAP) / 2.0).round(), ((h - MEDIA_GAP) / 2.0).round())
+    let (right, lower) = (x + half_w + MEDIA_GAP, y + half_h + MEDIA_GAP)
+    let (rest_w, rest_h) = (w - half_w - MEDIA_GAP, h - half_h - MEDIA_GAP)
+    if media.len() == 2 { return [ui.Rect.new(x, y, half_w, h), ui.Rect.new(right, y, rest_w, h)] }
+    if media.len() == 3 {
+        return [
+            ui.Rect.new(x, y, half_w, h), ui.Rect.new(right, y, rest_w, half_h)
+            ui.Rect.new(right, lower, rest_w, rest_h)
+        ]
+    }
+    [
+        ui.Rect.new(x, y, half_w, half_h), ui.Rect.new(right, y, rest_w, half_h)
+        ui.Rect.new(x, lower, half_w, rest_h), ui.Rect.new(right, lower, rest_w, rest_h)
+    ]
+}
+/// As large as it is, if there is room.
+priv fn alone(size: client.feed.posts.MediaSize, x: f32, y: f32, w: f32) -> ui.Rect {
+    let (own_w, own_h): (f32, f32) = match size {
+        .Unknown => (w, w / UNKNOWN_SHAPE)
+        .Pixels { w, h } => {
+            (std.num.max(w, 1).to_f32() / PIXELS_PER_POINT, std.num.max(h, 1).to_f32() / PIXELS_PER_POINT)
+        }
+    }
+    let scale = std.num.min(std.num.min(w / own_w, MAX_ALONE / own_h), 1.0)
+    let shown_w = std.num.clamp(own_w * scale, MIN_ALONE, std.num.max(w, MIN_ALONE))
+    ui.Rect.new(x, y, shown_w.round(), std.num.max(own_h * scale, MIN_ALONE).round())
+}
+
+priv fn one(size: client.feed.posts.MediaSize) -> client.feed.posts.Media {
+    client.feed.posts.Media { file: "f", name: "a.png", kind: .Picture, bytes: 1, size }
+}
+test "pictures keep their shape and fill the width together" {
+    let wide = media_frames([one(.Pixels { w: 2880, h: 1440 })], 10.0, 5.0, 500.0)
+    assert wide == [ui.Rect.new(10.0, 5.0, 500.0, 250.0)]
+    let tall = media_frames([one(.Pixels { w: 1170, h: 2532 })], 0.0, 0.0, 500.0)
+    assert tall == [ui.Rect.new(0.0, 0.0, 148.0, 320.0)]
+    let small = media_frames([one(.Pixels { w: 200, h: 200 })], 0.0, 0.0, 500.0)
+    assert small == [ui.Rect.new(0.0, 0.0, 100.0, 100.0)]
+    for n in 2..5 {
+        let all = media_frames([one(.Unknown) for _ in 0..n], 0.0, 0.0, 480.0)
+        let (right, bottom): (f32, f32) = (0.0, 0.0)
+        for r in all { right = std.num.max(right, r.right()); bottom = std.num.max(bottom, r.bottom()) }
+        assert (n, all.len(), right, bottom) == (n, n, 480.0, 270.0)
+    }
+}

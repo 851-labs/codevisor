@@ -1,0 +1,142 @@
+/// The keyboard in the page: arrows go from post to post, Return goes in, and Escape goes out.
+namespace client.feed
+
+/// What somebody came with, which decides whether the keyboard has a post.
+@derive(Copy, Eq) enum Source { Pointer, Keyboard }
+
+/// What a key does in the column, or nothing for one that isn't ours.
+fn State.reply_to_key(s: State, e: ui.InputEvent) -> ui.Reply<Msg> {
+    let (has_post, has_words) = (s.list().at is .Some(_), !s.selected_words().is_empty())
+    match e.kind {
+        .Text { text } => {
+            let is_ours = text == "j" || text == "k" || text == "l" || text == "r"
+            if is_ours { .Send(.Letter(text.clone())) } else { .Pass }
+        }
+        .Key { key, .. } => {
+            if key is .Char { ch } && e.mods == (ui.Mods { cmd: true }) {
+                if ch == 'c' && (has_post || has_words) { return .Send(.CopySelection) }
+                if ch == 'a' && s.chosen is .Some(_) { return .Send(.SelectAll) }
+                return .Pass
+            }
+            if e.mods != (ui.Mods {}) { return .Pass }
+            match key {
+                .Up | .Down | .Home | .End | .PageUp | .PageDown => .Send(.Key(key))
+                .Enter | .Space => if has_post { .Send(.Key(key)) } else { .Pass }
+                .Escape => if s.shows_thread() || has_post || has_words { .Send(.Key(key)) } else { .Pass }
+                _ => .Pass
+            }
+        }
+        _ => .Pass
+    }
+}
+fn State.on_key(mut s: State, key: ui.KeyIn, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let now = cmds.now()
+    match key {
+        .Up => s.step(true, now)
+        .Down => s.step(false, now)
+        .Home => s.go_to_end(true, now)
+        .End => s.go_to_end(false, now)
+        .PageUp | .PageDown => { let top = s.top(); s.pages[top].list.turn_page(key is .PageUp, now) }
+        .Enter => return s.enter(mut cmds)
+        .Space => if s.current() is .Some(post) && !post.media.is_empty() && s.list().at is .Some(key) {
+            return s.on_post(key, .OpenMedia(0), mut cmds)
+        }
+        .Escape => {
+            if !s.selected_words().is_empty() { s.chosen = .None } else if s.shows_thread() { s.go_back() } else {
+                s.set_current(.None)
+            }
+        }
+        _ => {}
+    }
+    .None
+}
+fn State.on_letter(mut s: State, letter: str, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let now = cmds.now()
+    if letter == "j" { s.step(false, now) }
+    if letter == "k" { s.step(true, now) }
+    let key = s.list().at ?? return .None
+    if letter == "l" { return s.on_post(key, .Like, mut cmds) }
+    if letter == "r" { return s.on_post(key, .Reply, mut cmds) }
+    .None
+}
+/// The post that the keyboard is on.
+priv fn State.current(s: State) -> Option<view posts.Post> {
+    let i = s.list().index() ?? return .None
+    s.post_in_row(i)
+}
+fn State.set_current(mut s: State, at: Option<u64>) { let top = s.top(); s.pages[top].list.at = at }
+
+priv fn State.can_be_current(s: State, i: u64) -> bool {
+    match s.list().rows[i] {
+        .Post { .. } | .More { .. } => true, .New | .Away => false
+        .End => s.timeline.ending() is .Failed(_)
+    }
+}
+/// To the next row that something can be done with. One that is taller than the page is gone through first.
+priv fn State.step(mut s: State, back: bool, now: u64) {
+    s.chosen = .None
+    let count = s.list().rows.len()
+    if s.list().index() is .Some(i) {
+        let top = s.top()
+        if s.pages[top].list.column.scroll_within(i, back, now) { return }
+        let next = i
+        loop {
+            if back && next == 0 || !back && next + 1 >= count { return s.show_edge(back, now) }
+            next = if back { next - 1 } else { next + 1 }
+            if s.can_be_current(next) { return s.go_to(next, now) }
+        }
+    }
+    // The first one that shows from its start.
+    let (first, last) = s.list().column.in_sight(now) ?? return
+    for i in first..std.num.min(last + 1, count) {
+        if s.can_be_current(i) && (s.list().column.top(i, now) >= 0.0 || i == last) { return s.go_to(i, now) }
+    }
+}
+priv fn State.go_to(mut s: State, i: u64, now: u64) {
+    let top = s.top()
+    s.set_current(.Some(s.list().column.key_at(i)))
+    s.pages[top].list.column.reveal(i, now)
+}
+/// There is no further row that way, but there may be more to see.
+priv fn State.show_edge(mut s: State, back: bool, now: u64) {
+    let top = s.top()
+    if back { s.pages[top].list.column.go_to_top(now) } else { s.pages[top].list.column.go_to_end(now) }
+}
+priv fn State.go_to_end(mut s: State, back: bool, now: u64) {
+    // At the top of the timeline is what came while somebody was reading.
+    if back && !s.shows_thread() { s.release(now) }
+    let count = s.list().rows.len()
+    let found: Option<u64> = .None
+    for k in 0..count {
+        let i = if back { k } else { count - 1 - k }
+        if s.can_be_current(i) { found = .Some(i); break }
+    }
+    if found is .Some(i) { s.set_current(.Some(s.list().column.key_at(i))) }
+    s.show_edge(back, now)
+}
+/// The keyboard stays on a row that shows.
+priv fn List.turn_page(mut l: List, back: bool, now: u64) {
+    let i = l.index()
+    l.column.page(back, now)
+    if i is .None { return }
+    let y = l.column.aim()
+    let at = l.column.item_near(y, back)
+    for step in 0..l.rows.len() {
+        let next = if back { at + step } else { at.saturating_sub(step) }
+        if next < l.rows.len() && l.rows[next] is .Post { .. } { l.at = .Some(l.column.key_at(next)); return }
+    }
+}
+priv fn State.enter(mut s: State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let i = s.list().index() ?? return .None
+    let key = s.list().column.key_at(i)
+    match s.list().rows[i] {
+        .Post { .. } => {
+            if s.shows_thread() { return s.on_post(key, .Reply, mut cmds) }
+            s.open_thread(key, .Keyboard, mut cmds)
+        }
+        .More { .. } => s.open_thread(key, .Keyboard, mut cmds)
+        .End => s.timeline.retry()
+        .New | .Away => {}
+    }
+    .None
+}

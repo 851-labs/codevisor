@@ -1,0 +1,155 @@
+/// The feed as somebody reads it, with the machines of the samples.
+namespace client.feed
+
+priv bundle News = { posts.FeedService, posts.LocalTime, client.links.Browser }
+priv struct Reader { state: State, outs: Vec<Out> = [] }
+impl ui.App<Msg> for Reader {
+    fn draw(page: Reader, mut v: ui.View<Msg>) {
+        let p = kit.palette_of(v.look())
+        page.state.draw(ui.Size { w: v.width(), h: v.height() }, 52.0, p, mut v)
+    }
+    fn on(mut page: Reader, m: Msg, mut cmds: ui.Cmds<Msg>) {
+        if page.state.on(m.clone(), mut cmds) is .Some(out) { page.outs.push(out) }
+    }
+}
+priv fn machine(id: str, reach: client.workspaces.Reach) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: reach.clone()
+    }
+}
+/// Answers everything that the page asks, until it asks nothing more.
+priv fn hear(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
+    for _ in 0..20 {
+        let all = d.page.state.ask()
+        if all.is_empty() { return }
+        for m in move all { d.send_msg(m) }
+    }
+}
+priv fn open_feed() -> kit.testing.TestWindow<Reader, Msg> needs { News } {
+    let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
+    d.page.state.set_machines([machine("laptop", .Online), machine("studio", .Online)], 0)
+    d.page.state.open(0)
+    hear(mut d)
+    d.send_msg(.TakeKeyboard)
+    d.advance_ms(300)
+    d
+}
+/// An agent posts, `minutes` after the newest post of the samples.
+priv fn post(mut d: kit.testing.TestWindow<Reader, Msg>, id: str, text: str, minutes: i64) {
+    let one = posts.Post {
+        id: id.clone(), root: id.clone(), machine: client.workspaces.MachineId { text: "studio" }
+        author: posts.Person {
+            role: .Bot { id: "b" }, handle: "b", name: "Bot $id"
+        }
+        text: text.clone(), links: posts.find_links(text, [])
+        at_ms: d.page.state.timeline.newest_ms() + minutes * 60_000
+    }
+    d.page.state.hear(.Posted(one), client.workspaces.MachineId { text: "studio" }, d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(300)
+}
+priv fn plain(mut d: kit.testing.TestWindow<Reader, Msg>, key: ui.KeyIn) { d.key(key, ui.Mods {}); d.advance_ms(400) }
+
+test "what somebody reads stays where it is when posts come, and a button brings them" {
+    provide { client.samples.Feed, client.samples.FeedTime, client.samples.Browser } {
+        let d = open_feed()
+        post(mut d, "first", "At the top it shows at once", 1)
+        d.advance_ms(600)
+        assert d.rect_of("Bot first, 2m").y > 52.0 && !d.shows("1 new post") && d.page.state.unread_count() == 0
+        d.send_input(.Wheel { x: 450.0, y: 400.0, dy: 700.0, precise: true })
+        d.advance_ms(600)
+        let name = "You, 1h"
+        let before = d.rect_of(name)
+        for i in 0..3 { post(mut d, "later$i", "Something new", 2 + i.to_i64()) }
+        assert d.rect_of(name) == before && !d.shows("Bot later0, now")
+        d.click("3 new posts")
+        d.advance_ms(1000)
+        assert d.shows("Bot later2, now") && d.shows("Bot later0, now") && d.shows("New posts above")
+        assert !d.shows("3 new posts")
+    }
+}
+test "every post can be reached, opened, liked and left with keys" {
+    provide { client.samples.Feed, client.samples.FeedTime, client.samples.Browser } {
+        let d = open_feed()
+        plain(mut d, .Down)
+        plain(mut d, .Down)
+        d.key(.Char('c'), ui.Mods { cmd: true })
+        assert d.scene.clipboard.starts_with("Cached prefixes now survive")
+        d.type_text("l")
+        hear(mut d)
+        d.advance_ms(300)
+        assert d.shows("Like, 1")
+        plain(mut d, .Enter)
+        hear(mut d)
+        // The thread has the replies that the timeline left out.
+        assert d.page.state.shows_thread() && d.shows("You, 33m")
+        plain(mut d, .End)
+        plain(mut d, .Escape)
+        assert !d.page.state.shows_thread() && !d.shows("You, 33m")
+        plain(mut d, .Enter)
+        assert d.page.state.shows_thread()
+    }
+}
+test "a click on words waits for a second one, and that selects a word instead" {
+    provide { client.samples.Feed, client.samples.FeedTime, client.samples.Browser } {
+        let d = open_feed()
+        let words = d.rect_of("Add skin tones to the picker, 3m")
+        d.click_at(words.x + 200.0, words.y + 42.0)
+        assert !d.page.state.shows_thread()
+        d.click_at(words.x + 200.0, words.y + 42.0)
+        d.advance_ms(600)
+        assert !d.page.state.shows_thread() && !d.page.state.selected_words().is_empty()
+        plain(mut d, .Escape)
+        d.click_at(words.x + 200.0, words.y + 42.0)
+        d.advance_ms(600)
+        assert d.page.state.shows_thread()
+    }
+}
+test "a page without posts says why" {
+    provide { client.samples.Feed, client.samples.FeedTime, client.samples.Browser } {
+        let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
+        d.page.state.open(0)
+        d.page.state.set_machines([machine("laptop", .Connecting)], 0)
+        d.redraw()
+        d.advance_ms(600)
+        assert d.shows("Loading posts")
+        d.page.state.set_machines([machine("laptop", .Offline { reason: "It’s off" })], 0)
+        d.redraw()
+        d.advance_ms(600)
+        assert d.shows("No Machine Is Connected")
+        d.page.state.set_machines([machine("laptop", .Online)], 0)
+        hear(mut d)
+        d.advance_ms(600)
+        assert d.shows("Add skin tones to the picker, 3m")
+    }
+}
+test "a page that nobody touches draws nothing, and costs the same with more posts" {
+    provide { client.samples.Feed, client.samples.FeedTime, client.samples.Browser } {
+        let d = open_feed()
+        d.advance_ms(2000)
+        assert !d.scene.wants_frame_now()
+        let nodes = d.scene.node_count()
+        for _ in 0..30 {
+            d.page.state.timeline.want_older()
+            hear(mut d)
+        }
+        d.advance_ms(2000)
+        assert d.page.state.list().rows.len() > 600 && d.scene.node_count() <= nodes + 8
+    }
+}
+test "a link goes to the browser, and when that doesn’t work the feed says so" {
+    provide { client.samples.Feed, client.samples.FeedTime, client.samples.Browser } {
+        let d = open_feed()
+        for (address, is_broken) in [("https://example.org", false), ("https://example.invalid", true)] {
+            post(mut d, address, "See $address", 1)
+            d.send_msg(.Post(post_key(address), .OpenLink(address.clone())))
+            hear(mut d)
+            let answers = client.links.Browser.take_events()
+            assert answers.len() == 1 && d.page.state.awaits_page(answers[0])
+            d.send_msg(.PageAnswered(answers[0]))
+            d.advance_ms(600)
+            assert d.shows("The link couldn’t be opened") == is_broken && !d.page.state.awaits_page(answers[0])
+        }
+        assert d.page.outs.is_empty()
+    }
+}
