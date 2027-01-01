@@ -2,6 +2,7 @@
 // and input.c don't know which of them it is. Everything here runs on the thread that polls.
 #pragma once
 #include "host.h"
+#include "settings.h"
 #include <poll.h>
 
 // A side of a window, or two of them for a corner.
@@ -25,6 +26,10 @@ struct Desktop {
     void (*menu)(Window *w, float x, float y); // What the system offers for a window.
     void (*fill)(Window *w, WindowFill fill); // From the whole screen it goes back to what it was before.
     void (*minimize)(Window *w);
+    // To the front, with the token that somebody gave for what the person did.
+    void (*raise)(Window *w, const char *token);
+    // By what name dialogs of other apps lie over the window: a portal's `parent_window`, or "".
+    const char *(*foreign)(Window *w);
     // Before a frame is drawn, and when there was none after all. The answer to the first is window_seen().
     void (*frame)(Window *w);
     void (*no_frame)(Window *w);
@@ -61,6 +66,8 @@ void desktop_keep_place(const Window *w);
 
 // ---- What the system tells a window
 
+// The person changed something of settings().
+void window_restyle(Window *w, const Settings *before);
 // The size of the window in points of the desktop, and how it lies there.
 void window_lies(Window *w, float width, float height, WindowFill fill);
 void window_scales(Window *w, float scale);
@@ -105,6 +112,7 @@ uint64_t input_due(void);
 void input_run(uint64_t now);
 void input_forget(Window *w);
 float window_zoom(const Window *w); // Points of the desktop for one of the app.
+void window_rezoom(Window *w, float before); // That changed.
 
 // ---- keys.c: the keyboard
 

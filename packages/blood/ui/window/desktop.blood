@@ -11,7 +11,7 @@ pub fn status_item(host: u64, title: str) needs { ui.WindowHost } {
 }
 
 pub fn notify(host: u64, text: str) needs { ui.WindowHost } {
-    if std.os.target() == .Windows {
+    if std.os.target() is .Windows | .Linux {
         let _ = ui.WindowHost.ask(host, ASK_NOTICE, 0, std.bytes.of_str(text).view_of())
     }
 }

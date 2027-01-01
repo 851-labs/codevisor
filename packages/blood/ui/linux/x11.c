@@ -122,8 +122,8 @@ static void tell_root(xcb_window_t window, xcb_atom_t type, uint32_t a, uint32_t
 // ---- Windows
 
 static int32_t margin_px(const Window *w) { return (int32_t)lroundf(frame_margin(w) * w->scale); }
-static int32_t width_px(const Window *w) { return (int32_t)lroundf((float)w->w_16 * w->scale * w->ui_scale / 16.0f) + 2 * margin_px(w); }
-static int32_t height_px(const Window *w) { return (int32_t)lroundf((float)w->h_16 * w->scale * w->ui_scale / 16.0f) + 2 * margin_px(w); }
+static int32_t width_px(const Window *w) { return (int32_t)lroundf((float)w->w_16 * w->scale * window_zoom(w) / 16.0f) + 2 * margin_px(w); }
+static int32_t height_px(const Window *w) { return (int32_t)lroundf((float)w->h_16 * w->scale * window_zoom(w) / 16.0f) + 2 * margin_px(w); }
 
 static void set_extents(const Window *w) {
     const uint32_t m = (uint32_t)margin_px(w), around[4] = { m, m, m, m };
@@ -131,7 +131,7 @@ static void set_extents(const Window *w) {
 }
 static void x11_limit(Window *w) {
     // WM_NORMAL_HINTS: flags, 4 that nobody reads any more, and the smallest size.
-    const float scale = w->scale * w->ui_scale;
+    const float scale = w->scale * window_zoom(w);
     uint32_t hints[18] = { [0] = 1u << 4, [5] = (uint32_t)ceilf(w->min_w * scale) + 2u * (uint32_t)margin_px(w), [6] = (uint32_t)ceilf(w->min_h * scale) + 2u * (uint32_t)margin_px(w) };
     set_property(native_of(w)->id, XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_SIZE_HINTS, 32, hints, 18u);
 }
@@ -261,6 +261,19 @@ static void x11_fill(Window *w, WindowFill fill) {
 static void x11_minimize(Window *w) {
     tell_root(native_of(w)->id, ATOM(WM_CHANGE_STATE), 3u, 0u, 0u, 0u, 0u); // IconicState
     xcb_flush(x.c);
+}
+
+static void x11_raise(Window *w, const char *token) {
+    Native *n = native_of(w);
+    const char *when = strstr(token, "_TIME");
+    if (*token) set_property(n->id, ATOM(_NET_STARTUP_ID), ATOM(UTF8_STRING), 8, token, (uint32_t)strlen(token));
+    tell_root(n->id, ATOM(_NET_ACTIVE_WINDOW), 1u, when ? (uint32_t)strtoul(when + strlen("_TIME"), NULL, 10) : x.time, 0u, 0u, 0u);
+    xcb_flush(x.c);
+}
+static const char *x11_foreign(Window *w) {
+    static char name[24];
+    (void)snprintf(name, sizeof name, "x11:%x", native_of(w)->id);
+    return name;
 }
 
 // The window manager can only take the pointer once we let go of it.
@@ -893,6 +906,6 @@ static void x11_slept(short happened) { if (happened) (void)x11_sleeps(); }
 
 const Desktop x11_desktop = {
     .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .point = x11_point, .move = x11_move, .pull = x11_pull,
-    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz,
+    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .raise = x11_raise, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz,
     .read = x11_read, .write = x11_write, .sleeps = x11_sleeps, .slept = x11_slept,
 };
