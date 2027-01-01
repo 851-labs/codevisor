@@ -1,0 +1,82 @@
+namespace client.composer
+
+priv const SWIFT_ID: str = "aaaaaaaa-1111-2222-3333-444444444444"
+
+test "Swift chat drafts stay with their server and restore the parked text behind a goal" {
+    let source = r#"{
+        "other/broken": null,
+        "demo/aaaaaaaa-1111-2222-3333-444444444444": {
+            "prompt":"Check both codes", "isGoalComposerArmed":true, "isGoalEditing":true,
+            "composerTextBeforeGoalEdit":"Before 🐚", "attachments":[
+                {"id":"AAAAAAAA-1111-2222-3333-444444444444", "name":"notes.txt", "kind":"file",
+                 "mimeType":"text/plain", "stagedPath":"aaaaaaaa-1111-2222-3333-444444444444/notes.txt"}
+            ]
+        }
+    }"#
+    let drafts = SwiftDrafts.read("demo", "broken", "", source)
+    assert drafts.chat("other", SWIFT_ID) is .None
+    let .Some(saved) = drafts.chat("demo", SWIFT_ID) else { assert false; return }
+    let s = State.from_draft(std.json.decode<SavedDraft>(std.json.encode(saved))?)
+    assert s.editing_goal() && s.text() == "Check both codes"
+    s.leave_goal()
+    assert s.text() == "Before 🐚"
+    assert s.files.len() == 1 && s.files[0].stage is .Local
+    assert s.files[0].source == "file:demo/ComposerAttachments/$SWIFT_ID/notes.txt"
+}
+
+test "Swift pane ids are case insensitive and project and selected harness stay together" {
+    let source = r#"{"panes":{"AAAAAAAA-1111-2222-3333-444444444444":{
+        "projectId":"AAAAAAAA-1111-2222-3333-444444444444", "projectServerId":"demo", "composerText":"Notes",
+        "attachments":[], "selectedHarnessId":"one", "configByHarness":{"one":{"model":"a"},"two":{"model":"b"}},
+        "modeId":"plan", "isGoalComposerArmed":false, "isGoalEditing":false
+    }}}"#
+    let drafts = SwiftDrafts.read("demo", "", source, "")
+    assert drafts.pane("other", SWIFT_ID) is .None
+    let .Some(saved) = drafts.pane("demo", SWIFT_ID) else { assert false; return }
+    assert saved.text == "Notes" && saved.project is .Some(p) && p.machine == "demo" && p.id == SWIFT_ID
+    let .Some(selection) = saved.selection else { assert false; return }
+    assert selection.machine == "demo" && selection.choice.harness_id == "one"
+    assert selection.choice.mode_id == .Some("plan") && selection.choice.config_selections.get("model")? == "a"
+}
+
+test "a redirected Swift machine slot never shadows a draft saved directly on that machine" {
+    let source = r#"{"machines":{
+        "a":{"projectId":"aaaaaaaa-1111-2222-3333-444444444444","projectServerId":"demo","composerText":"Away",
+             "attachments":[],"isGoalComposerArmed":false,"isGoalEditing":false},
+        "demo":{"projectId":"aaaaaaaa-1111-2222-3333-444444444444","composerText":"Here",
+             "attachments":[],"isGoalComposerArmed":false,"isGoalEditing":false}
+    }}"#
+    let drafts = SwiftDrafts.read("demo", source, "", "")
+    assert drafts.machine("a") is .None
+    assert drafts.machine("demo") is .Some(draft) && draft.text == "Here"
+}
+
+test "invalid staged paths and attachments without staged files cannot upload or silently disappear" {
+    let source = r#"{"demo/aaaaaaaa-1111-2222-3333-444444444444":{
+        "prompt":"Review", "isGoalComposerArmed":false, "isGoalEditing":false, "attachments":[
+            {"id":"aaaaaaaa-1111-2222-3333-444444444444","name":"one","kind":"file","stagedPath":"../one"},
+            {"id":"aaaaaaaa-1111-2222-3333-444444444444","name":"two","kind":"file"}
+        ]
+    }}"#
+    let drafts = SwiftDrafts.read("demo", "", "", source)
+    let .Some(saved) = drafts.chat("demo", SWIFT_ID) else { assert false; return }
+    let s = State.from_draft(move saved)
+    assert s.text() == "Review" && !s.files_ready() && s.files.len() == 2
+    for f in s.files { assert f.stage is .Unreadable(_) }
+    let reopened = State.from_draft(s.snapshot())
+    assert !reopened.files_ready() && reopened.files.len() == 2
+}
+
+test "leaving an armed Swift goal without a parked message keeps the current text" {
+    let source = r#"{"demo/aaaaaaaa-1111-2222-3333-444444444444":{
+        "prompt":"A goal", "isGoalComposerArmed":true, "isGoalEditing":false, "attachments":[]
+    }}"#
+    let drafts = SwiftDrafts.read("demo", "", "", source)
+    let .Some(saved) = drafts.chat("demo", SWIFT_ID) else { assert false; return }
+    let s = State.from_draft(move saved)
+    s.editor.reset("Revised")
+    let reopened = State.from_draft(std.json.decode<SavedDraft>(std.json.encode(s.snapshot()))?)
+    assert reopened.editing_goal()
+    reopened.leave_goal()
+    assert reopened.text() == "Revised" && !reopened.editing_goal()
+}
