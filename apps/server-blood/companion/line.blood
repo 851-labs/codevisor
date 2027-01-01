@@ -11,7 +11,6 @@ pub linear struct Line {
 pub const HOUSEKEEPING_NS: u64 = 30000000000
 pub const TIMED_OUT: str = "Computer Use helper timed out"
 
-priv const FOREVER_NS: u64 = 4611686018427387904
 priv const GONE: str = "Computer Use helper closed"
 priv const CANCELLED: str = "Computer Use request was cancelled"
 priv const READ_BYTES: u64 = 65536
@@ -54,18 +53,18 @@ pub fn Line.close(line: Line) needs { std.sys.Process, server.wire.SocketControl
 }
 
 pub fn Line.request(line: Line, payload: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
-    line.request_within(payload, FOREVER_NS, is_stopped)?
+    line.request_within(payload, .Unlimited, is_stopped)?
 }
 
 pub fn Line.tidy(line: Line, payload: server.values.Value) -> server.values.Value needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
-    line.request_within(payload, HOUSEKEEPING_NS, { => false })?
+    line.request_within(payload, .Within { ns: HOUSEKEEPING_NS }, { => false })?
 }
 
-priv fn Line.request_within(line: Line, payload: server.values.Value, patience_ns: u64, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
+priv fn Line.request_within(line: Line, payload: server.values.Value, patience: server.harness.ReplyLimit, is_stopped: () -> bool) -> server.values.Value needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
     if is_stopped() { fail Refusal { message: CANCELLED.clone() } }
     let pending = line.waiting.begin()
     line.voice.say(server.values.object().with_text("id", "${pending.id}").with_all(payload.clone()).to_json_line().view_of().to_vec())
-    match try server.harness.Pending.receive_unless(move pending, line.waiting, patience_ns, is_stopped) {
+    match try server.harness.Pending.receive_unless(move pending, line.waiting, patience, is_stopped) {
         .Ok(.Some(value)) => value.clone(),
         .Ok(.None) => {
             if line.drops_when_stopped { line.close() }

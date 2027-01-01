@@ -54,7 +54,7 @@ pub fn Wire.ask(wire: Wire, method: str, params: server.values.Value, session: O
 
 pub fn Wire.ask_unless(wire: Wire, method: str, params: server.values.Value, session: Option<str>, timeout_ms: u64, is_over: () -> bool) -> Option<server.values.Value> needs { std.sys.Clock } fails { server.thrown.Thrown } {
     let pending = wire.begin(method, params, session)
-    let answer = server.harness.Pending.receive_unless(move pending, wire.waiting, timeout_ms.saturating_mul(NS_PER_MS), is_over) catch { refusal => fail server.thrown.Thrown.plain(refusal.message.clone()) }
+    let answer = server.harness.Pending.receive_unless(move pending, wire.waiting, .Within { ns: timeout_ms.saturating_mul(NS_PER_MS) }, is_over) catch { refusal => fail server.thrown.Thrown.plain(refusal.message.clone()) }
     if answer is .None && !is_over() { fail server.thrown.Thrown.plain("$TIMED_OUT: $method") }
     answer
 }
