@@ -103,6 +103,8 @@ pub enum Msg {
 
 /// What the app has to do itself.
 @derive(Eq, Show) pub enum Out {
+    /// A quote in a prompt points back to these words in an earlier message.
+    RevealQuote { item_id: str, text: str }
     OpenLink(str)
     /// The same in a tab of the app.
     OpenLinkInTab(str)

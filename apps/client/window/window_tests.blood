@@ -186,7 +186,8 @@ test "each command has a name and a key of its own" {
     let keymap = Commands.new().keymap
     for c in Command.values() {
         assert ids.insert(c.id()) && command_named(c.id()) == .Some(c)
-        assert keys.insert(keymap.tooltip(c.id(), ""))
+        let keys_here = keymap.tooltip(c.id(), "")
+        assert keys.insert("${c.place()} $keys_here")
     }
 }
 
@@ -681,4 +682,26 @@ test "a link reveals a quiet agent and Back hides it again without hiding forks"
     press(mut d, .Back)
     rest(mut d)
     assert !d.shows(child)
+}
+
+test "the chat find commands stay in the selected pane and Escape gives the keyboard back" {
+    let d = open_window(1100.0, client.samples.snapshot())
+    open_workspace_by_id(mut d)
+    provide { client.samples.Everything } {
+        for _ in 0..5 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            d.draw_frames(1)
+        }
+        press(mut d, .FindChat)
+        d.type_text("emoji")
+        for _ in 0..3 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            d.draw_frames(1)
+        }
+        assert d.shows("Next Match")
+        press(mut d, .FindNext)
+        press(mut d, .FindPrevious)
+        d.key(.Escape)
+        assert !d.shows("Next Match") && d.focused_name().starts_with("Message")
+    }
 }

@@ -61,3 +61,48 @@ test "only visible words count and answers for a superseded query are ignored" {
         assert d.page.state.search is .Open(r) && r.hits.len() == 1
     }
 }
+
+priv fn writing(words: str) -> client.chats.Turn {
+    client.chats.Turn {
+        id: "answer", progress: .Running(.Writing)
+        parts: [.Said(client.chats.Message { id: "reply", text: words.clone() })]
+    }
+}
+test "two updates while searching a streaming reply keep the same occurrence" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Item(.Turn(writing("lake lake"))))
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("lake")
+        answers(mut d)
+        d.key(.Enter)
+        assert d.page.state.search is .Open(r) && r.current == .Some(1)
+        say(mut d, .Item(.Turn(writing("lake lake lake"))))
+        if d.page.state.ask_find() is .Some(m) { d.send_msg(m) }
+        say(mut d, .Item(.Turn(writing("lake lake lake lake"))))
+        answers(mut d)
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.current == .Some(1) && r.hits.len() == 4 && r.phase is .Ready
+        assert d.page.state.transcript.highlight is .Some(h) && h.lo == 5 && h.hi == 9
+        d.key(.Escape)
+        assert d.page.state.asks.is_empty()
+    }
+}
+
+test "typing during a scan combines keystrokes and never shows results of an older query" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("g")
+        if d.page.state.ask_find() is .Some(m) { d.send_msg(m) }
+        d.type_text("ui")
+        d.type_text("de")
+        assert d.page.state.ask_find() is .None
+        answers(mut d)
+        assert d.page.state.transcript.highlight is .None
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.hits.len() == 1 && r.hits[0].hi - r.hits[0].lo == 5
+    }
+}

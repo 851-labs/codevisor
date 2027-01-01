@@ -7,7 +7,10 @@ struct Results {
     current: Option<u64> = .None
     aim: Aim = .Nearest
 }
-@derive(Copy) enum Phase { Queued(u64), Waiting(core.RequestId, u64), Again(core.RequestId, u64, u64), Ready, Failed }
+@derive(Copy) enum Phase {
+    Queued(u64), Waiting(core.RequestId, u64), Again(core.RequestId, u64, u64)
+    Superseded(core.RequestId), Ready, Failed
+}
 @derive(Copy) enum Aim { Nearest, Keep(transcript.RowId, u64), Passive }
 
 pub fn State.ask_find(s: State) -> Option<Msg> needs { client.find.Search } {
@@ -24,13 +27,23 @@ pub fn State.ask_find(s: State) -> Option<Msg> needs { client.find.Search } {
 }
 pub fn State.awaits_find(s: State, answer: client.find.Answer) -> bool {
     let .Open(r) = s.search else { return false }
-    match r.phase { .Waiting(id, _) | .Again(id, _, _) => id == answer.id()
-        .Queued(_) | .Ready | .Failed => false }
+    match r.phase {
+        .Waiting(id, _) | .Again(id, _, _) | .Superseded(id) => id == answer.id()
+        .Queued(_) | .Ready | .Failed => false
+    }
+}
+/// At most one scan per open bar. More keystrokes replace the pending query until the worker returns.
+priv fn Phase.restart(p: Phase) -> Phase {
+    match p {
+        .Waiting(id, _) | .Again(id, _, _) | .Superseded(id) => .Superseded(id)
+        .Queued(_) | .Ready | .Failed => .Queued(0)
+    }
 }
 fn State.start_find(mut s: State) {
     s.transcript.top = kit.find_bar_height(s.find, kit.FindBar { can_replace: false }) + 2.0 * kit.SPACE_S
     s.transcript.highlight = .None
-    let phase: Phase = if s.find.to_query().text.is_empty() { .Ready } else { .Queued(0) }
+    let phase: Phase = if s.find.to_query().text.is_empty() { .Ready }
+    else if s.search is .Open(r) { r.phase.restart() } else { .Queued(0) }
     s.search = .Open(Results { phase })
 }
 /// Recheck only the streaming reply. If it changes faster than the worker reads, combine those changes.
@@ -41,12 +54,13 @@ fn State.refresh_find(mut s: State, from: u64) {
         r.hits = []
         r.current = .None
         s.transcript.highlight = .None
-        r.phase = .Queued(0)
+        r.phase = r.phase.restart()
     } else {
         r.phase = match r.phase {
             .Queued(i) => .Queued(std.num.min(i, from))
             .Waiting(id, i) => .Again(id, i, from)
             .Again(id, i, j) => .Again(id, i, std.num.min(j, from))
+            .Superseded(_) => r.phase
             .Ready => .Queued(from)
             .Failed => .Queued(0)
         }
@@ -61,9 +75,12 @@ fn State.searching(mut s: State, id: core.RequestId) {
 fn State.found(mut s: State, move answer: client.find.Answer) {
     if !s.awaits_find(answer) { return }
     let .Open(r) = move std.mem.replace(mut s.search, .Closed) else { return }
+    if r.phase is .Superseded(_) { r.phase = .Queued(0); s.search = .Open(move r); return }
     let .Found(_, hits) = move answer else { r.phase = .Failed; s.search = .Open(move r); return }
-    let from = match r.phase { .Waiting(_, i) | .Again(_, i, _) => i
-        .Queued(_) | .Ready | .Failed => 0 }
+    let from = match r.phase {
+        .Waiting(_, i) | .Again(_, i, _) => i
+        .Superseded(_) | .Queued(_) | .Ready | .Failed => 0
+    }
     r.phase = if r.phase is .Again(_, _, i) { .Queued(i) } else { .Ready }
     while !r.hits.is_empty() && r.hits[r.hits.len() - 1].row >= from { r.hits.truncate(r.hits.len() - 1) }
     for hit in hits { r.hits.push(hit) }
@@ -133,7 +150,7 @@ fn State.draw_find(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             kit.find_bar(mut v, "bar", s.find, options, p)
         }
     }
-    if r.phase is .Waiting(_, 0) | .Again(_, 0, _) && x > 30.0 {
+    if r.phase is .Waiting(_, 0) | .Again(_, 0, _) | .Superseded(_) && x > 30.0 {
         kit.place(mut v, "busy", ui.Rect.new(x - 24.0, kit.SPACE_S + (h - 16.0) / 2.0, 16.0, 16.0)) { mut v =>
             kit.spinner(mut v, "activity", "Searching the chat", 16.0, p)
         }
