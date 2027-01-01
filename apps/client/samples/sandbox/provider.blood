@@ -28,6 +28,7 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
             s.serial += 1
             let id = core.RequestId.new(s.serial)
             let reply = s.change(operation)
+            if operation is .Pause(_) | .Wake(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Delete(key) && reply is .Snapshot(_) { removed.push(key.clone()) }
             if operation is .Restore(_, _) && reply is .Snapshot(_) { return id }
             if operation is .Destroy(box) | .Archive(box) && reply is .Snapshot(_) {
@@ -39,6 +40,7 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
         }
         for key in removed { SandboxPrompts.forget(key) }
         if !updates.is_empty() {
+            if operation is .Pause(box) { SandboxPrompts.pause(box) }
             if operation is .Archive(box) { SandboxPrompts.checkpoint("chat-$box", "backup-$box") }
             if operation is .Destroy(box) { SandboxPrompts.forget("chat-$box") }
         }
@@ -58,9 +60,12 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
     }
     fn take_events() -> Vec<client.sandboxes.Event> {
         let updates: Vec<client.workspaces.MachineUpdate> = []
+        let wake = SandboxPrompts.wake_requests()
+        let connected: Vec<str> = []
         let restored: Vec<(str, str, str)> = []
         let prompts: Vec<(str, str)> = []
         let events = store.with { mut s =>
+            s.power(wake, mut connected, mut updates)
             // The window sees one stage per turn. Finishing a claim always follows its last log line.
             let events: Vec<client.sandboxes.Event> = []
             if !s.events.is_empty() {
@@ -82,6 +87,7 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
             }
             events
         }
+        for box in connected { SandboxPrompts.reconnected(box) }
         for (key, chat, title) in restored { SandboxPrompts.catch_up(key, chat, title) }
         for (chat, text) in prompts { SandboxPrompts.seed(chat, text) }
         for u in updates { SampleWorld.say(u) }
@@ -205,10 +211,17 @@ priv fn Orchard.publish(
     w.tabs = [chat(space.chat, title, .None)]
     out.push(.Workspaces { machine: w.machine.clone(), workspaces: [move w], archived: [] })
 }
-priv fn Orchard.roster(s: Orchard) -> client.workspaces.MachineUpdate {
+fn Orchard.roster(s: Orchard) -> client.workspaces.MachineUpdate {
     let all = snapshot().machines
     for m in s.machines {
-        if m.visibility is .Published { all.push(machine(m.id, "Orchard · Linux", .Sandbox, .Online)) }
+        if !(m.visibility is .Published) { continue }
+        let box = s.account.instances.find({ box => box.id == m.id }) ?? continue
+        let (name, reach) = match box.power {
+            .Running => ("Orchard · Linux", client.workspaces.Reach.Online)
+            .Paused => ("Paused · Send to wake", client.workspaces.Reach.Online)
+            .Waking => ("Waking sandbox…", client.workspaces.Reach.Connecting)
+        }
+        all.push(machine(m.id, name, .Sandbox, reach))
     }
     .Machines(move all)
 }

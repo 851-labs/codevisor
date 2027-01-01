@@ -64,3 +64,14 @@ Archive asks the provider to check the backup before offering to remove the mach
 Use Details to check a version and Update to apply the available release. In Chat Backups,
 a device without a copy sees instructions instead of destructive actions. Restore creates
 a new workspace, leaving the original checkpoint available to its recipients.
+
+## Pausing a sample chat
+
+Start a sample chat on Linux. In Sandboxes settings, choose Pause on that workspace.
+The machine stays in the sidebar with a hint to send a message. Wake in Settings
+and sending from the conversation both reconnect the same machine. Messages stay
+in the sending queue until it answers. The first message starts the wake, and
+more messages join the same queue.
+
+Remove Sandbox is under Details. Keeping permanent removal away from Pause and
+Archive avoids a row of five controls and makes room to explain the missing backup.

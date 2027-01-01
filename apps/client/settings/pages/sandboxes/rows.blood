@@ -71,6 +71,7 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
                 .Load => "Loading sandboxes…", .Check(_) => "Checking versions…", .Apply(_) => "Updating sandbox…"
                 .ArchiveCheck(_) => "Checking backup…", .Archive(_) => "Archiving…", .Destroy(_) => "Removing sandbox…"
                 .Restore(_, _) => "Restoring chat…", .Share(_, _) => "Sharing backup…", .Delete(_) => "Removing backup…"
+                .Pause(_) => "Pausing…", .Wake(_) => "Waking sandbox…"
                 .Save(_) => "Saving changes…"
             }
             if page.body is .Sections(groups) {
@@ -116,11 +117,23 @@ priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
     let running = section("Sandboxes", [])
     for box in s.account.instances {
         let buttons: Vec<client.settings.rows.Button<Msg>> = []
+        let status = match box.power {
+            .Running => {
+                buttons.push(sandbox_button("Pause", .Pause(box.id.clone())))
+                version_text(box.version)
+            }
+            .Paused => {
+                buttons.push(sandbox_button("Wake", .Wake(box.id.clone())))
+                "Paused · Send a message to wake"
+            }
+            .Waking => "Waiting for the machine to reconnect…"
+        }
         buttons.push(sandbox_button("Details…", .Details(box.id.clone())))
-        if box.version is .Available(_, _, _) { buttons.push(sandbox_button("Update", .Apply(box.id.clone()))) }
+        if box.power is .Running && box.version is .Available(_, _, _) {
+            buttons.push(sandbox_button("Update", .Apply(box.id.clone())))
+        }
         buttons.push(sandbox_button("Archive…", .Archive(box.id.clone())))
-        buttons.push(sandbox_button("Remove…", .Ask(.Instance(box.id.clone()))))
-        running.rows.push(sandbox_row("instance-${box.id}", box.workspace, move buttons).about(version_text(box.version)))
+        running.rows.push(sandbox_row("instance-${box.id}", box.workspace, move buttons).about(status))
     }
     if !running.rows.is_empty() { groups.push(move running) }
     let saved = section("Chat Backups", [])
@@ -152,6 +165,9 @@ fn Sandboxes.details(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg> {
     for box in s.account.instances {
         if box.id != id { continue }
         group.rows.push(client.settings.rows.Row.value("version", box.workspace, version_text(box.version)))
+        group.rows.push(sandbox_row("remove", "Remove without a new backup", [
+            sandbox_button("Remove Sandbox…", .Ask(.Instance(id.clone())))
+        ]))
         if box.version is .Available(_, _, detail) { group.note = detail.clone() }
         group.buttons = [sandbox_button("Done", .Cancel), sandbox_button("Check Again", .Check(id.clone()))]
     }

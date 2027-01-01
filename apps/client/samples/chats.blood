@@ -1,12 +1,6 @@
 /// A chat in each made-up workspace. What is sent gets an answer, which comes a few words at a time.
 namespace client.samples
 
-pub service SandboxPrompts {
-    fn seed(chat: str, text: str)
-    fn checkpoint(chat: str, backup: str)
-    fn catch_up(backup: str, chat: str, title: str)
-    fn forget(key: str)
-}
 pub layer Chats: client.chats.Chats, SandboxPrompts {
     let desk: std.sync.Mutex<ChatDesk> = std.sync.Mutex.new(ChatDesk {})
     fn seed(chat: str, text: str) {
@@ -15,24 +9,30 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
         }
     }
     fn checkpoint(chat: str, backup: str) {
-        desk.with { mut d =>
-            if (try d.history.get(chat)) is .Ok(history) { let _ = d.history.insert(backup.clone(), history.clone()) }
-            let _ = d.history.remove(chat)
-        }
+        desk.with { mut d => d.checkpoint(chat, backup) }
     }
     fn catch_up(backup: str, chat: str, title: str) {
+        desk.with { mut d => d.catch_up(backup, chat, title) }
+    }
+    fn pause(box: str) {
         desk.with { mut d =>
-            let copy = if (try d.history.get(backup)) is .Ok(history) { history.clone() }
-                else { client.chats.Chat { items: [prompt("first", title)] } }
-            let _ = d.history.insert(chat.clone(), move copy)
+            if !d.asleep.any({ m => m.box == box }) { d.asleep.push(Sleeper { box: box.clone() }) }
         }
     }
+    fn wake_requests() -> Vec<str> {
+        desk.with { mut d =>
+            [m.box.clone() for m in d.asleep if !m.queued.is_empty()]
+        }
+    }
+    fn reconnected(box: str) {
+        desk.with { mut d => d.reconnected(box) }
+    }
     fn forget(key: str) {
-        desk.with { mut d => let _ = d.history.remove(key) }
+        desk.with { mut d => d.forget(key) }
     }
     fn open(_machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
         desk.with { mut d =>
-            let history = if (try d.history.get(chat.text)) is .Ok(copy) { copy.clone() } else { sample_chat(chat.text) }
+            let history = d.history.get(chat.text) ?? sample_chat(chat.text)
             d.tell(chat, .Whole(move history))
         }
     }
@@ -50,11 +50,13 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
         desk.with { mut d =>
             d.count += 1
             let id = "sent-${d.count}"
-            d.tell(chat, .Item(.Prompt(client.chats.Prompt {
-                id: id.clone(), text: text.clone(), attachments: attachments.clone()
-            })))
-            d.tell(chat, .Waiting([]))
-            d.answers.push(Answer { chat: chat.clone(), turn: "answer-${d.count}" })
+            let prompt = client.chats.Prompt { id: id.clone(), text: text.clone(), attachments: attachments.clone() }
+            if d.asleep.find_index({ m => "chat-${m.box}" == chat.text }) is .Some(i) {
+                d.asleep[i].queued.push(move prompt)
+                let pending = [client.chats.WaitingPrompt { prompt: p.clone(), stage: .Sending }
+                    for p in d.asleep[i].queued]
+                d.tell(chat, .Waiting(move pending))
+            } else { d.deliver(chat, move prompt) }
             id
         }
     }
@@ -67,7 +69,15 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
     }
     fn take_events() -> Vec<client.chats.ChatEvent> { desk.with { mut d => d.take_events() } }
 }
-priv struct ChatDesk {
+struct Sleeper { box: str, queued: Vec<client.chats.Prompt> = [] }
+fn ChatDesk.deliver(mut d: ChatDesk, chat: client.workspaces.ChatId, move p: client.chats.Prompt) {
+    let turn = "answer-${p.id}"
+    d.tell(chat, .Item(.Prompt(move p)))
+    d.tell(chat, .Waiting([]))
+    d.answers.push(Answer { chat: chat.clone(), turn })
+}
+struct ChatDesk {
+    asleep: Vec<Sleeper> = []
     count: u64 = 0
     events: Vec<client.chats.ChatEvent> = []
     answers: Vec<Answer> = []
@@ -113,7 +123,7 @@ priv fn Answer.words(a: Answer) -> client.chats.Turn {
     }
 }
 
-priv fn prompt(id: str, text: str) -> client.chats.Item {
+fn prompt(id: str, text: str) -> client.chats.Item {
     .Prompt(client.chats.Prompt { id: id.clone(), text: text.clone() })
 }
 priv fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> client.chats.Item {

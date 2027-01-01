@@ -31,9 +31,18 @@ fn Orchard.change(mut s: Orchard, op: client.sandboxes.Operation) -> client.sand
             s.account.environment = account.environment.clone()
             s.account.access = account.access
         }
+        .Pause(id) | .Wake(id) => {
+            let i = s.account.instances.find_index({ box => box.id == id }) ?? return .Failed("Sandbox not found.")
+            let old = s.account.instances[i].power
+            if op is .Pause(_) && old is .Running { s.account.instances[i].power = .Paused }
+            else if op is .Wake(_) && old is .Paused { s.account.instances[i].power = .Waking }
+            else { return .Failed("Wait for the current power change to finish.") }
+        }
         .Check(id) | .Apply(id) => {
             let i = s.account.instances.find_index({ box => box.id == id }) ?? return .Failed("Sandbox not found.")
-            if s.account.instances[i].power is .Paused { return .Failed("Wake this sandbox and check again.") }
+            if !(s.account.instances[i].power is .Running) {
+                return .Failed("Wake this sandbox and check again.")
+            }
             if op is .Apply(_) && s.account.instances[i].version is .Available(_, to, _) {
                 s.account.instances[i].version = .Current(to.clone())
             }
@@ -84,4 +93,25 @@ fn Orchard.change(mut s: Orchard, op: client.sandboxes.Operation) -> client.sand
         }
     }
     .Snapshot(s.account.clone())
+}
+
+fn Orchard.power(
+    mut s: Orchard, wake: Vec<str>, mut connected: Vec<str>, mut updates: Vec<client.workspaces.MachineUpdate>
+) {
+    let changes: Vec<client.sandboxes.Answer> = []
+    for m in mut s.account.instances {
+        if m.power is .Waking {
+            m.power = .Running
+            connected.push(m.id.clone())
+        } else if m.power is .Paused && wake.contains(m.id) {
+            m.power = .Waking
+        } else { continue }
+        changes.push(client.sandboxes.Answer {
+            id: core.RequestId.new(s.serial), reply: .PowerChanged(m.id.clone(), m.power)
+        })
+    }
+    if !changes.is_empty() {
+        s.answers.append_move(move changes)
+        updates.push(s.roster())
+    }
 }
