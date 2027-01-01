@@ -34,6 +34,8 @@ pub shareable service Computer {
     /// long or never happen. So nobody waits: `agent_answer` says how it went.
     fn start_agent(name: str)
     fn agent_answer() -> AgentAnswer
+    /// Whether the system runs the server of this app in this service of the person. Only for Linux. Waits for systemd.
+    fn runs_in(unit: str) -> bool
     /// Reads all of a database once and changes nothing. Damage in the middle would otherwise show weeks later, when
     /// the kept copy is gone.
     fn look_at_data(path: str) -> Data
@@ -55,6 +57,7 @@ pub shareable extern service Native {
     fn is_own(process: i64) -> i64 = "installed_is_own"
     fn start_agent(name: [u8]) = "installed_start_agent"
     fn agent_answer() -> i64 = "installed_agent_answer"
+    fn runs_in(unit: [u8]) -> i64 = "installed_runs_in"
     fn look_at_data(path: [u8]) -> i64 = "installed_look_at_data"
     fn has_window() -> i64 = "installed_has_window"
     fn crash_quietly(path: [u8]) = "installed_crash_quietly"
@@ -80,6 +83,7 @@ pub layer ThisComputer: Computer needs { Native } {
     fn agent_answer() -> AgentAnswer {
         match Native.agent_answer() { 1 => .Started, 2 => .TurnedOff, 3 => .Refused, _ => .Pending }
     }
+    fn runs_in(unit: str) -> bool { Native.runs_in(unit) == 1 }
     fn look_at_data(path: str) -> Data {
         match Native.look_at_data(path) { 0 => .Missing, 1 => .Whole, 2 => .Damaged, _ => .Unreadable }
     }

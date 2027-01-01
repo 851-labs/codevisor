@@ -1,8 +1,9 @@
 #!/bin/sh
 # Opens the installed app as several people and removes the package again. Ann has nothing else. Her server comes with the
 # first window, outlives it, and goes with the package. Ben runs a server of his own, which nobody may touch. Dora's app
-# gets a newer version from a made-up feed, and then one that crashes, which gives its place back. With systemd there is
-# Cleo too, whose own server is a unit that isn't running.
+# takes a newer version from a made-up feed, and then one that crashes, which gives its place back. Ben's app takes one too,
+# beside his server. The package gets the made-up key of that feed first. With systemd there is Cleo too, whose own server
+# is a unit that isn't running.
 #
 # Needs root, the package, openssl, a screen in DISPLAY, and a computer where nobody has these names. try-server.mjs and
 # try-update.mjs have the steps.
@@ -12,10 +13,11 @@ tools=$(mktemp -d)
 chmod 755 "$tools"
 # The steps after the removal need it too.
 cp /usr/lib/codevisor/app/bin/node "$tools/node"
-for file in scripts/release/sign-sparkle-update.mjs scripts/release/blood-app/update-feed.mjs packages/blood/scripts/linux/try-person.mjs packages/blood/scripts/linux/try-server.mjs packages/blood/scripts/linux/try-update.mjs; do
+for file in scripts/release/sign-sparkle-update.mjs scripts/release/blood-app/update-feed.mjs packages/blood/scripts/linux/try-person.mjs packages/blood/scripts/linux/try-server.mjs packages/blood/scripts/linux/try-feed.mjs packages/blood/scripts/linux/try-update.mjs; do
     mkdir -p "$tools/$(dirname $file)"
     cp "$here/../../../../$file" "$tools/$file"
 done
+"$tools/node" "$here/try-key.mjs" "$tools"
 chmod -R a+rX "$tools"
 # Not as root, who may not look into other people's processes in a container.
 as() { runuser -u "$1" -- "$tools/node" "$tools/packages/blood/scripts/linux/$2" ${3:-}; }
@@ -42,7 +44,8 @@ step first ann
 step again ann
 step own ben
 if [ -n "$systemd" ]; then step unit cleo; fi
-as dora try-update.mjs
+as dora try-update.mjs update
+as ben try-update.mjs keep-own
 
 if command -v apt-get >/dev/null; then apt-get -qq remove -y codevisor >/dev/null
 elif command -v dnf >/dev/null; then dnf -qy remove codevisor >/dev/null

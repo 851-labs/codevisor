@@ -189,7 +189,7 @@ Machines cross at different times, so both clients must work with both servers.
 
 An update through apt, dnf or pacman has no guard: no way back and no copy of the databases.
 
-`packages/blood/scripts/linux/try-update.mjs` goes through it with the installed package, a signed feed that is made up, a version that works and one that crashes. It also shows how the plan looks. Nothing in the app does this yet, see [updates.md](features/updates.md#left).
+`packages/blood/scripts/linux/try-update.mjs` goes through it with the installed package, which takes a version that works and one that crashes from a signed feed that is made up. `App.linux_setup` in `apps/client/installed/setup.blood` has the values of the plan. The app reads the key of the feed from `updateKey` in its `BUILD.json`, and a package without that key doesn't update itself. A person's own server stays as it is: the guard neither copies its database nor ends it, and its chats don't pause.
 
 **Every server takes the last TypeScript version first.** The server feed of today has one version for everybody, so a server from before it would have jumped straight to Blood with its old updater: without a guard and without a way back. Now the last TypeScript version stays at the top of the feed for good, and the Blood version is beside it in `next`, with the build that it `crossesFrom`. Older servers don't know `next` and take the one at the top. The last TypeScript server and every Blood server look at `next` too. `publish-update-artifacts.sh` writes it when `BLOOD_CROSSES_FROM` names that build, and nothing sets it yet. What reads the top of the feed for a fresh install, such as `install.sh`, `install.ps1` and the cloud, gets the last TypeScript version and crosses from there.
 

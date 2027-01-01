@@ -13,9 +13,9 @@ extern char **environ;
 enum Answer { Pending, Started, TurnedOff, Refused };
 enum Unit { NoManager, NoUnit, Masked, Packaged, PersonsUnit };
 
-static constexpr size_t LONGEST_ANSWER = 1024;
+static constexpr size_t LONGEST_ANSWER = 1024, LONGEST_NAME = 128;
 static _Atomic(int64_t) g_answer;
-static char g_unit[128];
+static char g_unit[LONGEST_NAME];
 
 static int run(char *const words[], char answer[static LONGEST_ANSWER]) {
     int ends[2];
@@ -44,14 +44,15 @@ static int run(char *const words[], char answer[static LONGEST_ANSWER]) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-static bool order(const char *what) {
+static bool order(const char *what, const char *unit) {
     char answer[LONGEST_ANSWER];
-    return run((char *[]){"systemctl", "--user", (char *)what, g_unit, nullptr}, answer) == 0;
+    return run((char *[]){"systemctl", "--user", (char *)what, (char *)unit, nullptr}, answer) == 0;
 }
 
-static enum Unit unit_now(void) {
+static enum Unit unit_now(const char *unit) {
     char answer[LONGEST_ANSWER];
-    char *const question[] = {"systemctl", "--user", "show", "-p", "LoadState", "-p", "FragmentPath", g_unit, nullptr};
+    if (getenv("CODEVISOR_DATA_DIR")) return NoManager;
+    char *const question[] = {"systemctl", "--user", "show", "-p", "LoadState", "-p", "FragmentPath", (char *)unit, nullptr};
     if (run(question, answer) != 0) return NoManager;
     if (strstr(answer, "LoadState=masked")) return Masked;
     if (!strstr(answer, "LoadState=loaded")) return NoUnit;
@@ -73,14 +74,14 @@ static bool start_alone(void) {
 }
 
 static enum Answer start(void) {
-    switch (getenv("CODEVISOR_DATA_DIR") ? NoManager : unit_now()) {
+    switch (unit_now(g_unit)) {
     case NoManager:
     case NoUnit: return start_alone() ? Started : Refused;
     case Masked: return TurnedOff;
-    case PersonsUnit: return order("start") ? Started : Refused;
+    case PersonsUnit: return order("start", g_unit) ? Started : Refused;
     case Packaged:
-        order("enable");
-        return order("restart") ? Started : Refused;
+        order("enable", g_unit);
+        return order("restart", g_unit) ? Started : Refused;
     }
     return Refused;
 }
@@ -90,10 +91,20 @@ static void *start_beside(void *) {
     return nullptr;
 }
 
+static void copy_name(char unit[static LONGEST_NAME], const uint8_t *name, size_t length) {
+    if (length >= LONGEST_NAME) length = LONGEST_NAME - 1;
+    memcpy(unit, name, length);
+    unit[length] = 0;
+}
+
+int64_t installed_runs_in(const uint8_t *name, size_t length) {
+    char unit[LONGEST_NAME];
+    copy_name(unit, name, length);
+    return unit_now(unit) == Packaged;
+}
+
 void installed_start_agent(const uint8_t *name, size_t length) {
-    if (length >= sizeof g_unit) length = sizeof g_unit - 1;
-    memcpy(g_unit, name, length);
-    g_unit[length] = 0;
+    copy_name(g_unit, name, length);
     atomic_store(&g_answer, Pending);
     pthread_t thread;
     if (pthread_create(&thread, nullptr, start_beside, nullptr)) atomic_store(&g_answer, Refused);

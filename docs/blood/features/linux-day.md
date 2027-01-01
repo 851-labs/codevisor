@@ -11,13 +11,13 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Typing with dead keys, and Korean and Chinese with ibus and Fcitx5. Return confirms marked text and doesn't send the message.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
 - [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
-- [x] The guard and the starter take the installed app to a newer version from a made-up feed, signed with a made-up key, and back when the newer one crashes. App and server change together.
+- [x] The app updates itself: it fetches a newer version, ends, and is back with everything in its place, or with the old version when the new one crashes. App and server change together, and a server that the person installed stays as it is. Tried with a made-up feed, as a release doesn't bring the key yet.
 
 ## Left
 
 What people see every day comes first.
 
-- [ ] (M) Let the app fetch and install its own updates. Layout, starter and guard are ready and tried, and `docs/blood/UPDATE-PATH.md` has the values of the plan. waits for the app's own update in [updates.md](updates.md#left)
+- [ ] (S) Ask for an update of the app on this computer from another device. The app does it, but its server still says that it has none. waits for the signed feed in the Blood server
 - [ ] (M) KDE: a whole session. Window frame, shadow, blur behind the window, file dialog, input methods and notifications. Only GNOME, sway and Openbox were tried.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [ ] (S) Words for a PC in Settings and elsewhere. It still says "Menu bar mode", "Open System Settings" and "Full Disk Access".

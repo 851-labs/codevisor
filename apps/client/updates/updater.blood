@@ -41,6 +41,8 @@ namespace client.updates
 pub shareable service OwnUpdates {
     /// False for a program that isn't installed, or that something else updates.
     fn is_possible() -> bool
+    /// Whether the server of this computer comes with the app, and not from the person. Only then it is replaced too.
+    fn brings_server() -> bool
     /// The person chose this channel, "stable" or "alpha". The server of this computer has to know it, because other
     /// devices ask that one for news.
     fn follow(channel: str)

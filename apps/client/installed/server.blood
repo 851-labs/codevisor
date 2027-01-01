@@ -4,7 +4,7 @@ namespace client.installed
 
 priv const AGENT: str = "com.851labs.Codevisor.ServerAgent.plist"
 /// `install.sh` gives a server the same name. A person who used it has that one, and it stands before ours.
-priv const UNIT: str = "codevisor-server.service"
+const UNIT: str = "codevisor-server.service"
 
 /// `server-startup.json`: what the server that started last says about itself.
 @derive(Eq, std.Json) struct ServerStart {

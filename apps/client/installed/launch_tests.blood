@@ -21,6 +21,7 @@ priv layer FakeMac(mac: std.sync.Shared<std.sync.Mutex<Mac>>, data: str): Comput
         if !text.is_empty() { let _ = try std.sys.write_text("$data/server-startup.json", text) }
         mac.with_mutex { m => m.answer }
     }
+    fn runs_in(_unit: str) -> bool { false }
     fn look_at_data(path: str) -> Data {
         let is_damaged = mac.with_mutex { m => m.damaged.any({ p => p == path }) }
         if is_damaged { .Damaged } else { .Whole }

@@ -13,6 +13,8 @@ namespace client.installed
 @derive(Eq, std.Json) @std.Json(rename_all: "snake_case") enum Runs {
     /// A Mac app. `agent` is the job of its server.
     App { agent: str }
+    /// A program in the folder of its version. `server_unit` is the service of the person that its server runs in.
+    Desktop { path: str, args: Vec<str>, server_unit: Option<str> }
 }
 
 /// All that differs between the systems.
@@ -33,7 +35,7 @@ struct Setup {
 /// Nothing where this app can't update itself: a program that isn't installed, or one that came without the updater.
 fn App.setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } {
     if a.build == 0 { return .None }
-    if std.os.target_os() == MAC_OS { a.mac_setup() } else { .None }
+    match std.os.target() { .MacOs => a.mac_setup(), .Linux => a.linux_setup(), _ => .None }
 }
 
 priv const IN_BUNDLE: str = "/Contents/MacOS/"
@@ -48,6 +50,29 @@ priv fn App.mac_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std
         system: "macos-arm64-app", key: Computer.info("SUPublicEDKey"), program
         fetched: "$own/fetched", kept: "$own/old-version"
         place: .Folder { path: bundle }, runs: .App { agent: "com.851labs.Codevisor.ServerAgent" }
+    })
+}
+/// What the package installed. Only the system changes it.
+priv const PACKAGED: str = "/usr/lib/codevisor/app"
+priv const LINUX_APP: str = "bin/codevisor-app"
+/// The starter in `linux/starter.c` looks for newer versions in the same places. They aren't in XDG_DATA_HOME, because
+/// systemd doesn't know that one, and then the app and its server would be of different versions.
+priv fn App.linux_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } {
+    let .Ok(this) = try std.sys.Process.self_path() else { return .None }
+    let folder = before(this, "/$LINUX_APP")?
+    let (own, versions) = ("${a.home}/.codevisor", "${a.home}/.codevisor/versions")
+    // The starter would never open the next version of one that somebody unpacked elsewhere.
+    if folder != PACKAGED && !folder.starts_with("$versions/") { return .None }
+    let program = "$folder/libexec/$GUARD"
+    let .Ok(true) = try std.sys.Fs.exists(program) else { return .None }
+    // Without the key of our feeds nothing that comes could be trusted.
+    let key = Computer.info("updateKey")
+    if key.is_empty() { return .None }
+    let processor = if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" }
+    .Some(Setup {
+        system: "linux-$processor-app", key, program, fetched: "$own/fetch", kept: folder
+        place: .Pointer { path: "$own/linux-build", versions, installed: PACKAGED }
+        runs: .Desktop { path: LINUX_APP, args: [], server_unit: .None }
     })
 }
 /// The folder of the updates, or one beside the app when that is on another disk than the person's folder.
@@ -83,17 +108,25 @@ fn App.source(a: App, s: Setup, channel: str) -> Source {
     old_build: u64, new_build: u64, place: Place, staged: str, kept: str, databases: Vec<Kept>, report: str
     runs: Runs, old_process: u64, state: str, begun_ms: i64 = 0, since_ms: i64 = 0
 }
-/// The guard waits for `process` to end, and then does all the rest.
-fn App.plan(a: App, s: Setup, release: client.updates.Release, process: u64) -> Plan {
+/// The guard waits for `process` to end, and then does all the rest. A server that the person runs themselves stays as
+/// it is, and so does its database.
+fn App.plan(a: App, s: Setup, release: client.updates.Release, process: u64) -> Plan needs { Computer } {
+    let has_own_server = Computer.has_own_server(a.data())
+    let databases: Vec<Kept> = []
+    if !has_own_server { databases.push(a.kept("${a.data()}/$SERVER_DATA", SERVER_DATA)) }
+    databases.push(a.kept(a.own_data(), "client.sqlite"))
     Plan {
         old_build: a.build, new_build: release.build, place: s.place.clone()
         staged: release.folder.clone(), kept: s.kept.clone()
-        databases: [
-            a.kept("${a.data()}/codevisor-server.sqlite", "codevisor-server.sqlite")
-            a.kept(a.own_data(), "client.sqlite")
-        ]
-        report: a.update(REPORT), runs: s.runs.clone(), old_process: process, state: "waiting_for_exit"
+        databases, report: a.update(REPORT), runs: s.runs.now(has_own_server), old_process: process, state: "waiting_for_exit"
     }
+}
+priv const SERVER_DATA: str = "codevisor-server.sqlite"
+/// How it is at this moment. Only systemd knows whether it runs the server, and asking it takes too long for a start.
+priv fn Runs.now(r: Runs, has_own_server: bool) -> Runs needs { Computer } {
+    let .Desktop { path, args, .. } = r else { return r.clone() }
+    let server_unit: Option<str> = if !has_own_server && Computer.runs_in(UNIT) { .Some(UNIT) } else { .None }
+    .Desktop { path: path.clone(), args: args.clone(), server_unit }
 }
 priv fn App.kept(a: App, path: str, name: str) -> Kept {
     Kept { path: path.clone(), copy: a.update(name), existed: false }

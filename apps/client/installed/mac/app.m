@@ -68,6 +68,12 @@ int64_t installed_can_replace(const uint8_t *path, size_t length) {
     return access(parent, W_OK) == 0 && access(folder.fileSystemRepresentation, W_OK) == 0;
 }
 
+int64_t installed_runs_in(const uint8_t *unit, size_t length) {
+    (void)unit;
+    (void)length;
+    return 0;
+}
+
 int64_t installed_is_own(int64_t process) {
     char path[PROC_PIDPATHINFO_MAXSIZE];
     if (process <= 1 || proc_pidpath((pid_t)process, path, sizeof path) <= 0) return 0;

@@ -1,15 +1,17 @@
 /// The updater is a made-up program here, which answers as the real one in apps/updater-blood does.
 namespace client.installed
 
-priv layer OwnerOf(can_replace: bool): Computer {
+@derive(Copy) priv struct Owner { can_replace: bool = true, has_server: bool = false, has_unit: bool = false }
+priv layer OwnerOf(computer: Owner): Computer {
     fn build() -> Option<u64> { .Some(5) }
     fn claim(_lock: str) -> bool { true }
-    fn has_own_server(_data: str) -> bool { false }
+    fn has_own_server(_data: str) -> bool { computer.has_server }
     fn info(_name: str) -> str { "the key" }
-    fn can_replace(_folder: str) -> bool { can_replace }
+    fn can_replace(_folder: str) -> bool { computer.can_replace }
     fn is_own(_process: i64) -> bool { false }
     fn start_agent(_name: str) {}
     fn agent_answer() -> AgentAnswer { .Pending }
+    fn runs_in(_unit: str) -> bool { computer.has_unit }
     fn look_at_data(_path: str) -> Data { .Whole }
     fn has_window() -> bool { true }
     fn crash_quietly(_path: str) {}
@@ -36,8 +38,27 @@ test "the updater is told the feeds of the channel, and never to fetch what is n
 /// The same text is in the tests of apps/updater-blood, which has to read it.
 test "the guard gets a plan that it can read" {
     let release = client.updates.Release { version: "2.0.0", build: 6, folder: "/me/fetched/build-6" }
-    assert std.json.encode(app_in("/me").plan(setup_in("/me"), release, 7)) == PLAN_OF_THE_APP
+    provide { OwnerOf(Owner {}) } {
+        assert std.json.encode(app_in("/me").plan(setup_in("/me"), release, 7)) == PLAN_OF_THE_APP
+    }
+    let linux = Setup {
+        kept: "/there/app", place: .Pointer { path: "/me/build", versions: "/me/versions", installed: "/there/app" }
+        runs: .Desktop { path: "bin/app", args: [], server_unit: .None }, ..setup_in("/me")
+    }
+    provide { OwnerOf(Owner { has_unit: true }) } {
+        assert std.json.encode(app_in("/me").plan(linux, release, 7)) == PLAN_ON_LINUX
+    }
 }
+test "an update leaves the server alone that the person runs, and its data" {
+    let release = client.updates.Release { version: "2.0.0", build: 6, folder: "/me/fetched/build-6" }
+    let setup = Setup { runs: .Desktop { path: "bin/app", args: [], server_unit: .None }, ..setup_in("/me") }
+    provide { OwnerOf(Owner { has_server: true, has_unit: true }) } {
+        let plan = app_in("/me").plan(setup, release, 7)
+        assert plan.databases.len() == 1 && plan.databases[0].path == "/me/own/client.sqlite"
+        assert plan.runs == setup.runs
+    }
+}
+priv const PLAN_ON_LINUX: str = r#"{"old_build":5,"new_build":6,"place":{"pointer":{"path":"/me/build","versions":"/me/versions","installed":"/there/app"}},"staged":"/me/fetched/build-6","kept":"/there/app","databases":[{"path":"/me/.codevisor/data/codevisor-server.sqlite","copy":"/me/.codevisor/update/codevisor-server.sqlite","existed":false},{"path":"/me/own/client.sqlite","copy":"/me/.codevisor/update/client.sqlite","existed":false}],"report":"/me/.codevisor/update/first-launch.json","runs":{"desktop":{"path":"bin/app","args":[],"server_unit":"codevisor-server.service"}},"old_process":7,"state":"waiting_for_exit","begun_ms":0,"since_ms":0}"#
 priv const PLAN_OF_THE_APP: str = r#"{"old_build":5,"new_build":6,"place":{"folder":{"path":"/me/Codevisor.app"}},"staged":"/me/fetched/build-6","kept":"/me/old","databases":[{"path":"/me/.codevisor/data/codevisor-server.sqlite","copy":"/me/.codevisor/update/codevisor-server.sqlite","existed":false},{"path":"/me/own/client.sqlite","copy":"/me/.codevisor/update/client.sqlite","existed":false}],"report":"/me/.codevisor/update/first-launch.json","runs":{"app":{"agent":"the.server"}},"old_process":7,"state":"waiting_for_exit","begun_ms":0,"since_ms":0}"#
 
 test "what the updater says becomes a find, a trouble or a share of the download" {
@@ -92,7 +113,7 @@ echo why >&2
 exit 3
 "#
 @tag("live") test "the updater is asked, and ended when nobody waits for it any more" {
-    provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(true) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(Owner {}) } {
         let dir = std.r#test.TempDir.with_prefix("own-update")?
         defer dir.close_quiet()
         let setup = setup_in(dir.path())

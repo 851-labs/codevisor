@@ -16,12 +16,12 @@ export function environment() {
   return { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, USER: username, DISPLAY: process.env.DISPLAY, UI_GPU: "software", XDG_RUNTIME_DIR: folder }
 }
 
-export function start(program, words) {
-  return spawn(program, words, { cwd: home, env: environment(), stdio: "ignore", detached: true })
+export function start(program, words, settings = {}) {
+  return spawn(program, words, { cwd: home, env: { ...environment(), ...settings }, stdio: "ignore", detached: true })
 }
 
-export function openApp() {
-  return start("/usr/bin/codevisor-app", [])
+export function openApp(settings) {
+  return start("/usr/bin/codevisor-app", [], settings)
 }
 
 export async function closeApp(app) {
@@ -75,6 +75,10 @@ function connectionsOf(pid) {
   const lines = readFileSync("/proc/net/tcp", "utf8").trim().split("\n").slice(1).map((line) => line.trim().split(/\s+/))
   const open = lines.filter((line) => line[3] === "01" && sockets.has(`socket:[${line[9]}]`))
   return open.map((line) => Number.parseInt(line[2].split(":")[1], 16))
+}
+
+export function buildIn(folder) {
+  return JSON.parse(readFileSync(join(folder, "BUILD.json"), "utf8")).buildNumber
 }
 
 export function processesOf(program) {

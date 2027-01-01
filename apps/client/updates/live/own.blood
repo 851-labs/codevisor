@@ -113,8 +113,12 @@ fn update_own(
     worker.shared_lock(state).with { mut l =>
         l.state.change_own { mut own => own = .Updating { release: .Some(release.clone()), work: work("Preparing…") } }
     }
-    show_own(state, work("Waiting for the server…"))
-    let server = (client.calls.Addresses.address(machine)).ok()
+    // A server of the person's own isn't replaced, so its chats don't have to wait.
+    let server: Option<api.Address> = .None
+    if client.updates.OwnUpdates.brings_server() {
+        show_own(state, work("Waiting for the server…"))
+        server = (client.calls.Addresses.address(machine)).ok()
+    }
     let refusal = pause_chats(state, server)
     if refusal is .None {
         show_own(state, work("Installing…"))

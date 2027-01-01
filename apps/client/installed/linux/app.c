@@ -28,8 +28,23 @@ int64_t installed_is_own(int64_t process) {
 
 int64_t installed_claim(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
 size_t installed_info(const uint8_t *name, size_t length, uint8_t *out, size_t room) {
-    (void)name; (void)length; (void)out; (void)room;
-    return 0;
+    char path[PATH_MAX], text[4096], quoted[64];
+    if (length > sizeof quoted - 3 || !own_version(path) || strlen(path) + sizeof "/BUILD.json" > sizeof path) return 0;
+    strcat(path, "/BUILD.json");
+    FILE *file = fopen(path, "re");
+    if (!file) return 0;
+    text[fread(text, 1, sizeof text - 1, file)] = 0;
+    fclose(file);
+    snprintf(quoted, sizeof quoted, "\"%.*s\"", (int)length, (const char *)name);
+    const char *at = strstr(text, quoted);
+    if (!at) return 0;
+    at += strlen(quoted);
+    at += strspn(at, " \t\r\n:");
+    if (*at++ != '"') return 0;
+    const size_t size = strcspn(at, "\"\\");
+    if (at[size] != '"' || size > room) return 0;
+    memcpy(out, at, size);
+    return size;
 }
 int64_t installed_can_replace(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
 int64_t installed_has_window(void) { return 1; }

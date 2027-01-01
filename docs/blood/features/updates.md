@@ -30,7 +30,8 @@ On the Mac the app updates itself too: it downloads, pauses the chats, ends, and
 - [ ] (M) Go back to the previous version from Settings while that is possible, and see until when.
 - [ ] (M) Open the new version with data of a very old one: get the last Swift version first, without doing anything.
 - [ ] (S) See sandboxes in a group of their own for each provider, and update those. waits for client-foundation
-- [ ] (M) Update the app on Linux and Windows in the same way.
+- [ ] (M) Update the app on Windows in the same way. On Linux it works as on the Mac, as soon as a release brings the key of the feed (`updateKey` in `BUILD.json`).
+- [ ] (S) On a computer whose server I installed myself, see and update that server too. So far the row of this computer is only about the app.
 - [ ] (S) Update the app where only an administrator may replace it. Today’s app asks for the password. So far the page says to move Codevisor to your own Applications folder.
 - [ ] (S) See the page as in the Swift app to the last point: the second line of a row is one point smaller, and the spinner stands beside its button instead of in it. Both come from the shared rows. waits for client-settings
 

@@ -23,6 +23,7 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
 } {
     let setup: Option<Setup> = setup_of(app)
     fn is_possible() -> bool { setup is .Some(_) }
+    fn brings_server() -> bool { !Computer.has_own_server(app.data()) }
     fn follow(channel: str) {
         if setup is .None { return }
         // Without it the server offers what is stable, as to somebody who never chose.
