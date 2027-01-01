@@ -1286,6 +1286,22 @@ test "is_hidden_or_control flags control, separator, bidi, and invisible format 
 
 namespace ui.tokens
 
+
+/// The level of each letter of `text`, a digit for each.
+priv fn bidi_levels(text: str, base_rtl: bool) -> str {
+    let levels: Vec<u8> = [bidi_packed(c) for c in text.chars()]
+    bidi_resolve_implicit_in_place(mut levels, base_rtl)
+    std.text.join(["$level" for level in levels], "")
+}
+
+test "brackets stay around what is in them in a line of both directions" {
+    assert bidi_levels("אבג (ab) 5", true) == "1111122112"
+    assert bidi_levels("אבג a (b) אבג", true) == "1111222221111"
+    assert bidi_levels("a (אבג) b", false) == "000111000"
+    assert bidi_levels("אבג [(ab)] 1", true) == "111111221112"
+    assert bidi_levels("אבג ) a (", true) == "111111211"
+}
+
 @budget(max_heap_allocs: 0)
 priv fn exercise_bidi_class_zero_alloc() {
     let class_cases: [(u32, u8); 60] = [

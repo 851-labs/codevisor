@@ -1,5 +1,5 @@
 /// Shared UAX #9 bidirectional character classification, implicit level resolution (`W1`–`W7`,
-/// `N1`–`N2`, `I1`–`I2`, `L1`), and `L2` run reordering (`needs {}`, `caps: []`).
+/// `N0`–`N2`, `I1`–`I2`, `L1`), and `L2` run reordering (`needs {}`, `caps: []`).
 /// Used by `packages/blood/ui` (`field/offsets.blood`), `pkg/vt` (`protocol/bidi.blood`), and `packages/blood/ui/tokens` (`rich_text.blood`).
 namespace ui.tokens
 
@@ -178,6 +178,23 @@ pub const BIDI_RTL_MIN_CP: u32 = 0x0590u32
 priv const BIDI_NONE: u8 = 0xFFu8
 
 /// Returns `true` when `cls` is one of the three strong UAX #9 classes (`L`, `R`, or `AL`).
+/// From here on a class is a bracket, which is a `BIDI_ON` that `N0` keeps around what is in it. An even one opens, and
+/// the next number closes it.
+const BIDI_BRACKET: u8 = 16u8
+/// Brackets within brackets. What lies deeper is as any other sign.
+priv const BRACKET_DEPTH: u64 = 63u64
+
+priv fn bracket_class(cp: u32) -> Option<u8> {
+    let kind: u32 = match cp {
+        '(' => 0, ')' => 1, '[' => 2, ']' => 3, '{' => 4, '}' => 5, 0xFF08 => 6, 0xFF09 => 7
+        _ => if cp >= 0x3008u32 && cp <= 0x3011u32 { cp - 0x3000u32 } else { return .None }
+    }
+    .Some(BIDI_BRACKET + kind.to_u8())
+}
+
+/// The packed class of a scalar that stands alone, for `bidi_resolve_implicit_in_place`.
+pub fn bidi_packed(cp: u32) -> u8 { bidi_pack_class(bracket_class(cp) ?? bidi_class(cp), false) }
+
 priv fn is_strong_class(cls: u8) -> bool {
     cls == BIDI_L || cls == BIDI_R || cls == BIDI_AL
 }
@@ -253,7 +270,7 @@ pub fn BidiCluster.push(mut c: BidiCluster, cp: u32) {
         return
     }
     if c.base_cls == BIDI_NONE {
-        c.base_cls = bc
+        c.base_cls = bracket_class(cp) ?? bc
         c.base_l1 = bidi_is_isolate_formatter(cp)
         c.promotable = is_an_prepend(cp)
         return
@@ -283,12 +300,68 @@ pub fn BidiCluster.finish(c: BidiCluster) -> u8 {
     bidi_pack_class(BIDI_BN, true)
 }
 
-/// Resolve UAX #9 implicit embedding levels (`W1`–`W7`, `N1`–`N2`, `I1`–`I2`, and trailing `L1`)
+/// The direction `N0` sees in a class after `W7`, where numbers count as `R`.
+priv fn bidi_direction(packed: u8) -> Option<u8> {
+    match packed & BIDI_CLASS_MASK {
+        BIDI_L => .Some(BIDI_L)
+        BIDI_R | BIDI_EN | BIDI_AN => .Some(BIDI_R)
+        _ => .None
+    }
+}
+
+/// `N0` for one pair: both run as the paragraph, unless what is in them and what is before them both run the other way.
+priv fn bidi_settle_pair(mut levels: Vec<u8>, opens: u64, closes: u64, sos: u8) {
+    let inside: Option<u8> = .None
+    for i in opens + 1..closes {
+        if bidi_direction(levels[i]) is .Some(d) { inside = .Some(d); if d == sos { break } }
+    }
+    let .Some(inside) = inside else { return }
+    let before = sos
+    let i = opens
+    while inside != sos && i > 0 {
+        i -= 1
+        if bidi_direction(levels[i]) is .Some(d) { before = d; break }
+    }
+    let to = if before == inside { inside } else { sos }
+    levels[opens] = to
+    levels[closes] = to
+}
+
+/// `N0`. An outer pair comes before those in it, which then see its direction.
+priv fn bidi_settle_brackets(mut levels: Vec<u8>, sos: u8) {
+    let open: [u64; 63] = [0; 63]
+    let depth: u64 = 0
+    let pairs: [(u64, u64); 63] = [(0, 0); 63]
+    let count: u64 = 0
+    for i in 0..levels.len() {
+        let class = levels[i] & BIDI_CLASS_MASK
+        if class < BIDI_BRACKET { continue }
+        if class % 2 == 0 {
+            if count + depth < BRACKET_DEPTH { open[depth] = i; depth += 1 }
+        } else {
+            let match_at = depth
+            while match_at > 0 && levels[open[match_at - 1]] & BIDI_CLASS_MASK != class - 1 { match_at -= 1 }
+            if match_at > 0 {
+                depth = match_at - 1
+                let place = count
+                while place > 0 && pairs[place - 1].0 > open[depth] { pairs[place] = pairs[place - 1]; place -= 1 }
+                pairs[place] = (open[depth], i)
+                count += 1
+            }
+        }
+        if depth > 0 { continue }
+        for k in 0..count { bidi_settle_pair(mut levels, pairs[k].0, pairs[k].1, sos) }
+        count = 0
+    }
+    for k in 0..count { bidi_settle_pair(mut levels, pairs[k].0, pairs[k].1, sos) }
+}
+
+/// Resolve UAX #9 implicit embedding levels (`W1`–`W7`, `N0`–`N2`, `I1`–`I2`, and trailing `L1`)
 /// strictly in-place over `levels` with zero heap allocations.
 ///
 /// On entry, each element of `levels` holds a raw `BIDI_*` class (low 7 bits) OR'd with
 /// `BIDI_ORIG_L1_RESET` (high bit) whenever that entry is an original `WS`, `BN`, or isolate
-/// formatter (see `bidi_pack_class`). `BN` entries are ignored during `W1`–`W7`/`N1`–`N2` per
+/// formatter (see `bidi_pack_class`, and `bidi_packed` for brackets). `BN` entries are ignored during `W1`–`W7`/`N1`–`N2` per
 /// `X9` and inherit the preceding resolved level in `I1`/`I2` (or `para_level` at line start and
 /// inside the trailing `L1` reset suffix). On exit, every element holds an embedding level in
 /// `0..=MAX_BIDI_LEVEL`.
@@ -331,7 +404,7 @@ priv fn bidi_resolve_implicit_from(mut levels: Vec<u8>, base_rtl: bool, prev_str
         }
         // W1: NSM takes the class of the previous non-BN character (or `sos`).
         let cls: u8 = if raw_cls == BIDI_NSM { prev_w1 } else { raw_cls }
-        prev_w1 = cls
+        prev_w1 = if cls >= BIDI_BRACKET { BIDI_ON } else { cls }
         // W2: EN becomes AN when the most recent strong type (back to `sos`) is AL.
         if is_strong_class(cls) {
             prev_strong_w2 = cls
@@ -432,6 +505,8 @@ priv fn bidi_resolve_implicit_from(mut levels: Vec<u8>, base_rtl: bool, prev_str
         }
         si += 1u64
     }
+
+    bidi_settle_brackets(mut levels, sos)
 
     // N1/N2: resolve neutral runs against matching flanking strong directions (EN and AN count
     // as R for N1), or fall back to the embedding direction (`sos`).

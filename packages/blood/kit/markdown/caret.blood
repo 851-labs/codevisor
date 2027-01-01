@@ -99,7 +99,7 @@ priv fn is_right_to_left_at(text: str, at: u64) -> bool {
         let class = ui.tokens.bidi_class(std.text.scalar_at(text, i))
         let rtl = class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL
         if base is .None && (rtl || class == ui.tokens.BIDI_L) { base = .Some(rtl) }
-        levels.push(ui.tokens.bidi_pack_class(class, false))
+        levels.push(ui.tokens.bidi_packed(std.text.scalar_at(text, i)))
         i = ui.edit_step(b, 0, b.len(), i, true, .Grapheme)
     }
     ui.tokens.bidi_resolve_implicit_in_place(mut levels, base ?? false)
