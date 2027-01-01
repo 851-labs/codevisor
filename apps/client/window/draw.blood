@@ -129,6 +129,10 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
                 s.bots.page(s.known, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
+        } else if s.shown is .Archived(_) {
+            v.scope("archived", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
+                s.sidebar.draw_archive(s.known, ui.Size { w: room.w, h: room.h }, p, mut v)
+            }
         } else if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope("page", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>

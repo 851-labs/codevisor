@@ -2,8 +2,10 @@
 namespace client.sidebar
 
 pub enum Msg {
+    History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
+    Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
     Reveal(client.workspaces.WorkspaceId)
-    SelectTab(Tab), CloseTab(Tab), RenameTab(str), NewTab(client.workspaces.WorkspaceId)
+    SelectTab(Tab), CloseTab(Tab), RenameRow(str), NewTab(client.workspaces.WorkspaceId)
     List(kit.navigation.Msg), Group(Grouping), Updates
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
 }
@@ -12,6 +14,8 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
     .Reveal(id.clone())
 }
 pub enum Out {
+    Archived(client.workspaces.WorkspaceId)
+    Saved(client.workspaces.WorkspaceChange)
     Updates, NewChat, Open(client.workspaces.WorkspaceId)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
@@ -19,9 +23,14 @@ pub enum Out {
 pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 
 /// What is open in the window, which the list shows selected.
-@derive(Eq, Show) pub enum Selection { NewChat, Workspace(client.workspaces.WorkspaceId) }
+@derive(Eq, Show) pub enum Selection {
+    NewChat, Workspace(client.workspaces.WorkspaceId), Archived(client.workspaces.WorkspaceId)
+}
 
 pub struct State {
+    priv reader: Option<Reader> = .None
+    priv archive: Archive = .Closed
+    priv saving: Vec<Saving> = []
     priv family: Family = Family {}
     priv expanded: Vec<client.workspaces.WorkspaceId> = []
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
@@ -39,6 +48,15 @@ pub fn State.new() -> State {
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
+    if s.saving.any({ one => !(one is .Refused(_, _)) }) {
+        let pending = known.clone()
+        for one in s.saving {
+            if !(one is .Refused(_, _)) { apply_change(mut pending, one.change()) }
+        }
+        s.render(pending, selection, now)
+    } else { s.render(known, selection, now) }
+}
+priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = selection.row_id()
@@ -50,6 +68,8 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Se
 }
 /// Changing pages normally only moves the highlight. Rebuild only to reveal a folded destination.
 pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
+    if selection is .Archived(key) { return s.reveal_archive(known, key, now) }
+    s.reader = .None
     let id = selection.row_id()
     if s.family.revealed is .Some(old) && selection != .Workspace(old.clone()) {
         s.show(known, selection, now)
@@ -72,11 +92,19 @@ pub fn State.on(
     mut s: State, move m: Msg, known: client.workspaces.Snapshot, selection: Selection, mut cmds: ui.Cmds<Msg>
 ) -> Option<Out> {
     let m = match move m {
+        .History(id, inner) => {
+            s.on_history(id, move inner, mut cmds)
+            return .None
+        }
+        .Cycle(back) => {
+            s.cycle(known, back)
+            return .None
+        }
         .Reveal(id) => return .Some(.Open(move id))
         .SelectTab(tab) => return .Some(.Tab(move tab, .Open))
         .CloseTab(tab) => return .Some(.Tab(move tab, .Close))
         .NewTab(id) => return .Some(.NewTab(move id))
-        .RenameTab(id) => {
+        .RenameRow(id) => {
             cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
                 s.list.begin_rename(id, mut c)
             }
@@ -87,8 +115,24 @@ pub fn State.on(
             s.show(known, selection, cmds.now())
             return .None
         }
-        .Answer(event) => {
-            s.groups.answer(event.id, move event.result)
+        .Edit(change) => {
+            s.begin(known, move change)
+            s.show(known, selection, cmds.now())
+            return .None
+        }
+        .Sent(c, id) => {
+            if s.saving.find_index({ one => one is .Pending(change) && change == c }) is .Some(i) {
+                s.saving[i] = .Writing(move c, id)
+            }
+            return .None
+        }
+        .Answer(.Changed(id, result)) => {
+            let out = s.changed(id, move result)
+            if out.is_none() { s.show(known, selection, cmds.now()) }
+            return move out
+        }
+        .Answer(.Sections(id, result)) => {
+            s.groups.answer(id, move result)
             s.show(known, selection, cmds.now())
             return .None
         }
@@ -104,13 +148,43 @@ pub fn State.on(
         s.list.on(move m, mut c)
     }
     match move event {
+        .Some(.Selected { id: "archive-more", .. }) => {
+            if s.archive is .Open(n) { s.archive = .Open(n + 10) }
+            s.show(known, selection, cmds.now())
+        }
+        .Some(.ActionPressed { id, action: "Restore" }) => {
+            if Selection.of_row(id) is .Some(.Archived(key)) && archived(known, key) is .Some(w) {
+                s.begin(known, edit(w, .Restore))
+                s.show(known, selection, cmds.now())
+            }
+        }
+        .Some(.Toggled("archive")) => {
+            s.archive = if s.archive is .Closed { .Open(10) } else { .Closed }
+            s.show(known, selection, cmds.now())
+        }
         .Some(.Selected { id: "retry-filing", .. }) => {
             s.groups.on(.Retry)
             s.show(known, selection, cmds.now())
         }
-        .Some(.Selected { id, .. }) => return s.target(id)
+        .Some(.Selected { id, .. }) => {
+            if id.starts_with("retry:") {
+                if s.saving.find_index({ one => one is .Refused(c, _) && id == "retry:${c.workspace.text}" }) is .Some(i) {
+                    let change = s.saving[i].change().to_owned()
+                    s.begin(known, move change)
+                    s.show(known, selection, cmds.now())
+                }
+                return .None
+            }
+            return s.target(id)
+        }
         .Some(.Renamed { id, title }) => if s.tab(id) is .Some(tab) {
             return .Some(.Tab(tab.clone(), .Rename(title.clone())))
+        } else if Selection.of_row(id) is .Some(.Workspace(key)) && known.workspace(key) is .Some(w) {
+            let name = std.text.trim(title)
+            if !name.is_empty() && name != w.title {
+                s.begin(known, edit(w, .Rename(name.clone())))
+                s.show(known, selection, cmds.now())
+            }
         }
         .Some(.ActionPressed { id, action: "Close Tab" }) => if s.tab(id) is .Some(tab) {
             return .Some(.Tab(tab.clone(), .Close))
@@ -137,15 +211,35 @@ pub fn State.on(
         }
         .Some(.Menu(key)) => {
             let menu = ui.Menu.new<Msg>()
+            if key is .Some(row) && Selection.of_row(row) is .Some(.Archived(id)) {
+                if archived(known, id) is .Some(w) && !s.busy(id) {
+                    menu.item("Restore", .Edit(edit(w, .Restore)))
+                    cmds.context_menu_at(s.list.menu_id(key), move menu)
+                }
+                return .None
+            }
             if key is .Some(row) && s.tab(row) is .Some(tab) {
                 menu.item("Open Tab", .SelectTab(tab.clone()))
-                menu.item("Rename Tab…", .RenameTab(row.clone()))
-                menu.item("Close Tab", .CloseTab(tab.clone()))
+                menu.item("Rename Tab…", .RenameRow(row.clone()))
+                if s.list.item(row) is .Some(item) && !item.actions.is_empty() {
+                    menu.item("Close Tab", .CloseTab(tab.clone()))
+                }
                 cmds.context_menu_at(s.list.menu_id(key), move menu)
                 return .None
             }
             if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
                 menu.item("New Tab", .NewTab(id.clone()))
+                if known.workspace(id) is .Some(w) && !s.busy(id) {
+                    for t in w.tabs {
+                        if t.content is .Chat { id: chat, attention: .None }
+                            && (w.main_chat.is_none() || w.main_chat == .Some(chat.clone())) {
+                            menu.item("Mark as Unread", .Edit(edit(w, .Unread(chat.clone()))))
+                            break
+                        }
+                    }
+                    menu.item("Rename…", .RenameRow(row.clone()))
+                    menu.item("Archive", .Edit(edit(w, .Archive)))
+                }
             }
             s.filing_menu(key, mut menu)
             for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {

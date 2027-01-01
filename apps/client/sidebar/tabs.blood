@@ -25,24 +25,28 @@ fn State.append_workspace(
     rows.push(move row)
     if !expanded { return }
     if strip is .Ok(data) {
-        for t in data.items { rows.push(nested(w.id, t.id, t.title, t.symbol, owner, indentation)) }
+        for t in data.items { rows.push(nested(w.id, t.id, t.title, t.symbol, owner, indentation, t.can_close)) }
     } else {
         for t in w.tabs {
             let symbol = client.icons.for_tab(t.content).symbol()
-            rows.push(nested(w.id, t.id.text, t.title, symbol, owner, indentation))
+            let main = t.content is .Chat { id, .. } && w.main_chat == .Some(id.clone())
+            rows.push(nested(w.id, t.id.text, t.title, symbol, owner, indentation, !main))
         }
     }
 }
 
 priv fn nested(
-    workspace: client.workspaces.WorkspaceId, id: str, title: str, symbol: kit.Symbol, owner: str, indent: f32
+    workspace: client.workspaces.WorkspaceId, id: str, title: str, symbol: kit.Symbol, owner: str, indent: f32,
+    can_close: bool
 ) -> kit.navigation.Item {
     let tab = Tab { workspace: workspace.clone(), id: id.clone() }
     let row = kit.navigation.Item.new(tab.key(), title, symbol.clone())
     row.parent = .Some(owner.clone())
     row.indentation = indent
     row.accessibility_label = "$title, nested tab"
-    row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Dismiss.symbol(), label: "Close Tab" }]
+    if can_close {
+        row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Dismiss.symbol(), label: "Close Tab" }]
+    }
     row
 }
 
@@ -77,7 +81,7 @@ pub fn State.follow(
 fn State.target(s: State, id: str) -> Option<Out> {
     if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Open)) }
     Selection.of_row(id).map({ move one => match move one {
-        .NewChat => Out.NewChat, .Workspace(key) => Out.Open(key)
+        .NewChat => Out.NewChat, .Workspace(key) => Out.Open(key), .Archived(key) => Out.Archived(key)
     } })
 }
 

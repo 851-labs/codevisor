@@ -1,0 +1,122 @@
+namespace client.sidebar
+
+enum Saving {
+    Pending(client.workspaces.WorkspaceChange)
+    Writing(client.workspaces.WorkspaceChange, core.RequestId)
+    Refused(client.workspaces.WorkspaceChange, str)
+}
+
+fn Saving.change(s: Saving) -> view client.workspaces.WorkspaceChange {
+    match s { .Pending(c) | .Writing(c, _) | .Refused(c, _) => c }
+}
+
+fn State.busy(s: State, id: client.workspaces.WorkspaceId) -> bool {
+    s.saving.any({ one => !(one is .Refused(_, _)) && one.change().workspace == id })
+}
+
+fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
+    if s.busy(change.workspace) { return }
+    s.saving.retain { one => one.change().workspace != change.workspace }
+    if known.machine(change.machine) is .Some(m) && m.reach is .Online {
+        s.saving.push(.Pending(move change))
+    } else {
+        s.saving.push(.Refused(move change, "Machine offline"))
+    }
+}
+
+fn State.next_change(s: State) -> Option<Msg> needs { client.workspaces.Filing } {
+    for one in s.saving {
+        if one is .Pending(c) {
+            return .Some(.Sent(c.clone(), client.workspaces.Filing.ask(c.machine, .Change(c.clone()))))
+        }
+    }
+    .None
+}
+
+fn State.changed(
+    mut s: State, id: core.RequestId, move result: Result<(), api.Failure>
+) -> Option<Out> {
+    let i = s.saving.find_index({ one => one is .Writing(_, ticket) && ticket == id }) ?? return .None
+    let .Writing(change, _) = move (s.saving.remove(i) ?? return .None) else { return .None }
+    match move result {
+        .Ok(_) => return .Some(.Saved(move change))
+        .Err(reason) => s.saving.push(.Refused(move change, reason.message()))
+    }
+    .None
+}
+
+fn State.notices(s: State, mut rows: Vec<kit.navigation.Item>) {
+    for one in s.saving {
+        if one is .Refused(c, reason) {
+            let item = kit.navigation.Item.new("retry:${c.workspace.text}", "Retry change", client.icons.Icon.Again.symbol())
+            item.is_fixed = true
+            item.subtitle = reason.clone()
+            item.height = 44.0
+            rows.push(move item)
+        }
+    }
+}
+
+pub fn apply_change(mut known: client.workspaces.Snapshot, c: client.workspaces.WorkspaceChange) {
+    if c.edit is .Restore {
+        let i = known.archived.find_index({ w => w.id == c.workspace }) ?? return
+        let w = known.archived.remove(i) ?? return
+        known.workspaces.push(move w)
+        return
+    }
+    let i = known.workspaces.find_index({ w => w.id == c.workspace }) ?? return
+    match c.edit {
+        .Rename(title) => known.workspaces[i].title = title.clone()
+        .Archive => {
+            let w = known.workspaces.remove(i) ?? return
+            known.archived.push(move w)
+        }
+        .Restore => {}
+        .Unread(chat) => {
+            for tab in mut known.workspaces[i].tabs {
+                if tab.content is .Chat { id, .. } && id == chat {
+                    tab.content = .Chat { id: chat.clone(), attention: .Unread }
+                }
+            }
+        }
+        .Order { position, .. } => known.workspaces[i].position = position.clone()
+    }
+}
+
+pub fn edit(w: client.workspaces.Workspace, move what: client.workspaces.Edit) -> client.workspaces.WorkspaceChange {
+    client.workspaces.WorkspaceChange { workspace: w.id.clone(), machine: w.machine.clone(), edit: move what }
+}
+
+/// A navigation event can confirm a change before its HTTP response.
+fn confirmed(c: client.workspaces.WorkspaceChange, rows: Vec<client.workspaces.Workspace>) -> bool {
+    let i = rows.find_index({ w => w.id == c.workspace }) ?? return c.edit is .Archive
+    let w = rows[i]
+    match c.edit {
+        .Archive => false
+        .Restore => true
+        .Rename(name) => w.title == name
+        .Order { position, revision } => w.position == position || (w.revision ?? 0) > (revision ?? 0)
+        .Unread(chat) => w.tabs.any({ t => t.content is .Chat { id, attention: .Unread } && id == chat })
+    }
+}
+
+test "a rejected workspace edit removes only its own overlay and retains the reason" {
+    let s = State.new()
+    let w = client.workspaces.Workspace {
+        title: "Notes", machine: client.workspaces.MachineId { text: "m" }
+        id: client.workspaces.WorkspaceId { text: "notes" }
+    }
+    let known = client.workspaces.Snapshot { workspaces: [w.clone()] }
+    let id = core.RequestId.new(1)
+    s.saving.push(.Writing(edit(w, .Rename("Tasks")), id))
+    s.show(known, .NewChat, 0)
+    assert s.list.item("workspace:notes") is .Some(row) && row.title == "Tasks"
+    assert known.workspaces[0].title == "Notes"
+    let failure = api.Failure.Refused { status: 409, message: "Already changed" }
+    let _ = s.changed(id, .Err(failure))
+    s.show(known, .NewChat, 0)
+    assert s.list.item("workspace:notes") is .Some(row) && row.title == "Notes"
+    assert s.list.item("retry:notes") is .Some(row) && !row.subtitle.is_empty()
+    s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [] })
+    assert s.saving.is_empty()
+}

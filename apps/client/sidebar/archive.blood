@@ -1,0 +1,177 @@
+namespace client.sidebar
+
+enum Archive { Closed, Open(u64) }
+
+fn State.append_archive(s: State, mut rows: Vec<kit.navigation.Item>, known: client.workspaces.Snapshot) {
+    if known.archived.is_empty() { return }
+    let heading = kit.navigation.Item.heading("archive", "Archived")
+    heading.is_expanded = .Some(s.archive is .Open(_))
+    rows.push(move heading)
+    let .Open(limit) = s.archive else { return }
+    for i in 0..std.num.min(limit, known.archived.len()) {
+        let w = known.archived[i]
+        let row = workspace_row(w, known, .None, .Some("archive"))
+        row.id = Selection.Archived(w.id.clone()).row_id()
+        row.is_fixed = true
+        row.symbol = client.icons.for_harness(w.harness).symbol()
+        row.symbol_size = 16.0
+        row.symbol_tint = .Secondary
+        row.accessibility_label = "${row.title}, archived"
+        if !s.busy(w.id) {
+            row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Again.symbol(), label: "Restore" }]
+        }
+        rows.push(move row)
+    }
+    if limit < known.archived.len() {
+        let more = kit.navigation.Item.new("archive-more", "Show More", client.icons.Icon.Expand.symbol())
+        more.is_fixed = true
+        more.parent = .Some("archive")
+        rows.push(move more)
+    }
+}
+
+pub fn archived(
+    known: client.workspaces.Snapshot, key: client.workspaces.WorkspaceId
+) -> Option<view client.workspaces.Workspace> {
+    for w in known.archived { if w.id == key { return .Some(w) } }
+    .None
+}
+
+enum Content {
+    Chat(client.conversation.State)
+    Empty(str)
+}
+struct Reader {
+    id: client.workspaces.WorkspaceId
+    machine: client.workspaces.MachineId
+    tab: u64
+    content: Content
+}
+
+priv fn content(w: client.workspaces.Workspace, tab: u64) -> Content {
+    if tab >= w.tabs.len() { return .Empty("Empty Tab") }
+    match w.tabs[tab].content {
+        .Empty => .Empty("Empty Tab")
+        .NewChat => .Empty("No Chat History")
+        .Chat { id, .. } => .Chat(client.conversation.State.new(id))
+        .Terminal => .Empty("Terminal Ended")
+        .Browser { .. } | .File { .. } | .Changes => .Empty("Restore this workspace to use this tab")
+    }
+}
+
+fn State.read(mut s: State, w: client.workspaces.Workspace, tab: u64) {
+    s.reader = .Some(Reader { id: w.id.clone(), machine: w.machine.clone(), tab, content: content(w, tab) })
+}
+
+pub fn State.cycle(mut s: State, known: client.workspaces.Snapshot, back: bool) {
+    let .Some(r) = s.reader else { return }
+    let w = archived(known, r.id) ?? return
+    let n = w.tabs.len()
+    if n < 2 { return }
+    let next = (r.tab + if back { n - 1 } else { 1 }) % n
+    s.read(w, next)
+}
+
+fn State.reveal_archive(mut s: State, known: client.workspaces.Snapshot, key: client.workspaces.WorkspaceId, now: u64) {
+    let i = known.archived.find_index({ w => w.id == key }) ?? return
+    let w = known.archived[i]
+    if !(s.reader is .Some(r) && r.id == key && r.tab < w.tabs.len()) {
+        let main = w.tabs.find_index({ t => t.content is .Chat { id, .. } && w.main_chat == .Some(id.clone()) }) ?? 0
+        s.read(w, main)
+    }
+    let selection = Selection.Archived(key.clone())
+    if !(s.archive is .Open(limit) && i < limit) {
+        s.archive = .Open((i / 10 + 1) * 10)
+        s.show(known, selection, now)
+    } else { s.list.select(selection.row_id(), now) }
+}
+
+pub fn State.ask_reader(s: State) -> Option<Msg> needs { client.chats.Chats } {
+    if s.reader is .Some(r) && r.content is .Chat(chat) {
+        if move chat.ask(r.machine, true) is .Some(m) { return .Some(.History(r.id.clone(), move m)) }
+    }
+    .None
+}
+
+pub fn State.history_event(s: State, event: client.chats.ChatEvent) -> Option<Msg> {
+    if s.reader is .Some(r) && r.content is .Chat(chat) && chat.accepts(event) {
+        return .Some(.History(r.id.clone(), .Event(event.clone())))
+    }
+    .None
+}
+fn State.on_history(
+    mut s: State, id: client.workspaces.WorkspaceId, move m: client.conversation.Msg, mut cmds: ui.Cmds<Msg>
+) {
+    if !(s.reader is .Some(r) && r.id == id) { return }
+    let .Some(r) = move std.mem.replace(mut s.reader, .None) else { return }
+    if m is .Event(event) && event.changes.any({ c => c is .Whole(all) && all.items.is_empty() }) {
+        r.content = .Empty("No Chat History")
+    } else {
+        r.content = match move r.content {
+            .Chat(chat) => {
+                let _ = cmds.scope(
+                    { (move x: client.conversation.Msg) -> Msg => .History(id.clone(), move x) }
+                ) { mut c => chat.on(move m, mut c) }
+                .Chat(move chat)
+            }
+            .Empty(title) => .Empty(move title)
+        }
+    }
+    s.reader = .Some(move r)
+}
+
+pub fn State.draw_archive(
+    s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let .Some(r) = s.reader else { return }
+    let w = archived(known, r.id) ?? return
+    let height = 44.0f32
+    let body = ui.Size { w: size.w, h: std.num.max(1.0, size.h - height) }
+    v.col("archive", ui.Box { h: .Fill }) { mut v =>
+        v.row("actions", ui.Box { h: .Fixed(height), align: .Center, gap: kit.SPACE_M }) { mut v =>
+            v.spacer("leading", .Fixed(kit.SPACE_S), .Fixed(1.0))
+            let state = kit.ControlState { is_enabled: !s.busy(w.id) }
+            kit.button(mut v, "restore", "Restore", kit.Button { state }, p, .Edit(edit(w, .Restore)))
+            if w.tabs.len() > 1 {
+                kit.button(mut v, "previous", "Previous Tab", kit.Button {}, p, .Cycle(true))
+                kit.button(mut v, "next", "Next Tab", kit.Button {}, p, .Cycle(false))
+            }
+            let title = if r.tab < w.tabs.len() { w.tabs[r.tab].title.clone() } else { w.title.clone() }
+            v.text("title", title, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+        }
+        match r.content {
+            .Chat(chat) => {
+                let id = r.id.clone()
+                v.scope(
+                    "history", { (move x: client.conversation.Msg) -> Msg => .History(id.clone(), move x) }
+                ) { mut v =>
+                    chat.read_only(body, p, mut v)
+                    chat.draw_tips(p, mut v)
+                }
+            }
+            .Empty(title) => {
+                let page = kit.EmptyState { symbol: client.icons.Icon.Workspace.symbol(), title: title.clone() }
+                kit.empty_state(mut v, "empty", page, p, .None, .None)
+            }
+        }
+    }
+}
+
+test "the archive reveals ten at a time and stepping skips Show More" {
+    let known = client.workspaces.Snapshot {}
+    for i in 0..21 {
+        known.archived.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: "$i" }, title: "Work $i"
+            machine: client.workspaces.MachineId { text: "m" }
+        })
+    }
+    let s = State.new()
+    s.show(known, .NewChat, 0)
+    assert s.list.item("archive").is_some() && s.list.item("archived:0").is_none()
+    let last = Selection.Archived(client.workspaces.WorkspaceId { text: "9" })
+    s.select(known, last, 0)
+    assert s.list.item("archive-more").is_some() && s.list.item("archived:10").is_none()
+    assert s.step(last, false, false) is .Some(.NewChat)
+    s.select(known, .Archived(client.workspaces.WorkspaceId { text: "20" }), 0)
+    assert s.list.item("archive-more").is_none() && s.list.item("archived:20").is_some()
+}

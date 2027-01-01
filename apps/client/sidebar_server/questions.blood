@@ -4,12 +4,13 @@ pub struct Question { priv request: client.workspaces.FilingRequest }
 impl client.calls.Question<client.workspaces.FilingEvent> for Question {
     fn request(q: Self) -> api.Request {
         match q.request {
+            .Change(change) => request_change(change)
             .Sections => api.get_sync("workspace-sections")
             .Put(entries) => api.put_sync("workspace-sections", api.PutSyncRequest { entries: entries.clone() })
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.FilingEvent {
-        client.workspaces.FilingEvent { id, result: reply.read() }
+        if q.request is .Change(_) { .Changed(id, reply.done()) } else { .Sections(id, reply.read()) }
     }
 }
 pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.FilingEvent>>): client.workspaces.Filing
@@ -19,4 +20,25 @@ pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.Fi
         line.with { mut l => l.ask(machine, Question { request: request.clone() }) }
     }
     fn take_events() -> Vec<client.workspaces.FilingEvent> { line.with { mut l => l.take_events() } }
+}
+
+priv fn request_change(change: client.workspaces.WorkspaceChange) -> api.Request {
+    let patch = api.UpdateWorkspaceRequest {}
+    match change.edit {
+        .Unread(chat) => return api.post_session_unread(chat.text)
+        .Rename(title) => {
+            patch.name = .Some(title.clone())
+            patch.has_custom_name = .Some(true)
+        }
+        .Archive => patch.is_archived = .Some(true)
+        .Restore => patch.is_archived = .Some(false)
+        .Order { position, revision } => {
+            patch.sidebar_order = .Some(api.UpdateWorkspaceRequestSidebarOrder {
+                position: position.clone(), expected_revision: revision
+            })
+        }
+    }
+    let r = api.Request.new(.Patch, "/v1/workspaces/${api.segment(change.workspace.text)}")
+    r.body = std.json.encode(patch)
+    r
 }
