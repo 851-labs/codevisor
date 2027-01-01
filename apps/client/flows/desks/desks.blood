@@ -27,7 +27,7 @@ struct Pointer { shape: rfb.Bitmap, x: u16, y: u16 }
 priv fn LiveDesk.forget_picture(mut d: LiveDesk) needs { screen_media.decode.Native } {
     if std.mem.replace(mut d.picture, .None) is .Image { image, .. } { screen_media.decode.Native.release(image) }
 }
-priv fn LiveDesk.obey(mut d: LiveDesk, move orders: Vec<desktop.Order>) needs {
+fn LiveDesk.obey(mut d: LiveDesk, move orders: Vec<desktop.Order>) needs {
     desktops.Desktops, mac_viewer.MacViewer, screen_media.decode.Native
 } {
     let id = d.desk.id
@@ -86,7 +86,7 @@ priv fn LiveDesk.listen(mut d: LiveDesk) needs {
 }
 
 /// The desktop that a view wants to see, which may be there already because another view shows it.
-priv fn Desks.place(
+fn Desks.place(
     mut d: Desks, machine: workspaces.MachineId, target: desktop.Transport, saved: desktop.Choices
 ) -> u64 {
     if d.all.find_index({ one => one.desk.serves(machine, target) }) is .Some(i) { return i }
@@ -139,13 +139,13 @@ priv fn App.show_desk(
     let at = d.windows.find_index({ c => c.window == id })
     let has = if at is .Some(j) { d.windows[j] } else { Copied { window: id } }
     if routes.is_empty() {
-        if at is .Some(j) { let _ = a.desks.all[i].windows.remove(j) }
+        if at is .Some(j) { let _ = try a.desks.all[i].windows.remove(j) }
         return
     }
     if has.picture == d.pictures && has.pointer == d.pointers { return }
     let news: Vec<desktop.Msg> = []
     if has.picture != d.pictures {
-        let shown = match d.picture {
+        let shown: Option<kit.video.Surface> = match d.picture {
             .None => .None
             .Pixels { bitmap, .. } => show_pixels(mut sh, bitmap, d.slot)
             .Image { image, .. } => show_image(mut sh, image, d.slot)

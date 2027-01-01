@@ -39,24 +39,24 @@ priv fn no_worker() -> Output {
 }
 
 /// One reader for each Mac. Cancelling the parent joins them all.
-pub fn run(sessions: worker.Sessions<Job, Output>) needs {
+pub fn run(starts: std.sync.Channel<worker.Start<Job, Output>>) needs {
     client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
     std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
     scope {
         let readers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        for _ in 1..MACS { readers.push(fork { serve(sessions) }) }
-        serve(sessions)
+        for _ in 1..MACS { readers.push(fork { serve(starts) }) }
+        serve(starts)
         for task in move readers { std.tasks.Task.cancel(move task) }
     }
 }
-priv fn serve(sessions: worker.Sessions<Job, Output>) needs {
+priv fn serve(starts: std.sync.Channel<worker.Start<Job, Output>>) needs {
     client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
     std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
-    while move (try sessions.starts().recv()) is .Ok(start) {
+    while move (try starts.recv()) is .Ok(start) {
         defer worker.Start.release(move start)
         let line = start.end().recv() ?? continue
         defer worker.WorkerEnd.release(move line)

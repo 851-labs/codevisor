@@ -90,7 +90,7 @@ priv fn App.offer_copy(
 ) needs { mac_host.Native, ui.WindowHost } {
     if batch.subscription is .Off { return }
     let revision: Option<u64> = if sh.panel_has_key_focus() { sh.clipboard_revision() } else { .None }
-    let change = if revision is .Some(version) {
+    let change: desktop.BoardChange = if revision is .Some(version) {
         if batch.subscription is .Baseline { desktop.BoardChange.Seen(version) }
         else if batch.subscription is .Watching(previous) && previous != version {
             let copy = copied(sh, .Shared, version)

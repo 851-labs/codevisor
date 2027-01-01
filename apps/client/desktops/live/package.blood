@@ -5,7 +5,7 @@ Package {
     test_caps: [.Env, .Stdio]
     deps: [
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
-        Dep { name: "rfb" }, Dep { name: "client.desktops" }, Dep { name: "api" }
+        Dep { name: "rfb" }, Dep { name: "client.desktops" }, Dep { name: "api" }, Dep { name: "client.workspaces" }
         Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
     ]

@@ -23,7 +23,7 @@ pub fn State.desktops(s: State) -> Vec<View> {
         if front == .Some(i) && !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop() {
             out.push(View { route: .Preview(space.clone()), showing: .Previewing, window: .Main })
         }
-        for (tab, pane, is_front) in s.pages[i].desktops() {
+        for (tab, pane, is_front) in move s.pages[i].desktops() {
             let floats = s.pages[i].window_of(tab, pane)
             out.push(View {
                 route: .Pane(space.clone(), move tab, pane)

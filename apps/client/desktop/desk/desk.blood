@@ -164,7 +164,7 @@ pub fn Desk.hear_sizing<R>(mut d: Desk<R>, sizing: client.desktops.Sizing) {
     d.sizing = sizing.clone()
     for s in mut d.seats { s.news.push(.Tell(.Sizing(sizing.clone()))) }
 }
-pub fn Desk.hear_connection<R: std.Eq + std.Clone>(mut d: Desk<R>, next: client.desktops.Connection) {
+pub fn Desk.hear_connection<R: std.Eq + std.Clone + std.Storable>(mut d: Desk<R>, next: client.desktops.Connection) {
     d.connection = next.clone()
     // Control goes from one view to another by way of nobody. The one that asked hears only what came of it.
     let waits = d.controller is .Asked(_) && next is .Live { control: .ViewOnly, .. }

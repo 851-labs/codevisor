@@ -16,20 +16,20 @@ pub layer Live(
 }
 
 /// One reader for each desktop. Cancelling the parent joins them all.
-pub fn run(sessions: worker.Sessions<client.desktops.Request, client.desktops.Event>) needs {
+pub fn run(starts: std.sync.Channel<worker.Start<client.desktops.Request, client.desktops.Event>>) needs {
     client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.tasks.Tasks
 } {
     scope {
         let readers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        for _ in 1..DESKTOPS { readers.push(fork { serve(sessions) }) }
-        serve(sessions)
+        for _ in 1..DESKTOPS { readers.push(fork { serve(starts) }) }
+        serve(starts)
         for task in move readers { std.tasks.Task.cancel(move task) }
     }
 }
-priv fn serve(sessions: worker.Sessions<client.desktops.Request, client.desktops.Event>) needs {
+priv fn serve(starts: std.sync.Channel<worker.Start<client.desktops.Request, client.desktops.Event>>) needs {
     client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } {
-    while move (try sessions.starts().recv()) is .Ok(start) {
+    while move (try starts.recv()) is .Ok(start) {
         defer worker.Start.release(move start)
         view_desktop(start.end())
     }

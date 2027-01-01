@@ -287,9 +287,11 @@ fn Workers.run_while(
             if controls_workspace { control.live.run(k.control_end, [s.id.clone() for s in servers]) }
         }
         defer std.tasks.Task.cancel(move directing)
-        let viewing = fork { mac_viewer.live.run(k.macs) }
+        let macs = k.macs.starts()
+        let viewing = fork { mac_viewer.live.run(macs) }
         defer std.tasks.Task.cancel(move viewing)
-        let sharing = fork { desktops.live.run(k.desktops) }
+        let screens = k.desktops.starts()
+        let sharing = fork { desktops.live.run(screens) }
         defer std.tasks.Task.cancel(move sharing)
         let streaming = fork { console.run(k.terminal_end) }
         defer std.tasks.Task.cancel(move streaming)
