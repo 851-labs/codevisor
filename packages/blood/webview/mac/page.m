@@ -21,8 +21,13 @@ static int32_t holdWindow(uint32_t slot, uint64_t view) {
     offscreen[@(slot)] = win;
     return 1;
 }
-int32_t web_offscreen(uint32_t slot, uint64_t view) {
-    @autoreleasepool { return holdWindow(slot, view); }
+extern uint64_t blood_mac_surface_view(uint64_t host, uint64_t slot, uint64_t view);
+int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view) {
+    @autoreleasepool {
+        uint64_t attached = blood_mac_surface_view(host, slot, view);
+        if (!view || !attached) return holdWindow(slot, view);
+        return 1;
+    }
 }
 static void *entry(const char *name) { return adapter ? dlsym(adapter, name) : NULL; }
 void web_prepare(void) {
