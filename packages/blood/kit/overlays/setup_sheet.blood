@@ -25,10 +25,21 @@ pub const SETUP_CARD_PADDING: f32 = 14.0
 /// The body of a dialog has this much over and under it already.
 priv const SETUP_BODY_INSET: f32 = SPACE_XS
 
+/// The light on the top edge of a sheet: one point of white over what the window shows there.
+priv const SETUP_LIGHT: f32 = 0.5
+priv const SETUP_LIGHT_DARK: f32 = 0.09
+
 /// Solid, as the page is, and without a shadow: what is under it is dimmed already.
 fn setup_surface<Msg>(mut v: ui.View<Msg>, p: Palette) {
-    let style = ui.Style { bg: .Some(p.content_background), radius: p.clamped_radius(SETUP_RADIUS) }
-    v.rect("surface", ui.Box { w: .Fill, h: .Fill, style: v.style(style) })
+    let radius = p.clamped_radius(SETUP_RADIUS)
+    let light = if p.dark { SETUP_LIGHT_DARK } else { SETUP_LIGHT }
+    // The surface lies a point lower in the same shape, so the light thins out in the corners.
+    let shine = ui.Style { bg: .Some(kit.white(light)), radius }
+    v.rect("light", ui.Box { w: .Fill, h: .Fixed(SETUP_RADIUS * 2.0), style: v.style(shine) })
+    v.stack("solid", ui.Box { h: .Fill, pad: ui.Insets { top: 1.0 } }) { mut v =>
+        let style = ui.Style { bg: .Some(p.content_background), radius }
+        v.rect("surface", ui.Box { w: .Fill, h: .Fill, style: v.style(style) })
+    }
 }
 
 /// The buttons with the room over and under them.

@@ -81,7 +81,10 @@ fn SandboxLayer.draw_sheet(
         v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
             let look = p
             if !(kind is .Create) { look.metrics.form_row_height = 40.0 }
+            // A form of macOS has room of its own around its groups. The other two are cards.
+            if kind is .Create { v.spacer("over", .Fill, .Fixed(2.0)) }
             form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
+            if kind is .Create { v.spacer("under", .Fill, .Fixed(10.0)) }
         }
     }
 }
