@@ -129,9 +129,14 @@ bool cargo_add(Cargo *c, const char *type, const void *bytes, size_t len) {
     return (first || !is_text_type(type) || bytes_add(&p->bytes, "\n", 1u)) && bytes_add(&p->bytes, bytes, len);
 }
 bool cargo_add_file(Cargo *c, const char *path) {
+    // A relative path after file:// would turn its first directory into the hostname.
+    char *absolute = *path == '/' ? NULL : realpath(path, NULL);
+    if (*path != '/' && !absolute) return false;
+    if (absolute) path = absolute;
     Bytes uri = { 0 };
     const bool good = bytes_add_uri(&uri, path) && cargo_add(c, TYPE_FILES, uri.at, uri.len) && cargo_add(c, TYPE_TEXT, path, strlen(path));
     bytes_free(&uri);
+    free(absolute);
     return good;
 }
 bool cargo_add_picture(Cargo *c, int file, const char *name, PictureForm form) {

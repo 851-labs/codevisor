@@ -176,7 +176,7 @@ void parcel_add_own(Bytes *out, uint32_t width, uint32_t height, const char *sou
 }
 
 // The files in a list of addresses. A slash at the end of a folder isn't a part of its name.
-static uint32_t add_files(Bytes *out, const char *list, size_t len, ParcelsHow how) {
+static uint32_t add_files(Bytes *out, const char *list, size_t len, ParcelsHow how, const char *picture_name) {
     uint32_t n = 0u;
     for (const char *at = list, *end = list + len; at < end && (how == PARCELS_PATHS || n < MOST);) {
         const char *line = memchr(at, '\n', (size_t)(end - at));
@@ -189,7 +189,12 @@ static uint32_t add_files(Bytes *out, const char *list, size_t len, ParcelsHow h
         while (m > 1u && path[m - 1u] == '/') path[--m] = 0;
         n++;
         if (how == PARCELS_PATHS) parcel_add_path(out, path);
-        else add_parcel(out, look_at_file(path, name_of(path), how), "file:", path, m, name_of(path));
+        else {
+            const char *name = name_of(path);
+            const ParcelHead p = look_at_file(path, name, how);
+            if (n == 1 && picture_name && p.kind == UI_PARCEL_IMAGE) name = picture_name;
+            add_parcel(out, p, "file:", path, m, name);
+        }
     }
     return n;
 }
@@ -276,7 +281,11 @@ bool parcels_of(Source from, ParcelsHow how, Bytes *out) {
     size_t len = 0u;
     const char *list = named(&t, TYPE_FILES) ? TYPE_FILES : named(&t, TYPE_COPIED);
     char *files = list ? (char *)source_read(from, list, &len) : NULL;
-    const uint32_t n = files ? add_files(out, files, len, how) : 0u;
+    // A picture we copied can live under a cache key. Its file URI still points to the original bytes.
+    const char *picture_name = NULL;
+    if (files && how == PARCELS_PASTED && from.kind == SOURCE_CARGO && from.cargo->picture >= 0)
+        picture_name = from.cargo->name ? name_of(from.cargo->name) : "Image.png";
+    const uint32_t n = files ? add_files(out, files, len, how, picture_name) : 0u;
     free(files);
     if (n) return false;
     const bool words = text_type(&t) != NULL, link = named(&t, TYPE_LINK) || named(&t, TYPE_FILES);

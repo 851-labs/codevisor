@@ -10,6 +10,7 @@ priv struct State {
     lends: Option<ui.Parcel> = .None
     /// The text of an editor that copies and cuts it itself.
     own: str = ""
+    picture: Option<ui.Parcel> = .None
 }
 
 /// A picture two pixels wide and one high.
@@ -89,6 +90,7 @@ priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     match move msg {
         .Got(what) | .Pasted(what) => s.log.push(move what)
         .Copy(cuts) => {
+            if s.picture is .Some(photo) { cmds.copy_parcel(photo); return move cmds }
             if cuts { cmds.cut_text(s.own.clone(), .Taken) } else { cmds.copy_text(s.own.clone()) }
             s.log.push(if cuts { "cuts" } else { "copies" })
         }
@@ -475,4 +477,33 @@ test "messages about drags keep the bytes that they had" {
     let p = parcels[0].clone()
     assert p.kind is .Folder && p.state is .Ready && p.source == "file:/" && p.name == "Sky"
     assert p.width == 640 && p.height == 480 && p.bytes == 99
+}
+
+@tag("live") test "copying a cached picture keeps its display name until the clipboard changes" {
+    provide { std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open_with(State { own: "picture" })
+        defer d.windows.close()
+        let held = ui.engine.fetch_parcels(d.host(), ui.engine.PARCELS_CLIPBOARD)[0].clone()
+        let id = ui.engine.held_id(held.source) ?? 0
+        let dir = std.r#test.TempDir.with_prefix("blood-ui")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/a93d0117.png"
+        assert ui.WindowHost.save_parcel(id, std.bytes.of_str(path)) == 1
+        assert ui.WindowHost.release_parcel(id) == 1
+        let photo = ui.Parcel { kind: .Image, source: "file:$path", name: "Blue sky.png", width: 2, height: 1 }
+        d.s.picture = .Some(photo.clone())
+        d.command('c', 8)
+        d.paste()
+        d.paste()
+        assert d.s.log == ["picture ready 'Blue sky.png' 2x1", "picture ready 'Blue sky.png' 2x1"]
+        d.s.picture = .Some(ui.Parcel { name: "", ..photo })
+        d.command('c', 8)
+        d.paste()
+        assert d.s.log[2] == "picture ready 'Image.png' 2x1"
+        put(FILE_TYPE, "file://$path", false)
+        d.paste()
+        assert d.s.log[3] == "picture ready 'a93d0117.png' 2x1"
+    }
 }
