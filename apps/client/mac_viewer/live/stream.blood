@@ -8,6 +8,7 @@ struct Media {
     handle: u64, video: Option<Video> = .None, heartbeat: u64, first_frame: u64
     connection: client.desktops.Connection, events: Vec<StreamEvent> = []
     number: u64 = 0
+    meter: Meter = Meter {}
     codec: screen_media.Codec = .Hevc
     displays: Displays = Displays {}
     lease: Lease = .ViewOnly
@@ -29,6 +30,7 @@ fn Stream.start(
 ) -> Stream needs {
     client.calls.Addresses, api.Transport, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
 } {
+    let started = worker.now_ms()
     let at = client.calls.Addresses.address(machine).ok() ?? return .Failed(.CantReach)
     let owner = Owner { id: id.clone(), at: move at, display: display.clone() }
     let handle = screen_media.channel.open() ?? return .Failed(.UnsupportedOnThisDevice)
@@ -42,6 +44,9 @@ fn Stream.start(
     let connection = state.clone()
     let _ = connection.on(.Enter(.WaitingForVideo), now)
     let media = Media { handle, heartbeat: now + 8000, first_frame: now + 15000, connection: connection.clone() }
+    media.meter.since = now
+    media.meter.started = started
+    media.meter.decoder = owner.decoder.clone()
     media.codec = owner.codec
     media.displays = std.mem.replace(mut owner.initial, Displays {})
     media.events.push(.Desktop(.Connection(move connection)))
@@ -97,6 +102,9 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
     if !m.events.is_empty() { return .Some(m.events.remove(0) ?? return .None) }
     let now = worker.now_ms()
     m.tick(now)
+    if m.number > 0 && !m.displays.choices.is_empty() && now >= m.meter.since + 1000 {
+        m.report(now)
+    }
     if now >= m.heartbeat {
         let wanted = m.displays.next(now)
         let host = owner.beat(wanted) ?? return .Some(.Desktop(.Connection(.Failed(.CantReach))))

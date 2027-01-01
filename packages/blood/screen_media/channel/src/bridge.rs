@@ -76,6 +76,17 @@ impl Bridge {
                         session.audio.volume(bytes[0]);
                         Ok(vec![])
                     }
+                    8 => {
+                        let stats = session.media.stats();
+                        let path = session.connection.paths().into_iter().find(|p| p.selected);
+                        Ok(serde_json::to_vec(&serde_json::json!({
+                            "rtt": path.as_ref().map(|p| p.rtt_ms.round() as u64),
+                            "relay": path.map(|p| p.is_relay),
+                            "bytes": stats.bytes_received,
+                            "skipped": stats.frames_skipped,
+                            "recovered": stats.fec_recoveries,
+                        }))?)
+                    }
                     11..=18 => {
                         self.rt.block_on(async {
                             timeout(

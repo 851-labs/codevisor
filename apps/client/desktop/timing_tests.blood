@@ -16,3 +16,29 @@ test "A skipped update counts once and a key waits for a new picture" {
     t.upload(1)
     assert t.dropped() == 0 && t.last_ms is .None
 }
+
+test "Key samples keep the oldest outstanding key and only the last 120 completed timings" {
+    let t = Timing {}
+    for i in 1..123 {
+        t.key_down(1000000)
+        t.key_down(2000000)
+        t.upload(i)
+        t.submit((i + 1) * 1000000)
+    }
+    assert t.samples.len() == 120 && t.samples[0] == 3 && t.samples[119] == 122
+    assert t.dropped() == 0
+    t.upload(1)
+    assert t.samples.is_empty()
+}
+
+test "Presented rate counts submissions and ignores intervening skipped pictures" {
+    let t = Timing {}
+    t.rate(1000000000)
+    t.upload(1)
+    t.upload(3)
+    t.submit(1200000000)
+    t.rate(1500000000)
+    assert t.fps == .Some(2) && t.dropped() == 2
+    t.rate(2500000000)
+    assert t.fps == .Some(0)
+}

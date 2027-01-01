@@ -3,12 +3,11 @@ namespace client.desktop
 pub enum Msg {
     Mac(client.mac_viewer.controls.Msg), Toast(kit.ToastMsg)
     System(client.desktops.SystemKey)
-    StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details
+    StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
 }
 enum Tap { Idle, AwaitingControl(client.desktops.SystemKey) }
-enum Details { Closed, Open }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
 pub struct State {
@@ -25,7 +24,7 @@ pub struct State {
     priv toasts: kit.ToastState = kit.ToastState.new()
     priv timing: Timing = Timing {}
     priv tap: Tap = .Idle
-    priv details: Details = .Closed
+    priv details: kit.PopoverState = .Closed
     priv clipboard: Option<str> = .None
 }
 
@@ -53,13 +52,14 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     match move m {
         .Mac(m) => if s.transport is .Native(_) {
             if m is .Update(.Displays { current, .. }) { s.transport = .Native(current.clone()) }
+            if m is .Update(.Diagnostics(_)) { s.timing.rate(c.now()) }
             c.scope({ (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut c =>
                 s.controls.on(move m, mut c)
             }
         }
         .Submitted(ns) => s.timing.submit(ns)
         .Connect => s.connect()
-        .Stop => { s.requests.push(.Close); s.connection = .Off; s.picture = .None }
+        .Stop => { s.requests.push(.Close); s.details = .Closed; s.connection = .Off; s.picture = .None }
         .System(key) => if s.transport is .Native(_) && s.connection is .Live { control, .. } {
             if control is .Granted { s.requests.push(.System(key)) }
             else {
@@ -76,7 +76,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 s.requests.push(.Release)
             } else { s.requests.push(.Control) }
         }
-        .Details => s.details = if s.details is .Open { .Closed } else { .Open }
+        .Details(m) => s.details.on(m, mut c)
         .Send => if s.connection.accepts_input() { s.requests.push(.SendClipboard) }
         .Get => if s.clipboard is .Some(text) { c.copy_text(text.clone()) }
         .Fit(w, h) => if s.connection.accepts_input() { s.requests.push(.Resize(w, h)) }
@@ -95,7 +95,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
 
             if s.tap is .AwaitingControl(key) && state.accepts_input() { s.requests.push(.System(key)) }
             if !(state is .Live { control: .Requesting, .. }) { s.tap = .Idle }
+            if !(state is .Live { .. }) {
+                s.details = .Closed
+                s.controls.diagnostics = .None
+            }
             if !state.accepts_input() {
+                s.timing.key = .Idle
                 s.pointer = .Away
                 s.modifiers = ui.Mods {}
                 s.held = []
@@ -114,8 +119,13 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 c.focus(ui.Id.none())
                 return
             }
-            if e.kind is .Text { .. } | .Key { .. } { s.timing.key_down(c.now()) }
+            let sent = s.requests.len()
+            let pressed = e.kind is .Text { .. } | .Key { .. }
+            let at = if e.time_ns > 0 && e.time_ns <= c.now() { e.time_ns } else { c.now() }
             s.input(move e, image, room)
+            if pressed && s.requests.len() > sent && s.requests[sent..].any({ r => r is .Key(_, true) }) {
+                s.timing.key_down(at)
+            }
         }
     }
 }
