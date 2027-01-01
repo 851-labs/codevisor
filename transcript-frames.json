@@ -1,0 +1,380 @@
+[
+  {
+    "run": "400 messages, hardware",
+    "frames": {
+      "presented": 2072,
+      "with_a_gap": 2029,
+      "confirmed_by_display": 0,
+      "dropped": 0
+    },
+    "timing": "submission",
+    "frame_gap_ms": {
+      "mean": 4.394,
+      "p50": 3.49,
+      "p95": 9.023,
+      "p99": 9.102,
+      "max": 10.381
+    },
+    "gaps_over_16_7_ms": 0,
+    "cpu_ms": {
+      "input": {
+        "mean": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "draw": {
+        "mean": 0.167,
+        "p50": 0.23,
+        "p95": 0.376,
+        "p99": 0.435,
+        "max": 0.667
+      },
+      "layout": {
+        "mean": 0.182,
+        "p50": 0.175,
+        "p95": 0.222,
+        "p99": 0.283,
+        "max": 0.413
+      },
+      "present": {
+        "mean": 0.422,
+        "p50": 0.396,
+        "p95": 0.592,
+        "p99": 0.734,
+        "max": 2.969
+      },
+      "total": {
+        "mean": 0.771,
+        "p50": 0.763,
+        "p95": 1.056,
+        "p99": 1.419,
+        "max": 3.264
+      }
+    },
+    "gpu_ms": {
+      "mean": 0.125,
+      "p50": 0.129,
+      "p95": 0.186,
+      "p99": 0.192,
+      "max": 0.779
+    },
+    "parts": [
+      {
+        "name": "incoming",
+        "ms": 1999.993,
+        "came_to_rest": true,
+        "frames": 240,
+        "million_instructions": 0.0,
+        "cpu_sum": 225.014,
+        "cpu_ms": {
+          "mean": 0.938,
+          "p50": 0.926,
+          "p95": 1.021,
+          "p99": 1.077,
+          "max": 1.183
+        }
+      },
+      {
+        "name": "fling",
+        "ms": 3199.995,
+        "came_to_rest": true,
+        "frames": 1088,
+        "million_instructions": 0.0,
+        "cpu_sum": 751.47,
+        "cpu_ms": {
+          "mean": 0.691,
+          "p50": 0.663,
+          "p95": 1.026,
+          "p99": 1.154,
+          "max": 3.224
+        }
+      },
+      {
+        "name": "read",
+        "ms": 2556.783,
+        "came_to_rest": true,
+        "frames": 580,
+        "million_instructions": 0.0,
+        "cpu_sum": 475.949,
+        "cpu_ms": {
+          "mean": 0.821,
+          "p50": 0.798,
+          "p95": 1.217,
+          "p99": 1.552,
+          "max": 3.264
+        }
+      },
+      {
+        "name": "rest",
+        "ms": 0.0,
+        "came_to_rest": true,
+        "frames": 0,
+        "million_instructions": 0.0,
+        "cpu_sum": 0.0,
+        "cpu_ms": {
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0
+        }
+      }
+    ],
+    "peak_RSS_MiB": 273.82,
+    "end_RSS_MiB": 273.79
+  },
+  {
+    "run": "5000 messages, hardware",
+    "frames": {
+      "presented": 2097,
+      "with_a_gap": 2053,
+      "confirmed_by_display": 0,
+      "dropped": 0
+    },
+    "timing": "submission",
+    "frame_gap_ms": {
+      "mean": 4.363,
+      "p50": 3.55,
+      "p95": 8.928,
+      "p99": 9.205,
+      "max": 11.052
+    },
+    "gaps_over_16_7_ms": 0,
+    "cpu_ms": {
+      "input": {
+        "mean": 0.0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "draw": {
+        "mean": 0.185,
+        "p50": 0.236,
+        "p95": 0.456,
+        "p99": 0.594,
+        "max": 0.832
+      },
+      "layout": {
+        "mean": 0.191,
+        "p50": 0.175,
+        "p95": 0.283,
+        "p99": 0.376,
+        "max": 0.457
+      },
+      "present": {
+        "mean": 0.433,
+        "p50": 0.403,
+        "p95": 0.638,
+        "p99": 1.022,
+        "max": 3.929
+      },
+      "total": {
+        "mean": 0.809,
+        "p50": 0.769,
+        "p95": 1.26,
+        "p99": 1.883,
+        "max": 4.85
+      }
+    },
+    "gpu_ms": {
+      "mean": 0.124,
+      "p50": 0.131,
+      "p95": 0.187,
+      "p99": 0.192,
+      "max": 0.246
+    },
+    "parts": [
+      {
+        "name": "incoming",
+        "ms": 1999.975,
+        "came_to_rest": true,
+        "frames": 240,
+        "million_instructions": 0.0,
+        "cpu_sum": 251.65,
+        "cpu_ms": {
+          "mean": 1.049,
+          "p50": 0.984,
+          "p95": 1.355,
+          "p99": 1.567,
+          "max": 1.618
+        }
+      },
+      {
+        "name": "fling",
+        "ms": 3200.003,
+        "came_to_rest": true,
+        "frames": 1099,
+        "million_instructions": 0.0,
+        "cpu_sum": 736.929,
+        "cpu_ms": {
+          "mean": 0.671,
+          "p50": 0.614,
+          "p95": 0.988,
+          "p99": 1.238,
+          "max": 2.926
+        }
+      },
+      {
+        "name": "read",
+        "ms": 2557.643,
+        "came_to_rest": true,
+        "frames": 588,
+        "million_instructions": 0.0,
+        "cpu_sum": 535.71,
+        "cpu_ms": {
+          "mean": 0.911,
+          "p50": 0.818,
+          "p95": 1.684,
+          "p99": 2.14,
+          "max": 4.85
+        }
+      },
+      {
+        "name": "rest",
+        "ms": 0.0,
+        "came_to_rest": true,
+        "frames": 0,
+        "million_instructions": 0.0,
+        "cpu_sum": 0.0,
+        "cpu_ms": {
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0
+        }
+      }
+    ],
+    "peak_RSS_MiB": 273.33,
+    "end_RSS_MiB": 273.33
+  },
+  {
+    "run": "5000 messages, software capture",
+    "frames": {
+      "presented": 334,
+      "with_a_gap": 333,
+      "confirmed_by_display": 330,
+      "dropped": 0
+    },
+    "timing": "both",
+    "frame_gap_ms": {
+      "mean": 30.12,
+      "p50": 28.783,
+      "p95": 45.982,
+      "p99": 55.163,
+      "max": 145.357
+    },
+    "gaps_over_16_7_ms": 320,
+    "cpu_ms": {
+      "input": {
+        "mean": 1.239,
+        "p50": 0.015,
+        "p95": 4.341,
+        "p99": 6.383,
+        "max": 18.532
+      },
+      "draw": {
+        "mean": 0.278,
+        "p50": 0.324,
+        "p95": 0.646,
+        "p99": 0.771,
+        "max": 1.005
+      },
+      "layout": {
+        "mean": 0.268,
+        "p50": 0.244,
+        "p95": 0.359,
+        "p99": 0.413,
+        "max": 7.281
+      },
+      "present": {
+        "mean": 0.692,
+        "p50": 0.628,
+        "p95": 0.932,
+        "p99": 1.19,
+        "max": 6.08
+      },
+      "total": {
+        "mean": 2.476,
+        "p50": 1.503,
+        "p95": 5.611,
+        "p99": 8.32,
+        "max": 19.455
+      }
+    },
+    "gpu_ms": {
+      "mean": 26.576,
+      "p50": 26.767,
+      "p95": 40.691,
+      "p99": 48.178,
+      "max": 60.958
+    },
+    "parts": [
+      {
+        "name": "incoming",
+        "ms": 2015.5,
+        "came_to_rest": true,
+        "frames": 70,
+        "million_instructions": 0.0,
+        "cpu_sum": 86.783,
+        "cpu_ms": {
+          "mean": 1.24,
+          "p50": 1.199,
+          "p95": 1.638,
+          "p99": 2.056,
+          "max": 2.056
+        }
+      },
+      {
+        "name": "fling",
+        "ms": 3207.425,
+        "came_to_rest": true,
+        "frames": 94,
+        "million_instructions": 0.0,
+        "cpu_sum": 389.798,
+        "cpu_ms": {
+          "mean": 4.147,
+          "p50": 4.063,
+          "p95": 6.738,
+          "p99": 19.455,
+          "max": 19.455
+        }
+      },
+      {
+        "name": "read",
+        "ms": 2561.775,
+        "came_to_rest": true,
+        "frames": 92,
+        "million_instructions": 0.0,
+        "cpu_sum": 251.452,
+        "cpu_ms": {
+          "mean": 2.733,
+          "p50": 1.639,
+          "p95": 5.519,
+          "p99": 12.346,
+          "max": 12.346
+        }
+      },
+      {
+        "name": "rest",
+        "ms": 0.0,
+        "came_to_rest": true,
+        "frames": 0,
+        "million_instructions": 0.0,
+        "cpu_sum": 0.0,
+        "cpu_ms": {
+          "mean": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0
+        }
+      }
+    ],
+    "peak_RSS_MiB": 193.42,
+    "end_RSS_MiB": 193.33
+  }
+]
