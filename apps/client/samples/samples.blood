@@ -362,3 +362,12 @@ fn inspector_media() -> api.WorkspaceMediaPage {
         ]
     }
 }
+
+fn inspector_links() -> api.WorkspaceLinkPage {
+    api.WorkspaceLinkPage {
+        links: [api.WorkspaceLink {
+            url: "https://example.org/colors", title: .Some("Color guide")
+            session_id: "chat", item_id: "guide", created_at: ""
+        }]
+    }
+}

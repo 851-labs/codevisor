@@ -369,12 +369,7 @@ pub layer Inspections: client.inspections.Inspections {
                 .Children(_) => .Children(.Ok(api.AgentList { items: [] }))
                 .Output(_) => .Output(.Ok(api.BackgroundTaskOutput { lines: ["Checking the index…"] }))
                 .Change(_) => .Changed(.Ok(()))
-                .Links(_, _) => .Links(.Ok(api.WorkspaceLinkPage {
-                    links: [api.WorkspaceLink {
-                        url: "https://example.org/colors", title: .Some("Color guide")
-                        session_id: "chat", item_id: "guide", created_at: ""
-                    }]
-                }))
+                .Links(_, _) => .Links(.Ok(inspector_links()))
                 .Media(_, _) => .Media(.Ok(inspector_media()))
                 .Photos(_, _) => .Photos(.Ok(api.WorkspacePhotoPage { photos: [] }))
                 .Stats => .Stats(.Ok(api.MachineStats {
