@@ -1,0 +1,146 @@
+/// The window owns one preview. Moving to another item replaces all view and markup state together.
+namespace client.preview
+
+pub struct State {
+    priv shown: Option<Gallery> = .None
+    priv cancel: Vec<core.RequestId> = []
+}
+struct Gallery {
+    items: Vec<client.media.Source>, at: u64, from: ui.Id
+    stage: Stage = .Request
+    focus: ui.Id = ui.Id.none()
+    tips: kit.TooltipState = kit.TooltipState.new()
+    swipe: Swipe = .Rest
+}
+enum Stage {
+    Request, Loading(core.RequestId, Option<f32>), Waiting(core.RequestId)
+    Image(kit.images.Image, kit.viewer.ZoomState, Mode)
+    Failed(str), Unsupported
+}
+enum Mode { Inspect, Mark(kit.viewer.Markup, kit.viewer.Tool, kit.viewer.Ink) }
+enum Swipe { Rest, Tracking(f32, f32) }
+pub enum Msg {
+    Mounted(ui.Id), Open(Vec<client.media.Source>, i64, ui.Id), Close, Next, Previous, Retry
+    Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
+    Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
+    Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
+    Copy, Tip(kit.TooltipMsg)
+}
+pub fn State.new() -> State { State {} }
+pub fn State.is_open(s: State) -> bool { s.shown is .Some(_) }
+fn Stage.pending(stage: Stage) -> Option<core.RequestId> {
+    if stage is .Loading(id, _) | .Waiting(id) { return .Some(id) }
+    .None
+}
+pub fn State.ask(s: State) -> Vec<Msg> needs { client.media.Library } {
+    let out: Vec<Msg> = []
+    if !s.cancel.is_empty() {
+        for id in s.cancel { client.media.Library.cancel(id) }
+        out.push(.Cancelled(s.cancel.len()))
+    }
+    if s.shown is .Some(g) && g.stage is .Request {
+        out.push(.Started(client.media.Library.load(g.items[g.at], .Full)))
+    }
+    out
+}
+priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
+    if g.stage.pending() != .Some(e.id) { return }
+    g.stage = match move e.state {
+        .Waiting => .Waiting(e.id)
+        .Loading { share } => .Loading(e.id, share)
+        .Failed(why) => .Failed(move why)
+        .Ready(copy) => {
+            let item = g.items[g.at]
+            if copy.path.is_empty() { .Failed("The file is missing") }
+            else if item.kind is .Picture {
+                if copy.width == 0 || copy.height == 0 { .Failed("Couldn’t read the picture size") }
+                else {
+                    let image = kit.images.Image {
+                        source: "file:${copy.path}", name: item.name.clone(), width: copy.width, height: copy.height
+                    }
+                    .Image(move image, kit.viewer.ZoomState.new(.Never), .Inspect)
+                }
+            } else { .Unsupported }
+        }
+    }
+}
+priv fn Gallery.step(mut g: Gallery, forward: bool, mut cancel: Vec<core.RequestId>) {
+    if forward && g.at + 1 >= g.items.len() || !forward && g.at == 0 { return }
+    if g.stage.pending() is .Some(id) { cancel.push(id) }
+    g.at = if forward { g.at + 1 } else { g.at - 1 }
+    g.stage = .Request
+    g.swipe = .Rest
+}
+priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, mut cancel: Vec<core.RequestId>) {
+    if phase is .Cancelled { g.swipe = .Rest; return }
+    if phase is .Began | .MayBegin { g.swipe = .Tracking(0.0, 0.0) }
+    let .Tracking(dx, dy) = g.swipe else { return }
+    let (a, b) = (dx + x, dy + y)
+    if phase is .Ended {
+        g.swipe = .Rest
+        if a.abs() >= 48.0 && a.abs() > 1.5 * b.abs() { g.step(a > 0.0, mut cancel) }
+    } else { g.swipe = .Tracking(a, b) }
+}
+
+pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if m is .Cancelled(n) {
+        for _ in 0..n { let _ = s.cancel.remove(0) catch { std.NotFound => break } }
+        return
+    }
+    if m is .Close | .Open(_, _, _) {
+        if s.shown is .Some(g) {
+            if g.stage.pending() is .Some(id) { s.cancel.push(id) }
+            if m is .Close { c.focus_back(g.from) }
+        }
+        s.shown = .None
+        if move m is .Open(items, at, from) && at >= 0 && at.to_u64() < items.len() {
+            s.shown = .Some(Gallery { items, at: at.to_u64(), from })
+        }
+        return
+    }
+    let .Some(g) = std.mem.take(mut s.shown) else { return }
+    match move m {
+        .Open(_, _, _) | .Close | .Cancelled(_) => {}
+        .Mounted(id) => { g.focus = id; c.focus(id) }
+        .Next => g.step(true, mut s.cancel)
+        .Previous => g.step(false, mut s.cancel)
+        .Retry => if g.stage is .Failed(_) { g.stage = .Request }
+        .Started(id) => if g.stage is .Request { g.stage = .Loading(id, .None) }
+        .Event(event) => g.accept(move event)
+        .Swipe(phase, x, y) => g.fingers(phase, x, y, mut s.cancel)
+        .Tip(t) => g.tips.on(move t, mut c) { move tip => .Tip(move tip) }
+        .Zoom(zoom) => g.picture(.Zoom(zoom), mut c)
+        .Mark => g.picture(.Mark, mut c)
+        .Tool(t) => g.picture(.Tool(t), mut c)
+        .Ink(ink) => g.picture(.Ink(ink), mut c)
+        .Draw(e) => g.picture(.Draw(e), mut c)
+        .Undo => g.picture(.Undo, mut c)
+        .Redo => g.picture(.Redo, mut c)
+        .Cancel => g.picture(.Cancel, mut c)
+        .Copy => g.picture(.Copy, mut c)
+    }
+    s.shown = .Some(move g)
+}
+priv fn Gallery.picture(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if !(g.stage is .Image(_, _, _)) { return }
+    let .Image(i, z, mode) = std.mem.replace(mut g.stage, .Request) else { return }
+    if m is .Copy {
+        c.copy_parcel(ui.Parcel {
+            kind: .Image, source: i.source.clone(), name: i.name.clone()
+            width: i.width.to_u32(), height: i.height.to_u32()
+        })
+    }
+    if m is .Zoom(zoom) { z.on(zoom, c.now()) }
+    let next = match move mode {
+        .Inspect => if m is .Mark { Mode.Mark(kit.viewer.Markup.new(), .Pen, .Red) } else { Mode.Inspect }
+        .Mark(marks, tool, ink) => {
+            if m is .Draw(e) { marks.drag(tool, ink, e) }
+            if m is .Tool(t) { tool = t }
+            if m is .Ink(color) { ink = color }
+            if m is .Undo { marks.undo() }
+            if m is .Redo { marks.redo() }
+            if m is .Cancel { Mode.Inspect } else { Mode.Mark(move marks, tool, ink) }
+        }
+    }
+    g.stage = .Image(move i, z, move next)
+}

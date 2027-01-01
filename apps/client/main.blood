@@ -52,7 +52,7 @@ pub fn main() -> u8 {
                     console.LiveTerminals(workers.terminals)
                     library.LiveSkills(workers.skills)
                     chats.live.LiveChats(workers.chats)
-                    NoPreferences, NoComputer
+                    NoMedia, NoPreferences, NoComputer
                 } {
                     workers.run_while(folders) {
                         while r.next(mut a, windows, draw_window, on, {

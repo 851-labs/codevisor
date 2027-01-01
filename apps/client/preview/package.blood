@@ -1,0 +1,11 @@
+/// Part: the media preview in its owning window.
+Package {
+    name: "client.preview"
+    caps: []
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.media" }
+    ]
+}

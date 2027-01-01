@@ -10,12 +10,16 @@ namespace client.icons
     Project, Working, Disconnected
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed
+    PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
     Done, Warning, Again, Remove, Add, PlaySound
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Skills, Developer
 }
 pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     match i {
+        .PreviousItem => .ChevronBackward, .NextItem => .ChevronForward, .Markup => .Pencil
+        .UndoMark => .ArrowCounterclockwise, .RedoMark => .ArrowClockwise, .CopyOriginal => .DocOnDoc
+        .Download => .ArrowDownToLine
         .NewChat => .SquareAndPencil, .Search => .Magnifyingglass, .ShowSidebar => .SidebarLeft
         .ShowInspector => .SidebarRight, .NewTab => .Plus
         .Laptop => .Laptopcomputer, .Desktop => .Macmini, .Server => .ServerRack, .Sandbox => .Shippingbox

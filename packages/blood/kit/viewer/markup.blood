@@ -1,0 +1,114 @@
+/// Marks live in the source's unit square. Both the overlay and a saved copy use these same segments.
+namespace kit.viewer
+
+@derive(Copy, Eq) pub enum Tool { Pen, Arrow, Rectangle, Oval }
+@derive(Copy, Eq) pub enum Ink { Red, Amber, Blue, White }
+pub fn Ink.rgb(i: Ink) -> u32 {
+    match i { .Red => 0xff453a, .Amber => 0xffcc00, .Blue => 0x0a84ff, .White => 0xffffff }
+}
+@derive(Copy) pub struct Point { pub x: f32, pub y: f32 }
+pub struct Stroke { pub ink: Ink, pub width: f32, pub points: Vec<Point> }
+enum Pen { Up, Down(Tool, Point, Stroke) }
+pub struct Markup {
+    priv pen: Pen = .Up
+    priv strokes: Vec<Stroke> = []
+    priv undone: Vec<Stroke> = []
+}
+pub fn Markup.new() -> Markup { Markup {} }
+pub fn Markup.strokes(s: Markup) -> [Stroke] { s.strokes.view_of() }
+pub fn Markup.undo(mut s: Markup) {
+    if s.pen is .Down(_, _, _) { s.pen = .Up; return }
+    let last = s.strokes.pop() catch { std.NotFound => return }
+    s.undone.push(move last)
+}
+pub fn Markup.redo(mut s: Markup) {
+    if !(s.pen is .Up) { return }
+    let last = s.undone.pop() catch { std.NotFound => return }
+    s.strokes.push(move last)
+}
+priv fn point(x: f32, y: f32) -> Point {
+    Point { x: std.num.clamp(x, 0.0, 1.0), y: std.num.clamp(y, 0.0, 1.0) }
+}
+pub fn Markup.drag(mut s: Markup, tool: Tool, ink: Ink, e: ui.DragEvent) {
+    if e.kind is .Cancel || e.rect.w <= 0.0 || e.rect.h <= 0.0 { s.pen = .Up; return }
+    let b = point((e.x - e.rect.x) / e.rect.w, (e.y - e.rect.y) / e.rect.h)
+    if e.kind is .Start {
+        let width = 3.0 / std.num.min(e.rect.w, e.rect.h)
+        s.pen = .Down(tool, b, Stroke { ink, width, points: [b] })
+        return
+    }
+    let .Down(shape, a, line) = std.mem.replace(mut s.pen, .Up) else { return }
+    match shape {
+        .Pen => {
+            let last = line.points[line.points.len() - 1]
+            if last.x != b.x || last.y != b.y { line.points.push(b) }
+        }
+        .Rectangle => line.points = [a, point(a.x, b.y), b, point(b.x, a.y), a]
+        .Oval => {
+            line.points.clear()
+            let (rx, ry) = ((b.x - a.x) * 0.5, (b.y - a.y) * 0.5)
+            for i in 0..65 {
+                let t = i.to_f32() * 6.2831853 / 64.0
+                line.points.push(point(a.x + rx * (1.0 + std.f32.cos(t)), a.y + ry * (1.0 + std.f32.sin(t))))
+            }
+        }
+        .Arrow => {
+            let (x, y) = ((a.x - b.x) * e.rect.w, (a.y - b.y) * e.rect.h)
+            let k = std.num.min(0.4, 14.0 / std.num.max(1.0, std.f32.sqrt(x * x + y * y)))
+            line.points = [a, b,
+                point(b.x + (x - y * 0.5) * k / e.rect.w, b.y + (y + x * 0.5) * k / e.rect.h), b,
+                point(b.x + (x + y * 0.5) * k / e.rect.w, b.y + (y - x * 0.5) * k / e.rect.h)]
+        }
+    }
+    if e.kind is .End {
+        if line.points.len() > 1 && (shape is .Pen || a.x != b.x || a.y != b.y) {
+            s.undone.clear()
+            s.strokes.push(move line)
+        }
+    } else { s.pen = .Down(shape, a, move line) }
+}
+
+priv fn Stroke.paint<Msg>(line: Stroke, mut v: ui.View<Msg>, key: str, size: ui.Size) {
+    let style = ui.canvas.StrokeStyle {
+        ink: ui.Color.from_rgb(line.ink.rgb(), 1.0), caps: ui.CAP_ROUND
+        width: line.width * std.num.min(size.w, size.h)
+    }
+    let first: u64 = 1
+    while first < line.points.len() {
+        let end = std.num.min(first + ui.canvas.CTX_STROKES, line.points.len())
+        v.canvas_static("$key-$first", size) { mut c =>
+            for i in first..end {
+                let (a, b) = (line.points[i - 1], line.points[i])
+                let start = ui.canvas.Pt.new(a.x * size.w, a.y * size.h)
+                c.line(start, ui.canvas.Pt.new(b.x * size.w, b.y * size.h), style)
+            }
+        }
+        first = end
+    }
+}
+/// A stack exactly over the image. The drag rect already incorporates the viewer transform.
+pub fn Markup.draw<Msg>(s: Markup, mut v: ui.View<Msg>, size: ui.Size, send: ui.DragEvent -> Msg) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("markup", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
+        for i in 0..s.strokes.len() { s.strokes[i].paint(mut v, "$i", size) }
+        if s.pen is .Down(_, _, line) { line.paint(mut v, "active", size) }
+    }
+    v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(send(e)) })
+    v.describe_name("Mark up image")
+}
+
+/// The picture and the marks share a single zoom transform. A drag in markup mode draws instead of panning.
+pub fn marked_image<Msg: std.Clone>(
+    mut v: ui.View<Msg>, z: ZoomState, i: kit.images.Image, marks: Markup, room: ui.Size, p: kit.Palette,
+    zoom: ZoomMsg -> Msg, drag: ui.DragEvent -> Msg
+) {
+    let size = ui.Size { w: i.width.to_f32(), h: i.height.to_f32() }
+    let spot = ZoomArea { name: i.spoken(), viewport: room, content: size }
+    v.stack("image", ui.Box { w: .Fixed(room.w), h: .Fixed(room.h) }) { mut v =>
+        zoomed(mut v, "zoom", z, spot, p) { mut v =>
+            kit.images.paint(mut v, i.source, size.w, size.h)
+            marks.draw(mut v, size, drag)
+        }
+        on_zoom(mut v, z, spot, p, zoom)
+    }
+}

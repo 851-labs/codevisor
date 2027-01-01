@@ -1,0 +1,138 @@
+namespace client.preview
+
+priv const BAR: f32 = 48.0
+priv fn Gallery.button(
+    g: Gallery, key: str, name: str, icon: client.icons.Icon, keys: str, move message: Msg, p: kit.Palette,
+    mut v: ui.View<Msg>
+) {
+    let look = kit.IconButton { role: .Ghost, side: 30.0 }
+    kit.icon_button(mut v, key, name, icon.symbol(), look, p, move message)
+    kit.tooltip(mut v, key, g.tips, kit.tooltip_text(name, keys)) { move t => .Tip(move t) }
+}
+priv fn space(mut v: ui.View<Msg>) {
+    let gap = v.open_stack("space", ui.Box { w: .Fill })
+    v.end(move gap)
+}
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(g) = s.shown else { return }
+    let item = g.items[g.at]
+    let margin = if size.w < 640.0 { 8.0 } else { 24.0 }
+    let face = v.style(ui.Style {
+        bg: .Some(p.scrim), overlay: true, fade_enter: !p.reduce_motion, fade_exit: !p.reduce_motion
+    })
+    v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: face }) { mut v =>
+        let focus = v.scope_id()
+        if g.focus != focus { v.tell_first(.Mounted(focus)) }
+        v.always_tab()
+        v.describe_dialog()
+        if g.stage is .Image(_, _, .Mark(_, _, _)) {
+            v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+            v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
+        }
+        v.describe_name(item.name)
+        v.key_first(.Escape, ui.Mods {}, .Close)
+        v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
+        v.key_first(.Left, ui.Mods {}, .Previous)
+        v.key_first(.Right, ui.Mods {}, .Next)
+        let sheet = v.style(ui.Style {
+            bg: .Some(p.window_background), radius: p.clamped_radius(16.0), clip_children: true
+            border: .Some(p.separator), border_w: 0.5, shadow_blur: 36.0, shadow_dy: 10.0, shadow_alpha: p.shadow(0.3)
+            enter_dy: if p.reduce_motion { 0.0 } else { 10.0 }, transition: .Curve(kit.FADE)
+        })
+        let (w, h) = (size.w - 2.0 * margin, size.h - 2.0 * margin)
+        kit.place(mut v, "panel", ui.Rect.new(margin, margin, w, h)) { mut v =>
+            v.col("preview", ui.Box { w: .Fill, h: .Fill, style: sheet }) { mut v =>
+                g.bar(w, p, mut v)
+                let room = ui.Size { w, h: h - BAR }
+                v.stack("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    g.content(room, p, mut v)
+                    v.on_input { move e =>
+                        if e.kind is .Wheel { dx, dy, phase, momentum: .None, .. } && !(phase is .None) {
+                            return .Send(.Swipe(phase, dx, dy))
+                        }
+                        .Pass
+                    }
+                }
+            }
+        }
+        kit.tooltip_layer(mut v, g.tips, p) { move t => .Tip(move t) }
+    }
+}
+priv fn Gallery.bar(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
+    v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_XS }) { mut v =>
+        g.button("close", "Close Preview", .Dismiss, "Esc", .Close, p, mut v)
+        if g.stage is .Image(_, _, .Mark(_, tool, ink)) {
+            g.tools(w, tool, ink, p, mut v)
+            return
+        }
+        let item = g.items[g.at]
+        let font = p.font(.Body)
+        let name = kit.truncate(mut v, item.name, font, std.num.max(44.0, w - 350.0), .Middle)
+        v.text("name", name, v.style(ui.Style { font, color: .Some(p.label) }))
+        if g.items.len() > 1 {
+            let number = "${g.at + 1} of ${g.items.len()}"
+            v.text("number", number, v.style(ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary) }))
+        }
+        space(mut v)
+        if g.stage is .Image(_, _, _) {
+            g.button("copy", "Copy Original", .CopyOriginal, "⌘C", .Copy, p, mut v)
+            g.button("mark", "Mark Up", .Markup, "⌘⇧M", .Mark, p, mut v)
+            v.key_first(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
+            v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
+        }
+        if g.at > 0 { g.button("previous", "Previous", .PreviousItem, "←", .Previous, p, mut v) }
+        if g.at + 1 < g.items.len() { g.button("next", "Next", .NextItem, "→", .Next, p, mut v) }
+    }
+}
+
+priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if g.stage is .Image(i, z, mode) {
+        match mode {
+            .Inspect => kit.viewer.image(mut v, "image", z, i, room, p, kit.scroll.TopBars {}, Msg.Zoom)
+            .Mark(marks, _, _) => kit.viewer.marked_image(mut v, z, i, marks, room, p, Msg.Zoom, Msg.Draw)
+        }
+        return
+    }
+    v.col("notice", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }) { mut v =>
+        let label = match g.stage {
+            .Waiting(_) => "Waiting for a copy from another machine"
+            .Request | .Loading(_, _) => "Loading preview"
+            .Failed(reason) => reason.clone()
+            .Unsupported => "No preview available"
+            .Image(_, _, _) => return
+        }
+        v.text("label", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+        if g.stage is .Loading(_, .Some(share)) {
+            kit.progress(mut v, "progress", "Loading", .Some(share), kit.Progress { w: 220.0 }, p)
+        }
+        if g.stage is .Failed(_) { kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry) }
+    }
+}
+priv fn Gallery.tools(
+    g: Gallery, w: f32, selected: kit.viewer.Tool, ink: kit.viewer.Ink, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let small = kit.Button { role: .Ghost, size: .Small }
+    for (tool, name) in [(kit.viewer.Tool.Pen, "Pen"), (.Arrow, "Arrow"), (.Rectangle, "Box"), (.Oval, "Oval")] {
+        let role: kit.ButtonRole = if selected == tool { .Primary } else { .Ghost }
+        kit.button(mut v, name, name, kit.Button { role, size: .Small }, p, .Tool(tool))
+    }
+    for (color, name) in [(kit.viewer.Ink.Red, "Red"), (.Amber, "Amber"), (.Blue, "Blue"), (.White, "White")] {
+        let fill = ui.Color.from_rgb(color.rgb(), 1.0)
+        let style = v.style(ui.Style {
+            radius: 10.0, bg: .Some(fill), border: .Some(if ink == color { p.label } else { p.separator })
+            border_w: if ink == color { 2.0 } else { 0.5 }
+        })
+        v.stack(name, ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style }) { mut v =>
+            v.describe_role(.Button)
+            v.describe_name(name)
+            v.on_click(.Ink(color))
+        }
+    }
+    space(mut v)
+    if w > 570.0 {
+        g.button("undo", "Undo", .UndoMark, "⌘Z", .Undo, p, mut v)
+        g.button("redo", "Redo", .RedoMark, "⌘⇧Z", .Redo, p, mut v)
+    }
+    kit.button(mut v, "cancel", "Cancel", small, p, .Cancel)
+}
