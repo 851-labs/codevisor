@@ -8,7 +8,23 @@ pub const CHILD_SESSION_META: str = "opencode/child-session"
 
 pub struct Subagents { priv calls: Vec<AgentCall> = [], priv children: std.Map<str, str> = std.Map.new<str, str>() }
 
-priv struct AgentCall { id: str, caller: str, description: Option<str> = .None, child: Option<str> = .None, continues: bool = false }
+priv struct AgentCall { id: str, caller: str, description: Option<str> = .None, link: ChildLink = .Unassigned }
+
+priv enum ChildLink { Unassigned, Created { id: str }, Resumed { id: str } }
+
+priv fn ChildLink.id(link: ChildLink) -> Option<str> {
+    match link {
+        .Unassigned => .None,
+        .Created { id } | .Resumed { id } => .Some(id.clone()),
+    }
+}
+
+priv fn ChildLink.observed(link: ChildLink, child: str) -> ChildLink {
+    match link {
+        .Unassigned | .Created { id: _ } => .Created { id: child.clone() },
+        .Resumed { id: _ } => .Resumed { id: child.clone() },
+    }
+}
 
 priv struct ChildAgent { id: str, parent: str, title: Option<str> }
 
@@ -69,8 +85,7 @@ priv fn Subagents.with_input(mut subagents: Subagents, id: str, update: server.v
     let .Some(at) = subagents.position_of(id) else { return mapped }
     if input.filled("description") is .Some(description) { subagents.calls[at].description = .Some(description) }
     if server.text.either(input.filled("sessionID"), input.filled("task_id")) is .Some(resumed) {
-        subagents.calls[at].continues = true
-        subagents.link(id, resumed)
+        subagents.link(id, .Resumed { id: resumed.clone() })
     }
     mapped.with("rawInput", server.values.object()
         .with_some_text("description", subagents.calls[at].description)
@@ -80,7 +95,10 @@ priv fn Subagents.with_input(mut subagents: Subagents, id: str, update: server.v
 
 priv fn Subagents.with_result(mut subagents: Subagents, id: str, update: server.values.Value, move mapped: server.values.Value) -> server.values.Value {
     let metadata = update.record("rawOutput").record("metadata")
-    if server.text.either(metadata.filled("sessionID"), metadata.filled("sessionId")) is .Some(child) { subagents.link(id, child) }
+    if server.text.either(metadata.filled("sessionID"), metadata.filled("sessionId")) is .Some(child) {
+        let at = subagents.position_of(id) ?? return mapped
+        subagents.link(id, subagents.calls[at].link.observed(child))
+    }
     if update.is_text("status", "completed") && metadata.is_text("status", "running") { mapped.remove("status") }
     mapped
 }
@@ -93,23 +111,24 @@ priv fn Subagents.with_presentation(subagents: Subagents, id: str, update: serve
     } else if server.harness.is_one_of(update.owned("title") ?? "", SUBAGENT_TOOLS) {
         mapped.remove("title")
     }
-    if call.child is .Some(_) { mapped.put("_meta", update.record("_meta").with_all(call.meta().record("_meta"))) }
+    if call.link.id() is .Some(_) { mapped.put("_meta", update.record("_meta").with_all(call.meta().record("_meta"))) }
     mapped
 }
 
 priv fn Subagents.adopt(mut subagents: Subagents, child: ChildAgent) -> Option<AgentCall> {
     if subagents.children.get_cloned(child.id) is .Some(known) { return subagents.call_named(known) }
-    let open: Vec<AgentCall> = [call.clone() for call in subagents.calls if call.caller == child.parent && call.child is .None]
+    let open: Vec<AgentCall> = [call.clone() for call in subagents.calls if call.caller == child.parent && call.link is .Unassigned]
     if open.len() == 0 { return .None }
     let at = open.find_index({ call => call.description == child.title }) ?? 0
-    subagents.link(open[at].id, child.id)
+    subagents.link(open[at].id, .Created { id: child.id.clone() })
     subagents.call_named(open[at].id)
 }
 
-priv fn Subagents.link(mut subagents: Subagents, call: str, child: str) {
+priv fn Subagents.link(mut subagents: Subagents, call: str, move link: ChildLink) {
+    let .Some(child) = link.id() else { return }
     let .Some(at) = subagents.position_of(call) else { return }
-    if subagents.calls[at].child is .Some(earlier) && earlier != child { let _ = subagents.children.remove(earlier) }
-    subagents.calls[at].child = .Some(child.clone())
+    if subagents.calls[at].link.id() is .Some(earlier) && earlier != child && subagents.children.get_cloned(earlier) == .Some(call.clone()) { let _ = subagents.children.remove(earlier) }
+    subagents.calls[at].link = link
     subagents.children.insert(child.clone(), call.clone())
 }
 
@@ -118,7 +137,11 @@ priv fn Subagents.call_named(subagents: Subagents, id: str) -> Option<AgentCall>
 priv fn Subagents.position_of(subagents: Subagents, id: str) -> Option<u64> { subagents.calls.find_index { call => call.id == id } }
 
 priv fn AgentCall.meta(call: AgentCall) -> server.values.Value {
-    let described = server.values.object().with_some_text("taskId", call.child).with_some_flag("continues", if call.continues { .Some(true) } else { .None })
+    let described = match call.link {
+        .Unassigned => server.values.object(),
+        .Created { id } => server.values.object().with_text("taskId", id),
+        .Resumed { id } => server.values.object().with_text("taskId", id).with_flag("continues", true),
+    }
     server.values.object().with("_meta", server.values.object().with("codevisorSubagent", described))
 }
 
@@ -149,4 +172,16 @@ priv fn thread_update(update: server.values.Value, title: Option<str>) -> server
 priv fn starts_subagent(update: server.values.Value) -> bool {
     if update.filled("name") is .Some(name) { return server.harness.is_one_of(std.text.lower(name), SUBAGENT_TOOLS) }
     update.is_text("kind", "think") && server.harness.is_one_of(std.text.lower(update.owned("title") ?? ""), SUBAGENT_TOOLS)
+}
+
+test "late metadata for an earlier call preserves the resumed child route" {
+    let calls = Subagents.new()
+    calls.calls.push(AgentCall { id: "first", caller: "root" })
+    calls.calls.push(AgentCall { id: "second", caller: "root" })
+    calls.link("first", .Created { id: "child" })
+    calls.link("second", .Resumed { id: "child" })
+    calls.link("first", .Created { id: "other" })
+    assert calls.children.get_cloned("child") == .Some("second")
+    assert calls.children.get_cloned("other") == .Some("first")
+    assert calls.calls[1].meta().record("_meta").record("codevisorSubagent").is_on("continues")
 }
