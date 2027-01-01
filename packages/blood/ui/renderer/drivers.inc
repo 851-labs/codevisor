@@ -7,6 +7,7 @@
 // Vulkan can only be told by the environment. It is set before main, when no other thread can be reading it, and points
 // to our own text, so what it says can change later without touching the environment again.
 #include <dirent.h>
+#include <dlfcn.h>
 
 #define VENDOR_AMD 0x1002u
 #define VENDOR_NVIDIA 0x10deu
@@ -85,3 +86,22 @@ __attribute__((constructor)) static void choose_drivers(void) {
 
 static bool drivers_left_out(void) { return LEFT_OUT[0]; }
 static void ask_every_driver(void) { LEFT_OUT[0] = 0; }
+
+// Some drivers refuse a display without saying why, for example where the desktop has no GPU to share with them. wgpu takes
+// that for impossible and ends the program, so EGL is asked first. What it opens here is the display that wgpu gets, too.
+static bool opengl_opens(const UiSurface *window) {
+    void *lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return false;
+    void *(*display_of)(uint32_t platform, void *native, const intptr_t *attributes) = NULL;
+    uint32_t (*initialize)(void *display, int32_t *major, int32_t *minor) = NULL;
+    *(void **)&display_of = dlsym(lib, "eglGetPlatformDisplay");
+    *(void **)&initialize = dlsym(lib, "eglInitialize");
+    // Before EGL 1.5 wgpu asks in another way, and only without a window.
+    if (!display_of || !initialize) return !window;
+    const intptr_t end = 0x3038; // EGL_NONE
+    void *display = NULL;
+    if (window && window->kind == UI_WAYLAND) display = display_of(0x31d8u, window->wayland.display, &end); // EGL_PLATFORM_WAYLAND_KHR
+    else if (window && window->kind == UI_X11) display = display_of(0x31d5u, window->x11.display, &end); // EGL_PLATFORM_X11_KHR
+    else display = display_of(0x31ddu, NULL, &end); // EGL_PLATFORM_SURFACELESS_MESA
+    return display && initialize(display, NULL, NULL);
+}

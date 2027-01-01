@@ -33,6 +33,8 @@ The settings have a window of their own, and each window remembers where its key
 | Tab, ⇧Tab                     | The next thing. A list is one stop                                                                  | The next control             | The next control. Types a tab in an editor | Its own                     |
 | Escape                        | **Goes out**                                                                                        | Goes out                     | Goes out                                   | Its own                     |
 
+On Linux the menu key does what ⇧F10 does.
+
 **Escape takes one step at a time**, and only the first of these that there is:
 
 1. It ends what was just begun: a drag, letters of an input method, suggestions, an edit.

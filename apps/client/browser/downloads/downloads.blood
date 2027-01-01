@@ -44,7 +44,7 @@ fn State.download_menu(s: State, mut cmds: ui.Cmds<Msg>) {
         } else {
             if d.progress is .Complete {
                 menu.item("Open", .File(d.id, .Open))
-                menu.item("Show in Finder", .File(d.id, .Reveal))
+                menu.item(client.device.this_system().show_in_folder(), .File(d.id, .Reveal))
             }
             menu.item("Clear", .File(d.id, .Clear))
         }

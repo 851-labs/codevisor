@@ -65,7 +65,7 @@ priv fn login_options(login: api.FirstRunClaudeCodeLogin) -> kit.Dialog {
     kit.Dialog {
         header: .Setup, w: kit.SETUP_WIDTH, symbol: client.icons.for_harness("claude-code")
         title: "Use Your Claude Code Sign-In?"
-        subtitle: "Transferring $account signs you out of Claude Code on this Mac."
+        subtitle: "Transferring $account signs you out of Claude Code on ${client.device.this_system().computer()}."
         confirm_title: "Transfer", alternate_title: "Sign In…", cancel_title: "Not Now"
     }
 }

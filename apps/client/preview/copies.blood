@@ -100,8 +100,7 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             kit.progress(mut v, "progress", "Saving", .None, kit.Progress { w: 80.0 }, p)
         }
         if s.save is .Done(_) && v.width() > 500.0 {
-            let open = if std.os.target_os() == 1 { "Show in Finder" } else { "Show in Folder" }
-            kit.button(mut v, "show", open, button, p, .Reveal)
+            kit.button(mut v, "show", client.device.this_system().show_in_folder(), button, p, .Reveal)
             kit.button(mut v, "copy", "Copy Path", button, p, .CopyPath)
         }
         if s.save is .Failed(_, _) | .Unavailable(_, _, _) {

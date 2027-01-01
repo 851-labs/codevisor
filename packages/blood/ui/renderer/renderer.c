@@ -271,6 +271,9 @@ static bool can_show(WGPUAdapter adapter, WGPUSurface surface) {
 
 // Finds a GPU on one backend that can show the window and is no worse than `worst`. Leaves its instance and adapter in `g`.
 static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, int worst, const char *wish, const UiSurface *window, WGPUSurface *surface) {
+#ifdef __linux__
+    if (backend == WGPUInstanceBackend_GL && !opengl_opens(window)) return false;
+#endif
     WGPUInstanceExtras extras = { .chain = { .sType = (WGPUSType)WGPUSType_InstanceExtras }, .backends = backend };
 #ifdef _WIN32
     // The baked stages are FXC bytecode. Auto would silently switch to DXC
