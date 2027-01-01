@@ -1,0 +1,27 @@
+namespace screen_media.decode
+
+/// A single length-prefixed HEVC access unit for a solid red 64 by 64 screen.
+@tag("live") test "The system decoder returns RGBA pixels for a native refresh" {
+    provide { std.sys.Host, Native } {
+        // libx265, single red 64x64 IDR at zero latency, without the encoder info SEI.
+        let data: Vec<u8> = [
+            0,0,0,24,64,1,12,1,255,255,1,96,0,0,3,0,144,0,
+            0,3,0,0,3,0,30,186,2,64,0,0,0,40,66,1,1,1,
+            96,0,0,3,0,144,0,0,3,0,0,3,0,30,160,32,129,5,
+            150,233,41,48,188,5,160,32,0,0,3,0,32,0,0,3,3,33,
+            0,0,0,6,68,1,192,113,129,18,0,0,0,18,40,1,173,224,
+            199,167,255,134,171,255,186,226,151,117,178,62,242,254,
+        ]
+        let .Ok(t) = move (try Tile.open()) else {
+            assert std.sys.Env.var("REQUIRE_HEVC") is .None
+            return
+        }
+        defer Tile.close(move t)
+        let pixels: Vec<u8> = []
+        assert (try t.picture([0,0,0,2], 64, 64, mut pixels)) is .Err(.Malformed)
+        t.picture(data.clone(), 64, 64, mut pixels)?
+        assert pixels.len() == 16384
+        assert pixels[0] > 230 && pixels[1] < 20 && pixels[2] < 20 && pixels[3] == 255
+        assert (try t.picture(move data, 32, 64, mut pixels)) is .Err(.LostSession)
+    }
+}
