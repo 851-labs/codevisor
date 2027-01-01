@@ -39,16 +39,21 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     v.stack("chat", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
         if s.draw_notice(p, mut v) { return }
         s.watch_first(mut v)
-        let recovery = if s.connection_title() is .Some(_) { 36.0 } else { 0.0 }
+        let recovery = s.connection_position(column, p, mut v)
+        let extra = if recovery is .Above { 36.0 } else { 0.0 }
         let scroller: Option<transcript.Thumb> = .None
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
             scroller = s.transcript.draw_under_bars(
-                p, mut v, size.w, size.h, h + above + recovery + COMPOSER_BOTTOM + GAP, 0.0
+                p, mut v, size.w, size.h, h + above + extra + COMPOSER_BOTTOM + GAP, 0.0
                 kit.video.Player.new(), .Quote
             )
         }
-        draw_fade(y - above, size, p, mut v)
-        s.draw_connection(x, y - above, column, p, mut v)
+        draw_fade(y - above - extra, size, p, mut v)
+        match recovery {
+            .Hidden => {}
+            .Above => s.draw_connection(x, y - above, column, p, mut v)
+            .Beside(dx) => s.draw_connection(x + dx, y - above_questions, column - dx, p, mut v)
+        }
         s.draw_browser(x, y, column, p, mut v)
         s.draw_original(x, y, column, p, mut v)
         if s.known.gate is .Some(gate) {
