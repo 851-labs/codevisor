@@ -1,6 +1,6 @@
 namespace client.bots
 
-priv fn bot_key(machine: client.workspaces.MachineId, bot: api.Bot) -> str { "bot:${machine.text}:${bot.id}" }
+fn bot_key(machine: client.workspaces.MachineId, bot: api.Bot) -> str { "bot:${machine.text}:${bot.id}" }
 
 fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     let rows: Vec<kit.navigation.Item> = []
@@ -10,47 +10,56 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
         let d = s.directories[i]
         let m = known.machine(d.machine) ?? continue
         let group = "machine:${m.id.text}"
-        let heading = kit.navigation.Item.heading(group, m.name)
-        heading.is_expanded = .Some(!s.folded.contains(group))
-        rows.push(move heading)
-        let closed = s.folded.contains(group)
-        if !closed {
-            let message = match m.reach {
-                .Offline { .. } => "Offline", .Connecting | .CatchingUp => "Connecting…"
-                .Online => match d.load {
-                    .Failed(_) => "Retry loading bots"
-                    .Ready => if d.records.any({ b => !b.is_archived }) { "" } else { "No bots yet" }
-                    _ => if d.records.is_empty() { "Loading bots…" } else { "" }
-                }
-            }
-            if !message.is_empty() {
-                let label = kit.navigation.Item.heading("status:${m.id.text}", message)
-                if m.reach is .Online && d.load is .Failed(reason) {
-                    label = kit.navigation.Item.new("retry:${m.id.text}", message, client.icons.Icon.Again.symbol())
-                    label.subtitle = reason.clone()
-                    label.height = 48.0
-                }
-                rows.push(move label)
-            }
-        }
+        let active: Vec<kit.navigation.Item> = []
         for j in 0..d.records.len() {
-            let b = d.records[j]
+            let pending = s.editor.preview(d.machine, d.records[j])
+            let b: view api.Bot = match pending { .Some(item) => item, .None => d.records[j] }
             let _ = s.index.insert(bot_key(d.machine, b), (i, j))
-            if !b.is_archived && closed { continue }
             let item = bot_row(d.machine, b, known)
             item.parent = .Some(if b.is_archived { "archive" } else { group.clone() })
-            if b.is_archived { archived.push(move item) } else { rows.push(move item) }
+            if b.is_archived { archived.push(move item) } else { active.push(move item) }
         }
+        if m.reach is .Online {
+            match d.load {
+                .Failed(reason) => {
+                    let label = kit.navigation.Item.new("retry:${m.id.text}", "Retry loading bots",
+                        client.icons.Icon.Again.symbol())
+                    label.subtitle = reason.clone()
+                    label.height = 48.0
+                    active.push(move label)
+                }
+                .Waiting(_) | .Needed => if active.is_empty() {
+                    active.push(kit.navigation.Item.heading("status:${m.id.text}", "Loading bots…"))
+                }
+                .Ready => {}
+            }
+        }
+        let name = if m.reach is .Offline { .. } { "${m.name} · Offline" } else { m.name.clone() }
+        s.section(mut rows, group, name, move active)
     }
-    if !archived.is_empty() {
-        let heading = kit.navigation.Item.heading("archive", "Archived")
-        heading.is_expanded = .Some(!s.folded.contains("archive"))
-        rows.push(move heading)
-        if !s.folded.contains("archive") { rows.append_move(move archived) }
-    }
+    s.section(mut rows, "archive", "Archived", move archived)
     s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:")]
     if s.selected is .Some(key) && s.find(key) is .None { s.selected = .None }
+    if s.selected is .None {
+        for key in s.order {
+            if s.find(key) is .Some(b) && !b.is_archived { s.selected = .Some(key.clone()); break }
+        }
+    }
     s.list.apply(move rows, s.selected.clone(), .None, now)
+}
+priv fn State.section(
+    s: State, mut rows: Vec<kit.navigation.Item>, id: str, name: str, move children: Vec<kit.navigation.Item>
+) {
+    if children.is_empty() { return }
+    let heading = kit.navigation.Item.heading(id, name)
+    let closed = s.folded.contains(id)
+    heading.is_expanded = .Some(!closed)
+    if closed {
+        heading.detail = "${children.len()}"
+        heading.accessibility_label = "$name, ${children.len()}"
+    }
+    rows.push(move heading)
+    if !closed { rows.append_move(move children) }
 }
 
 fn State.find(s: State, key: str) -> Option<view api.Bot> {
@@ -70,13 +79,13 @@ priv fn bot_row(
             .Working => { row.subtitle = "Working…"; row.indicator = .Dot(.Green) }
             .Question => { row.subtitle = "Needs your answer"; row.indicator = .Dot(.Orange) }
             .Failed { reason } => { row.subtitle = "Failed · $reason"; row.indicator = .Dot(.Red) }
-            .Unread => { row.indicator = .Dot(.Accent); row.detail = "Unread" }
+            .Unread => { row.indicator = .Dot(.Accent); row.is_emphasized = true }
             .None => {}
         }
         break
     }
-    row.accessibility_label = if row.detail.is_empty() { "${b.name}, ${row.subtitle}" } else {
-        "${b.name}, ${row.detail} ${row.subtitle}"
+    row.accessibility_label = if !row.is_emphasized { "${b.name}, ${row.subtitle}" } else {
+        "${b.name}, Unread ${row.subtitle}"
     }
     row
 }

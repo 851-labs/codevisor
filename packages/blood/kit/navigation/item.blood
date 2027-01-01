@@ -54,6 +54,7 @@ fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub parent: Option<str> = .None
     pub indentation: f32 = 0.0
     pub is_secondary: bool = false
+    pub is_emphasized: bool = false
     pub truncates_middle: bool = false
     pub symbol_tint: Tint = .Secondary
     /// A color that is the same in every look, instead of `symbol_tint`.

@@ -16,7 +16,7 @@ fn Commands.new() -> Commands {
 
 /// One line for each, by where it is in the menu bar.
 @derive(Copy, Eq, Show, std.Variants) enum Command {
-    Bots, Code, NewChat, NewTab, Close, CloseWindow
+    Bots, Code, NewBot, ArchiveBot, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
@@ -25,6 +25,7 @@ fn Commands.new() -> Commands {
 fn Command.for_kit(c: Command) -> kit.commands.Command { c.for_kit_with(ui.key_style()) }
 fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command {
     let (id, title) = match c {
+        .NewBot => ("bot.new", "New Bot"), .ArchiveBot => ("bot.archive", "Archive Bot")
         .Bots => ("bots", "Show Bots"), .Code => ("code", "Show Code")
         .NewChat => ("chat.new", "New Chat"), .NewTab => ("tab.new", "New Tab")
         .Close => ("pane.close", "Close"), .CloseWindow => ("window.close", "Close Window")
@@ -44,6 +45,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .Settings => ("settings", "Settings…"), .Quit => ("quit", "Quit Codevisor")
     }
     let (usual, in_shell) = if style is .Mac { c.mac_keys() } else { c.pc_keys() }
+    if usual.is_empty() { return kit.commands.Command.new(id, title) }
     // A page that is no shell may share keys with it, so each says where it counts.
     let command = kit.commands.Command.new(id, title).keys_in(c.place(), usual)
     if in_shell.is_empty() { command } else { command.keys_first_in("shell", in_shell) }
@@ -51,6 +53,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
 /// Its keys, and others in a shell.
 priv fn Command.mac_keys(c: Command) -> (str, str) {
     let usual = match c {
+        .NewBot => "", .ArchiveBot => "shift+cmd+a"
         .Bots => "opt+cmd+left", .Code => "opt+cmd+right"
         .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
         .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
@@ -68,6 +71,7 @@ priv fn Command.mac_keys(c: Command) -> (str, str) {
 /// key with the logo belongs to the desktop, and so do Control and Option with the arrows.
 priv fn Command.pc_keys(c: Command) -> (str, str) {
     match c {
+        .NewBot => ("", ""), .ArchiveBot => ("shift+cmd+a", "")
         .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
         .NewChat => ("cmd+n", "shift+cmd+n"), .NewTab => ("cmd+t", "shift+cmd+t")
         // Not Control-Shift-W for the window, which closes only the shell in one.
@@ -92,7 +96,8 @@ fn Command.place(c: Command) -> str {
     match c {
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
-        .Bots | .Code | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
+        .NewBot | .ArchiveBot
+        | .Bots | .Code | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .SplitRight
         | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
         | .Settings | .Quit => ""
@@ -102,6 +107,7 @@ fn Command.place(c: Command) -> str {
 fn command_groups() -> Vec<(str, Vec<Command>)> {
     [
         ("Codevisor", [Command.Settings, .Quit])
+        ("Bots", [Command.NewBot, .ArchiveBot])
         ("Chats and Tabs", [Command.NewChat, .NewTab, .Close, .CloseWindow, .NextTab, .PreviousTab])
         ("Files", [Command.Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
@@ -130,7 +136,8 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .NewTab => .Some(.NewTab), .Close => .Some(.Close), .SplitRight => .Some(.SplitRight)
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
-        .Bots | .Code | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .NextWorkspace
+        .NewBot | .ArchiveBot
+        | .Bots | .Code | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .NextWorkspace
         | .PreviousWorkspace | .Settings | .Quit => .None
     }
 }
@@ -141,7 +148,8 @@ priv fn Command.closes_settings(c: Command) -> bool {
         // They are for what is behind the settings, so they don't run at all.
         .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
-        .Bots | .Code | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown
+        .NewBot | .ArchiveBot
+        | .Bots | .Code | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown
         | .NextPane
         | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace => true
     }
@@ -149,6 +157,7 @@ priv fn Command.closes_settings(c: Command) -> bool {
 /// Whether the window can do it now.
 priv fn State.can_run(s: State, c: Command) -> bool {
     if s.side is .Bots && (c is .NextTab | .PreviousTab) { return true }
+    if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
     if s.settings is .Some(_) && !c.place().is_empty() { return false }
     if c.page_action() is .Some(a) {
@@ -170,7 +179,9 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     }
     if c.page_action() is .Some(action) && s.page_index() is .Some(i) { return s.run_in_page(i, action, mut cmds) }
     match c {
-        .Bots => {
+        .ArchiveBot => s.bots.begin(.Archive)
+        .NewBot | .Bots => {
+            if c is .NewBot { s.bots.begin(.New) }
             s.side = .Bots
             s.panes.show_page(false)
             s.bots.show(s.known, now)
@@ -220,6 +231,7 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         kit.add_app_menu_items(mut a) { mut a => s.add_items(mut a, [Command.Quit]) }
     }
     m.menu("File") { mut f =>
+        s.add_items(mut f, [Command.NewBot, Command.ArchiveBot])
         s.add_items(mut f, [Command.NewChat, Command.NewTab, Command.Save, Command.Close, Command.CloseWindow])
     }
     m.menu("Edit") { mut e =>

@@ -1,0 +1,111 @@
+namespace client.bots
+
+@derive(Copy) pub enum Purpose { Mascots, Models, Save }
+
+fn State.ask_editor(s: State, mut out: Vec<Msg>) needs { client.workspaces.Bots } {
+    if s.editor is .Loading(f) {
+        if f.options is .Needed {
+            out.push(.Sent(.Mascots, client.workspaces.Bots.ask(f.machine, .Options)))
+        }
+        if !(f.action is .Edit) && f.models is .Needed {
+            out.push(.Sent(.Models, client.workspaces.Bots.ask(f.machine, .Models)))
+        }
+    }
+    if s.editor is .Queued(f) {
+        out.push(.Sent(.Save, client.workspaces.Bots.ask(f.machine, f.request())))
+    }
+}
+fn State.sent(mut s: State, why: Purpose, id: core.RequestId) {
+    match move std.mem.replace(mut s.editor, .Closed) {
+        .Loading(f) => {
+            if why is .Mascots { f.options = .Waiting(id) }
+            if why is .Models { f.models = .Waiting(id) }
+            s.editor = .Loading(move f)
+        }
+        .Queued(f) => s.editor = .Saving(id, move f)
+        .Closed => {}
+        .Target => s.editor = .Target
+        .Editing(f) => s.editor = .Editing(move f)
+        .Confirm(f) => s.editor = .Confirm(move f)
+        .Failed(f, reason) => s.editor = .Failed(move f, move reason)
+        .Saving(ticket, f) => s.editor = .Saving(ticket, move f)
+    }
+}
+fn State.answer(mut s: State, move event: client.workspaces.BotEvent) {
+    match move std.mem.replace(mut s.editor, .Closed) {
+        .Loading(f) => {
+            f.receive(move event)
+            s.editor = if f.options is .Ready(_) && (f.action is .Edit || f.models is .Ready(_)) {
+                .Editing(move f)
+            } else { .Loading(move f) }
+        }
+        .Saving(id, f) => {
+            if id != event.id { s.editor = .Saving(id, move f); return }
+            match move event.answer {
+                .Saved(.Ok(b)) => s.saved(f, move b)
+                .Deleted(.Ok(_)) => {
+                    s.cache = .Records
+                    for d in mut s.directories {
+                        if d.machine == f.machine { d.records.retain { b => b.id != f.id } }
+                    }
+                }
+                .Saved(.Err(error)) | .Deleted(.Err(error)) => s.editor = .Failed(move f, error.message())
+                .Models(_) | .Listed(_) | .Options(_) => s.editor = .Saving(id, move f)
+            }
+        }
+        .Closed => {}
+        .Target => s.editor = .Target
+        .Editing(f) => s.editor = .Editing(move f)
+        .Confirm(f) => s.editor = .Confirm(move f)
+        .Failed(f, reason) => s.editor = .Failed(move f, move reason)
+        .Queued(f) => s.editor = .Queued(move f)
+    }
+}
+priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
+    match move event.answer {
+        .Options(answer) => if f.options is .Waiting(id) && id == event.id {
+            match move answer {
+                .Ok(options) => {
+                    if f.action is .New { f.look = options.next_bot_mascot.clone() }
+                    f.options = .Ready(move options)
+                }
+                .Err(why) => f.options = .Failed(why.message())
+            }
+        }
+        .Models(answer) => if f.models is .Waiting(id) && id == event.id {
+            match move answer {
+                .Ok(models) => f.models = if models.is_empty() {
+                    .Failed("No signed-in harness with available models on this machine.")
+                } else { .Ready(move models) }
+                .Err(why) => f.models = .Failed(why.message())
+            }
+        }
+        .Saved(_) | .Deleted(_) | .Listed(_) => {}
+    }
+}
+priv fn State.saved(mut s: State, f: Form, move b: api.Bot) {
+    let .Some(i) = s.directories.find_index({ d => d.machine == f.machine }) else { return }
+    s.cache = .Records
+    s.selected = if b.is_archived { .None } else { .Some(bot_key(f.machine, b)) }
+    match s.directories[i].records.find_index({ old => old.id == b.id }) {
+        .Some(j) => s.directories[i].records[j] = move b
+        .None => s.directories[i].records.push(move b)
+    }
+}
+
+/// Keep the machine's last answer intact. Dropping the pending edit reveals even changes made elsewhere meanwhile.
+fn Editor.preview(e: Editor, machine: client.workspaces.MachineId, b: api.Bot) -> Option<api.Bot> {
+    match e {
+        .Queued(f) | .Saving(_, f) => {
+            if f.machine != machine || f.id != b.id { return .None }
+            let item = b.clone()
+            match f.action {
+                .Edit => { item.name = std.text.trim(f.name); item.mascot = f.look.clone() }
+                .Restore | .Archive => item.is_archived = f.action is .Archive
+                .New | .Fork | .Delete => return .None
+            }
+            .Some(move item)
+        }
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => .None
+    }
+}

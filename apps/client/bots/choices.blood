@@ -1,0 +1,76 @@
+namespace client.bots
+
+fn Form.menu(f: Form, field: Field, mut cmds: ui.Cmds<Msg>) {
+    let .Ready(options) = f.options else { return }
+    let menu = ui.Menu.new<Msg>()
+    match field {
+        .Body => for color in options.colors {
+            menu.item(color.title, .Editor(.Choose(field, color.id.clone())))
+            menu.checked(color.id == f.look.color)
+        }
+        .Model => if f.models is .Ready(models) {
+            for i in 0..models.len() {
+                menu.item(models[i].title, .Editor(.Choose(field, "$i")))
+                menu.checked(i == f.model)
+            }
+        }
+        .Hat | .Glasses => {
+            let current = if field is .Hat { f.look.hat.clone() } else { f.look.eyewear.clone() }
+            menu.item("None", .Editor(.Choose(field, "none")))
+            menu.checked(current == "none")
+            let items = if field is .Hat { options.hats.clone() } else { options.eyewear.clone() }
+            for one in items {
+                if one.id == "none" { continue }
+                menu.item(one.title, .Editor(.Choose(field, one.id.clone())))
+                menu.checked(one.id == current)
+            }
+        }
+        .HatColor | .LensColor => if f.accessory(field) is .Some(one) {
+            let current = f.value(field)
+            if one.has_auto ?? false {
+                menu.item("Automatic", .Editor(.Choose(field, "auto")))
+                menu.checked(current == "auto")
+            }
+            if one.swatches is .Some(colors) {
+                for color in colors {
+                    menu.item(color.title, .Editor(.Choose(field, color.id.clone())))
+                    menu.checked(current == color.id)
+                }
+            }
+        }
+    }
+    cmds.pop_up(move menu)
+}
+fn Form.accessory(f: Form, field: Field) -> Option<view api.BotMascotChoice> {
+    let .Ready(o) = f.options else { return .None }
+    if field is .HatColor {
+        for x in o.hats { if x.id == f.look.hat { return .Some(x) } }
+    } else {
+        for x in o.eyewear { if x.id == f.look.eyewear { return .Some(x) } }
+    }
+    .None
+}
+fn Form.choose(mut f: Form, field: Field, id: str) {
+    match field {
+        .Body => f.look.color = id.clone()
+        .Hat => { f.look.hat = id.clone(); f.look.hat_color = .Some("auto") }
+        .Glasses => { f.look.eyewear = id.clone(); f.look.eyewear_color = .Some("auto") }
+        .HatColor => f.look.hat_color = .Some(id.clone())
+        .LensColor => f.look.eyewear_color = .Some(id.clone())
+        .Model => if f.models is .Ready(models) {
+            for i in 0..models.len() { if "$i" == id { f.model = i } }
+        }
+    }
+}
+fn Form.value(f: Form, field: Field) -> str {
+    let .Ready(o) = f.options else { return "" }
+    match field {
+        .Body => for x in o.colors { if x.id == f.look.color { return x.title.clone() } }
+        .Hat => for x in o.hats { if x.id == f.look.hat { return x.title.clone() } }
+        .Glasses => for x in o.eyewear { if x.id == f.look.eyewear { return x.title.clone() } }
+        .HatColor => return (f.look.hat_color ?? "auto").clone()
+        .LensColor => return (f.look.eyewear_color ?? "auto").clone()
+        .Model => if f.models is .Ready(models) && f.model < models.len() { return models[f.model].title.clone() }
+    }
+    "None"
+}

@@ -27,6 +27,11 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
             }
         }
     }
+    if s.side is .Bots {
+        let at = ui.Rect.new(w - right - side - kit.SPACE_S, y, side, side)
+        s.draw_pane_button("new bot", .NewBot, .Add, at, p, mut v)
+        return
+    }
     let .Some(i) = s.page_index() else { return }
     let end = w - right - side - kit.SPACE_S
     let at = ui.Rect.new(end, y, side, side)

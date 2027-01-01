@@ -1,0 +1,127 @@
+namespace client.bots
+
+@derive(Copy, Eq) pub enum Action { New, Edit, Fork, Archive, Restore, Delete }
+@derive(Copy, Eq) pub enum Field { Body, Hat, HatColor, Glasses, LensColor, Model }
+pub enum Edit {
+    Begin(Action), Target(client.workspaces.MachineId), Name(str), Pick(Field), Choose(Field, str)
+    Transfer(bool), Save, Cancel, Retry
+}
+enum Editor {
+    Closed, Target, Loading(Form), Editing(Form), Confirm(Form), Queued(Form)
+    Saving(core.RequestId, Form), Failed(Form, str)
+}
+enum Catalog<T> { Needed, Waiting(core.RequestId), Ready(T), Failed(str) }
+struct Form {
+    action: Action
+    machine: client.workspaces.MachineId
+    id: str = ""
+    name: str = ""
+    look: api.BotMascot
+    options: Catalog<api.BotMascotOptions> = .Needed
+    models: Catalog<Vec<client.workspaces.BotModel>> = .Needed
+    model: u64 = 0
+    transfer: bool = false
+}
+fn Action.title(a: Action) -> str {
+    match a {
+        .New => "New Bot", .Edit => "Edit Bot", .Fork => "Fork Bot"
+        .Archive => "Archive Bot", .Restore => "Unarchive Bot", .Delete => "Delete Bot"
+    }
+}
+fn Action.confirm(a: Action) -> bool { a is .Archive | .Restore | .Delete }
+pub fn State.can_archive(s: State) -> bool {
+    s.editor is .Closed && s.selected is .Some(key) && s.find(key) is .Some(b) && !b.is_archived
+}
+pub fn State.begin(mut s: State, action: Action) {
+    if s.editor is .Queued(_) | .Saving(_, _) { return }
+    if action is .New { s.editor = .Target; return }
+    let key = s.selected.clone() ?? return
+    let (i, j) = s.index.lookup(key) ?? return
+    let b = s.directories[i].records[j]
+    let f = Form {
+        action, machine: s.directories[i].machine.clone(), id: b.id.clone(), look: b.mascot.clone()
+        name: if action is .Fork { "${b.name} copy" } else { b.name.clone() }
+    }
+    s.editor = if action.confirm() { .Confirm(move f) } else { .Loading(move f) }
+}
+fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
+    if s.editor is .Queued(_) | .Saving(_, _) { return }
+    if s.editor is .Confirm(_) && e is .Save {
+        let .Confirm(f) = move std.mem.replace(mut s.editor, .Closed) else { return }
+        s.editor = .Queued(move f)
+        return
+    }
+    if s.editor is .Editing(_) && (e is .Name(_) | .Transfer(_) | .Pick(_) | .Choose(_, _) | .Save) {
+        let .Editing(f) = move std.mem.replace(mut s.editor, .Closed) else { return }
+        match move e {
+            .Name(name) => f.name = move name
+            .Transfer(value) => f.transfer = value
+            .Pick(field) => f.menu(field, mut cmds)
+            .Choose(field, id) => f.choose(field, id)
+            .Save => if f.valid() { s.editor = .Queued(move f); return }
+            .Retry | .Begin(_) | .Target(_) | .Cancel => {}
+        }
+        s.editor = .Editing(move f)
+        return
+    }
+    match move e {
+        .Begin(a) => s.begin(a)
+        .Cancel => s.editor = .Closed
+        .Target(machine) => if s.editor is .Target {
+            s.editor = .Loading(Form {
+                action: .New, machine, look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+            })
+        }
+        .Retry => match move std.mem.replace(mut s.editor, .Closed) {
+            .Loading(f) => {
+                if f.models is .Failed(_) { f.models = .Needed }
+                if f.options is .Failed(_) { f.options = .Needed }
+                s.editor = .Loading(move f)
+            }
+            .Failed(f, _) => s.editor = if f.action.confirm() { .Confirm(move f) } else { .Editing(move f) }
+            .Closed => {}
+            .Target => s.editor = .Target
+            .Editing(f) => s.editor = .Editing(move f)
+            .Confirm(f) => s.editor = .Confirm(move f)
+            .Queued(f) => s.editor = .Queued(move f)
+            .Saving(id, f) => s.editor = .Saving(id, move f)
+        }
+        .Name(_) | .Transfer(_) | .Pick(_) | .Choose(_, _) | .Save => {}
+    }
+}
+fn Form.valid(f: Form) -> bool {
+    if std.text.trim(f.name).is_empty() { return false }
+    f.action is .Edit || f.models is .Ready(models) && f.model < models.len()
+}
+fn Form.request(f: Form) -> client.workspaces.BotRequest {
+    let name = std.text.trim(f.name)
+    let mascot = api.BotMascotPatch {
+        color: .Some(f.look.color.clone()), hat: .Some(f.look.hat.clone()), eyewear: .Some(f.look.eyewear.clone())
+        hat_color: f.look.hat_color.clone(), eyewear_color: f.look.eyewear_color.clone()
+    }
+    match f.action {
+        .Delete => return .Delete(f.id.clone())
+        .Archive | .Restore => return .Update(f.id.clone(), api.UpdateBotRequest {
+            is_archived: .Some(f.action is .Archive)
+        })
+        .Edit => return .Update(f.id.clone(), api.UpdateBotRequest { name: .Some(name), mascot: .Some(mascot) })
+        .New | .Fork => {}
+    }
+    let harness = ""
+    let config = Map.new<str, str>()
+    if f.models is .Ready(models) {
+        let model = models[f.model]
+        harness = model.harness.clone()
+        let _ = config.insert(model.option.clone(), model.value.clone())
+    }
+    if f.action is .Fork {
+        return .Fork(f.id.clone(), api.ForkBotRequest {
+            name: .Some(name), mascot: .Some(mascot), harness_id: harness
+            config_selections: .Some(config), move_agents: .Some(f.transfer)
+        })
+    }
+    .Create(api.CreateBotRequest {
+        name, symbol_name: "sparkles", mascot: .Some(mascot), harness_id: harness
+        config_selections: .Some(config), project_ids: []
+    })
+}

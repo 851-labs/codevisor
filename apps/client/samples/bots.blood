@@ -1,16 +1,21 @@
 namespace client.samples
 
-priv struct BotQueue { serial: u64 = 0, pending: Vec<client.workspaces.BotEvent> = [] }
+priv struct BotQueue {
+    serial: u64 = 0, pending: Vec<client.workspaces.BotEvent> = []
+    laptop: Vec<api.Bot>, studio: Vec<api.Bot>
+}
 pub layer Bots: client.workspaces.Bots {
-    let queue: std.sync.Mutex<BotQueue> = std.sync.Mutex.new(BotQueue {})
+    let queue: std.sync.Mutex<BotQueue> = std.sync.Mutex.new(BotQueue {
+        laptop: bots("laptop"), studio: bots("studio")
+    })
     fn ask(machine: client.workspaces.MachineId, question: client.workspaces.BotRequest) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
             let id = core.RequestId.new(q.serial)
-            let answer: client.workspaces.BotAnswer = match question {
-                .List => .Listed(.Ok(bots(machine.text)))
-                _ => .Saved(.Err(.Unreachable { reason: "Unavailable" }))
-            }
+            let serial = q.serial
+            let answer = if machine.text == "laptop" {
+                sample_answer(mut q.laptop, question, serial)
+            } else { sample_answer(mut q.studio, question, serial) }
             q.pending.push(client.workspaces.BotEvent { id, answer })
             id
         }
@@ -47,5 +52,72 @@ priv fn bot(name: str, color: str, hat: str, glasses: str) -> api.Bot {
         id: name.clone(), name: name.clone(), session_id: name.clone(), server_id: "", workspace_id: "", project_id: ""
         root_path: "", symbol_name: "", harness_id: "codex", projects: [], created_at: "", is_archived: name == "Pip"
         mascot: api.BotMascot { color: color.clone(), hat: hat.clone(), eyewear: glasses.clone() }
+    }
+}
+
+priv fn choices() -> api.BotMascotOptions {
+    let colors = [api.BotMascotColorChoice {
+        id: id.clone(), title: if id == "sunny" { "Sunny" } else { id.clone() }, gradient: [] }
+        for id in ["sunny", "mint", "lilac", "tomato", "lime", "ruby", "sky"]]
+    let fabric = [api.BotMascotSwatch { id: id.clone(), title: id.clone(), hex: "" } for id in ["blue", "red", "green"]]
+    api.BotMascotOptions {
+        colors, hats: [
+            api.BotMascotChoice { id: "beanie", title: "Beanie", swatches: .Some(fabric.clone())
+                has_auto: .Some(true) }
+            api.BotMascotChoice { id: "crown", title: "Crown" }
+            api.BotMascotChoice { id: "antennae", title: "Antenna" }
+        ]
+        eyewear: [
+            api.BotMascotChoice { id: "specs", title: "Round specs" }
+            api.BotMascotChoice { id: "shades", title: "Shades", swatches: .Some(fabric), has_auto: .Some(true) }
+        ]
+        next_bot_mascot: api.BotMascot { color: "sunny", hat: "beanie", eyewear: "specs" }
+    }
+}
+priv fn patch(mut b: api.Bot, mascot: Option<api.BotMascotPatch>) {
+    let .Some(m) = mascot else { return }
+    if m.color is .Some(x) { b.mascot.color = x.clone() }
+    if m.hat is .Some(x) { b.mascot.hat = x.clone() }
+    if m.eyewear is .Some(x) { b.mascot.eyewear = x.clone() }
+    b.mascot.hat_color = m.hat_color.clone()
+    b.mascot.eyewear_color = m.eyewear_color.clone()
+}
+priv fn sample_answer(
+    mut records: Vec<api.Bot>, q: client.workspaces.BotRequest, serial: u64) -> client.workspaces.BotAnswer {
+    match q {
+        .Options => return .Options(.Ok(choices()))
+        .Models => return .Models(.Ok([
+            client.workspaces.BotModel { harness: "codex", option: "model", value: "quick", title: "Codex · Quick" }
+            client.workspaces.BotModel { harness: "codex", option: "model", value: "deep", title: "Codex · Deep" }
+        ]))
+        .List => return .Listed(.Ok(records.clone()))
+        .Create(body) => {
+            let b = bot(body.name, "sunny", "none", "none")
+            b.id = "sample-$serial"
+            patch(mut b, body.mascot)
+            records.retain { item => item.id != b.id }
+            records.push(b.clone())
+            return .Saved(.Ok(move b))
+        }
+        .Fork(_, body) => {
+            let b = bot(body.name ?? "Copy", "sunny", "none", "none")
+            b.id = "sample-$serial"
+            patch(mut b, body.mascot)
+            records.retain { item => item.id != b.id }
+            records.push(b.clone())
+            return .Saved(.Ok(move b))
+        }
+        .Update(id, body) => {
+            let b = bot(id, "sunny", "none", "none")
+            for item in records { if item.id == id { b = item.clone() } }
+            if body.name is .Some(name) { b.name = name.clone() }
+            if body.is_archived is .Some(value) { b.is_archived = value }
+            patch(mut b, body.mascot)
+            records.retain { item => item.id != b.id }
+            records.push(b.clone())
+            return .Saved(.Ok(move b))
+        }
+        .Delete(id) => { records.retain { item => item.id != id }; return .Deleted(.Ok(())) }
+        .Attach(_, _) | .Detach(_, _) => return .Saved(.Err(.Unreachable { reason: "No projects" }))
     }
 }

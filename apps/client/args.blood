@@ -10,6 +10,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
         .Machines(folders) => connection.last_seen(folders.cache, folders.servers())
     }
     let a = App { window: window.State.new(move known), source: move source }
+    if a.source is .Machines(folders) { a.window.restore_bots(connection.last_bots(folders.cache)) }
     let open: Option<str> = .None
     let o = dev_tools.options.parse(mut a.window.tools, args) { option, value =>
         match option {

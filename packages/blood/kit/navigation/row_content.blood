@@ -26,6 +26,7 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
     let t = if old.is_some() { ui.clamp01(since(s.fade_start_ns, now) / CONTENT_FADE_NS.to_f32()) } else { 1.0 }
 
     let opens = item.is_branch() || l.is_hovered && item.is_expanded.is_some()
+        || heading && item.is_expanded == .Some(false)
     let end = k.end
     if opens && heading { end -= HEADING_CHEVRON }
     if l.shows_actions { end -= ACTION_STEP * item.actions.len().to_f32() }
@@ -38,12 +39,14 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
 
     let font = if heading {
         p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
-    } else if s.is_compact && l.is_selected {
+    } else if item.is_emphasized || s.is_compact && l.is_selected {
         p.font_with_face(.Body, ui.FACE_SEMIBOLD)
     } else {
         p.font(.Body)
     }
-    let small = p.font(.Subheadline)
+    let small = if item.is_emphasized {
+        p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
+    } else { p.font(.Subheadline) }
     let start = s.title_x(item, k)
     if !item.detail.is_empty() && (!l.shows_actions || s.shows_actions_beside_detail) {
         let full = std.f32.ceil(v.measure_text(item.detail, small)) + kit.TEXT_FIELD_INSET * 4.0

@@ -4,6 +4,7 @@ pub struct Question { priv ask: client.workspaces.BotRequest }
 impl client.calls.Question<client.workspaces.BotEvent> for Question {
     fn request(q: Self) -> api.Request {
         match q.ask {
+            .Models => api.get_capabilities(api.GetCapabilitiesQuery {})
             .List => api.get_bots()
             .Create(body) => api.post_bots(body)
             .Update(id, body) => api.patch_bot(id, body)
@@ -16,6 +17,7 @@ impl client.calls.Question<client.workspaces.BotEvent> for Question {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.BotEvent {
         let answer: client.workspaces.BotAnswer = match q.ask {
+            .Models => .Models(models(reply))
             .List => .Listed(reply.read())
             .Delete(_) => .Deleted(reply.done())
             .Options => .Options(reply.read())

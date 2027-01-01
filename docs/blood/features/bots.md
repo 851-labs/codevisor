@@ -35,3 +35,9 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Bots.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Bots.swift)
 
 [All areas](README.md)
+
+## Blood client notes
+
+The list labels working, unanswered and failed turns in words as well as color. Its keyboard selection moves within the existing virtual list. Only a visible working portrait requests frames, and Reduce Motion keeps the same face still. Bot homes contribute previews to Bots and stay out of Code.
+
+The editor shows a live preview above the identity choices. Renaming needs no model discovery, so an existing bot can be renamed when its harness is unavailable. While a save is pending the row shows the edit over the latest server record. A refusal reveals that record again and keeps the draft available. Local lists, collapsed groups and selection live in the client cache.

@@ -1,0 +1,20 @@
+namespace client.connection
+
+priv const BOT_LISTS: str = "bot-lists-v1.json"
+
+pub fn last_bots(folder: str) -> client.workspaces.BotLists needs { std.sys.Fs } {
+    let empty = client.workspaces.BotLists {}
+    if folder.is_empty() { return empty }
+    // There is no cache on first launch.
+    let file = std.sys.Fs.read_text("$folder/$BOT_LISTS") ?? return empty
+    // Invalid records are replaced by the next successful list.
+    std.json.decode<client.workspaces.BotLists>(file) ?? empty
+}
+fn save_bots(folder: str, lists: client.workspaces.BotLists) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    // An unavailable cache folder only prevents restoring the last selection on launch.
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let data = std.json.encode(lists)
+    // An unsuccessful atomic replacement leaves the old list for the next launch.
+    let _ = try std.sys.Fs.write_atomic("$folder/$BOT_LISTS", std.bytes.of_str(data))
+}

@@ -168,6 +168,7 @@ test "on every system a key does one thing in each place, and leaves alone what 
             for c in Command.values() {
                 let name = "$style $place $c"
                 let label = keymap.label_in(c.id(), now)
+                if c is .NewBot { assert label.is_empty(); continue }
                 let counts = c.place().is_empty() || c.place() == place || c is .ShowFind && place == "shell"
                 assert (name.clone(), !label.is_empty()) == (name.clone(), counts)
                 assert (name.clone(), label.is_empty() || taken.insert(label)) == (name, true)
@@ -300,7 +301,7 @@ test "bots keep their selection and leave Code's tabs in place" {
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     rest(mut d)
-    assert d.shows("Choose a bot")
+    assert d.shows("Pixel") && !d.shows("VPS") && !d.shows("Unread")
     assert d.shows("Pixel, Working…")
     assert d.shows("Orbit, Needs your answer")
     assert d.shows("Scout, Unread All checks passed.")
@@ -320,4 +321,45 @@ test "bots keep their selection and leave Code's tabs in place" {
     rest(mut d)
     assert !d.shows("Pixel, Working…")
     assert !d.scene.wants_frame_now()
+}
+
+priv fn deliver_bots(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+    for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    rest(mut d)
+}
+test "a bot can be created without projects, renamed, archived and restored" {
+    provide { client.samples.Everything } { edit_scenario() }
+}
+priv fn edit_scenario() needs { News } {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Run("bot.new"))
+    d.send_msg(.Bots(.Editor(.Target(client.workspaces.MachineId { text: "laptop" }))))
+    deliver_bots(mut d)
+    assert d.shows("Bot name")
+    d.send_msg(.Bots(.Editor(.Name("  "))))
+    d.send_msg(.Bots(.Editor(.Save)))
+    assert d.shows("Bot name")
+    d.send_msg(.Bots(.Editor(.Name("Pebble"))))
+    d.send_msg(.Bots(.Editor(.Choose(.Hat, "crown"))))
+    d.click("Create Bot")
+    d.send_msg(.Bots(.Editor(.Save)))
+    deliver_bots(mut d)
+    assert d.shows("Pebble, No messages yet")
+    d.click("Edit Bot")
+    deliver_bots(mut d)
+    d.send_msg(.Bots(.Editor(.Name("Gem"))))
+    d.click("Save")
+    deliver_bots(mut d)
+    assert d.shows("Gem, No messages yet") && !d.shows("Pebble, No messages yet")
+    press(mut d, .ArchiveBot)
+    d.click("Archive Bot")
+    deliver_bots(mut d)
+    assert !d.shows("Gem, No messages yet")
+    d.click("Archived, 2")
+    rest(mut d)
+    d.click("Gem, No messages yet")
+    d.click("Unarchive Bot")
+    d.click("Unarchive Bot")
+    deliver_bots(mut d)
+    assert d.shows("Gem, No messages yet")
 }
