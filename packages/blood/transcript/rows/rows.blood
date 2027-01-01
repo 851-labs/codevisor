@@ -111,7 +111,7 @@ fn Row.prepare(mut row: Row, assets: kit.markdown.Assets) {
 /// How tall the row probably is, for the scroll bar.
 fn Row.estimate_height(row: Row) -> f32 {
     match row.shape {
-        .Prompt => (if row.text.is_empty() { 31.0 } else { 80.0 }) + estimate_attachments_height(row.attachments)
+        .Prompt => (if row.text.is_empty() { 20.0 } else { 48.0 }) + estimate_attachments_height(row.attachments)
         // With the space under the message above.
         .Reply => PROMPT_GAP + estimate_reply_height(row.text) + estimate_media_height(row)
         .Work => 38.0

@@ -89,7 +89,7 @@ pub fn Row.work(step: WorkStep) -> Row { Row.work_with_assets(step, kit.markdown
 /// The same, with the links in its notes that `assets` grants.
 pub fn Row.work_with_assets(step: WorkStep, assets: kit.markdown.Assets) -> Row {
     let row = Row { shape: .Work, text: step.title.clone() }
-    let doc = kit.markdown.Doc {}
+    let doc = kit.markdown.Doc { presentation: assets.presentation }
     add_step(mut row.lines, mut doc, step, .None, assets)
     row.doc = .Some(move doc)
     move row

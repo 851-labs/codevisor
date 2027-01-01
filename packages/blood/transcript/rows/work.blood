@@ -167,7 +167,7 @@ priv fn draw_focus_ring(mut v: ui.View<Msg>, g: DrawContext, w: f32, h: f32) {
 /// Draws the title of a line, and answers where it starts and ends.
 priv fn draw_line_title(mut v: ui.View<Msg>, g: DrawContext, line: Line, x: f32, base: f32, room: f32) -> (f32, f32) {
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
-    let font = g.p.font(.Body)
+    let font = g.p.font(if line.symbol.is_none() { .Callout } else { .Body })
     if line.text_change is .Some(flip) && flip.is_animating(g.now) {
         let laid = flip.layout(mut v, font, room)
         laid.paint(mut v, x, base, font, ink)

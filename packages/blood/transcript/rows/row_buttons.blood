@@ -8,9 +8,11 @@ priv const CAPITAL_HEIGHT: f32 = 0.705
 /// The buttons under an answer. Their symbols line up with its text, so their boxes start further left.
 fn draw_actions(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let row = r.row.id
-    let ink = kit.markdown.TextColor.Secondary.color(g.p)
     let at = kit.open_place_at(mut v, "tools", r.x - kit.SPACE_XS, r.y)
+    // Keep the controls in the tab order and accessibility tree when the pointer leaves.
     let tools = v.open_row("row", ui.Box { w: .Hug, h: .Fixed(ACTION_BUTTON_SIZE), gap: kit.SPACE_XXS })
+    let active = v.focus_within(v.scope_id()) || v.hover_within(v.scope_id()) || g.s.copied == .Some(.Answer(row))
+    let ink = if active { kit.markdown.TextColor.Secondary.color(g.p) } else { ui.Color.clear() }
     let has_words = !r.row.text.is_empty()
     if has_words {
         let copy = kit.markdown.copy_button_for(g.s.copied == .Some(.Answer(row)), "Copy answer", ACTION_BUTTON_SIZE, ink)

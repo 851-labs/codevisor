@@ -25,15 +25,17 @@ fn find_tall_lines(t: ui.RichText, piece: Piece, count: u64, weight: LineWeight,
 
 /// Takes a wrapped piece from the view, or wraps it.
 pub fn wrap_piece<Msg>(
-    mut v: ui.View<Msg>, doc: Doc, key: u64, piece: u64, width: f32, theme: TextTheme
+    mut v: ui.View<Msg>, doc: Doc, key: u64, piece: u64, width: f32, theme: TextTheme, cell: bool = false
 ) -> (u64, ui.RichText) {
     let p = doc.pieces[piece]
     let k = theme.key(mix(mix(key, p.hash), width.to_bits().to_u64()))
+    if cell { k = mix(k, 0x7461626c65) }
     if v.take_rich(k) is .Some(t) { return (k, move t) }
     let own = theme.theme_spans(p.spans)
     let spans: view [ui.RichSpan] = if own.is_empty() { p.spans[0..] } else { own[0..] }
     let t = v.wrap_rich(doc.piece_text(p), spans, width)
-    align_script_lines(mut t, doc.piece_text(p), spans, theme.metrics.type.leading)
+    // Cell padding supplies the leading. Borrowed fonts still contribute their own ascenders.
+    align_script_lines(mut t, doc.piece_text(p), spans, if cell { 0.0 } else { theme.metrics.type.leading })
     (k, move t)
 }
 
@@ -174,7 +176,7 @@ priv fn layout_code<Msg>(
     let wrapped = options.wrapped.contains(key) != options.wraps_code
     let body = layout_code_text(mut v, options, c, i, key, y, wrapped)
     let max_scroll = std.num.max(0.0, body.text.width - body.w)
-    let h = body.height() + PANEL_HEADER_HEIGHT + 14.0
+    let h = body.height() + if c.doc.presentation is .Conversation { CHAT_CODE_FRAME } else { PANEL_HEADER_HEIGHT + 14.0 }
     // Wrapping opens the panel.
     let opens = options.animates_height && (wrapped || max_scroll > 0.0)
     let sprung = if opens { v.spring("code$key", h, c.theme.metrics.scaled_motion(motion.REFLOW), c.w) } else { h }
@@ -202,13 +204,17 @@ priv fn layout_code_text<Msg>(
     mut v: ui.View<Msg>, options: TextOptions, c: TextColumn, i: u64, key: u64, y: f32, wraps: bool
 ) -> LaidText {
     let piece = c.doc.blocks[i].first
-    let room = c.w - 40.0
+    let chat = c.doc.presentation is .Conversation
+    let inset: f32 = if chat { 10.0 } else { 20.0 }
+    let drop = if chat { CHAT_HEADER + 10.0 } else { PANEL_HEADER_HEIGHT + c.theme.code_drop() }
+    let room = std.num.max(1.0, c.w - inset * 2.0)
     let (k, t) = wrap_piece(mut v, c.doc, key, piece, if wraps { room } else { 1.0e8 }, c.theme)
     let max_scroll = if wraps { 0.0 } else { std.num.max(0.0, t.width - room) }
     LaidText {
-        block: i, piece, key: k, x: c.x + 20.0, y: y + PANEL_HEADER_HEIGHT + c.theme.code_drop(), w: room
+        block: i, piece, key: k, x: c.x + inset, y: y + drop, w: room
         scroll_x: options.scroll_areas.offset(key, max_scroll, v.now_ns), is_clipped: true
-        line_height: c.theme.metrics.type.code_line, baseline: c.theme.code_baseline()
+        line_height: if chat { c.theme.size(CHAT_CODE_LINE) } else { c.theme.metrics.type.code_line }
+        baseline: if chat { c.theme.size(12.0) } else { c.theme.code_baseline() }
         visible_lines: count_visible_lines(t, c.doc.pieces[piece].start, c.visible_bytes)
         text: move t
         theme_spans: c.theme.theme_spans(c.doc.pieces[piece].spans)

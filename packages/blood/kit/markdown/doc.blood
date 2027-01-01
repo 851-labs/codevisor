@@ -38,7 +38,10 @@ pub struct Piece { pub start: u32, pub end: u32, pub spans: Vec<ui.RichSpan> = [
     image: str = ""
 }
 
+@derive(Copy, Eq) pub enum Presentation { Document, Conversation }
+
 pub struct Doc {
+    pub presentation: Presentation = .Document
     pub text: str = ""
     pub blocks: Vec<Block> = []
     pub pieces: Vec<Piece> = []
@@ -87,19 +90,19 @@ struct DocBuilder {
     color: TextColor = .Label
 }
 
-pub fn Doc.from_markdown(source: str) -> Doc {
-    let d = with_notes(source)
+pub fn Doc.from_markdown(source: str, presentation: Presentation = .Document) -> Doc {
+    let d = with_notes(source, presentation)
     // An address can be written like a link to a note. One without its note leads nowhere, also once
     // other texts with notes are added.
     for i in 0..d.links.len() { if note_number(d.links[i]) is .Some(n) && n > d.notes.len() { d.links[i] = "note:0" } }
     move d
 }
-priv fn with_notes(source: str) -> Doc {
-    let .Some(ExtractedNotes { text, notes }) = extract_notes(source) else { return read_markdown(source, .Label) }
-    let d = read_markdown(text, .Label)
+priv fn with_notes(source: str, presentation: Presentation) -> Doc {
+    let .Some(ExtractedNotes { text, notes }) = extract_notes(source) else { return read_markdown(source, .Label, presentation) }
+    let d = read_markdown(text, .Label, presentation)
     d.blocks.push(Block { kind: .Rule, first: d.pieces.len(), last: d.pieces.len(), before: BLOCK_GAP })
     for i in 0..notes.len() {
-        let note = read_markdown(notes[i], .Secondary)
+        let note = read_markdown(notes[i], .Secondary, presentation)
         // A rule or the address of a link leaves no words. Such a note shows its source, so each has a piece.
         if note.pieces.is_empty() { note = Doc.status_note(notes[i]) }
         for b in 0..note.blocks.len() {
@@ -122,13 +125,19 @@ priv fn with_notes(source: str) -> Doc {
 /// How far in a footnote is, as in a list with numbers.
 priv const NOTE_INDENT: f32 = 28.0
 
-priv fn read_markdown(source: str, color: TextColor) -> Doc {
+priv fn read_markdown(source: str, color: TextColor, presentation: Presentation) -> Doc {
     let parsed = text.MarkdownDocument.parse(source)
     let r = DocBuilder { units: Utf16Index.of(parsed.text), color }
+    r.doc.presentation = presentation
     r.doc.text = parsed.text.clone()
     let i: u64 = 0
     while i < parsed.blocks.len() {
         let before = space_before(parsed.blocks, i)
+        if presentation is .Conversation && i > 0 {
+            if parsed.blocks[i].kind is .Code { .. } { before = CHAT_CODE_BEFORE }
+            else if parsed.blocks[i - 1].kind is .Code { .. } { before = CHAT_CODE_AFTER }
+            else if parsed.blocks[i].list_depth > 0 { before = 2.0 }
+        }
         if parsed.blocks[i].kind is .TableRow { header, cells } {
             i = r.table(parsed, i, before)
             continue
@@ -163,6 +172,7 @@ pub fn Doc.add_tool_output(mut d: Doc, value: str) {
 
 /// Appends another document's blocks after the text so far. Its footnotes come after those that are there.
 pub fn Doc.add(mut d: Doc, move other: Doc) {
+    if d.blocks.is_empty() { d.presentation = other.presentation }
     let notes = [Footnote { piece: n.piece + d.pieces.len(), ..n } for n in other.notes]
     d.append(move other, d.notes.len())
     d.notes.append_copy(notes)
@@ -260,7 +270,7 @@ priv fn DocBuilder.block(mut r: DocBuilder, parsed: text.MarkdownDocument, i: u6
     }
     if source.list_depth > 0 {
         let offset = edge + (std.num.min(5, source.list_depth) - 1).to_f32() * LIST_INDENT
-        block.indent = offset + LIST_INDENT
+        block.indent = offset + if r.doc.presentation is .Conversation { 24.0 } else { LIST_INDENT }
         if !(source.list_marker is .None) {
             block.marker_x = offset + if source.list_marker is .Bullet { 9.0 } else { 1.0 }
             block.marker = source.marker()
@@ -292,7 +302,7 @@ priv fn DocBuilder.table(mut r: DocBuilder, parsed: text.MarkdownDocument, from:
         if header && i > from { break }
         if columns.is_empty() { columns = [c.alignment for c in cells] }
         for c in 0..columns.len() {
-            let strong = header || c == 0
+            let strong = header || c == 0 && r.doc.presentation is .Document
             let base = TextBase { face: if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } }
             let range = if c < cells.len() {
                 cells[c].range

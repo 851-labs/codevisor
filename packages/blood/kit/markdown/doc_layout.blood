@@ -72,6 +72,7 @@ pub struct DocLayout {
     pub tables: Vec<ScrollingTable> = []
     pub images: Vec<ImageFrame> = []
     pub rules: Vec<Rule> = []
+    frames: Vec<TableFrame> = []
     /// Something in it is on its way to another height.
     pub is_animating: bool = false
 }

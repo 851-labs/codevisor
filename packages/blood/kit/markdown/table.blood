@@ -8,8 +8,9 @@ priv const COLUMN_GAP: f32 = 22.0
 
 /// The narrowest and the best width of each column, in pairs.
 priv fn measure_columns<Msg>(mut v: ui.View<Msg>, doc: Doc, b: Block, n: u64, theme: TextTheme) -> ui.RichText {
-    let kept = ui.RichText { extra: Vec.filled(n * 2, 44.0) }
-    for c in 0..n { kept.extra[c * 2 + 1] = 80.0 }
+    let chat = doc.presentation is .Conversation
+    let kept = ui.RichText { extra: Vec.filled(n * 2, if chat { 1.0 } else { 44.0 }) }
+    if !chat { for c in 0..n { kept.extra[c * 2 + 1] = 80.0 } }
     for p in b.first..b.last {
         let c = (p - b.first) % n
         let piece = doc.pieces[p]
@@ -50,10 +51,11 @@ priv fn width_for(sizes: [f32], room: f32) -> f32 {
 
 /// Shares `width` between columns: everyone gets its narrowest width first, and what is left goes where
 /// it saves lines. Answers a width and the gap after it, in pairs.
-fn fit_columns(sizes: [f32], width: f32) -> Vec<f32> {
+fn fit_columns(sizes: [f32], width: f32, chat: bool = false) -> Vec<f32> {
     let n = sizes.len() / 2
     let spaces = (n - 1).to_f32()
     let gaps = std.num.min(COLUMN_GAP * spaces, std.f32.floor(width * std.num.min(0.03 * spaces, 0.18)))
+    if chat { gaps = 24.0 * spaces }
     let room = std.num.max(1.0, std.f32.floor(width) - gaps)
     let min: f32 = 0.0
     let best: f32 = 0.0
@@ -73,7 +75,7 @@ fn fit_columns(sizes: [f32], width: f32) -> Vec<f32> {
         let low = sizes[c * 2]
         let high = sizes[c * 2 + 1]
         let size = if room >= best {
-            high + (room - best) / left
+            if chat { high * room / best } else { high + (room - best) / left }
         } else if room <= min {
             low * room / min
         } else {
@@ -103,11 +105,19 @@ fn layout_table<Msg>(
     for p in b.first..b.last { hash = mix(hash, c.doc.pieces[p].hash) }
     let sizes = v.take_rich(hash) ?? measure_columns(mut v, c.doc, b, n, c.theme)
     let wide = if options.tables is .Scroll { width_for(sizes.extra.view_of(), c.w) } else { c.w }
-    let fit = fit_columns(sizes.extra.view_of(), wide)
+    let chat = c.doc.presentation is .Conversation
+    let inset: f32 = if chat { 12.0 } else { 0.0 }
+    if chat && options.tables is .Scroll {
+        let minimum = 24.0 * n.to_f32()
+        for k in 0..n { minimum += sizes.extra[k * 2] }
+        wide = std.num.max(c.w, minimum)
+    }
+    let fit = fit_columns(sizes.extra.view_of(), wide - 2.0 * inset, chat)
     v.keep_rich(hash, move sizes)
     let rows = (b.last - b.first) / n
     let size = c.theme.size(kit.BODY_FONT_SIZE)
-    let pitch = c.theme.line(size)
+    let pitch = if chat { c.theme.size(16.0) } else { c.theme.line(size) }
+    let header: f32 = 0.0
     let max_scroll = wide - c.w
     let slide = options.scroll_areas.offset(key, max_scroll, v.now_ns)
     let start = layout.texts.len()
@@ -115,24 +125,23 @@ fn layout_table<Msg>(
     for r in 0..rows {
         let first = b.first + r * n
         if r > 0 && c.doc.pieces[first].start >= c.visible_bytes { break }
-        if r > 0 { at += kit.SPACE_S }
-        let left = c.x - slide
+        if chat { at += 7.0 } else if r > 0 { at += kit.SPACE_S }
+        let left = c.x - slide + inset
         let tall = pitch
         for k in 0..n {
             let (piece, w) = (first + k, fit[k * 2])
-            let (cell, t) = wrap_piece(mut v, c.doc, mix(key, piece), piece, w, c.theme)
+            let (cell, t) = wrap_piece(mut v, c.doc, mix(key, piece), piece, w, c.theme, chat)
             let align: f32 = match columns[k] { .Center => 0.5, .Right => 1.0, _ => 0.0 }
-            // The first row and the first column are headings.
-            let weight: LineWeight = if r == 0 || k == 0 { .Heading } else { .Plain }
+            let weight: LineWeight = if r == 0 || !chat && k == 0 { .Heading } else { .Plain }
             let lines = t.lines.len()
             let body = LaidText {
-                block: i, piece, key: cell, x: left, y: at, w, line_height: pitch, baseline: c.theme.baseline(
-                    size
-                ), align
+                block: i, piece, key: cell, x: left, y: at, w, line_height: pitch, baseline: if chat {
+                    c.theme.size(13.0)
+                } else { c.theme.baseline(size) }, align
                 is_clipped: max_scroll > 0.0
                 tall_lines: find_tall_lines(
                     t, c.doc.pieces[piece], lines, weight, c.theme
-                ), extra_height: rounding_height(size)
+                ), extra_height: if chat { 0.0 } else { rounding_height(size) }
                 visible_lines: lines, text: move t, theme_spans: c.theme.theme_spans(c.doc.pieces[piece].spans)
             }
             tall = std.num.max(tall, body.height())
@@ -140,11 +149,16 @@ fn layout_table<Msg>(
             left += w + fit[k * 2 + 1]
         }
         at += tall
-        if r > 0 { at += 9.0 }
+        if chat { at += 7.0 } else if r > 0 { at += 9.0 }
+        if r == 0 { header = at - y }
         if r + 1 < rows {
-            layout.rules.push(Rule { x: c.x, y: at, w: c.w, h: 1.0, is_faint: r > 0 })
+            layout.rules.push(Rule { x: c.x, y: at, w: c.w, h: 1.0, is_faint: !chat && r > 0 })
             at += 1.0
         }
+    }
+    if chat && header > 0.0 {
+        at += 14.0
+        layout.frames.push(TableFrame { at: ui.Rect.new(c.x, y, c.w, at - y), header })
     }
     if max_scroll <= 0.0 { return at }
     // The scroller has a place of its own under the last row.
