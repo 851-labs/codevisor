@@ -33,7 +33,6 @@ opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/claude/choices.blood Choices
 switches apps/server-blood/claude/forks.blood Mirror
 switches apps/server-blood/claude/streaming.blood Reading
 switches apps/server-blood/cloud/connection.blood Pulse
