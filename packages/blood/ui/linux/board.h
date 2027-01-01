@@ -2,6 +2,8 @@
 #pragma once
 #include "parcels.h"
 
+// System clipboard notifications never request a representation from the owner.
+void clipboard_changed(void);
 // What is on a board for the app: our own cargo if we put it there last, or what another app has.
 Source board_source(const Window *w, Board board);
 // Puts the cargo there, which then is the board's.

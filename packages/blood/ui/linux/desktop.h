@@ -29,6 +29,7 @@ typedef struct { uint32_t width, height; int32_t x, y; uint8_t *pixels; } DragPi
 typedef enum { CARET_MOVED, CARET_ANEW } CaretNews;
 
 struct Desktop {
+    bool (*clipboard_changes)(void);
     // Makes the window, not yet shown, and says what the renderer draws on. `native` is then set.
     bool (*open)(Window *w, UiSurface *surface);
     void (*close)(Window *w);

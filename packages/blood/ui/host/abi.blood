@@ -512,6 +512,8 @@ pub extern service WindowHost {
     fn gpu_fence(host: u64, token: u64) -> u64 = "blood_ui_gpu_fence"
     fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 = "blood_ui_font"
     fn field_offsets(host: u64, text: [u8], size_pt: f32, face: u64, bytes: [u64], mut out: [f32]) -> u64 = "blood_ui_field_offsets"
+    /// Changes when the system clipboard changes. Zero if unavailable. Never reads the contents.
+    fn clipboard_revision(host: u64) -> u64 = "blood_ui_clipboard_revision"
     fn clipboard_read(host: u64, mut out: [u8]) -> u64 = "blood_ui_clipboard_read"
     fn clipboard_write(host: u64, text: [u8]) -> u64 = "blood_ui_clipboard_write"
     /// The same for what was selected last in any app, where that is enough to paste it (`CAP_SELECTED_TEXT`). There is

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <xcb/xfixes.h>
 #include <xcb/present.h>
 #include <xcb/randr.h>
 #define explicit explicit_ // The header has a field with the name of a keyword of C++.
@@ -589,6 +590,11 @@ void x11_handle(const xcb_generic_event_t *e) {
         else if (g->extension == x11.present && g->event_type == XCB_PRESENT_COMPLETE_NOTIFY) shown((const void *)g);
         return;
     }
+    if (x11.fixes_event && type == x11.fixes_event) {
+        const xcb_xfixes_selection_notify_event_t *change = (const void *)e;
+        if (change->selection == ATOM(CLIPBOARD) && change->owner != x11.helper) clipboard_changed();
+        return;
+    }
     if (x11.xkb_event && type == x11.xkb_event) { keyboard_event(e); return; }
     switch (type) {
         case XCB_KEY_PRESS: {
@@ -747,6 +753,16 @@ const Desktop *x11_connect(void) {
     x11.helper = xcb_generate_id(x11.c);
     xcb_create_window(x11.c, XCB_COPY_FROM_PARENT, x11.helper, x11.screen->root, -1, -1, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT,
         XCB_CW_EVENT_MASK, &(uint32_t){ XCB_EVENT_MASK_PROPERTY_CHANGE });
+    // A copy can replace the previous one without changing the owner window.
+    const xcb_query_extension_reply_t *fixes = xcb_get_extension_data(x11.c, &xcb_xfixes_id);
+    if (fixes && fixes->present) {
+        xcb_xfixes_query_version_reply_t *version = xcb_xfixes_query_version_reply(x11.c, xcb_xfixes_query_version(x11.c, 1, 0), NULL);
+        if (version && version->major_version >= 1u) {
+            x11.fixes_event = fixes->first_event + XCB_XFIXES_SELECTION_NOTIFY;
+            xcb_xfixes_select_selection_input(x11.c, x11.helper, ATOM(CLIPBOARD), XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER);
+        }
+        free(version);
+    }
     const struct { xcb_input_event_mask_t head; uint32_t mask; } devices = { { XCB_INPUT_DEVICE_ALL, 1u }, XCB_INPUT_XI_EVENT_MASK_HIERARCHY };
     xcb_input_xi_select_events(x11.c, x11.screen->root, 1u, &devices.head);
     read_pointers();
@@ -768,7 +784,9 @@ static struct pollfd x11_sleeps(void) {
 }
 static void x11_slept(short happened) { if (happened) (void)x11_sleeps(); }
 
+static bool clipboard_changes(void) { return x11.fixes_event != 0; }
 const Desktop x11_desktop = {
+    .clipboard_changes = clipboard_changes,
     .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .point = x11_point, .move = x11_move, .pull = x11_pull,
     .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .raise = x11_raise, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz, .lies = x11_lies,
     .types = x11_types, .read = x11_read, .write = x11_write, .drag = x11_drag, .answer = x11_answer, .sleeps = x11_sleeps, .slept = x11_slept,

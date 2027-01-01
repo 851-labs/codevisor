@@ -6222,6 +6222,12 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
     );
 }
 
+uint64_t blood_ui_clipboard_revision(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || s->headless || !s->hwnd || private_text) return 0;
+    return GetClipboardSequenceNumber();
+}
+
 uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
     return ui_win_clipboard_get_utf8(host, out, cap);
 }

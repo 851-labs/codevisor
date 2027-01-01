@@ -732,6 +732,14 @@ pub fn Window.event_input(sh: ui.Window, ev: ui.engine.HostEvent, pointer_x: f32
     }
 }
 
+/// Compare revisions only for equality. The first observation establishes a baseline.
+pub fn Window.clipboard_revision(sh: ui.Window) -> Option<u64> needs { ui.WindowHost } {
+    let host = sh.core.host_handle()
+    if host == 0 { return .None }
+    let version = ui.WindowHost.clipboard_revision(host)
+    if version == 0 { .None } else { .Some(version) }
+}
+
 /// Reads UTF-8 text from the native system pasteboard when supported, non-empty, and at most
 /// 64 MiB (Linux shells currently cap clipboard payloads at 4 MiB). Makes up to three attempts if
 /// the reported byte length changes between the size probe and the copy.

@@ -727,7 +727,9 @@ static void wayland_slept(short happened) {
     if (!good || wl_display_dispatch_pending(wl.display) < 0) desktop_lost(&wayland_desktop);
 }
 
+static bool clipboard_changes(void) { return wl.data != NULL; }
 const Desktop wayland_desktop = {
+    .clipboard_changes = clipboard_changes,
     .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .point = wayland_point,
     .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .raise = wayland_raise, .foreign = wayland_foreign, .frame = wayland_frame, .no_frame = wayland_no_frame,
     .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, .lies = wayland_lies, 

@@ -7,6 +7,8 @@
 
 // What is ours, until another app puts something else there.
 static Cargo *ours[BOARD_COUNT];
+static uint64_t revision = 1u;
+void clipboard_changed(void) { revision++; }
 // For tests: a board of the app alone, so that they never touch the person's clipboard.
 static struct { enum { BOARD_OF_SYSTEM, BOARD_PRIVATE } which; Cargo *cargo, *selected; } tests;
 
@@ -15,6 +17,7 @@ Cargo *board_cargo(Board board) { return ours[board]; }
 void board_keep(Board board, Cargo *cargo) {
     if (ours[board] != cargo) cargo_free(ours[board]);
     ours[board] = cargo;
+    if (board == BOARD_CLIPBOARD && cargo) clipboard_changed();
 }
 Source board_source(const Window *w, Board board) {
     if (tests.which == BOARD_PRIVATE) return (Source){ .kind = SOURCE_CARGO, .cargo = *of_tests(board) };
@@ -26,6 +29,7 @@ bool board_write(const Window *w, Board board, Cargo *cargo) {
         Cargo **const kept = of_tests(board);
         cargo_free(*kept);
         *kept = cargo;
+        if (board == BOARD_CLIPBOARD) clipboard_changed();
         return true;
     }
     if (!w->desktop || !w->desktop->write(board, cargo)) {
@@ -53,6 +57,7 @@ uint64_t blood_ui_private_board(const uint8_t *type, uint64_t type_len, const ui
     Cargo *cargo = more && tests.cargo ? tests.cargo : type_len ? cargo_create() : NULL;
     if (cargo != tests.cargo) cargo_free(tests.cargo);
     cargo_free(tests.selected);
+    clipboard_changed();
     tests = (typeof(tests)){ .which = type_len ? BOARD_PRIVATE : BOARD_OF_SYSTEM, .cargo = cargo };
     char *name = words_copy((Words){ (const char *)type, type_len });
     const bool good = !type_len || (name && cargo && cargo_add(cargo, type_of(name), bytes, len));
@@ -84,6 +89,11 @@ static uint64_t write_text(uint64_t host, Board board, const uint8_t *text, uint
     if (cargo_add(cargo, TYPE_TEXT, text, len)) return board_write(w, board, cargo);
     cargo_free(cargo);
     return 0;
+}
+uint64_t blood_ui_clipboard_revision(uint64_t host) {
+    BORROW(w, host);
+    if (!w) return 0;
+    return tests.which == BOARD_PRIVATE || (w->desktop && w->desktop->clipboard_changes && w->desktop->clipboard_changes()) ? revision : 0;
 }
 uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) { return read_text(host, BOARD_CLIPBOARD, out, cap); }
 uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) { return write_text(host, BOARD_CLIPBOARD, text, len); }
