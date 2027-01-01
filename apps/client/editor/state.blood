@@ -50,6 +50,9 @@ pub fn State.close(mut s: State) {
     if s.sync is .Checking(reason, _) { s.sync = .CheckDisk(reason) }
     if s.sync is .Writing(_, _) { s.sync = .Failed("Save unconfirmed · check disk before retrying") }
 }
+pub fn State.initial_read(s: State, id: core.RequestId) -> bool {
+    s.sync is .Reading(w) && w.id() == id
+}
 pub fn State.accepts(s: State, id: core.RequestId) -> bool {
     if s.sync is .Reading(w) | .Checking(_, w) | .Writing(_, w) { return w.id() == id }
     false

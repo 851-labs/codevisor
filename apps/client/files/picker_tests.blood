@@ -32,7 +32,7 @@ test "Return browses a folder then opens its first match and keeps both search w
     assert p.on(enter.clone(), mut c) is .None
     assert p.query == "src/"
     p.show([client.workspaces.Entry { name: "file", path: "src/file" }], .PartialLimited)
-    assert p.load.status() == "Partial results · limit reached"
+    assert p.load.status() == "Folders skipped · limit reached"
     assert p.on(enter, mut c) == .Some("src/file")
 }
 
@@ -48,4 +48,17 @@ test "Swift folder addresses stay in the checkout and hidden files can be toggle
     assert p.visibility is .IncludingHidden && p.load is .Waiting(.Directory(.Some(dir))) && dir == "src"
     let _ = p.on(.Hidden, mut c)
     assert p.visibility is .Ordinary
+}
+
+test "Recent leads the root, even with duplicate names, and stays out of search" {
+    let p = Picker.new("/")
+    let c = ui.Cmds.new<Pick>()
+    let enter = Pick.Rows(.Rows(.Key { key: .Enter, mods: ui.Mods {} }))
+    let root = client.workspaces.Entry { name: "file", path: "file", is_folder: false }
+    let recent: Vec<str> = ["lib/file", "file"]
+    p.show([root.clone()], .Complete, recent)
+    assert p.on(enter.clone(), mut c) == .Some("lib/file")
+    let _ = p.on(.Search("file"), mut c)
+    p.show([root.clone()], .PartialLimited, recent)
+    assert p.on(enter.clone(), mut c) == .Some("file")
 }

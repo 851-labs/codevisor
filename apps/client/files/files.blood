@@ -237,7 +237,7 @@ fn Load.status(load: Load) -> str {
         .Loading(.Search(_), _) => "Searching…", .Loading(_, _) => "Loading…"
         .Failed(_, reason) => reason.clone(), .Offline(_, reason) => "Offline · $reason"
         .NoFolder => "No Folder", .Ready(.Complete) => "", .Ready(.Partial) => "Some folders unreadable"
-        .Ready(.Limited) => "Result limit reached", .Ready(.PartialLimited) => "Partial results · limit reached"
+        .Ready(.Limited) => "Result limit reached", .Ready(.PartialLimited) => "Folders skipped · limit reached"
     }
 }
 pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {

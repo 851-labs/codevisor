@@ -1,0 +1,23 @@
+namespace client.pages
+
+/// The device layout already checks machine and workspace. A checkout can move under the same workspace.
+@derive(std.Json) struct RecentFiles { root: Option<str> = .None, paths: Vec<str> = [] }
+
+fn RecentFiles.record(mut r: RecentFiles, file: str) -> bool {
+    let root = (r.root ?? return false).replace("\\", "/")
+    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
+    let path = file.replace("\\", "/")
+    if path.starts_with(prefix) { path = path[prefix.len()..].clone() }
+    if path.contains(":") { return false }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    if !r.paths.is_empty() && r.paths[0] == path { return false }
+    let next: Vec<str> = [path.clone()]
+    for old in r.paths {
+        if next.len() == 20 { break }
+        if old != path { next.push(old.clone()) }
+    }
+    r.paths = move next
+    true
+}

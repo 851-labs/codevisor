@@ -2,7 +2,12 @@
 namespace client.pages
 
 pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
-    if w.id != s.id || s.remote == w.tabs && w.main_chat == s.main_chat { return }
+    if w.id != s.id { return }
+    if w.root != s.recent_files.root {
+        s.recent_files = RecentFiles { root: w.root.clone() }
+        s.device.changed()
+    }
+    if s.remote == w.tabs && w.main_chat == s.main_chat { return }
     s.main_chat = w.main_chat.clone()
     let old = s.selected_id().to_owned()
     for before in s.remote {

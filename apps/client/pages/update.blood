@@ -149,11 +149,13 @@ priv fn State.on_content(
         if m is .Side(.Compose(.Mounted { field })) { cmds.focus(field) }
     }
     if m.changes_review() { s.device.changed() }
+    if m is .Editor(.Event(.Read(id, .Ok(.Open(_))))) && s.tabs[i].leaves[j].content is .Editor(e)
+        && e.initial_read(id) && s.recent_files.record(e.path()) { s.device.changed() }
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
         tab: tab.clone(), pane, msg
     } }) { mut c =>
-        s.tabs[i].leaves[j].content.on(move m, mut c)
+        s.tabs[i].leaves[j].content.on(move m, mut c, s.recent_files.paths)
     }
     let part = s.tabs[i].leaves[j].content
     let edited = part.has_edits()

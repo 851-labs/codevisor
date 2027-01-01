@@ -62,10 +62,25 @@ pub fn Picker.recover(mut s: Picker, why: client.workspaces.Recovery) {
     if why is .Missed || s.load is .Offline(_, _) { s.load = .Waiting(location(s.query)) }
 }
 
-fn Picker.show(mut s: Picker, move entries: Vec<client.workspaces.Entry>, coverage: client.workspaces.Coverage) {
+fn Picker.show(
+    mut s: Picker, move entries: Vec<client.workspaces.Entry>, coverage: client.workspaces.Coverage
+    recent: Vec<str> = []
+) {
     let items: Vec<kit.list.Item> = []
     let first = if entries.is_empty() { "" } else if entries[0].is_folder { "${entries[0].path}/" }
         else { entries[0].path.clone() }
+    if location(s.query) is .Directory(.None) && !recent.is_empty() {
+        items.push(kit.list.Item.header("//recent", "Recent"))
+        first = "/${recent[0]}"
+        let icon = icons().icon_for
+        for path in recent {
+            let slash = try std.text.rfind(path, "/")
+            let title = if slash is .Ok(i) { path[i + 1..].clone() } else { path.clone() }
+            let detail = if slash is .Ok(i) { path[0..i].clone() } else { "" }
+            let symbol = icon(title.clone(), .File).clone()
+            items.push(kit.list.Item { id: "/$path", title, detail, symbol })
+        }
+    }
     if !entries.is_empty() && location(s.query) is .Directory(.None) {
         items.push(kit.list.Item.header("", s.root))
     }
@@ -82,7 +97,7 @@ fn Picker.show(mut s: Picker, move entries: Vec<client.workspaces.Entry>, covera
     if !first.is_empty() { s.rows.select(first, 0) }
     s.load = .Ready(coverage)
 }
-pub fn Picker.on(mut s: Picker, move m: Pick, mut cmds: ui.Cmds<Pick>) -> Option<str> {
+pub fn Picker.on(mut s: Picker, move m: Pick, mut cmds: ui.Cmds<Pick>, recent: Vec<str> = []) -> Option<str> {
     match move m {
         .Mounted(id) => s.field = id
         .Search(query) => {
@@ -113,7 +128,7 @@ pub fn Picker.on(mut s: Picker, move m: Pick, mut cmds: ui.Cmds<Pick>) -> Option
         .Answer(.Listed(id, result)) => if s.accepts(id) {
             match move result {
                 .Ok(.NoFolder) => s.load = .NoFolder
-                .Ok(.Found(rows, coverage)) => s.show(move rows, coverage)
+                .Ok(.Found(rows, coverage)) => s.show(move rows, coverage, recent)
                 .Err(e) => s.load = if e is .Unreachable { .. } | .Interrupted { .. } {
                     .Offline(location(s.query), e.message())
                 } else { .Failed(location(s.query), e.message()) }
@@ -126,6 +141,7 @@ pub fn Picker.on(mut s: Picker, move m: Pick, mut cmds: ui.Cmds<Pick>) -> Option
             }
             if result is .Some(.Menu(_)) { s.menu(mut cmds) }
             if result is .Some(.Opened(id)) {
+                if id.starts_with("/") { return .Some(id[1..].clone()) }
                 if !id.ends_with("/") { return .Some(id.clone()) }
                 s.query = id.clone()
                 s.load = .Waiting(location(s.query))

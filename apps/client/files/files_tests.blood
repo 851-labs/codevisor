@@ -15,7 +15,7 @@ test "a late search cannot replace newer matches or hide either qualification" {
     assert s.status() == "Searching…"
     let entries: Vec<client.workspaces.Entry> = [client.workspaces.Entry { path: "src/abc", name: "abc" }]
     s.listed(core.RequestId.new(2), .Ok(.Found(entries, .PartialLimited)), 0)
-    assert s.status() == "Partial results · limit reached"
+    assert s.status() == "Folders skipped · limit reached"
     assert s.matches.ids() == ["src/abc"]
 }
 

@@ -71,7 +71,7 @@ pub fn State.symbol(s: State) -> kit.Symbol {
     icon.symbol()
 }
 /// A message for a part that the pane doesn't show any more is late, and nothing happens.
-pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<str> = []) -> Option<Out> {
     let old = std.mem.replace(mut s, .NewTab(client.new_tab.State.new()))
     match (move old, move m) {
         (.Side(part), .Side(m)) => {
@@ -92,7 +92,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         (.Picker(part), .Picker(m)) => {
             let result = cmds.scope({ (move m: client.files.Pick) -> Msg => .Picker(move m) }) { mut c =>
-                part.on(move m, mut c)
+                part.on(move m, mut c, recent)
             }
             let .Some(path) = move result else {
                 s = .Picker(move part)
