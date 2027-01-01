@@ -11,6 +11,8 @@ pub struct Patience {
     pub appearing_ms: i64 = 20_000
     /// How long a new version may say nothing.
     pub silence_ms: i64 = 60_000
+    /// How long it may say nothing while it reads all of its data.
+    pub checking_ms: i64 = 600_000
     pub poll_ms: i64 = 250
 }
 
@@ -210,9 +212,10 @@ priv fn Attempt.judge(
         .Failed => .Some(Event.NewVersionFailed { why: .Reported })
         .DamagedData => .Some(Event.NewVersionFailed { why: .DamagedData })
         .Closed => .None
-        .Waiting | .Starting => {
+        .Waiting | .Starting | .Checking => {
             if !Machine.is_running(report.process) { return .Some(Event.NewVersionEnded { why: .Crashed }) }
-            if is_silent { .Some(Event.NewVersionFailed { why: .Silent }) } else { .None }
+            let longest = if report.progress == .Checking { patience.checking_ms } else { patience.silence_ms }
+            if watch.silent_ms >= longest { .Some(Event.NewVersionFailed { why: .Silent }) } else { .None }
         }
     }
 }

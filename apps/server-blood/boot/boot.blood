@@ -112,7 +112,7 @@ priv fn open_data(given: Given, startup: Startup, status: str) -> Opened needs {
     server.storage.recover_interrupted_move(worktrees_root(given.places.home, given.env), storage_journal(given.places.data))?
     provide { Narrated(startup.clone(), status.clone()) } {
         adopt_former_layout(given.places, worktrees_root(given.places.home, given.env))?
-        match move try open_database(given) {
+        match move try open_database(given, startup) {
             .Ok(opened) => opened,
             .Err(failure) => {
                 if !upgrade_failed(status, given.boot_id) { let _ = try server.migrations.Watcher.upgraded(failed_startup(failure.message)) }
@@ -122,12 +122,13 @@ priv fn open_data(given: Given, startup: Startup, status: str) -> Opened needs {
     }
 }
 
-priv fn open_database(given: Given) -> Opened needs { server.app.AppHost, server.migrations.Watcher } fails { server.db.Failure } {
+priv fn open_database(given: Given, startup: Startup) -> Opened needs { server.app.AppHost, server.migrations.Watcher } fails { server.db.Failure } {
     let home = server.dbhome.open_home(given.places.database, server.dbhome.Ground.of_machine())
     let id = given.flags.get("serverId") ?? "machine-${machine_id(home.database)?}"
     let db = server.db.Database.open(home.database, id, server.db.Places { root: worktrees_root(given.places.home, given.env) })?
     errdefer server.db.Database.close(move db)
     db.configure()?
+    if startup.kept_copy(home.database) is .Some(kept) { check_data(mut db, kept, { done, total => startup.check(done, total) })? }
     let _ = server.migrations.migrate(mut db)?
     move_attachments(mut db, server.attachments.cabinet_in(given.places.data))?
     Opened { id, home, db: move db }

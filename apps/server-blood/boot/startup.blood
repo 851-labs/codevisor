@@ -25,19 +25,26 @@ pub fn Startup.work(startup: Startup, id: str, name: str, completed: f64, total:
     startup.tell(.Starting)
 }
 
+/// Reading a large database takes a while, and the guard waits longer for that.
+fn Startup.check(startup: Startup, completed: u64, total: u64) needs { server.app.AppHost } {
+    startup.work("check-data", "Checking your data", completed.to_f64(), total.to_f64())
+    startup.tell(.Checking)
+}
+
 pub fn Startup.fail(startup: Startup, thrown: server.thrown.Thrown) needs { server.app.AppHost } {
     startup.log("failed", ": ${thrown.message}")
-    startup.write(startup.told("failed").with_text("error", thrown.message))
-    startup.tell(if is_damage(thrown) { .DamagedData } else { .Failed })
+    // The Mac app reports for its server, and has to know whether the data is damaged.
+    startup.write(startup.told("failed").with_text("error", thrown.message).with_text("code", thrown.code() ?? ""))
+    startup.tell(if is_damage_code(thrown.code() ?? "") { .DamagedData } else { .Failed })
 }
 
 /// Somebody stopped the server. That says nothing about this version.
 pub fn Startup.stopped(startup: Startup) needs { server.app.AppHost } { if startup.stage != .Ready { startup.tell(.Closed) } }
 
-/// Whether an update waits for the report of this start.
+/// Whether an update waits to hear how this start goes, from this server or from its app.
 fn Startup.is_guarded(startup: Startup) -> bool { startup.first is .Some(_) }
 
-priv fn is_damage(thrown: server.thrown.Thrown) -> bool { thrown.is_code("SQLITE_CORRUPT") || thrown.is_code("SQLITE_NOTADB") }
+fn Startup.kept_copy(startup: Startup, database: str) -> Option<str> { if startup.first is .Some(first) { first.kept_copy(database) } else { .None } }
 
 priv fn Startup.tell(startup: Startup, progress: Progress) needs { server.app.AppHost } {
     if startup.first is .Some(first) { first.tell(progress, startup.elapsed_ms().to_u64()) }

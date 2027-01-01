@@ -1,0 +1,65 @@
+/// The server in this app opens the data, so it knows first whether that is damaged. The app passes on what it says,
+/// because the guard only hears the app. The real client does the same.
+namespace standin
+
+/// `server-startup.json`, as far as this app needs it.
+@derive(std.Json)
+pub struct ServerStart {
+    pub pid: i64 = 0
+    pub state: str = ""
+    pub code: str = ""
+    pub work: Option<Work> = .None
+}
+
+@derive(std.Json)
+pub struct Work { pub id: str }
+
+@derive(std.Eq, Copy)
+pub enum ServerState {
+    Starting
+    /// Reads all data once. The guard waits longer for that.
+    Checking
+    Ready
+    DamagedData
+    Failed
+}
+
+pub fn said_by_server(places: Places) -> str needs { std.sys.Fs } {
+    (try std.sys.Fs.read_text("${places.home}/.codevisor/data/server-startup.json")).ok() ?? ""
+}
+
+pub fn ServerStart.read(said: str) -> ServerStart {
+    (try std.json.decode<ServerStart>(said)).ok() ?? ServerStart {}
+}
+
+/// What the server of the old app said last is not about this version.
+fn ServerStart.state(start: ServerStart, is_ours: bool, is_new: bool) -> ServerState {
+    let is_checking = if start.work is .Some(work) { work.id == "check-data" } else { false }
+    match start.state {
+        "ready" if is_ours => .Ready
+        "starting" if is_checking => .Checking
+        "failed" if is_new && (start.code == "SQLITE_CORRUPT" || start.code == "SQLITE_NOTADB") => .DamagedData
+        "failed" if is_new => .Failed
+        _ => .Starting
+    }
+}
+
+/// Tells the guard about every step of the server. One that stands still gets no more time from it.
+pub fn await_server(
+    mut launch: FirstLaunch, places: Places, before: str
+) -> ServerState needs { Mac, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let last = before.clone()
+    loop {
+        let said = said_by_server(places)
+        let start = ServerStart.read(said)
+        let state = start.state(Mac.is_ours(start.pid) == 1, said != before)
+        match state {
+            .Starting | .Checking => if said != last {
+                launch.say(if state == .Checking { "checking" } else { "starting" }, places)?
+                last = said
+            }
+            .Ready | .DamagedData | .Failed => return state
+        }
+        std.time.sleep(std.time.millis(50))
+    }
+}

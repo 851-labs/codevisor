@@ -1,0 +1,31 @@
+/// Damages a database as a full disk, a bad one or a bug could.
+namespace standin
+
+@derive(std.Eq, Copy)
+pub enum Damage {
+    FirstPage
+    InTheMiddle
+    CutOff
+}
+
+priv const PAGE: u64 = 4096
+
+/// Nothing of it may be left in the journal, or the database would be whole again.
+pub fn damage(database: str, how: Damage) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for end in ["-wal", "-shm"] { let _ = try std.sys.Fs.remove("$database$end") }
+    std.sys.Fs.write(database, damaged(std.sys.Fs.read(database)?, how))?
+}
+
+fn damaged(move bytes: Vec<u8>, how: Damage) -> Vec<u8> {
+    let middle = bytes.len() / PAGE / 2 * PAGE
+    match how {
+        .FirstPage => overwrite(mut bytes, 0)
+        .InTheMiddle => overwrite(mut bytes, middle)
+        .CutOff => bytes.truncate(middle)
+    }
+    bytes
+}
+
+priv fn overwrite(mut bytes: Vec<u8>, at: u64) {
+    for index in at..std.num.min(at + PAGE, bytes.len()) { bytes[index] = 'x' }
+}

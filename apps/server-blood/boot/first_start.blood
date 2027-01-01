@@ -7,11 +7,12 @@ priv const RECORD: str = "update.json"
 priv const LONGEST_WAIT_MS: u64 = 30_000
 priv const LOOK_EVERY_MS: u64 = 50
 
-@derive(Copy, Eq) pub enum Progress { Starting, Healthy, Failed, DamagedData, Closed }
+@derive(Copy, Eq) pub enum Progress { Starting, Checking, Healthy, Failed, DamagedData, Closed }
 
-pub struct FirstStart { priv report: str, priv build: f64 }
+/// Without a `report` the Mac app reports for its server.
+pub struct FirstStart { priv report: Option<str>, priv build: f64, priv databases: Vec<server.values.Value> }
 
-/// Nothing, when no update waits for a report of this version. A Mac app reports for its server.
+/// Nothing, when this isn't the first start after an update, or somebody knows already that it works.
 pub fn first_start(places: Places, build: server.values.Value, is_app_owned: bool) -> Option<FirstStart> needs { server.app.AppHost } {
     let folder = update_folder(places.data, is_app_owned)
     let record = server.files.join(folder, RECORD)
@@ -20,8 +21,9 @@ pub fn first_start(places: Places, build: server.values.Value, is_app_owned: boo
     if change.number_of("new_build") != .Some(own) || is_over(change) { return .None }
     ask_guard(folder, "resume", record)
     await_last_copy(record)
-    if is_app_owned { return .None }
-    .Some(FirstStart { report: change.filled("report")?, build: own })
+    // The last copies have other names than the first ones.
+    let now = read_state(record) ?? change
+    .Some(FirstStart { report: if is_app_owned { .None } else { now.filled("report") }, build: own, databases: now.items_of("databases").to_vec() })
 }
 
 /// A server of the Mac app shares the folder that the app updates in. Another one may have a disk only for its data.
@@ -69,17 +71,28 @@ priv fn ask_guard(folder: str, what: str, record: str) needs { server.app.AppHos
 
 /// `step` grows with everything that got done. One that stands still means that nothing happens.
 pub fn FirstStart.tell(first: FirstStart, progress: Progress, step: u64) needs { server.app.AppHost } {
+    let .Some(path) = first.report else { return }
     let report = server.values.object()
         .with_real("build", first.build)
         .with_number("process", std.sys.Process.pid().to_u64())
         .with_text("progress", progress.name())
         .with_number("step", step)
-    if (try write_state(first.report, report)) is .Err(thrown) { std.sys.Stdio.eprintln("The report for the update could not be written: ${thrown.message}") }
+    if (try write_state(path, report)) is .Err(thrown) { std.sys.Stdio.eprintln("The report for the update could not be written: ${thrown.message}") }
+}
+
+/// The copy that comes back when this version damaged the database.
+fn FirstStart.kept_copy(first: FirstStart, database: str) -> Option<str> {
+    let name = server.files.name_of(database)
+    for kept in first.databases {
+        if server.files.name_of(kept.said("path")) == name && kept.is_on("existed") { return kept.filled("copy") }
+    }
+    .None
 }
 
 priv fn Progress.name(progress: Progress) -> str {
     match progress {
         .Starting => "starting",
+        .Checking => "checking",
         .Healthy => "healthy",
         .Failed => "failed",
         .DamagedData => "damaged_data",

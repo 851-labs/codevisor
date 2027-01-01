@@ -14,6 +14,7 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs"
+import { cp } from "node:fs/promises"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -43,6 +44,8 @@ const database = join(data, "codevisor-server.sqlite")
 const target = windows ? "windows-x64" : `${process.platform}-${process.arch}`
 const previous = windows ? join(data, "server-updates", `windows-${last}`) : installed + ".previous"
 const guard = join(update, windows ? "codevisor-update.exe" : "codevisor-update")
+const DAMAGES = ["the first page", "in the middle", "cut off"]
+const GARDENS = ["Garden", "Spring garden", "Summer garden", "Autumn garden"]
 let port
 let lastRelease
 
@@ -50,7 +53,11 @@ before(async () => {
   if (skip) return
   if (isService && existsSync(unitFile)) throw new Error("This machine has a Codevisor of its own")
   mkdirSync(data, { recursive: true })
-  cpSync(PUBLISHED_SERVER, installed, { recursive: true, verbatimSymlinks: true })
+  await cp(PUBLISHED_SERVER, installed, {
+    recursive: true,
+    dereference: windows,
+    verbatimSymlinks: !windows
+  })
   port = await freePort()
   startPublished()
   await answersAs(buildIn(PUBLISHED_SERVER))
@@ -103,24 +110,28 @@ test("somebody goes back, and keeps what the Blood server wrote", { skip }, asyn
   assert.equal(buildIn(current()), last)
 })
 
-test("what the old server wrote at its end comes back with the data", { skip }, async () => {
-  await publish(damagingServer(blood + 1))
-  const asked = Date.now()
-  await ask("/v1/update/apply?channel=stable", {})
-  if (!windows) await renameBeforeItEnds(blood + 1, "Garden", "Late harvest")
-  await becomes(blood + 1, (state) => state.restored?.why === "damaged_data")
-  await answersAs(last)
-  console.log(`Back after ${Date.now() - asked} ms`)
-  assert.equal(JSON.parse(recordText()).copies, "complete")
-  assert.equal(await hasProject(windows ? "Garden" : "Late harvest"), true)
-  assert.equal(await hasProject("Orchard"), true)
-})
+for (const [index, damage] of DAMAGES.entries()) {
+  const build = blood + 1 + index
+  test(`data that a version damages comes back: ${damage}`, { skip }, async () => {
+    await publish(damagingServer(build, damage))
+    const asked = Date.now()
+    await ask("/v1/update/apply?channel=stable", {})
+    if (!windows) await renameBeforeItEnds(build, GARDENS[index], GARDENS[index + 1])
+    await becomes(build, (state) => state.restored?.why === "damaged_data")
+    await answersAs(last)
+    console.log(`Back after ${Date.now() - asked} ms`)
+    assert.equal(JSON.parse(recordText()).copies, "complete")
+    assert.equal(await hasProject(GARDENS[windows ? 0 : index + 1]), true)
+    assert.equal(await hasProject("Orchard"), true)
+    assert.equal(stateOfData(), "ok")
+  })
+}
 
 test("a version that doesn't start gives its place back", { skip }, async () => {
-  await publish(brokenServer(blood + 2))
+  await publish(brokenServer(blood + 4))
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
-  await becomes(blood + 2, (state) => state.restored?.why === "crashed")
+  await becomes(blood + 4, (state) => state.restored?.why === "crashed")
   await answersAs(last)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
@@ -132,10 +143,10 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
 })
 
 test("the next version still gets in, and the old one goes after a week", { skip }, async () => {
-  await publish(serverLike(blood + 3))
+  await publish(serverLike(blood + 5))
   await ask("/v1/update/apply?channel=stable", {})
-  await answersAs(blood + 3)
-  await becomes(blood + 3, (state) => state === "healthy")
+  await answersAs(blood + 5)
+  await becomes(blood + 5, (state) => state === "healthy")
   assert.equal(await hasProject("Orchard"), true)
   assert.equal(buildIn(previous), last)
 
@@ -146,7 +157,7 @@ test("the next version still gets in, and the old one goes after a week", { skip
   assert.ok(!existsSync(previous), "The old version is still there")
   if (windows) assert.equal(buildIn(installed), buildIn(PUBLISHED_SERVER))
   assert.deepEqual(copies(), [])
-  assert.equal((await health()).buildNumber, blood + 3)
+  assert.equal((await health()).buildNumber, blood + 5)
 })
 
 async function publish(next) {
@@ -190,13 +201,14 @@ function brokenServer(build) {
   return folder
 }
 
-function damagingServer(build) {
+function damagingServer(build, kind) {
   const folder = serverLike(build)
   const damage = join(folder, "damage.mjs")
   cpSync(new URL("./scripts/damage.mjs", import.meta.url), damage)
   if (windows) {
     const main = join(folder, "apps/server/dist/main.js")
-    const words = `process.env.DAMAGED_DATABASE = ${JSON.stringify(database)}`
+    const given = JSON.stringify({ DAMAGED_DATABASE: database, DAMAGE: kind })
+    const words = `Object.assign(process.env, ${given})`
     const start = `${words}\nawait import(${JSON.stringify(pathToFileURL(damage).href)})\n`
     writeFileSync(main, start + readFileSync(main, "utf8"))
     return folder
@@ -206,7 +218,7 @@ function damagingServer(build) {
   const lines = [
     "#!/bin/sh",
     'folder="$(dirname "$0")"',
-    `DAMAGED_DATABASE="${database}" "$folder/node" "$folder/../damage.mjs"`,
+    `DAMAGED_DATABASE="${database}" DAMAGE="${kind}" "$folder/node" "$folder/../damage.mjs"`,
     'exec "$folder/real-server" "$@"'
   ]
   writeFileSync(program, `${lines.join("\n")}\n`)
@@ -229,6 +241,13 @@ async function renameBeforeItEnds(build, from, to) {
   } finally {
     process.kill(old, "SIGCONT")
   }
+}
+
+function stateOfData() {
+  const db = new DatabaseSync(database, { readOnly: true })
+  const { integrity_check: said } = db.prepare("pragma integrity_check").get()
+  db.close()
+  return said
 }
 
 function copies() {

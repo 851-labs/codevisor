@@ -1,0 +1,16 @@
+namespace standin
+
+priv fn heard(said: str, is_ours: bool, is_new: bool) -> ServerState { ServerStart.read(said).state(is_ours, is_new) }
+
+test "the server says whether the data is damaged" {
+    assert heard("{\"pid\":7,\"state\":\"ready\"}", true, true) == .Ready
+    assert heard("{\"pid\":7,\"state\":\"starting\",\"work\":{\"id\":\"check-data\",\"name\":\"\"}}", true, true) == .Checking
+    assert heard("{\"pid\":7,\"state\":\"failed\",\"code\":\"SQLITE_NOTADB\"}", false, true) == .DamagedData
+    assert heard("{\"pid\":7,\"state\":\"failed\",\"error\":\"No room\"}", false, true) == .Failed
+}
+
+test "what the old server said doesn't count" {
+    assert heard("{\"pid\":7,\"state\":\"ready\"}", false, false) == .Starting
+    assert heard("{\"pid\":7,\"state\":\"failed\",\"code\":\"SQLITE_CORRUPT\"}", false, false) == .Starting
+    assert heard("", false, false) == .Starting
+}

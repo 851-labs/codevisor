@@ -8,7 +8,7 @@ struct Trial {
     attempt: Attempt
 }
 
-const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, poll_ms: 20 }
+const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, checking_ms: 20_000, poll_ms: 20 }
 
 /// What a made-up version does after it started.
 @derive(Copy, std.Eq)
@@ -16,6 +16,8 @@ enum Act {
     Say { what: Progress }
     /// Opens no data until the guard has copied it.
     Wait
+    /// Reads its data for longer than it may be silent otherwise.
+    Read
     Idle
     End
     Damage
@@ -26,6 +28,7 @@ enum Act {
 priv const STARTS: Act = Act.Say { what: .Starting }
 const WORKS: Vec<Act> = [STARTS, Act.Say { what: .Healthy }, Act.Idle]
 const CRASHES: Vec<Act> = [STARTS, Act.End]
+priv const READS_LONG: Vec<Act> = [STARTS, Act.Read, Act.Say { what: .Healthy }, Act.Idle]
 priv const HANGS: Vec<Act> = [STARTS, Act.Idle]
 priv const ENDS_AT_ONCE: Vec<Act> = [Act.End]
 priv const SAYS_NOTHING: Vec<Act> = [Act.Idle]
@@ -55,6 +58,7 @@ priv fn shell_script(build: u64, does: Vec<Act>) -> str {
         lines.push(match does[step] {
             .Say { what } => "say '${std.json.encode(what)}' $step"
             .Wait => "say '${std.json.encode(Progress.Waiting)}' $step; while grep -qE '\"state\":(\"prepared\"|.\"keeping_data\")' \"$$root/update.json\"; do sleep 0.05; done"
+            .Read => "say '${std.json.encode(Progress.Checking)}' $step; sleep 4"
             .Idle => "while :; do sleep 0.2; done"
             .End => "exit 1"
             .Damage => "echo broken > \"$$root/data\"; echo stale > \"$$root/data-wal\""
@@ -76,6 +80,7 @@ priv fn node_script(build: u64, does: Vec<Act>) -> str {
         lines.push(match does[step] {
             .Say { what } => "say(${std.json.encode(what)}, $step)"
             .Wait => ""
+            .Read => "say(${std.json.encode(Progress.Checking)}, $step); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000)"
             .Idle => "setInterval(() => {}, 1000)"
             .End => "process.exit(1)"
             .Damage => "fs.writeFileSync(root + '/data', 'broken'); fs.writeFileSync(root + '/data-wal', 'stale')"
@@ -270,6 +275,14 @@ test "a version that crashes once gets another start" {
             assert end.state == .Healthy
             assert end.starts == "2 2"
         }
+    }
+}
+
+test "a version that reads a lot of data gets more time" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let end = outcome(READS_LONG, .Beside)?
+        assert end.state == .Healthy
+        assert end.starts == "2"
     }
 }
 

@@ -18,12 +18,13 @@ import { unsignedPrograms } from "./blood-app/sign.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
 
-function bundled(t) {
+function bundled(t, serverFolder = "server/darwin-arm64") {
   const root = mkdtempSync(join(tmpdir(), "blood-app-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const name of ["program", "updater", "AppIcon.icns", "Assets.car"])
     writeFileSync(join(root, name), name)
-  mkdirSync(join(root, "server/darwin-arm64/bin"), { recursive: true })
+  mkdirSync(join(root, serverFolder, "bin"), { recursive: true })
+  writeFileSync(join(root, serverFolder, "main.js"), "")
   const folder = join(root, "app")
   bundleApp({
     folder,
@@ -69,6 +70,10 @@ test("the server's agent finds everything where it was", onMac, (t) => {
   assert.ok(existsSync(join(contents, "Resources/server/darwin-arm64/bin")))
   for (const program of ["MacOS/Codevisor", "Helpers/codevisor-update"])
     assert.equal(statSync(join(contents, program)).mode & 0o777, 0o755)
+})
+
+test("an app without its server isn't packed", onMac, (t) => {
+  assert.throws(() => bundled(t, "server"), /There is no server for this Mac/)
 })
 
 test("every program of the server that has no signature of ours gets one", onMac, (t) => {

@@ -6,7 +6,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["standin_*"]
         macos: Link {
-            c_sources: ["native/permissions.m", "native/storage.m", "native/services.m", "native/window.m"]
+            c_sources: ["native/crashes.c", "native/permissions.m", "native/storage.m", "native/services.m", "native/window.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Werror"]
             frameworks: ["AppKit", "ApplicationServices", "AVFoundation", "CoreGraphics", "Foundation", "ScreenCaptureKit", "Security", "ServiceManagement", "UserNotifications"]
         }

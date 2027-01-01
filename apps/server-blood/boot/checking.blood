@@ -1,0 +1,39 @@
+/// Damage in the middle of a database shows only when somebody reads there, which can be weeks later. So the first start
+/// after an update reads everything once, while the old version and its data can still come back.
+namespace server.boot
+
+priv const TABLES: str = "select name from sqlite_schema where type = 'table' and rootpage > 0 order by rootpage"
+
+/// Damage that the `kept` copy has too is older than the update. Going back wouldn't help then, so this start goes on.
+/// `tell` hears how many tables are done, and of how many.
+fn check_data(mut db: server.db.Database, kept: str, tell: (u64, u64) -> ()) needs { server.sqlite.Engine, std.sys.Stdio } fails { server.db.Failure } {
+    let .Some(damage) = damage_in(mut db, tell)? else { return }
+    if !is_damaged(kept, tell) { fail server.db.Failure { message: "The database is damaged: $damage", code: "SQLITE_CORRUPT" } }
+    std.sys.Stdio.eprintln("The database was damaged before this update: $damage")
+}
+
+priv fn is_damaged(path: str, tell: (u64, u64) -> ()) -> bool needs { server.sqlite.Engine } {
+    let .Ok(db) = move try server.db.Database.open_to_read(path) else { return false }
+    defer server.db.Database.close(move db)
+    (try damage_in(mut db, tell)) is .Ok(.Some(_))
+}
+
+priv fn damage_in(mut db: server.db.Database, tell: (u64, u64) -> ()) -> Option<str> needs { server.sqlite.Engine } fails { server.db.Failure } {
+    match try first_damage(mut db, tell) {
+        .Ok(found) => found,
+        .Err(failure) => if is_damage_code(failure.code) { .Some(failure.message.clone()) } else { fail failure },
+    }
+}
+
+priv fn first_damage(mut db: server.db.Database, tell: (u64, u64) -> ()) -> Option<str> needs { server.sqlite.Engine } fails { server.db.Failure } {
+    let tables = db.texts(TABLES, [])?
+    for index in 0..tables.len() {
+        tell(index, tables.len())
+        let name = tables[index].replace("'", "''")
+        let said = db.text("pragma quick_check('$name')", [])? ?? "ok"
+        if said != "ok" { return .Some(said) }
+    }
+    .None
+}
+
+fn is_damage_code(code: str) -> bool { code == "SQLITE_CORRUPT" || code == "SQLITE_NOTADB" }

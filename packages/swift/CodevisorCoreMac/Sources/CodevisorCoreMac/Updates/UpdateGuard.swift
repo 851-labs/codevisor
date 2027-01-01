@@ -19,6 +19,7 @@ public struct UpdateGuard: Sendable {
 
   private static let feedElement = "codevisor:guarded"
   private static let serverAgent = "com.851labs.Codevisor.ServerAgent"
+  private static let announcedReturnKey = "CodevisorAnnouncedReturnFromBuild"
 
   private let application: URL
   private let home: URL
@@ -67,10 +68,24 @@ public struct UpdateGuard: Sendable {
   }
 
   public func rulesOut(_ build: Int) -> Bool {
-    guard let data = try? Data(contentsOf: recordURL),
-      let record = try? JSONDecoder().decode(Record.self, from: data)
+    guard let record = readRecord(), record.newBuild == build else { return false }
+    switch record.state {
+    case .cameBack, .restoreFailed: return true
+    case .other: return false
+    }
+  }
+
+  public func claimReturnNotice(defaults: UserDefaults = .standard) -> Bool {
+    guard let record = readRecord(), case let .cameBack(why) = record.state, why != "asked",
+      defaults.integer(forKey: Self.announcedReturnKey) != record.newBuild
     else { return false }
-    return record.newBuild == build && record.state.cameBack
+    defaults.set(record.newBuild, forKey: Self.announcedReturnKey)
+    return true
+  }
+
+  private func readRecord() -> Record? {
+    guard let data = try? Data(contentsOf: recordURL) else { return nil }
+    return try? JSONDecoder().decode(Record.self, from: data)
   }
 
   private var recordURL: URL { home.appendingPathComponent("update.json") }
@@ -143,24 +158,27 @@ private struct Plan: Encodable {
 
 private struct Record: Decodable {
   enum State: Decodable {
-    case cameBack
+    case cameBack(why: String)
+    case restoreFailed
     case other
 
-    var cameBack: Bool {
-      switch self {
-      case .cameBack: true
-      case .other: false
-      }
-    }
-
     private enum Name: String, CodingKey {
+      case reopening
       case restored
       case restoreFailed = "restore_failed"
     }
 
+    private struct Return: Decodable { let why: String }
+
     init(from decoder: any Decoder) throws {
-      let names = try? decoder.container(keyedBy: Name.self).allKeys
-      self = names?.isEmpty == false ? .cameBack : .other
+      guard let names = try? decoder.container(keyedBy: Name.self), let name = names.allKeys.first else {
+        self = .other
+        return
+      }
+      switch name {
+      case .reopening, .restored: self = .cameBack(why: try names.decode(Return.self, forKey: name).why)
+      case .restoreFailed: self = .restoreFailed
+      }
     }
   }
 

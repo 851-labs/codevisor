@@ -45,6 +45,8 @@ priv fn last_change(path: str) -> Option<i64> needs { std.sys.Fs } { .Some((try 
 fn KeptDatabase.forget(database: KeptDatabase) needs { Machine } {
     Machine.remove(database.copy)
     Machine.remove("${database.copy}$JOURNAL")
+    // The new version can have looked into the copy.
+    Machine.remove("${database.copy}$NOTES")
 }
 
 /// Puts a copy of the kept database in the place of the damaged one, which stays beside it. The kept one stays too:

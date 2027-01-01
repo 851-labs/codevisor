@@ -1,0 +1,17 @@
+namespace standin
+
+priv fn letters(bytes: [u8]) -> u64 {
+    let count: u64 = 0
+    for byte in bytes { if byte == 'x' { count += 1 } }
+    count
+}
+
+test "one page is overwritten, or the second half is gone" {
+    let whole: Vec<u8> = []
+    for _ in 0..5 * 4096 { whole.push(0) }
+    let first = damaged(whole.clone(), .FirstPage)
+    assert first.len() == whole.len() && letters(first) == 4096 && first[0] == 'x'
+    let middle = damaged(whole.clone(), .InTheMiddle)
+    assert letters(middle) == 4096 && middle[2 * 4096] == 'x' && middle[0] == 0
+    assert damaged(whole.clone(), .CutOff).len() == 2 * 4096
+}

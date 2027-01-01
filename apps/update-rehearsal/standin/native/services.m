@@ -1,6 +1,8 @@
 #import "answers.h"
 
 #import <ServiceManagement/ServiceManagement.h>
+#include <libproc.h>
+#include <signal.h>
 #include <sys/sysctl.h>
 
 static int64_t answerOf(SMAppService *service) {
@@ -22,6 +24,16 @@ int64_t standin_register_agent(const uint8_t *name, size_t length) {
         return error.code == kSMErrorLaunchDeniedByUser ? StandinRefused : error.code;
     }
     return answerOf(agent);
+}
+
+int64_t standin_is_ours(int64_t process) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    if (process <= 1 || proc_pidpath((pid_t)process, path, sizeof path) <= 0) return 0;
+    return [@(path) hasPrefix:[NSBundle.mainBundle.bundlePath stringByAppendingString:@"/"]];
+}
+
+void standin_end(int64_t process) {
+    if (standin_is_ours(process)) kill((pid_t)process, SIGKILL);
 }
 
 int64_t standin_build(void) {
