@@ -11,6 +11,7 @@ import {
 } from "node:fs"
 import { basename, dirname, join } from "node:path"
 
+import { giveBuildIdOf } from "./build-id.mjs"
 import { infoPlist } from "./identity.mjs"
 
 const repo = join(import.meta.dirname, "../../..")
@@ -49,8 +50,13 @@ export function bundleApp({ folder, program, updater, icons, server, libraries =
   for (const name of ["AppIcon.icns", "Assets.car"])
     copyFileSync(join(icons, name), join(resources, name))
   execFileSync("cp", ["-cRp", server, join(resources, "server")])
+  shareLocalNetworkPermission(program, join(resources, "server/darwin-arm64/bin/codevisor-server"))
   writeFileSync(join(contents, "PkgInfo"), "APPL????")
   writePlist(join(contents, "Info.plist"), infoPlist(about))
+}
+
+function shareLocalNetworkPermission(program, server) {
+  if (existsSync(server)) giveBuildIdOf(program, server)
 }
 
 function addProgram(from, to) {
