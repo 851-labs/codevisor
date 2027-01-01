@@ -304,3 +304,19 @@ test "a lost save acknowledgement leaves a matching disk version clean without a
     s.on(.Event(.Read(id, .Ok(.Open(move disk)))), mut c)
     assert s.sync is .Current && s.version == "next" && !s.has_edits()
 }
+
+test "a recovered local draft and a newer disk version stay separate until the user chooses" {
+    let s = State.new("file.ts")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(11)
+    let draft = client.workspaces.FileDraft { original: "saved", version: "old", text: "mine" }
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Recovered(id, .Ok(.Some(move draft)))), mut c)
+    assert s.sync is .CheckDisk(.Resume) && s.buffer.to_str() == "mine" && s.has_edits()
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("theirs"))))), mut c)
+    assert s.sync is .Conflict(d) && d.content == "theirs"
+    assert s.buffer.to_str() == "mine" && s.original == "saved"
+    s.on(.Adopt, mut c)
+    assert s.buffer.to_str() == "theirs" && s.backup is .Due && !s.has_edits()
+}

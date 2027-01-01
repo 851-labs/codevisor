@@ -1,0 +1,31 @@
+namespace client.checkout
+
+/// The machine and the recovery folder have separate workers so a stalled connection cannot delay a local edit.
+pub struct DocumentLines {
+    pub requests: std.sync.Mutex<client.calls.Line<DocumentQuestion, client.workspaces.DocumentEvent>>
+    pub drafts: worker.ClientEnd<DraftJob, client.workspaces.DocumentEvent>
+    priv server: std.sync.Channel<worker.WorkerEnd<client.calls.Job<DocumentQuestion>, client.workspaces.DocumentEvent>>
+    priv local: std.sync.Channel<worker.WorkerEnd<DraftJob, client.workspaces.DocumentEvent>>
+}
+pub fn DocumentLines.open() -> DocumentLines {
+    let (requests, server) = client.calls.Line.open<DocumentQuestion, client.workspaces.DocumentEvent>()
+    let (drafts, local) = worker.open<DraftJob, client.workspaces.DocumentEvent>()
+    DocumentLines { requests: std.sync.Mutex.new(move requests), drafts, server, local }
+}
+pub fn DocumentLines.run(l: DocumentLines, profile: str)
+    needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Fs } {
+    scope {
+        let drafts = fork { run_drafts(l.local, profile) }
+        defer std.tasks.Task.cancel(move drafts)
+        client.calls.run_worker<DocumentQuestion, client.workspaces.DocumentEvent>(l.server)
+    }
+}
+pub fn DocumentLines.flush(l: DocumentLines, deadline: u64) needs { std.sys.Clock } {
+    let _ = l.drafts.flush(deadline, { id => .Flush(id) })
+    let _ = l.requests.with { mut line => line.flush(deadline) }
+}
+pub fn DocumentLines.close(move l: DocumentLines) {
+    let DocumentLines { requests, drafts, server, local } = move l
+    drafts.close(move local)
+    client.calls.Line.close(std.sync.Mutex.into_inner(move requests), move server)
+}

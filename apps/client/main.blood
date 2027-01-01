@@ -98,7 +98,7 @@ pub fn main() -> u8 {
                     pane_sync.live.Live(workers.layouts)
                     bot_server.Live(workers.bots)
                     checkout.LiveReview(workers.review)
-                    checkout.LiveDocuments(workers.documents)
+                    checkout.LiveDocuments(workers.documents.drafts, workers.documents.requests)
                     checkout.LiveFiles(workers.files, workers.transfers)
                     mac_viewer.live.Live(workers.mac)
                     simulators.live.Live(workers.devices)

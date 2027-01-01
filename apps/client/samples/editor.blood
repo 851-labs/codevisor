@@ -7,6 +7,9 @@ priv enum DocumentsQuestion {
 priv struct DocumentsQueue { serial: u64 = 0, pending: Vec<DocumentsQuestion> = [] }
 pub layer Documents: client.workspaces.Documents {
     let queue: std.sync.Mutex<DocumentsQueue> = std.sync.Mutex.new(DocumentsQueue {})
+    fn recover(machine: client.workspaces.MachineId, root: Option<str>, path: str) -> Option<core.RequestId> { .None }
+    fn keep(machine: client.workspaces.MachineId, root: Option<str>, path: str,
+        draft: Option<client.workspaces.FileDraft>) -> Option<core.RequestId> { .None }
     fn read(machine: client.workspaces.MachineId, root: Option<str>,
         path: str, version: Option<str>) -> core.RequestId {
         queue.with { mut q =>
