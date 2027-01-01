@@ -55,10 +55,14 @@ public struct SandboxTarget: Equatable, Hashable, Sendable, Identifiable {
 
   func unavailableMessage(_ availability: SandboxProfileAvailability?) -> String? {
     switch availability {
-    case let .unavailable(reason): return "\(profileName) can't start. \(reason)."
-    case let .full(reason): return "\(profileName) is full. \(reason)."
+    case let .unavailable(reason): return "\(profileName) can't start. \(Self.sentence(reason))"
+    case let .full(reason): return "\(profileName) is full. \(Self.sentence(reason))"
     case .checking, .available, nil: return nil
     }
+  }
+
+  private static func sentence(_ reason: String) -> String {
+    reason.hasSuffix(".") ? reason : "\(reason)."
   }
 
   var unreachableHostMessage: String {
