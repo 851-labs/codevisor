@@ -28,6 +28,33 @@ Switching projects on one machine keeps uploads. Switching machines re-uploads s
 
 Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerAttachmentRetargetTests.swift), [ComposerMachineSelectionPersistence](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerMachineSelectionPersistenceTests.swift), [ComposerPromptHistory](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerPromptHistoryTests.swift).
 
+## Left
+
+- [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and a real input method, including Return to confirm text.
+- [ ] (S) Let a long message grow and scroll as I type. Keep focus when I paste, undo, redo or insert a line with Shift or Option and Return.
+- [ ] (L) Reopen each chat, side chat and New Chat with its own unsent text, files, project, machine, model, mode and goal edit. Keep a refused draft and clear only the one I sent. This waits for client-feed.
+- [ ] (M) Bring my Swift drafts across once, including older attachments stored in the database. Leave newer drafts alone and never bring back one I cleared. This waits for client-feed.
+- [ ] (M) Send with Return, queue with the primary modifier and Return, or stop the running answer without losing the next message. Check all three with a busy agent.
+- [ ] (S) Distinguish an empty message from a send in progress, a missing model, a connection in progress and a sandbox that is being checked, full or unavailable.
+- [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
+- [ ] (M) Keep the model, effort, mode, usage, attach and send controls reachable in a narrow split. Match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
+- [ ] (M) Switch harnesses and accounts without losing my selections. Keep effort per model and mode where supported, undo a rejected pick and carry the confirmed choices into the first chat.
+- [ ] (M) Remember my New Chat defaults on each machine, including Swift’s saved choices. Opening a draft must leave my defaults and any newer settings intact. This waits for client-settings.
+- [ ] (S) Search grouped models and parameters by keyboard, pick Default and get back to my text. Distinguish loading, unavailable, no models, no matches and a required choice.
+- [ ] (M) Pin favorite models, keep my existing favorites and find them after relaunch. This waits for client-settings.
+- [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
+- [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
+- [ ] (M) Follow the usage ring as the conversation grows and see current context and account limits without reopening the chat.
+- [ ] (S) Recall earlier prompts with Up and Down at the ends of the field. Skip duplicates, blanks, events and external resources, leave attachments and goal edits alone and return to an empty field.
+- [ ] (M) Attach photos and files from the system chooser, clipboard or desktop. See thumbnails and progress, retry or remove failures and send files with or without a message in chat, New Chat and bot panes.
+- [ ] (M) Preview an uploaded file even after the local copy is gone. Keep uploads when switching projects on one machine and ignore old completions when moving files to another machine.
+- [ ] (S) Add a selection with the primary modifier and L, copy and paste the quote with its source intact and click back to the original passage.
+- [ ] (S) Find commands and skills with / and $ at a word boundary. Check exact and prefix matches, arrow navigation, Tab, Return and Escape. Make it clear whether Return runs an action or inserts a skill, and leave ordinary text and selections intact.
+- [ ] (S) Use /plan, /goal, /persistent, /compact and /fork only where supported. Restore my previous effort, keep a side chat from forking and keep commands out of bot chats.
+- [ ] (S) Move focus with Tab and Shift-Tab without disturbing a selection. Reach every control by keyboard and hear its name, availability and progress with a screen reader.
+- [ ] (S) Hide the field when I open read-only history.
+- [ ] (M) Edit or cancel a queued message separately from my current draft, goal or answer. This waits for client-foundation.
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Composer` — [ComposerCard.swift](../../../apps/macos/Codevisor/Features/Composer/ComposerCard.swift), [ComposerSendAvailability.swift](../../../apps/macos/Codevisor/Features/Composer/ComposerSendAvailability.swift), [ChatInputEditor.swift](../../../apps/macos/Codevisor/Features/Composer/ChatInputEditor.swift), [SubmittingTextView.swift](../../../apps/macos/Codevisor/Features/Composer/SubmittingTextView.swift)
