@@ -92,6 +92,9 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
         "cache-prompt-prefixes-between-runs" | "show-fan-speed-in-the-menu-bar" => turn(
             "work", ["I’ll read the code around it first."], .Running(.Working("Run the tests"))
         )
+        "chart-token-spend-per-model" => turn("work", [
+            "See the [guide](https://example.org/guide), [README](README.md) or [report](https://example.invalid)."
+        ], .Ended { seconds: 12 })
         "fix-search-for-flag-emoji" => turn(
             "work", ["Flags are two letters each. I can match the letters, or the names of the countries."]
             .Running(.WaitingForAnswer)

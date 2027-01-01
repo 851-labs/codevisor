@@ -1,0 +1,42 @@
+namespace client.links.live
+
+pub struct Job {
+    priv id: core.RequestId
+    priv url: str
+}
+pub layer Live(line: view worker.ClientEnd<Job, client.links.Answer>): client.links.Browser {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn open(url: str) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        line.send(Job { id, url: url.clone() }, { j => .Failed(j.id) })
+        id
+    }
+    fn take_events() -> Vec<client.links.Answer> { line.take_events() }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.links.Answer>>) needs { worker.Wake, std.sys.Process } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while line.next() is .Some(job) {
+        let result: client.links.Answer = if open_browser(job.url) { .Opened(job.id) } else { .Failed(job.id) }
+        line.post(result)
+    }
+}
+priv fn open_browser(url: str) -> bool needs { std.sys.Process } {
+    let low = std.text.lower(url)
+    if !low.starts_with("https://") && !low.starts_with("http://") { return false }
+    let command = match std.os.target_os() {
+        1 => std.sys.command("/usr/bin/open")
+        2 => {
+            let c = std.sys.command("rundll32.exe")
+            c.args.push("url.dll,FileProtocolHandler")
+            c
+        }
+        _ => std.sys.command("xdg-open")
+    }
+    command.args.push(url.clone())
+    match try std.sys.Process.run_status(command) {
+        .Ok(o) => o.status is .Code(0)
+        .Err(_) => false
+    }
+}

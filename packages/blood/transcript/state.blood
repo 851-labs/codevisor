@@ -8,6 +8,8 @@ pub struct State {
     pub bottom: f32 = 0.0
     /// Whether answers offer to be read aloud.
     pub can_speak: bool = true
+    /// Whether this host has an embedded browser.
+    pub has_browser_tab: bool = true
     pub page: PageStyle = PageStyle {}
     /// Whether a button goes back to the end once that is out of sight.
     pub has_scroll_to_end_button: bool = true

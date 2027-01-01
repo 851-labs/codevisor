@@ -4,6 +4,8 @@ namespace kit.markdown
 
 /// The app grants a few of each, so whoever writes the text can't fill these maps.
 pub struct Assets {
+    /// Pass paths to a workspace editor which checks access. Never open them on this computer.
+    pub workspace_files: bool = false
     /// The text of each granted file, by its path.
     pub files: Map<str, str> = Map.new()
     /// The images that can be shown.
@@ -38,9 +40,26 @@ pub fn Assets.link_target(a: Assets, link: str) -> Option<Target> {
     if a.images.get_cloned(link) is .Some(image) { return .Some(.Image(image.source)) }
     if note_number(link) is .Some(n) { return .Some(.Note(n)) }
     if kit.is_web_url(link) { return .Some(.Web(link.clone())) }
+    if a.workspace_files && workspace_path(link) is .Some(path) { return .Some(.File(path)) }
     let folder = a.video_folder ?? return .None
     if video_path(link, folder) is .Some(path) { .Some(.Video(path)) } else { .None }
 }
+/// Decode once, before checking for disguised schemes, network shares or parent directories.
+/// The editor checks absolute paths against the root of the workspace on its machine.
+priv fn workspace_path(link: str) -> Option<str> {
+    let path = ""
+    if link.starts_with("file://") && !link.starts_with("file:///") { return .None }
+    std.enc.push_percent_decode_lossy(mut path, link.strip_prefix("file://") ?? link.clone())
+    if path.starts_with("#") || path.starts_with("?") || path.contains("\\") { return .None }
+    for c in path.chars() { if std.text.is_term_hazard(c) { return .None } }
+    let file = path.strip_prefix("./") ?? path.clone()
+    if file.starts_with("//") || file.contains(":") { return .None }
+    let rest = file.strip_prefix("/") ?? file.clone()
+    if rest.is_empty() { return .None }
+    for part in rest.split("/") { if part.is_empty() || part == ".." || part == "." { return .None } }
+    .Some(move file)
+}
+
 /// The whole path of the video on this Mac that `link` names, which may be from `folder`.
 priv fn video_path(link: str, folder: str) -> Option<str> {
     let path = ""
@@ -201,4 +220,15 @@ test "a link nobody granted is plain words, and an image keeps room for its icon
     }
     assert links == [1, 2]
     assert d.piece_text(d.pieces[1]) == "End"
+}
+
+test "only a workspace editor receives file links, with one round of decoding" {
+    let a = Assets { workspace_files: true }
+    assert a.link_target("./src/a%20b.ts") == .Some(Target.File("src/a b.ts"))
+    assert a.link_target("file:///project/main") == .Some(Target.File("/project/main"))
+    assert a.link_target("https://example.org") is .Some(.Web(_))
+    for link in [
+        "", "#heading", "//host/share", "file://host/share", "%2F%2Fhost/share", "src/%2e%2e/key",
+        "javascript%3Aalert(1)", "data:text/html,test", "asset:x", "document:key", "a%00b", "a%5Cb"
+    ] { assert a.link_target(link) is .None }
 }
