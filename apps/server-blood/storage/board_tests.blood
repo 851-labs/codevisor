@@ -1,0 +1,43 @@
+namespace server.storage
+
+priv fn example_move() -> Record { Record { disk: "test", name: "test", destination: "next", previous: "old" } }
+
+test "cancelling wins against a pending switch and waits only for that copy" {
+    provide { std.sys.Host } {
+        let board = Board.new()
+        defer Board.release(move board)
+        assert board.claim(example_move(), false)
+        board.note_total(100)
+        board.note_copied(30)
+        let .Wait { ticket } = board.cancel() else { assert false; return }
+        assert !board.start_switch()
+        assert board.waiting(ticket)
+        assert board.phase().wire() is .Some(shown) && shown.is_text("state", "copying")
+        board.finish(.None)
+        assert board.claim(example_move(), false)
+        assert board.cancel() is .Wait { .. }
+        assert !board.waiting(ticket)
+    }
+}
+
+test "switching and cleanup reject cancellation and a failed launch releases ownership" {
+    provide { std.sys.Host } {
+        let board = Board.new()
+        defer Board.release(move board)
+        assert board.claim(example_move(), false)
+        board.launch_failed()
+        assert board.phase() is .Failed { .. }
+        assert board.claim(example_move(), false)
+        assert board.start_switch()
+        assert board.holds_chats()
+        assert board.cancel() is .TooLate
+        assert !board.is_cancelled()
+        board.clean(example_move())
+        assert !board.holds_chats()
+        assert board.cancel() is .TooLate
+        board.finish(.None)
+        assert board.cancel() is .Nothing
+        assert board.claim(example_move(), true)
+        assert board.cancel() is .TooLate
+    }
+}

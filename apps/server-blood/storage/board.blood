@@ -1,17 +1,21 @@
 namespace server.storage
 
-pub linear struct Board { priv state: std.sync.Shared<std.sync.Mutex<State>> }
+pub linear struct Board { priv state: std.sync.Shared<std.sync.Mutex<Phase>> }
 
-struct State { phase: Phase, is_running: bool, is_cancelled: bool }
+struct Progress { record: Record, copied: u64 = 0, total: u64 = 0 }
 
 enum Phase {
-    Idle { failure: Option<str> },
-    Copying { record: Record, copied: u64, total: u64 },
+    Idle,
+    Failed { reason: str },
+    Copying { progress: Progress },
+    Cancelling { progress: Progress, ticket: str },
     Switching { record: Record },
     Cleaning { record: Record },
 }
 
-pub fn Board.new() -> Board { Board { state: std.sync.Shared.new_mutex(State { phase: .Idle(.None), is_running: false, is_cancelled: false }) } }
+enum Cancellation { Nothing, Wait { ticket: str }, TooLate }
+
+pub fn Board.new() -> Board { Board { state: std.sync.Shared.new_mutex(Phase.Idle) } }
 
 pub fn Board.share(board: Board) -> Board { Board { state: board.state.share() } }
 
@@ -20,51 +24,94 @@ pub fn Board.release(move board: Board) {
     std.sync.Shared.release_mutex(move state)
 }
 
-pub fn Board.holds_chats(board: Board) -> bool { board.state.with_mutex({ mut state => state.phase is .Switching { .. } }) }
+pub fn Board.holds_chats(board: Board) -> bool { board.state.with_mutex({ mut phase => phase is .Switching { .. } }) }
 
-fn Board.phase(board: Board) -> Phase { board.state.with_mutex({ mut state => state.phase.clone() }) }
+fn Board.phase(board: Board) -> Phase { board.state.with_mutex({ mut phase => phase.clone() }) }
 
-fn Board.claim(board: Board, record: Record) -> bool {
-    board.state.with_mutex({ mut state =>
-        if state.is_running { return false }
-        state.phase = Phase.Copying { record: record.clone(), copied: 0, total: 0 }
-        state.is_running = true
-        state.is_cancelled = false
+fn Board.claim(board: Board, record: Record, arrived: bool) -> bool {
+    board.state.with_mutex({ mut phase =>
+        match phase {
+            .Idle | .Failed { .. } => {
+                if arrived { phase = .Cleaning { record: record.clone() } }
+                else { phase = .Copying { progress: Progress { record: record.clone() } } }
+                true
+            },
+            .Copying { .. } | .Cancelling { .. } | .Switching { .. } | .Cleaning { .. } => false,
+        }
+    })
+}
+
+fn Board.start_switch(board: Board) -> bool {
+    board.state.with_mutex({ mut phase =>
+        let .Copying { progress } = phase else { return false }
+        phase = .Switching { record: progress.record.clone() }
         true
     })
 }
 
-fn Board.enter(board: Board, phase: Phase) { board.state.with_mutex({ mut state => { state.phase = phase.clone() } }) }
+fn Board.clean(board: Board, record: Record) {
+    board.state.with_mutex({ mut phase => { phase = .Cleaning { record: record.clone() } } })
+}
 
 fn Board.finish(board: Board, failure: Option<str>) {
-    board.state.with_mutex({ mut state =>
-        state.phase = Phase.Idle { failure: failure.clone() }
-        state.is_running = false
+    board.state.with_mutex({ mut phase =>
+        if phase is .Cancelling { .. } { phase = .Idle }
+        else if failure is .Some(reason) { phase = .Failed { reason: reason.clone() } }
+        else { phase = .Idle }
     })
 }
 
-fn Board.note_total(board: Board, bytes: u64) { board.state.with_mutex({ mut state => { if state.phase is .Copying { record, copied, total } { state.phase = Phase.Copying { record: record.clone(), copied: copied, total: bytes } } } }) }
+fn Board.note_total(board: Board, bytes: u64) {
+    board.state.with_mutex({ mut phase =>
+        if phase is .Copying { progress } {
+            let next = progress.clone()
+            next.total = bytes
+            phase = .Copying { progress: next }
+        }
+    })
+}
 
 fn Board.note_copied(board: Board, bytes: u64) {
-    board.state.with_mutex({ mut state =>
-        if state.phase is .Copying { record, copied, total } { state.phase = Phase.Copying { record: record.clone(), copied: std.num.min(bytes, total), total: total } }
+    board.state.with_mutex({ mut phase =>
+        if phase is .Copying { progress } {
+            let next = progress.clone()
+            next.copied = std.num.min(bytes, progress.total)
+            phase = .Copying { progress: next }
+        }
     })
 }
 
-fn Board.cancel(board: Board) { board.state.with_mutex({ mut state => { state.is_cancelled = true } }) }
+fn Board.cancel(board: Board) -> Cancellation needs { std.sys.Random } {
+    board.state.with_mutex({ mut phase =>
+        match phase {
+            .Idle | .Failed { .. } => Cancellation.Nothing,
+            .Switching { .. } | .Cleaning { .. } => .TooLate,
+            .Cancelling { ticket, .. } => .Wait { ticket: ticket.clone() },
+            .Copying { progress } => {
+                let ticket = server.db.new_id()
+                phase = .Cancelling { progress: progress.clone(), ticket: ticket.clone() }
+                .Wait { ticket }
+            },
+        }
+    })
+}
 
-fn Board.is_cancelled(board: Board) -> bool { board.state.with_mutex({ mut state => state.is_cancelled }) }
+fn Board.is_cancelled(board: Board) -> bool { board.state.with_mutex({ mut phase => phase is .Cancelling { .. } }) }
 
-fn Board.is_running(board: Board) -> bool { board.state.with_mutex({ mut state => state.is_running }) }
+fn Board.waiting(board: Board, expected: str) -> bool {
+    board.state.with_mutex({ mut phase => phase is .Cancelling { ticket, .. } && ticket == expected })
+}
 
 fn Phase.wire(phase: Phase) -> Option<server.values.Value> {
     match phase {
-        .Idle(_) => .None,
-        .Copying { record, copied, total } => .Some(move_shown("copying", record, copied, total)),
+        .Idle | .Failed { .. } => .None,
+        .Copying { progress } | .Cancelling { progress, .. } => .Some(move_shown("copying", progress.record, progress.copied, progress.total)),
         .Switching { record } => .Some(move_shown("switching", record, 0, 0)),
         .Cleaning { record } => .Some(move_shown("cleaning", record, 0, 0)),
     }
 }
+
+pub fn Board.launch_failed(board: Board) { board.finish(.Some("Couldn’t start moving your files. Try again.")) }
 
 priv fn move_shown(state: str, record: Record, copied: u64, total: u64) -> server.values.Value {
     server.values.object().with_text("state", state).with_text("diskId", record.disk).with_number("copiedBytes", copied).with_number("totalBytes", total)

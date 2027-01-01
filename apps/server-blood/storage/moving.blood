@@ -14,7 +14,7 @@ pub fn storage_state(app: server.app.App) -> server.values.Value needs { server.
         .with_flag("connected", place.is_connected)
         .with("disks", server.values.list([disk.wire() for disk in disks]))
         .with_some("move", phase.wire())
-    if phase is .Idle { failure } { shown.with_some_text("failure", failure) } else { shown }
+    if phase is .Failed { reason } { shown.with_text("failure", reason) } else { shown }
 }
 
 pub fn start_move(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused } {
@@ -30,26 +30,26 @@ pub fn start_move(app: server.app.App, id: str) needs { server.app.AppHost } fai
     if disk.id != HOME && !is_free_for_storage(disk.folder, root) { fail server.http.refused(409, "“${disk.name}” already has a folder named “codevisor”.") }
 
     let record = Record { disk: disk.id.clone(), name: disk.name.clone(), destination: disk.folder.clone(), previous: previous_folder(root) }
-    if !app.storage.claim(record) { fail server.http.refused(409, "Your files are already moving.") }
+    if !app.storage.claim(record, false) { fail server.http.refused(409, "Your files are already moving.") }
     app.later(.MoveFiles, record.wire())
 }
 
 pub fn cancel_move(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
-    match app.storage.phase() {
-        .Switching { .. } | .Cleaning { .. } => fail server.http.refused(409, "Your files are almost done moving, so this can’t be cancelled."),
-        .Idle(_) => return,
-        .Copying { .. } => app.storage.cancel(),
+    let ticket = match app.storage.cancel() {
+        .Nothing => return,
+        .TooLate => fail server.http.refused(409, "Your files are almost done moving, so this can’t be cancelled."),
+        .Wait { ticket } => ticket.clone(),
     }
-    while app.storage.is_running() && !app.is_closing() { std.sys.Clock.sleep(std.time.millis(WAIT_LOOK_MS)) }
+    while app.storage.waiting(ticket) && !app.is_closing() { std.sys.Clock.sleep(std.time.millis(WAIT_LOOK_MS)) }
 }
 
 pub fn resume_move(app: server.app.App) needs { server.app.AppHost } {
     let .Some(record) = saved_record(app) else { return }
-    if app.storage.claim(record) { app.later(.MoveFiles, record.wire()) }
+    if app.storage.claim(record, has_arrived(app, record)) { app.later(.MoveFiles, record.wire()) }
 }
 
 pub fn move_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
-    let .Some(record) = record_in(about) else { return }
+    let .Some(record) = record_in(about) else { return app.storage.launch_failed() }
     if has_arrived(app, record) { return clean_up(app, record) }
     let .Err(problem) = try move_files(app, record) else { return clean_up(app, record) }
     if app.is_closing() && !app.storage.is_cancelled() { return }
@@ -110,7 +110,7 @@ priv fn wait_until_quiet(app: server.app.App) needs { server.app.AppHost } fails
 }
 
 priv fn switch_over(app: server.app.App, record: Record, trust_before: f64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    app.storage.enter(.Switching { record: record.clone() })
+    if !app.storage.start_switch() { fail stopped() }
     let from = files_folder(app)
     let switched = try switch_while_paused(app, record, trust_before)
     let told = server.values.object()
@@ -132,7 +132,7 @@ priv fn switch_while_paused(app: server.app.App, record: Record, trust_before: f
 }
 
 priv fn clean_up(app: server.app.App, record: Record) needs { server.app.AppHost } {
-    app.storage.enter(.Cleaning { record: record.clone() })
+    app.storage.clean(record)
     match try remove_previous(app, record.previous) {
         .Ok(is_done) => {
             if is_done { forget_record(app) }
