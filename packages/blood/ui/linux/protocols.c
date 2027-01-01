@@ -1,0 +1,11 @@
+// The tables of the Wayland protocols, which protocols/generate.sh makes.
+#include "protocols/xdg-shell.inc"
+#include "protocols/viewporter.inc"
+#include "protocols/tablet-v2.inc"
+#include "protocols/fractional-scale-v1.inc"
+#include "protocols/cursor-shape-v1.inc"
+#include "protocols/xdg-activation-v1.inc"
+#include "protocols/xdg-decoration-unstable-v1.inc"
+#include "protocols/text-input-unstable-v3.inc"
+#include "protocols/primary-selection-unstable-v1.inc"
+#include "protocols/pointer-gestures-unstable-v1.inc"

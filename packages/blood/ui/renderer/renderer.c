@@ -1043,7 +1043,7 @@ static bool extent_ok(const UiRenderer *r, UiExtent e) {
 
 bool ui_renderer_resize(UiRenderer *r, UiExtent extent) {
     if (!r || !extent_ok(r, extent)) return false;
-    if (extent.width_px != r->extent.width_px || extent.height_px != r->extent.height_px) r->configured = false;
+    if (extent.width_px != r->extent.width_px || extent.height_px != r->extent.height_px || extent.margin_px != r->extent.margin_px) r->configured = false;
     r->extent = extent;
     r->width = (float)extent.width_px / extent.scale;
     r->height = (float)extent.height_px / extent.scale;

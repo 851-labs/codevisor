@@ -1,5 +1,5 @@
 // The clipboard, what other apps drag here or get from us, and menus and dialogs of the system.
-#include "host.h"
+#include "desktop.h"
 #include <string.h>
 
 // For tests: a board of the app alone, so that they never touch the person's clipboard.
@@ -34,7 +34,14 @@ uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
     BORROW(w, host);
     if (!w) return 0;
     pthread_mutex_lock(&mu);
-    uint64_t n = board.which == BOARD_PRIVATE ? board.len : 0u;
+    // The app asks for the length first and then for the text, which is the same one.
+    if (board.which == BOARD_OF_SYSTEM && w->desktop && !(out && cap)) {
+        free(board.text);
+        board.len = 0u;
+        board.text = w->desktop->read(NULL, &board.len);
+        board.len = board.text ? ui_utf8_clamp(board.text, board.len, board.len) : 0u;
+    }
+    uint64_t n = board.len;
     if (out && cap) {
         if (n > cap) n = 0u;
         if (n) memcpy(out, board.text, n);
@@ -46,7 +53,7 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
     BORROW(w, host);
     if (!w || (len && !text) || ui_utf8_clamp(text, len, len) != len) return 0;
     pthread_mutex_lock(&mu);
-    const bool kept = board.which == BOARD_PRIVATE && keep(text, len);
+    const bool kept = board.which == BOARD_PRIVATE ? keep(text, len) : w->desktop && w->desktop->write(text, len);
     pthread_mutex_unlock(&mu);
     return kept;
 }

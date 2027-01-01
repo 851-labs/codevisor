@@ -39,7 +39,7 @@ void ui_canvas_destroy(UiCanvas *c) {
 }
 
 bool ui_canvas_resize(UiCanvas *c, UiExtent extent) {
-    if (extent.width_px == c->extent.width_px && extent.height_px == c->extent.height_px && extent.scale == c->extent.scale) return true;
+    if (extent.width_px == c->extent.width_px && extent.height_px == c->extent.height_px && extent.scale == c->extent.scale && extent.margin_px == c->extent.margin_px) return true;
     if (!ui_renderer_resize(c->renderer, extent)) return false;
     ui_text_set_scale(c->text, extent.scale);
     c->extent = extent;
@@ -93,13 +93,13 @@ static const ImageInst *shown_images(UiCanvas *c, const UiScene *scene) {
     return scene->image_count ? c->images : NULL;
 }
 
-uint64_t ui_canvas_draw(UiCanvas *c, const UiScene *scene, uint32_t clear_rgba, float corner_radius, uint64_t flags, UiPicturesCome come) {
+uint64_t ui_canvas_draw(UiCanvas *c, const UiScene *scene, uint32_t clear_rgba, UiEdge edge, uint64_t flags, UiPicturesCome come) {
     ui_pictures_collect(c->pictures, scene, come);
     const UiFrame frame = {
         .quads = scene->quads, .tris = scene->tris, .images = shown_images(c, scene), .strokes = scene->strokes, .clips = scene->clips,
         .runs = scene->runs, .icons = scene->icons, .icon_count = scene->icon_count, .text = scene->text, .quad_count = scene->quad_count, .tri_count = scene->tri_count,
         .image_count = scene->image_count, .stroke_count = scene->stroke_count, .clip_count = scene->clip_count,
-        .run_count = scene->run_count, .text_len = scene->text_len, .flags = flags, .clear_rgba = clear_rgba, .corner_radius = corner_radius,
+        .run_count = scene->run_count, .text_len = scene->text_len, .flags = flags, .clear_rgba = clear_rgba, .corner_radius = edge.radius, .shadow = edge.shadow, .dark_frame = edge.dark,
     };
     const UiGlyphSource source = { .context = c, .shape = shape, .atlas = covers, .invalidate = send_again, .color_atlas = colors };
     (void)ui_text_begin_frame(c->text);

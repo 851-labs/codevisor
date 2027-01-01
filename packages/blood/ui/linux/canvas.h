@@ -20,8 +20,10 @@ bool ui_canvas_resize(UiCanvas *c, UiExtent extent);
 UiExtent ui_canvas_extent(const UiCanvas *c);
 UiText *ui_canvas_text(UiCanvas *c);
 UiRenderer *ui_canvas_renderer(UiCanvas *c);
+// The frame that a window draws itself, or nothing where the system does.
+typedef struct { float radius, shadow; bool dark; } UiEdge;
 // Draws a frame and returns how long that took in microseconds, or 0 if there is none.
-uint64_t ui_canvas_draw(UiCanvas *c, const UiScene *scene, uint32_t clear_rgba, float corner_radius, uint64_t flags, UiPicturesCome come);
+uint64_t ui_canvas_draw(UiCanvas *c, const UiScene *scene, uint32_t clear_rgba, UiEdge edge, uint64_t flags, UiPicturesCome come);
 bool ui_canvas_save_png(UiCanvas *c, const char *path);
 
 typedef struct UiPictures UiPictures;

@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-#include "host.h"
+#include "desktop.h"
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -17,7 +17,6 @@ enum {
     LOOK_STANDARD_COLORS = 2048, LOOK_FLOATS = 128,
 };
 #define LOOK_READ (1uLL << 31)
-#define GPU_NAP_MS 4uLL // While the GPU works on what we asked.
 #define DOUBLE_CLICK_MS 500uLL
 #define CONTENT_LIGHT 0xFFFFFFFFu
 #define CONTENT_DARK 0x1E1E1EFFu
@@ -90,14 +89,25 @@ static bool take_glass_of(void *window, void *waits) {
     return false;
 }
 
+bool windows_take_glass(void) {
+    bool waits = false;
+    (void)ui_host_table_for_each(&g_windows, take_glass_of, &waits);
+    return waits;
+}
+bool window_has_events(Window *w) {
+    pthread_mutex_lock(&w->mu);
+    const bool has = w->inbox.count > 0u;
+    pthread_mutex_unlock(&w->mu);
+    return has;
+}
+
 static void sleep_until_news(Window *w, uint64_t ms) {
-    for (uint64_t left = ms < LONGEST_WAIT_MS ? ms : LONGEST_WAIT_MS;;) {
-        bool waits = false;
-        (void)ui_host_table_for_each(&g_windows, take_glass_of, &waits);
-        pthread_mutex_lock(&w->mu);
-        const bool has = w->inbox.count > 0u;
-        pthread_mutex_unlock(&w->mu);
-        const uint64_t nap = has ? 0u : waits && left > GPU_NAP_MS ? GPU_NAP_MS : left;
+    const uint64_t most = ms < LONGEST_WAIT_MS ? ms : LONGEST_WAIT_MS, gpu_nap = GPU_NAP_NS / 1000000uLL;
+    if (w->desktop) { desktop_sleep(most); return; }
+    for (uint64_t left = most;;) {
+        const bool waits = windows_take_glass();
+        const bool has = window_has_events(w);
+        const uint64_t nap = has ? 0u : waits && left > gpu_nap ? gpu_nap : left;
         struct pollfd wake = { .fd = w->wake, .events = POLLIN };
         eventfd_t seen;
         if (poll(&wake, 1u, (int)nap) > 0) (void)eventfd_read(w->wake, &seen);
@@ -107,6 +117,7 @@ static void sleep_until_news(Window *w, uint64_t ms) {
 }
 static uint64_t take_events(Window *w, HostEvent *out, uint64_t cap) {
     uint64_t n = 0;
+    if (desktop_withholds(w)) return 0;
     pthread_mutex_lock(&w->mu);
     while (n < cap && inbox_take(&w->inbox, &out[n])) n++;
     pthread_mutex_unlock(&w->mu);
@@ -152,11 +163,7 @@ uint64_t blood_ui_drain(uint64_t host, HostEvent *out, uint64_t cap) {
 
 static bool has_events(void *window, void *context) {
     (void)context;
-    Window *w = window;
-    pthread_mutex_lock(&w->mu);
-    const bool has = w->inbox.count > 0u;
-    pthread_mutex_unlock(&w->mu);
-    return has;
+    return window_has_events(window);
 }
 void blood_ui_wait(uint64_t wait_ms) {
     if (!wait_ms || lives || ui_host_table_for_each(&g_windows, has_events, NULL)) return;
@@ -169,16 +176,17 @@ static UiExtent extent_of(const Window *w) {
     const float scale = w->scale * w->ui_scale;
     return (UiExtent){
         .width_px = (uint32_t)fmaxf(1.0f, roundf((float)w->w_16 * scale / 16.0f)), .height_px = (uint32_t)fmaxf(1.0f, roundf((float)w->h_16 * scale / 16.0f)),
-        .scale = scale,
+        .scale = scale, .margin_px = (uint32_t)lroundf(frame_margin(w) * w->scale),
     };
 }
 static int32_t side_16(int32_t want, float least) {
     const int32_t lowest = least > 0.0f ? (int32_t)ceilf(least) * 16 : SMALLEST_16;
     return want < lowest ? lowest : want > LARGEST_16 ? LARGEST_16 : want;
 }
-bool window_resize(Window *w, int32_t w_16, int32_t h_16) {
-    w->w_16 = side_16(w_16, w->min_w);
-    w->h_16 = side_16(h_16, w->min_h);
+bool window_resize(Window *w, int32_t w_16, int32_t h_16) { return window_take_size(w, side_16(w_16, w->min_w), side_16(h_16, w->min_h)); }
+bool window_take_size(Window *w, int32_t w_16, int32_t h_16) {
+    w->w_16 = side_16(w_16, 0.0f);
+    w->h_16 = side_16(h_16, 0.0f);
     // The app hasn't heard of the last size yet, and would lay out for one that is gone.
     pthread_mutex_lock(&w->mu);
     for (uint32_t i = 0; i < w->inbox.count; i++) {
@@ -198,6 +206,7 @@ static void destroy(void *window) {
     Window *w = window;
     watches_forget(w->handle);
     ui_canvas_destroy(w->canvas);
+    if (w->desktop) desktop_close(w);
     if (w->wake >= 0) close(w->wake);
     free(w->inbox.events);
     free(w->spots);
@@ -217,27 +226,32 @@ static WindowRole role_of(uint64_t kind) {
 }
 
 uint64_t blood_ui_open(uint64_t w_pt, uint64_t h_pt, const uint8_t *title, uint64_t title_len, uint64_t kind) {
-    (void)title; (void)title_len;
-    if (!(kind & UI_WINDOW_HEADLESS_DAEMON)) {
-        (void)fputs("Codevisor can't open a window on Linux yet. --headless works.\n", stderr);
-        return 0;
-    }
+    const bool headless = kind & UI_WINDOW_HEADLESS_DAEMON;
     Window *w = calloc(1, sizeof *w);
     if (!w) return 0;
     *w = (Window){
-        .role = role_of(kind), .shown = kind & UI_WINDOW_START_HIDDEN ? WINDOW_HIDDEN : WINDOW_SHOWN, .focus = WINDOW_FOCUSED,
+        .role = role_of(kind), .shown = kind & UI_WINDOW_START_HIDDEN ? WINDOW_HIDDEN : WINDOW_SHOWN, .focus = headless ? WINDOW_FOCUSED : WINDOW_BLURRED,
         .light = kind & UI_WINDOW_LIGHT, .scale = kind & UI_WINDOW_SCALE_1X ? 1.0f : 2.0f, .ui_scale = 1.0f, .kind = UI_HEADLESS,
         .w_16 = side_16((int32_t)(w_pt < 16384u ? w_pt : 16384u) * 16, 0.0f), .h_16 = side_16((int32_t)(h_pt < 16384u ? h_pt : 16384u) * 16, 0.0f),
-        .wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK),
+        .wake = -1,
     };
     pthread_mutex_init(&w->mu, NULL);
-    w->canvas = ui_canvas_create(&(UiSurface){ .kind = UI_HEADLESS }, extent_of(w), picture_arrived, w);
+    UiSurface surface = { .kind = UI_HEADLESS };
+    if (headless) w->wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK);
+    else if (!desktop_open(w, &surface)) { destroy(w); return 0; }
+    w->canvas = ui_canvas_create(&surface, extent_of(w), picture_arrived, w);
     if (w->canvas && w->wake >= 0) w->handle = ui_host_table_alloc(&g_windows, w);
     const uint64_t handle = w->handle;
-    if (!handle) destroy(w);
+    if (!handle) { destroy(w); return 0; }
+    (void)blood_ui_set_title(handle, title, title_len);
+    if (!headless && w->shown == WINDOW_SHOWN) w->desktop->show(w);
     return handle;
 }
 uint64_t blood_ui_close(uint64_t host) {
+    {
+        BORROW(w, host);
+        if (w && w->desktop) desktop_keep_place(w);
+    }
     (void)ui_host_table_close(&g_windows, host, wake, destroy);
     return 0;
 }
@@ -270,13 +284,25 @@ uint64_t blood_ui_capabilities(void) { return CAPABILITIES; }
 uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
     BORROW(w, host);
     if (!w) return 0;
-    w->shown = visible ? WINDOW_SHOWN : WINDOW_HIDDEN;
+    const WindowShown shown = visible ? WINDOW_SHOWN : WINDOW_HIDDEN;
+    if (w->shown == shown) return 1;
+    w->shown = shown;
+    if (!w->desktop) return 1;
+    w->pace.state = PACE_FREE;
+    w->desktop->show(w);
+    if (visible) window_repaint(w);
     return 1;
 }
 uint64_t blood_ui_hide_to_app(uint64_t host, int32_t pid) { (void)pid; return blood_ui_set_visible(host, 0u); }
 uint64_t blood_ui_set_title(uint64_t host, const uint8_t *title, uint64_t len) {
     BORROW(w, host);
-    return w && (title || !len);
+    if (!w || (!title && len) || len > 4096u) return 0;
+    char *copy = w->desktop ? strndup(title ? (const char *)title : "", len) : NULL;
+    if (!copy) return 1;
+    free(w->title);
+    w->title = copy;
+    w->desktop->rename(w);
+    return 1;
 }
 uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
     BORROW(w, host);
@@ -285,7 +311,11 @@ uint64_t blood_ui_set_window_level(uint64_t host, uint64_t level) {
 void blood_ui_set_logical_size(uint64_t host, uint32_t w_pt, uint32_t h_pt) {
     BORROW(w, host);
     if (!w || w_pt < 10u || h_pt < 10u) return;
+    // While it fills something its size is the system's.
+    if (w->fill != FILLS_NOTHING) return;
     (void)window_resize(w, (int32_t)(w_pt < 16384u ? w_pt : 16384u) * 16, (int32_t)(h_pt < 16384u ? h_pt : 16384u) * 16);
+    w->free_w_16 = w->w_16;
+    w->free_h_16 = w->h_16;
 }
 static float least_side(float pt) { return pt > 0.0f ? fminf(pt, 16384.0f) : 0.0f; }
 uint64_t blood_ui_set_min_size(uint64_t host, float min_w, float min_h) {
@@ -293,25 +323,38 @@ uint64_t blood_ui_set_min_size(uint64_t host, float min_w, float min_h) {
     if (!w || !isfinite(min_w) || !isfinite(min_h)) return 0;
     w->min_w = least_side(min_w);
     w->min_h = least_side(min_h);
-    (void)window_resize(w, w->w_16, w->h_16);
+    if (w->fill == FILLS_NOTHING) (void)window_resize(w, w->w_16, w->h_16);
+    if (w->desktop) w->desktop->limit(w);
     return 1;
 }
 uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
     BORROW(w, host);
     if (!w || kind > UI_CURSOR_LAST) return 0;
     w->cursor = kind;
+    if (w->desktop) input_cursor(w);
     return 1;
 }
-uint64_t blood_ui_toggle_fullscreen(uint64_t host) { (void)host; return 0; }
-uint64_t blood_ui_move_window(uint64_t host) { (void)host; return 0; }
-uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t len) { (void)host; (void)name; (void)len; return 0; }
+uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
+    BORROW(w, host);
+    if (!w || !w->desktop) return 0;
+    w->desktop->fill(w, w->fill == FILLS_SCREEN ? FILLS_NOTHING : FILLS_SCREEN);
+    return 1;
+}
 
 uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t milli) {
     BORROW(w, host);
     if (!w || !milli) return 0;
     const uint64_t most = w->role == WINDOW_PANEL || w->role == WINDOW_OVERLAY ? 1600u : 2000u;
+    const float before = w->ui_scale;
     w->ui_scale = (float)(milli < 750u ? 750u : milli > most ? most : milli) / 1000.0f;
-    (void)ui_canvas_resize(w->canvas, extent_of(w));
+    if (!w->desktop) { (void)ui_canvas_resize(w->canvas, extent_of(w)); return 1; }
+    if (before == w->ui_scale) return 1;
+    // The window stays as large as it is, and holds fewer or more points.
+    (void)window_take_size(w, (int32_t)lroundf((float)w->w_16 * before / w->ui_scale), (int32_t)lroundf((float)w->h_16 * before / w->ui_scale));
+    w->free_w_16 = (int32_t)lroundf((float)w->free_w_16 * before / w->ui_scale);
+    w->free_h_16 = (int32_t)lroundf((float)w->free_h_16 * before / w->ui_scale);
+    w->desktop->limit(w);
+    window_repaint(w);
     return 1;
 }
 float blood_ui_ui_scale(uint64_t host) {
@@ -338,8 +381,14 @@ uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y) {
 }
 
 // A window without a screen is on no display, and nobody could want a picture of it.
-uint64_t blood_ui_display_at_pointer(uint64_t host, DisplayMetrics *out, uint64_t cap) { (void)host; (void)out; (void)cap; return 0; }
-uint64_t blood_ui_window_display(uint64_t host, DisplayMetrics *out, uint64_t cap) { (void)host; (void)out; (void)cap; return 0; }
+uint64_t blood_ui_display_at_pointer(uint64_t host, DisplayMetrics *out, uint64_t cap) {
+    BORROW(w, host);
+    return w && w->desktop && out && cap && w->desktop->display(w, true, out);
+}
+uint64_t blood_ui_window_display(uint64_t host, DisplayMetrics *out, uint64_t cap) {
+    BORROW(w, host);
+    return w && w->desktop && out && cap && w->desktop->display(w, false, out);
+}
 uint64_t blood_ui_window_number(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_refresh_hz(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_content_size(uint64_t host) { (void)host; return 0; }
@@ -383,6 +432,10 @@ uint64_t blood_ui_look(uint64_t host, float *colors, uint64_t count) {
         { "differentiate", LOOK_DIFFERENTIATE }, { "full-screen", LOOK_NO_BUTTONS },
     };
     for (size_t i = 0; i < sizeof forced / sizeof *forced; i++) if (look_forced(forced[i].word)) flags |= forced[i].flag;
+    if (w->desktop) {
+        const uint64_t buttons = frame_look(w);
+        flags |= buttons ? buttons : LOOK_NO_BUTTONS;
+    }
     return flags;
 }
 uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
@@ -414,12 +467,19 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
                                 const ClipRect *clips, uint64_t clip_count, uint64_t flags) {
     BORROW(w, host);
     if (!w) return 0;
-    const UiScene scene = {
+    const WindowTurn turn = w->desktop ? desktop_frame(w, flags) : TURN_SHOWN;
+    if (turn == TURN_NONE) return 1;
+    if (turn == TURN_OFFSCREEN) flags |= UI_PRESENT_OFFSCREEN;
+    UiScene scene = {
         .quads = quads, .tris = tris, .images = images, .strokes = strokes, .icons = icons, .runs = runs, .clips = clips, .text = text,
         .quad_count = count_of(quad_count), .tri_count = count_of(tri_count), .image_count = count_of(image_count), .stroke_count = count_of(stroke_count),
         .icon_count = count_of(icon_count), .run_count = count_of(run_count), .clip_count = count_of(clip_count), .text_len = text_len,
     };
-    const uint64_t took = ui_canvas_draw(w->canvas, &scene, clear_color(w), 0.0f, flags, host_pictures());
+    frame_draw(w, &scene);
+    const bool floats = frame_floats(w);
+    const UiEdge edge = { .radius = floats ? FRAME_RADIUS / window_zoom(w) : 0.0f, .shadow = !floats ? 0.0f : w->focus == WINDOW_FOCUSED ? 1.0f : 0.55f, .dark = floats && !w->light };
+    const uint64_t took = ui_canvas_draw(w->canvas, &scene, clear_color(w), edge, flags, host_pictures());
+    if (w->desktop && turn == TURN_SHOWN) desktop_framed(w, took != 0u);
     if (took && !(flags & UI_PRESENT_OFFSCREEN)) probe_frame(ui_canvas_renderer(w->canvas));
     (void)take_glass(w);
     return took;
@@ -511,8 +571,10 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const ImeCursor *cursor, uint64_
     // Another `pad` means that the app took the marked text itself.
     const bool taken = w->caret.active && cursor->active && w->caret.pad != cursor->pad;
     if (!cursor->active || taken) ui_ime_buf_clear(&w->preedit);
+    const bool moved = memcmp(&w->caret, cursor, sizeof *cursor) != 0;
     w->caret = *cursor;
     pthread_mutex_unlock(&w->mu);
+    if (moved && w->desktop) w->desktop->caret(w);
     return 1;
 }
 uint64_t blood_ui_set_text_spots(uint64_t host, const TextSpot *spots, uint64_t count) {
@@ -565,4 +627,7 @@ static bool wake_each(void *window, void *context) {
     return false;
 }
 // For workers of the app, from any thread: every window looks for news.
-void blood_linux_wake(void) { (void)ui_host_table_for_each(&g_windows, wake_each, NULL); }
+void blood_linux_wake(void) {
+    desktop_nudge();
+    (void)ui_host_table_for_each(&g_windows, wake_each, NULL);
+}

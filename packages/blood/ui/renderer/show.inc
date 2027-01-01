@@ -36,8 +36,8 @@ static bool configure(UiRenderer *r, WGPUCompositeAlphaMode alpha) {
     desc.nextInChain = &extras.chain;
     desc.device = r->gpu->device;
     desc.format = r->surface_format;
-    desc.width = r->extent.width_px;
-    desc.height = r->extent.height_px;
+    desc.width = r->extent.width_px + 2u * r->extent.margin_px;
+    desc.height = r->extent.height_px + 2u * r->extent.margin_px;
     desc.alphaMode = alpha;
     desc.presentMode = r->present_mode;
     wgpuSurfaceConfigure(r->surface, &desc);
@@ -75,7 +75,7 @@ static WGPUTexture next_texture(UiRenderer *r, WGPUCompositeAlphaMode alpha) {
 static WGPUTexture show_frame(Frame *f, const UiFrame *frame, uint64_t *waited) {
     UiRenderer *r = f->r;
     uint64_t start = now_us();
-    bool solid = (frame->clear_rgba & 255u) == 255u && !(frame->corner_radius > 0.0f);
+    bool solid = (frame->clear_rgba & 255u) == 255u && !(frame->corner_radius > 0.0f) && !r->extent.margin_px;
     WGPUTexture shown = next_texture(r, solid ? r->solid_alpha : r->clear_alpha);
     *waited = now_us() - start;
     if (!shown) return NULL;
@@ -85,7 +85,7 @@ static WGPUTexture show_frame(Frame *f, const UiFrame *frame, uint64_t *waited) 
         r->gpu->show_format = r->surface_format;
     }
     WGPUTextureView view = wgpuTextureCreateView(shown, NULL);
-    DrawData data = { .look = { frame->corner_radius } };
+    DrawData data = { .look = { frame->corner_radius, (float)r->extent.margin_px, frame->shadow, frame->dark_frame ? 1.0f : 0.0f } };
     if (view) fill(f, view, PIPE_SHOW, r->target.view, &data, sizeof(data));
     if (view) wgpuTextureViewRelease(view);
     return shown;
