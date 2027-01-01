@@ -1,0 +1,25 @@
+namespace server.harness
+
+test "output end refuses pending and later calls with their own reasons" {
+    let waiting = Waiting.new(1)
+    let pending = waiting.begin()
+    waiting.end(.OutputEnded, Refusal { message: "exited" }, Refusal { message: "gone" })
+    assert !waiting.is_closed()
+    assert (try Pending.receive(move pending)) is .Err(Refusal { message: "exited", .. })
+    assert (try Pending.receive(waiting.begin())) is .Err(Refusal { message: "gone", .. })
+    waiting.close(Refusal { message: "closed" })
+    assert waiting.is_closed()
+    assert (try Pending.receive(waiting.begin())) is .Err(Refusal { message: "gone", .. })
+    Waiting.release(move waiting)
+}
+
+test "hang up wins over later output end and ignores a late reply" {
+    let waiting = Waiting.new(0)
+    let pending = waiting.begin()
+    waiting.close(Refusal { message: "closed" })
+    waiting.end(.OutputEnded, Refusal { message: "exited" }, Refusal { message: "gone" })
+    assert !waiting.settle(0, .Given { value: server.values.null() })
+    assert (try Pending.receive(move pending)) is .Err(Refusal { message: "closed", .. })
+    assert (try Pending.receive(waiting.begin())) is .Err(Refusal { message: "closed", .. })
+    Waiting.release(move waiting)
+}

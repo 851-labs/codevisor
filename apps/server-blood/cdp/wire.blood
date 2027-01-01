@@ -1,6 +1,6 @@
 namespace server.cdp
 
-pub linear struct Wire { priv voice: Voice, priv waiting: server.harness.Waiting, priv is_closed: std.sync.Shared<std.sync.Atomic<bool>>, priv speech: Speech, priv lacks_command: std.sync.Shared<std.sync.Atomic<bool>> }
+pub linear struct Wire { priv voice: Voice, priv waiting: server.harness.Waiting, priv speech: Speech, priv lacks_command: std.sync.Shared<std.sync.Atomic<bool>> }
 
 pub struct Event { pub method: str, pub params: server.values.Value, pub session: Option<str> }
 
@@ -16,25 +16,23 @@ pub fn Wire.new(move voice: Voice, speech: Speech) -> Wire {
     Wire {
         voice: move voice,
         waiting: server.harness.Waiting.new(1),
-        is_closed: std.sync.Shared.new_atomic<bool>(false),
         speech,
         lacks_command: std.sync.Shared.new_atomic<bool>(false),
     }
 }
 
 pub fn Wire.share(wire: Wire) -> Wire {
-    Wire { voice: wire.voice.share(), waiting: wire.waiting.share(), is_closed: wire.is_closed.share(), speech: wire.speech, lacks_command: wire.lacks_command.share() }
+    Wire { voice: wire.voice.share(), waiting: wire.waiting.share(), speech: wire.speech, lacks_command: wire.lacks_command.share() }
 }
 
 pub fn Wire.release(move wire: Wire) {
-    let Wire { voice, waiting, is_closed, speech, lacks_command } = move wire
+    let Wire { voice, waiting, speech, lacks_command } = move wire
     Voice.release(move voice)
     server.harness.Waiting.release(move waiting)
-    std.sync.Shared.release_atomic(move is_closed)
     std.sync.Shared.release_atomic(move lacks_command)
 }
 
-pub fn Wire.is_closed(wire: Wire) -> bool { wire.is_closed.with { flag => flag.load(.Acquire) } }
+pub fn Wire.is_closed(wire: Wire) -> bool { wire.waiting.is_closed() }
 
 pub fn Wire.has_lacked_command(wire: Wire) -> bool { wire.lacks_command.with { flag => flag.load(.Acquire) } }
 
@@ -45,7 +43,6 @@ pub fn Wire.close(wire: Wire) {
 }
 
 pub fn Wire.end(wire: Wire) {
-    wire.is_closed.with { flag => flag.store(true, .Release) }
     wire.waiting.close(server.harness.Refusal { message: GONE.clone() })
 }
 

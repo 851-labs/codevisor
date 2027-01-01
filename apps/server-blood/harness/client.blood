@@ -26,7 +26,6 @@ pub enum Incoming {
 pub linear struct Client {
     pub child: server.processes.Child,
     priv waiting: Waiting,
-    priv is_closed: std.sync.Shared<std.sync.Atomic<bool>>,
     priv dialect: Dialect,
 }
 
@@ -41,21 +40,20 @@ pub fn connect(host: Host, launch: server.processes.Launch, dialect: Dialect) ->
 pub fn connect_with(trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } {
     let (child, output) = start_with(trees, crew, launch)?
     let incoming = std.sync.Channel.unbounded<Incoming>()
-    let client = Client { child: move child, waiting: Waiting.new(dialect.speech.first_id()), is_closed: std.sync.Shared.new_atomic<bool>(false), dialect: dialect.clone() }
+    let client = Client { child: move child, waiting: Waiting.new(dialect.speech.first_id()), dialect: dialect.clone() }
     let reader = ClientReader { client: client.share(), output: move output, incoming: incoming.sink() }
     crew.keep(std.sys.Thread.spawn<ClientReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| { ClientReader.run(move reader) }), { move refused => ClientReader.release(move refused) })
     (move client, move incoming)
 }
 
 pub fn Client.share(client: Client) -> Client {
-    Client { child: client.child.share(), waiting: client.waiting.share(), is_closed: client.is_closed.share(), dialect: client.dialect.clone() }
+    Client { child: client.child.share(), waiting: client.waiting.share(), dialect: client.dialect.clone() }
 }
 
 pub fn Client.release(move client: Client) {
-    let Client { child, waiting, is_closed, dialect } = move client
+    let Client { child, waiting, dialect } = move client
     server.processes.Child.release(move child)
     Waiting.release(move waiting)
-    std.sync.Shared.release_atomic(move is_closed)
 }
 
 pub fn Client.ask(client: Client, method: str, params: Option<server.values.Value>) -> Pending {
@@ -101,16 +99,13 @@ pub fn Client.tell(client: Client, move message: server.values.Value) { client.s
 pub fn Client.settle(client: Client, id: u64, move reply: Reply) { let _ = client.waiting.settle(id, move reply) }
 
 pub fn Client.give_up(client: Client, message: str) {
-    client.waiting.close(Refusal { message: message.clone() })
-    client.reword_refusals()
+    client.end_requests(.OutputEnded, message)
 }
 
-pub fn Client.is_closed(client: Client) -> bool { client.is_closed.with { flag => flag.load(.Acquire) } }
+pub fn Client.is_closed(client: Client) -> bool { client.waiting.is_closed() }
 
 pub fn Client.hang_up(client: Client) {
-    client.is_closed.with { flag => flag.store(true, .Release) }
-    client.waiting.close(Refusal { message: client.dialect.closed_message.clone() })
-    client.reword_refusals()
+    client.end_requests(.HangUp, client.dialect.closed_message)
 }
 
 pub fn Client.close(client: Client) needs { std.sys.Process, std.sys.ProcSys } {
@@ -187,11 +182,12 @@ priv fn signal_name(number: u8) -> str {
     }
 }
 
-priv fn Client.reword_refusals(client: Client) {
-    match client.dialect.ending {
-        .Plain { .. } | .Process { .. } => {},
-        .Filtered { gone, .. } | .Coded { gone, .. } => client.waiting.reword(Refusal { message: gone.clone() }),
+priv fn Client.end_requests(client: Client, ending: Ending, message: str) {
+    let later = match client.dialect.ending {
+        .Plain { .. } | .Process { .. } => message.clone(),
+        .Filtered { gone, .. } | .Coded { gone, .. } => gone.clone(),
     }
+    client.waiting.end(ending, Refusal { message: message.clone() }, Refusal { message: later })
 }
 
 priv fn deliver(client: Client, incoming: std.sync.Sink<Incoming>, line: [u8]) {
