@@ -1,0 +1,11 @@
+namespace server.runner
+
+fn read_failure(problem: server.thrown.Thrown) -> server.thrown.Thrown {
+    if std.os.target() == .Windows && problem.is_code("EISDIR") { return server.thrown.Thrown.system(.IsDir, "read") }
+    problem.clone()
+}
+
+fn upload_failure(problem: server.thrown.Thrown, staged: str, target: str) -> server.thrown.Thrown {
+    if std.os.target() == .Windows && problem.is_code("EISDIR") { return server.thrown.Thrown.between(.NotPermitted, "rename", staged, target) }
+    problem.clone()
+}

@@ -99,6 +99,9 @@ describe("uploads", () => {
       files
         .receiveFile(join(root, "locked/a"), bytes(), "replace")
         .catch(({ code, name }) => ({ code, name }))
+        .finally(() => {
+          if (process.platform === "win32") mode("locked", 0o700)(root)
+        })
     )
   })
 

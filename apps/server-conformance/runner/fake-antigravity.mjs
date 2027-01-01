@@ -124,7 +124,10 @@ const chat = async () => {
     const said = JSON.parse(line)
     log({ said })
     const text = said.message.content
-    void play(roundOf(text, script.turns?.[text] ?? script.turns?.[""] ?? []))
+    const moves = script.turns?.[text] ?? script.turns?.[""] ?? []
+    if (process.platform === "win32" && Array.isArray(moves[0])) {
+      void play(moves[Math.min(roundFor("turn:" + JSON.stringify(text)), moves.length - 1)])
+    } else void play(roundOf(text, moves))
   })
   const starts = script.starts ?? []
   const start = starts[Math.min(roundFor("start"), starts.length - 1)]

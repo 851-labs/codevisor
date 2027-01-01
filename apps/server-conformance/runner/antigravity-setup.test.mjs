@@ -77,6 +77,7 @@ const conversations = [
   ["c-2", "", "Explain this", "file:///Users/me/a%20b,file:///c", 1_760_000_000_000, null, null],
   ["c-3", null, null, '"/Users/me/plain"', "2026-10-13T12:00:00Z", null, 0],
   ["c-4", " ", " ", "file://localhost/Users/me/repo", "1760000000", null, 0],
+  ["drive", "Local", "", "file:///D:/Work/a%20b", 1_770_000_001, "", 0],
   ["c-5", "Nested", "", "file:///r", 1, "p", 0],
   ["c-6", "Deep", "", "file:///r", 1, null, 1],
   [null, "Nameless", "", "file:///r", 1, null, 0],
