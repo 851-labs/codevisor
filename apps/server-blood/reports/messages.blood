@@ -29,8 +29,8 @@ pub fn errored(target: server.values.Value, message: str, subscription: Option<s
 }
 
 pub fn job_finished(job: server.jobs.Job, subscription: Option<str>) -> str {
-    let outcome = if job.state == server.jobs.COMPLETED { "Result: ${job.report_body()}" } else { "Error: ${job.report_body()}" }
-    let attributes = "type=\"execution.job_finished\" jobId=\"${attribute(job.id)}\" agentId=\"${attribute(job.chat)}\" state=\"${job.state}\" description=\"${attribute(job.description)}\"${subscribed(subscription)}"
+    let outcome = if job.completed() { "Result: ${job.report_body()}" } else { "Error: ${job.report_body()}" }
+    let attributes = "type=\"execution.job_finished\" jobId=\"${attribute(job.id)}\" agentId=\"${attribute(job.chat)}\" state=\"${job.state()}\" description=\"${attribute(job.description)}\"${subscribed(subscription)}"
     event_block(attributes, "${bounded(outcome, "(no result)")}\nFull output: ${job.output_path}")
 }
 

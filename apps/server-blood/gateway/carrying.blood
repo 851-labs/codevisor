@@ -29,7 +29,7 @@ priv fn Carrying.go(carrying: Carrying) needs { server.app.AppHost } {
     let job = run.app.jobs.settle(run.job, outcome.value, outcome.error)
     if job is .Some(settled) {
         outcome.logs = settled.logs.clone()
-        if settled.is_detached { server.reports.announce_job(run.app, settled) }
+        if settled.is_detached() { server.reports.announce_job(run.app, settled) }
     }
     let _ = carrying.done.try_send(outcome)
 }

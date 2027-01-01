@@ -64,7 +64,6 @@ switches apps/server-blood/grok/grok.blood Grok
 switches apps/server-blood/harness/history_filter.blood HistoryFilter
 switches apps/server-blood/http/connection.blood Connection
 switches apps/server-blood/http/outbox.blood Waiting
-switches apps/server-blood/jobs/job.blood Job
 switches apps/server-blood/journal/state.blood State
 switches apps/server-blood/jsonc/layout.blood Cursor
 switches apps/server-blood/link/calls.blood Account
@@ -99,6 +98,5 @@ switches packages/blood/tools/regex/parse.blood CharSet
 switches packages/blood/tools/regex/parse.blood Parser
 words apps/server-blood/desktops/looking.blood Seen
 words apps/server-blood/installs/operating.blood Operation
-words apps/server-blood/jobs/job.blood Job
 words apps/server-blood/restarts/board.blood State
 words apps/server-blood/shared/probing.blood Standing
