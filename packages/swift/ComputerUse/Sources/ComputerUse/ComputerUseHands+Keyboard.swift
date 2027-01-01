@@ -133,6 +133,7 @@ extension ComputerUseHands {
   }
 
   private func postKeyboardEvent(_ event: CGEvent, pid: pid_t, global: Bool) throws {
+    if event.type == .keyDown { try ComputerUseConsent.renew?() }
     event.setIntegerValueField(.eventSourceUserData, value: ComputerUseForeground.eventTag)
     if global {
       try ComputerUseForeground.shared.post(event, pid: pid, releasingInput: event.type == .keyUp)

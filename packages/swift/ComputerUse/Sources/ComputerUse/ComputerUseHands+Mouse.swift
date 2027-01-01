@@ -392,6 +392,7 @@ extension ComputerUseHands {
     try send(.leftMouseDown, from)
     defer { try? send(.leftMouseUp, to) }
     for step in 1...15 {
+      try ComputerUseConsent.renew?()
       let progress = CGFloat(step) / 15
       try send(
         .leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress))
