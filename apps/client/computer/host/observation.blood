@@ -94,6 +94,8 @@ fn Host.cancel_reads(mut h: Host, session: str) {
     let i: u64 = 0
     while i < h.pending.len() {
         let belongs = match h.pending[i].reply {
+            .ChangeCandidates(chat, _) => chat == session
+            .Change(chat, _) => chat == session
             .Candidates(req) => req.session == session
             .Window(req, _) => req.session == session
             .Input(_) | .Apps | .Targets | .Stop(_) | .Start => false

@@ -161,3 +161,43 @@ test "the agent cursor follows only matching input and hides at turn end" {
     h.update(Callback { ticket: 9, kind: "pointer", value: at })
     assert h.effects.len() == 2
 }
+
+priv fn waiting_for_change() -> Host {
+    let h = Host { folder: "demo", now: 1 }
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"await_change","arguments":{"app":"Paint","timeout_ms":9000}}"#
+    h.handle(.Request { peer: 3, ticket: 8, json })
+    assert h.effects[0] is .Device(110, 8, _)
+    h.effects = []
+    let text = r#"{"apps":[{"pid":13,"id":"drawing","name":"Paint","path":"Demo","base":"Paint"}]}"#
+    h.update(Callback { ticket: 8, kind: "candidates", value: api.Json { text } })
+    assert h.effects[0] is .Device(116, 8, payload) && std.text.contains(payload, "\"seconds\":5")
+    h.effects = []
+    move h
+}
+
+test "waiting for a change preserves unsupported results without replacing the preview" {
+    let h = waiting_for_change()
+    let text = r#"{"changed":false,"supported":false}"#
+    h.update(Callback { ticket: 8, kind: "change", value: api.Json { text } })
+    assert h.effects[0] is .Answer(8, .Result(body)) && std.text.contains(body, "supported")
+    assert h.pending.is_empty() && h.active.is_empty()
+}
+
+test "a late notification cannot answer a disconnected peer" {
+    let h = waiting_for_change()
+    h.handle(.Disconnected(3))
+    h.effects = []
+    let text = r#"{"changed":true,"supported":true,"notification":"AXWindowCreated"}"#
+    h.update(Callback { ticket: 8, kind: "change", value: api.Json { text } })
+    assert h.effects.is_empty() && h.pending.is_empty()
+}
+
+test "closing a session retires its outstanding change observer" {
+    let h = waiting_for_change()
+    h.handle(.Request { peer: 3, ticket: 9, json: r#"{"type":"closeSession","sessionId":"chat"}"# })
+    assert h.pending.is_empty()
+    h.effects = []
+    let text = r#"{"changed":true,"supported":true,"notification":"AXWindowCreated"}"#
+    h.update(Callback { ticket: 8, kind: "change", value: api.Json { text } })
+    assert h.effects.is_empty()
+}
