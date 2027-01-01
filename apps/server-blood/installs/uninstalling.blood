@@ -17,7 +17,7 @@ pub fn begin_uninstall(app: server.app.App, harness: str) needs { server.app.App
         .Err(refused) => fail failed_uninstall(app, harness, refused),
     }
     if plan.problem is .Some(problem) { fail server.http.refused(409, problem) }
-    let operation = Operation { harness: harness.clone(), phase: "uninstalling", command: plan.command, env: plan.env, removes: .Some(plan.target) }
+    let operation = Operation { harness: harness.clone(), action: .Uninstall { path: plan.target }, command: plan.command, env: plan.env }
     if (try begin_operation(app, operation)) is .Err(refused) { fail failed_uninstall(app, harness, refused) }
 }
 

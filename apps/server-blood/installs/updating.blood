@@ -81,10 +81,9 @@ priv fn self_update(harness: str, program: str, apply: server.values.Value, targ
     let extra = apply.record("env")
     Operation {
         harness: harness.clone(),
-        phase: "updating",
+        action: .Update { method: .None, target: target.clone() },
         command: std.text.join(words, " "),
         env: ["$name=${extra.said(name)}" for name in extra.names()],
-        target_version: target.clone(),
     }
 }
 
@@ -94,10 +93,10 @@ priv fn reinstall(definition: server.values.Value, origin: str, program: str, ta
     let replacement = replaced_brew(definition, package)
     if replacement is .None { replacement = replaced_npm(definition, origin, program) }
     if replacement is .Some(known) {
-        return Operation { harness, phase: "updating", command: known.command, method: .Some(known.method), target_version: target.clone() }
+        return Operation { harness, action: .Update { method: .Some(known.method), target: target.clone() }, command: known.command }
     }
     let .Some(method) = method_in_use(definition, origin, package) else { fail server.http.refused(409, "$harness has no reinstall method for $origin") }
-    Operation { harness, phase: "updating", command: upgrade_command(method), method: .Some(method.said("kind")), target_version: target.clone() }
+    Operation { harness, action: .Update { method: .Some(method.said("kind")), target: target.clone() }, command: upgrade_command(method) }
 }
 
 priv fn method_in_use(definition: server.values.Value, origin: str, package: Option<BrewPackage>) -> Option<server.values.Value> {

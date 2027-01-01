@@ -3,7 +3,7 @@ namespace server.installs
 pub fn begin_install(app: server.app.App, harness: str, wanted: Option<str>) -> str needs { server.app.AppHost } fails { server.http.Refused } {
     let definition = known_harness(harness)?
     let .Some(method) = chosen_method(definition, install_methods(definition, app.environments.of_shell()), wanted) else { fail server.http.refused(409, "No runnable install method for $harness") }
-    begin_operation(app, Operation { harness: harness.clone(), phase: "installing", command: install_command(method), method: .Some(method.said("kind")) })?
+    begin_operation(app, Operation { harness: harness.clone(), action: .Install { method: method.said("kind") }, command: install_command(method) })?
 }
 
 priv fn chosen_method(definition: server.values.Value, methods: Vec<server.values.Value>, wanted: Option<str>) -> Option<server.values.Value> {
