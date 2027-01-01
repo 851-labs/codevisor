@@ -106,7 +106,8 @@ pub fn run_simulator(
                     redraw = true
                 }
                 .Simulator(bytes) => {
-                    if std.bytes.to_str(bytes) is .Some(text) && client.simulators.device_state(text) is .Some(g) {
+                    let text = std.bytes.to_str(bytes) ?? continue
+                    if client.simulators.device_state(text) is .Some(g) {
                         redraw = turns != g.turns()
                         turns = g.turns()
                     }
