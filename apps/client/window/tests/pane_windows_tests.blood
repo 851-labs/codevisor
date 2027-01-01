@@ -58,3 +58,44 @@ test "the New Tab list follows the keyboard in a short horizontal split" {
     assert d.shows("No matching options")
     assert d.rect_of("Search new tab options").y > 310.0
 }
+
+test "editing a nested tab in another workspace keeps the current draft and history" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    assert d.focused_name().starts_with("Message")
+    let focus = d.scene.focused()
+    d.type_text("Keep typing here")
+    let before = d.page.state.history.back.len()
+    let id = client.samples.WITH_TABS
+    let row = "tab:${id.len()}:$id:shell"
+    d.send_msg(.Sidebar(.Move(row, .None)))
+    rest(mut d)
+    assert d.page.state.title() == "Chart token spend per model"
+    let tab = client.sidebar.Tab { workspace: client.workspaces.WorkspaceId { text: id.clone() }, id: "shell" }
+    d.send_msg(.Sidebar(.CloseTab(move tab)))
+    rest(mut d)
+    assert d.page.state.history.back.len() == before
+    assert d.page.state.title() == "Chart token spend per model" && d.shows("Send")
+    assert !d.shows("Terminal, nested tab") && d.shows("localhost:3000, nested tab")
+    assert d.scene.focused() == focus
+}
+
+test "workspace shortcuts and history return typing to the selected split" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    d.type_text("review")
+    press(mut d, .NextWorkspace)
+    rest(mut d)
+    assert d.page.state.title() != "New Tab"
+    press(mut d, .PreviousWorkspace)
+    rest(mut d)
+    assert d.focused_name().starts_with("Search new tab options") && d.shows("Changes")
+    press(mut d, .Back)
+    rest(mut d)
+    press(mut d, .Forward)
+    rest(mut d)
+    assert d.focused_name().starts_with("Search new tab options") && !d.shows("Side Chat")
+}

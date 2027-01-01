@@ -5,6 +5,7 @@ namespace client.window
 enum AlertLink { Idle, Directory(client.notifications.Target, Destination) }
 struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 struct History {
+    layouts: client.pages.Layouts = client.pages.Layouts.read([], .None)
     alert_link: AlertLink = .Idle
     restore: Restore = .Idle
     fork: Option<ForkTarget> = .None

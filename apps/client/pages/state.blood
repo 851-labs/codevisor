@@ -56,7 +56,10 @@ struct Tab {
     id: client.workspaces.TabId, panes: kit.dock.State, leaves: Vec<Leaf>, lifetime: Lifetime = .Permanent
 }
 
+enum EntryFocus { Idle, AwaitingSurface(str, kit.dock.PaneId) }
+
 pub struct State {
+    priv entry: EntryFocus = .Idle
     priv id: client.workspaces.WorkspaceId
     priv machine: client.workspaces.MachineId
     /// There is always one.
