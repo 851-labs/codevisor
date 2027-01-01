@@ -21,11 +21,10 @@ enum Inventory {
 }
 enum ProjectScreen {
     List
-    Detail(str, Branches, BranchView)
+    Detail(str, Branches)
     Remove(str, client.workspaces.MachineId, api.Project)
     Confirm(str, client.workspaces.MachineId, api.Project, client.projects.Removal)
 }
-@derive(Eq) enum BranchView { Menu, Search(str) }
 enum Branches {
     Initial
     Loading(Vec<BranchSource>)
@@ -41,7 +40,7 @@ enum ProjectSave {
 @derive(Eq) pub enum ProjectAction {
     Disk(client.workspaces.MachineId, DiskChoice)
     Add, Open(str), Back, Refresh, Reload
-    PickBranch, Picked(str), Search, Filter(str), Base(Option<api.ProjectWorktreeBase>), Run(api.ProjectRunLocation)
+    PickBranch, Picked(str), Base(Option<api.ProjectWorktreeBase>), Run(api.ProjectRunLocation)
     Remove(client.workspaces.MachineId, str)
     Ask(client.workspaces.MachineId, str, client.projects.Removal), Confirm, Cancel
     Retry(client.workspaces.MachineId)
@@ -93,7 +92,7 @@ pub fn Projects.news(s: Projects, open: bool, stored: bool,
             events.push(.Loading(m.id.clone(), m.name.clone(), id))
         }
     }
-    if open && s.screen is .Detail(group, .Initial, _) {
+    if open && s.screen is .Detail(group, .Initial) {
         let sources: Vec<BranchSource> = []
         for h in s.hosts {
             if !project_online(machines, h.machine) { continue }
@@ -141,11 +140,11 @@ fn Projects.detail_title(s: Projects, group: str) -> str {
 fn Projects.showing(s: Projects, group: str) -> bool {
     match s.screen {
         .List => false
-        .Detail(id, _, _) | .Remove(id, _, _) | .Confirm(id, _, _, _) => id == group
+        .Detail(id, _) | .Remove(id, _, _) | .Confirm(id, _, _, _) => id == group
     }
 }
 pub fn Projects.follow(mut s: Projects, place: client.settings.places.Place) {
     if place is .Project(id) {
-        if !s.showing(id) { s.screen = .Detail(id.clone(), .Initial, .Menu) }
+        if !s.showing(id) { s.screen = .Detail(id.clone(), .Initial) }
     } else if place is .Projects { s.screen = .List }
 }

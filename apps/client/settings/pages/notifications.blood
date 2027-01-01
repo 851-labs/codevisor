@@ -67,7 +67,7 @@ priv fn sound_choice(
     }
     if !options.any({ o => o.id == now }) { options.push(.new(now, sound_name(now))) }
     let control: client.settings.rows.Control<Msg> = .Choice {
-        options: move options, selected: now, msg: .Choose(setting), more: [.new("Add Sound…", .AskForSound)]
+        picker: .PopUp, options: move options, selected: now, msg: .Choose(setting), more: [.new("Add Sound…", .AskForSound)]
     }
     row(id, title, move control).found_by("sound tone chime").in_state(k.save_state(setting))
 }

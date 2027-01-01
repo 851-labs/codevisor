@@ -55,7 +55,7 @@ Changing a destination or a project default queues a local write immediately. Th
 
 After building the server, client and drive tool, run `node packages/blood/scripts/project-recovery.mjs` on Linux or macOS. It pauses a disposable server, kills the client without shutdown, restarts both and checks the recovered choice. It also forces a disk error and checks that retry releases the remote change.
 
-The project list opens a group from the entire row. Each group has a Settings link, so Back returns to the list and Forward reopens that project. The Base branch menu includes Search Branches, Reload Branches and a shortcut to change the default run location. Keeping the preference here as well as in New Chat lets someone change it without starting a draft. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup.
+The project list opens a group from the entire row. Each group has a Settings link, so Back returns to the list and Forward reopens that project. Type directly in the Base branch menu to filter remote branches. Default and Unavailable appear beside branch names. Escape returns to the picker. The same menu offers Reload Branches and a shortcut to change the default run location. Keeping the preference here as well as in New Chat lets someone change it without starting a draft. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup.
 
 Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
 
@@ -69,7 +69,7 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 
 ## Left
 
-- [ ] (S) Match the project detail picker, row spacing and Delete button to Swift in both appearances.
+- [ ] (S) Match the Delete button and picker corners in project details in both appearances. waits for client-look
 - [ ] (S) Compare the open machine, project and run location menus and the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (M) Remember my last project or No project separately on each machine, and carry my worktree choice to a linked checkout.
 - [ ] (M) Pin favourite machines, sandbox profiles, projects and No project in the pickers.
@@ -80,7 +80,6 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 - [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (S) Check that losing the connection during checkout resumes the same worktree and first message.
-- [ ] (M) Type to filter branches directly inside the menu, with Default and Unavailable beside their branch names.
 - [ ] (M) Check that each online copy offers its branches and an offline copy picks up the new base and run location when it reconnects.
 - [ ] (M) Add a folder on this Mac with the system folder chooser.
 - [ ] (M) Browse a remote folder in columns, move left and right with the keyboard and create a folder in the column I choose.

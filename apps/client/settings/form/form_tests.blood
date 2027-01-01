@@ -28,6 +28,7 @@ impl ui.App<TestMsg> for Page {
         let p = kit.THEMES[0].palette(v.look())
         v.scope("form", { (move m: Msg<str>) -> TestMsg => .Form(move m) }) { mut v =>
             page.form.draw(page.rows, ui.Size { w: 560.0, h: 600.0 }, p, mut v)
+            page.form.draw_picker(page.rows, p, mut v)
         }
     }
     fn on(mut page: Page, m: TestMsg, mut cmds: ui.Cmds<TestMsg>) {
@@ -201,4 +202,41 @@ test "spaces alone cannot satisfy a required secret or replace a saved one" {
     let _ = d.page.form.hold("key", .Insert("synthetic"), d.page.rows)
     d.page.form.forget("key")
     assert d.page.form.take_group().is_empty()
+}
+
+test "a searchable choice filters in place, cancels and sends a stable value or an action" {
+    let choice: client.settings.rows.Control<str> = .Choice {
+        options: [.new("1", "origin/main"), .new("2", "origin/release")]
+        selected: "1", msg: "base", more: [.new("Reload Branches", "reload")], picker: .Search("Remote branches")
+    }
+    let row = client.settings.rows.Row.new("branch", "Base branch", move choice)
+    let location: client.settings.rows.Row<str> = client.settings.rows.Row.value("machine", "Location", "This Mac")
+    let rows = client.settings.rows.Page.new([client.settings.rows.Section.new("Project", [move location, move row])])
+    let d = kit.testing.TestWindow.open(560.0, 700.0, Page { rows })
+    d.page.form.enter()
+    d.redraw()
+    d.advance_ms(100)
+    assert d.focused_name().contains("Base branch")
+    d.key(.Space)
+    d.advance_ms(200)
+    assert d.page.form.picker is .Open(_, _)
+    assert d.focused_name().contains("Remote branches")
+    d.type_text("release")
+    d.key(.Escape)
+    d.advance_ms(200)
+    assert d.page.sent.is_empty()
+    assert d.page.form.picker is .Closed
+    assert d.focused_name().contains("Base branch")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert d.page.form.picker is .Open(_, _)
+    d.type_text("release")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert d.page.sent == ["base 2"]
+    d.key(.Enter)
+    d.advance_ms(200)
+    d.type_text("reload")
+    d.key(.Enter)
+    assert d.page.sent == ["base 2", "reload"]
 }

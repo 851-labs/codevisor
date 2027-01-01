@@ -6,9 +6,9 @@ pub fn Projects.learn(mut s: Projects, move u: ProjectUpdate) {
         .Poll(id) => for h in mut s.hosts { h.storage.poll(id) }
         .Loading(machine, name, request) => {
             if s.host(machine) is .Some(i) {
-                if s.screen is .Detail(group, _, query) && s.hosts[i].catalog is .Initial(_)
+                if s.screen is .Detail(group, _) && s.hosts[i].catalog is .Initial(_)
                     && s.hosts[i].git_id(group) is .Some(_) {
-                    s.screen = .Detail(group.clone(), .Initial, query.clone())
+                    s.screen = .Detail(group.clone(), .Initial)
                 }
                 let prior = s.hosts[i].items().to_owned()
                 s.hosts[i].catalog = .Loading(request, move prior)
@@ -16,8 +16,8 @@ pub fn Projects.learn(mut s: Projects, move u: ProjectUpdate) {
                 s.hosts.push(ProjectHost { machine, name, catalog: .Loading(request, []) })
             }
         }
-        .Branches(sources) => if s.screen is .Detail(group, .Initial, query) {
-            s.screen = .Detail(group.clone(), .Loading(move sources), query.clone())
+        .Branches(sources) => if s.screen is .Detail(group, .Initial) {
+            s.screen = .Detail(group.clone(), .Loading(move sources))
         }
         .Saving(machine, id) => if s.host(machine) is .Some(i) {
             if s.hosts[i].change is .Queued(op, before) {
@@ -30,22 +30,22 @@ pub fn Projects.learn(mut s: Projects, move u: ProjectUpdate) {
                 return
             }
             if answer is .Branches(result) {
-                if s.screen is .Detail(group, .Loading(sources), query) {
+                if s.screen is .Detail(group, .Loading(sources)) {
                     let i = sources.find_index({ src => src.listing is .Waiting(id) && id == request }) ?? return
                     let next = sources.clone()
                     next[i].listing = match result {
                         .Ok(all) => .Listed(all.clone())
                         .Err(_) => .Failed
                     }
-                    s.screen = .Detail(group.clone(), merge_branches(move next), query.clone())
+                    s.screen = .Detail(group.clone(), merge_branches(move next))
                 }
                 return
             }
             for h in mut s.hosts {
                 if h.catalog is .Loading(id, prior) && id == request && answer is .Listed(result) {
-                    if s.screen is .Detail(group, _, query) && result is .Ok(current)
+                    if s.screen is .Detail(group, _) && result is .Ok(current)
                         && branch_ids(prior, group) != branch_ids(current, group) {
-                        s.screen = .Detail(group.clone(), .Initial, query.clone())
+                        s.screen = .Detail(group.clone(), .Initial)
                     }
                     h.catalog = match result {
                         .Ok(all) => .Ready([p.clone() for p in all if !(p.is_bot ?? false) && !(p.is_scratch ?? false)])
@@ -99,25 +99,22 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
         .Disk(machine, choice) => if project_online(machines, machine) && s.host(machine) is .Some(i) {
             s.hosts[i].storage.choose(move choice)
         }
-        .Open(group) => s.screen = .Detail(move group, .Initial, .Menu)
+        .Open(group) => s.screen = .Detail(move group, .Initial)
         .Back => s.screen = .List
         .Refresh => s.refresh()
-        .Reload => if s.screen is .Detail(group, _, _) { s.screen = .Detail(group.clone(), .Initial, .Menu) }
-        .Add | .Search | .PickBranch => {}
+        .Reload => if s.screen is .Detail(group, _) { s.screen = .Detail(group.clone(), .Initial) }
+        .Add | .PickBranch => {}
         .Picked(id) => {
-            let .Detail(_, .Ready(all), _) = s.screen else { return }
+            let .Detail(_, .Ready(all)) = s.screen else { return }
             let b = all.find({ b => branch_key(b.remote, b.branch) == id }) ?? return
             let base = api.ProjectWorktreeBase { remote: b.remote.clone(), branch: b.branch.clone() }
             s.on(.Base(.Some(move base)), machines)
-        }
-        .Filter(text) => if s.screen is .Detail(group, branches, _) {
-            s.screen = .Detail(group.clone(), branches.clone(), .Search(move text))
         }
         .Base(base) => s.patch(machines, api.UpdateProjectRequest { worktree_base: .Some(move base) })
         .Run(location) =>
             s.patch(machines, api.UpdateProjectRequest { default_run_location: .Some(.Some(move location)) })
         .Remove(machine, id) => {
-            let .Detail(group, _, _) = s.screen else { return }
+            let .Detail(group, _) = s.screen else { return }
             let i = s.host(machine) ?? return
             for p in s.hosts[i].items() {
                 if p.id == id && project_group(p) == group {
@@ -134,10 +131,10 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
             let i = s.host(machine) ?? return
             if !project_online(machines, machine) || !s.hosts[i].items().any({ p => p == project }) { return }
             s.hosts[i].queue(.Remove(project.id.clone(), scope))
-            s.screen = .Detail(group.clone(), .Initial, .Menu)
+            s.screen = .Detail(group.clone(), .Initial)
         }
         .Cancel => if s.screen is .Confirm(group, _, _, _) | .Remove(group, _, _) {
-            s.screen = .Detail(group.clone(), .Initial, .Menu)
+            s.screen = .Detail(group.clone(), .Initial)
         }
         .Retry(machine) => if s.host(machine) is .Some(i) && s.hosts[i].change is .Failed(op, _) {
             if !project_online(machines, machine) { return }
@@ -153,7 +150,7 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
     }
 }
 priv fn Projects.patch(mut s: Projects, machines: Vec<client.workspaces.Machine>, change: api.UpdateProjectRequest) {
-    let .Detail(group, _, _) = s.screen else { return }
+    let .Detail(group, _) = s.screen else { return }
     if !s.hosts.any({ h => project_online(machines, h.machine) && h.git_id(group) is .Some(_) }) { return }
     for h in mut s.hosts {
         let id = h.git_id(group) ?? continue
@@ -173,8 +170,8 @@ pub fn Projects.observe(mut s: Projects, update: client.workspaces.MachineUpdate
         for h in mut s.hosts {
             if !project_online(machines, h.machine) { h.storage = .Initial }
             if project_online(machines, h.machine) || h.change is .Saving(_, _, _) { continue }
-            if s.screen is .Detail(group, _, query) && !(h.catalog is .Initial(_)) && h.git_id(group) is .Some(_) {
-                s.screen = .Detail(group.clone(), .Initial, query.clone())
+            if s.screen is .Detail(group, _) && !(h.catalog is .Initial(_)) && h.git_id(group) is .Some(_) {
+                s.screen = .Detail(group.clone(), .Initial)
             }
             if h.change is .Queued(op, before) {
                 let prior = h.items().to_owned()
@@ -191,9 +188,9 @@ pub fn Projects.observe(mut s: Projects, update: client.workspaces.MachineUpdate
                 }
             } else if !(h.catalog is .Initial(_)) { h.catalog = .Initial(h.items().to_owned()) }
         }
-        if s.screen is .Detail(group, .Loading(sources), query)
+        if s.screen is .Detail(group, .Loading(sources))
             && sources.any({ src => !project_online(machines, src.machine) }) {
-            s.screen = .Detail(group.clone(), .Initial, query.clone())
+            s.screen = .Detail(group.clone(), .Initial)
         }
         return
     }

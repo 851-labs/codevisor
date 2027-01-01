@@ -148,9 +148,9 @@ test "branches follow machine order even when another checkout answers first" {
         BranchSource { machine: client.workspaces.MachineId { text: "other" }, listing: .Waiting(b) }
     ]))
     s.learn(.Answer(b, .Branches(.Ok([other.clone(), main.clone()]))))
-    assert s.screen is .Detail(_, .Loading(_), _)
+    assert s.screen is .Detail(_, .Loading(_))
     s.learn(.Answer(a, .Branches(.Ok([main.clone()]))))
-    let .Detail(_, .Ready(all), _) = s.screen else { return assert false }
+    let .Detail(_, .Ready(all)) = s.screen else { return assert false }
     assert all.len() == 2
     assert all[0].branch == "main" && all[0].is_default
     assert all[1].branch == "release" && !all[1].is_default
@@ -165,14 +165,13 @@ test "a failed copy does not hide another machine’s branches" {
     assert merge_branches([move failed]) is .Failed(_)
 }
 
-test "disconnecting a branch source preserves the search and ignores late replies" {
+test "disconnecting a branch source ignores late replies" {
     let s = project_page()
     let id = core.RequestId.new(10)
     s.learn(.Branches([BranchSource { machine: project_machine().id.clone(), listing: .Waiting(id) }]))
-    s.on(.Filter("release"), [])
     s.observe(.Machines([]))
     s.learn(.Answer(id, .Branches(.Ok([]))))
-    assert s.screen is .Detail(_, .Initial, .Search(query)) && query == "release"
+    assert s.screen is .Detail(_, .Initial)
 }
 
 priv fn storage_sample() -> api.MachineStorage {
@@ -263,5 +262,5 @@ test "the branch menu validates a choice against the current checkout and listin
     s.follow(.Projects)
     assert s.screen is .List
     s.follow(.Project(group.clone()))
-    assert s.screen is .Detail(_, .Initial, .Menu)
+    assert s.screen is .Detail(_, .Initial)
 }

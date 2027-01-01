@@ -56,7 +56,7 @@ pub fn page(place: client.settings.places.Place, known: Known) -> client.setting
         .General => general(known), .Appearance => appearance(known), .Notifications => notifications(known)
         .Projects => projects(known, .List)
         .Project(group) => if known.projects.showing(group) { projects(known, known.projects.screen) }
-            else { projects(known, .Detail(group.clone(), .Initial, .Menu)) }
+            else { projects(known, .Detail(group.clone(), .Initial)) }
         .Sandboxes => sandboxes(known)
         .SandboxProfile(id) => known.sandboxes.profile_page(id)
         .Plugins => plugins(known), .Skills => skills(known)
@@ -103,7 +103,6 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
                 return [.Project(.Disk(machine.clone(), .Choose(id.clone())))]
             }
             if action is .PickBranch && given is .Choice(id) { return [.Project(.Picked(id.clone()))] }
-            if action is .Search { return [.Project(.Filter(given.text()))] }
             return [.Project(move action)]
         }
         .Sandbox(action) => {

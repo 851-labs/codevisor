@@ -48,12 +48,15 @@ pub struct Section<M> {
     /// Under the rows.
     pub note: str = ""
     /// Under the rows at the end, for what belongs to the whole list, such as “Add Sound…”.
+    pub button_pad: ui.Insets = ui.Insets { top: kit.SPACE_M }
     pub buttons: Vec<Button<M>> = []
     /// Why nothing in here can be changed now, or empty. It is said once, and not in every row.
     pub off_reason: str = ""
 }
 pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Section { title: title.clone(), rows } }
 
+/// Short lists use a native menu. Long lists can put a search field above the choices.
+@derive(Eq) pub enum Picker { PopUp, Search(str) }
 /// One setting, or one thing of a list.
 pub struct Row<M> {
     /// What a link names it by, and what stays when its title changes. No other row of the page has it.
@@ -85,7 +88,7 @@ pub enum RowState<M> {
 pub enum Control<M> {
     Switch { is_on: bool, msg: M }
     /// One of a few. `more` is what else its menu has, such as “Add Sound…”.
-    Choice { options: Vec<Choice>, selected: str, msg: M, more: Vec<Button<M>> }
+    Choice { options: Vec<Choice>, selected: str, msg: M, more: Vec<Button<M>>, picker: Picker }
     /// The same with a picture for each, side by side under the title.
     Pictures { options: Vec<PictureChoice>, selected: str, msg: M }
     /// `status` says how things are, and the buttons what can be done about it.
@@ -104,6 +107,7 @@ pub enum Control<M> {
 }
 @derive(Eq) pub struct Choice {
     pub id: str, pub title: str
+    pub menu_detail: str = ""
     /// Shown in the row instead of its own detail while this one is chosen.
     pub detail: str = ""
     /// Those with the same section are together in the menu, under its name.
