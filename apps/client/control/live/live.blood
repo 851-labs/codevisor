@@ -110,7 +110,8 @@ priv fn connected(mut socket: http_client.WebSocket, route: Route, generation: u
             .Ok(.Text(text)) => {
                 let next = client.control.read(route.machine, generation, text) ?? return false
                 let why = client.control.Refusal { message: "Window is changing" }
-                if (try socket.send_text(client.control.response(next.ticket.id, .Err(why)))) is .Err(_) { return false }
+                let reply = client.control.response(next.ticket.id, .Err(why))
+                if (try socket.send_text(reply)) is .Err(_) { return false }
                 if worker.now_ms() >= until { return false }
             }
             _ => return false

@@ -58,5 +58,4 @@ On a scratch server, switching bots hid the previous bot's layout and returning 
 - [ ] (S) Check that asking a sandbox machine for New Chat leaves my selection alone. Real Cloud machines wait for client-foundation. New Chat, Home, Settings, missing projects and closed destinations passed on two scratch servers.
 - [ ] (M) Split, resize, move and detach panes and reorder tabs while I also close or move a tab. The scratch window kept focus and size until restart, then lost the split. Restoring it waits for client-layout and client-settings.
 - [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition.
-- [ ] (M) Keep my window unchanged during startup, setup, an open sheet or a lost connection. Check that reconnecting never repeats a command.
 - [ ] (S) Check an archived chat with history while keeping its layout read-only. An empty archive reports the right page and refuses edits.

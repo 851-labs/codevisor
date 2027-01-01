@@ -6,11 +6,8 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
     if request.command is .Context { return [] }
     if s.launch.covered() { fail refused("Complete onboarding first") }
     if s.settings is .Some(settings) {
-        let sheet = match settings.place() {
-            .Sandboxes => s.chosen.sandboxes.dialog() is .Some(_)
-            .Skills => s.chosen.skills.dialog() is .Some(_)
-            _ => false
-        }
+        let sheet = (settings.place() is .Sandboxes && s.chosen.sandboxes.dialog() is .Some(_))
+            || (settings.place() is .Skills && s.chosen.skills.dialog() is .Some(_))
         if sheet { fail refused("Dismiss the Settings sheet first") }
     }
     if s.launch.disk.is_open() { fail refused("Dismiss the Settings sheet first") }
