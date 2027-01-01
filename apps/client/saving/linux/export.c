@@ -69,9 +69,9 @@ uint64_t cv_markup_save(uint64_t handle, const uint8_t *bytes, uint64_t count) {
 }
 
 uint64_t cv_markup_width(uint64_t handle) {
-    return ((Drawing *)(uintptr_t)handle)->w;
+    return ((Raster *)(uintptr_t)handle)->w;
 }
 
 uint64_t cv_markup_height(uint64_t handle) {
-    return ((Drawing *)(uintptr_t)handle)->h;
+    return ((Raster *)(uintptr_t)handle)->h;
 }
