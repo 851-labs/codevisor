@@ -8,6 +8,8 @@ enum Search { Closed, Open(str, Vec<terminal.Range>, u64) }
 enum Launch { Interactive, Waiting(str) }
 enum Watch { Idle, Watching(u64), Awaiting(u64), Reconnecting(u64) }
 enum Display { Current, Held(u64) }
+/// What is in sight, for a screen reader, and where the cursor is in it, in UTF-16 units.
+@derive(Eq) struct Spoken { text: str = "", caret: u32 = 0 }
 struct Row { line: u64, revision: u64, strip: terminal.StyledLine }
 pub struct State {
     priv connection: Connection = .Opening(.Open)
@@ -30,6 +32,7 @@ pub struct State {
     priv display: Display = .Current
     priv visible: Vec<Row> = []
     priv cursor: Option<terminal.Cursor> = .None
+    priv spoken: Spoken = Spoken {}
     priv launch: Launch = .Interactive
     priv watch: Watch = .Idle
     priv epoch: u64 = 0
@@ -100,7 +103,36 @@ fn State.refresh(mut s: State) {
             s.visible.push(Row { line, revision, strip })
         }
     }
-    s.cursor = .Some(s.screen.cursor())
+    let cursor = s.screen.cursor()
+    s.spoken = spoken_text(s.visible, cursor.at)
+    s.cursor = .Some(cursor)
+}
+/// Without the empty lines at the end, and without the spaces at the end of a line, but for those before the cursor.
+priv fn spoken_text(rows: Vec<Row>, cursor: terminal.Place) -> Spoken {
+    let out = Spoken {}
+    let end: u64 = 0
+    for r in rows {
+        let line: view str = r.strip.text
+        let kept = std.text.trim_end(line).len
+        if r.line == cursor.line {
+            let at = line.len
+            for run in r.strip.runs {
+                if cursor.col < run.col || cursor.col >= run.col + run.cols { continue }
+                at = run.from + if run.is_ascii { cursor.col - run.col } else { 0 }
+            }
+            out.text.push(line[0..std.num.max(kept, at)])
+            for _ in r.strip.cols..cursor.col { out.text.push(" ") }
+            let all = out.text.len() - std.num.max(kept, at).saturating_sub(at)
+            out.caret = ui.edit_utf16(out.text, 0, out.text.len(), all)
+            end = out.text.len()
+        } else {
+            out.text.push(line[0..kept])
+            if kept > 0 { end = out.text.len() }
+        }
+        out.text.push("\n")
+    }
+    out.text = out.text[0..end].clone()
+    out
 }
 fn State.send(mut s: State, move data: str) {
     if s.access is .ReadOnly { return }

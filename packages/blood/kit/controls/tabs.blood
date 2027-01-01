@@ -91,6 +91,9 @@ pub fn tabs<Msg>(
     for i in 0..n { ids.push(id.child("segment-${i}").child("face").child("choose")); live.push(u.is_enabled) }
     let stop = segment_tab_stop(mut v, ids, live, .Some(selected_index))
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.describe_name(label)
+        v.describe_role(.RadioGroup)
+        v.describe(if u.is_enabled { 0 } else { ui.DISABLED }, items[selected_index].label())
         let drag = thumb_drag(mut v, hit_id(id), rects, selected_index, u)
         let under = if drag is .Some(g) { g.target } else { selected_index }
         // While it is held the thumb is the one of the title it was pressed on, wherever it goes.
@@ -182,10 +185,10 @@ pub fn tabs<Msg>(
                 }, send(i)
             )
         }
+        // The pointer takes the whole row. A screen reader has the group around it, with the titles in it.
         hit_area(mut v, label, u, send(selected_index))
         v.skip_tab()
-        v.describe_role(.RadioGroup)
-        v.describe(0, items[selected_index].label())
+        v.decorative()
         if u.is_enabled {
             v.on_drag({ (ev: ui.DragEvent) -> Option<Msg> =>
                 // It counts where it is let go. Outside, the choice stays as it was.

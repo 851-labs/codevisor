@@ -481,7 +481,7 @@ test "VoiceOver hears each control's kind, name and state" {
     let b = bench(Prefs { sync: true, check: .Mixed })
     assert role(b, id("0", "go")) == .Some(ui.engine.Role.Button)
     assert role(b, id("1", "sync")) == .Some(ui.engine.Role.Switch)
-    assert role(b, id("2", "tabs")) == .Some(ui.engine.Role.RadioGroup)
+    assert role(b, at("2", "tabs")) == .Some(ui.engine.Role.RadioGroup)
     assert role(b, id("3", "level")) == .Some(ui.engine.Role.Slider)
     assert role(b, id("4", "check")) == .Some(ui.engine.Role.CheckBox)
     assert role(b, id("5", "font")) == .Some(ui.engine.Role.PopUp)
@@ -493,6 +493,15 @@ test "VoiceOver hears each control's kind, name and state" {
     assert mixed.value_len == 5
     let second = ui.key("page").child("2").child("tabs").child("segment-1").child("face").child("choose")
     assert role(b, second) == .Some(ui.engine.Role.Radio)
+    // The titles are in the group, so a screen reader says how many there are.
+    let all = b.scene.outline()
+    let group = all.find_index({ f => f.role is .RadioGroup && f.name == "View" }) ?? return assert false
+    let titles: u64 = 0
+    for f in all[group + 1..] {
+        if f.depth <= all[group].depth { break }
+        if f.role is .Radio { titles += 1 }
+    }
+    assert titles >= 2
     b.send_input(.Activate { id: second })
     assert b.page.tab == 1
 }
@@ -513,7 +522,7 @@ test "a control that is off keeps its kind and value for VoiceOver" {
     let b = bench(Prefs { enabled: false, sync: true, check: .Mixed })
     assert b.scene.a11y.speak(id("0", "go")) == "Cancel, button, dimmed"
     assert b.scene.a11y.speak(id("1", "sync")) == "Sync, switch, checked, dimmed"
-    assert b.scene.a11y.speak(id("2", "tabs")) == "View, radio group, Chat, dimmed"
+    assert b.scene.a11y.speak(at("2", "tabs")) == "View, radio group, Chat, dimmed"
     assert b.scene.a11y.speak(id("3", "level")) == "Volume, slider, 50, dimmed"
     assert b.scene.a11y.speak(id("4", "check")) == "Tests, check box, mixed, dimmed"
     assert b.scene.a11y.speak(id("5", "font")) == "Font, pop up button, Menlo, dimmed"

@@ -76,7 +76,7 @@ fn nested(
     if symbol.has_colors() { row.symbol_size = symbol.tab_size() }
     row.accessibility_label = "$title, nested tab"
     if can_close {
-        row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Dismiss.symbol(), label: "Close Tab" }]
+        row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Dismiss.symbol(), label: "Close $title" }]
     }
     row
 }
