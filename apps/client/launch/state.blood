@@ -7,14 +7,25 @@ pub struct Progress {
     pub models: Step = .Pending
 }
 @derive(Eq) pub enum Profile { Fresh, Returning }
-pub enum Wait { Starting, Slow, Offline(str) }
+/// For the server of this computer. It may need some seconds, above all right after logging in, so it counts as gone
+/// only once it is `Late`.
+pub enum Wait { Starting, Slow, Late, Offline(str) }
 pub enum Installation { Missing, Requested, Opening, Waiting, Failed(str) }
-pub enum Health { Starting, Upgrade(str), Git(Installation) }
+pub enum Health {
+    Starting, Git(Installation)
+    /// `silent` counts the questions since its last answer. It may be starting again.
+    Upgrade { steps: Vec<Upgrade>, silent: u64 }
+}
+/// One step of bringing the data of this computer to a new version.
+@derive(Eq, Show) pub struct Upgrade {
+    pub id: str, pub name: str, pub completed: i64, pub total: i64, pub is_done: bool = false
+}
+/// A start that takes a moment shows no progress, so nothing flickers.
+@derive(Copy, Eq) pub enum Patience { Fresh, Waiting }
 pub enum Probe { Due, Waiting(core.RequestId), Resting }
 pub enum Gate {
     Ready
     Opening, Reading
-    Updating(str)
     Server(Profile, Wait)
     Health(Profile, Health, Probe)
     Checking
@@ -48,9 +59,9 @@ pub enum OpenResult { Opened, Failed }
 pub enum Msg {
     Begin
     Opened(Profile)
-    Updating(str)
     Problem(Failure)
-    Slow
+    /// Time has passed since the start, or since that try: see `Patience` and `Wait`.
+    Waiting, Slow { try_number: u64 }, Late { try_number: u64 }
     Timeout
     Reach(client.workspaces.Reach)
     Probe

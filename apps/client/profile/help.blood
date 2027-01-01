@@ -1,0 +1,47 @@
+/// The folder of the data, and a report to us, both opened by the system.
+namespace client.profile
+
+priv const NEW_ISSUE: str = "https://github.com/851-labs/codevisor/issues/new"
+
+fn open(what: str) -> client.launch.OpenResult needs { std.sys.Process } {
+    let c = match std.os.target_os() {
+        1 => std.sys.command("/usr/bin/open")
+        2 => {
+            let cmd = std.sys.command("rundll32.exe")
+            cmd.args.push("url.dll,FileProtocolHandler")
+            cmd
+        }
+        _ => std.sys.command("xdg-open")
+    }
+    c.args.push(what.clone())
+    if move (try std.sys.Process.run_status(c)) is .Ok(o) && o.status is .Code(0) { return .Opened }
+    .Failed
+}
+/// The system and its version, as far as it says.
+fn system() -> str needs { std.sys.Process } {
+    if std.os.target_os() == 2 { return "Windows" }
+    if std.os.target_os() != 1 { return "Linux" }
+    let c = std.sys.command("/usr/bin/sw_vers")
+    c.args.push("-productVersion")
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(c)
+    let .Some(out) = move ran else { return "macOS" }
+    "macOS ${out.stdout.trim()}"
+}
+/// A new issue with what is safe to tell. The error can have paths and private details in it, so the person adds that.
+fn issue(title: str, version: str, system: str) -> str {
+    let app = if version.is_empty() { "a version for developers" } else { version.clone() }
+    let error = "Paste the text below the heading in Codevisor here, without anything private."
+    let body = "**What happened**\n$title\n\n**Error**\n$error\n\n**Versions**\n- Codevisor $app\n- $system"
+    let url = "$NEW_ISSUE?title="
+    std.url.encode_component(mut url, title)
+    url.push("&body=")
+    std.url.encode_component(mut url, body)
+    url
+}
+
+test "a report has the title and the versions, and asks for the error" {
+    let url = issue("Codevisor Couldn’t Start", "1.2.3", "macOS 26.6.2")
+    assert url.starts_with("$NEW_ISSUE?title=Codevisor%20Couldn%E2%80%99t%20Start&body=")
+    assert url.contains("without%20anything%20private") && url.contains("Codevisor%201.2.3%0A-%20macOS%2026.6.2")
+    assert issue("T", "", "Linux").contains("for%20developers")
+}

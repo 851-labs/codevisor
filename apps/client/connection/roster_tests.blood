@@ -71,6 +71,8 @@ test "a server missing a required API needs an update, while an outage or a perm
     assert server.failure_reach(.Refused { status: 426, message: "" }) is .UpdateNeeded
     assert server.failure_reach(.Refused { status: 403, message: "" }) is .Offline { .. }
     assert server.failure_reach(.Refused { status: 503, message: "" }) is .Offline { .. }
+    let own = Server { place: .Folder("/tmp/none"), ..server.clone() }
+    assert own.failure_reach(.Refused { status: 503, message: "" }) is .Updating
     assert server.failure_reach(.Interrupted { reason: "No answer" }) is .Offline { .. }
 }
 

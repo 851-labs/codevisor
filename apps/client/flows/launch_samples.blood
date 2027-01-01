@@ -56,6 +56,24 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
     move events
 }
 
+/// The first start of a new version, in the middle of bringing the data along.
+fn update_steps() -> Vec<window.Msg> {
+    let events: Vec<window.Msg> = [
+        .Launch(.Begin), .Launch(.Opened(.Returning)), .Launch(.Reach(.Updating))
+    ]
+    let n = 0u64
+    let steps: Vec<(str, str, i64, i64)> = [("copy", "Keeping a copy of your data", 1, 1), ("chats", "Chats", 1240, 5310)]
+    for (id, name, completed, total) in steps {
+        n += 1
+        let health = api.HealthResponse { ok: false, version: "1", database: .Migrating }
+        health.migration = .Some(api.HealthResponseMigration { id: id.clone(), name: name.clone(), completed, total })
+        events.push(.Launch(.Probe))
+        events.push(.Launch(.Sent(core.RequestId.new(n))))
+        events.push(.Launch(.Health(core.RequestId.new(n), .Ok(move health))))
+    }
+    events
+}
+
 test "the launch pictures run through the same gate as the live setup" {
     for name in ["launch-harnesses", "launch-projects", "launch-models", "launch-ready"] {
         let stage = launch_sample(name) ?? return assert false

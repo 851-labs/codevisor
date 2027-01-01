@@ -1,25 +1,113 @@
 namespace client.welcome
 
-pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
-    let title = match s.gate {
-        .Ready => return
-        .Opening | .Reading => "Opening Codevisor"
-        .Updating(_) | .Health(_, .Upgrade(_), _) => "Updating Codevisor"
-        .Health(_, .Starting, _) => "Starting Codevisor"
+/// What a screen reader says of the page, and its heading once there is more than the mark.
+fn title(gate: client.launch.Gate) -> str {
+    match gate {
+        .Ready => ""
+        .Opening | .Reading | .Server(_, .Starting) | .Health(_, .Starting, _) => "Starting Codevisor"
+        .Server(_, .Slow | .Late) => "Codevisor is taking a while to start…"
+        .Health(_, .Upgrade { .. }, _) => "Updating Codevisor"
         .Health(_, .Git(_), _) => if std.os.target_os() == 1 {
             "Codevisor Needs Apple’s Developer Tools"
         } else { "Codevisor Needs Git" }
-        .Server(_, .Offline(_)) | .Problem(.Server(_)) => "The local server couldn’t start"
-        .Server(_, .Slow) => "Starting is taking longer than usual"
-        .Server(_, .Starting) => "Starting Codevisor"
+        .Server(_, .Offline(_)) | .Problem(.Server(_)) => "Codevisor Couldn’t Start"
         .Checking | .Asking(_) => "Getting things set up"
         .Setup(progress, _) => if progress.finished() { "You're all set" } else { "Getting things set up" }
         .Saving | .Writing => "Saving your settings"
-        .Problem(.LocalData(_)) => "Codevisor couldn’t open your data"
-        .Problem(.Upgrade(_)) => "Codevisor couldn’t update your data"
-        .Problem(.FirstRun(_)) => "Setup couldn’t finish"
-        .Problem(.Save(_)) => "Codevisor couldn’t save your settings"
+        .Problem(.LocalData(_)) => "Codevisor Couldn’t Open Its Data"
+        .Problem(.Upgrade(_)) => "Codevisor Couldn’t Update Your Data"
+        .Problem(.FirstRun(_)) => "Setup Couldn’t Finish"
+        .Problem(.Save(_)) => "Codevisor Couldn’t Save Your Settings"
     }
+}
+
+pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    match s.gate {
+        .Ready => {}
+        .Opening | .Reading | .Server(_, .Starting | .Slow | .Late) | .Health(_, .Starting, _) => s.draw_start(p, mut v)
+        .Health(_, .Upgrade { .. }, _) | .Server(_, .Offline(_)) | .Problem(_) => s.draw_message(p, mut v)
+        .Health(_, .Git(_), _) | .Checking | .Asking(_) | .Setup(_, _) | .Saving | .Writing => s.draw_setup(p, mut v)
+    }
+}
+/// The mark alone, so that an ordinary start shows nothing that is gone again at once.
+priv fn State.draw_start(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let is_slow = s.gate is .Server(_, .Slow | .Late)
+    let style = v.style(ui.Style { bg: .Some(p.window_background) })
+    let box = ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center, style }
+    v.col("start", box) { mut v =>
+        v.describe_dialog()
+        v.describe_name(title(s.gate))
+        plain_mark(p, mut v)
+        // Its place is kept, so the mark stays where it is.
+        v.stack("progress", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+            if is_slow || s.patience is .Waiting { kit.spinner(mut v, "wait", title(s.gate), 16.0, p) }
+        }
+        if is_slow {
+            let words = ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }
+            v.text("slow", title(s.gate), v.style(words))
+            kit.button(mut v, "continue", "Continue Anyway", kit.Button { help: WITHOUT_SERVER }, p, .Continue)
+        }
+    }
+}
+priv const WITHOUT_SERVER: str = "Opens Codevisor without this computer. Your other machines keep working."
+priv fn plain_mark(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(46.0) }) { mut v =>
+        v.system_symbol("mark", client.icons.MARK, 58.0, 46.0, ui.SYMBOL_REGULAR, .Color { color: p.label })
+        v.decorative()
+    }
+}
+/// In the middle of the window: the steps of an update, or what went wrong.
+priv fn State.draw_message(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let (w, h) = (std.num.clamp(v.width() - 64.0, 0.0, 440.0), v.height())
+    let bg = v.style(ui.Style { bg: .Some(p.window_background) })
+    let pad = ui.Insets { top: 32.0, bottom: 32.0 }
+    kit.scroll.area(mut v, "message", p, ui.Box { h: .Fill, style: bg }, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
+        let box = ui.Box { h: .Hug, min_h: std.num.max(0.0, h - 64.0), gap: 22.0, align: .Center, justify: .Center }
+        v.col("page", box) { mut v =>
+            v.describe_dialog()
+            v.describe_name(title(s.gate))
+            plain_mark(p, mut v)
+            heading(title(s.gate), p, mut v)
+            if s.gate is .Health(_, .Upgrade { steps, .. }, _) { upgrades(steps, w, p, mut v); return }
+            // A long error scrolls by itself, so what can be done about it stays in sight.
+            let room = ui.Box { w: .Fixed(w), h: .Hug, max_h: std.num.max(96.0, h - 330.0) }
+            kit.scroll.area(mut v, "error", p, room, kit.scroll.ScrollAreaStyle {}) { mut v =>
+                note(s.what_went_wrong(), p, mut v)
+            }
+            recovery(s.help, s.can_continue(), p, mut v)
+        }
+    }
+}
+priv fn heading(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    v.text("title", text, v.style(ui.Style { font: p.font_with_face(.Title2, ui.FACE_SEMIBOLD), color: .Some(p.label) }))
+    v.describe_heading(1)
+}
+priv fn upgrades(steps: [client.launch.Upgrade], w: f32, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    if steps.is_empty() { kit.spinner(mut v, "wait", "Updating Codevisor", 18.0, p); return }
+    card(steps.len(), w, p, mut v) { mut v =>
+        for i in 0..steps.len() {
+            let one = steps[i]
+            let count: Vec<str> = if one.total > 1 { ["${one.completed} of ${one.total}"] } else { [] }
+            let step: client.launch.Step = if one.is_done { .Done([]) } else { .Running(move count) }
+            let detail = if step is .Running(words) && !words.is_empty() { words[0].clone() } else { "" }
+            step_row(one.name, step, detail, p, mut v)
+        }
+    }
+}
+/// A glass card with room for so many steps.
+priv fn card(
+    count: u64, w: f32, p: kit.Palette, mut v: ui.View<client.launch.Msg>, draw: (mut ui.View<client.launch.Msg>) -> ()
+) {
+    let n = count.to_f32()
+    let panel = ui.Box { w: .Fixed(w), h: .Fixed(32.0 + 22.0 * n + 10.0 * (n - 1.0)) }
+    let glass = ui.GlassLook { lift: 0.3, ..p.glass(p.clamped_radius(22.0)) }
+    v.glass_box("progress", glass, panel) { mut v =>
+        v.col("steps", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.xy(20.0, 16.0) }) { mut v => draw(mut v) }
+    }
+}
+/// The first start, and what it needs from the person.
+priv fn State.draw_setup(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let title = title(s.gate)
     let h = v.height()
     let w = std.num.clamp(v.width() - 64.0, 0.0, 440.0)
     let bg = v.style(ui.Style { bg: .Some(p.window_background) })
@@ -41,38 +129,15 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
                 let ink = kit.white(0.94)
                 v.system_symbol("mark", client.icons.MARK, 58.0, 39.0, ui.SYMBOL_REGULAR, .Color { color: ink })
             }
-            let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
-            v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
-            v.describe_heading(1)
-            match s.gate {
-                .Setup(progress, ask) => {
-                    let panel = ui.Box { w: .Fixed(w), h: .Fixed(118.0) }
-                    let glass = ui.GlassLook { lift: 0.3, ..p.glass(p.clamped_radius(22.0)) }
-                    v.glass_box("progress", glass, panel) { mut v =>
-                        let pad = ui.Insets.xy(20.0, 16.0)
-                        v.col("steps", ui.Box { h: .Fill, gap: 10.0, pad }) { mut v =>
-                            row(.Harnesses, progress.harnesses, w, p, mut v)
-                            row(.Projects, progress.projects, w, p, mut v)
-                            row(.Models, progress.models, w, p, mut v)
-                        }
-                    }
-                    question(ask, progress.finished(), p, mut v)
+            heading(title, p, mut v)
+            if s.gate is .Setup(progress, ask) {
+                card(3, w, p, mut v) { mut v =>
+                    row(.Harnesses, progress.harnesses, w, p, mut v)
+                    row(.Projects, progress.projects, w, p, mut v)
+                    row(.Models, progress.models, w, p, mut v)
                 }
-                .Server(_, .Offline(reason)) | .Problem(.Server(reason)) => {
-                    note(reason, p, mut v)
-                    recovery(s.help, true, p, mut v)
-                }
-                .Problem(.LocalData(reason) | .Upgrade(reason) | .FirstRun(reason) | .Save(reason)) => {
-                    note(reason, p, mut v)
-                    recovery(s.help, false, p, mut v)
-                }
-                .Server(_, .Slow) => kit.button(mut v, "continue", "Continue Anyway", kit.Button {}, p, .Continue)
-                .Updating(detail) | .Health(_, .Upgrade(detail), _) => note(detail, p, mut v)
-                .Health(_, .Starting, _) => kit.spinner(mut v, "progress", title, 18.0, p)
-                .Health(_, .Git(_), _) => {}
-                .Opening | .Reading | .Saving | .Writing | .Server(_, .Starting) | .Checking | .Asking(_)
-                | .Ready => kit.spinner(mut v, "wait", title, 18.0, p)
-            }
+                question(ask, progress.finished(), p, mut v)
+            } else if !(s.gate is .Health(_, .Git(_), _)) { kit.spinner(mut v, "wait", title, 18.0, p) }
         }
     }
 }
@@ -81,7 +146,7 @@ priv fn retry(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary, size: .Large }, p, .Retry)
 }
 priv fn note(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
-    let style = ui.Style { font: p.font(.Body), color: .Some(p.secondary), text_align: .Some(.Center) }
+    let style = ui.Style { font: p.font(.Callout), color: .Some(p.secondary), text_align: .Some(.Center) }
     v.text_box(text, text, .Fixed(std.num.min(440.0, v.width() - 64.0)), .Hug, v.style(style))
 }
 enum Stage { Harnesses, Projects, Models }
@@ -132,6 +197,11 @@ priv fn row(stage: Stage, step: client.launch.Step, w: f32, p: kit.Palette, mut 
         .Failed(reason) => reason.clone()
         .Pending | .Skipped => ""
     }
+    step_row(title, step, detail, p, mut v)
+}
+priv fn step_row(
+    title: str, step: client.launch.Step, detail: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>
+) {
     v.row(title, ui.Box { h: .Fixed(22.0), align: .Center, gap: 10.0 }) { mut v =>
         v.stack("indicator", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
             match step {
@@ -172,7 +242,7 @@ priv fn recovery(help: client.launch.Help, remote: bool, p: kit.Palette, mut v: 
         v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
             retry(p, mut v)
             if remote {
-                let b = kit.Button { size: .Large, help: "Open Codevisor without the local server." }
+                let b = kit.Button { size: .Large, help: WITHOUT_SERVER }
                 kit.button(mut v, "remote", "Continue Anyway", b, p, .Continue)
             } else {
                 let b = kit.Button { size: .Large, state }

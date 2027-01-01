@@ -2,11 +2,16 @@ namespace client.welcome
 
 pub enum Out { None, Open, Check, Save, Reveal, SignIn }
 priv enum Catalog { Idle, Waiting(core.RequestId), Loaded(client.launch.Step) }
+/// In questions of half a second each.
+priv const LONGEST_SILENCE: u64 = 40
 pub struct State {
     pub gate: client.launch.Gate = .Ready
     pub chrome: client.chrome_setup.State = client.chrome_setup.State.new()
     pub disk: Disk = Disk.new()
     pub help: client.launch.Help = .Idle
+    priv patience: client.launch.Patience = .Fresh
+    /// Counts how often it was opened.
+    pub tries: u64 = 0
     priv sheet: kit.DialogState = kit.DialogState.new()
     priv answered: Vec<client.launch.Choice> = []
     priv catalog: Catalog = .Idle
@@ -15,7 +20,16 @@ pub fn State.new() -> State { State {} }
 pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
 /// Whether what the app keeps on this computer, such as the settings, can't be read yet.
 pub fn State.waits_for_data(s: State) -> bool {
-    s.gate is .Opening | .Reading | .Updating(_) | .Problem(.LocalData(_) | .Upgrade(_))
+    s.gate is .Opening | .Reading | .Problem(.LocalData(_) | .Upgrade(_))
+}
+/// Whether the other machines can be used all the same.
+fn State.can_continue(s: State) -> bool {
+    s.gate is .Server(_, .Offline(_) | .Slow | .Late) | .Problem(.Server(_) | .Upgrade(_))
+}
+fn State.what_went_wrong(s: State) -> str {
+    if s.gate is .Problem(.LocalData(why) | .Upgrade(why) | .Server(why) | .FirstRun(why) | .Save(why))
+        | .Server(_, .Offline(why)) { return why.clone() }
+    ""
 }
 pub fn State.question(s: State) -> Option<client.launch.Question> {
     if s.gate is .Health(_, _, .Due) { return .Some(.Health) }
@@ -89,22 +103,33 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             if !(s.gate is .Ready) { return .None }
             s.answered = []
             s.catalog = .Idle
+            s.patience = .Fresh
+            s.tries += 1
             s.gate = .Opening
             return .Open
         }
-        .Opened(profile) => if s.gate is .Opening | .Reading | .Updating(_) { s.gate = .Server(profile, .Starting) }
-        .Updating(detail) => if s.gate is .Opening | .Reading | .Updating(_) { s.gate = .Updating(move detail) }
+        .Opened(profile) => if s.gate is .Opening | .Reading { s.gate = .Server(profile, .Starting) }
+        .Waiting => s.patience = .Waiting
         .Problem(reason) => if s.covered() { s.gate = .Problem(move reason) }
         .Timeout => if s.gate is .Setup(p, _) && p.models is .Running(_) {
             return s.on(.Catalog(.Failed("Timed out")))
         }
-        .Slow => if s.gate is .Server(profile, .Starting) { s.gate = .Server(profile.clone(), .Slow) }
+        .Slow { try_number } => if try_number == s.tries && s.gate is .Server(profile, .Starting) {
+            s.gate = .Server(profile.clone(), .Slow)
+        }
+        .Late { try_number } => if try_number == s.tries && s.gate is .Server(profile, .Starting | .Slow) {
+            s.gate = .Server(profile.clone(), .Late)
+        }
         .Reach(reach) => {
-            let .Server(profile, _) = s.gate else { return .None }
+            let .Server(profile, wait) = s.gate else { return .None }
             match reach {
-                .Online(_) => s.gate = .Health(profile.clone(), .Starting, .Due)
-                .Offline { reason, .. } => s.gate = .Server(profile.clone(), .Offline(reason.clone()))
-                .Starting | .Updating | .Restarting | .Connecting | .CatchingUp => {}
+                // While it updates its data it says nothing but how far it is.
+                .Online(_) | .Updating => s.gate = .Health(profile.clone(), .Starting, .Due)
+                .Offline { reason, .. } => if wait is .Late | .Offline(_) {
+                    s.gate = .Server(profile.clone(), .Offline(reason.clone()))
+                }
+                .Starting | .Restarting => if wait is .Offline(_) { s.gate = .Server(profile.clone(), .Late) }
+                .Connecting | .CatchingUp => {}
                 .UpdateNeeded | .KeyChanged => s.gate = .Server(profile.clone(), .Offline(reach.label()))
             }
         }
@@ -121,7 +146,10 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             let .Health(profile, detail, .Waiting(asked)) = move s.gate.clone() else { return .None }
             if asked != id { return .None }
             match move result {
-                .Err(why) => s.gate = .Problem(.Server(why.message()))
+                .Err(why) => s.gate = if detail is .Upgrade { steps, silent } {
+                    if silent >= LONGEST_SILENCE { .Server(profile, .Late) }
+                    else { .Health(profile, .Upgrade { steps: steps.clone(), silent: silent + 1 }, .Resting) }
+                } else { .Server(profile, .Offline(why.message())) }
                 .Ok(health) => return s.health(profile, detail, health)
             }
         }
@@ -182,10 +210,14 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             s.help = .Idle
             if s.gate is .Problem(.FirstRun(_)) { s.gate = .Checking; return .Check }
             if s.gate is .Problem(.Save(_)) { s.gate = .Saving; return .Save }
-            if s.gate is .Problem(_) | .Server(_, .Offline(_)) { s.gate = .Opening; return .Open }
+            if s.gate is .Problem(_) | .Server(_, .Offline(_)) {
+                s.tries += 1
+                s.gate = .Opening
+                return .Open
+            }
             if s.gate is .Setup(p, .Refused(q, _)) { s.gate = .Setup(p.clone(), .Sending(q.clone())) }
         }
-        .Continue => if s.gate is .Server(_, .Offline(_) | .Slow) | .Problem(.Server(_)) {
+        .Continue => if s.can_continue() {
             s.gate = .Ready
             return .Reveal
         }
@@ -201,7 +233,10 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
 pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup, client.models.Models } {
     if s.help is .Queued(target) {
         s.help = .Opening(target)
-        client.launch.Local.send(.OpenHelp(target))
+        client.launch.Local.send(match target {
+            .Data => .ShowData
+            .Report => .Report { title: title(s.gate) }
+        })
     }
     match s.gate {
         .Health(profile, .Git(.Requested), probe) => {
@@ -216,7 +251,7 @@ pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup
             let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: .Recent })
             s.catalog = .Waiting(id)
         }
-        .Ready | .Reading | .Updating(_) | .Server(_, _) | .Checking | .Asking(_) | .Writing | .Problem(_) => {}
+        .Ready | .Reading | .Server(_, _) | .Checking | .Asking(_) | .Writing | .Problem(_) => {}
     }
     if s.question() is .Some(q) { let _ = s.on(.Sent(client.launch.Setup.ask(q))) }
 }
@@ -246,10 +281,9 @@ priv fn State.health(mut s: State, profile: client.launch.Profile, detail: clien
         let why = if health.migration is .Some(m) { m.error.clone() ?? m.name.clone() } else { "The update failed." }
         s.gate = .Problem(.Upgrade(move why))
     } else if health.database is .Migrating {
-        let text = if health.migration is .Some(m) {
-            "${m.name} · ${m.completed} of ${m.total}"
-        } else { "Updating your data…" }
-        s.gate = .Health(profile.clone(), .Upgrade(move text), .Resting)
+        let steps: Vec<client.launch.Upgrade> = if detail is .Upgrade { steps: old, .. } { old.clone() } else { [] }
+        if health.migration is .Some(m) { note_upgrade(mut steps, m) }
+        s.gate = .Health(profile.clone(), .Upgrade { steps: move steps, silent: 0 }, .Resting)
     } else if health.git is .Some(.Missing) {
         let git = if detail is .Git(state) { state.clone() } else { client.launch.Installation.Missing }
         s.gate = .Health(profile.clone(), .Git(move git), .Resting)
@@ -261,4 +295,15 @@ priv fn State.health(mut s: State, profile: client.launch.Profile, detail: clien
         return .Check
     }
     .None
+}
+
+/// A new step means that those before it are done.
+priv fn note_upgrade(mut steps: Vec<client.launch.Upgrade>, m: api.HealthResponseMigration) {
+    let new = client.launch.Upgrade { id: m.id.clone(), name: m.name.clone(), completed: m.completed, total: m.total }
+    if steps.find_index({ old => old.id == m.id }) is .Some(i) {
+        steps[i] = move new
+        return
+    }
+    for old in mut steps { old.is_done = true }
+    steps.push(move new)
 }

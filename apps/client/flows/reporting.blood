@@ -124,7 +124,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
             .Problem(.Server(_)) | .Server(_, .Offline(_)) => .Some(.ServerStart)
             .Problem(.Upgrade(_)) => .Some(.Upgrade)
             .Problem(.FirstRun(_)) => .Some(.Setup)
-            .Ready | .Opening | .Reading | .Updating(_) | .Server(_, .Starting | .Slow)
+            .Ready | .Opening | .Reading | .Server(_, .Starting | .Slow | .Late)
             | .Health(_, _, _) | .Checking | .Asking(_) | .Setup(_, _) | .Saving | .Writing
             | .Problem(.LocalData(_) | .Save(_)) => .None
         }

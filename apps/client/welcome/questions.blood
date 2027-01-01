@@ -119,7 +119,7 @@ pub fn State.draw_prompt(s: State, p: kit.Palette, mut v: ui.View<kit.DialogMsg>
             item.confirm_title = "Try Again"
             item
         }
-        .Ready | .Opening | .Reading | .Updating(_) | .Server(_, _) | .Health(_, .Starting | .Upgrade(_), _)
+        .Ready | .Opening | .Reading | .Server(_, _) | .Health(_, .Starting | .Upgrade { .. }, _)
         | .Checking | .Asking(_) | .Setup(_, .None) | .Saving | .Writing | .Problem(_) => return
     }
     kit.dialog(mut v, "prompt", s.sheet, opts, p, { m => m.clone() }) { mut _v, _w => }

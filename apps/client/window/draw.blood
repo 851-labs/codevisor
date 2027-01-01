@@ -6,6 +6,7 @@ pub const DEFAULT_SIZE: ui.Size = ui.Size { w: DEFAULT_WIDTH, h: 820.0 }
 priv const MIN_SIZE: ui.Size = ui.Size { w: 480.0, h: 600.0 }
 /// Where the Swift app kept the place of its window.
 priv const FORMER_PLACE: str = "main-AppWindow-1"
+priv const COVER_FADE: motion.Spring = motion.Spring { duration: 0.35, bounce: 0.0 }
 
 pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     sh.lives(s.life())
@@ -58,9 +59,11 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         return
     }
     if s.launch.covered() {
-        let bg = v.style(ui.Style { bg: .Some(p.window_background) })
-        let size = ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height()), style: bg }
-        v.stack("window", size) { mut v =>
+        // It gives way to the window as softly as in the Swift app.
+        let look = ui.Style {
+            bg: .Some(p.window_background), fade_exit: true, transition: .Curve(p.metrics.spring(COVER_FADE))
+        }
+        v.stack("cover", ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height()), style: v.style(look) }) { mut v =>
             v.scope("launch", { (move m: client.launch.Msg) -> Msg => .Launch(move m) }) { mut v =>
                 client.welcome.draw(s.launch, p, mut v)
             }
