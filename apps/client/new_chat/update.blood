@@ -129,7 +129,8 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .SentToMachine => s.sent_to_machine()
         .Sent(id, chat) => {
-            let choice: Option<client.models.Selection> = if s.progress is .Joining(_, _) | .SentToMachine(_, _) {
+            let choice: Option<client.models.Selection> = if s.progress is .Joining(_, _) | .SentToMachine(_, _)
+                || s.setup.run is .Ready(_, _) {
                 s.composer.selection()
             } else { .None }
             s.progress = .Editing

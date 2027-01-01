@@ -54,13 +54,17 @@ fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
     s.catalog = .Initial
     s.profiles = .Initial
 }
-fn State.sandbox(s: State, profile: str, text: str, project: str) -> Option<Step>
-    needs { client.projects.Projects } {
-    let id = client.projects.Projects.identity()?
+priv fn State.agent(s: State, text: str) -> Option<api.SandboxAgentStart> {
     let choice = s.composer.selection()?
     let agent = api.SandboxAgentStart { title: title(text), prompt: text.clone(), harness: move choice.harness_id }
     let model = choice.config_selections.get("model") ?? ""
     if !model.is_empty() { agent.model = .Some(model.clone()) }
+    .Some(move agent)
+}
+fn State.sandbox(s: State, profile: str, text: str, project: str) -> Option<Step>
+    needs { client.projects.Projects } {
+    let id = client.projects.Projects.identity()?
+    let agent = s.agent(text)?
     .Some(.Sandbox(api.CreateSandboxRequest {
         id: .Some(id), profile_id: profile.clone(), project_id: project.clone()
         agent: .Some(move agent)
@@ -151,7 +155,7 @@ pub fn State.sandbox_news(
     let .Sandbox(prompt, action) = s.progress else { return .None }
     let msg: client.sandbox_setup.Msg = match action {
         .Follow => return .None
-        .Send => .Send(target ?? return .Some(.Edit), prompt.text.clone())
+        .Send => .Send(target ?? return .Some(.Edit), s.agent(prompt.text) ?? return .Some(.Edit))
         .Retry => .Retry
         .Wake => .Wake
     }

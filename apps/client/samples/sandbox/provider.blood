@@ -100,8 +100,9 @@ pub layer Sandboxes:
             }
             for e in events {
                 if e.change is .Ready(box, space) {
-                    if s.machines.find_index({ m => m.id == box }) is .Some(i) && s.machines[i].use is .Chat(text) {
-                        prompts.push((space.chat.clone(), text.clone()))
+                    if s.machines.find_index({ m => m.id == box }) is .Some(i)
+                        && s.machines[i].visibility is .Private && s.machines[i].use is .Chat(agent) {
+                        prompts.push((space.chat.clone(), agent.prompt.clone()))
                     }
                     s.publish(box, space, mut updates)
                     if s.machines.find({ m => m.id == box }) is .Some(m) && m.use is .Restore(key, title) {
@@ -136,7 +137,7 @@ struct Instance {
     visibility: Visibility = .Private
 }
 priv enum Visibility { Private, Published }
-enum Purpose { Prepare, Chat(str), Bot(str), Restore(str, str) }
+enum Purpose { Prepare, Chat(api.SandboxAgentStart), Bot(str), Restore(str, str) }
 
 priv fn Orchard.emit(mut s: Orchard, id: core.RequestId, move change: client.sandboxes.Change) {
     s.events.push(client.sandboxes.Event { id, change: move change })
@@ -177,6 +178,9 @@ fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes
     ]
     for (stage, line) in stages { s.emit(id, .Progress(box.clone(), stage, line.clone())) }
     if startup is .Interrupt(why) {
+        if why is .MissingFolder {
+            s.emit(id, .Progress(box.clone(), .Sync, "Looking for the project folder"))
+        }
         if why is .Link { s.emit(id, .Progress(box.clone(), .Join, "Linking the device")) }
         if why is .NoConnection | .Timeout | .UnknownMachine {
             s.emit(id, .Progress(box.clone(), .Connect, "Waiting for the machine to connect"))
@@ -191,7 +195,11 @@ fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes
 priv fn Orchard.finish(mut s: Orchard, id: core.RequestId, box: str, move use: Purpose) {
     if use is .Prepare { s.emit(id, .Prepared(box.clone())); return }
     for stage in [client.sandboxes.Stage.Harness, .Join, .Verify, .Claim, .Connect] {
-        s.emit(id, .Progress(box.clone(), stage, stage.title()))
+        let line = if stage is .Harness && use is .Chat(agent) {
+            if agent.model is .Some(model) { "Using ${agent.harness} with $model" }
+            else { "Using ${agent.harness}" }
+        } else { stage.title() }
+        s.emit(id, .Progress(box.clone(), stage, move line))
     }
     if use is .Restore(_, _) { s.emit(id, .Progress(box.clone(), .CatchUp, "Restoring messages…")) }
     s.emit(id, .Ready(box.clone(), client.sandboxes.Workspace {
@@ -217,7 +225,7 @@ fn Orchard.publish(
     if s.machines[i].visibility is .Private {
         let target = s.machines[i].target
         let title = match s.machines[i].use {
-            .Chat(text) | .Bot(text) | .Restore(_, text) => text.clone(), .Prepare => return
+            .Chat(agent) => agent.title.clone(), .Bot(text) | .Restore(_, text) => text.clone(), .Prepare => return
         }
         let owner = s.account.providers.find({ p => p.profiles.any({ f => f.id == target.profile }) }) ?? return
         let profile = owner.profiles.find({ f => f.id == target.profile }) ?? return
@@ -230,7 +238,7 @@ fn Orchard.publish(
     out.push(s.roster())
     if s.machines[i].use is .Bot(_) { return }
     let title = match s.machines[i].use {
-        .Chat(text) | .Bot(text) | .Restore(_, text) => text.clone(), .Prepare => return
+        .Chat(agent) => agent.title.clone(), .Bot(text) | .Restore(_, text) => text.clone(), .Prepare => return
     }
     let w = workspace(box, s.machines[i].target.project, title, .None)
     w.id.text = space.workspace.clone()

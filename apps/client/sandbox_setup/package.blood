@@ -3,7 +3,7 @@ Package {
     name: "client.sandbox_setup"
     caps: []
     deps: [
-        Dep { name: "client.sandboxes" }, Dep { name: "core" }
+        Dep { name: "api" }, Dep { name: "client.sandboxes" }, Dep { name: "core" }
         Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
     ]
     test_deps: [Dep { name: "client.samples" }]
