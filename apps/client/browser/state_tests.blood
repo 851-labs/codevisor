@@ -150,3 +150,11 @@ test "only completed downloads can open and active transfers must be canceled be
     s.file(9, .Reveal)
     assert s.commands[2] == .File(9, .Open) && s.commands[3] == .File(9, .Reveal)
 }
+
+test "proxy diagnosis uses only the authority and preserves a failure it cannot identify" {
+    assert authority("https://example.org/a?code=private") == .Some("example.org:443")
+    assert authority("http://[::1]:3000/") == .Some("[::1]:3000")
+    assert authority("http://person@example.org/").is_none()
+    assert diagnosed(-111, "dns") == -105 && diagnosed(-324, "refused") == -102
+    assert diagnosed(-379, "") == -379 && diagnosed(-111, "timeout") == -118
+}

@@ -3,12 +3,14 @@ namespace client.browser
 @derive(Copy) enum Load {
     Unopened, Sample, Connecting(core.RequestId), Unavailable(i32), Starting(webview.Page)
     Loading(webview.Page), WaitingForPaint(webview.Page)
-    Painting(webview.Page), Ready(webview.Page), Failed(webview.Page, i32), Closed
+    Painting(webview.Page), Ready(webview.Page), Failed(webview.Page, i32)
+    Diagnosing(webview.Page, i32, core.RequestId), Closed
 }
 fn Load.page(l: Load) -> Option<webview.Page> {
     match l {
         .Unopened | .Sample | .Connecting(_) | .Unavailable(_) | .Closed => .None
-        .Starting(p) | .Loading(p) | .WaitingForPaint(p) | .Painting(p) | .Ready(p) | .Failed(p, _) => .Some(p)
+        .Starting(p) | .Loading(p) | .WaitingForPaint(p) | .Painting(p) | .Ready(p) | .Failed(p, _)
+        | .Diagnosing(p, _, _) => .Some(p)
     }
 }
 enum Field { Current, Editing(str), Invalid(str, str) }
@@ -66,7 +68,7 @@ pub fn State.turn(
         let proxy = match replies[i].route {
             .Fixture => ""
             .Offline => { s.load = .Unavailable(-130); return true }
-            .Failed => { s.load = .Unavailable(-111); return true }
+            .Failed | .Diagnosis(_) => { s.load = .Unavailable(-111); return true }
             .Proxy(config) => std.json.encode(config)
         }
         let .Some(page) = window.open(s.address, proxy) else {
@@ -91,8 +93,24 @@ pub fn State.turn(
         return true
     }
     let .Some(page) = s.load.page() else { return changed }
+    if s.load is .Diagnosing(_, code, id) {
+        for reply in replies {
+            if reply.id != id { continue }
+            let reason = if reply.route is .Diagnosis(why) { why.clone() } else { "" }
+            s.load = .Failed(page, diagnosed(code, reason))
+            changed = true
+        }
+    }
+    if s.load is .Failed(_, -130) && s.next is .Some(.Visit(_)) {
+        s.load = .Unopened
+        s.snapshot = .Waiting
+        s.icon = ui.ImageId.none()
+        s.generation = 0
+        s.history = .Neither
+        return true
+    }
     if move std.mem.take(mut s.next) is .Some(action) {
-        if s.load is .Failed(_, _) { s.load = .Starting(page) }
+        if s.load is .Failed(_, _) | .Diagnosing(_, _, _) { s.load = .Starting(page) }
         webview.Pages.navigate(page, action)
         if action is .Visit(_) { webview.Pages.focus(page) }
     }
@@ -115,7 +133,11 @@ pub fn State.turn(
                 image: picture.image, size: picture.size, background: picture.background
             }
         }
+        let diagnose = event.change is .Failed(-111) | .Failed(-324) | .Failed(-379)
         s.receive(move event)
+        if diagnose && s.load is .Failed(_, code) && authority(s.address) is .Some(host) {
+            s.load = .Diagnosing(page, code, client.web.Routes.diagnose(machine, host))
+        }
         changed = true
     }
     if s.load.page().is_some() { window.keep(page) }
@@ -182,7 +204,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
     if s.load is .Closed || s.load.page() != .Some(e.page) || e.generation < s.generation { return }
     // Chromium can load an internal error document after a failed request.
     // Keep the failure until the user navigates again.
-    if s.load is .Failed(_, _) && !(e.change is .Download(_)) {
+    if (s.load is .Failed(_, _) | .Diagnosing(_, _, _)) && !(e.change is .Download(_)) {
         if e.change is .History(history) { s.history = history }
         if !(e.change is .Closed) { return }
     }

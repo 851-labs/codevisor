@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 
@@ -24,6 +24,19 @@ const site = createServer((request, response) => {
 <body style="background:#1b4949;color:white;font:56px system-ui;padding:80px">Local browser fixture</body>`)
 })
 
+let isolated = 0
+const second = createServer((request, response) => {
+  if (request.url !== "http://fixture.test/other") return response.writeHead(404).end()
+  const fixture = Buffer.from("second:fixture").toString("base64")
+  if (request.headers["proxy-authorization"] !== `Basic ${fixture}`) {
+    return response.writeHead(407, { "Proxy-Authenticate": 'Basic realm="fixture"' }).end()
+  }
+  if (request.headers.cookie) return response.writeHead(403).end()
+  isolated++
+  response.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" })
+  return response.end("<title>Fixture ready</title>Other machine")
+})
+
 async function run(home, route) {
   const process = spawn(
     binary,
@@ -44,6 +57,7 @@ async function run(home, route) {
         MISO_BACKGROUND: "1",
         MallocNanoZone: "0",
         FIXTURE_ROUTE: route,
+        SECOND_PORT: String(second.address().port),
         FIXTURE_PORT: String(site.address().port)
       }
     }
@@ -56,22 +70,33 @@ const root = await mkdtemp(join(output, "browser-fixture-"))
 try {
   site.listen(0, "127.0.0.1")
   await once(site, "listening")
+  second.listen(0, "127.0.0.1")
+  await once(second, "listening")
   const seed = join(root, "seed")
   const check = join(root, "check")
+  const client = join(root, "client")
   await mkdir(seed)
   await run(seed, "seed")
-  await cp(join(seed, "Client"), join(check, "Client"), {
-    recursive: true,
-    filter: (file) => !file.split("/").at(-1).startsWith("Singleton")
-  })
+  for (const home of [check, client]) {
+    await cp(join(seed, "Client"), join(home, "Client"), {
+      recursive: true,
+      filter: (file) => !file.split("/").at(-1).startsWith("Singleton")
+    })
+  }
   await run(check, "check")
   const before = await readFile(join(seed, "page.png"))
   const after = await readFile(join(check, "page.png"))
   if (!before.equals(after)) throw new Error("The restored page snapshot differs from Swift")
   await cp(join(seed, "page.png"), join(output, "swift.png"))
   await cp(join(check, "page.png"), join(output, "page.png"))
-  console.log("Swift profile copy retained both cookies")
+  await rename(join(output, "adapter"), binary)
+  execFileSync("codesign", ["-f", "-s", "-", "--timestamp=none", join(output, "CodevisorProbe.app")])
+  await run(client, "adapter")
+  await run(client, "relaunch")
+  if (isolated !== 4) throw new Error("Missing isolated requests on the second proxy")
+  console.log("Swift profile copy retained both cookies on restart and isolated the second machine")
 } finally {
+  second.close()
   site.close()
   await rm(root, { recursive: true, force: true, maxRetries: 10 })
 }

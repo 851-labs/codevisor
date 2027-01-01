@@ -18,6 +18,9 @@ xcrun swiftc -target arm64-apple-macos14 -parse-as-library -Osize -import-objc-h
  "$sdk/libcef_dll_wrapper.a" -lc++ -framework AppKit -framework Security -framework ImageIO -framework QuartzCore \
  -o "$bundle/Contents/MacOS/CodevisorProbe"
 codesign -f -s - --timestamp=none "$bundle"
+xcrun clang -std=c23 -fobjc-arc -Os -DWEB_ENGINE -DWEB_PROFILE_PROBE -mmacosx-version-min=14 \
+    -isystem "$sdk/sdk" packages/blood/webview/mac/page.m "$tests/child.m" \
+    -framework AppKit -framework ImageIO -framework CoreGraphics -o build/cef/adapter
 node "$tests/profile.mjs"
 du -Ask "$bundle/Contents/Frameworks" "$bundle/Contents/Resources"
 ditto -c -k --keepParent "$bundle" build/cef/CodevisorProbe.zip

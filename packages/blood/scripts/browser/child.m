@@ -48,7 +48,24 @@ static BOOL load(NSView *container, uint32_t slot) {
                      @"<h1>Emoji picker</h1><p>Find a symbol by name.</p><p>👋 🖐 ✋ 👍 👏</p></main>";
     NSString *encoded = [[html dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
     NSString *url = [@"data:text/html;charset=utf-8;base64," stringByAppendingString:encoded];
-    uint64_t handle = web_open(slot, (const uint8_t *)url.UTF8String, url.length, NULL, 0);
+    NSData *route = nil;
+    NSString *expected = @"Emoji picker";
+    NSString *port = nil;
+#ifdef WEB_PROFILE_PROBE
+    port = NSProcessInfo.processInfo.environment[@"FIXTURE_PORT"];
+    if (!port.length) return NO;
+#endif
+    if (port) {
+        BOOL other = slot % 2 == 0;
+        if (other) port = NSProcessInfo.processInfo.environment[@"SECOND_PORT"];
+        url = other ? @"http://fixture.test/other" : @"http://fixture.test/check";
+        expected = @"Fixture ready";
+        NSDictionary *config = @{@"machine":other ? @"different" : @"demo-machine",
+            @"endpoint":[@"http://127.0.0.1:" stringByAppendingString:port],
+            @"username":other ? @"second" : @"", @"password":other ? @"fixture" : @""};
+        route = [NSJSONSerialization dataWithJSONObject:config options:0 error:NULL];
+    }
+    uint64_t handle = web_open(slot, (const uint8_t *)url.UTF8String, url.length, route.bytes, route.length);
     if (!handle) return NO;
     NSView *view = (__bridge_transfer NSView *)(void *)(uintptr_t)handle;
     for (NSView *old in container.subviews) old.hidden = YES;
@@ -64,7 +81,7 @@ static BOOL load(NSView *container, uint32_t slot) {
         NSDictionary *event = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:n]
                                                                options:0 error:NULL];
         if (event[@"error"] || event[@"closed"]) return NO;
-        if ([event[@"title"] isEqual:@"Emoji picker"]) title = YES;
+        if ([event[@"title"] isEqual:expected]) title = YES;
         if (event[@"finished"]) web_action(slot, 8, NULL, 0);
         if (event[@"picture"]) return title && save(slot);
     }

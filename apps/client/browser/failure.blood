@@ -19,3 +19,22 @@ fn failure(code: i32) -> str {
         _ => "Can’t Open Page"
     }
 }
+
+/// The proxy identifies a failed tunnel by host and port. Never send the path or query.
+fn authority(address: str) -> Option<str> {
+    let url = client.web.navigation(address)?
+    let port = url.port ?? (if url.scheme == "https" { 443 } else { 80 })
+    .Some("${url.host}:$port")
+}
+
+fn diagnosed(code: i32, reason: str) -> i32 {
+    match reason {
+        "dns" => -105
+        "refused" => -102
+        "timeout" => -118
+        "connect" | "failed" | "unreachable" => -109
+        "machine" => -130
+        "offline" => -106
+        _ => code
+    }
+}
