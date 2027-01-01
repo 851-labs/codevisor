@@ -6,7 +6,7 @@ namespace client
     Bots, BotEditor, BotProjects
     NewChat, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
-    History, Find, Ordered
+    History, Find, Quote, Ordered
     Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
 }
@@ -17,7 +17,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Ordered => "workspace-order"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
-        .Find => "chat-find"
+        .Quote => "chat-quote", .Find => "chat-find"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
@@ -60,7 +60,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
-        .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
+        .Quote | .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .Ordered => [
             open
@@ -124,5 +124,20 @@ fn App.next_picture(
     a.first = [.SetAppearance(look)]
     for m in move picture.steps() { a.first.push(move m) }
     a.window.tools.take_picture("${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", ui.key("window"))
+    if picture is .Quote {
+        // Start beside the prompt, then drag through the worked line to the end of the reply.
+        let drag: Vec<dev_tools.script.Step> = [dev_tools.script.Step { at_ms: 0, action: .Settle }]
+        let events: Vec<(u32, i32, i32)> = [
+            (ui.engine.EV_MOVE, 510, 90), (ui.engine.EV_DOWN, 510, 90)
+            (ui.engine.EV_MOVE, 560, 154), (ui.engine.EV_MOVE, 620, 198), (ui.engine.EV_UP, 620, 198)
+        ]
+        for (kind, x, y) in events {
+            drag.push(dev_tools.script.Step {
+                at_ms: 0, action: .Event { kind, mods: 0, a: x * 16, b: y * 16 }
+            })
+        }
+        drag.append_move(std.mem.take(mut a.window.tools.steps))
+        a.window.tools.steps = move drag
+    }
     true
 }
