@@ -11,8 +11,8 @@ struct Workers {
     browser: worker.ClientEnd<links.live.Job, links.Answer>
     priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.Answer>>
     audio: worker.ClientEnd<sounds.Job, device.Update>
-    reports: worker.ClientEnd<errors.live.Sharing, Replay>
-    priv reports_end: std.sync.Channel<worker.WorkerEnd<errors.live.Sharing, Replay>>
+    reports: worker.ClientEnd<ReportJob, Replay>
+    priv reports_end: std.sync.Channel<worker.WorkerEnd<ReportJob, Replay>>
     local: worker.ClientEnd<profile.Job, launch.Change>
     /// client.sqlite, for what a feature keeps besides settings. Each has a `storage.Line` with a number of its own.
     storage: worker.ClientEnd<storage.Job, storage.Saved>
@@ -98,7 +98,7 @@ fn Workers.open() -> Workers {
     let (search, search_end) = worker.open<find.live.Job, find.Answer>()
     let (browser, browser_end) = worker.open<links.live.Job, links.Answer>()
     let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
-    let (reports, reports_end) = worker.open<errors.live.Sharing, Replay>()
+    let (reports, reports_end) = worker.open<ReportJob, Replay>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
     let (storage, storage_end) = worker.open<storage.Job, storage.Saved>()
     let (downloads, downloads_end) = worker.open<media.live.Job, media.Event>()

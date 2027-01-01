@@ -303,7 +303,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if what is .Plugin(.Answer(event)) && event.answer is .Ok(.Browser) {
                 cmds.after(std.time.millis(900_000), .Learned(.Plugin(.Timeout(event.id))))
             }
-            if what is .Preference(.Failed(id, _))
+            if what is .Preference(.Failed(id, _)) | .Preference(.WriteFailed(id, _))
                 && s.chosen.preferences.save_of(.DesktopChoices) is .Saving { id: pending, .. }
                 && pending == id && s.screen() is .Some(route) {
                 let m = route.message(.Notice("Couldn’t save these choices. They apply only to this session."))

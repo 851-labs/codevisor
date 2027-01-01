@@ -157,3 +157,20 @@ test "the reporter hides its own calls and compiler hashes" {
         assert (try std.sys.Fs.read(path)) is .Err(_)
     }
 }
+
+@tag("live") test "an unexpected write failure does not consume the crash file" {
+    provide { std.sys.Host, Native } {
+        let path = "write-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer disable(path)
+        assert Native.start(std.bytes.of_str(path), 456) == 1
+        Native.note(5)
+        let .Some(issue) = write_failure() else { return assert false }
+        let r = std.json.decode<Record>(issue.record)?
+        assert r.kind == 6 && r.steps == [5] && !r.frames.is_empty()
+        assert std.sys.Fs.read_text(path)?.is_empty()
+        Native.report(4)
+        Native.stop()
+        assert std.json.decode<Record>(std.sys.Fs.read_text(path)?)?.kind == 4
+        assert write_failure() is .None
+    }
+}

@@ -35,30 +35,38 @@ static uint64_t build;
 #include "record.h"
 #include "traps.h"
 #include "unwind.h"
+static size_t trace(char record[1024], int kind, void *opaque) {
+    uint32_t frames[64];
+    ucontext_t *context = opaque;
+#if defined(__x86_64__)
+    uintptr_t pc = context->uc_mcontext.gregs[REG_RIP];
+    uintptr_t fp = context->uc_mcontext.gregs[REG_RBP];
+#elif defined(__aarch64__)
+    uintptr_t pc = context->uc_mcontext.pc;
+    uintptr_t fp = context->uc_mcontext.regs[29];
+#endif
+    unsigned count = unwind_local(context, frames);
+    for (int i = count ? 64 : 0; i < 64; i++) {
+        if (pc >= first && pc < last && pc - base <= UINT32_MAX) {
+            frames[count++] = pc - base;
+        }
+        uintptr_t pair[2];
+        struct iovec dst = { pair, sizeof pair }, src = { (void *)fp, sizeof pair };
+        if (process_vm_readv(getpid(), &dst, 1, &src, 1, 0) != sizeof pair || pair[0] <= fp) break;
+        fp = pair[0];
+        pc = pair[1] - 1;
+    }
+    return encode(record, kind, build, atomic_load(&steps), frames, count);
+}
+uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
+    ucontext_t context;
+    if (room < 1024 || atomic_load(&pending) < 0 || getcontext(&context) != 0) return 0;
+    return trace((char *)out, 6, &context);
+}
 static void save_record(int fd, int kind, void *opaque) {
     if (fd >= 0) {
         char record[1024];
-        uint32_t frames[64];
-        ucontext_t *context = opaque;
-#if defined(__x86_64__)
-        uintptr_t pc = context->uc_mcontext.gregs[REG_RIP];
-        uintptr_t fp = context->uc_mcontext.gregs[REG_RBP];
-#elif defined(__aarch64__)
-        uintptr_t pc = context->uc_mcontext.pc;
-        uintptr_t fp = context->uc_mcontext.regs[29];
-#endif
-        unsigned count = unwind_local(context, frames);
-        for (int i = count ? 64 : 0; i < 64; i++) {
-            if (pc >= first && pc < last && pc - base <= UINT32_MAX) {
-                frames[count++] = pc - base;
-            }
-            uintptr_t pair[2];
-            struct iovec dst = { pair, sizeof pair }, src = { (void *)fp, sizeof pair };
-            if (process_vm_readv(getpid(), &dst, 1, &src, 1, 0) != sizeof pair || pair[0] <= fp) break;
-            fp = pair[0];
-            pc = pair[1] - 1;
-        }
-        size_t length = encode(record, kind, build, atomic_load(&steps), frames, count);
+        size_t length = trace(record, kind, opaque);
         ssize_t written = write(fd, record, length);
         (void)written;
     }

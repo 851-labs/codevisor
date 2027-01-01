@@ -118,18 +118,18 @@ pub fn main() -> u8 {
                     let controls_workspace = a.window.controls_workspace()
                     workers.run_while(folders, controls_workspace, own, testing) {
                         while r.next(mut a, windows, { id, a, mut v =>
-                            if a.recorder is .Recording { errors.live.Native.busy(1) }
+                            if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
                             draw_window(id, a, mut v)
-                            if a.recorder is .Recording { errors.live.Native.busy(0) }
+                            if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
                         }, { mut a, move m, move cmds =>
-                            if a.recorder is .Recording {
+                            if a.recorder is .Recording(_) {
                                 errors.live.Native.busy(1)
                                 note_action(m)
                             }
                             let out = on(mut a, move m, move cmds)
                             a.window.record_drafts()
-                            if a.recorder is .Recording { errors.live.Native.busy(0) }
-                            if a.recorder is .Recording | .Replaying && !a.window.may_report() {
+                            if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
+                            if a.recorder is .Recording(_) | .Replaying && !a.window.may_report() {
                                 workers.reports.send_latest(.Off, { _ => false })
                                 errors.live.disable(profile.pending_report(folders.profile))
                                 a.recorder = if a.recorder is .Replaying { .Purging } else { .Off }
@@ -143,11 +143,11 @@ pub fn main() -> u8 {
                                     workers.audio.send_latest(.Refresh, { job => job is .Refresh })
                                 }
                                 a.activation = if key { .Active } else { .Away }
-                                if a.recorder is .Recording { errors.live.Native.busy(1) }
+                                if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
                                 let result = a.run_turn(id, mut sh, mut w, t)
                                 a.window.record_drafts()
                                 if testing is .Some(target) {
-                                    if a.recorder is .Recording { errors.live.Native.busy(0) }
+                                    if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
                                     a.reporting(workers.reports, folders.profile, target)
                                 }
                                 result
@@ -196,7 +196,7 @@ priv fn App.run_turn(
     needs {
         playback.Native, control.native.Native, ui.MacUnsafeHost
         mac_viewer.MacViewer
-        errors.Reports, window.News, notifications.Desktop
+        errors.Reports, errors.live.Native, window.News, notifications.Desktop
         ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
@@ -217,7 +217,13 @@ priv fn App.run_turn(
     let news = a.take_news(sh.host_handle(), sh.panel_has_key_focus())
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
-        if a.recorder is .Recording && a.window.may_report() { note_action(m) }
+        if a.recorder is .Recording(_) && a.window.may_report() {
+            note_action(m)
+            if a.recorder is .Recording(.Quiet) && write_failed(m)
+                && errors.live.write_failure() is .Some(issue) {
+                a.recorder = .Recording(.Pending(issue.clone()))
+            }
+        }
         if a.recorder is .Waiting && m is .Learned(.Preference(.Loaded(_))) | .Launch(.Problem(_)) {
             a.recorder = .Ready
         }
