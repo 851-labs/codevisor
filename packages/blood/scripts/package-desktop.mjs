@@ -22,6 +22,8 @@ if (mac) {
   copyFileSync("build/client", join(bin, "Codevisor"))
   const library = join(bin, "libscreen_channel.dylib")
   copyFileSync("build/libscreen_channel.dylib", library)
+  const host = join(bin, "libCodevisorMacHost.dylib")
+  copyFileSync("build/libCodevisorMacHost.dylib", host)
   const number = version.split(/[+-]/)[0]
   writeFileSync(join(app, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -33,7 +35,7 @@ if (mac) {
 <key>CFBundleVersion</key><string>${number}</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>\n`)
-  for (const path of [library, app]) execFileSync("codesign", ["--force", "--sign", "-", path])
+  for (const path of [library, host, app]) execFileSync("codesign", ["--force", "--sign", "-", path])
   execFileSync("codesign", ["--verify", "--deep", "--strict", app])
   execFileSync("ditto", ["-c", "-k", "--keepParent", app, join(output, `Codevisor-${version}-mac.zip`)])
 } else {
