@@ -174,11 +174,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
         .Previous => g.step(false, mut s.cancel)
         .Retry => if g.stage is .Failed(_) | .Unsupported(_) | .Unreadable(_, _) { g.stage = .Request }
         .Started(id) => if g.stage is .Request | .Sheet(_, _) { g.stage = .Loading(id, .None) }
-        .CheckCopy(id) => if g.stage is .Waiting(ticket) && ticket == id { g.stage = .Request }
-        .Event(event) => {
-            g.accept(move event)
-            if g.stage is .Waiting(id) { c.after(std.time.millis(3500), .CheckCopy(id)) }
+        // The library looks again by itself. This is for somebody who doesn't want to wait for that.
+        .CheckCopy(id) => if g.stage is .Waiting(ticket) && ticket == id {
+            s.cancel.push(id)
+            g.stage = .Request
         }
+        .Event(event) => g.accept(move event)
         .Swipe(phase, x, y) => {
             let at = g.at
             g.fingers(phase, x, y, mut s.cancel)

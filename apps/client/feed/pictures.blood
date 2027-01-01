@@ -1,0 +1,52 @@
+/// The pictures of the posts: which to fetch, and what opens large.
+namespace client.feed
+
+/// What comes into sight soon is asked for too.
+priv const AHEAD: f32 = 400.0
+
+/// What was asked for, by file, and what nobody waits for any more.
+pub struct PictureTurn { priv asked: Vec<(str, core.RequestId)> = [], priv left: Vec<str> = [] }
+
+/// Asks for the pictures of the posts that show. Take in what has arrived before this, because some are here at once.
+pub fn State.ask_pictures(s: State) -> Option<Msg> needs { client.media.Library } {
+    let turn = PictureTurn {}
+    let showing: Vec<str> = []
+    let room = images.MAX_COMING.saturating_sub(s.images.coming())
+    if s.is_open() && s.list().column.near_sight(AHEAD) is .Some((first, last)) {
+        for i in first..last + 1 {
+            let .Some(post) = s.post_in_row(i) else { continue }
+            for m in post.media {
+                if showing.contains(m.file) { continue }
+                showing.push(m.file.clone())
+                let .Some(size) = s.images.wanted(m) else { continue }
+                if turn.asked.len() >= room { continue }
+                // What a machine makes of a video is a picture too.
+                let source = client.media.Source { kind: .Picture, ..s.source_of(post, m) }
+                turn.asked.push((m.file.clone(), client.media.Library.load(source, size)))
+            }
+        }
+    }
+    for (file, request) in s.images.left(showing) {
+        if request is .Some(id) { client.media.Library.cancel(id) }
+        turn.left.push(file.clone())
+    }
+    if turn.asked.is_empty() && turn.left.is_empty() { .None } else { .Some(.Pictures(move turn)) }
+}
+fn State.take_pictures(mut s: State, move turn: PictureTurn) {
+    for (file, id) in turn.asked { s.images.asked(file, id) }
+    for file in turn.left { s.images.leave(file) }
+}
+pub fn State.expects_image(s: State, id: core.RequestId) -> bool { s.images.expects(id) }
+
+priv fn State.source_of(s: State, post: posts.Post, m: posts.Media) -> client.media.Source {
+    client.media.Source {
+        origin: .Post { machines: s.timeline.copies(post.id, post.machine), file: m.file.clone() }
+        name: m.name.clone(), kind: if m.kind is .Video { .Video } else { .Picture }, bytes: m.bytes.to_i64()
+    }
+}
+/// Everything in the post opens large, beginning with number `at`. Closing it leads back to the posts.
+fn State.open_media(s: State, key: u64, at: u64) -> Option<Out> {
+    let post = s.post_with_key(key) ?? return .None
+    if at >= post.media.len() { return .None }
+    .Some(.Preview { items: [s.source_of(post, m) for m in post.media], at: at.to_i64(), from: s.focus_id() })
+}

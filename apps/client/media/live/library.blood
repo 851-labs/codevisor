@@ -1,7 +1,7 @@
 /// Files have worker-owned names. A chat's display name is never part of a path on this machine.
 namespace client.media.live
 
-pub struct Job { priv id: core.RequestId, priv source: client.media.Source, priv size: client.media.Size }
+pub enum Job { Load(Download), Cancel(core.RequestId), StartNext }
 priv struct Requests { serial: u64 = 0, pending: Vec<core.RequestId> = [] }
 
 pub layer Live(line: view worker.ClientEnd<Job, client.media.Event>): client.media.Library {
@@ -13,13 +13,13 @@ pub layer Live(line: view worker.ClientEnd<Job, client.media.Event>): client.med
             r.pending.push(id)
             id
         }
-        line.send(Job { id, source: source.clone(), size }, { j =>
-            client.media.Event { id: j.id, state: .Failed("Too many downloads. Try again.") }
-        })
+        line.send(.Load(Download { id, source: source.clone(), size }), { _ => refusal(id) })
         id
     }
     fn cancel(id: core.RequestId) {
         requests.with { mut r => r.pending.retain { ticket => ticket != id } }
+        // Without room for this the file comes for nothing, and nobody hears of it.
+        line.send(.Cancel(id), { _ => refusal(id) })
     }
     fn take_events() -> Vec<client.media.Event> {
         let all = line.take_events()
@@ -27,26 +27,81 @@ pub layer Live(line: view worker.ClientEnd<Job, client.media.Event>): client.med
         requests.with { mut r =>
             let out: Vec<client.media.Event> = []
             for e in move all {
-                if r.pending.contains(e.id) {
-                    r.pending.retain { ticket => ticket != e.id }
-                    out.push(move e)
-                }
+                if !r.pending.contains(e.id) { continue }
+                let is_over = e.state is .Ready(_) | .Failed(_)
+                if is_over { r.pending.retain { ticket => ticket != e.id } }
+                out.push(move e)
             }
             move out
         }
     }
 }
 
+priv fn refusal(id: core.RequestId) -> client.media.Event {
+    client.media.Event { id, state: .Failed("Too many downloads. Try again.") }
+}
+
+/// Fetches several files side by side, so that a large one doesn't keep a small one from coming.
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Event>>, cache: str) needs {
     client.calls.Addresses, worker.Wake, client.saving.Image
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks
 } {
-    let line = end.recv() ?? return
-    defer worker.WorkerEnd.release(move line)
+    let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, Downloads {})
+    let own_jobs = jobs.job_sender()
     let folder = private_folder(cache)
-    while line.next() is .Some(job) {
-        line.post(client.media.Event { id: job.id, state: download(job, folder) })
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let rest: u64 = 60_000
+        while true {
+            let next = jobs.next_within(rest)
+            if next is .Closed { break }
+            tasks = without_finished(move tasks)
+            let count = worker.shared_lock(state).with { mut l =>
+                let now = worker.now_ms()
+                match move next {
+                    .Job(.Load(one)) => l.state.add(move one, now), .Job(.Cancel(id)) => l.state.drop(id)
+                    .Job(.StartNext) | .TimedOut | .Closed => {}
+                }
+                let count = l.state.start(now)
+                rest = l.state.rest_ms(now)
+                count
+            }
+            for _ in 0..count { tasks.push(fork { fetch_started(state, own_jobs, folder) }) }
+        }
+        for one in move tasks { std.tasks.Task.cancel(move one) }
     }
+    std.sync.Sink.release(move own_jobs)
+    worker.release_state(move state)
+    worker.JobReceiver.release(move jobs)
+}
+priv fn without_finished(
+    move all: Vec<std.tasks.Task<(), std.tasks.NoError>>
+) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
+    let out: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+    for one in move all { if one.is_finished() { std.tasks.Task.join_ok(move one) } else { out.push(move one) } }
+    out
+}
+priv fn fetch_started(
+    state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>, own_jobs: std.sync.Sink<Job>
+    folder: Option<str>
+) needs {
+    client.calls.Addresses, worker.Wake, client.saving.Image
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
+} {
+    let .Some(one) = move worker.shared_lock(state).with({ mut l => l.state.take_started() }) else { return }
+    let got = download(one, folder)
+    worker.shared_lock(state).with { mut l =>
+        let id = one.id
+        if l.state.finish(id) {
+            if got is .Waiting {
+                if one.tries == 0 { l.push_event(client.media.Event { id, state: .Waiting }) }
+                l.state.add_later(move one, worker.now_ms())
+            } else { l.push_event(client.media.Event { id, state: move got }) }
+        }
+    }
+    worker.Wake.notify()
+    // Without room there are jobs that wait, and each of them starts the next files too.
+    let _ = own_jobs.try_send(.StartNext)
 }
 
 priv fn private_folder(cache: str) -> Option<str> needs { std.sys.Fs } {
@@ -56,18 +111,28 @@ priv fn private_folder(cache: str) -> Option<str> needs { std.sys.Fs } {
     .Some(path)
 }
 /// A preview must never stand in for an original, including after a restart.
-fn cache_path(dir: str, machine: str, file: str, size: client.media.Size) -> str {
+fn cache_path(dir: str, machine: str, file: str, size: client.media.Size, source: client.media.Source) -> str {
     let key = "${machine.len()}:$machine$file"
     let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))
-    if size is .Small { "$dir/$hash.png" } else { "$dir/$hash.original" }
+    if size is .Small { "$dir/$hash.png" } else { "$dir/$hash.original${ending(source)}" }
+}
+/// macOS plays no file whose name doesn't say what it is. Only endings that are known get into a path.
+priv fn ending(source: client.media.Source) -> str {
+    if source.kind is .Other { return "" }
+    let unnamed = if source.kind is .Video { ".mp4" } else { "" }
+    if client.media.kind(source.name, "") != source.kind { return unnamed }
+    let dot = std.text.rfind(source.name, ".") ?? return unnamed
+    std.text.lower(source.name[dot..])
 }
 
 fn request(file: str, size: client.media.Size) -> api.Request {
     api.get_file(file, api.GetFileQuery { preview: if size is .Small { .Some("1") } else { .None } })
 }
 
-priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
-    client.calls.Addresses, client.saving.Image, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
+/// `Waiting` says that it isn't there yet, and that it can be by the next try.
+priv fn download(job: Download, folder: Option<str>) -> client.media.State needs {
+    client.calls.Addresses, client.saving.Image
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
 } {
     let source = job.source
     if source.origin is .Local(path) {
@@ -100,28 +165,37 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
     }
     let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
     let problem: client.media.State = .Failed("The file has no source machine.")
+    // The same workspace path may hold different bytes on the next open, even at the same size.
+    let can_change = source.origin is .Workspace { .. }
+    // A copy that is here needs no machine, whichever it came from.
     for machine in machines {
-        // The same workspace path may hold different bytes on the next open, even at the same size.
-        let path = if source.origin is .Workspace { .. } {
-            let token = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
-            "$dir/${std.Uuid.text(token)}.snapshot"
-        } else { cache_path(dir, machine, file, job.size) }
+        if can_change { break }
+        let path = cache_path(dir, machine, file, job.size, source)
         if (try std.sys.Fs.stat(path)) is .Ok(info) && (job.size is .Small || source.bytes <= 0
             || info.len == source.bytes.to_u64()) {
             let existing = ready(path, source.kind, job.size, folder)
             if existing is .Ready(_) { return move existing }
         }
+    }
+    for machine in machines {
         let at = match move client.calls.Addresses.address(client.workspaces.MachineId { text: machine.clone() }) {
-            .Ok(at) => move at, .Err(reason) => { problem = unavailable(source.origin, reason, job.size); continue }
+            .Ok(at) => move at
+            .Err(reason) => {
+                if !(problem is .Waiting) { problem = unavailable(source.origin, reason, job.size) }
+                continue
+            }
         }
         let bytes = match move api.live.transfer(at, query, []) {
             .Ok(data) => move data
             .Err(reason) => {
-                problem = unavailable(source.origin, reason, job.size)
+                if !(problem is .Waiting) { problem = unavailable(source.origin, reason, job.size) }
                 continue
             }
         }
         let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
+        let path = if can_change { "$dir/${std.Uuid.text(id)}.snapshot${ending(source)}" } else {
+            cache_path(dir, machine, file, job.size, source)
+        }
         let temp = "$dir/${std.Uuid.text(id)}.part"
         if (try store(temp, bytes.view_of())) is .Err(_) || (try std.sys.Fs.rename(temp, path)) is .Err(_) {
             // The final path is only published after a complete write.
@@ -133,7 +207,9 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
     move problem
 }
 
+/// A post is there before its files are on every machine. And a machine that makes many small pictures says so.
 fn unavailable(origin: client.media.Origin, reason: api.Failure, size: client.media.Size) -> client.media.State {
+    if reason is .Refused { status: 503, .. } { return .Waiting }
     if origin is .Post { .. } && reason is .Refused { status: 404, .. } | .Unreachable { .. } | .Interrupted { .. } {
         return .Waiting
     }

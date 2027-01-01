@@ -19,12 +19,22 @@ test "only the thumbnail asks for a preview and a file id stays in one path segm
     }
 }
 
+priv fn named(name: str, kind: client.media.Kind) -> client.media.Source {
+    client.media.Source { origin: .Post { machines: [], file: "" }, name: name.clone(), kind }
+}
 test "the cache separates machines and thumbnails and never interprets the name as a path" {
-    let thumb = cache_path("cache", "one", "../file", .Small)
+    let shot = named("shot.PNG", .Picture)
+    let thumb = cache_path("cache", "one", "../file", .Small, shot)
     assert thumb.starts_with("cache/") && !std.text.contains(thumb, "..")
-    assert thumb != cache_path("cache", "one", "../file", .Full)
-    assert thumb != cache_path("cache", "two", "../file", .Small)
-    assert thumb == cache_path("cache", "one", "../file", .Small)
+    assert thumb != cache_path("cache", "one", "../file", .Full, shot)
+    assert thumb != cache_path("cache", "two", "../file", .Small, shot)
+    assert thumb == cache_path("cache", "one", "../file", .Small, shot)
+}
+test "a copy ends like its original, so that macOS plays it" {
+    for (name, kind, ending) in [
+        ("a.MOV", client.media.Kind.Video, ".original.mov"), ("recording", .Video, ".original.mp4")
+        ("v1.2/../x", .Video, ".original.mp4"), ("notes.sh/../x", .Other, ".original"), ("a.mp3", .Audio, ".original.mp3")
+    ] { assert cache_path("cache", "one", "f", .Full, named(name, kind)).ends_with(ending) }
 }
 
 test "missing previews and disconnected machines explain different failures" {
@@ -53,4 +63,14 @@ test "a workspace path is an encoded query and cannot add parameters" {
         let pdf = document(path, .Pdf, .Full, .None)
         assert pdf.path == path && pdf.document is .Unavailable(_)
     }
+}
+
+test "a file of a post can come later, and another one only from a machine that is busy" {
+    let post = named("a.png", .Picture).origin
+    let sent = client.media.Origin.Attachment { machines: [], file: "" }
+    let gone = api.Failure.Refused { status: 404, message: "" }
+    assert unavailable(post, gone, .Small) is .Waiting && unavailable(sent, gone, .Small) is .Failed(_)
+    assert unavailable(post, .Unreachable { reason: "" }, .Full) is .Waiting
+    assert unavailable(sent, .Refused { status: 503, message: "" }, .Small) is .Waiting
+    assert unavailable(post, .Refused { status: 422, message: "" }, .Small) is .Failed(_)
 }

@@ -57,6 +57,8 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
             if answer is .Failed(_) { s.complain("The link couldn’t be opened", address) }
         }
         .ChatIsGone => s.complain("The chat isn’t there any more", "It was deleted on its machine.")
+        .Pictures(turn) => s.take_pictures(move turn)
+        .Picture(e) => s.images.take(move e)
         .Clock(wall) => s.set_clock(move wall, mut cmds)
         .Tick(serial) => if s.clock_state == .Running(serial) && s.is_open() { s.clock_state = .Wanted }
         .Tip(m) => s.tips.on(move m, mut cmds) { move m => .Tip(move m) }
@@ -75,11 +77,7 @@ fn State.on_post(mut s: State, key: u64, move action: post.Action, mut cmds: ui.
             s.errands.like(post.id, machine, is_liked)
         }
         .Reply | .ShowAll => if !s.shows_thread() { s.open_thread(key, .Pointer, mut cmds) }
-        .OpenMedia(i) => {
-            if i >= post.media.len() { return .None }
-            let machines = s.timeline.copies(post.id, post.machine)
-            return .Some(.Preview(move post.media, move machines, i))
-        }
+        .OpenMedia(i) => return s.open_media(key, i)
         .OpenLink(label) => {
             let target = (s.text_of(key) ?? return .None).target_called(label)
             return s.follow(target)

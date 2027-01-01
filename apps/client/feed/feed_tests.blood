@@ -168,13 +168,49 @@ test "the feed opens the selected attachment and ignores a vanished index" {
             let name = item.media[1].name.clone()
             d.send_msg(.Post(key, .OpenMedia(1)))
             assert d.page.outs.len() == 1
-            assert d.page.outs[0] is .Preview(files, hosts, 1) && files[1].name == name && !hosts.is_empty()
+            assert d.page.outs[0] is .Preview { items, at: 1, .. } && items[1].name == name
             d.send_msg(.Post(key, .OpenMedia(99)))
             assert d.page.outs.len() == 1
             plain(mut d, .Space)
-            assert d.page.outs[1] is .Preview(_, _, 0)
+            assert d.page.outs[1] is .Preview { at: 0, .. }
             return
         }
         assert false
+    }
+}
+
+/// Answers what the page asks, files last, as the window does.
+priv fn hear_pictures(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News, client.media.Library } {
+    for _ in 0..20 {
+        let all = d.page.state.ask()
+        for e in move client.media.Library.take_events() {
+            if d.page.state.expects_image(e.id) { all.push(.Picture(move e)) }
+        }
+        if move d.page.state.ask_pictures() is .Some(m) { all.push(move m) }
+        if all.is_empty() { return }
+        for m in all { d.send_msg(m) }
+        d.advance_ms(50)
+    }
+}
+
+test "pictures come as their posts do, keep their place, and open large with the others of the post" {
+    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser, client.samples.Media } {
+        let d = open_feed()
+        let place = d.rect_of("tones.png, loading")
+        hear_pictures(mut d)
+        assert d.rect_of("tones.png") == place && (place.w, place.h) == (512.0, 320.0)
+        let .Some(sharp) = d.page.state.images.sharp("tones.png") else { assert false; return }
+        assert sharp.source == "file:apps/client/samples/art/tones.png"
+        // Nothing is fetched for what is far below.
+        assert d.page.state.images.small("fans.mp4") is .None
+        d.send_input(.Wheel { x: 450.0, y: 400.0, dy: 560.0, precise: true })
+        d.advance_ms(600)
+        hear_pictures(mut d)
+        d.click("pricing-b.png")
+        d.advance_ms(100)
+        assert d.page.outs.len() == 1
+        let .Preview { items, at, .. } = d.page.outs[0] else { assert false; return }
+        assert [one.name.clone() for one in items] == ["pricing-a.png", "pricing-b.png"] && at == 1
+        assert items[0].origin is .Post { file, .. } && file == "pricing-a.png"
     }
 }

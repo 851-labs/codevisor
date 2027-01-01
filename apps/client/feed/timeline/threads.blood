@@ -104,7 +104,6 @@ pub fn Timeline.holder(
     }
     out
 }
-
 /// Try the original machine first, then the machines known to have this post.
 pub fn Timeline.copies(t: Timeline, id: str, first: client.workspaces.MachineId) -> Vec<str> {
     let out: Vec<str> = [first.text.clone()]

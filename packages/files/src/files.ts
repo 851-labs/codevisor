@@ -10,7 +10,7 @@ import {
   moveItem,
   pathInfo
 } from "./folders.js"
-import { mediaPreview } from "./media-previews.js"
+import { mediaPreview, mediaSize } from "./media-previews.js"
 import { makeMirrorStore } from "./mirror-store.js"
 import { readTextWindow } from "./text-window.js"
 import { archiveItem, readBytes, receiveFile } from "./transfers.js"
@@ -37,6 +37,7 @@ export const FILE_METHODS = [
   "homeDirectory",
   "listFolders",
   "makeFolder",
+  "mediaSize",
   "moveItem",
   "ownedMirrors",
   "packSince",
@@ -76,6 +77,7 @@ const fixedFiles = {
   homeDirectory,
   listFolders,
   makeFolder,
+  mediaSize,
   moveItem,
   ownedMirrors: (root: string) => makeMirrorStore(root).owned(),
   packSince,

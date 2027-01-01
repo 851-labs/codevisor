@@ -168,7 +168,7 @@ pub fn definition(name: str) -> str {
         "FeatureFlagsResponse" => r##"["o",["flags",["a","@FeatureFlagState"]]]"##,
         "FeedChange" => r##"["|",["o",["type",["l","post"]],["post","@FeedPost"]],["o",["type",["l","like"]],["like","@FeedLike"]],["o",["type",["l","deleted"]],["postId","s"],["at","s"]]]"##,
         "FeedLike" => r##"["o",["postId","s"],["by","@FeedPerson"],["liked","b"],["at","s"]]"##,
-        "FeedMedia" => r##"["o",["fileId","s"],["name","s"],["mimeType","s"],["sizeBytes","n"],["sha256","s"]]"##,
+        "FeedMedia" => r##"["o",["fileId","s"],["name","s"],["mimeType","s"],["sizeBytes","n"],["sha256","s"],["width?","n"],["height?","n"]]"##,
         "FeedMediaInput" => r##"["|",["o",["path","s"]],["o",["fileId","s"]]]"##,
         "FeedPage" => r##"["o",["threads",["a","@FeedThread"]],["next?","s"]]"##,
         "FeedPeople" => r##"["o",["people",["a","@FeedPerson"]]]"##,

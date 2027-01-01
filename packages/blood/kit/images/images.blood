@@ -39,9 +39,12 @@ fn Image.fit(i: Image, room: ui.Size) -> ui.Size {
 /// The smallest size with the image's shape that covers `room`, in whole points like `fit`. A fraction would blur a
 /// small image, and by how much would depend on how far down a page it is.
 @budget(max_heap_allocs: 0)
-fn Image.cover(i: Image, room: ui.Size) -> ui.Size {
-    if i.width == 0 || i.height == 0 { return room }
-    let (w, h) = (i.width.to_f32(), i.height.to_f32())
+fn Image.cover(i: Image, room: ui.Size) -> ui.Size { cover(i.width, i.height, room) }
+/// The same for a picture of so many pixels.
+@budget(max_heap_allocs: 0)
+pub fn cover(width: u64, height: u64, room: ui.Size) -> ui.Size {
+    if width == 0 || height == 0 { return room }
+    let (w, h) = (width.to_f32(), height.to_f32())
     let scale = std.num.max(room.w / w, room.h / h)
     ui.Size { w: std.num.max(room.w, std.f32.round(w * scale)), h: std.num.max(room.h, std.f32.round(h * scale)) }
 }

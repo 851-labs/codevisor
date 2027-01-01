@@ -64,6 +64,12 @@ pub fn Column.in_sight(c: Column, now: u64) -> Option<(u64, u64)> {
     let top = c.scroll.offset(now)
     .Some((c.item_at(top + 1.0), c.item_at(top + c.room.h - c.room.below - 1.0)))
 }
+/// The same where the column comes to rest, with what is less than `margin` beyond its edges.
+pub fn Column.near_sight(c: Column, margin: f32) -> Option<(u64, u64)> {
+    if c.keys.is_empty() || c.room.h <= 0.0 { return .None }
+    let top = c.scroll.target()
+    .Some((c.item_at(top - margin), c.item_at(top + c.room.h + margin)))
+}
 /// How much is left to see after what shows.
 pub fn Column.left_below(c: Column) -> f32 { c.scroll.max_offset() - c.scroll.target() }
 

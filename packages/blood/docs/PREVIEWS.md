@@ -4,15 +4,16 @@ Use one `client.media.Source` for both the tile and the large view. Pass the fil
 
 - `.Local(path)` is a pending file on the client.
 - `.Attachment { machines, file }` is a saved file ID. The machines in the ordered list may hold replicas.
+- `.Post { machines, file }` is a file of a post in the feed. The post can arrive before its files have been copied to these machines.
 - `.Workspace { machine, path }` is an absolute path on that machine. Only the live layer can turn it into a client path.
 
 ## Copies
 
-Ask `client.media.Library.load(source, .Small)` for a tile, or use `.Full` for the original. Small requests use the preview endpoint. A missing thumbnail must never fall through to downloading a whole video. The caller keeps the returned request ID. The window drains `Library.take_events()` once per turn and routes each event by ID. Cancel obsolete requests with `Library.cancel(id)`. A late event cannot replace another item even if its name matches.
+Ask `client.media.Library.load(source, .Small)` for a tile, or use `.Full` for the original. Small requests use the preview endpoint. A missing thumbnail must never fall through to downloading a whole video. The caller keeps the returned request ID. The window drains `Library.take_events()` once per turn and routes each event by ID. Cancel obsolete requests with `Library.cancel(id)`. A late event cannot replace another item even if its name matches. Four copies come at a time, and the others wait in the order they were asked for. What is already on this client is ready at once, from whichever machine it came.
 
 | State | What to show |
 | --- | --- |
-| Waiting | Waiting for a copy from another machine. The library follows the copy. |
+| Waiting | The file isn't there yet, or the machine is busy making previews. The library asks again after 1, 2, 4 and 8 seconds and then every 15, until it has the file or you cancel. |
 | Loading | Transfer progress when a fraction is known, otherwise a loading indicator. |
 | Ready | The local copy. Pictures need both pixel dimensions before drawing. |
 | Failed | The reason, Retry and a way to save the original where available. |

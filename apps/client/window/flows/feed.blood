@@ -45,14 +45,11 @@ fn State.on_feed(mut s: State, move m: client.feed.Msg, mut cmds: ui.Cmds<Msg>) 
     for c in move s.feed.take_complaints() {
         s.tell(kit.Toast { kind: .Error, text: move c.what, detail: move c.why }, mut cmds)
     }
-    if out is .Some(.Preview(media, machines, at)) {
-        let items = [client.media.Source {
-            origin: .Post { machines: machines.clone(), file: f.file.clone() }
-            name: f.name.clone(), bytes: f.bytes.to_i64(), kind: if f.kind is .Video { .Video } else { .Picture }
-        } for f in media]
-        return s.on_preview(.Open(move items, at.to_i64(), s.feed.focus_id()), mut cmds)
+    let (machine, chat) = match move out {
+        .None => return
+        .Some(.OpenChat { machine, chat }) => (move machine, move chat)
+        .Some(.Preview { items, at, from }) => return s.on_preview(.Open(move items, at, from), mut cmds)
     }
-    let .Some(.OpenChat { machine, chat }) = move out else { return }
     let old = s.destination()
     let chat = client.workspaces.ChatId { text: move chat }
     if s.open_chat(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds) {
