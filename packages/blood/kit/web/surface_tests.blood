@@ -7,7 +7,7 @@ priv fn draw(layer: Layer, mut v: ui.View<Msg>) {
     let size = ui.Size { w: 480.0, h: 360.0 }
     let image = ui.ImageId.external(ui.ExternalSlot { raw: 1 })
     v.stack("root", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) }) { mut v =>
-        kit.web.surface(mut v, "page", 1, .Ready { image, size }, color)
+        kit.web.surface(mut v, "page", 1, .Ready { image, size, background: color }, color)
         let width = if layer is .Divider { 0.5f32 } else { 120.0f32 }
         let style = v.style(ui.Style { bg: .Some(color), overlay: true })
         v.rect("over", ui.Box { w: .Fixed(width), h: .Fill, style })
