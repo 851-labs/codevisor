@@ -1,0 +1,176 @@
+/// The frame around a running device: what the Mac says about it, and the pictures that were drawn from that.
+namespace client.simulator
+
+/// What is known of a kind of device. A display can have a frame of its own, as when a folding one opens.
+enum Frame {
+    Plain
+    Reading(core.RequestId)
+    Device { displays: Vec<api.SimulatorDisplay>, standard: Option<str>, artwork: Artwork }
+}
+enum Artwork {
+    Default
+    Loading(str, core.RequestId)
+    Known(api.SimulatorChrome)
+    Missing(str)
+}
+
+/// The pictures of a button in the window.
+@derive(Copy) pub struct Faces { pub rest: ui.ImageId, pub pressed: ui.ImageId }
+/// A frame that the window can show, drawn upright.
+pub struct Art {
+    pub layout: client.simulators.Layout
+    pub frame: ui.ImageId
+    pub shadow: ui.ImageId
+    pub shadow_place: client.simulators.Rect
+    pub buttons: Vec<Faces>
+}
+/// What was asked for last. Another drawing is worth it when one of these changes.
+@derive(Eq) struct Wanted { display: str, chrome: str, quarters: u64, quarter_pixels: u64 }
+
+priv fn Frame.display(f: Frame, geometry: Option<client.simulators.DeviceState>) -> Option<api.SimulatorDisplay> {
+    let .Device { displays, .. } = f else { return .None }
+    if displays.is_empty() { return .None }
+    if geometry is .Some(g) && g.display is .Some(name) {
+        for d in displays { if d.name == name { return .Some(d.clone()) } }
+    }
+    for d in displays { if d.has_digitizer { return .Some(d.clone()) } }
+    .Some(displays[0].clone())
+}
+
+fn Frame.request(mut f: Frame, target: client.simulators.Target, geometry: Option<client.simulators.DeviceState>,
+    kind: str) needs { client.simulators.Simulators } {
+    if f is .Plain {
+        f = .Reading(client.simulators.Simulators.ask(target.machine, .DeviceType(kind.clone())))
+        return
+    }
+    let .Device { displays, standard, artwork } = f else { return }
+    let own = if f.display(geometry) is .Some(d) { d.chrome_identifier.clone() } else { Option<str>.None }
+    let id = own ?? (standard.clone() ?? "")
+    let current = match artwork {
+        .Default => "", .Loading(name, _) | .Missing(name) => name.clone(), .Known(c) => c.identifier.clone()
+    }
+    if current == id { return }
+    let next = if id.is_empty() { Artwork.Default } else {
+        let request = client.simulators.Simulators.ask(target.machine, .Chrome(id.clone()))
+        Artwork.Loading(move id, request)
+    }
+    f = .Device { displays: displays.clone(), standard: standard.clone(), artwork: move next }
+}
+
+fn Frame.receive(mut f: Frame, e: client.simulators.Event) -> bool {
+    if f is .Reading(id) && e.id == id {
+        f = if e.result is .Ok(.DeviceType(kind)) {
+            .Device { displays: kind.displays.clone(), standard: kind.chrome_identifier.clone(), artwork: .Default }
+        } else { .Device { displays: [], standard: .None, artwork: .Default } }
+        return true
+    }
+    if f is .Device { displays, standard, artwork: .Loading(name, id) } && e.id == id {
+        let artwork = if e.result is .Ok(.Chrome(c)) && c.identifier == name { Artwork.Known(c.clone()) }
+            else { Artwork.Missing(name.clone()) }
+        f = .Device { displays: displays.clone(), standard: standard.clone(), artwork: move artwork }
+        return true
+    }
+    false
+}
+
+/// How far the device is turned: as it is held, and as its screen is built in.
+fn Access.quarters(a: Access) -> u64 { if a.geometry is .Some(g) { g.turns() } else { 0 } }
+/// The Mac says how the device is held. It turns there the short way.
+fn Access.hold(mut a: Access, g: client.simulators.DeviceState) {
+    let before = a.quarters()
+    let is_first = a.geometry is .None
+    a.geometry = .Some(g.clone())
+    let by = (a.quarters() + 4 - before) % 4
+    let step = if by == 3 { -90.0 } else { by.to_f64() * 90.0 }
+    a.angle = if is_first { a.quarters().to_f64() * 90.0 } else { a.angle + step }
+}
+/// Where everything is now. Until the frame is drawn that is a plain one.
+fn Access.layout(a: Access, family: str) -> client.simulators.Layout {
+    if a.art is .Some(art) { return art.layout.clone() }
+    client.simulators.Layout.without_artwork(a.frame.display(a.geometry), family)
+}
+
+/// The frame to draw next, unless it is the one that shows or is being drawn. `density` is the pixels of a point.
+fn Access.next_wish(mut a: Access, family: str, density: f64) -> Option<client.simulators.FrameWish> {
+    let .Device { artwork, .. } = a.frame else { return .None }
+    if artwork is .Loading(_, _) || a.room.w <= 0.0 || a.room.h <= 0.0 { return .None }
+    let chrome: Option<api.SimulatorChrome> = if artwork is .Known(c) { .Some(c.clone()) } else { .None }
+    let display = a.frame.display(a.geometry)
+    let quarters = a.quarters()
+    let wanted = Wanted {
+        display: if display is .Some(d) { d.name.clone() } else { "" }
+        chrome: if chrome is .Some(c) { c.identifier.clone() } else { "" }
+        quarters, quarter_pixels: a.quarter_pixels(family, quarters, density)
+    }
+    if a.wanted == .Some(wanted.clone()) { return .None }
+    a.wanted = .Some(move wanted)
+    .Some(client.simulators.FrameWish {
+        chrome: move chrome, display, family: family.clone(), quarters, room: a.room, density
+    })
+}
+/// The size on screen in steps of a quarter of a pixel for each point, so that a pane that is resized by a little
+/// keeps its pictures.
+priv fn Access.quarter_pixels(a: Access, family: str, quarters: u64, density: f64) -> u64 {
+    (a.layout(family).fit(a.room, quarters) * density * 4.0 + 0.5).to_u64()
+}
+fn Access.show_art(mut a: Access, move art: Art, family: str, density: f64) {
+    a.art = .Some(move art)
+    // The real layout can be a little larger than the plain one that the size was guessed from.
+    let pixels = a.quarter_pixels(family, a.quarters(), density)
+    if a.wanted is .Some(w) { a.wanted = .Some(Wanted { quarter_pixels: pixels, ..w.clone() }) }
+}
+
+fn State.refresh_frame(mut s: State) needs { client.simulators.Simulators } {
+    let device = s.manager.running() ?? return
+    let screen = std.mem.replace(mut s.screen, .Detached)
+    s.screen = match move screen {
+        .Waiting(a) => {
+            a.frame.request(a.target, a.geometry, device.device_type.identifier)
+            .Waiting(move a)
+        }
+        .Showing(a, image) => {
+            a.frame.request(a.target, a.geometry, device.device_type.identifier)
+            .Showing(move a, image)
+        }
+        .Detached => .Detached
+        .Failed(reason) => .Failed(move reason)
+    }
+}
+
+fn State.frame_event(mut s: State, e: client.simulators.Event) -> bool {
+    let screen = std.mem.replace(mut s.screen, .Detached)
+    let handled = false
+    s.screen = match move screen {
+        .Waiting(a) => { handled = a.frame.receive(e); .Waiting(move a) }
+        .Showing(a, image) => { handled = a.frame.receive(e); .Showing(move a, image) }
+        .Detached => .Detached
+        .Failed(reason) => .Failed(move reason)
+    }
+    handled
+}
+
+/// What the pane wants drawn now.
+pub fn State.next_wish(mut s: State, density: f64) -> Option<client.simulators.FrameWish> {
+    let device = s.manager.running() ?? return .None
+    let family = device.device_type.product_family.clone()
+    let screen = std.mem.replace(mut s.screen, .Detached)
+    let wish: Option<client.simulators.FrameWish> = .None
+    s.screen = match move screen {
+        .Waiting(a) => { wish = a.next_wish(family, density); .Waiting(move a) }
+        .Showing(a, image) => { wish = a.next_wish(family, density); .Showing(move a, image) }
+        .Detached => .Detached
+        .Failed(reason) => .Failed(move reason)
+    }
+    wish
+}
+pub fn State.show_art(mut s: State, move art: Art, density: f64) {
+    let device = s.manager.running() ?? return
+    let family = device.device_type.product_family.clone()
+    let screen = std.mem.replace(mut s.screen, .Detached)
+    s.screen = match move screen {
+        .Waiting(a) => { a.show_art(move art, family, density); .Waiting(move a) }
+        .Showing(a, image) => { a.show_art(move art, family, density); .Showing(move a, image) }
+        .Detached => .Detached
+        .Failed(reason) => .Failed(move reason)
+    }
+}

@@ -7,7 +7,7 @@ pub bundle Everything = {
     Search, Browser, Pages,
     Projects, ProjectStore, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
     simulators.Host
-    simulators.Screens, simulators.Screenshots
+    simulators.Screens, simulators.Screenshots, simulators.Frames
     Sandboxes, Terminals, Chats, SandboxBots,
     Voice, Models, Answers, Bodies, inspection.Inspections, Panes, Control, Preview, Uploads, Setup, Desktops, MacViewer
     Plugins, Skills, Preferences, Computer, Harnesses, Updates, Notifications, Reports, Startup, Local, Feed, SampleTime

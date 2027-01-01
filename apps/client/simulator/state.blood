@@ -9,6 +9,8 @@ pub enum Msg {
     Screen(ScreenEvent)
     Device(client.simulators.Msg), Pick(kit.ComboPanelMsg), Focus(ui.Id)
     Retry, New, Rename, Edit(str), Save, Cancel
+    /// The choices of the button that turns the device.
+    TurnMenu(client.simulators.StreamId, ui.Id)
 }
 pub struct State {
     priv refresh: Refresh = .Paused
@@ -175,16 +177,23 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
             if choice.id == MANAGE { s.admin(.Open, mut c); return }
             if s.menu.selected != choice.id { s.pending.push(.Choose(.Some(move choice.id))) }
         }
-        .Manage => if s.manager.running() is .Some(_) {
+        .Manage => if s.manager.device() is .Some(device) {
             let menu = ui.Menu.new<Msg>()
-            menu.item("Restart", .Device(.Restart))
-            menu.item("Shut Down", .Device(.Shutdown))
-            menu.line()
-            menu.item("New Simulator…", .New)
+            match client.simulators.power(device) {
+                .Booted => { menu.item("Restart", .Device(.Restart)); menu.item("Shut Down", .Device(.Shutdown)); menu.line() }
+                .Shutdown => { menu.item("Start", .Device(.Start)); menu.line() }
+                .Transition(_) => {}
+            }
             menu.item("Rename…", .Rename)
             menu.item("Delete…", .Device(.Delete))
             menu.destructive()
             c.pull_down(move menu)
+        }
+        .TurnMenu(id, at) => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Rotate Left", .Screen(.Rotate(id, false)))
+            menu.item("Rotate Right", .Screen(.Rotate(id, true)))
+            c.context_menu_at(at, move menu)
         }
         .Settings => if s.manager.running() is .Some(_) { s.settings = .Opening }
         .Panel(event) => {
@@ -199,6 +208,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Change(edit) => if s.manager.preferences.udid == .Some(edit.udid.clone()) { s.settings.edit(move edit) }
         .Screen(event) => {
+            // A press that is shorter than this can pass a device by.
+            if event is .Press(id, button) { c.after(std.time.millis(100), .Screen(.Release(id, button))) }
             let batch = s.screen_event(move event)
             s.outgoing.append_move(move batch)
         }

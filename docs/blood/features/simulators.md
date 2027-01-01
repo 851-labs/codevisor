@@ -36,7 +36,7 @@
 
 ## Left
 
-A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The new tab checks the Mac’s advertised simulator support. Compared `simulator-device`, `simulator-picker` and `simulator-settings` in light and dark. The Blood sample has a larger, rounder display and a searchable picker. Swift shows a smaller display with a shadow and a native menu. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
+A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The new tab checks the Mac’s advertised simulator support. Compared `simulator-device`, `simulator-picker` and `simulator-settings` in light and dark. Blood has Swift’s margins, shadow, title bar and glass bar, and a searchable picker where Swift shows a native menu. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
 
 - [ ] (S) Keep my previous choice if the server refuses a switch. waits for client-mac-2
 - [ ] (M) Pinch with Option on iPhone and iPad. waits for client-mac-2
@@ -64,7 +64,9 @@ A check stays open until it works on a real Mac and the matching view has been c
 
 Pane preferences retain device UDID and schema version. Host owns installed devices, apps and settings. Device selection and stream readiness can diverge after restart. GET `/v1/simulators`, `/device-type` and `/chrome` by identifier, POST `/devices`, `/devices/rename`, `/devices/action`, GET/POST `/settings`, GET `/screenshot` by UDID under that root. Live screen and input use simulator stream events.
 
-Blood currently draws the measured outline and controls. The Swift artwork path composites PDF corners, edges or a nine-slice bezel and a PDF display mask. The remaining renderer needs those layers with transparent cutouts and two independently projected faces for a fold. Compare against a Mac capture without committing device assets.
+The frame is Xcode's own artwork, which `/chrome` sends as PDFs. `vector_pdf` draws them with the same pixels on macOS, Linux and Windows. `client.simulators.bezels` puts a frame together from its corners and sides or from one composite, cuts the shape of the screen out of it and adds the shadow. A worker does that for the size on screen and again when a pane changes by more than a quarter of a pixel for each point. The picture of the device lies behind the frame, so its corners and the camera need no mask of their own. No artwork of Apple is in the repository: the tests draw small pages of their own. Two independently projected faces for a fold are still to come.
+
+Before Xcode 27 a device with one screen has no list of displays. Both servers then take its size, corners and mask from the profile of the device.
 
 **Reconsider** The same shortcuts invoke palette, editor or simulator commands. Keep menu state tied to actual responder and target.
 

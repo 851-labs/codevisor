@@ -1,0 +1,9 @@
+/// Adapter: draws the frames of devices on a worker.
+Package {
+    name: "client.simulators.drawing"
+    caps: [.Clock]
+    deps: [
+        Dep { name: "client.simulators" }, Dep { name: "client.simulators.bezels" }
+        Dep { name: "worker", caps: [.Clock] }
+    ]
+}

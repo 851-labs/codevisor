@@ -1,4 +1,4 @@
-/// Words: made-up machines and workspaces, for pictures, tests and `./b client --samples`.
+/// Adapter: made-up machines and workspaces, for pictures, tests and `./b client --samples`.
 Package {
     name: "client.samples"
     caps: []

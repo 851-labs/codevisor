@@ -25,6 +25,8 @@ struct Workers {
     priv audio_end: std.sync.Channel<worker.WorkerEnd<sounds.Job, device.Update>>
     shots: worker.ClientEnd<simulators.capture.Job, simulators.Saved>
     priv shots_end: std.sync.Channel<worker.WorkerEnd<simulators.capture.Job, simulators.Saved>>
+    frames: worker.ClientEnd<simulators.drawing.Job, simulators.drawing.Drawn>
+    priv frames_end: std.sync.Channel<worker.WorkerEnd<simulators.drawing.Job, simulators.drawing.Drawn>>
     priv local_end: std.sync.Channel<worker.WorkerEnd<profile.Job, launch.Change>>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     previews: worker.ClientEnd<computer.Request, computer.Event>
@@ -108,6 +110,7 @@ fn Workers.open() -> Workers {
     let (records, records_end) = worker.open<projects.storage.Job, projects.Receipt>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
     let (shots, shots_end) = worker.open<simulators.capture.Job, simulators.Saved>()
+    let (frames, frames_end) = worker.open<simulators.drawing.Job, simulators.drawing.Drawn>()
     let (machines, machines_end) = connection.open()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
     let (web, web_end) = calls.Line.open<web_host.Open, web_host.Answer>()
@@ -146,6 +149,7 @@ fn Workers.open() -> Workers {
         local: move local, local_end: move local_end, storage: move storage, storage_end: move storage_end
         downloads: move downloads, downloads_end: move downloads_end
         records: move records, records_end: move records_end, saves: move saves, saves_end: move saves_end
+        frames: move frames, frames_end: move frames_end
         shots: move shots, shots_end: move shots_end, previews: move previews, preview_end: move preview_end
         control_line: move control_line, control_end: move control_end, mac: move mac, mac_end: move mac_end
         viewer_starts: std.sync.Channel.new<desktops.live.Start>(16), viewer_links: std.sync.Mutex.new([])
@@ -211,9 +215,7 @@ fn Workers.run_while(
         let browsing = fork { links.live.run(k.browser_end) }
         defer std.tasks.Task.cancel(move browsing)
         let listening = fork { sounds.run(k.audio_end, folders.profile, version) }
-        let replay = fork {
-            if testing is .Some(t) { send_pending(k.reports_end, folders.profile, t) }
-        }
+        let replay = fork { if testing is .Some(t) { send_pending(k.reports_end, folders.profile, t) } }
         defer std.tasks.Task.cancel(move replay)
         let opening = fork { profile.run(k.local_end, folders.profile, installed.Computer.info("CFBundleShortVersionString")) }
         let keeping = fork { storage.run_worker(k.storage_end, folders.profile) }
@@ -225,6 +227,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move listening)
         let captures = fork { simulators.capture.run(k.shots_end) }
         defer std.tasks.Task.cancel(move captures)
+        let framing = fork { simulators.drawing.run(k.frames_end) }
+        defer std.tasks.Task.cancel(move framing)
         defer std.tasks.Task.cancel(move opening)
         defer std.tasks.Task.cancel(move recording)
         defer std.tasks.Task.cancel(move exporting)
@@ -259,14 +263,8 @@ fn Workers.run_while(
         let inspections = fork { inspections.live.run_worker(k.inspections_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
         let devices = fork { calls.run_worker<simulators.live.Question, simulators.Event>(k.devices_end) }
-        let simulator_1 = fork { simulators.media.run(k.video_starts) }
-        defer std.tasks.Task.cancel(move simulator_1)
-        let simulator_2 = fork { simulators.media.run(k.video_starts) }
-        defer std.tasks.Task.cancel(move simulator_2)
-        let simulator_3 = fork { simulators.media.run(k.video_starts) }
-        defer std.tasks.Task.cancel(move simulator_3)
-        let simulator_4 = fork { simulators.media.run(k.video_starts) }
-        defer std.tasks.Task.cancel(move simulator_4)
+        let simulating = fork { simulators.media.run(k.video_starts) }
+        defer std.tasks.Task.cancel(move simulating)
         let starts = fork { calls.run_worker<projects.live.Question, projects.Event>(k.starts_end) }
         defer std.tasks.Task.cancel(move plugins)
         defer std.tasks.Task.cancel(move bodies)
@@ -342,17 +340,16 @@ fn Workers.run_while(
     }
 }
 fn Workers.close(move k: Workers) {
-    let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end,
-        terminals, terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end,
-        records, records_end, previews, preview_end, control_line, control_end, audio, audio_end, mac,
-        mac_end, sound, sound_end, phone, phone_end, desktops: screens, desktop_end, viewer_starts,
-        viewer_links, machines, chats, chats_end, updates, updates_end, documents, filing,
-        filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup, setup_end, bodies,
-        bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models, models_end,
-        inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
-        answers, answers_end, starts, starts_end, archives, archives_end, feed, feed_end, web, web_end,
-        review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers,
-        transfers_end } = move k
+    let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals,
+        terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end, records, records_end,
+        previews, preview_end, control_line, control_end, audio, audio_end, mac, mac_end, sound, sound_end, phone,
+        phone_end, desktops: screens, desktop_end, viewer_starts, viewer_links, machines, chats, chats_end, updates,
+        updates_end, documents, filing, filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup,
+        setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
+        models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
+        frames, frames_end, answers, answers_end, starts, starts_end, archives, archives_end, feed, feed_end, web,
+        web_end, review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end }
+        = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
     calls.Line.close(std.sync.Mutex.into_inner(move startup), move startup_end)
     calls.Line.close(std.sync.Mutex.into_inner(move layouts), move layouts_end)
@@ -381,6 +378,7 @@ fn Workers.close(move k: Workers) {
     records.close(move records_end)
     saves.close(move saves_end)
     shots.close(move shots_end)
+    frames.close(move frames_end)
     previews.close(move preview_end)
     control_line.close(move control_end)
     mac.close(move mac_end)

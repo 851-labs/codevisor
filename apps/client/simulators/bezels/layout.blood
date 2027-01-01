@@ -1,0 +1,100 @@
+/// Where everything of a device is when it is held upright, as Xcode places it.
+namespace client.simulators.bezels
+
+/// The pictures of a button, by their names in the artwork.
+struct ButtonParts {
+    rest: str
+    pressed: str
+    size: client.simulators.Size
+    /// They lie on their side.
+    is_turned: bool
+}
+/// A layout with what its buttons are drawn from, one for each.
+struct Plan { layout: client.simulators.Layout, parts: Vec<ButtonParts> }
+
+/// How far the artwork of a frame is from the sides of its picture.
+@derive(Copy, Eq, Show) struct Margins { left: f64 = 0.0, top: f64 = 0.0, right: f64 = 0.0, bottom: f64 = 0.0 }
+fn Margins.scaled(m: Margins, by: f64) -> Margins {
+    Margins { left: m.left * by, top: m.top * by, right: m.right * by, bottom: m.bottom * by }
+}
+/// A button sticks out by this much at least.
+priv const REACH: f64 = 3.0
+
+priv fn Definition.edge(d: Definition) -> Sizing {
+    d.images.sizing ?? Sizing { left_width: 18.0, right_width: 18.0, top_height: 18.0, bottom_height: 18.0 }
+}
+fn Definition.frame_size(d: Definition, screen: client.simulators.Size) -> client.simulators.Size {
+    let edge = d.edge()
+    client.simulators.Size {
+        w: screen.w + edge.left_width + edge.right_width, h: screen.h + edge.top_height + edge.bottom_height
+    }
+}
+fn Definition.plan(
+    d: Definition, screen: client.simulators.Size, margins: Margins, size_of: str -> Option<client.simulators.Size>
+) -> Plan {
+    let edge = d.edge()
+    let outer = d.frame_size(screen)
+    let frame = client.simulators.Rect { x: 0.0, y: 0.0, w: outer.w, h: outer.h }
+    let body = client.simulators.Rect {
+        x: margins.left, y: margins.top
+        w: frame.w - margins.left - margins.right, h: frame.h - margins.top - margins.bottom
+    }
+    let all = frame
+    let buttons: Vec<client.simulators.SideButton> = []
+    let parts: Vec<ButtonParts> = []
+    if d.inputs is .Some(inputs) {
+        for i in inputs {
+            let picture = i.image ?? continue
+            let size = size_of(picture) ?? continue
+            let is_turned = match i.anchor { "top" | "bottom" => size.h > size.w, _ => size.w > size.h }
+            parts.push(ButtonParts {
+                rest: picture.clone(), pressed: i.image_down.clone() ?? picture.clone(), size, is_turned
+            })
+            if is_turned { size = size.turned(1) }
+            let place = i.place(i.offsets.normal, size, body)
+            let inward = i.inward(place, body)
+            let rest = place.moved(inward.x, inward.y)
+            let raised = i.place(i.offsets.rollover ?? i.offsets.normal, size, body).moved(inward.x, inward.y)
+            all = all.joined(raised).joined(rest)
+            buttons.push(client.simulators.SideButton {
+                name: i.name.clone(), title: i.accessibility_title.clone() ?? i.name.clone()
+                frame: rest, raised, depth: if i.on_top == .Some(true) { .Above } else { .Below }
+            })
+        }
+    }
+    for b in mut buttons {
+        b.frame = b.frame.moved(-all.x, -all.y)
+        b.raised = b.raised.moved(-all.x, -all.y)
+    }
+    let layout = client.simulators.Layout {
+        canvas: client.simulators.Size { w: all.w, h: all.h }, frame: frame.moved(-all.x, -all.y), buttons: move buttons
+        screen: client.simulators.Rect {
+            x: edge.left_width - all.x, y: edge.top_height - all.y, w: screen.w, h: screen.h
+        }
+        radius: d.radius() ?? 60.0
+    }
+    Plan { layout: move layout, parts: move parts }
+}
+
+priv fn Input.place(
+    i: Input, offset: Point, size: client.simulators.Size, body: client.simulators.Rect
+) -> client.simulators.Rect {
+    let is_trailing = i.align == .Some("trailing")
+    let x = if is_trailing { body.right() + offset.x - size.w } else { body.x + offset.x }
+    let y = if is_trailing { body.bottom() + offset.y - size.h } else { body.y + offset.y }
+    match i.anchor {
+        "right" => client.simulators.Rect { x: body.right() + offset.x, y, w: size.w, h: size.h }
+        "top" => client.simulators.Rect { x, y: body.y + offset.y - size.h, w: size.w, h: size.h }
+        "bottom" => client.simulators.Rect { x, y: body.bottom() + offset.y, w: size.w, h: size.h }
+        _ => client.simulators.Rect { x: body.x + offset.x - size.w, y, w: size.w, h: size.h }
+    }
+}
+/// Artwork can place a button further out than it reaches. Then it moves in until it does.
+priv fn Input.inward(i: Input, r: client.simulators.Rect, body: client.simulators.Rect) -> Point {
+    match i.anchor {
+        "top" => Point { x: 0.0, y: std.num.max(0.0, body.y - r.y - REACH) }
+        "bottom" => Point { x: 0.0, y: -std.num.max(0.0, r.bottom() - body.bottom() - REACH) }
+        "right" => Point { x: -std.num.max(0.0, r.right() - body.right() - REACH), y: 0.0 }
+        _ => Point { x: std.num.max(0.0, body.x - r.x - REACH), y: 0.0 }
+    }
+}

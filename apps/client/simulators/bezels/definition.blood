@@ -1,0 +1,66 @@
+/// What Xcode says about a frame, in the chrome.json beside its artwork. Only what the layout needs.
+namespace client.simulators.bezels
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Definition {
+    images: Images
+    inputs: Option<Vec<Input>>
+    paths: Option<Paths>
+    resize_rects: Option<Vec<ResizeRect>>
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Images {
+    top_left: Option<str>, top: Option<str>, top_right: Option<str>, right: Option<str>
+    bottom_right: Option<str>, bottom: Option<str>, bottom_left: Option<str>, left: Option<str>
+    composite: Option<str>
+    sizing: Option<Sizing>
+}
+@derive(std.Json, Copy) @std.Json(rename_all: "camelCase") struct Sizing {
+    left_width: f64, right_width: f64, top_height: f64, bottom_height: f64
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Input {
+    name: str
+    accessibility_title: Option<str>
+    image: Option<str>
+    image_down: Option<str>
+    on_top: Option<bool>
+    anchor: str
+    align: Option<str>
+    offsets: Offsets
+}
+@derive(std.Json) struct Offsets { normal: Point, rollover: Option<Point> }
+@derive(std.Json, Copy) pub struct Point { pub x: f64, pub y: f64 }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Paths { simple_outside_border: Option<Border> }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Border { corner_radius_x: Option<f64> }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ResizeRect {
+    @std.Json(rename: "type") corner: str
+    center_point: Point
+    size: RectSize
+}
+@derive(std.Json, Copy) struct RectSize { width: f64, height: f64 }
+
+/// How much of a composite is corner on each side. The rest stretches with the screen.
+@derive(Copy) struct Caps { left: f64, right: f64, top: f64, bottom: f64 }
+
+fn Definition.radius(d: Definition) -> Option<f64> {
+    let border = (d.paths ?? return .None).simple_outside_border ?? return .None
+    border.corner_radius_x
+}
+fn Definition.caps(d: Definition) -> Option<Caps> {
+    if d.images.composite is .None { return .None }
+    let rects = d.resize_rects ?? return .None
+    if rects.is_empty() { return .None }
+    // A corner bends a little further than its radius.
+    let corner = (d.radius() ?? 0.0) * 1.6
+    let caps = Caps { left: corner, right: corner, top: corner, bottom: corner }
+    for r in rects {
+        let wide = std.f64.abs(r.center_point.x) + r.size.width / 2.0
+        let high = std.f64.abs(r.center_point.y) + r.size.height / 2.0
+        let (is_left, is_upper) = match r.corner {
+            "upperLeft" => (true, true), "upperRight" => (false, true)
+            "lowerLeft" => (true, false), "lowerRight" => (false, false)
+            _ => continue
+        }
+        if is_left { caps.left = std.num.max(caps.left, wide) } else { caps.right = std.num.max(caps.right, wide) }
+        if is_upper { caps.top = std.num.max(caps.top, high) } else { caps.bottom = std.num.max(caps.bottom, high) }
+    }
+    .Some(caps)
+}

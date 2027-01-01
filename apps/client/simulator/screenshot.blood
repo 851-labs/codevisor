@@ -5,7 +5,6 @@ enum Screenshot {
     Choosing(client.simulators.Target)
     Submit(client.simulators.Target, str)
     Writing(core.RequestId)
-    Saved
     Failed(str)
 }
 fn Screenshot.busy(s: Screenshot) -> bool { s is .Choosing(_) | .Submit(_, _) | .Writing(_) }
@@ -37,20 +36,17 @@ pub fn State.save_screenshot(mut s: State) -> bool needs { client.simulators.Scr
 
 pub fn State.saved(mut s: State, result: client.simulators.Saved) -> bool {
     if s.shot is .Writing(id) && id == result.id {
-        s.shot = match result.result { .Ok(_) => .Saved, .Err(why) => .Failed(why.message()) }
+        s.shot = match result.result { .Ok(_) => .Idle, .Err(why) => .Failed(why.message()) }
         return true
     }
     false
 }
-fn Screenshot.status(s: Screenshot, p: kit.Palette, mut v: ui.View<Msg>) {
-    let text = match s {
-        .Idle | .Choosing(_) => return
-        .Submit(_, _) | .Writing(_) => "Saving screenshot…"
-        .Saved => "Screenshot saved"
-        .Failed(why) => why.clone()
-    }
-    v.row("status", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+/// Only what went wrong is worth a word.
+fn Screenshot.note(s: Screenshot) -> Option<str> { if s is .Failed(why) { .Some(why.clone()) } else { .None } }
+fn saving_note(text: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    let box = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_S }
+    v.row("status", box) { mut v =>
         v.text("message", text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
-        if !s.busy() { kit.button(mut v, "dismiss", "Dismiss", kit.Button { size: .Small }, p, .Dismiss) }
+        kit.button(mut v, "dismiss", "Dismiss", kit.Button { size: .Small }, p, .Dismiss)
     }
 }

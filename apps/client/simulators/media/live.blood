@@ -17,7 +17,20 @@ pub fn close(move starts: std.sync.Channel<Start>, move current: std.sync.Mutex<
     for entry in mut links { entry.link.close() }
     std.sync.Channel.close_drain(move starts) { move item => release(move item) }
 }
+/// One reader for each pane that can show a device at the same time.
 pub fn run(starts: std.sync.Channel<Start>) needs {
+    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    std.sys.Random, std.sys.Clock, std.sys.Poll
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    scope {
+        let readers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 1..client.simulators.VIEWERS { readers.push(fork { serve(starts) }) }
+        serve(starts)
+        for task in move readers { std.tasks.Task.cancel(move task) }
+    }
+}
+priv fn serve(starts: std.sync.Channel<Start>) needs {
     client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
     std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native

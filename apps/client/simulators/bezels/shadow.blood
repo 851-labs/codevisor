@@ -1,0 +1,67 @@
+/// What a device throws on the page behind it.
+namespace client.simulators.bezels
+
+/// Measured beside the Swift app, whose frame and screen each throw one: together they look like a single one of this
+/// blur and strength. All in points of the device.
+priv const BLUR: f64 = 22.2
+priv const DROP: f64 = 10.0
+priv const STRENGTH: f64 = 0.47
+/// It is soft, so a small picture of it is as good. This many of its pixels are one blur.
+priv const DETAIL: f64 = 5.0
+/// Beyond so many blurs nothing of it can be seen.
+priv const REACH_IN_BLURS: f64 = 2.8
+
+/// From the shape of the frame, before the screen is cut out of it. The place is in points of the device.
+fn shadow_of(frame: vector_pdf.Picture, scale: f64) -> (rfb.Bitmap, client.simulators.Rect) {
+    // One pixel of the shadow, in pixels of the frame.
+    let step = std.num.max(1.0, BLUR * scale / DETAIL)
+    let margin = (DETAIL * REACH_IN_BLURS).to_u64() + 1
+    let (w, h) = (cells_for(frame.width, step) + margin * 2, cells_for(frame.height, step) + margin * 2)
+    let shape: Vec<f32> = Vec.filled(w * h, 0.0f32)
+    for y in margin..h - margin {
+        for x in margin..w - margin {
+            shape[y * w + x] = solid(frame, (x - margin).to_f64() * step, (y - margin).to_f64() * step, step)
+        }
+    }
+    let weights: Vec<f32> = [std.f64.exp(-(i * i).to_f64() / (2.0 * DETAIL * DETAIL)).to_f32() for i in 0..margin]
+    let soft = blurred(blurred(shape, w, h, weights, 1, w), w, h, weights, w, h)
+    let picture = rfb.Bitmap { width: w.to_u16(), height: h.to_u16(), rgba: Vec.filled(w * h * 4, 0u8) }
+    for i in 0..w * h {
+        picture.rgba[i * 4 + 3] = (std.num.clamp(soft[i].to_f64() * STRENGTH, 0.0, 1.0) * 255.0 + 0.5).to_u8()
+    }
+    let edge = margin.to_f64() * step / scale
+    let place = client.simulators.Rect {
+        x: -edge, y: DROP - edge, w: w.to_f64() * step / scale, h: h.to_f64() * step / scale
+    }
+    (move picture, place)
+}
+priv fn cells_for(pixels: u64, step: f64) -> u64 { std.f64.ceil(pixels.to_f64() / step).to_u64() }
+
+/// How much of a square is covered, from nine places in it.
+priv fn solid(p: vector_pdf.Picture, left: f64, top: f64, side: f64) -> f32 {
+    let sum: u32 = 0
+    for j in 0..3 {
+        for i in 0..3 {
+            let x = (left + side * (i.to_f64() + 0.5) / 3.0).to_u64()
+            let y = (top + side * (j.to_f64() + 0.5) / 3.0).to_u64()
+            if x < p.width && y < p.height { sum += p.pixels[(y * p.width + x) * 4 + 3].to_u32() }
+        }
+    }
+    sum.to_f32() / 2295.0
+}
+/// Blurs along rows with a `stride` of 1, and along columns with that of a row.
+priv fn blurred(from: Vec<f32>, w: u64, h: u64, weights: Vec<f32>, stride: u64, line: u64) -> Vec<f32> {
+    let total = weights[0]
+    for i in 1..weights.len() { total += weights[i] * 2.0 }
+    let out: Vec<f32> = Vec.filled(w * h, 0.0f32)
+    for at in 0..w * h {
+        let place = if stride == 1 { at % w } else { at / w }
+        let sum = from[at] * weights[0]
+        for i in 1..weights.len() {
+            if place >= i { sum += from[at - i * stride] * weights[i] }
+            if place + i < line { sum += from[at + i * stride] * weights[i] }
+        }
+        out[at] = sum / total
+    }
+    out
+}

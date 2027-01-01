@@ -1,0 +1,105 @@
+/// The frame around a device: where its screen and buttons are, in its own points, and how it is asked for.
+namespace client.simulators
+
+@derive(Copy, Eq, Show) pub struct Size { pub w: f64, pub h: f64 }
+@derive(Copy, Eq, Show) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.h }
+pub fn Rect.moved(r: Rect, x: f64, y: f64) -> Rect { Rect { x: r.x + x, y: r.y + y, w: r.w, h: r.h } }
+pub fn Rect.joined(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (std.num.min(a.x, b.x), std.num.min(a.y, b.y))
+    Rect { x, y, w: std.num.max(a.right(), b.right()) - x, h: std.num.max(a.bottom(), b.bottom()) - y }
+}
+/// Where it is after the whole of `size` was turned clockwise by quarters.
+pub fn Rect.turned(r: Rect, size: Size, quarters: u64) -> Rect {
+    match quarters % 4 {
+        1 => Rect { x: size.h - r.bottom(), y: r.x, w: r.h, h: r.w }
+        2 => Rect { x: size.w - r.right(), y: size.h - r.bottom(), w: r.w, h: r.h }
+        3 => Rect { x: r.y, y: size.w - r.right(), w: r.h, h: r.w }
+        _ => r
+    }
+}
+pub fn Size.turned(s: Size, quarters: u64) -> Size { if quarters % 2 == 0 { s } else { Size { w: s.h, h: s.w } } }
+
+/// Whether a button lies under the edge of the frame or on it.
+@derive(Copy, Eq) pub enum Depth { Below, Above }
+@derive(Eq) pub struct SideButton {
+    pub name: str
+    pub title: str
+    pub frame: Rect
+    /// Where it is under the pointer, a little further out.
+    pub raised: Rect
+    pub depth: Depth
+}
+@derive(Eq) pub struct Layout {
+    /// All of it, with the buttons that stick out.
+    pub canvas: Size
+    pub frame: Rect
+    pub screen: Rect
+    pub buttons: Vec<SideButton>
+    pub radius: f64
+    /// Of the corners of the screen.
+    pub screen_radius: f64 = 0.0
+}
+
+/// Around a screen whose frame has no artwork.
+pub fn Layout.bare(screen: Size, radius: f64) -> Layout {
+    let inset = 6.0
+    let frame = Rect { x: 0.0, y: 0.0, w: screen.w + inset * 2.0, h: screen.h + inset * 2.0 }
+    Layout {
+        canvas: Size { w: frame.w, h: frame.h }, frame, buttons: [], radius: radius + inset
+        screen: Rect { x: inset, y: inset, w: screen.w, h: screen.h }, screen_radius: radius
+    }
+}
+pub fn screen_radius(display: Option<api.SimulatorDisplay>) -> f64 {
+    let radius: i64 = 0
+    if display is .Some(d) { for r in d.corner_radii { radius = std.num.max(radius, r) } }
+    radius.to_f64()
+}
+/// The size of a screen in points. Before the Mac has said it, that of the usual device of this kind.
+pub fn screen_size(display: Option<api.SimulatorDisplay>, family: str) -> Size {
+    if display is .Some(d) && d.scale > 0.0 && d.width > 0 && d.height > 0 {
+        return Size { w: d.width.to_f64() / d.scale, h: d.height.to_f64() / d.scale }
+    }
+    if family == "Apple TV" { Size { w: 960.0, h: 540.0 } } else { Size { w: 402.0, h: 874.0 } }
+}
+pub fn Layout.without_artwork(display: Option<api.SimulatorDisplay>, family: str) -> Layout {
+    Layout.bare(screen_size(display, family), screen_radius(display))
+}
+
+/// A device isn't drawn larger than this, however much room there is.
+pub const MAX_ENLARGEMENT: f64 = 1.5
+/// How many points of the window a point of the device gets, when it is turned like this.
+pub fn Layout.fit(l: Layout, room: Size, quarters: u64) -> f64 {
+    let shown = l.canvas.turned(quarters)
+    let most = std.num.min(room.w / std.num.max(1.0, shown.w), room.h / std.num.max(1.0, shown.h))
+    std.num.clamp(most, 0.01, MAX_ENLARGEMENT)
+}
+
+/// The frame of a display, for a part of the window with this much room.
+pub struct FrameWish {
+    pub chrome: Option<api.SimulatorChrome>
+    pub display: Option<api.SimulatorDisplay>
+    pub family: str
+    /// How it is turned, which decides how large it can be.
+    pub quarters: u64
+    pub room: Size
+    /// How many pixels of the screen a point has.
+    pub density: f64
+}
+pub struct ButtonArt { pub rest: rfb.Bitmap, pub pressed: rfb.Bitmap }
+/// The pictures of a frame that is held upright. The screen is a hole in it, for the picture behind.
+pub struct FrameArt {
+    pub layout: Layout
+    pub frame: rfb.Bitmap
+    pub shadow: rfb.Bitmap
+    /// In points of the device. It reaches further than the canvas.
+    pub shadow_place: Rect
+    /// One for each button of the layout.
+    pub buttons: Vec<ButtonArt>
+}
+pub service Frames {
+    /// Drawn elsewhere. A newer wish of the same pane takes the place of one that nobody has begun.
+    fn draw(pane: PaneId, move wish: FrameWish)
+    fn take() -> Vec<(PaneId, FrameArt)>
+}

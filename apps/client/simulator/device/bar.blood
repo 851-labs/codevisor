@@ -1,0 +1,116 @@
+/// The bars of a device: the glass under it, and its name with two actions in the title bar.
+namespace client.simulator
+
+const BAR_HEIGHT: f32 = 36.0
+/// The width of an action, and between two pieces of glass.
+priv const CELL: f32 = 34.0
+priv const GAP: f32 = 10.0
+
+enum Key { Home, Back, PlayPause, Keyboard, Capture, Turn, Posture(str) }
+fn Key.name(k: Key, family: str) -> str {
+    match k {
+        .Home => if family == "Apple TV" { "TV" } else { "Home" }
+        .Back => "Back", .PlayPause => "Play/Pause", .Keyboard => "Toggle Software Keyboard"
+        .Capture => "Screenshot", .Turn => "Rotate"
+        .Posture(name) => "${std.text.upper(name[..1])}${name[1..]}"
+    }
+}
+priv fn Key.icon(k: Key, family: str) -> client.icons.Icon {
+    match k {
+        .Home => if family == "Apple TV" { .TvSimulator } else { .SimulatorHome }
+        .Back => .Back, .PlayPause => .PlayPause, .Keyboard => .SimulatorKeyboard
+        .Capture => .Screenshot, .Turn => .RotateLeft, .Posture(_) => .Simulator
+    }
+}
+fn family_icon(family: str) -> client.icons.Icon {
+    match family {
+        "iPad" => .TabletSimulator, "Apple Watch" => .WatchSimulator, "Apple TV" => .TvSimulator
+        _ => .Simulator
+    }
+}
+priv fn Access.message(a: Access, k: Key) -> Msg {
+    match k {
+        .Home => .Screen(.Press(a.id, .Home)), .Back => .Screen(.Press(a.id, .Back))
+        .PlayPause => .Screen(.Press(a.id, .PlayPause)), .Keyboard => .Screen(.Press(a.id, .SoftwareKeyboard))
+        .Capture => .Screenshot(a.id), .Turn => .Screen(.Rotate(a.id, false))
+        .Posture(name) => .Screen(.Posture(a.id, name.clone()))
+    }
+}
+
+fn Access.bar(a: Access, family: str, s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    let first: Vec<Key> = if family == "Apple TV" { [.Back, .Home, .PlayPause] } else { [.Home] }
+    if a.allows(family, .SoftwareKeyboard) { first.push(.Keyboard) }
+    first.push(.Capture)
+    let second: Vec<Key> = []
+    if a.can_turn(family) { second.push(.Turn) }
+    if a.geometry is .Some(g) { for name in g.postures { second.push(.Posture(name.clone())) } }
+    kit.place(mut v, "bar", at) { mut v =>
+        v.row("glass", ui.Box { w: .Fill, h: .Fill, gap: GAP, align: .Center, justify: .Center }) { mut v =>
+            a.group("keys", "Device", first, s, family, p, mut v)
+            if !second.is_empty() { a.group("hold", "Orientation", second, s, family, p, mut v) }
+        }
+    }
+}
+priv fn Access.group(
+    a: Access, key: str, label: str, keys: Vec<Key>, s: State, family: str, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let posture: Option<str> = if a.geometry is .Some(g) { g.posture.clone() } else { .None }
+    let actions: Vec<kit.ToolbarAction> = [kit.ToolbarAction {
+        symbol: k.icon(family).symbol(), label: k.name(family)
+        is_enabled: !(k is .Capture) || !s.shot.busy()
+        is_selected: k is .Posture(name) && posture == .Some(name.clone())
+    } for k in keys]
+    let wide = keys.len().to_f32() * CELL + if keys.len() > 1 { 4.0 } else { BAR_HEIGHT - CELL }
+    let look = kit.ToolbarGroup { w: wide, h: BAR_HEIGHT }
+    kit.toolbar_group_with_menus(mut v, key, label, actions, look, p, { i => a.message(keys[i]) }) { i, at =>
+        if i < keys.len() && keys[i] is .Turn { .Some(.TurnMenu(a.id, at)) } else { .None }
+    }
+}
+fn Access.can_turn(a: Access, family: str) -> bool {
+    family != "Apple TV" && a.geometry is .Some(g) && g.can_rotate
+}
+
+/// There is a device to name.
+pub fn State.has_controls(s: State) -> bool {
+    s.manager.catalog is .Ready(_) && s.management is .Closed && s.page is .Devices && s.manager.device().is_some()
+}
+/// The device’s name, which opens the list of all, and its settings and actions. They stand in the title bar, or in a
+/// row of their own in a split.
+pub fn State.controls(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if !s.has_controls() { return }
+    let device = s.manager.device() ?? return
+    v.row("controls", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, gap: kit.SPACE_S }) { mut v =>
+        s.name_button(device.name, std.num.max(60.0, size.w - 110.0), p, mut v)
+        v.spacer("between", .Fill, .Fixed(1.0))
+        let more = kit.ToolbarAction {
+            symbol: client.icons.Icon.DeviceActions.symbol(), label: "More", opens_menu: true, hides_menu_arrow: true
+        }
+        let settings = kit.ToolbarAction {
+            symbol: client.icons.Icon.DeviceSettings.symbol(), label: "Device Settings…", is_selected: s.popover.is_open()
+        }
+        let is_running = client.simulators.power(device) is .Booted
+        let actions: Vec<kit.ToolbarAction> = if is_running { [settings, more] } else { [more] }
+        let anchor = kit.anchor(v, "actions")
+        kit.toolbar_group(mut v, "actions", "Simulator", actions, kit.ToolbarGroup {}, p) { i =>
+            if is_running && i == 0 { .Panel(.Toggle(anchor)) } else { .Manage }
+        }
+    }
+}
+
+/// The name of the device as the title of the bar, with an arrow that says it opens the list of all.
+priv fn State.name_button(s: State, name: str, most: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+    let title = kit.truncate(mut v, name, font, std.num.min(most - 30.0, 250.0), .Middle)
+    let key = v.scope_id().child("choose")
+    let fill: Option<ui.Color> = if v.is_hovered(key) || s.picker.is_open() { .Some(p.ink(0.06)) } else { .None }
+    let pad = ui.Insets { left: 8.0, right: 8.0 }
+    let style = v.style(ui.Style { bg: fill, radius: p.capsule_radius(26.0), focus_for: key })
+    v.row("choose", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, gap: 4.0, pad, style }) { mut v =>
+        let says = kit.ComboAccessibility { name: "Choose Simulator", value: name.clone() }
+        kit.make_combo_button(mut v, s.picker, says, { move m => .Switch(move m) })
+        v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
+        v.stack("arrow", ui.Box { w: .Fixed(10.0), h: .Fixed(12.0) }) { mut v =>
+            kit.draw_symbol(mut v, "down", .ChevronDown, 5.0, 9.0, ui.SYMBOL_SEMIBOLD, p.secondary)
+        }
+    }
+}

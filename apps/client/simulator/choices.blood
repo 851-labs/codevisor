@@ -52,14 +52,14 @@ fn Picker.open(p: Picker, value: api.SimulatorSettings, id: str, mut c: ui.Cmds<
     }
     c.pop_up(move menu)
 }
-fn Picker.draw(which: Picker, value: api.SimulatorSettings, p: kit.Palette, mut v: ui.View<Msg>) {
+fn Picker.title(p: Picker) -> str {
+    match p { .Location => "Location", .Filter => "Color Filter", .Input => "Input", .Output => "Output" }
+}
+fn Picker.draw(which: Picker, value: api.SimulatorSettings, widest: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let key = which.selected(value) ?? return
-    let name = match which { .Location => "Location", .Filter => "Color Filter", .Input => "Input", .Output => "Output" }
     let text = "Unavailable Device"
     for (id, title) in which.items(value) { if key == id { text = title.clone(); break } }
-    v.row(name, setting_row()) { mut v =>
-        v.text_box("label", name, .Fill, .Hug, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
-        let look = kit.PopUpButton { w: 200.0, size: .Small, is_borderless: true }
-        kit.pop_up_button(mut v, "choice", name, text, look, p, .Options(which))
-    }
+    let look = kit.PopUpButton { is_borderless: true }
+    look.w = std.num.min(kit.pop_up_button_width(mut v, text, look, p.metrics), widest)
+    kit.pop_up_button(mut v, "choice", which.title(), text, look, p, .Options(which))
 }

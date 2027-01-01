@@ -13,6 +13,37 @@ test "Committed text follows the simulator US layout and releases synthetic Shif
     assert typed == [.Key(225, true), .Key(56, true), .Key(56, false), .Key(225, false)]
     assert s.release().is_empty()
 }
+test "a letter stays down as long as its key, and isn't typed again while the key repeats" {
+    let s = Contacts {}
+    assert s.input(event(.Text { text: "w" })) == [.Key(26, true)]
+    let again = event(.Text { text: "w" })
+    again.text_source = .HeldKey
+    assert s.input(again).is_empty()
+    assert s.input(event(.KeyUp { key: .Char { ch: 'w' } })) == [.Key(26, false)]
+    // A second press whose release got lost.
+    let _ = s.input(event(.Text { text: "l" }))
+    assert s.input(event(.Text { text: "l" })) == [.Key(15, false), .Key(15, true)]
+    assert s.release() == [.Key(15, false)]
+}
+test "the release of a key ends its letter also when another layout calls it something else" {
+    let s = Contacts {}
+    let shift = event(.Mods)
+    shift.mods = ui.Mods { shift: true }
+    assert s.input(shift) == [.Key(225, true)]
+    // Shift and 7 type a slash on a German keyboard, which the device has without Shift.
+    assert s.input(event(.Text { text: "/" })) == [.Key(225, false), .Key(56, true), .Key(56, false), .Key(225, true)]
+    assert s.input(event(.Text { text: "W" })) == [.Key(26, true)]
+    assert s.input(event(.KeyUp { key: .Char { ch: 228 } })) == [.Key(26, false)]
+    assert s.release() == [.Key(225, false)]
+}
+test "what an input method commits is typed at once, as no key goes up after it" {
+    let s = Contacts {}
+    let word = event(.Text { text: "a" })
+    word.text_source = .Composition
+    assert s.input(word) == [.Key(4, true), .Key(4, false)]
+    assert s.input(event(.Text { text: "hi" })) == [.Key(11, true), .Key(11, false), .Key(12, true), .Key(12, false)]
+    assert s.release().is_empty()
+}
 test "Touches remember the pinch until release and focus loss cancels all contacts" {
     let s = Contacts {}
     let down = event(.Down { button: .Left, clicks: 1 })
@@ -31,6 +62,6 @@ test "the Digital Crown scales precise scrolling and keeps wheel steps" {
     let contacts = Contacts {}
     let precise = event(.Wheel { dx: 0.0, dy: 20.0, precise: true, phase: .Changed, momentum: .None })
     let step = event(.Wheel { dx: 0.0, dy: -1.0, precise: false, phase: .None, momentum: .None })
-    assert contacts.input(precise) == [.Crown(0.5)]
-    assert contacts.input(step) == [.Crown(-1.0)]
+    assert contacts.input(precise) == [.Crown(-0.5)]
+    assert contacts.input(step) == [.Crown(1.0)]
 }

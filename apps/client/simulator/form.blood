@@ -1,3 +1,4 @@
+/// Device Settings, in a popover over the running screen: what the Mac says of the device, and what changes it.
 namespace client.simulator
 
 priv const SIZES: [str; 12] = [
@@ -5,158 +6,212 @@ priv const SIZES: [str; 12] = [
     "accessibility-medium", "accessibility-large", "accessibility-extra-large", "accessibility-extra-extra-large",
     "accessibility-extra-extra-extra-large"
 ]
+priv const LAST_SIZE: f32 = 11.0
 
-fn setting_row() -> ui.Box { ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, justify: .SpaceBetween } }
+/// Around the groups, and between two of them.
+priv const EDGE: f32 = 10.0
+priv const HEADING_HEIGHT: f32 = 30.0
+/// A heading stands a little nearer to what it is about.
+priv const HEADING_DROP: f32 = 5.5
+
+@derive(Copy) priv enum Toggle { ReduceMotion, IncreaseContrast, ShowBorders, ReduceTransparency, VoiceOver }
+priv fn Toggle.title(t: Toggle) -> str {
+    match t {
+        .ReduceMotion => "Reduce Motion", .IncreaseContrast => "Increase Contrast", .ShowBorders => "Show Borders"
+        .ReduceTransparency => "Reduce Transparency", .VoiceOver => "VoiceOver"
+    }
+}
+priv fn Toggle.change(t: Toggle, id: str, is_on: bool) -> api.SimulatorSettingsChange {
+    let edit = api.SimulatorSettingsChange { udid: id.clone() }
+    match t {
+        .ReduceMotion => edit.reduce_motion = .Some(is_on)
+        .IncreaseContrast => edit.increase_contrast = .Some(is_on)
+        .ShowBorders => edit.show_borders = .Some(is_on)
+        .ReduceTransparency => edit.reduce_transparency = .Some(is_on)
+        .VoiceOver => edit.voice_over = .Some(is_on)
+    }
+    edit
+}
+
+/// What a slider sets. Its value goes from 0 to 1.
+@derive(Copy) priv enum Level { Glass, TextSize, Volume }
+priv fn Level.title(l: Level) -> str {
+    match l { .Glass => "Liquid Glass", .TextSize => "Text Size", .Volume => "Volume" }
+}
+/// What stands for the least or for the most of a slider, in points.
+@derive(Copy) priv struct End { icon: client.icons.Icon, w: f32, size: f32 = 16.0 }
+priv fn Level.ends(l: Level) -> (End, End) {
+    match l {
+        // As large as the circle for clear glass.
+        .Glass => (End { icon: .ClearGlass, w: 12.0 }, End { icon: .TintedGlass, w: 12.0, size: 37.0 })
+        .TextSize => (End { icon: .SmallerText, w: 9.0 }, End { icon: .LargerText, w: 12.0 })
+        .Volume => (End { icon: .Quieter, w: 11.0 }, End { icon: .Louder, w: 18.0 })
+    }
+}
+priv fn Level.step(l: Level) -> f32 { if l is .TextSize { 1.0 / LAST_SIZE } else { 0.01 } }
+priv fn Level.change(l: Level, id: str, x: f32) -> api.SimulatorSettingsChange {
+    let edit = api.SimulatorSettingsChange { udid: id.clone() }
+    let hundredths = std.f32.round(x * 100.0).to_f64()
+    match l {
+        .Glass => edit.liquid_glass = .Some(hundredths / 100.0)
+        .TextSize => {
+            let text = SIZES[std.f32.round(ui.clamp01(x) * LAST_SIZE).to_u64()]
+            edit.content_size = .Some(api.SimulatorContentSize.from_text(text))
+        }
+        .Volume => edit.volume = .Some(hundredths)
+    }
+    edit
+}
+
+/// One line with what the device has now.
+@derive(Copy) priv enum Line { Appearance(bool), Slider(Level, f32), Choice(Picker), Switch(Toggle, bool) }
+priv fn Line.title(l: Line) -> str {
+    match l {
+        .Appearance(_) => "Appearance", .Slider(level, _) => level.title(), .Choice(picker) => picker.title()
+        .Switch(toggle, _) => toggle.title()
+    }
+}
+/// As tall as SwiftUI makes a row with this control, and the line over it.
+priv fn Line.least_height(l: Line, is_first: bool) -> f32 {
+    let h = match l { .Appearance(_) => 41.0, .Slider(_, _) => 39.0, .Choice(_) => 38.0, .Switch(_, _) => return 0.0 }
+    if is_first { h - 1.0 } else { h }
+}
+
+/// A device says only what its system can change, and the rest has no line.
+priv fn display_lines(value: api.SimulatorSettings) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if value.appearance is .Some(mode) { out.push(.Appearance(mode is .Dark)) }
+    if value.liquid_glass is .Some(level) { out.push(.Slider(.Glass, level.to_f32())) }
+    if value.color_filter.is_some() { out.push(.Choice(.Filter)) }
+    if value.content_size is .Some(size) {
+        for i in 0..SIZES.len() { if size.text() == SIZES[i] { out.push(.Slider(.TextSize, i.to_f32() / LAST_SIZE)) } }
+    }
+    out
+}
+priv fn access_lines(value: api.SimulatorSettings) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if value.reduce_motion is .Some(on) { out.push(.Switch(.ReduceMotion, on)) }
+    if value.increase_contrast is .Some(on) { out.push(.Switch(.IncreaseContrast, on)) }
+    if value.show_borders is .Some(on) { out.push(.Switch(.ShowBorders, on)) }
+    if value.reduce_transparency is .Some(on) { out.push(.Switch(.ReduceTransparency, on)) }
+    if value.voice_over is .Some(on) { out.push(.Switch(.VoiceOver, on)) }
+    out
+}
+priv fn sound_lines(value: api.SimulatorSettings) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if value.volume is .Some(level) { out.push(.Slider(.Volume, level.to_f32() / 100.0)) }
+    if value.audio_output.is_some() { out.push(.Choice(.Output)) }
+    if value.audio_input.is_some() { out.push(.Choice(.Input)) }
+    out
+}
 
 fn State.form(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let id = s.manager.preferences.udid ?? return
-    let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
-    let title = v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label) })
-    let box = ui.Box {
-        w: .Fixed(std.num.min(340.0, size.w)), h: .Fixed(std.num.min(600.0, size.h)), pad: ui.Insets.all(12.0), gap: 8.0
+    let w = std.num.max(1.0, size.w - EDGE * 2.0)
+    v.key(.Escape, ui.Mods {}, .Done)
+    v.scroll("settings", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        v.describe_name("Device Settings")
+        v.col("rows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(EDGE) }) { mut v =>
+            s.settings_note(w, p, mut v)
+            let value = s.settings.shown() ?? return
+            group("display", "", display_lines(value), value, id, w, p, mut v)
+            group("access", "Accessibility", access_lines(value), value, id, w, p, mut v)
+            group("travel", "", [.Choice(.Location)], value, id, w, p, mut v)
+            group("sound", "Sound", sound_lines(value), value, id, w, p, mut v)
+        }
     }
-    v.col("settings", box) { mut v =>
-        v.row("top", setting_row()) { mut v =>
-            v.text("heading", "Device Settings", title)
-            if s.settings is .Edited(_, _) | .Saving(_, _, _, _) { kit.spinner(mut v, "write", "Saving", 14.0, p) }
-            kit.button(mut v, "done", "Done", kit.Button { role: .Primary }, p, .Done)
+}
+
+/// What stands over the settings while they load, and when the Mac refused a change.
+priv fn State.settings_note(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+    let room = ui.Box { w: .Fixed(w), h: .Hug, align: .Center, gap: kit.SPACE_S, pad: ui.Insets.all(EDGE) }
+    match s.settings {
+        .Opening | .Loading(_) => v.col("loading", room) { mut v =>
+            kit.spinner(mut v, "load", "Loading device settings", 16.0, p)
         }
-        v.key(.Escape, ui.Mods {}, .Done)
-        if s.settings is .Checking(_, _, why, _) {
-            v.text("refusal", why, label)
-            kit.spinner(mut v, "checking", "Refreshing settings", 14.0, p)
+        .Checking(_, _, why, _) => v.col("checking", room) { mut v =>
+            v.text_box("refusal", why, .Fill, .Hug, style)
+            kit.spinner(mut v, "check", "Refreshing settings", 14.0, p)
         }
-        if s.settings is .Unavailable(why) | .Refused(_, why) {
-            v.text("error", why, label)
+        .Unavailable(why) | .Refused(_, why) => v.col("problem", room) { mut v =>
+            v.text_box("error", why, .Fill, .Hug, style)
             kit.button(mut v, "reload", "Reload Settings", kit.Button {}, p, .Settings)
         }
-        if s.settings is .Opening | .Loading(_) { kit.spinner(mut v, "load", "Loading device settings", 16.0, p) }
-        let value = s.settings.shown() ?? return
-        v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let pad = ui.Insets { left: 10.0, right: 10.0, top: 5.0, bottom: 5.0 }
-            let group = ui.Box { w: .Fill, h: .Hug, pad }
-            v.col("rows", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-                if value.appearance.is_some() || value.liquid_glass.is_some() || value.color_filter.is_some()
-                    || value.content_size.is_some() {
-                    kit.group(mut v, "display", "", "", group, p) { mut v => appearance(value, id, p, mut v) }
-                }
-                if value.reduce_motion.is_some() || value.increase_contrast.is_some() || value.show_borders.is_some()
-                    || value.reduce_transparency.is_some() || value.voice_over.is_some() {
-                    kit.group(mut v, "access", "Accessibility", "", group, p) { mut v =>
-                        accessibility(value, id, p, mut v)
-                    }
-                }
-                kit.group(mut v, "travel", "", "", group, p) { mut v => Picker.Location.draw(value, p, mut v) }
-                if value.volume.is_some() || value.audio_output.is_some() || value.audio_input.is_some() {
-                    kit.group(mut v, "sound", "Sound", "", group, p) { mut v => sound(value, id, p, mut v) }
-                }
-            }
+        .Closed | .Ready(_) | .Edited(_, _) | .Saving(_, _, _, _) => {}
+    }
+}
+
+priv fn group(
+    key: str, title: str, lines: Vec<Line>, value: api.SimulatorSettings, id: str, w: f32, p: kit.Palette
+    mut v: ui.View<Msg>
+) {
+    if lines.is_empty() { return }
+    if key == "travel" { v.spacer("$key-gap", .Fixed(1.0), .Fixed(EDGE)) }
+    if !title.is_empty() {
+        let pad = ui.Insets { left: EDGE, top: HEADING_DROP }
+        let style = v.style(ui.Style {
+            font: p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD), color: .Some(p.secondary)
+        })
+        v.row("$key-title", ui.Box { w: .Fill, h: .Fixed(HEADING_HEIGHT), align: .Center, pad }) { mut v =>
+            v.text("heading", title, style)
+            v.describe_heading(2)
+        }
+    }
+    kit.form_group(mut v, key, "", "", w, p) { mut v =>
+        for i in 0..lines.len() {
+            let line = lines[i]
+            let row = kit.FormRow { title: line.title(), is_first: i == 0, min_h: line.least_height(i == 0), w }
+            kit.form_row(mut v, line.title(), row, p) { mut v => line.draw(value, id, w, p, mut v) }
         }
     }
 }
 
-priv fn sound(value: api.SimulatorSettings, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
-    let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
-    if value.volume is .Some(level) {
-        let amount = std.f64.round(level).to_i64()
-        v.row("volume", setting_row()) { mut v =>
-            v.text_box("label", "Volume $amount%", .Fill, .Hug, label)
-            let spec = kit.Slider { w: 166.0, step: 0.01 }
-            kit.slider(mut v, "volume", "Volume", level.to_f32() / 100.0, spec, p) { x =>
-                .Change(api.SimulatorSettingsChange {
-                    udid: id.clone(), volume: .Some(std.f32.round(x * 100.0).to_f64())
-                })
-            }
-        }
-    }
-    Picker.Output.draw(value, p, mut v)
-    Picker.Input.draw(value, p, mut v)
-}
-
-priv fn appearance(value: api.SimulatorSettings, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
-    let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
-    if value.appearance is .Some(mode) {
-        v.row("appearance", setting_row()) { mut v =>
-            v.text_box("label", "Appearance", .Fill, .Hug, label)
+priv fn Line.draw(l: Line, value: api.SimulatorSettings, id: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    match l {
+        .Appearance(is_dark) => {
             let items = kit.title_segments(["Light", "Dark"])
-            let at: u64 = if mode is .Dark { 1 } else { 0 }
-            let spec = kit.Segmented { w: 166.0 }
-            kit.segmented_control(mut v, "mode", "Appearance", items.view_of(), [at], spec, p) { n =>
+            let at: u64 = if is_dark { 1 } else { 0 }
+            kit.segmented_control(mut v, "mode", "Appearance", items.view_of(), [at], kit.Segmented {}, p) { n =>
                 .Change(api.SimulatorSettingsChange {
                     udid: id.clone(), appearance: if n == 0 { .Some(.Light) } else { .Some(.Dark) }
                 })
             }
         }
-    }
-    if value.liquid_glass is .Some(level) {
-        v.row("glass", setting_row()) { mut v =>
-            let amount = std.f32.round(level.to_f32() * 100.0).to_i64()
-            v.text_box("label", "Liquid Glass $amount%", .Fill, .Hug, label)
-            kit.slider(mut v, "glass", "Liquid Glass", level.to_f32(), kit.Slider { w: 166.0, step: 0.01 }, p) { x =>
-                .Change(api.SimulatorSettingsChange {
-                    udid: id.clone(), liquid_glass: .Some(std.f32.round(x * 100.0).to_f64() / 100.0)
-                })
-            }
-        }
-    }
-    Picker.Filter.draw(value, p, mut v)
-    if value.content_size is .Some(size) {
-        for i in 0..12 {
-            if size.text() != SIZES[i] { continue }
-            v.row("text", setting_row()) { mut v =>
-                v.text_box("label", "Text Size", .Fill, .Hug, label)
-                let spec = kit.Slider { w: 166.0, step: 1.0 / 11.0 }
-                kit.slider(mut v, "size", "Text Size", i.to_f32() / 11.0, spec, p) { x =>
-                    let index = std.f32.round(x * 11.0).to_u64()
-                    .Change(api.SimulatorSettingsChange {
-                        udid: id.clone(), content_size: .Some(api.SimulatorContentSize.from_text(SIZES[index]))
-                    })
-                }
-            }
+        .Slider(level, now) => level.draw(now, id, kit.max_form_control_width(w), p, mut v)
+        .Choice(picker) => picker.draw(value, kit.max_form_control_width(w), p, mut v)
+        .Switch(toggle, is_on) => kit.switch(mut v, "toggle", toggle.title(), is_on, kit.Switch { size: .Mini }, p) {
+            next => .Change(toggle.change(id, next))
         }
     }
 }
 
-priv fn accessibility(value: api.SimulatorSettings, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
-    let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
-    if value.reduce_motion is .Some(on) {
-        v.row("reduce_motion", setting_row()) { mut v =>
-            v.text_box("label", "Reduce Motion", .Fill, .Hug, label)
-            kit.switch(mut v, "toggle", "Reduce Motion", on, kit.Switch { size: .Small }, p) { next =>
-                .Change(api.SimulatorSettingsChange { udid: id.clone(), reduce_motion: .Some(next) })
+priv fn Level.draw(l: Level, now: f32, id: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (least, most) = l.ends()
+    let gap: f32 = 5.0
+    let track = w - least.w - most.w - gap * 2.0
+    v.row("level", ui.Box { w: .Fixed(w), h: .Hug, align: .Center, gap }) { mut v =>
+        least.draw("least", p, mut v)
+        v.stack("slider", ui.Box { w: .Fixed(track), h: .Hug }) { mut v =>
+            if l is .TextSize { steps(track, p, mut v) }
+            kit.slider(mut v, "value", l.title(), now, kit.Slider { w: track, step: l.step() }, p) { x =>
+                .Change(l.change(id, x))
             }
         }
+        most.draw("most", p, mut v)
     }
-    if value.increase_contrast is .Some(on) {
-        v.row("increase_contrast", setting_row()) { mut v =>
-            v.text_box("label", "Increase Contrast", .Fill, .Hug, label)
-            kit.switch(mut v, "toggle", "Increase Contrast", on, kit.Switch { size: .Small }, p) { next =>
-                .Change(api.SimulatorSettingsChange { udid: id.clone(), increase_contrast: .Some(next) })
-            }
-        }
+}
+priv fn End.draw(e: End, key: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.stack(key, ui.Box { w: .Fixed(e.w), h: .Fixed(16.0) }) { mut v =>
+        kit.draw_symbol(mut v, "sign", e.icon.symbol(), e.w / 2.0, e.size, ui.SYMBOL_REGULAR, p.secondary)
+        v.decorative()
     }
-    if value.show_borders is .Some(on) {
-        v.row("show_borders", setting_row()) { mut v =>
-            v.text_box("label", "Show Borders", .Fill, .Hug, label)
-            kit.switch(mut v, "toggle", "Show Borders", on, kit.Switch { size: .Small }, p) { next =>
-                .Change(api.SimulatorSettingsChange { udid: id.clone(), show_borders: .Some(next) })
-            }
-        }
-    }
-    if value.reduce_transparency is .Some(on) {
-        v.row("reduce_transparency", setting_row()) { mut v =>
-            v.text_box("label", "Reduce Transparency", .Fill, .Hug, label)
-            kit.switch(mut v, "toggle", "Reduce Transparency", on, kit.Switch { size: .Small }, p) { next =>
-                .Change(api.SimulatorSettingsChange { udid: id.clone(), reduce_transparency: .Some(next) })
-            }
-        }
-    }
-    if value.voice_over is .Some(on) {
-        v.row("voice_over", setting_row()) { mut v =>
-            v.text_box("label", "VoiceOver", .Fill, .Hug, label)
-            kit.switch(mut v, "toggle", "VoiceOver", on, kit.Switch { size: .Small }, p) { next =>
-                .Change(api.SimulatorSettingsChange { udid: id.clone(), voice_over: .Some(next) })
-            }
-        }
+}
+/// A dot under each place where the thumb can rest.
+priv fn steps(w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let thumb = p.metrics.slider_height + 4.0
+    for i in 0..SIZES.len() {
+        let x = thumb / 2.0 + (w - thumb) * i.to_f32() / LAST_SIZE
+        kit.fill_rect(mut v, ui.Rect.new(x - 1.0, p.metrics.slider_height, 2.0, 2.0), p.tertiary, 1.0)
     }
 }

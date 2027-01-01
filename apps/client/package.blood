@@ -37,6 +37,7 @@ Package {
         Dep { name: "client.mac_viewer.live", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "client.simulators" }, Dep { name: "client.simulator", allow_ffi: true }
         Dep { name: "client.simulators.live", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.simulators.drawing", caps: [.Clock] }
         Dep { name: "client.simulators.capture", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "client.simulators.media", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }

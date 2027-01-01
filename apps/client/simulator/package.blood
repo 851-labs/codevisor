@@ -3,7 +3,7 @@ Package {
     name: "client.simulator"
     caps: []
     deps: [
-        Dep { name: "core" }
+        Dep { name: "core" }, Dep { name: "motion", source: .Blood }
         Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "client.simulators" }, Dep { name: "api" }, Dep { name: "client.workspaces" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }

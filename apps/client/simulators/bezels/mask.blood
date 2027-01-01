@@ -1,0 +1,41 @@
+/// The shape of a screen: round corners, and no picture behind the camera.
+namespace client.simulators.bezels
+
+enum Mask {
+    /// Apple’s artwork for it, which is opaque where the screen is.
+    Artwork(vector_pdf.Page)
+    /// Corners of this many points.
+    Round(f64)
+}
+fn Mask.of(d: api.SimulatorDisplay) -> Mask {
+    if d.mask is .Some(encoded) && move page_of(encoded) is .Some(page) { return .Artwork(move page) }
+    .Round(client.simulators.screen_radius(.Some(d.clone())))
+}
+
+/// Takes the screen out of a frame, which then lies over the picture of the device.
+fn Mask.cut(m: Mask, mut frame: vector_pdf.Picture, screen: client.simulators.Rect, scale: f64) {
+    let box = cells(screen, scale)
+    let (right, bottom) = (std.num.min(box.right, frame.width), std.num.min(box.bottom, frame.height))
+    if box.left >= right || box.top >= bottom { return }
+    let (w, h) = (right - box.left, bottom - box.top)
+    let shape = m.draw(w, h, scale)
+    for y in 0..h {
+        for x in 0..w {
+            let open = shape.pixels[(y * w + x) * 4 + 3].to_u32()
+            if open == 0 { continue }
+            let at = ((box.top + y) * frame.width + box.left + x) * 4
+            for c in at..at + 4 { frame.pixels[c] = ((frame.pixels[c].to_u32() * (255 - open) + 127) / 255).to_u8() }
+        }
+    }
+}
+priv fn Mask.draw(m: Mask, width: u64, height: u64, scale: f64) -> vector_pdf.Picture {
+    if m is .Artwork(page) {
+        let own = page.clone()
+        if move (try own.draw(width, height)) is .Ok(p) { return move p }
+    }
+    let radius = if m is .Round(r) { r } else { 0.0 }
+    let p = vector_pdf.Picture { width, height, pixels: Vec.filled(width * height * 4, 0u8) }
+    let all = client.simulators.Rect { x: 0.0, y: 0.0, w: width.to_f64() / scale, h: height.to_f64() / scale }
+    fill_round(mut p, all, radius, svg.rgba_black(), scale)
+    p
+}

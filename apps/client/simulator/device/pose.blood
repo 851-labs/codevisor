@@ -1,0 +1,99 @@
+/// How a device lies in its pane: where each of its points is, also while it turns.
+namespace client.simulator
+
+/// As `.smooth(duration: 0.35)` in the Swift app.
+const TURN: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.35, bounce: 0.0 }, exit: motion.Spring { duration: 0.35, bounce: 0.0 }
+}
+
+@derive(Copy) struct Pose {
+    /// The middle of the device in the pane.
+    x: f64, y: f64
+    /// Points of the pane for one of the device.
+    scale: f64
+    /// Clockwise, in degrees. It goes on counting, so that a device never turns back the long way.
+    angle: f64
+    canvas: client.simulators.Size
+}
+
+/// A device that has come to rest at `angle`.
+fn Pose.resting(l: client.simulators.Layout, room: client.simulators.Size, angle: f64) -> Pose {
+    Pose {
+        x: MARGIN.to_f64() + room.w / 2.0, y: MARGIN.to_f64() + room.h / 2.0
+        scale: l.fit(room, quarters_of(angle)), angle, canvas: l.canvas
+    }
+}
+/// On its way. In between, the device is as large as it is that far from being upright.
+fn Pose.turning(l: client.simulators.Layout, room: client.simulators.Size, angle: f64) -> Pose {
+    let side = std.f64.sin(angle * std.f64.PI / 180.0)
+    let share = side * side
+    let pose = Pose.resting(l, room, 0.0)
+    pose.scale = l.fit(room, 0) * (1.0 - share) + l.fit(room, 1) * share
+    pose.angle = angle
+    pose
+}
+fn quarters_of(angle: f64) -> u64 { ((std.f64.round(angle / 90.0).to_i64() % 4 + 4) % 4).to_u64() }
+fn Pose.is_resting(p: Pose) -> bool { std.f64.abs(p.angle - std.f64.round(p.angle / 90.0) * 90.0) < 0.01 }
+
+fn Pose.point(p: Pose, x: f64, y: f64) -> (f64, f64) {
+    let (dx, dy) = ((x - p.canvas.w / 2.0) * p.scale, (y - p.canvas.h / 2.0) * p.scale)
+    let (cos, sin): (f64, f64) = match (p.is_resting(), quarters_of(p.angle)) {
+        (true, 0) => (1.0, 0.0), (true, 1) => (0.0, 1.0), (true, 2) => (-1.0, 0.0), (true, _) => (0.0, -1.0)
+        _ => { let a = p.angle * std.f64.PI / 180.0; (std.f64.cos(a), std.f64.sin(a)) }
+    }
+    (p.x + dx * cos - dy * sin, p.y + dx * sin + dy * cos)
+}
+/// The four corners of a part, from its upper left one clockwise.
+fn Pose.corners(p: Pose, r: client.simulators.Rect) -> [(f64, f64); 4] {
+    [p.point(r.x, r.y), p.point(r.right(), r.y), p.point(r.right(), r.bottom()), p.point(r.x, r.bottom())]
+}
+/// The box around a part. At rest that is the part itself.
+fn Pose.rect(p: Pose, r: client.simulators.Rect) -> ui.Rect { box_around(p.corners(r)) }
+priv fn box_around(c: [(f64, f64); 4]) -> ui.Rect {
+    let (left, top, right, bottom) = (c[0].0, c[0].1, c[0].0, c[0].1)
+    for (x, y) in c {
+        left = std.num.min(left, x)
+        top = std.num.min(top, y)
+        right = std.num.max(right, x)
+        bottom = std.num.max(bottom, y)
+    }
+    ui.Rect.new(left.to_f32(), top.to_f32(), (right - left).to_f32(), (bottom - top).to_f32())
+}
+
+/// An upright picture of a part, laid where the part is.
+fn Pose.image(p: Pose, mut v: ui.View<Msg>, key: str, r: client.simulators.Rect, image: ui.ImageId) {
+    lay_image(mut v, key, p.corners(r), image)
+}
+/// A picture between four corners of the pane. `round` is how much of its width and height a round corner takes.
+fn lay_image(
+    mut v: ui.View<Msg>, key: str, c: [(f64, f64); 4], image: ui.ImageId, round: ui.Spot = ui.Spot { x: 0.0, y: 0.0 }
+) {
+    let box = box_around(c)
+    if box.w <= 0.0 || box.h <= 0.0 || image.is_none() { return }
+    let size = ui.Size { w: box.w, h: box.h }
+    place_beyond(mut v, key, box) { mut v =>
+        let is_upright = c[0].0 < c[1].0 && c[0].1 == c[1].1 && c[1].0 == c[2].0 && c[0].0 == c[3].0
+        if is_upright && round.x == 0.0 { v.image("drawn", size, image) }
+        else {
+            let corners = ui.Corners {
+                top_left: spot(c[0], box), top_right: spot(c[1], box)
+                bottom_right: spot(c[2], box), bottom_left: spot(c[3], box), round
+            }
+            v.image_between("drawn", size, image, corners)
+        }
+        v.decorative()
+    }
+}
+/// `kit.place` for what can start above the pane or left of it, as a shadow does. A place can't be negative, but what
+/// is held at the end of a smaller box starts before it.
+fn place_beyond<M>(mut v: ui.View<M>, key: str, r: ui.Rect, body: (mut ui.View<M>) -> ()) {
+    if r.right() <= 0.0 || r.bottom() <= 0.0 { return }
+    v.row(key, ui.Box { w: .Fixed(r.right()), h: .Fixed(r.bottom()), justify: .End }) { mut v =>
+        v.col("down", ui.Box { w: .Fixed(r.w), h: .Fill, justify: .End }) { mut v =>
+            v.stack("at", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }) { mut v => body(mut v) }
+        }
+    }
+}
+priv fn spot(at: (f64, f64), box: ui.Rect) -> ui.Spot {
+    ui.Spot { x: (at.0 - box.x.to_f64()).to_f32() / box.w, y: (at.1 - box.y.to_f64()).to_f32() / box.h }
+}
