@@ -45,7 +45,7 @@ fn paint_patch(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, body: kit.mar
     for i in 0..body.visible_lines {
         let start = body.text.lines[i].start.to_u64()
         if start >= text.len() { break }
-        let begins = start > 0 && text.byte(start - 1) == '\n'
+        let begins = start == 0 || text.byte(start - 1) == '\n'
         if begins {
             sign = text.byte(start)
             if sign == ' ' { old += 1; next += 1 }
@@ -91,14 +91,17 @@ fn add_patch(mut lines: Vec<Line>, mut doc: kit.markdown.Doc, patch: str, child:
             end += 1
             while end < patch.len() && patch.byte(end) != '\n' { end += 1 }
         }
-        let file = patch[start..end].clone()
-        let code = kit.markdown.Doc.code_file(patch[start..path].clone(), file)
-        code.blocks[0].kind = .ToolOutput
+        let file = patch[start..end]
         let first = doc.blocks.len()
-        doc.add(move code)
+        doc.add_tool_output(patch[start..path])
+        if path < end {
+            let code = kit.markdown.Doc.code_file(patch[start..path].clone(), patch[path + 1..end].clone())
+            code.blocks[0].kind = .ToolOutput
+            doc.add(move code)
+        }
         lines.push(Line {
-            title: "", children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
-            first_block: first, blocks_end: first + 1, edits: .Some(edit_count(file))
+            title: patch[start..path].clone(), children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
+            first_block: first, blocks_end: doc.blocks.len(), edits: .Some(edit_count(file))
         })
         start = end + 1
     }
@@ -109,8 +112,46 @@ test "two edited files keep separate totals, coloured code and one copyable patc
     let doc = kit.markdown.Doc {}
     let lines: Vec<Line> = []
     add_patch(mut lines, mut doc, patch, true)
-    assert doc.text == patch && lines.len() == 2 && doc.blocks.len() == 2
+    assert doc.text == patch && lines.len() == 2 && doc.blocks.len() == 4
     assert lines[0].edits == .Some(EditCount { added: 1, removed: 1 })
     assert lines[1].edits == .Some(EditCount { added: 1 })
-    assert doc.pieces[0].spans.len() > 1 && doc.pieces[1].spans.len() > 1
+    assert doc.pieces[1].spans.len() > 1 && doc.pieces[3].spans.len() > 1
+}
+
+test "an edit without a hunk has a header and does not consume the next file" {
+    let patch = "old/file.ts\nnew/file.ts\n+first"
+    let doc = kit.markdown.Doc {}
+    let lines: Vec<Line> = []
+    add_patch(mut lines, mut doc, patch, false)
+    assert doc.text == patch && lines.len() == 2
+    assert lines[0].blocks_end == 1 && lines[1].first_block == 1 && lines[1].blocks_end == 3
+    assert doc.piece_text(doc.pieces[2]) == "+first"
+}
+
+const PATCH_NAME: f32 = 32.0
+const PATCH_TOTAL: f32 = 82.0
+
+fn draw_patch_header(
+    mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32,
+    name: kit.markdown.LaidText
+) {
+    let x = r.x + name.x - PATCH_NAME
+    let w = g.plan.page_size.column - name.x + PATCH_NAME
+    let at = ui.Rect.new(x, top, w, spot.h)
+    let _ = v.paint_rect(ui.PaintRect {
+        at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
+    })
+    let base = top + 3.0 + name.baseline
+    if w >= PATCH_NAME {
+        kit.Glyph { symbol: .Doc, side: 14.0, size: 12.0, color: g.p.secondary }
+            .draw(mut v, "file${spot.line}", x + 10.0, top + (name.height() - 6.0) / 2.0)
+    }
+    if name.text.lines.len() > 1 {
+        let font = kit.markdown.code_font()
+        let short = kit.truncate(mut v, line.title, font, name.w, .Middle)
+        kit.paint_text(mut v, short, x + PATCH_NAME, base, name.w, font, g.p.secondary)
+    }
+    if line.edits is .Some(edits) && w >= PATCH_NAME + PATCH_TOTAL {
+        let _ = edits.draw(mut v, g.p, x + w - PATCH_TOTAL, base, x + w - 10.0)
+    }
 }

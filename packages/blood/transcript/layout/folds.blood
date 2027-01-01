@@ -136,9 +136,19 @@ priv fn layout_text<Msg>(
     let gutter: f32 = if line.output_style is .Patch && c.w - x > 140.0 { PATCH_GUTTER } else { 0.0 }
     let place = kit.markdown.TextColumn { x: x + inset + gutter, w: c.w - x - 2.0 * inset - gutter, ..c }
     let set = kit.markdown.TextOptions { tables: .Shrink, ..s.text_options(s.rows[shown.row], v.now_ns) }
-    let end = kit.markdown.layout_blocks(
-        mut v, set, mut shown.text_layout, place, line.first_block, line.blocks_end, top + y + lead
-    )
+    let body = line.first_block
+    let at = top + y + lead
+    if line.output_style is .Patch {
+        let room = std.num.max(1.0, c.w - x - PATCH_NAME - PATCH_TOTAL)
+        let header = kit.markdown.TextColumn { x: x + PATCH_NAME, w: room, ..c }
+        let _ = kit.markdown.layout_blocks(mut v, set, mut shown.text_layout, header, body, body + 1, at)
+        shown.text_layout.texts[first].visible_lines = std.num.min(1, shown.text_layout.texts[first].visible_lines)
+        at += shown.text_layout.texts[first].height() + 8.0
+        body += 1
+    }
+    let end = if body == line.blocks_end { at } else {
+        kit.markdown.layout_blocks(mut v, set, mut shown.text_layout, place, body, line.blocks_end, at)
+    }
     let h = std.f32.ceil(end - top - y - trim - 0.01)
     shown.lines.push(LineLayout { line: i, y, h, gutter, first_body: first, bodies_end: shown.text_layout.texts.len() })
     h
