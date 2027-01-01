@@ -1,7 +1,9 @@
 namespace client.connection
 
 @tag("live") test "the roster adds one live navigation stream and withdraws it before another key can be used" {
-    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses } {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses, SteadyPath
+    } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
