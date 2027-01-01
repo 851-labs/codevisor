@@ -5,6 +5,7 @@ pub shareable extern service Native {
     fn open(limit: u64) -> u64 = "codevisor_https_open"
     fn header(handle: u64, line: [u8]) -> i32 = "codevisor_https_header"
     fn send(handle: u64, url: [u8], method: [u8], body: [u8], timeout_ms: u64) -> i32 = "codevisor_https_send"
+    fn answer_header(handle: u64, name: [u8], mut out: [u8]) -> u64 = "codevisor_https_answer_header"
     fn status(handle: u64) -> u64 = "codevisor_https_status"
     fn body_length(handle: u64) -> u64 = "codevisor_https_body_length"
     fn body(handle: u64, mut out: [u8]) -> u64 = "codevisor_https_body"
@@ -18,9 +19,10 @@ pub struct Request {
     pub headers: Vec<str> = []
     pub body: str = ""
     pub timeout_ms: u64 = 10000
+    pub response_header: Option<str> = .None
     pub limit: u64 = 8388608
 }
-pub struct Response { pub status: u64, pub body: str }
+pub struct Response { pub status: u64, pub body: str, pub header: Option<str> = .None }
 
 pub fn Request.send(r: Request) -> Option<Response> needs { Native } {
     let local = r.url.starts_with("http://127.0.0.1:") || r.url.starts_with("http://localhost:")
@@ -42,7 +44,13 @@ pub fn Request.send(r: Request) -> Option<Response> needs { Native } {
     let n = Native.body_length(h)
     let bytes = Vec.filled(n, 0u8)
     if Native.body(h, mut bytes) != n { return .None }
-    .Some(Response { status: Native.status(h), body: std.text.from_utf8(bytes) ?? return .None })
+    let header: Option<str> = .None
+    if r.response_header is .Some(name) {
+        let out = Vec.filled(16384, 0u8)
+        let used = Native.answer_header(h, std.bytes.of_str(name), mut out)
+        if used > 0 { header = .Some(std.bytes.to_str(out[..used]) ?? return .None) }
+    }
+    .Some(Response { header, status: Native.status(h), body: std.text.from_utf8(bytes) ?? return .None })
 }
 
 pub shareable service Client { fn send(request: Request) -> Option<Response> }

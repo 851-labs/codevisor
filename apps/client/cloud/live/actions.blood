@@ -1,0 +1,75 @@
+namespace client.cloud.live
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Agent {
+    client_id: str, name: str, connected_at: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Agents {
+    apps: Vec<Agent>, mcp_url: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Linked { provider_id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Discovery { auth_providers: Vec<str> }
+
+priv fn providers(names: Vec<str>) -> Vec<client.account.Provider> {
+    let out: Vec<client.account.Provider> = []
+    if names.contains("github") { out.push(.GitHub) }
+    if names.contains("apple") { out.push(.Apple) }
+    if names.contains("email") || names.contains("credential") { out.push(.Email) }
+    move out
+}
+fn offered(origin: str) -> Result<Vec<client.account.Provider>, api.Failure> needs { https.Client } {
+    let r = https.Request { url: "$origin/.well-known/codevisor" }
+    let answer = https.Client.send(r) ?? return .Err(unavailable())
+    if answer.status != 200 { return .Err(denied(answer.status)) }
+    let info = std.json.decode<Discovery>(answer.body) ?? return .Err(invalid())
+    .Ok(providers(info.auth_providers))
+}
+fn linked(token: str) -> Result<Vec<client.account.Provider>, api.Failure> needs { Web } {
+    let answer = Web.get("/api/auth/list-accounts", token) ?? return .Err(unavailable())
+    if answer.status != 200 { return .Err(denied(answer.status)) }
+    let entries = std.json.decode<Vec<Linked>>(answer.body) ?? return .Err(invalid())
+    .Ok(providers([one.provider_id.clone() for one in entries]))
+}
+fn agents(token: str) -> Result<client.account.ConnectedAgents, api.Failure> needs { Web } {
+    let answer = Web.get("/api/connected-agents", token) ?? return .Err(unavailable())
+    if answer.status != 200 { return .Err(denied(answer.status)) }
+    let data = std.json.decode<Agents>(answer.body) ?? return .Err(invalid())
+    let all = [client.account.ConnectedAgent {
+        id: app.client_id.clone(), name: app.name.clone(), since: app.connected_at.clone() ?? ""
+    } for app in data.apps]
+    .Ok(client.account.ConnectedAgents { address: data.mcp_url ?? "", all: move all })
+}
+
+fn change(
+    origin: str, path: str, method: str, body: str, token: str
+) -> Result<client.account.Outcome, api.Failure> needs { https.Client } {
+    let request = https.Request {
+        url: "$origin$path", method: method.clone(), body: body.clone()
+        headers: ["Authorization: Bearer $token", "Content-Type: application/json"]
+    }
+    let answer = https.Client.send(request) ?? return .Err(.Interrupted { reason: "Cloud didn’t confirm the change." })
+    if answer.status >= 200 && answer.status < 300 { return .Ok(.Done) }
+    if (try std.json.decode<AuthReply>(answer.body)) is .Ok(error) && error.code == .Some("SESSION_EXPIRED") {
+        return .Ok(.SignInAgain)
+    }
+    .Err(denied(answer.status))
+}
+
+fn act(
+    s: client.cloud.vault.Scope, origin: str, deed: client.account.Deed
+) -> Result<client.account.Outcome, api.Failure> needs { client.cloud.vault.Items, https.Client } {
+    if deed is .SignOut {
+        s.sign_out() catch { _ => return .Err(locked()) }
+        return .Ok(.Done)
+    }
+    let token = s.read(.Session) ?? return .Err(locked())
+    let session = token ?? return .Err(denied(401))
+    match deed {
+        .DisconnectAgent(id) => change(origin, "/api/connected-agents/${api.segment(id)}", "DELETE", "", session)
+        .DeleteAccount => {
+            let result = change(origin, "/api/auth/delete-user", "POST", "{}", session)
+            if result is .Ok(.Done) { s.sign_out() catch { _ => return .Err(locked()) } }
+            result
+        }
+        .SignOut | .Link(_) => .Err(invalid())
+    }
+}

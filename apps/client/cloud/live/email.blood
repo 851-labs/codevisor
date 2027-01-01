@@ -1,0 +1,74 @@
+namespace client.cloud.live
+
+@derive(std.Json) priv struct Payload {
+    email: str
+    @std.Json(omit_empty: true) password: Option<str> = .None
+    @std.Json(omit_empty: true) name: Option<str> = .None
+    @std.Json(omit_empty: true) otp: Option<str> = .None
+    @std.Json(rename: "type", omit_empty: true) purpose: Option<str> = .None
+}
+@derive(std.Json) struct AuthReply { token: Option<str> = .None, code: Option<str> = .None }
+
+priv fn fields(step: client.account.Step) -> Option<(str, Payload)> {
+    match step {
+        .WithBrowser(_) => .None
+        .WithPassword { email, password } => .Some(("sign-in/email", Payload {
+            email: email.clone(), password: .Some(password.clone())
+        }))
+        .Create { email, password } => .Some(("sign-up/email", Payload {
+            email: email.clone(), password: .Some(password.clone()), name: .Some(email.split("@")[0].clone())
+        }))
+        .Verify { email, code } => .Some(("email-otp/verify-email", Payload {
+            email: email.clone(), otp: .Some(code.clone())
+        }))
+        .SendAgain(email) => .Some(("email-otp/send-verification-otp", Payload {
+            email: email.clone(), purpose: .Some("email-verification")
+        }))
+        .SendResetCode(email) => .Some(("email-otp/request-password-reset", Payload { email: email.clone() }))
+        .ResetPassword { email, code, password } => .Some(("email-otp/reset-password", Payload {
+            email: email.clone(), otp: .Some(code.clone()), password: .Some(password.clone())
+        }))
+    }
+}
+
+fn unavailable() -> api.Failure { .Unreachable { reason: "Couldn’t reach Codevisor Cloud." } }
+fn locked() -> api.Failure { .Unreachable { reason: "Couldn’t open the saved account." } }
+fn invalid() -> api.Failure { .Unreadable { reason: "Unexpected reply from Codevisor Cloud." } }
+fn denied(status: u64) -> api.Failure {
+    .Refused { status: status.to_u16(), message: "Codevisor Cloud declined this request." }
+}
+fn person(user: client.cloud.User) -> client.account.Person {
+    client.account.Person { email: user.email.clone() ?? "", name: user.name.clone() ?? "" }
+}
+
+/// Verify the token before replacing any previous session. An account switch must never reuse the old roster.
+fn accept(
+    s: client.cloud.vault.Scope, token: str
+) -> Result<client.account.After, api.Failure> needs { Web, client.cloud.vault.Items } {
+    if token.is_empty() { return .Err(invalid()) }
+    let .SignedIn(user) = move validate(token, .None) else { return .Err(unavailable()) }
+    s.write(.Roster, .None) catch { _ => return .Err(locked()) }
+    s.write(.Session, .Some(token.clone())) catch { _ => return .Err(locked()) }
+    .Ok(.SignedIn(person(user)))
+}
+
+fn email_step(
+    s: client.cloud.vault.Scope, origin: str, step: client.account.Step
+) -> Result<client.account.After, api.Failure> needs { Web, client.cloud.vault.Items, https.Client } {
+    let (path, payload) = fields(step) ?? return .Err(invalid())
+    let request = https.Request {
+        url: "$origin/api/auth/$path", method: "POST", headers: ["Content-Type: application/json"]
+        body: std.json.encode(payload), response_header: .Some("set-auth-token")
+    }
+    let response = https.Client.send(request) ?? return .Err(unavailable())
+    // A successful verification may put its token only in the response header and leave the body empty.
+    let data = std.json.decode<AuthReply>(response.body) ?? AuthReply {}
+    if data.code == .Some("EMAIL_NOT_VERIFIED") { return .Ok(.CodeSent) }
+    if response.status < 200 || response.status >= 300 { return .Err(denied(response.status)) }
+    match step {
+        .WithBrowser(_) => .Err(invalid())
+        .WithPassword { .. } | .Verify { .. } => accept(s, response.header ?? data.token ?? "")
+        .Create { .. } | .SendAgain(_) | .SendResetCode(_) => .Ok(.CodeSent)
+        .ResetPassword { .. } => .Ok(.PasswordSet)
+    }
+}
