@@ -1,0 +1,23 @@
+/// Adapter: save a copy of a local original or render a marked PNG on a worker.
+Package {
+    name: "client.saving"
+    caps: [.Clock, .Fs]
+    deps: [
+        Dep { name: "core" }, Dep { name: "client.media" }
+        Dep { name: "worker", caps: [.Clock] }
+    ]
+    ffi: Ffi {
+        symbols: ["cv_markup_*"]
+        macos: Link {
+            c_sources: ["mac/export.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["CoreGraphics", "ImageIO", "Foundation"]
+        }
+        linux: Link { c_sources: ["linux/export.c"], c_flags: ["-std=c23"], libs: ["dl", "m"] }
+        windows: Link {
+            c_sources: ["windows/export.c"]
+            c_flags: ["-std=c23"]
+            libs: ["gdiplus"]
+        }
+    }
+}

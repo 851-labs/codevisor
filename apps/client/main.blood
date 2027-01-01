@@ -53,6 +53,7 @@ pub fn main() -> u8 {
                     library.LiveSkills(workers.skills)
                     library.LivePlugins(workers.plugins)
                     chats.live.LiveChats(workers.chats)
+                    saving.Image, saving.Live(workers.saves)
                     NoMedia, NoPreferences, NoComputer
                 } {
                     workers.run_while(folders) {

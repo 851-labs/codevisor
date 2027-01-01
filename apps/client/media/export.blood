@@ -1,0 +1,16 @@
+namespace client.media
+
+/// An export captures the version on screen when Save As was pressed. The original is always read-only.
+pub enum Representation { Original, Marked(Vec<Line>) }
+pub struct Line {
+    pub rgb: u32, pub width: f32
+    /// Alternating x and y coordinates in the source unit square.
+    pub points: Vec<f32>
+}
+pub struct Export { pub source: str, pub content: Representation, pub to: str }
+pub enum ResultOfSave { Saved(str), Failed(str) }
+pub struct Saved { pub id: core.RequestId, pub result: ResultOfSave }
+pub service Exports {
+    fn save(request: Export) -> core.RequestId
+    fn take_results() -> Vec<Saved>
+}
