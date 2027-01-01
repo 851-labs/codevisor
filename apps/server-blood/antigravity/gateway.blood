@@ -29,18 +29,18 @@ priv fn write_setup(own: str, root: str, gateway: server.harness.ToolGateway, is
     write_if_changed(server.files.join(root, "config/$TOOLS_FILE"), "${settings.to_pretty_json()}\n")?
 }
 
-priv fn borrow_profile(own: str, root: str) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+priv fn borrow_profile(own: str, root: str) needs { server.files.Access, std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
     server.files.create_folders(server.files.join(own, "antigravity-cli"))?
     link_entries(own, root, { name => name == "config" || name.starts_with(".") })?
     link_entries(server.files.join(own, "config"), server.files.join(root, "config"), { name => name == TOOLS_FILE })?
 }
 
-priv fn link_entries(from: str, to: str, is_skipped: (str) -> bool) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+priv fn link_entries(from: str, to: str, is_skipped: (str) -> bool) needs { server.files.Access, std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
     let .Ok(entries) = try server.files.entries_of(from) else { return }
     server.files.create_folders(to)?
     for entry in entries {
         if is_skipped(entry.name) { continue }
-        let _: Option<()> = try std.os.symlink(server.files.join(from, entry.name), server.files.join(to, entry.name))
+        let _: Option<()> = try server.files.link_unless_there(server.files.join(from, entry.name), server.files.join(to, entry.name))
     }
 }
 

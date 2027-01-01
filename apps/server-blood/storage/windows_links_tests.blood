@@ -1,0 +1,43 @@
+namespace server.storage
+
+@tag("live")
+test "Windows copies a junction without traversing or deleting its target" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access, std.sys.Threads.Live } {
+        let desk = new_desk()?
+        defer server.files.remove_tree_quietly(desk.folder)
+        let original = server.files.join(desk.folder, "outside folder")
+        server.files.create_folders(original)?
+        server.files.write_text(server.files.join(original, "notes"), "outside")?
+        link(original, server.files.join(desk.root, "pointer"))?
+        let request = CopyRequest { source: desk.root.clone(), destination: desk.disk.clone() }
+        let _ = copy_tree(request, { bytes => })?
+        let copy = server.files.join(desk.disk, "pointer")
+        assert server.files.link_target(copy) == .Some(original.clone())
+        remove_everything(copy)?
+        assert server.files.text_of(server.files.join(original, "notes"))? == "outside"
+    }
+}
+
+@tag("live")
+test "Windows switches storage between two junctions and back home" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access, std.sys.Threads.Live } {
+        let desk = new_desk()?
+        defer server.files.remove_tree_quietly(desk.folder)
+        let root = server.files.normalized(desk.root)
+        let disk = server.files.normalized(desk.disk)
+        let other = server.files.join(desk.folder, "second disk")
+        for destination in [disk.clone(), other.clone(), root.clone()] {
+            stage(destination, destination)?
+            let old = previous_folder(root)
+            switch_to(root, destination)?
+            leave_return_link(old, root)?
+            assert place_of(root).folder == destination
+            assert server.files.text_of(server.files.join(root, "file"))? == destination
+        }
+        assert !place_of(root).is_linked
+        assert is_free_for_storage(disk, root)
+        assert is_free_for_storage(other, root)
+    }
+}

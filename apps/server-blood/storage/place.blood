@@ -14,7 +14,7 @@ pub fn previous_folder(root: str) -> str needs { std.sys.Fs } {
     if place.is_linked { place.folder } else { outgoing_folder(root) }
 }
 
-pub fn switch_to(root: str, destination: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+pub fn switch_to(root: str, destination: str) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } {
     if destination == root {
         server.files.remove(root)?
         server.files.rename(incoming_folder(root), root)?
@@ -29,7 +29,7 @@ pub fn switch_to(root: str, destination: str) needs { std.sys.Fs } fails { serve
     }
 
     server.files.rename(root, outgoing_folder(root))?
-    link(destination, root)?
+    server.files.create_link(destination, root, .Directory)?
 }
 
 pub fn recover(root: str, destination: Option<str>) needs { std.sys.Fs } fails { server.thrown.Thrown } {
@@ -46,7 +46,7 @@ pub fn recover(root: str, destination: Option<str>) needs { std.sys.Fs } fails {
 
 pub fn leave_return_link(previous: str, root: str) needs { std.sys.Fs, server.files.Access } fails { server.thrown.Thrown } {
     remove_everything(previous)?
-    if previous != outgoing_folder(root) { link(root, previous)? }
+    if previous != outgoing_folder(root) { server.files.create_link(root, previous, .Directory)? }
 }
 
 pub fn is_free_for_storage(destination: str, root: str) -> bool needs { std.sys.Fs } { !server.files.exists_itself(destination) || target_of(destination) == .Some(root.clone()) }
@@ -67,15 +67,13 @@ priv fn outgoing_folder(root: str) -> str { "$root.moved" }
 
 priv fn target_of(path: str) -> Option<str> needs { std.sys.Fs } { .Some(std.path.normalize(server.files.link_target(path)?)) }
 
-priv fn replace_with_link(path: str, target: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+priv fn replace_with_link(path: str, target: str) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } {
     let replacement = "$path.link"
     server.files.remove_quietly(replacement)
-    link(target, replacement)?
+    server.files.create_link(target, replacement, .Directory)?
     server.files.rename(replacement, path)?
 }
 
-fn link(target: str, path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
-    try { std.sys.Fs.symlink(target, path)? } catch {
-        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.between(kind, "symlink", target, path)
-    }
+fn link(target: str, path: str) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } {
+    server.files.create_link(target, path)?
 }

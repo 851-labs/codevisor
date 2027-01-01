@@ -11,7 +11,7 @@ test "Windows Claude profiles merge and reuse history without linking twice" {
         server.files.create_folders("$profile/projects")?
         server.files.write_text("$profile/projects/old.txt", "before")?
         for _ in 0..2 {
-            share_claude_history("node", shared, [profile.clone()], "$shared/skills")?
+            share_claude_history(shared, [profile.clone()], "$shared/skills")?
         }
         assert server.files.text_of("$shared/projects/old.txt")? == "before"
         server.files.write_text("$shared/skills/new.txt", "after")?

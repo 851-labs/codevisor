@@ -2,6 +2,8 @@ namespace server.files
 
 pub shareable extern service Access {
     @target(os: "windows")
+    fn junction(target: [u16], path: [u16]) -> u32 = "codevisor_disk_junction"
+    @target(os: "windows")
     fn replace_through(from: [u16], to: [u16]) -> u32 = "codevisor_disk_replace_through"
     @target(os: "windows")
     fn drives() -> u32 = "GetLogicalDrives"

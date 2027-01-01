@@ -55,8 +55,8 @@ fn save_program(path: str, text: str) needs { std.sys.Fs, std.os.Libc, std.sys.R
     server.files.set_mode(path, RUNNABLE)
 }
 
-fn link_there(from: str, to: str, folders: Vec<str>, files: Vec<str>) needs { std.sys.Fs, std.os.Libc } {
-    for name in folders { let _: Option<()> = try server.files.link_unless_there("$from/$name", "$to/$name") }
+fn link_there(from: str, to: str, folders: Vec<str>, files: Vec<str>) needs { server.files.Access, std.sys.Fs, std.os.Libc } {
+    for name in folders { let _: Option<()> = try server.files.link_unless_there("$from/$name", "$to/$name", .Directory) }
     for name in files { let _: Option<()> = try server.files.link_unless_there("$from/$name", "$to/$name") }
 }
 

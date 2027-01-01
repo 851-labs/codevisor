@@ -43,7 +43,7 @@ priv fn Host.install_release(host: Host, app: server.app.App, env: server.enviro
     if host.save(host.asset_address(releases, version, archive), saved)? != expected { fail complaint("The ${host.cli_name} download didn't match its checksum.") }
     let folder = host.unpack(staging, saved, server.files.join(server.files.join(tools, host.command), version))?
 
-    let link = server.files.join(server.files.join(tools, "bin"), host.command)
+    let link = server.files.join(server.files.join(tools, "bin"), cli_file(host.command))
     link_program(server.files.join(folder, host.binary_in(archive)), link)?
     remove_other_versions(server.files.join(tools, host.command), version)
     let cli = described(link, env)
@@ -118,7 +118,8 @@ priv fn link_program(program: str, link: str) needs { server.app.AppHost } fails
     let folder = server.files.folder_of(link)
     server.files.create_folders(folder)?
     let pending = server.files.join(folder, ".${server.files.name_of(link)}-${server.db.new_id()}")
-    server.files.link_unless_there(program, pending)?
+    if std.os.target() == .Windows { server.files.copy_file(program, pending)? } else { server.files.link_unless_there(program, pending)? }
+    errdefer server.files.remove_quietly(pending)
     server.files.rename(pending, link)?
 }
 

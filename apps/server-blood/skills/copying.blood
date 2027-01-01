@@ -57,7 +57,7 @@ priv fn copy_unfollowed(from: str, to: str, depth: u64) needs { Disk } fails { s
     }
 }
 
-priv fn copy_link(source: str, target: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+priv fn copy_link(source: str, target: str) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } {
     let said: str = match try std.sys.Fs.read_link(source) {
         .Ok(said) => said.clone(),
         .Err(error) => fail server.thrown.Thrown.at(error.kind, "readlink", source),

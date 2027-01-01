@@ -45,7 +45,7 @@ pub fn locate_cli(name: str, env: server.environment.Environment, tools: str) ->
     let folders = server.environment.search_folders(env.get("PATH") ?? "")
     folders.push(server.files.join(tools, "bin"))
     for folder in folders {
-        let path = server.files.join(folder, name)
+        let path = server.files.join(folder, cli_file(name))
         if server.files.can_run(path) { return .Some(path) }
     }
     .None

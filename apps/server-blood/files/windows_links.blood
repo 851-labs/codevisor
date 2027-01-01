@@ -1,0 +1,19 @@
+namespace server.files
+
+priv const ALREADY_EXISTS: u32 = 183
+priv const FILE_EXISTS: u32 = 80
+
+fn windows_link(target: str, path: str, kind: LinkTarget) needs { std.sys.Fs, Access } fails { server.thrown.Thrown } {
+    let source = normalized(resolved(folder_of(path), target))
+    if kind is .Directory || is_folder(source) { return windows_junction(source, path)? }
+    try { std.sys.Fs.link_os(std.path.OsPath.from_str(source), std.path.OsPath.from_str(path))? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.between(kind, "link", source, path)
+    }
+}
+
+priv fn windows_junction(target: str, path: str) needs { Access } fails { server.thrown.Thrown } {
+    if target.contains("\u{0}") || path.contains("\u{0}") { fail server.thrown.Thrown.between(.Invalid, "junction", target, path) }
+    let error = Access.junction(std.sys.to_win32_wide_path(target), std.sys.to_win32_wide_path(path))
+    if error == ALREADY_EXISTS || error == FILE_EXISTS { fail server.thrown.Thrown.between(.Exists, "junction", target, path) }
+    if error != 0 { fail server.thrown.Thrown.between(.Other { code: std.sys.win32_error_to_errno(error) }, "junction", target, path) }
+}

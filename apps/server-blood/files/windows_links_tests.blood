@@ -1,0 +1,30 @@
+namespace server.files
+
+@tag("live")
+test "Windows profile files share writes and respect existing resources" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, Access } {
+        let root = make_temporary_folder("resource links-")?
+        defer remove_tree_quietly(root)
+        let folder = join(root, "yet to exist")
+        let alias = join(root, "folder")
+        link_unless_there(folder, alias, .Directory)?
+        link_unless_there(folder, alias, .Directory)?
+        assert link_target(alias) == .Some(folder.clone())
+        create_folders(folder)?
+        assert is_folder(alias)
+        let source = join(root, "source.txt")
+        let linked = join(root, "linked.txt")
+        write_text(source, "original")?
+        link_unless_there(source, linked)?
+        assert text_of(linked)? == "original"
+        assert inode_of(source) != 0
+        assert inode_of(linked) == inode_of(source)
+        link_unless_there(source, linked)?
+        remove(linked)?
+        write_text(linked, "private")?
+        link_unless_there(source, linked)?
+        assert text_of(linked)? == "private"
+        assert text_of(source)? == "original"
+    }
+}
