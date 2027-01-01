@@ -11,8 +11,8 @@ import { shaped } from "./reading.js"
 import { startFleet, type Machine } from "./stand-in-fleet.js"
 import { checkedOutProject, publishedRepo } from "./stand-in-repository.js"
 import { quietShell, setForTest, temporaryHome } from "./stand-in-server.js"
-import { windowsStandIn } from "./windows-stand-ins.js"
 import { PATIENCE, startMachine } from "./tool-machine.js"
+import { windowsStandIn } from "./windows-stand-ins.js"
 
 const Threaded = Schema.Struct({ session: SessionSummary })
 const OUTBOX_PATIENCE = { timeout: 15_000, interval: 50 }
