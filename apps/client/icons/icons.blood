@@ -44,7 +44,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Changes => .Changes
         .Simulator => .Phone, .SimulatorHome => .Home, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
         .RotateLeft => .RotateLeft, .RotateRight => .RotateRight, .DeviceSettings => .Settings, .DeviceActions => .More
-        .ClaudeCode => .Bot, .Codex => .Ai, .OpenCode => .Terminal
+        .ClaudeCode => .ClaudeCode, .Codex => .Ai, .OpenCode => .Terminal
         .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion
         .NeedsApproval => .Approval, .Running => .Working
         .Pin => .Pin, .Unpin => .PinOff, .Archive => .Archive
