@@ -8,6 +8,7 @@ pub struct State {
     pub disk: Disk = Disk.new()
     pub help: client.launch.Help = .Idle
     priv sheet: kit.DialogState = kit.DialogState.new()
+    priv answered: Vec<client.launch.Choice> = []
     priv catalog: Catalog = .Idle
 }
 pub fn State.new() -> State { State {} }
@@ -43,6 +44,10 @@ priv fn prompt(status: api.FirstRunStatus) -> client.launch.Prompt {
     if status.claude_code_login is .Some(login) { return .Login(login.clone()) }
     .None
 }
+priv fn same_question(next: client.launch.Prompt, q: client.launch.Choice) -> bool {
+    (next is .Folders(folder) && q is .Folder(old, _) && folder.id == old.id)
+        || (next is .Login(login) && q is .Login(old, _) && login == old)
+}
 priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
     let prior = status.state is .Done && status.harnesses is .None && prompt(status) is .None
     if status.state is .NotApplicable || prior {
@@ -55,13 +60,15 @@ priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
     }
     let step = match s.catalog { .Loaded(step) => step.clone(), _ => client.launch.Step.Pending }
     let next = prompt(status)
+    // A broadcast from before an accepted answer can arrive after its reply.
+    if s.answered.any({ choice => same_question(next, choice) }) { return .None }
     if s.gate is .Setup(_, current) {
         if current is .Waiting(_, q) | .Sending(q) | .Refused(q, _) {
-            if (next is .Folders(folder) && q is .Folder(old, _) && folder.id == old.id)
-                || (next is .Login(login) && q is .Login(old, _) && login == old) {
+            if same_question(next, q) {
                 s.gate = .Setup(progress(status, step), current.clone())
                 return .None
             }
+            if current is .Waiting(_, _) { s.answered.push(q.clone()) }
         }
     }
     s.gate = .Setup(progress(status, step), move next)
@@ -76,6 +83,8 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
     match move m {
         .Begin => {
             if !(s.gate is .Ready) { return .None }
+            s.answered = []
+            s.catalog = .Idle
             s.gate = .Opening
             return .Open
         }

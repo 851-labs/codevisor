@@ -99,11 +99,13 @@ test "repeated status during a permission request cannot send a second answer" {
     assert s.question() is .Some(.Folder("d", .Allow))
     let id = core.RequestId.new(7)
     let _ = s.on(.Sent(id))
-    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Updated(status.clone()))
     let _ = s.on(.Allow(.Allow))
     assert s.gate is .Setup(_, .Waiting(_, _))
     let _ = s.on(.Updated(complete_setup()))
     assert s.gate is .Setup(_, .None)
+    let _ = s.on(.Updated(move status))
+    assert !s.prompting()
 }
 test "failure actions are scoped to the current problem" {
     let s = State.new()
@@ -177,7 +179,7 @@ test "the accepted sign-in reply hands off once even if the socket cleared the q
     let s = started(.Fresh)
     let status = complete_setup()
     status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
-    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Updated(status.clone()))
     let _ = s.on(.Login(.SignIn))
     let id = core.RequestId.new(10)
     let _ = s.on(.Sent(id))
@@ -187,6 +189,8 @@ test "the accepted sign-in reply hands off once even if the socket cleared the q
     assert s.on(.Answer(reply.clone())) is .SignIn
     assert !s.prompting()
     assert s.on(.Answer(move reply)) is .None
+    let _ = s.on(.Updated(move status))
+    assert !s.prompting()
 }
 
 test "a rejected transfer still lets the user choose sign-in or defer" {
@@ -202,4 +206,20 @@ test "a rejected transfer still lets the user choose sign-in or defer" {
     let other = s.selection(.Alternate) ?? return assert false
     let _ = s.on(move other)
     assert s.question() is .Some(.Login(.SignIn))
+}
+
+test "a slow or failed model lookup lets setup finish once" {
+    for late in [true, false] {
+        let s = started(.Fresh)
+        let _ = s.on(.Updated(complete_setup()))
+        if late { let _ = s.on(.Timeout) }
+        else { let _ = s.on(.Catalog(.Failed("Unavailable"))) }
+        let _ = s.on(.Updated(complete_setup()))
+        assert s.gate is .Setup(p, .None) && p.models is .Failed(_) && p.finished()
+        assert s.on(.Start) is .Save
+        let _ = s.on(.Catalog(.Done(["Local"])))
+        assert s.on(.Start) is .None
+        assert s.on(.Saved) is .Reveal
+        assert !s.covered()
+    }
 }
