@@ -85,6 +85,15 @@ pub fn Failure.message(f: Failure) -> str {
     }
 }
 
+/// Whether the server couldn't answer now, as while it is away or starts. The same can work later.
+pub fn Failure.is_for_later(f: Failure) -> bool {
+    match f {
+        .Unreachable { .. } | .Interrupted { .. } => true
+        .Refused { status, .. } => status >= 500 || status == 408 || status == 429
+        .Unreadable { .. } => false
+    }
+}
+
 /// What came back for a request. `read` makes the type of it that the call names.
 @derive(Eq, Show) pub enum Reply { Answered(Json), Failed(Failure) }
 pub fn Reply.read<T: std.Json>(r: Reply) -> Result<T, Failure> {

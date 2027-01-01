@@ -41,6 +41,7 @@ fn Place.address(p: Place) -> Result<api.Address, api.Failure> needs { std.sys.F
 
 pub enum Job {
     Flush(u64), Layout(client.workspaces.BotLayout), Bots(Vec<client.workspaces.BotDirectory>)
+    LookAt(Vec<client.workspaces.ChatPlace>)
 }
 pub fn open() -> (
     worker.ClientEnd<Job, client.workspaces.MachineUpdate>
@@ -50,12 +51,22 @@ pub fn open() -> (
 pub layer LiveMachines(
     client_end: worker.ClientEnd<Job, client.workspaces.MachineUpdate>
 ): client.workspaces.MachineService {
+    let looked_at: std.sync.Mutex<Vec<client.workspaces.ChatPlace>> = std.sync.Mutex.new([])
     fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {
         // At most one newer snapshot and one newer selection wait when the worker is busy.
         if records is .Some(all) { client_end.send_latest(.Bots(all.clone()), { old => old is .Bots(_) }) }
         client_end.send_latest(.Layout(layout.clone()), { old => old is .Layout(_) })
     }
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { client_end.take_events() }
+    fn look_at(chats: Vec<client.workspaces.ChatPlace>) {
+        let is_news = looked_at.with { mut before =>
+            if before == chats { return false }
+            before = chats.clone()
+            true
+        }
+        if !is_news { return }
+        client_end.send_latest(.LookAt(chats.clone()), { old => old is .LookAt(_) })
+    }
 }
 
 /// How the connection tells everybody where a machine is.

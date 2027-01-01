@@ -94,7 +94,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.draft_focus = .Idle
                 cmds.focus(field)
             }
-            let availability = s.availability()
+            let availability = s.availability(now)
             let out = cmds.scope({ (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut c =>
                 s.composer.on(move m, availability, mut c)
             }
@@ -116,7 +116,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                     })
                     s.composer.accepted()
                 }
-                .Some(.Stop) => s.asks.push(.Stop)
+                .Some(.Stop) => {
+                    if s.known.is_running() { s.asks.push(.Stop) }
+                    s.transcript.finish_writing()
+                }
                 .None => {}
             }
         }

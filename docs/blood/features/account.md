@@ -1,5 +1,20 @@
 # Cloud account, sign-in and connected clients
 
+## Left
+
+None of this is in the new client yet. The lines about pages wait for client-settings.
+
+- [ ] (L) Stay signed in when the Swift app updates itself into this one, and when I restart.
+- [ ] (L) Sign in with GitHub or Apple in the browser and come back to the app, also after I cancelled, was too slow or started twice.
+- [ ] (M) Sign in with email and password, create an account, type the code from the email and have it sent again.
+- [ ] (M) Set a new password with a code from the email when I forgot mine.
+- [ ] (M) See whether I am signed in, signed out or offline, and sign in again when my session has ended.
+- [ ] (M) Sign out, and have this computer leave my account.
+- [ ] (M) See the sign-ins of my account, add another one and try again when the list can’t be read.
+- [ ] (M) Connect an agent from elsewhere with its address, see the connected ones and disconnect one.
+- [ ] (M) Approve a new device for the account I mean.
+- [ ] (M) Delete my Cloud account after confirming it, and see when that fails.
+
 ## Identify the user
 
 - Settings → Account. Show signed out, signing in, validating existing session, signed in and unavailable/offline. Offer GitHub, Apple and email where supported. Keep development login out of release. Browser handoff returns by app link. Handle cancellation, wrong or expired callback, failure and retry. Avoid starting concurrent sign-ins.

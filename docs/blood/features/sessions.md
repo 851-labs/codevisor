@@ -1,5 +1,26 @@
 # Session delivery, steering and queue
 
+## Left
+
+Tried with a real server and an agent that only pretends. Starting a new chat is in [projects](projects.md).
+
+- [ ] (S) Hold a whole conversation with the real Codex and the real Claude Code, with a tool, a stop and a message in the middle of an answer.
+- [ ] (M) Quit right after sending, or lose power, and find the message sent or still waiting at the next start. Waits for client-settings.
+- [ ] (L) See the messages that wait for their turn in a list above the message field, with who wrote each one and how many files it has.
+- [ ] (M) Click a waiting message to edit it, save it with Return and get my old draft back with Escape. Keep my text when the agent took the message in the meantime.
+- [ ] (M) Drag waiting messages into another order, send one now or delete it.
+- [ ] (M) See that a message sent in the middle of the work waits for a tool, and send it now or delete it from its menu.
+- [ ] (S) See a small bar under a message that takes longer than a second to arrive.
+- [ ] (S) See that the agent is stopping, between my click and its end.
+- [ ] (M) See why an answer ended, with the button that helps: Retry, Sign In, Switch Account or Restart.
+- [ ] (M) Send the message of an interrupted answer again, with its files.
+- [ ] (M) Read when my usage limit resets and that the chat goes on by itself then, or choose Don’t Resume.
+- [ ] (M) Hear that an answer takes longer than expected, after the app has asked the machine whether the agent still works.
+- [ ] (M) See a chat at once after a restart, before its machine answers.
+- [ ] (M) Read an archived chat, and the chat that a fork came from, without a way to write in it.
+- [ ] (S) Keep a chat unread that I marked as unread while its machine was away.
+- [ ] (S) Have a chat count as read when I look at it in a window of its own, and when I quit before its machine heard of it.
+
 ## From draft to delivered turn
 
 - Start from a local draft or open the existing session. Resolve scratch directory, remote project setup, sandbox and worktree before first turn. Show setup stages, promote the placeholder to chat, attach the selected harness and apply mode and configuration. On setup failure distinguish returning to New Chat from preserving a failed session for Retry.

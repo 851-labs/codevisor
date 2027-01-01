@@ -6,17 +6,20 @@ priv const SAVE_DELAY_MS: i64 = 1000
 priv const EVENTS_PATH: str = "/v1/events/socket"
 
 /// What the tasks know together.
-priv struct Hub {
+struct Hub {
     machines: Vec<Known>
     /// What the file has. A machine that doesn't answer stays in it as it was.
     seen: Vec<SeenMachine>
+    watched: Vec<Watched> = []
 }
 /// One machine. It has records once its server has answered.
-priv struct Known {
+struct Known {
     machine: client.workspaces.Machine
     /// As its server says it.
     icon: Option<str> = .None
     records: Option<api.NavigationSnapshot> = .None
+    /// What was read here and the server hasn't confirmed.
+    marks: Vec<ReadMark> = []
 }
 /// Up to where its records are, once it has some.
 priv fn Known.cursor(k: Known) -> Option<i64> { if k.records is .Some(all) { .Some(all.event_cursor) } else { .None } }
@@ -39,9 +42,13 @@ pub fn run_worker(
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, move hub)
     // One signal is enough for whoever saves all after it.
     let changed = std.sync.Channel.new<()>(1)
+    let reads = [std.sync.Channel.new<()>(1) for _ in servers]
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        for i in 0..servers.len() { tasks.push(fork { stay_connected(i, servers[i], state, changed) }) }
+        for i in 0..servers.len() {
+            tasks.push(fork { stay_connected(i, servers[i], state, changed, reads[i]) })
+            tasks.push(fork { send_marks(i, servers[i], state, reads[i]) })
+        }
         tasks.push(fork { save_changes(state, changed, folder) })
         let lists = last_bots(folder)
         while move jobs.next() is .Some(job) {
@@ -50,6 +57,10 @@ pub fn run_worker(
                 .Layout(layout) => {
                     lists.layout = move layout
                     save_bots(folder, lists)
+                }
+                .LookAt(chats) => {
+                    worker.shared_lock(state).with { mut l => l.state.watch(chats) }
+                    for i in 0..servers.len() { read_and_post(i, state, reads[i]) }
                 }
                 .Flush(id) => {
                     save(state, folder)
@@ -61,6 +72,7 @@ pub fn run_worker(
         for one in move tasks { std.tasks.Task.cancel(move one) }
     }
     std.sync.Channel.release(move changed)
+    for one in move reads { std.sync.Channel.release(move one) }
     worker.release_state(move state)
     worker.JobReceiver.release(move jobs)
 }
@@ -68,7 +80,7 @@ pub fn run_worker(
 /// Connects to the machine at `i`, again and again, until this task is cancelled.
 priv fn stay_connected(
     i: u64, server: Server, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
-    changed: std.sync.Channel<()>
+    changed: std.sync.Channel<()>, read: std.sync.Channel<()>
 ) needs {
     api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
@@ -76,7 +88,7 @@ priv fn stay_connected(
     let retry = api.live.Retry.new()
     loop {
         retry.begin()
-        match move follow(i, server, state, changed) {
+        match move follow(i, server, state, changed, read) {
             .Missed => worker.shared_lock(state).with { mut l =>
                 l.state.machines[i].records = .None
                 l.post(.Missed { machine: server.id.clone() })
@@ -92,7 +104,7 @@ priv fn stay_connected(
 /// Asks for what isn't known, and then takes in each event, until the connection ends. Gives why it did.
 priv fn follow(
     i: u64, server: Server, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
-    changed: std.sync.Channel<()>
+    changed: std.sync.Channel<()>, read: std.sync.Channel<()>
 ) -> api.live.StreamEnd needs {
     api.Transport, AddressBook, worker.Wake
     std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
@@ -110,15 +122,18 @@ priv fn follow(
         .None => match move load(at) {
             .Ok((info, all)) => {
                 let cursor = all.event_cursor
-                worker.shared_lock(state).with { mut l =>
+                let has_marks = worker.shared_lock(state).with { mut l =>
                     l.state.machines[i].machine.name = info.name.clone()
                     apply_features(mut l.state.machines[i].machine, info, server)
                     l.state.machines[i].machine.kind = reported_kind(info.icon)
                     l.state.machines[i].icon = info.icon.clone()
                     l.state.machines[i].records = .Some(move all)
+                    let has_marks = l.state.read_watched(i)
                     post_workspaces(l, i)
+                    has_marks
                 }
                 let _ = changed.try_send(())
+                if has_marks { let _ = read.try_send(()) }
                 cursor
             }
             .Err(why) => return .Interrupted { reason: why.message() }
@@ -128,7 +143,7 @@ priv fn follow(
         why => return .Interrupted { reason: why.message() }
     }
     worker.shared_lock(state).with { mut l => set_reach(mut l, i, .CatchingUp) }
-    let end = hear(mut stream, i, at, server, state, changed)
+    let end = hear(mut stream, i, at, server, state, changed, read)
     stream.close()
     end
 }
@@ -179,6 +194,7 @@ priv fn load(at: api.Address) -> Result<(api.ServerInfo, api.NavigationSnapshot)
 priv fn hear(
     mut stream: api.live.EventStream, i: u64, at: api.Address, server: Server
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, changed: std.sync.Channel<()>
+    read: std.sync.Channel<()>
 ) -> api.live.StreamEnd needs { api.Transport, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random } {
     loop {
         match move (try stream.next()) {
@@ -196,7 +212,7 @@ priv fn hear(
                     continue
                 }
                 let delta = event.payload.read<api.NavigationDelta>() ?? return .Missed
-                worker.shared_lock(state).with { mut l =>
+                let has_marks = worker.shared_lock(state).with { mut l =>
                     if l.state.machines[i].machine.reach is .Online && !delta.sessions.is_empty() {
                         l.post(.Sessions {
                             machine: l.state.machines[i].machine.id.clone(), origin: .Live
@@ -204,15 +220,29 @@ priv fn hear(
                         })
                     }
                     l.state.machines[i].take_in(move delta)
+                    let has_marks = l.state.read_watched(i)
                     // While it catches up nothing shows that is older than what the next event says.
                     if l.state.machines[i].machine.reach is .Online { post_workspaces(l, i) }
+                    has_marks
                 }
                 let _ = changed.try_send(())
+                if has_marks { let _ = read.try_send(()) }
             }
         }
     }
 }
 
+/// Marks what is new in the chats in front of the person, and shows it.
+priv fn read_and_post(
+    i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, read: std.sync.Channel<()>
+) needs { worker.Wake } {
+    let has_marks = worker.shared_lock(state).with { mut l =>
+        let has_marks = l.state.read_watched(i)
+        if has_marks { post_workspaces(l, i) }
+        has_marks
+    }
+    if has_marks { let _ = read.try_send(()) }
+}
 /// Shows all that came while it caught up. The server says it again every now and then.
 priv fn catch_up(
     i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>

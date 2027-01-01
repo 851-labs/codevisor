@@ -1,9 +1,11 @@
 /// Prompts that were sent from here, or wait on the machine, until a turn takes them.
 namespace client.chats.live
 
-/// Where one is. Only one that is `Unsent` is sent.
+/// Where one is. Those that are `Unsent` or `Delayed` are sent.
 @derive(Eq) enum OutgoingStage {
     Unsent
+    /// The machine didn't answer, and it is tried again.
+    Delayed
     /// The machine has it, and its turn begins any moment.
     Accepted
     Queued
@@ -11,22 +13,29 @@ namespace client.chats.live
     LeftQueue
     Refused { reason: str }
 }
+fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed }
 @derive(Eq) struct Outgoing { prompt: client.chats.Prompt, stage: OutgoingStage }
 
 fn words_of(all: Vec<Outgoing>) -> Vec<client.chats.WaitingPrompt> {
     [client.chats.WaitingPrompt { prompt: o.prompt.clone(), stage: match o.stage {
-        .Unsent | .Accepted | .LeftQueue => .Sending, .Queued => .Queued
+        .Unsent | .Accepted | .LeftQueue => .Sending, .Delayed => .Waiting, .Queued => .Queued
         .Refused { reason } => .Refused { reason: reason.clone() }
     } } for o in all]
 }
 fn index_in(all: Vec<Outgoing>, prompt: str) -> Option<u64> { all.find_index({ o => o.prompt.id == prompt }) }
+/// The machine doesn't answer, so none gets there for now. Whether that is news.
+fn note_delay(mut all: Vec<Outgoing>) -> bool {
+    let is_news = all.any({ o => o.stage is .Unsent })
+    for o in mut all { if o.stage is .Unsent { o.stage = .Delayed } }
+    is_news
+}
 /// The machine took one, or said no.
 fn note_answer(mut all: Vec<Outgoing>, prompt: str, answer: Result<api.PromptAcceptedResponse, api.Failure>) {
     // Its turn can have begun before the answer came.
     let i = index_in(all, prompt) ?? return
     all[i].stage = match answer {
         .Ok(api.PromptAcceptedResponse { delivered: .Some(.Queued), .. }) => .Queued
-        .Ok(_) => if all[i].stage is .Unsent { .Accepted } else { return }
+        .Ok(_) => if all[i].stage.is_unsent() { .Accepted } else { return }
         .Err(why) => .Refused { reason: why.message() }
     }
 }
@@ -63,12 +72,14 @@ test "a prompt shows from when it is sent until its turn begins, also while it w
     let all = [Outgoing {
         prompt: client.chats.Prompt { id: id.clone(), text: id.clone() }, stage: .Unsent
     } for id in ["a", "b", "c"]]
+    assert note_delay(mut all) && !note_delay(mut all)
+    assert stages(all) == ["a Waiting", "b Waiting", "c Waiting"]
     note_answer(mut all, "a", accepted(.Queued))
     note_answer(mut all, "b", .Err(.Refused { status: 409, message: "No" }))
     note_answer(mut all, "gone", accepted(.Sent))
-    assert stages(all) == ["a Queued", "b Refused { reason: No }", "c Sending"]
+    assert stages(all) == ["a Queued", "b Refused { reason: No }", "c Waiting"]
     note_queue(mut all, [queued("other"), queued("a")])
-    assert stages(all) == ["other Queued", "a Queued", "b Refused { reason: No }", "c Sending"]
+    assert stages(all) == ["other Queued", "a Queued", "b Refused { reason: No }", "c Waiting"]
     note_queue(mut all, [])
     note_answer(mut all, "c", accepted(.Sent))
     assert stages(all) == ["other Sending", "a Sending", "b Refused { reason: No }", "c Sending"]

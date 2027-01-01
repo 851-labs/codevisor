@@ -116,6 +116,7 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
             .Generation(_) => IMAGE_ACTIVITY_HEIGHT
             .History(_) => HISTORY_HEIGHT
             .Status => 28.0 + print.size_offset()
+            .Delivery => DELIVERY_HEIGHT
             .Card => if row.card is .Some(card) { card.height(mut v, w, f.m) } else { 0.0 }
         }
     }

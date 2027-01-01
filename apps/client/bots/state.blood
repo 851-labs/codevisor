@@ -307,6 +307,12 @@ pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, clie
     let page = s.pages.current(key) ?? return .None
     page.visible_chat()
 }
+/// The chat of the bot that is shown, once its text is there and no sheet is over it.
+pub fn State.readable_chat(s: State) -> Option<client.workspaces.ChatPlace> {
+    if s.sheet_open() { return .None }
+    let page = s.pages.current(s.selected?)?
+    page.readable_chat()
+}
 
 pub fn State.selected_bot(s: State, machine: client.workspaces.MachineId) -> Option<view api.Bot> {
     let key = s.selected ?? return .None

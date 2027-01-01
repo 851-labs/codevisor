@@ -32,6 +32,7 @@ fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.cha
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Random
 } {
     let retry = api.live.Retry.new()
+    let misses = 0u64
     loop {
         let (machine, chat, prompt) = worker.shared_lock(state).with({ mut l => next_unsent(mut l, number) }) ?? return
         retry.begin()
@@ -44,10 +45,13 @@ fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.cha
             })).read<api.PromptAcceptedResponse>()
             .Err(why) => .Err(why)
         }
-        if is_for_later(answer) {
+        if answer is .Err(why) && why.is_for_later() {
+            misses += 1
+            if misses >= MISSES_BEFORE_DELAY { tell_delay(number, state) }
             if retry.wait() { continue }
             return
         }
+        misses = 0
         worker.shared_lock(state).with { mut l =>
             let i = l.state.index_of(number) ?? return
             note_answer(mut l.state.followed[i].outgoing, prompt.id, answer)
@@ -55,12 +59,15 @@ fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.cha
         }
     }
 }
-/// Whether the server couldn't answer now, as while it starts.
-priv fn is_for_later(answer: Result<api.PromptAcceptedResponse, api.Failure>) -> bool {
-    match answer {
-        .Err(.Unreachable { .. } | .Interrupted { .. }) => true
-        .Err(.Refused { status, .. }) => status >= 500
-        .Ok(_) | .Err(.Unreadable { .. }) => false
+/// A server that restarts is back before anyone has to hear of it.
+priv const MISSES_BEFORE_DELAY: u64 = 3
+priv fn tell_delay(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+) needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of(number) ?? return
+        if !note_delay(mut l.state.followed[i].outgoing) { return }
+        post(l, l.state.followed[i].chat.clone(), [.Waiting(words_of(l.state.followed[i].outgoing))])
     }
 }
 /// The first prompt to send. Without one the task ends.
@@ -70,7 +77,7 @@ priv fn next_unsent(
     let i = l.state.index_of(number) ?? return .None
     let f = l.state.followed[i]
     for o in f.outgoing {
-        if o.stage is .Unsent { return .Some((f.machine.clone(), f.chat.clone(), o.prompt.clone())) }
+        if o.stage.is_unsent() { return .Some((f.machine.clone(), f.chat.clone(), o.prompt.clone())) }
     }
     l.state.followed[i].is_sending = false
     report_flush(l)

@@ -267,7 +267,8 @@ priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile
     }
     match w.stage {
         .Sending => {}
-        .Queued => out.push(transcript.Row.note("Queued").with_id(id))
+        .Waiting => out.push(transcript.Row.delivery("Waiting to send", client.icons.Icon.Waiting.symbol()).with_id(id))
+        .Queued => out.push(transcript.Row.delivery("Queued", client.icons.Icon.Waiting.symbol()).with_id(id))
         .Refused { reason } => out.push(transcript.Row.card(transcript.Card {
             symbol: client.icons.Icon.Failed.symbol(), title: "Not Delivered", detail: reason.clone()
             accept_title: "Try Again", decline_title: "Discard"

@@ -24,7 +24,7 @@ struct Followed {
     /// Whether a task sends what is unsent.
     is_sending: bool = false
 }
-fn Followed.has_unsent(f: Followed) -> bool { f.outgoing.any({ o => o.stage is .Unsent }) }
+fn Followed.has_unsent(f: Followed) -> bool { f.outgoing.any({ o => o.stage.is_unsent() }) }
 
 /// Opens a chat, or says again what is known of it. Gives the number of one that nobody follows yet.
 fn Hub.open(

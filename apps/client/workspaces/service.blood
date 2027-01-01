@@ -6,7 +6,11 @@ pub service MachineService {
     /// date.
     fn remember_bots(layout: BotLayout, records: Option<Vec<BotDirectory>>)
     fn take_updates() -> Vec<MachineUpdate>
+    /// Says which chats are in front of the person. What is new in them counts as read, until they are others. Saying
+    /// the same again does nothing.
+    fn look_at(chats: Vec<ChatPlace>)
 }
+@derive(Eq) pub struct ChatPlace { pub machine: MachineId, pub chat: ChatId }
 /// A recovered connection can retry interrupted reads. A gap also invalidates successful reads.
 @derive(Copy) pub enum Recovery { Reconnected, Missed }
 @derive(Copy, Eq) pub enum SessionOrigin { Baseline, Live }

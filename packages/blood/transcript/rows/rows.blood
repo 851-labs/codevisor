@@ -12,6 +12,8 @@ namespace transcript
     Generation(ImageActivity)
     /// A quiet line, such as "Stopped".
     Note
+    /// Where a message is that hasn't got there, under the end of its bubble.
+    Delivery
     /// A file in a panel.
     Code
     /// Something to decide: an approval, a question or a failed turn.
@@ -29,6 +31,8 @@ pub struct Row {
     /// The name of a file.
     priv title: str = ""
     priv card: Option<Card> = .None
+    /// Before the words about a delivery.
+    priv symbol: kit.Symbol = .None
     /// What goes with a prompt, or what an agent sent with a reply.
     pub attachments: Vec<RowAttachment> = []
     /// What an agent sent with a reply, over its words.
@@ -90,6 +94,10 @@ pub fn Row.hidden(move row: Row) -> Row {
 }
 /// A quiet line about what happened, such as "Stopped". It stays.
 pub fn Row.note(words: str) -> Row { Row { shape: .Note, text: words.clone() } }
+/// Where the message above is, such as "Waiting to send".
+pub fn Row.delivery(words: str, symbol: kit.Symbol) -> Row {
+    Row { shape: .Delivery, text: words.clone(), symbol: symbol.clone() }
+}
 /// A file or a part of one, in a panel with its name. Code in a reply is Markdown.
 pub fn Row.code(file: str, source: str) -> Row {
     Row { shape: .Code, text: source.clone(), title: file.clone() }
@@ -110,12 +118,12 @@ fn Row.parse_doc(row: Row, assets: kit.markdown.Assets) -> kit.markdown.Doc {
         .Note => kit.markdown.Doc.status_note(row.text)
         .Code => kit.markdown.Doc.code_file(row.title, row.text)
         // Work brings the document it was made with.
-        .History(_) | .Work | .Actions | .Status | .Generation(_) | .Card => kit.markdown.Doc {}
+        .History(_) | .Work | .Actions | .Status | .Generation(_) | .Delivery | .Card => kit.markdown.Doc {}
     }
 }
 /// Whether a selection takes the row's words, and Copy puts them on the clipboard.
 fn RowKind.is_text(s: RowKind) -> bool {
-    match s { .Prompt | .Reply | .Work | .Note | .Code => true, .History(_) | .Actions | .Status | .Generation(_) | .Card => false }
+    s is .Prompt | .Reply | .Work | .Note | .Code
 }
 fn Row.prepare(mut row: Row, assets: kit.markdown.Assets) {
     if row.doc is .None { row.doc = .Some(row.parse_doc(assets)) }
@@ -139,6 +147,7 @@ fn Row.estimate_height(row: Row) -> f32 {
         .History(_) => HISTORY_HEIGHT
         .Status => 43.0
         .Note => 38.0
+        .Delivery => 21.0
         .Code => 77.0 + std.text.count(row.text, "\n").to_f32() * kit.markdown.CODE_LINE_HEIGHT
         .Card => 133.0
     }

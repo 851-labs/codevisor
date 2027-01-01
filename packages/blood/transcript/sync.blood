@@ -238,6 +238,22 @@ priv fn State.animate_new_row(s: State, mut row: Row, now: u64) {
     }
 }
 
+/// Whether words that are known still come up on screen, one after another. It looks at the last rows only.
+pub fn State.is_writing(s: State, now: u64) -> bool {
+    let n = s.rows.len()
+    for i in n.saturating_sub(WRITTEN_ROWS)..n {
+        if kit.markdown.is_revealing(s.rows[i].word_fades, now) { return true }
+    }
+    false
+}
+/// Shows all words that are known at once.
+pub fn State.finish_writing(mut s: State) {
+    let n = s.rows.len()
+    for i in n.saturating_sub(WRITTEN_ROWS)..n { s.rows[i].word_fades.clear() }
+}
+/// An answer that is written has at most a few rows under it: its buttons and messages that wait.
+priv const WRITTEN_ROWS: u64 = 8
+
 /// Folds follow what the reader chose, wherever a step went.
 priv fn State.restore_expanded(s: State, mut row: Row) {
     for i in 0..row.lines.len() {

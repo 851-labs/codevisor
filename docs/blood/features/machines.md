@@ -1,5 +1,22 @@
 # Machines, connectivity and LAN
 
+## Left
+
+Only the server of this computer is connected so far. The lines about the page wait for client-settings.
+
+- [ ] (L) Use my other machines: see them, open their chats, send and get answers through Codevisor Cloud.
+- [ ] (L) Connect directly over the local network when that works, go back to the Cloud when it doesn’t, and keep my chat open meanwhile.
+- [ ] (M) Tell starting, connecting, syncing, updating, restarting, offline and too old apart, and see what I can do about each.
+- [ ] (M) Keep working on one machine while another is away, slow or restarting.
+- [ ] (M) Be warned when the key of a machine has changed, and use it again only after Trust New Key.
+- [ ] (M) Keep the machines that the Swift app knows, without signing in or adding them again, and without seeing one twice.
+- [ ] (M) Turn on Connect over LAN, and read whether the app or its server lacks the permission for the local network.
+- [ ] (M) Open Machines in the settings with this Mac and the machines of my account, whether each is online and how it is connected.
+- [ ] (S) Give a machine another name and icon.
+- [ ] (S) Disconnect a machine after confirming it.
+- [ ] (S) Find a machine in a long list when I choose where to work.
+- [ ] (S) Be offered only what a machine can do, such as steering, simulators or search.
+
 ## Reach a machine
 
 - Settings → Machines distinguishes This Mac, direct/retired entries being adopted and account machines. Refresh presence, identity and status. Edit name and icon, Cancel/Save, confirm Disconnect. If a machine key changes, block ordinary use pending review and Trust New Key. Keep device identity separate from display name.

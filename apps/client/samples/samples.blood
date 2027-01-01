@@ -114,6 +114,7 @@ pub layer SampleMachines: client.workspaces.MachineService, SampleWorld {
     fn say(update: client.workspaces.MachineUpdate) { updates.with { mut all => all.push(update.clone()) } }
     fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {}
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { updates.with { mut all => std.mem.take(mut all) } }
+    fn look_at(_chats: Vec<client.workspaces.ChatPlace>) {}
 }
 
 priv struct Starts {
