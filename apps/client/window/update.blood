@@ -148,10 +148,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                         }
                     }
                     .Some(.AddProject) => s.run(.NewProject, mut cmds)
-                    .Some(.ManageProjects) => {
-                        s.chosen.projects.on(.Back, s.known.machines)
-                        s.open_settings(.Some(client.settings.places.Link { place: .Projects }), mut cmds)
-                    }
+                    .Some(.ManageProjects(group)) => s.manage_projects(move group, mut cmds)
                     .Some(.ManageSandboxes) =>
                         s.open_settings(.Some(client.settings.places.Link { place: .Sandboxes }), mut cmds)
                     .Some(.Setup(machine, source)) => {

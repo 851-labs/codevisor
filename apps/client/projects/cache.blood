@@ -28,3 +28,8 @@ pub service ProjectStore {
     fn put(serial: u64, move snapshot: Checkpoint)
     fn receipts() -> Vec<Receipt>
 }
+
+pub fn group(p: api.Project) -> str {
+    if p.repo_key is .Some(key) && !key.is_empty() { return "repo-$key" }
+    "project-${p.id}"
+}

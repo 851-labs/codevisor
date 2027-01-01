@@ -60,3 +60,47 @@ The project list opens a group from the entire row. Branches come from every onl
 Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
 
 For the Swift Projects reference, use `./b drive start --samples --all-online --size 900x872 --light` or `--dark`. Open Settings and choose Projects. All three demo machines are online in the Swift capture. Without the flag the demo server is offline, as in the disconnected sidebar example.
+
+## Left
+
+- [ ] (M) Pick a project from any of my machines in New Chat, see related copies once and set it up on the selected machine if needed.
+- [ ] (S) Check that Manage Project from Run location shows the same checkout details as Swift. waits for Pictures of the Swift app to compare with
+- [ ] (M) See projects appear, change or disappear in an open picker after another window changes them or the connection drops. Never send a draft to a replacement folder.
+- [ ] (M) Remember my last project or No project separately on each machine, and carry my worktree choice to a linked checkout.
+- [ ] (M) Pin favourite machines, sandbox profiles, projects and No project in the pickers.
+- [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
+- [ ] (S) Start New Chat from a project or machine heading on a second machine, even for a project without an open chat. Verify the destination with two connected machines.
+- [ ] (L) Recover my first message if the app stops while the machine is still creating its chat or worktree. waits for client-foundation
+- [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails.
+- [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
+- [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
+- [ ] (S) Check that choosing No project after a worktree opens a scratch chat and stays selected after restart.
+- [ ] (S) Check that I can quit and reopen the same chat in the same worktree after setup.
+- [ ] (S) Check that losing the connection during checkout resumes the same worktree and first message.
+- [ ] (M) Choose the base branch in a searchable menu, including Default and an unavailable saved branch.
+- [ ] (M) Check that each online copy offers its branches and an offline copy picks up the new base and run location when it reconnects.
+- [ ] (S) Check that the next worktree starts at the latest remote commit after I change the base branch.
+- [ ] (M) Add a folder on this Mac with the system folder chooser.
+- [ ] (M) Browse a remote folder in columns, move left and right with the keyboard and create a folder in the column I choose.
+- [ ] (S) See the last recent folders while suggestions refresh, without mixing folders from two machines.
+- [ ] (S) Check recent folders when there are no suggestions or the machine stops answering, then retry without changing machines.
+- [ ] (S) Check the keyboard shortcuts for hidden folders, Home, parent, Go to Folder and New Folder on another machine.
+- [ ] (S) Check that I can correct a file path or a relative path without retyping it, and tell an empty folder from one I cannot read.
+- [ ] (M) Offer to import earlier chats from the folder I added and check that retrying an import skips chats already there.
+- [ ] (S) Suggest a folder name from the repository link and keep any name I type instead.
+- [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
+- [ ] (S) Check the correction and retry steps for an invalid repository link or denied access.
+- [ ] (S) Check that I can add the existing folder when the clone destination is taken.
+- [ ] (S) Check that I can retry a clone after freeing disk space.
+- [ ] (M) Check that an interrupted background clone resumes its progress without starting a second clone.
+- [ ] (L) Send to a project missing on the chosen machine and follow setup in the chat with my message already visible.
+- [ ] (M) Choose project folder or new worktree before the copy exists and keep that choice through setup.
+- [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
+- [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
+- [ ] (M) Check copying only the environment files I select without showing their contents or credentials in progress or errors.
+- [ ] (S) Copy the full repository address or folder path from project settings even when it’s too long to fit.
+- [ ] (M) Open the new project’s detail page after adding it from Settings and remember which machine I was adding to.
+- [ ] (S) Check the way back to Projects when the project I am looking at is removed elsewhere.
+- [ ] (M) Delete a project across its linked machines with a clear choice to keep or remove the files, including a refusal on one machine.
+- [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move.
+- [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings

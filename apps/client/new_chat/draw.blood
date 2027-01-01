@@ -49,7 +49,7 @@ fn State.location_menu(s: State) -> kit.ComboMenu {
     kit.ComboMenu { selected, options: [
         kit.ComboOption { id: "folder", title: "Project folder", symbol: client.icons.Icon.Project.symbol() }
         kit.ComboOption { id: "tree", title: "New worktree", symbol: client.icons.Icon.Scope.symbol() }
-        manage_projects()
+        kit.ComboOption { id: ":project", title: "Manage Project…", section: "Actions" }
     ] }
 }
 

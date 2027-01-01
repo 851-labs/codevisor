@@ -80,3 +80,9 @@ fn State.project_news(mut s: State, mut out: Vec<Msg>)
         out.push(.Learned(.Project(move u)))
     }
 }
+
+fn State.manage_projects(mut s: State, move group: Option<str>, mut cmds: ui.Cmds<Msg>) {
+    let action: client.settings.pages.ProjectAction = if move group is .Some(id) { .Open(move id) } else { .Back }
+    s.chosen.projects.on(move action, s.known.machines)
+    s.open_settings(.Some(client.settings.places.Link { place: .Projects }), mut cmds)
+}
