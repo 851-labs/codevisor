@@ -43,7 +43,8 @@ test("creates a sandbox on an Orchard with its own certificate and removes it ag
 })
 
 test("refuses an Orchard with another certificate, a wrong token or an old version", async () => {
-  const { studio, orchard } = await startWithOrchard()
+  const { studio, containers } = await startWithOrchard()
+  const orchard = await openOrchard(containers)
   const reasonAgainst = async (change: object) => {
     const { status, body } = await studio.post("/v1/sandbox-accounts", {
       provider: "tart-orchard",
@@ -54,12 +55,11 @@ test("refuses an Orchard with another certificate, a wrong token or an old versi
     return shaped<{ error: string }>(body).error
   }
 
-  const asked = orchard.calls.length
   expect(await reasonAgainst({ certificateFingerprint: "AB ".repeat(32) })).toContain(
     "certificate doesn't match the configured fingerprint"
   )
   await reasonAgainst({ certificateFingerprint: "" })
-  expect(orchard.calls).toHaveLength(asked)
+  expect(orchard.calls).toHaveLength(0)
 
   expect(await reasonAgainst({ serviceAccountToken: "guess" })).toContain("unknown service account")
   orchard.becomeVersion("0.50.3")
