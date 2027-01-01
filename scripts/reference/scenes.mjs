@@ -1,3 +1,4 @@
+import { botTours } from "./bots.mjs"
 import { chatScenes, doneChat, open } from "./chat-scenes.mjs"
 import { readUntil } from "./feed.mjs"
 import { simulatorTours } from "./panes.mjs"
@@ -289,11 +290,16 @@ export const tours = {
     shots: {
       "pane-terminal": [open(doneChat), ["press", "Terminal"]],
       "pane-browser": [open(doneChat), ["press", "127.0.0.1"]],
-      "pane-editor": [open("Redesign the pricing page"), ["press", "picker.ts"]],
+
       "pane-tree": [open(doneChat), inspector("files"), ["press", "src"]],
       "pane-image": [open(doneChat), ["press", "logo.png"]],
       "pane-video": [open(doneChat), ["press", "Northern.mp4"]]
     }
+  },
+  "pane-editor": {
+    preferences: { "workspace.inspectorPresented": true },
+    machines: { "this-mac": { editor: true } },
+    shots: { "pane-editor": [open(doneChat), ["press", "README.md"]] }
   },
   "pane-splits": {
     size: [1560, 940],
@@ -303,44 +309,7 @@ export const tours = {
       "pane-three": [open("Chart token spend per model"), ["say", "split three"], open(doneChat)]
     }
   },
-  "bot-split": {
-    preferences: { "sidebar.mode": "chat" },
-    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
-    shots: {
-      "bots-split": [
-        ["await", "Pixel"],
-        ["say", "split bot"],
-        ["press", "Pixel"]
-      ]
-    }
-  },
-  "bot-list": {
-    preferences: { "sidebar.mode": "chat" },
-    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
-    shots: {
-      bots: [["await", "Pixel"]],
-      "bots-conversation": [
-        ["press", "Pixel"],
-        ["await", "How is the sidebar review going?"]
-      ],
-      "bots-edit": [
-        ["say", "boteditor Pixel"],
-        ["await", "Edit Mascot"]
-      ],
-      "bots-mascot": [["press", "Edit Mascot"]]
-    }
-  },
-  "bot-create": {
-    preferences: { "sidebar.mode": "chat" },
-    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
-    shots: {
-      "bots-new": [
-        ["await", "Pixel"],
-        ["press", "New Bot"],
-        ["await", "Edit Mascot"]
-      ]
-    }
-  },
+  ...botTours,
   sidebar: {
     shots: {
       "new-chat": [],

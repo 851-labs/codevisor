@@ -17,8 +17,8 @@
       guard let chat = panes.first(where: { $0.chatSessionId == session }) else { return }
       let folder = workspace.rootDirectory ?? "/sample/orchard"
       let file = PaneDescriptorState(
-        id: UUID(), kind: .document, name: "picker.ts", terminalKey: "",
-        documentPath: folder + "/src/picker.ts")
+        id: UUID(), kind: .document, name: "README.md", terminalKey: "",
+        documentPath: folder + "/README.md")
       let terminal =
         panes.first(where: { $0.kind == .terminal })
         ?? PaneDescriptorState(

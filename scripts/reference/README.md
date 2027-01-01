@@ -41,7 +41,7 @@ The table includes planned captures. Run `./b compare --list` for available name
 | Sandbox choices                              | `new-sandbox-full`, `new-sandbox-linux`                                       | Sandboxes                              |
 | Sandbox start, log and retry with Send       | `new-sandbox-progress`, `new-sandbox-log`, `new-sandbox-failed`               | Sandboxes                              |
 | Worktree setup                               | `new-worktree-running`, `new-worktree-failed`                                 | Projects                               |
-| Bot list and conversation                    | `bots`, `bots-conversation`, `bots-split`                                     | Bots, panes                            |
+| Bots, conversation, thread and split         | `bots`, `bots-conversation`, `bots-thread`, `bots-split`                      | Bots, panes                            |
 | Bot editors                                  | `bots-new`, `bots-edit`, `bots-mascot`                                        | Bots                                   |
 | Terminal and browser                         | `pane-terminal`, `pane-browser`                                               | Terminal, browser                      |
 | Editor and changes                           | `pane-editor`, `pane-tree`, `pane-changes`                                    | Editor, files, review                  |
@@ -96,6 +96,8 @@ General shows the permission grants of the capture Mac. Compare the layout indep
 Swift has no separate Appearance, Feed or Simulators page in its Settings sidebar. The Feed switch is on Developer. An empty Plugins list in Swift leaves the Built-in Tools header directly above the Plugins header. Keep the empty state legible in the client.
 
 The media fixture uses `ffmpeg` to extract a preview from the client sample video. The model and effort menus need a client window picture because the headless client omits these popups.
+
+Swift treats the sample `picker.ts` as a video and shows an unavailable player. Use `README.md` for the editor comparison.
 
 The finished chat in `chat-draft` uses an undoable edit with 20 lines and no final newline. The caret belongs after `Draft line 20`. Verify that the last line is visible before publishing.
 

@@ -90,6 +90,10 @@ export const sessionRecord = (chat, machine) => ({
   harnessId: chat.harness,
   agentSessionId: `demo-${chat.id}`,
   ...chat.relationship,
+  ...(chat.botReply &&
+    ["unread", "idle"].includes(chat.state) && {
+      latestBotMessage: { text: chat.botReply, attachmentNames: [] }
+    }),
   title: chat.title,
   origin: "codevisor",
   workspaceId: chat.workspaceId,
@@ -170,6 +174,8 @@ export const chatsOn = (machine) =>
     : [...chats, ...botChats(machine), ...(machine.family ? family : [])]
         .filter((chat) => chat.project.machine === machine.deviceId)
         .map((chat) => {
+          if (machine.botSplit && chat.title === "Pixel")
+            return { ...chat, tabs: [{ kind: "file", path: "README.md" }] }
           if (machine.inspection && chat.title === "Cache prompt prefixes between runs")
             return { ...chat, backgroundTasks: [indexTask] }
           if (machine.family && chat.title === "Chart token spend per model")
@@ -178,6 +184,8 @@ export const chatsOn = (machine) =>
             return { ...chat, tabs: [{ kind: "chat" }] }
           if (machine.recovery && chat.title === "Add skin tones to the picker")
             return { ...chat, state: "idle", recovery: machine.recovery }
+          if (machine.editor && chat.title === "Add skin tones to the picker")
+            return { ...chat, tabs: [...chat.tabs, { kind: "file", path: "README.md" }] }
           if (machine.panes && chat.title === "Add skin tones to the picker")
             return {
               ...chat,
