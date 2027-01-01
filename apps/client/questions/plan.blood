@@ -59,7 +59,7 @@ test "the plan can arrive after the card without losing edits and an old approva
     assert s.state is .Sending(_, .ClearPlan)
     let id = core.RequestId.new(2)
     s.on(.Sent(id), mut c)
-    s.on(.Finished(client.answers.Event { id, result: .Ok(()) }), mut c)
+    s.on(.Finished(client.answers.Event { id, result: .Ok(.Sent) }), mut c)
     assert s.next_step() is .Some(.Feedback("Keep the API stable"))
     s.proceeded()
     s.observe(.Some(.PlanApproval("First proposal")))
