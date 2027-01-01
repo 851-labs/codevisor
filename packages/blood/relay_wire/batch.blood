@@ -1,0 +1,34 @@
+namespace relay_wire
+
+/// Offsets into the original message. The caller can validate JSON without copying the payload.
+@derive(Copy, Eq) pub struct Envelope {
+    pub header: u64
+    pub header_end: u64
+    pub payload: u64
+    pub end: u64
+}
+
+pub fn append(mut batch: std.bytes.Bytes, header: str, payload: [u8]) {
+    let bytes = std.bytes.of_str(header)
+    batch.push_u32_be(bytes.len().to_u32())
+    batch.push_bytes(bytes)
+    batch.push_u32_be(payload.len.to_u32())
+    batch.push_bytes(payload)
+}
+
+priv const LENGTH: u64 = 4
+
+priv fn end_of(message: [u8], at: u64) -> Option<u64> {
+    let start = at + LENGTH
+    if start > message.len { return .None }
+    let reader = std.bytes.Reader.new(message[at..start])
+    let length = reader.u32_be()?.to_u64()
+    if length > message.len - start { .None } else { .Some(start + length) }
+}
+
+pub fn envelope(message: [u8], start: u64) -> Option<Envelope> {
+    if start >= message.len { return .None }
+    let header_end = end_of(message, start)?
+    let end = end_of(message, header_end)?
+    .Some(Envelope { header: start + LENGTH, header_end, payload: header_end + LENGTH, end })
+}

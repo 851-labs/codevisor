@@ -8,7 +8,7 @@
 /// Usage: sh packages/blood/scripts/tool.sh without_tests
 namespace tools.without_tests
 
-priv const SOURCE_FOLDERS: [str; 2] = ["apps/client", "packages/blood"]
+priv const SOURCE_FOLDERS: [str; 3] = ["apps/client", "packages/blood", "apps/server-blood"]
 
 /// The files that the copy has, from the root.
 priv fn source_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -16,6 +16,7 @@ priv fn source_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys
     for top in SOURCE_FOLDERS {
         if !std.sys.Fs.exists("$root/$top")? { continue }
         for e in std.fs_ops.walk_dir("$root/$top")? {
+            if top == "apps/server-blood" && !e.path.ends_with(".blood") { continue }
             if !e.is_dir && !e.path.ends_with("_tests.blood") {
                 out.push(tools.common.workspace_path(e.path[root.len() + 1..].clone()))
             }
@@ -73,6 +74,7 @@ pub fn main() -> u8 {
         for (folder, name) in [
             ("packages/blood/a", "a.blood"), ("packages/blood/a", "a_tests.blood"), ("copy/packages/gone", "b.blood")
             ("copy/packages/blood/a", "a.blood")
+            ("apps/server-blood", "package.blood"), ("apps/server-blood", "main.blood")
         ] {
             std.sys.Fs.make_dir_all("$root/$folder")?
             std.sys.write_text("$root/$folder/$name", folder)?
@@ -82,7 +84,11 @@ pub fn main() -> u8 {
             update(root, copy)?
             let entries = std.fs_ops.walk_dir(copy)?
             let held = [tools.common.workspace_path(e.path[copy.len() + 1..].clone()) for e in entries]
-            assert held == ["package.lock", "packages", "packages/blood", "packages/blood/a", "packages/blood/a/a.blood", "workspace.blood"]
+            assert held == [
+                "apps", "apps/server-blood", "apps/server-blood/main.blood", "apps/server-blood/package.blood"
+                "package.lock"
+                "packages", "packages/blood", "packages/blood/a", "packages/blood/a/a.blood", "workspace.blood"
+            ]
             assert is_same("$copy/packages/blood/a/a.blood", "$root/packages/blood/a/a.blood")
         }
     }

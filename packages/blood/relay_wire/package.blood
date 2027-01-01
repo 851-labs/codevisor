@@ -1,0 +1,2 @@
+/// Tool: framing for a batch of relay envelopes over a WebSocket or a direct path.
+Package { name: "relay_wire", caps: [] }

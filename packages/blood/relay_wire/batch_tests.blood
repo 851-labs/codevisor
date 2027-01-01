@@ -1,0 +1,24 @@
+namespace relay_wire
+
+test "a control frame with no payload and a data frame share a message" {
+    let batch = std.bytes.Bytes.new()
+    append(mut batch, "{}", [])
+    append(mut batch, "{}", [255, 0])
+    let expected: Vec<u8> = [0, 0, 0, 2, 123, 125, 0, 0, 0, 0, 0, 0, 0, 2, 123, 125, 0, 0, 0, 2, 255, 0]
+    assert batch.view_of().to_vec() == expected
+    let control = envelope(expected, 0) ?? return assert false
+    assert control.payload == control.end && control.end == 10
+    let data = envelope(expected, control.end) ?? return assert false
+    assert data.end == expected.len()
+    assert expected[data.header..data.header_end].to_vec() == [123u8, 125].to_vec()
+    assert expected[data.payload..data.end].to_vec() == [255u8, 0].to_vec()
+    for i in 0..expected.len() {
+        let at = if i < control.end { 0 } else { control.end }
+        assert envelope(expected[0..i], at) is .None
+    }
+}
+
+test "an oversized prefix cannot request a payload allocation" {
+    assert envelope([255, 255, 255, 255], 0) is .None
+    assert envelope([0, 0, 0, 0, 255, 255, 255, 255], 0) is .None
+}

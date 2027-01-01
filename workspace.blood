@@ -1,4 +1,4 @@
 Workspace {
-    members: ["packages/blood/**", "apps/client", "apps/client/**"]
+    members: ["packages/blood/**", "apps/client", "apps/client/**", "apps/server-blood"]
     toolchain: "0.0.28"
 }

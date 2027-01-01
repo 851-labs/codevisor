@@ -30,6 +30,7 @@ const environment = await environmentFor(command)
 run(["pkg", "fetch"], "ignore")
 if (command === "check") refuseHiddenStates()
 if (command === "programs") await buildPrograms(given)
+else if ((command === "test" || command === "check") && given.length === 0) blood([command, "."])
 else blood([command, ...given])
 
 async function buildPrograms(options) {

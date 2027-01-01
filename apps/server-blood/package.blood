@@ -1,7 +1,7 @@
 Package {
     name: "server"
-    toolchain: "0.0.28"
     deps: [
+        Dep { name: "relay_wire", caps: [] }
         Dep { name: "cbor", source: .Blood, caps: [] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "regex", source: .Blood }
