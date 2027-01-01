@@ -137,3 +137,6 @@ pub fn State.opened_step(s: State, line: LineId) -> Option<RowId> {
     let step = s.rows[row].lines[index]
     if step.open { step.id } else { .None }
 }
+
+/// Whether a person has opened this disclosure.
+pub fn State.step_is_open(s: State, id: RowId) -> bool { s.expanded.lookup(id) ?? false }

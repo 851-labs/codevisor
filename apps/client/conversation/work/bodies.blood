@@ -1,0 +1,112 @@
+/// Only an open disclosure owns a body. Closing it discards the pages and retires its outstanding request.
+namespace client.conversation
+
+struct Reading {
+    line: transcript.RowId
+    source: client.chats.Body
+    progress: Fetch
+}
+enum Fetch {
+    Ask { at: i64, text: str }
+    Loading { id: core.RequestId, text: str }
+    Here(str)
+    Failed(str)
+}
+priv fn body_id(source: client.chats.Body) -> transcript.RowId {
+    row_id(source.item, "body ${source.key} ${source.field} ${source.revision}")
+}
+fn body_step(source: client.chats.Body, bodies: Vec<Reading>) -> transcript.WorkStep {
+    let id = body_id(source)
+    let name = match source.field { "rawInput" => "input", "rawOutput" => "output", _ => source.field.clone() }
+    let step = transcript.WorkStep { id: .Some(id), title: "Show full $name", detail: "Loading…" }
+    for body in bodies {
+        if body.line != id { continue }
+        match body.progress {
+            .Ask { .. } | .Loading { .. } => {}
+            .Here(text) => {
+                step.title = "Show less"
+                step.detail = if text.is_empty() { "No output" } else { text.clone() }
+            }
+            .Failed(reason) => step.detail = "$reason\nReopen to try again."
+        }
+    }
+    move step
+}
+pub fn State.ask_body(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs { client.chats.Bodies } {
+    for body in s.bodies {
+        if body.progress is .Ask { at, .. } {
+            let id = client.chats.Bodies.ask(machine, s.chat, body.source, at)
+            return .Some(.Reading(body.line, id))
+        }
+    }
+    .None
+}
+pub fn State.accepts_body(s: State, id: core.RequestId) -> bool {
+    s.bodies.any({ body => body.progress is .Loading { id: ticket, .. } && ticket == id })
+}
+fn State.reading(mut s: State, line: transcript.RowId, id: core.RequestId) {
+    for body in mut s.bodies {
+        if body.line == line && body.progress is .Ask { .. } {
+            let .Ask { text, .. } = std.mem.replace(mut body.progress, .Loading { id, text: "" }) else { return }
+            body.progress = .Loading { id, text: move text }
+            return
+        }
+    }
+}
+fn State.receive_body(mut s: State, event: client.chats.BodyEvent, now: u64) {
+    let changed: Set<str> = Set.new()
+    for body in mut s.bodies {
+        if !(body.progress is .Loading { id, .. } && id == event.id) { continue }
+        let .Loading { text, .. } = std.mem.replace(mut body.progress, .Failed("")) else { return }
+        match event.answer {
+            .Err(reason) => body.progress = .Failed(reason.message())
+            .Ok(page) => {
+                text.push(page.text)
+                if page.next is .Some(at) {
+                    body.progress = .Ask { at, text: move text }
+                    return
+                }
+                body.progress = .Here(move text)
+            }
+        }
+        let _ = changed.insert(body.source.item.clone())
+        break
+    }
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+
+priv fn find_body(step: client.chats.Step, id: transcript.RowId) -> Option<client.chats.Body> {
+    for source in step.bodies { if body_id(source) == id { return .Some(source.clone()) } }
+    for child in step.children {
+        if find_body(child, id) is .Some(source) { return .Some(source.clone()) }
+    }
+    .None
+}
+
+fn State.open_body(mut s: State, id: transcript.RowId) {
+    for item in s.known.items {
+        let .Turn(turn) = item else { continue }
+        for part in turn.parts {
+            if part is .Did(step) && find_body(step, id) is .Some(source) {
+                s.bodies.push(Reading { line: id, source: source.clone(), progress: .Ask { at: 0, text: "" } })
+                return
+            }
+        }
+    }
+}
+/// Closing a parent also releases any open children.
+fn State.drop_hidden(mut s: State, now: u64) {
+    if s.bodies.is_empty() { return }
+    let visible = s.transcript.visible_ids()
+    let changed: Set<str> = Set.new()
+    let i = s.bodies.len()
+    while i > 0 {
+        i -= 1
+        let id = s.bodies[i].line
+        if visible.contains(id) && s.transcript.step_is_open(id) { continue }
+        s.transcript.set_expanded(id, false)
+        let _ = changed.insert(s.bodies[i].source.item.clone())
+        let _ = s.bodies.try_remove(i)
+    }
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}

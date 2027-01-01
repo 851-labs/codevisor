@@ -323,3 +323,24 @@ test "the work and the command have independent disclosures" {
         assert !d.page.state.transcript.visible_ids().contains(row_id("result", "tool command"))
     }
 }
+
+test "only expanding full output fetches pages and closing the parent releases them" {
+    provide { client.samples.Chats, client.samples.Bodies } {
+        let d = open_chat("cache-prompt-prefixes-between-runs-chat")
+        let machine = client.workspaces.MachineId { text: "laptop" }
+        d.press_with_keyboard("Ran cache tests")
+        d.advance_ms(500)
+        assert d.page.state.ask_body(machine) is .None
+        d.press_with_keyboard("Show full output")
+        for _ in 0..2 {
+            let .Some(m) = d.page.state.ask_body(machine) else { assert false; return }
+            d.send_msg(m)
+            for e in move client.chats.Bodies.take_events() { d.send_msg(.Body(move e)) }
+            d.advance_ms(500)
+        }
+        assert d.page.state.bodies[0].progress is .Here(text) && text.starts_with("Cache miss. Expected")
+        d.click("Ran cache tests · Failed · Exit 1")
+        d.advance_ms(500)
+        assert d.page.state.bodies.is_empty()
+    }
+}

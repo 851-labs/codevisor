@@ -1,0 +1,17 @@
+/// A single page of a long message or tool result. The pane owns it while the disclosure is open.
+namespace client.chats
+
+pub service Bodies {
+    fn ask(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, body: Body, at: i64) -> core.RequestId
+    fn take_events() -> Vec<BodyEvent>
+}
+pub struct BodyEvent { pub id: core.RequestId, pub answer: Result<BodyPage, BodyFailure> }
+pub struct BodyPage { pub text: str, pub next: Option<i64> }
+pub enum BodyFailure { Request(api.Failure), Changed, OutOfOrder }
+pub fn BodyFailure.message(f: BodyFailure) -> str {
+    match f {
+        .Request(e) => e.message()
+        .Changed => "The content changed."
+        .OutOfOrder => "The machine sent a page out of order."
+    }
+}
