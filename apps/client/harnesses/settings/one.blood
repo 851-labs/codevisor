@@ -66,6 +66,7 @@ priv fn Known.standing_on(k: Known, m: client.workspaces.Machine, id: str) -> St
         let is_known = load.value() is .Some(_)
         return Standing { status: if is_known { .Words("Can’t run there") } else { .Busy(LOOKING_THERE) } }
     }
+    if k.harnesses.pausing(m.id, id) { return Standing { status: .Busy(WAITING_FOR_CHATS) } }
     if k.work_on(m.id, one) is .Some(work) { return Standing { status: .Busy(work_words(work)) } }
     if k.harnesses.deed_on(m.id, id) is .Some((deed, .Failed(why))) {
         return Standing { state: .Failed { reason: why.message(), again: .Some(.Act(.Begin(there(m.id, id, deed)))) } }
@@ -107,16 +108,18 @@ priv fn failed_words(work: client.harnesses.Work, reason: str) -> str {
     }
 }
 priv fn Known.installed(
-    k: Known, machine: client.workspaces.MachineId, one: client.harnesses.Harness, version: str, update: Option<str>
+    k: Known, machine: client.workspaces.MachineId, one: client.harnesses.Harness, version: str
+    update: client.harnesses.VersionCheck
 ) -> Standing {
     let out = Standing { detail: if version.is_empty() { "Version unknown" } else { "Version $version" } }
-    if update is .Some(newer) {
+    if update is .Unknown { out.detail = "${out.detail}. Couldn’t verify the latest version." }
+    if update is .Available(newer) {
         out.detail = "${out.detail}. Version $newer is available."
         out.buttons.push(.new("Update", .Act(.Begin(there(machine, one.id, .Update)))))
     }
     else { out.buttons.push(.new("Check for Updates", .Act(.Begin(there(machine, one.id, .CheckUpdates))))) }
     if !one.origin.is_empty() { out.detail = "${out.detail} · ${one.origin}" }
-    if one.id == "pi" || one.id == "opencode" { return out }
+    if (one.id == "pi" || one.id == "opencode") && !(one.sign_in is .Unclear(_)) { return out }
     let sign_in = client.harnesses.Act.SignIn {
         machine: machine.clone(), harness: one.id.clone(), account: first_account(one)
     }

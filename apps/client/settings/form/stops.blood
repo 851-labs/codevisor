@@ -104,6 +104,9 @@ priv fn State.add_row_stops<M>(
     let end = at.child("all").child("row").child("line").child("trailing").child("end").child("control")
     let under = at.child("all").child("under")
     if !r.is_off() {
+        if r.title_action is .Some(button) && button.is_enabled {
+            out.push(Stop { id: kit.hit_id(at.child("label")), line })
+        }
         match r.control {
             .Choice { options, selected, picker: .Segments, .. } => {
                 let index = options.find_index({ o => o.id == selected }) ?? 0

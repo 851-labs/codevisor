@@ -8,15 +8,12 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
         if !k.listed(id) {
             others.push(k.offered(id, name))
         } else {
-            own.push(
-                client.settings.rows.Row.open(id, name, k.summary(id), Msg.Show(.Some(id.clone())))
-                    .with_symbol(client.icons.for_harness(id)).found_by("harness agent cli")
-            )
+            k.add_group(id, name, mut own)
         }
     }
     let sections: Vec<client.settings.rows.Section<Msg>> = []
     if !own.is_empty() {
-        sections.push(client.settings.rows.Section.new("Installed", move own).counts_for(.Account))
+        sections.push(client.settings.rows.Section.new("", move own))
     }
     let scan = client.settings.rows.Button.new("Look Again", Msg.Act(.Rescan))
     let problems: Vec<client.settings.rows.Row<Msg>> = []
@@ -35,18 +32,30 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
         }
     }
     sections.push(client.settings.rows.Section.new("", move problems).with_buttons([move scan]))
+    let until_then = "What you change here happens there once it is back."
+    let silent = client.settings.waiting.silent(k.harnesses.machines, k.machines, until_then, Msg.Act(.Look(.None)))
+    for note in silent {
+        let offline: Vec<client.settings.rows.Row<Msg>> = []
+        let row = client.settings.rows.Row.value<Msg>(note.id, note.title, "")
+        if note.button is .Some(button) { row = client.settings.rows.Row.button(note.id, note.title, button.clone()) }
+        row.detail = note.text.clone()
+        offline.push(move row)
+        sections.push(client.settings.rows.Section.new("", move offline))
+    }
     if !others.is_empty() {
         sections.push(
             client.settings.rows.Section.new("More Harnesses", move others).counts_for(.Account)
                 .noted("Codevisor installs what you add on all your machines.")
         )
     }
-    let until_then = "What you change here happens there once it is back."
-    let silent = client.settings.waiting.silent(k.harnesses.machines, k.machines, until_then, Msg.Act(.Look(.None)))
-    client.settings.rows.Page { notices: move silent, ..client.settings.rows.Page.new(move sections) }
+    let add = Msg.Act(.Inspect(.Add))
+    client.settings.rows.Page {
+        add: .Some(.new("Add Harness", move add)), row_height: .Some(53.0)
+        ..client.settings.rows.Page.new(move sections)
+    }
 }
 /// One that can be added.
-priv fn Known.offered(k: Known, id: str, name: str) -> client.settings.rows.Row<Msg> {
+fn Known.offered(k: Known, id: str, name: str) -> client.settings.rows.Row<Msg> {
     client.settings.rows.Row.button(id, name, .new("Add", want(id, name, .On)))
         .with_symbol(client.icons.for_harness(id)).found_by("harness agent cli install")
         .in_state(k.choice_state(id, name))
@@ -69,6 +78,10 @@ fn Known.summary(k: Known, id: str) -> client.settings.rows.Status {
     let ready = 0u64
     for m in k.machines {
         let .Some(one) = k.harnesses.on_machine(m.id, id) else { continue }
+        if !(m.reach is .Online(_)) || k.harnesses.machines.load_of(m.id) is .Some(load) && load.problem() is .Some(_) {
+            continue
+        }
+        if k.harnesses.pausing(m.id, id) { return .Busy(WAITING_FOR_CHATS) }
         if k.work_on(m.id, one) is .Some(work) {
             busy = work_words(work)
             continue
@@ -81,7 +94,7 @@ fn Known.summary(k: Known, id: str) -> client.settings.rows.Status {
                 waiting.push(m.name.clone())
             }
         }
-        if one.program is .Installed { update: .Some(_), .. } { has_update = true }
+        if one.program is .Installed { update: .Available(_), .. } { has_update = true }
     }
     if !waiting.is_empty() {
         let words = match need {
@@ -93,7 +106,7 @@ fn Known.summary(k: Known, id: str) -> client.settings.rows.Status {
     }
     if !busy.is_empty() { return .Busy(busy) }
     if has_update { return .Words("Update available") }
-    if ready > 0 { .Done("Ready") } else { .Quiet }
+    if ready > 0 { .Done("Ready") } else { .Offline("Offline") }
 }
 /// What is being done with the program on a machine: what the machine says, or what was asked for a moment ago.
 fn Known.work_on(

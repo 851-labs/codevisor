@@ -1,0 +1,70 @@
+namespace client.harnesses.settings
+
+pub fn sheet(k: Known) -> Option<client.settings.rows.Sheet<Msg>> {
+    match k.harnesses.inspection {
+        .Closed => .None
+        .Add => {
+            let options: Vec<client.settings.rows.Row<Msg>> = []
+            for (id, name) in k.harnesses.all() {
+                if !k.listed(id) { options.push(k.offered(id, name)) }
+            }
+            if options.is_empty() { options.push(.value("empty", "All available harnesses have been added.", "")) }
+            .Some(panel("add harness", "Add Harness", 470.0, 198.0, move options))
+        }
+        .Details(id) => {
+            let one = k.harnesses.any_of(id)?
+            let rows: Vec<client.settings.rows.Row<Msg>> = []
+            rows.push(client.settings.rows.Row.value<Msg>("source", "Built-in harness", "")
+                .with_symbol(client.icons.for_harness(id)))
+            if one.program is .Installed { version, update } {
+                rows.push(.value("version", "Version", if version.is_empty() { "Unknown" } else { version.clone() }))
+                if update is .Available(newer) {
+                    rows.push(.button("update", "Version $newer is available", .new("Manage…", .Show(.Some(id.clone())))))
+                } else if update is .Current {
+                    rows.push(client.settings.rows.Row.value<Msg>("current", "Up to date", "").with_icon(.Done))
+                } else {
+                    let why = if update is .Unknown { "Couldn’t verify the latest version" } else { "Not checked" }
+                    rows.push(.button("check", why, .new("Manage…", .Show(.Some(id.clone())))))
+                }
+            } else {
+                rows.push(.button("action", "Check the installation", .new("Manage…", .Show(.Some(id.clone())))))
+            }
+            if !one.origin.is_empty() { rows.push(.value("via", "Installed via", one.origin.clone())) }
+            if !one.binary.is_empty() {
+                rows.push(.new("path", "Binary", .Copyable {
+                    display: one.binary.clone(), value: one.binary.clone(), label: "Copy Binary Path"
+                }))
+            }
+            .Some(panel("about $id", one.name, 470.0, 198.0, move rows))
+        }
+        .Accounts(id, machine) => {
+            let m = k.machines.find({ item => item.id == machine })?
+            let one = k.harnesses.on_machine(machine, id)?
+            let rows: Vec<client.settings.rows.Row<Msg>> = []
+            for a in one.accounts {
+                let row = k.account_row(a, one, m, .Sheet)
+                row.detail = if a.sign_in is .Expired { "Sign-in expired" } else { "" }
+                row.lead = if a.is_used { .Symbol(client.icons.Icon.Done.symbol()) }
+                    else { .Symbol(client.icons.Icon.Person.symbol()) }
+                rows.push(move row)
+            }
+            if one.capacity is .Several && !one.methods.is_empty() {
+                let add = Msg.Act(.SignIn { machine: machine.clone(), harness: id.clone(), account: .None })
+                rows.push(client.settings.rows.Row.open("add", "Add Account", .Quiet, move add).with_icon(.Add))
+            }
+            if rows.is_empty() { rows.push(.button("manage", one.name, .new("Manage…", .Show(.Some(id.clone()))))) }
+            .Some(panel("accounts $id", "${one.name} Accounts", 560.0, 338.0, move rows))
+        }
+    }
+}
+priv fn panel(
+    id: str, title: str, width: f32, minimum: f32, move rows: Vec<client.settings.rows.Row<Msg>>
+) -> client.settings.rows.Sheet<Msg> {
+    let close = Msg.Act(.Inspect(.Closed))
+    let look = kit.Dialog { title: title.clone(), header: .Form, w: width, confirm_title: "Done", cancel_title: "" }
+    let page = client.settings.rows.Page.new([client.settings.rows.Section.new("", move rows)])
+    page.row_height = .Some(if width == 560.0 { 49.0 } else { 46.0 })
+    client.settings.rows.Sheet {
+        id: id.clone(), look, minimum_body: minimum, page, confirm: close.clone(), cancel: move close
+    }
+}

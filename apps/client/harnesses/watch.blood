@@ -1,5 +1,13 @@
 namespace client.harnesses
 
+@derive(Eq) pub enum Run { Other, Pausing(Vec<str>) }
+
+pub fn Harnesses.pausing(h: Harnesses, machine: client.workspaces.MachineId, id: str) -> bool {
+    if h.runs.load_of(machine) is .Some(load) && load.problem() is .None
+        && load.value() is .Some(.Pausing(ids)) { return ids.any({ name => name == id }) }
+    false
+}
+
 enum Watch { Idle, Scheduled }
 
 /// One timer per window. Poll only machines in a transition. A delayed tick cannot repeat a command.
@@ -15,6 +23,8 @@ pub fn Harnesses.schedule(mut h: Harnesses) -> bool {
 }
 priv fn Harnesses.waiting_on(h: Harnesses, machine: client.workspaces.MachineId) -> bool {
     if h.sign_ins.any({ r => r.machine == machine && r.stage is .Open(_, _, _) }) { return true }
+    if h.runs.load_of(machine) is .Some(load) && load.problem() is .None
+        && load.value() is .Some(.Pausing(_)) { return true }
     let .Some(all) = h.machines.of(machine) else { return false }
     all.any({ a => a.program is .Working(_) || a.sign_in is .Checking })
 }
@@ -28,5 +38,8 @@ fn Harnesses.poll(mut h: Harnesses) {
         }
     }
     let ids = [m.id.clone() for m in h.machines.each() if h.waiting_on(m.id)]
-    for id in ids { h.machines.want(.Some(id.clone())) }
+    for id in ids {
+        h.machines.want(.Some(id.clone()))
+        if h.runs.of(id) is .Some(.Pausing(_)) { h.runs.want(.Some(id.clone())) }
+    }
 }
