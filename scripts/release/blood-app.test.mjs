@@ -14,7 +14,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { bundleApp } from "./blood-app/bundle.mjs"
+import { bundleApp, clientLibraries } from "./blood-app/bundle.mjs"
 import { signApp, unsignedPrograms } from "./blood-app/sign.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
@@ -136,3 +136,19 @@ test(
     assert.ok(calls[4].startsWith("--verify "))
   }
 )
+
+test("a real rehearsal client requires both libraries in its own folder", (t) => {
+  assert.deepEqual(clientLibraries(undefined), [])
+  const root = mkdtempSync(join(tmpdir(), "blood-client-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const program = join(root, "client")
+  writeFileSync(program, "client")
+  const expected = libraries.map((name) => join(root, name))
+  for (const file of expected) writeFileSync(file, "library")
+  assert.deepEqual(clientLibraries(program), expected)
+  for (const file of expected) {
+    rmSync(file)
+    assert.throws(() => clientLibraries(program), { message: `Missing client library: ${file}` })
+    writeFileSync(file, "library")
+  }
+})

@@ -1,6 +1,6 @@
 import { join } from "node:path"
 
-import { bundleApp } from "../../../scripts/release/blood-app/bundle.mjs"
+import { bundleApp, clientLibraries } from "../../../scripts/release/blood-app/bundle.mjs"
 import { designatedRequirement, signApp } from "../../../scripts/release/blood-app/sign.mjs"
 
 const [published, programs, folder, publicKey, bloodServer] = process.argv.slice(2)
@@ -17,6 +17,7 @@ const resources = join(published, "Contents/Resources")
 bundleApp({
   folder,
   program: REAL_CLIENT ?? join(programs, "standin"),
+  libraries: clientLibraries(REAL_CLIENT),
   updater: join(programs, "codevisor-update"),
   icons: resources,
   server: bloodServer ?? join(resources, "server"),
