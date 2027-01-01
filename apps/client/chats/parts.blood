@@ -11,7 +11,9 @@ namespace client.chats
     pub field: str
     pub revision: i64
     pub bytes: i64
+    pub location: BodyLocation = .Pages
 }
+@derive(Eq, Show) pub enum BodyLocation { Pages, Details }
 @derive(Eq, Show) pub struct Step {
     pub id: str
     pub title: str
