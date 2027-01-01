@@ -204,12 +204,12 @@ priv fn State.on_content(
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
+        .Some(.NewTab) => {
+            s.open_tab()
+            s.enter(mut cmds)
+        }
         .Some(.OpenFile(path)) => {
-            if kit.markdown.source_lines(path) is .Some(lines) {
-                s.open_file(path[..lines.path_end].clone(), false)
-                let index = s.tabs[s.selected].focused_leaf()
-                s.tabs[s.selected].leaves[index].content.show_lines(lines)
-            } else { s.open_file(path, false) }
+            s.open_link(path, mut cmds)
             s.enter(mut cmds)
         }
         .None => if before == edited { return .None }
@@ -306,7 +306,9 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
                 } else { l.content.accepts(e) }
             }) is .Some(i) {
                 let event = events.remove(i) catch { std.NotFound => continue }
-                let msg: client.contents.Msg = if l.content is .Side(_) {
+                let msg: client.contents.Msg = if l.content is .Editor(_) && event is .Browser(answer) {
+                    .Editor(.Browser(answer))
+                } else if l.content is .Side(_) {
                     match move event {
                         .Upload(e) => .Side(.Compose(.Uploaded(move e)))
                         .Model(e) => .Side(.Compose(.Model(move e)))
@@ -361,7 +363,7 @@ fn State.remember(mut s: State, move content: client.contents.State) {
     }
 }
 
-priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let t = s.tabs[s.selected]
     let pane = t.leaves[t.focused_leaf()].pane
     let tab = t.id.text.clone()

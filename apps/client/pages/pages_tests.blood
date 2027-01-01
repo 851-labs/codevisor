@@ -512,3 +512,16 @@ test "opening an editor in the other split focuses that leaf without opening a s
     s.open_file("notes.md", true)
     assert s.tabs.len() == count && s.selected_id() == tab && s.tabs[s.selected].panes.focused() == editor
 }
+
+test "file links reuse a split by path and literal fragments from the tree remain filenames" {
+    let s = workspace()
+    let c = ui.Cmds.new<Msg>()
+    s.open_file("one.md", true)
+    let i = s.selected
+    let pane = s.tabs[i].panes.focused()
+    let _ = s.run(.SplitRight, mut c)
+    s.open_link("one.md#L2-L4", mut c)
+    assert s.selected == i && s.tabs[i].panes.focused() == pane
+    s.open_file("one.md#L2", true)
+    assert s.selected != i
+}
