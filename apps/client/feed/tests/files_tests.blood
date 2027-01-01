@@ -141,7 +141,7 @@ test "a large file says how much of it has gone up, in the sheet and under the p
         assert d.shows("${client.samples.UNANSWERED}.png, 42% uploaded")
         d.key(.Enter, ui.Mods {})
         rest(mut d)
-        assert d.says("Sending… 42%")
+        assert d.says("Sending, 42%")
     }
 }
 test "pictures are still there after the next start, in a draft and in a post that no machine has" {

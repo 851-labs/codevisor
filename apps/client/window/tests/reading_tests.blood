@@ -43,7 +43,8 @@ priv fn open_chat(mut d: kit.testing.TestWindow<Page, Msg>) {
     let page = d.page.state.pages[i].id().to_owned()
     for m in move d.page.state.pages[i].deliver(mut events) { d.send_msg(.Page(page.clone(), move m)) }
 }
-priv fn look(mut d: kit.testing.TestWindow<Page, Msg>, id: WindowId, has_keyboard: bool) -> u64 {
+/// As after each turn of the loop: the person is at this window, or isn't.
+fn look(mut d: kit.testing.TestWindow<Page, Msg>, id: WindowId, has_keyboard: bool) -> u64 {
     let all = d.page.state.look(id, has_keyboard)
     let count = all.len()
     for m in all { d.send_msg(m) }
