@@ -56,7 +56,7 @@ priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.C
         api.testing.Server.answer(.Post, "/v1/harnesses/codex/update", "{}")
         scope {
             let work = fork { run_worker(worker_end) }
-            client.updates.Updates.follow([studio(.Online)], "stable")
+            client.updates.Updates.follow([studio(.Online(.Relay))], "stable")
             let found = wait_for("2 updates available | Mac Studio: Codevisor 1.0 → 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
 
             client.updates.Updates.run(.Update(target(.Codevisor)))
@@ -110,7 +110,7 @@ priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.C
             "{\"run\":$AT_REST,\"server\":{\"accepted\":true,\"targetVersion\":\"1.1\"}}")
         scope {
             let work = fork { run_worker(worker_end) }
-            client.updates.Updates.follow([studio(.Online)], "stable")
+            client.updates.Updates.follow([studio(.Online(.Relay))], "stable")
             let _ = wait_for("2 updates available | Mac Studio: Codevisor 1.0 → 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
             client.updates.Updates.run(.UpdateAll)
             let begun = wait_for("Updating… | Mac Studio: Codevisor Updating… | Mac Studio: Codex 0.40.0 → 0.41.0")
@@ -118,7 +118,7 @@ priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.C
             api.testing.Server.answer(.Get, "/v1/health", health_json("1.1"))
             api.testing.Server.answer(.Get, "/v1/harnesses", "[]")
             let done = wait_for("Everything is up to date | Mac Studio: Codevisor 1.1")
-            client.updates.Updates.follow([studio(.Offline { reason: "It’s asleep" })], "stable")
+            client.updates.Updates.follow([studio(.Offline { reason: "It’s asleep", last_seen: .None })], "stable")
             client.updates.Updates.run(.Check)
             let away = wait_for("Everything is up to date | Mac Studio: Codevisor 1.1")
             std.tasks.Task.cancel(move work)

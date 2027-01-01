@@ -55,7 +55,9 @@ fn State.move_menu(s: State, key: str, mut menu: ui.Menu<Msg>) {
 test "the proposed position uses the visible gap and the revision supplied by the machine" {
     let machine = client.workspaces.MachineId { text: "m" }
     let known = client.workspaces.Snapshot {
-        machines: [client.workspaces.Machine { id: machine.clone(), name: "Desktop", kind: .Server, reach: .Online }]
+        machines: [client.workspaces.Machine {
+            id: machine.clone(), name: "Desktop", kind: .Server, reach: .Online(.Relay)
+        }]
     }
     for i in 1..4 {
         known.workspaces.push(client.workspaces.Workspace {
@@ -155,7 +157,7 @@ test "machine headings move with their children and project order stays independ
     for key in ["a", "b"] {
         let machine = client.workspaces.MachineId { text: key.clone() }
         known.machines.push(client.workspaces.Machine {
-            id: machine.clone(), name: key.clone(), kind: .Server, reach: .Online
+            id: machine.clone(), name: key.clone(), kind: .Server, reach: .Online(.Relay)
         })
         known.workspaces.push(client.workspaces.Workspace {
             id: client.workspaces.WorkspaceId { text: key.clone() }, title: key.clone(), machine: machine.clone()

@@ -36,11 +36,11 @@ test "restore keeps the last bot from an offline machine and omits other empty m
         machines: [
             client.workspaces.Machine {
                 id: client.workspaces.MachineId { text: "a" }, name: "Studio", kind: .MacStudio
-                reach: .Offline { reason: "Disconnected" }
+                reach: .Offline { reason: "Disconnected", last_seen: .None }
             }
             client.workspaces.Machine {
                 id: client.workspaces.MachineId { text: "b" }, name: "Laptop", kind: .Laptop
-                reach: .Offline { reason: "Disconnected" }
+                reach: .Offline { reason: "Disconnected", last_seen: .None }
             }
         ]
     }

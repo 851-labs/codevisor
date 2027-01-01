@@ -279,8 +279,8 @@ fn State.machines_to_ask_again(
         .Machines(machines) => {
             let back: Vec<client.workspaces.MachineId> = []
             for m in machines {
-                let was_away = s.known.machine(m.id) is .Some(old) && !(old.reach is .Online)
-                if was_away && m.reach is .Online { back.push(m.id.clone()) }
+                let was_away = s.known.machine(m.id) is .Some(old) && !(old.reach is .Online(_))
+                if was_away && m.reach is .Online(_) { back.push(m.id.clone()) }
             }
             back
         }

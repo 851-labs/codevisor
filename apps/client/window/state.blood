@@ -250,7 +250,7 @@ pub fn State.desktop_link(mut s: State) -> Option<Msg> needs { client.workspaces
         s.shell.requested = .None
         return .Some(move m)
     }
-    if s.known.machines.all({ m => m.reach is .Online }) { s.shell.requested = .None }
+    if s.known.machines.all({ m => m.reach is .Online(_) }) { s.shell.requested = .None }
     .None
 }
 

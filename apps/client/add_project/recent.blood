@@ -32,7 +32,7 @@ fn State.handle(
             for machine in known.machines {
                 menu.item(machine.name, .Host(machine.id.clone()))
                 menu.checked(machine.id == host)
-                menu.enabled(machine.reach is .Online)
+                menu.enabled(machine.reach is .Online(_))
             }
             c.pop_up(move menu)
             return .None
@@ -77,7 +77,7 @@ fn recent_sheet(
     status: Refresh, w: f32, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let name = if known.machine(host) is .Some(m) { m.name.clone() } else { "Machine" }
-    let ready = known.machine(host) is .Some(machine) && machine.reach is .Online
+    let ready = known.machine(host) is .Some(machine) && machine.reach is .Online(_)
     let enabled = ready && !(status is .Picking(_))
     v.key(.Escape, ui.Mods {}, .Cancel)
     v.col("project", ui.Box { w: .Fixed(w), h: .Hug, gap: 12.0 }) { mut v =>

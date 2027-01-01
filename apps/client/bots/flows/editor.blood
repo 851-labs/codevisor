@@ -57,7 +57,7 @@ pub fn State.new_bot(mut s: State, known: client.workspaces.Snapshot) {
     s.begin(.New)
     if !(s.editor is .Target) { return }
     for m in known.machines {
-        if m.reach is .Online { s.target(m.id); return }
+        if m.reach is .Online(_) { s.target(m.id); return }
     }
 }
 priv fn State.target(mut s: State, machine: client.workspaces.MachineId) {

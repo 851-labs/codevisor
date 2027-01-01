@@ -259,8 +259,8 @@ fn Orchard.roster(s: Orchard) -> client.workspaces.MachineUpdate {
         if !(m.visibility is .Published) { continue }
         let box = s.account.instances.find({ box => box.id == m.id }) ?? continue
         let (name, reach) = match box.power {
-            .Running => ("Orchard · Linux", client.workspaces.Reach.Online)
-            .Paused => ("Paused · Send to wake", client.workspaces.Reach.Online)
+            .Running => ("Orchard · Linux", client.workspaces.Reach.Online(.Relay))
+            .Paused => ("Paused · Send to wake", client.workspaces.Reach.Online(.Relay))
             .Waking => ("Waking sandbox…", client.workspaces.Reach.Connecting)
         }
         all.push(machine(m.id, name, .Sandbox, reach))

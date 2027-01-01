@@ -41,7 +41,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     s.phone_news(mut out)
     if s.history.alert_link is .Directory(target, from) {
         if s.destination() != from || s.settings is .Some(_) || !s.controls_workspace()
-            || !(s.known.machine(target.machine) is .Some(m) && m.reach is .Online) {
+            || !(s.known.machine(target.machine) is .Some(m) && m.reach is .Online(_)) {
             s.history.alert_link = .Idle
         } else if !s.bots.loading_directory(target.machine) {
             out.push(.OpenAlert(target.clone()))
@@ -202,7 +202,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         if !shows && !s.pages[i].pending_content() { continue }
         let space = s.known.workspace(s.pages[i].id()) ?? continue
         if shows && !s.inspector.reading() && !(s.panes.placement(.Inspector) is .Hidden)
-            && s.known.machine(space.machine) is .Some(host) && host.reach is .Online {
+            && s.known.machine(space.machine) is .Some(host) && host.reach is .Online(_) {
             if s.desktop is .None && s.inspector.poll_desktop(host) {
                 out.push(.Inspector(.Desktop(.Changed)))
             }
@@ -266,8 +266,8 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.bots.hear(update, s.known, now)
         if update is .Machines(machines) {
             for machine in machines {
-                if !(machine.reach is .Online) { continue }
-                if s.known.machine(machine.id) is .Some(old) && old.reach is .Online { continue }
+                if !(machine.reach is .Online(_)) { continue }
+                if s.known.machine(machine.id) is .Some(old) && old.reach is .Online(_) { continue }
                 s.recover(machine.id, .Reconnected)
             }
         }

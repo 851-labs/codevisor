@@ -67,7 +67,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .Profiles(id) => s.profiles = .Loading(id)
         .Setup => if s.target is .Missing(source) && s.machine is .Some(machine)
-            && known.machine(source.machine) is .Some(m) && m.reach is .Online {
+            && known.machine(source.machine) is .Some(m) && m.reach is .Online(_) {
             return .Some(.Setup(machine.clone(), source.clone()))
         }
         .Saving(i, id) => if s.choices[i].save is .Changed(before, to) {
@@ -155,7 +155,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             if s.progress is .Building(_, _, id) { c.after(std.time.millis(350), .CheckTree(id.clone())) }
         }
         .Resume(request) => if s.progress is .Disconnected(_, _, active) && active == request {
-            if s.host(known) is .Some(host) && host.reach is .Online { s.resume(request) }
+            if s.host(known) is .Some(host) && host.reach is .Online(_) { s.resume(request) }
             else { c.after(std.time.millis(1500), .Resume(request)) }
         }
         .CheckTree(id) => if s.progress is .Building(text, project, active) && active == id {

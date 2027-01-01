@@ -27,7 +27,7 @@ enum Begun { Waiting, Refused(str) }
 /// Chats that wait only for a harness can go on with the version that they have.
 enum Pause { OfAll, OfHarnesses }
 
-fn Host.is_online(h: Host) -> bool { h.machine.reach is .Online | .CatchingUp }
+fn Host.is_online(h: Host) -> bool { h.machine.reach is .Online(_) | .CatchingUp }
 priv fn Host.begun_with(h: Host, harness: str) -> Option<view Begun> {
     let i = h.begun.find_index({ one => one.0 == harness }) ?? return .None
     .Some(h.begun[i].1)

@@ -13,8 +13,8 @@ priv fn codex(wanted: Wanted) -> Harness {
 priv fn known() -> Harnesses {
     let h = Harnesses.new()
     h.follow([
-        client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Online }
-        client.workspaces.Machine { id: on("b"), name: "B", kind: .Server, reach: .Online }
+        client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Online(.Relay) }
+        client.workspaces.Machine { id: on("b"), name: "B", kind: .Server, reach: .Online(.Relay) }
     ])
     h.machines.want(.None)
     for (name, n) in [("a", 1u64), ("b", 2)] {
@@ -41,7 +41,7 @@ test "what the person chose counts at once, and stays there when it couldn't be 
 test "a machine that goes away takes its harnesses and its sign-in with it, and the others stay" {
     let h = known()
     h.run(.SignIn { machine: on("b"), harness: "codex", account: .None })
-    h.follow([client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Online }])
+    h.follow([client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Online(.Relay) }])
     assert h.sign_in_of(on("b"), "codex") is .None && h.on_machine(on("b"), "codex") is .None
     assert h.on_machine(on("a"), "codex") is .Some(_)
 }

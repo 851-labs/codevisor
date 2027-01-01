@@ -24,7 +24,7 @@ priv fn Page.footer<T>(
     }
 }
 fn Gallery.draw(g: Gallery, section: Section, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let online = of.machine is .Some(host) && host.reach is .Online
+    let online = of.machine is .Some(host) && host.reach is .Online(_)
     if !online {
         let saved = if section is .Links { g.links.items() is .Some(items) && !items.is_empty() }
             else { g.media.items() is .Some(items) && !items.is_empty() }

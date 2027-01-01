@@ -21,9 +21,16 @@ namespace client.connection
     pub name: str
     pub kind: client.workspaces.MachineKind
     pub place: Place
+    pub sandbox: Option<client.workspaces.SandboxOrigin> = .None
+}
+fn Server.route(s: Server) -> client.workspaces.Route {
+    match s.place { .Folder(_) => .ThisComputer, .At(_) => .Direct }
 }
 fn Server.machine(s: Server) -> client.workspaces.Machine {
-    client.workspaces.Machine { id: s.id.clone(), name: s.name.clone(), kind: s.kind, reach: .Connecting }
+    client.workspaces.Machine {
+        id: s.id.clone(), name: s.name.clone(), kind: s.kind, reach: .Connecting
+        sandbox: s.sandbox.clone()
+    }
 }
 priv const PORT_FILE: str = "server-port.json"
 @derive(std.Json) priv struct PortRecord { port: u16 }

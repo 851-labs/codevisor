@@ -92,7 +92,7 @@ enum Footer { Hidden, Syncing, Offline, Available(u64) }
 fn footer(known: client.workspaces.Snapshot) -> Footer {
     if known.updates > 0 { return .Available(known.updates) }
     if known.machines.any({ m => m.reach is .Connecting | .CatchingUp }) { return .Syncing }
-    if !known.machines.is_empty() && !known.machines.any({ m => m.reach is .Online }) { return .Offline }
+    if !known.machines.is_empty() && !known.machines.any({ m => m.reach is .Online(_) }) { return .Offline }
     .Hidden
 }
 fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {

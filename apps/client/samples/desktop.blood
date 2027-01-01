@@ -240,7 +240,7 @@ pub layer Preview: client.computer.Preview {
 }
 
 pub fn add_computer_setup(mut known: client.workspaces.Snapshot) {
-    known.machines.push(machine("local", "Test Mac", .MacStudio, .Online))
+    known.machines.push(machine("local", "Test Mac", .MacStudio, .Online(.Relay)))
     known.workspaces.push(workspace("local", "emojis", "Review the palette", .Question))
 }
 fn setup_chat() -> client.chats.Chat {

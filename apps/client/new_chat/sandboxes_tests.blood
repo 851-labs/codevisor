@@ -29,7 +29,7 @@ test "a relocated chat waits for one online sandbox and never resends its prompt
         known.machines[0].kind = .Sandbox
         known.machines[0].reach = .Connecting
         assert s.ask(known, true) is .None
-        known.machines[0].reach = .Online
+        known.machines[0].reach = .Online(.Relay)
         let other = w.clone()
         other.id.text = "other"
         known.workspaces.push(move other)

@@ -125,7 +125,7 @@ priv fn wait_for(
                     s.workspaces.len() == 1 && s.workspaces[0].attention() is .Question
                 })
                 let again = wait_for(mut known, { s =>
-                    s.workspaces.len() == 1 && s.workspaces[0].title == "Second" && s.machines[0].reach is .Online
+                    s.workspaces.len() == 1 && s.workspaces[0].title == "Second" && s.machines[0].reach is .Online(_)
                         && s.machines[0].desktop is .Mac
                 })
                 client.workspaces.MachineService.remember_bots(
@@ -176,7 +176,8 @@ priv fn wait_for(
                 let work = fork { run_worker(worker_end, servers, "") }
                 let is_unread = wait_for(mut known, { s =>
                     // By then it follows the events, so what comes next is about reading.
-                    s.workspaces.len() == 1 && s.workspaces[0].attention() is .Unread && s.machines[0].reach is .Online
+                    s.workspaces.len() == 1 && s.workspaces[0].attention() is .Unread
+                        && s.machines[0].reach is .Online(_)
                 })
                 client.workspaces.MachineService.look_at([client.workspaces.ChatPlace {
                     machine: machine.clone(), chat: client.workspaces.ChatId { text: "a" }
@@ -358,4 +359,15 @@ priv const PEERS: str = r#"{"machines":[
         let _ = std.sync.Mutex.into_inner(move roster)
         let _ = std.sync.Mutex.into_inner(move replies)
     }
+}
+
+test "a sandbox carries its owner through the first connecting snapshot" {
+    let server = Server {
+        id: client.workspaces.MachineId { text: "guest" }, name: "Box", kind: .Sandbox
+        place: .At(api.Address { url: "sample" })
+        sandbox: .Some(client.workspaces.SandboxOrigin { provider: "trial", owner: "host" })
+    }
+    let machine = server.machine()
+    assert machine.sandbox == server.sandbox && machine.reach is .Connecting
+    assert server.route() is .Direct
 }

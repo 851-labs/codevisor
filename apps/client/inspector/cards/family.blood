@@ -101,7 +101,7 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
             row.icon = if parent.attention() is .Working { client.icons.Icon.Running.symbol() }
                 else { client.icons.for_harness(parent.harness) }
         }
-        let reachable = of.known is .Some(known) && known.machine(machine) is .Some(host) && host.reach is .Online
+        let reachable = of.known is .Some(known) && known.machine(machine) is .Some(host) && host.reach is .Online(_)
         kit.group(mut v, "parent", "", "", b, p) { mut v =>
             agent_row(mut v, machine, target, row, false, reachable, w, p)
         }

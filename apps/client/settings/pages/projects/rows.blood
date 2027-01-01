@@ -33,7 +33,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
     let list: Vec<client.settings.rows.Row<Msg>> = []
     let notices: Vec<client.settings.rows.Row<Msg>> = []
     for m in k.machines {
-        if screen is .List && !(m.reach is .Online) {
+        if screen is .List && !(m.reach is .Online(_)) {
             notices.push(client.settings.rows.Row.value("offline-${m.id.text}", m.name, "Offline"))
         }
     }
@@ -69,7 +69,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
             list.sort_by { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)).then(a.id.cmp(b.id)) }
             if list.is_empty() {
                 let pending = k.machines.any { m =>
-                    m.reach is .Online && !s.hosts.any({ h =>
+                    m.reach is .Online(_) && !s.hosts.any({ h =>
                         h.machine == m.id && h.catalog is .Ready(_) | .Failed(_, _)
                     })
                 }

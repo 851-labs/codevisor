@@ -5,7 +5,8 @@ fn State.machine_menu(s: State, known: client.workspaces.Snapshot, full: bool = 
     let menu = kit.ComboMenu { selected, options: [kit.ComboOption {
         id: m.id.text.clone(), title: m.name.clone(), symbol: client.icons.for_machine(m.kind).symbol()
         detail: match m.reach {
-            .Online => "", .Connecting => "Connecting…", .CatchingUp => "Updating…", .Offline { .. } => "Offline"
+            .Starting | .Updating | .Restarting | .UpdateNeeded | .KeyChanged => m.reach.label()
+            .Online(_) => "", .Connecting => "Connecting…", .CatchingUp => "Updating…", .Offline { .. } => "Offline"
         }
     } for m in known.machines] }
     let hosts = menu.options.len()
@@ -99,7 +100,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
                 note(mut v, "The previous project is no longer here. Choose another project.", p)
             }
             if s.target is .Missing(source) && s.catalog is .Ready(_) {
-                if known.machine(source.machine) is .Some(m) && m.reach is .Online {
+                if known.machine(source.machine) is .Some(m) && m.reach is .Online(_) {
                     note(mut v, "${source.project.name} isn’t on this machine.", p)
                     kit.button(mut v, "setup", "Set Up Project…", kit.Button {}, p, .Setup)
                 } else {
@@ -145,7 +146,8 @@ priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: ki
             } else {
                 let status = if s.host(known) is .Some(m) {
                     match m.reach {
-                        .Online => "Loading projects…", .Connecting => "Connecting…"
+                        .Starting | .Updating | .Restarting | .UpdateNeeded | .KeyChanged => m.reach.label()
+                        .Online(_) => "Loading projects…", .Connecting => "Connecting…"
                         .CatchingUp => "Updating projects…", .Offline { .. } => "Machine offline"
                     }
                 } else if missing { "Choose another machine" } else { "Connecting…" }
@@ -153,7 +155,7 @@ priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: ki
             }
         }
     }
-    if s.host(known) is .Some(m) && m.reach is .Offline { reason } { note(mut v, reason, p) }
+    if s.host(known) is .Some(m) && m.reach is .Offline { reason, .. } { note(mut v, reason, p) }
     else if s.catalog is .Failed(reason) { note(mut v, reason, p) }
 }
 priv fn shortcut(mut v: ui.View<Msg>, key: u32, name: str, send: (move kit.ComboMsg) -> Msg) {

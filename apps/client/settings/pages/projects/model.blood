@@ -61,7 +61,7 @@ fn ProjectHost.items(h: ProjectHost) -> view Vec<api.Project> from { h } {
 fn project_group(p: api.Project) -> str { client.projects.group(p) }
 fn project_git(p: api.Project) -> bool { p.locations.any({ l => l.is_git_repository ?? false }) }
 fn project_online(all: Vec<client.workspaces.Machine>, id: client.workspaces.MachineId) -> bool {
-    all.any({ m => m.id == id && m.reach is .Online })
+    all.any({ m => m.id == id && m.reach is .Online(_) })
 }
 fn ProjectHost.busy(h: ProjectHost) -> bool { h.change is .Queued(_, _) | .Saving(_, _, _) }
 fn Projects.host(s: Projects, id: client.workspaces.MachineId) -> Option<u64> {
@@ -73,7 +73,7 @@ pub fn Projects.news(s: Projects, open: bool, stored: bool,
     needs { client.projects.Projects } {
     let events: Vec<ProjectUpdate> = []
     for m in machines {
-        if !(m.reach is .Online) { continue }
+        if !(m.reach is .Online(_)) { continue }
         let wanted = open || (headings || picking is .Some(target) && target != m.id) && !(m.kind is .Sandbox)
         let i = s.host(m.id)
         if i is .Some(n) && !(m.kind is .Sandbox) {
@@ -117,8 +117,8 @@ pub fn Projects.sources(s: Projects, picking: Option<client.workspaces.MachineId
         if m.id == target || m.kind is .Sandbox { continue }
         let i = s.host(m.id) ?? continue
         let h = s.hosts[i]
-        let live = m.reach is .Online && h.catalog is .Ready(_)
-        if !live && m.reach is .Online { continue }
+        let live = m.reach is .Online(_) && h.catalog is .Ready(_)
+        if !live && m.reach is .Online(_) { continue }
         for p in h.items() {
             if (p.is_bot ?? false) || (p.is_scratch ?? false) { continue }
             let copy = client.projects.Candidate {

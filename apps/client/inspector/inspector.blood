@@ -206,7 +206,7 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
     }
 }
 fn reach_text(r: client.workspaces.Reach) -> str {
-    match r { .Online => "Connected", .Connecting => "Connecting…", .CatchingUp => "Syncing…", .Offline { .. } => "Offline" }
+    r.label()
 }
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     s.stop_images()

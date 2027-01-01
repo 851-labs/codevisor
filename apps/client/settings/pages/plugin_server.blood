@@ -163,7 +163,7 @@ fn Plugins.read_peers(
 ) needs { client.workspaces.Plugins } {
     let name = p.current_name() ?? return
     for m in machines {
-        if m.id == current || !(m.reach is .Online) { continue }
+        if m.id == current || !(m.reach is .Online(_)) { continue }
         let state: Availability = if p.peers.find({ r => r.machine == m.id && r.name == name }) is .Some(peer) {
             match peer.state {
                 .Found(server) => {
@@ -228,7 +228,7 @@ fn Plugins.peer_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool
 fn Plugins.reset_peers(mut p: Plugins, update: client.workspaces.MachineUpdate) {
     match update {
         .Machines(all) => p.peers.retain { r =>
-            all.any({ m => m.id == r.machine && m.reach is .Online }) &&
+            all.any({ m => m.id == r.machine && m.reach is .Online(_) }) &&
                 (r.state is .Change(_, _) | .Saving(_, _, _))
         }
         .Missed { machine } => p.invalidate(machine)
@@ -253,9 +253,10 @@ fn Plugins.peer_row(
     let key = "peer-${m.id.text}"
     let busy = row(key, m.name, .Buttons { status: .Busy("Checking…"), buttons: [] })
     match m.reach {
-        .Offline { reason } => return client.settings.rows.Row.value<Msg>(key, m.name, "Offline").about(reason)
-        .Connecting | .CatchingUp => return busy
-        .Online => {}
+        .Offline { reason, .. } => return client.settings.rows.Row.value<Msg>(key, m.name, "Offline").about(reason)
+        .Starting | .Updating | .Restarting | .Connecting | .CatchingUp => return busy
+        .UpdateNeeded | .KeyChanged => return client.settings.rows.Row.value<Msg>(key, m.name, m.reach.label())
+        .Online(_) => {}
     }
     let peer = p.peers.find({ r => r.machine == m.id && r.name == name }) ?? return busy
     let on = match peer.state {
@@ -308,7 +309,7 @@ pub fn Plugins.check_permissions(
     if computer_access(before) != .Allowed || machines.is_empty() { return }
     let next = client.device.Device.new()
     next.on(.Facts(now.clone()))
-    if computer_access(next) != .Blocked || !(machines[0].reach is .Online) { return }
+    if computer_access(next) != .Blocked || !(machines[0].reach is .Online(_)) { return }
     let .Server(id) = p.screen else { return }
     if !p.servers.any({ s => s.id == id && s.kind is .ComputerUse }) { return }
     let current = p.machine(machines) ?? return

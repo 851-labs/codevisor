@@ -61,14 +61,14 @@ priv fn sample_machine(id: str, reach: Reach) -> Machine {
 }
 test "an update of one machine leaves the others as they were" {
     let s = Snapshot {
-        machines: [sample_machine("a", .Online), sample_machine("b", .Online)]
+        machines: [sample_machine("a", .Online(.Relay)), sample_machine("b", .Online(.Relay))]
         workspaces: [sample("one", "a"), sample("two", "b")]
     }
     let _ = s.apply(.Workspaces { machine: MachineId { text: "a" }, workspaces: [sample("three", "a")], archived: [] })
     assert [w.id.text.clone() for w in s.workspaces] == ["two", "three"]
-    let away = Reach.Offline { reason: "It’s off" }
-    let _ = s.apply(.Machines([sample_machine("a", away), sample_machine("b", .Online)]))
+    let away = Reach.Offline { reason: "It’s off", last_seen: .None }
+    let _ = s.apply(.Machines([sample_machine("a", away), sample_machine("b", .Online(.Relay))]))
     assert s.workspaces.len() == 2 && s.machines[0].reach == away
-    let _ = s.apply(.Machines([sample_machine("b", .Online)]))
+    let _ = s.apply(.Machines([sample_machine("b", .Online(.Relay))]))
     assert [w.id.text.clone() for w in s.workspaces] == ["two"]
 }

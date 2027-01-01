@@ -15,11 +15,30 @@ namespace client.workspaces
 }
 /// Whether a machine answers. What was seen of it last stays while it doesn't.
 @derive(Eq, Show) pub enum Reach {
-    Online
+    Online(Route)
     Connecting
+    Starting
+    Updating
+    Restarting
+    UpdateNeeded
+    KeyChanged
     /// It answers, but what shows can be older than what it has.
     CatchingUp
-    Offline { reason: str }
+    Offline { reason: str, last_seen: Option<str> }
+}
+@derive(Copy, Eq, Show) pub enum Route { ThisComputer, Lan, Direct, Relay }
+pub fn Reach.label(r: Reach) -> str {
+    match r {
+        .Online(_) => "Connected"
+        .Connecting => "Connecting…"
+        .CatchingUp => "Syncing…"
+        .Starting => "Starting…"
+        .Updating => "Updating…"
+        .Restarting => "Restarting…"
+        .UpdateNeeded => "Update needed"
+        .KeyChanged => "Key changed"
+        .Offline { .. } => "Offline"
+    }
 }
 @derive(Copy, Eq, Show) pub enum SimulatorSupport { Unavailable, Available }
 /// What the server offers, independently of the icon chosen for the machine.
@@ -189,6 +208,6 @@ pub service Filing {
 
 pub fn Snapshot.tab_options(s: Snapshot, machine: MachineId, mode: TabMode) -> TabOptions {
     let host = s.machine(machine) ?? return TabOptions { mode }
-    if !(host.reach is .Online) { return TabOptions { mode, desktop: .Offline } }
+    if !(host.reach is .Online(_)) { return TabOptions { mode, desktop: .Offline } }
     TabOptions { mode, desktop: host.desktop, simulators: host.simulators }
 }

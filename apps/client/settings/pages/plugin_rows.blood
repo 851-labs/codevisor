@@ -15,7 +15,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
             button: .Some(plug_button("Back to Plugins", .Home)) }
     ) }
     let page = plugin_body(p, machine, k)
-    if !(machine.reach is .Online) {
+    if !(machine.reach is .Online(_)) {
         page.notices.push(client.settings.rows.Notice {
             id: "offline", kind: .Warning, title: "${machine.name} is offline"
         })
@@ -187,7 +187,7 @@ priv fn server_page(
     if p.task is .Queued(.Enable(_, on)) | .Waiting(_, .Enable(_, on)) {
         enabled = client.settings.rows.Row.switch("enabled", m.name, on, Msg.Plugin(.Toggle(id.clone())))
         enabled.state = .Saving
-    } else if !(m.reach is .Online) { enabled.state = .Off { reason: "Machine offline" } }
+    } else if !(m.reach is .Online(_)) { enabled.state = .Off { reason: "Machine offline" } }
     let group = plug_section(s.name, [
         row("connection", "Connection", .Buttons { status: status(s), buttons: [] })
         client.settings.rows.Row.open("tools", "Tools", .Words("${s.tool_count}"), Msg.Plugin(.Ask(.Tools(id.clone()))))

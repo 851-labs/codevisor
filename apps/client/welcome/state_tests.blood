@@ -4,7 +4,7 @@ priv fn started(profile: client.launch.Profile) -> State {
     let s = State.new()
     let _ = s.on(.Begin)
     let _ = s.on(.Opened(profile.clone()))
-    let _ = s.on(.Reach(.Online))
+    let _ = s.on(.Reach(.Online(.ThisComputer)))
     let id = core.RequestId.new(5)
     let _ = s.on(.Sent(id))
     let _ = s.on(.Health(id, .Ok(api.HealthResponse { ok: true, version: "1", database: .Ready })))
@@ -44,9 +44,9 @@ test "a slow local server can recover or leave remote machines available" {
     let _ = s.on(.Opened(.Returning))
     let _ = s.on(.Slow)
     assert s.gate is .Server(.Returning, .Slow)
-    let _ = s.on(.Reach(.Offline { reason: "Server stopped" }))
+    let _ = s.on(.Reach(.Offline { reason: "Server stopped", last_seen: .None }))
     assert s.on(.Continue) is .Reveal
-    let _ = s.on(.Reach(.Online))
+    let _ = s.on(.Reach(.Online(.ThisComputer)))
     assert !s.covered()
 }
 test "a pending folder answer stays visible until accepted and supports retry" {
@@ -68,7 +68,7 @@ test "an upgrade can lead to missing Git and then reveal a returning workspace" 
     let s = State.new()
     let _ = s.on(.Begin)
     let _ = s.on(.Opened(.Returning))
-    let _ = s.on(.Reach(.Online))
+    let _ = s.on(.Reach(.Online(.ThisComputer)))
     let id = core.RequestId.new(1)
     let health = api.HealthResponse { ok: true, version: "1", database: .Migrating }
     assert s.question() is .Some(.Health)

@@ -47,11 +47,11 @@ fn State.decorate(
         row.tooltip = pr.title.clone()
     }
     if mode != .Machine && known.machine(w.machine) is .Some(m) {
-        if m.reach is .Online && s.details.contains(.Machine) {
+        if m.reach is .Online(_) && s.details.contains(.Machine) {
             row.trailing_symbol = client.icons.for_machine(m.kind).symbol()
             row.tooltip = if row.tooltip.is_empty() { m.name.clone() } else { "${m.name} · ${row.tooltip}" }
         }
-        if m.reach is .Offline { reason } {
+        if m.reach is .Offline { reason, .. } {
             row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
             row.tooltip = reason.clone()
             append(mut parts, row.title, "Disconnected")
@@ -122,7 +122,7 @@ pub fn State.ask_git(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> ne
     for (key, _) in s.git.visible {
         if s.git.requests.contains(key) { continue }
         let w = known.workspace(key) ?? continue
-        if w.repository.is_none() || !(known.machine(w.machine) is .Some(m) && m.reach is .Online) { continue }
+        if w.repository.is_none() || !(known.machine(w.machine) is .Some(m) && m.reach is .Online(_)) { continue }
         let id = client.workspaces.Filing.ask(w.machine, .Git(key.clone()))
         out.push(.Looking(key.clone(), id))
         if out.len() == 4 { break }

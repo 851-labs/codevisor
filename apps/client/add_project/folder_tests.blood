@@ -96,11 +96,11 @@ priv fn hosts() -> client.workspaces.Snapshot {
     client.workspaces.Snapshot { machines: [
         client.workspaces.Machine {
             id: client.workspaces.MachineId { text: "studio" }, name: "Studio"
-            kind: .MacStudio, reach: .Online, desktop: .ThisMac
+            kind: .MacStudio, reach: .Online(.Relay), desktop: .ThisMac
         }
         client.workspaces.Machine {
             id: client.workspaces.MachineId { text: "lab" }, name: "Lab"
-            kind: .Server, reach: .Online, desktop: .LinuxSetup
+            kind: .Server, reach: .Online(.Relay), desktop: .LinuxSetup
         }
     ] }
 }

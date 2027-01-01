@@ -196,7 +196,7 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
     add.opens_menu = true
     add.is_enabled = s.editor is .Closed && s.load is .Ready | .Failed(_, _) | .Invalid(_)
     page.add = .Some(move add)
-    if !(machine.reach is .Online) {
+    if !(machine.reach is .Online(_)) {
         page.notices.push(client.settings.rows.Notice { id: "offline", kind: .Warning, title: "${machine.name} is offline" })
     }
     match s.load {
