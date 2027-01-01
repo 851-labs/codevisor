@@ -58,9 +58,9 @@ uint64_t blood_ui_look(uint64_t host, float *colors, uint64_t count) {
     if (!w || !colors || count < LOOK_FLOATS) return 0;
     if (w->desktop) settings_meet();
     if (w->desktop && w->appearance == APPEARANCE_SYSTEM) w->light = !follows_dark();
-    memset(colors, 0, LOOK_FLOATS * sizeof *colors); // The app has the others itself: LOOK_STANDARD_COLORS.
+    memset(colors, 0, LOOK_FLOATS * sizeof *colors); // The app has the others itself.
     w->backdrop = BACKDROP_CONTENT;
-    uint64_t flags = LOOK_READ | LOOK_STANDARD_COLORS | LOOK_KEYBOARD_NAVIGATION;
+    uint64_t flags = LOOK_READ | LOOK_KEYBOARD_NAVIGATION;
     // A window without a screen looks the same for everyone.
     flags |= w->desktop ? (uint64_t)settings()->double_click_ms << 32 | settings()->look : 500uLL << 32 | LOOK_OVERLAY_SCROLLERS;
     if (w->desktop) put_accent(colors, w->light);

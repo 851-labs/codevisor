@@ -680,7 +680,11 @@ fn run_errands<Msg>(host: u64, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
                 let kind: u64 = match style { .Context => 0, .PullDown => 1, .PopUp => 2, .Over { id, .. } => 3 | id.to_u64() << 8 }
                 if ui.WindowHost.popup_menu(host, token.to_u64(), kind, at.x, at.y, at.w, at.h, wire.view_of()) == 0 { close_popup(mut w) }
             }
-            .Ask { kind, token, wire } => { let _ = ui.WindowHost.ask(host, kind, token.to_u64(), wire.view_of()) }
+            .Ask { kind, token, wire } => {
+                let asked = ui.WindowHost.ask(host, kind, token.to_u64(), wire.view_of()) != 0
+                // Where nobody can ask the person, the app hears that they chose nothing.
+                if !asked && kind is ASK_ALERT | ASK_FILES | ASK_PHOTOS { let _ = ui.WindowHost.post_event(host, EV_MENU.to_u64(), ANSWER_DIALOG.to_u64(), 0, token.to_i64()) }
+            }
             .Pick { id } => { let _ = ui.WindowHost.pick_menu_item(host, id.to_u64()) }
             .Copy { wire } => { let _ = ui.WindowHost.send_parcel(host, 0.0, 0.0, 0.0, 0.0, -1.0, wire.view_of()) }
             .Say { wire } => { let _ = ui.WindowHost.a11y_announce(host, wire.view_of(), 1) }

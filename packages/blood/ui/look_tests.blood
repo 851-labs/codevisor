@@ -234,11 +234,12 @@ test "The toolbar leaves room at each end for the buttons that the host puts the
 test "a system accent leaves the shared colors intact outside contrast themes" {
     let colors: [f32; 128] = [0.0; 128]
     let standard = ui.Look.standard(true).colors
-    assert ui.Look.from_host(2049, colors).colors == standard
+    assert ui.Look.from_host(1, colors).colors == standard
     colors[76] = 0.25
     colors[79] = 1.0
-    let c = ui.Look.from_host(2049, colors).colors
+    let c = ui.Look.from_host(1, colors).colors
     assert c.accent.r == 0.25 && c.label == standard.label
-    let high = ui.Look.from_host(2051, colors)
-    assert high.contrast && high.colors.label != standard.label && high.colors.blue == standard.blue
+    let high = ui.Look.from_host(3, colors)
+    assert high.contrast && high.colors.label != standard.label && high.colors.blue == standard.blue && high.colors.accent == c.accent
+    assert high.colors.secondary_label.alpha() > standard.secondary_label.alpha() && high.colors.separator.alpha() > standard.separator.alpha()
 }
