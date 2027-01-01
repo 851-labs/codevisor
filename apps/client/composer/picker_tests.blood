@@ -34,3 +34,27 @@ test "the session can normalize a choice and change the effort list while mode s
     ]))
     assert selected_title(h) == "Test · high · Plan"
 }
+
+test "the New Chat handoff fills an absent mode but never overrides the session or a later pick" {
+    let pick = client.models.Selection {
+        harness_id: "one", harness_account_id: .None, config_selections: Map.new<str, str>(), mode_id: .Some("plan")
+    }
+    let h = example("one")
+    h.options.push(client.models.Parameter {
+        id: .Mode, title: "Mode", current: "build", choices: [
+            client.models.Choice { value: "build", title: "Agent" }
+            client.models.Choice { value: "plan", title: "Plan" }
+        ]
+    })
+    let s = State.new()
+    s.picker = .Ready(h.clone())
+    s.initial_selection(pick)
+    assert s.picker is .Ready(now) && now.options[1].current == "plan"
+    s.choose(.Mode, "build")
+    s.initial_selection(pick)
+    assert s.picker is .Pending(now, _) && now.options[1].current == "build"
+    let early = State.new()
+    early.initial_selection(pick)
+    early.apply_mode(mut h, .Some("build"))
+    assert h.options[1].current == "build"
+}

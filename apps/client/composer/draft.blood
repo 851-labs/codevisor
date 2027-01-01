@@ -126,7 +126,7 @@ fn Draft.receive(mut d: Draft, move all: Vec<client.models.Harness>) {
     }
     d.catalog = .Ready { all: move all, selected: index }
 }
-priv fn offers(opt: client.models.Parameter, value: str) -> bool {
+fn offers(opt: client.models.Parameter, value: str) -> bool {
     for choice in opt.choices { if choice.value == value { return true } }
     false
 }

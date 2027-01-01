@@ -12,6 +12,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Searching(id) => s.searching(id)
         .Found(answer) => s.found(move answer)
         .Find(m) => s.on_find(move m, mut cmds)
+        .InitialSelection(selection) => s.initial_selection(selection)
         .BrowserStarted(id) => if s.browser is .Requested(url) { s.browser = .Opening(id, url.clone()) }
         .BrowserAnswer(answer) => if s.browser is .Opening(id, url) && id == answer.id() {
             s.browser = match answer { .Opened(_) => .Idle, .Failed(_) => .Failed(url.clone()) }

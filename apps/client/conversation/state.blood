@@ -40,6 +40,7 @@ enum Ask {
 
 pub enum Msg {
     ShowFind, Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
+    InitialSelection(client.models.Selection)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
     Event(client.chats.ChatEvent)
     /// It was asked for the chat.
@@ -108,3 +109,7 @@ pub fn State.ask_models(s: State, machine: client.workspaces.MachineId, shows: b
     .Some(.Composer(move m))
 }
 pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.composer.accepts(e) }
+
+pub fn State.initial_selection(mut s: State, selection: client.models.Selection) {
+    s.composer.initial_selection(selection)
+}

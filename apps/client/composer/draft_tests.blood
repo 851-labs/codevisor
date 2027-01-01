@@ -1,6 +1,6 @@
 namespace client.composer
 
-priv fn example(id: str) -> client.models.Harness {
+fn example(id: str) -> client.models.Harness {
     client.models.Harness {
         id: id.clone(), title: id.clone(), account: .Some("first"), accounts: [
             client.models.Account { id: "first", name: "First", available: true }

@@ -1,7 +1,10 @@
 namespace client.models.live
 
 pub struct Question { priv action: client.models.Request }
-@derive(std.Json) struct Detail { session: client.models.Session }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Detail {
+    session: client.models.Session
+    state_updates: Vec<api.Json> = []
+}
 impl client.calls.Question<client.models.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.action {
@@ -20,7 +23,7 @@ impl client.calls.Question<client.models.Event> for Question {
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.models.Event {
         let answer: client.models.Answer = match q.action {
             .Session(_) => .Session(match move reply.read<Detail>() {
-                .Ok(detail) => .Ok(move detail.session), .Err(why) => .Err(move why)
+                .Ok(detail) => .Ok(session_from(move detail)), .Err(why) => .Err(move why)
             })
             .Catalog { .. } => .Catalog(catalog(reply))
             .Choose { option: .Mode, .. } => .Chosen(match move reply.read<api.PostSessionModeAnswer>() {
@@ -104,4 +107,26 @@ priv fn parameters(configs: Vec<api.SessionConfigOption>) -> Vec<client.models.P
         })
     }
     options
+}
+
+priv fn session_from(move detail: Detail) -> client.models.Session {
+    for update in detail.state_updates {
+        let c = std.json.Cursor.new(update.text)
+        if (c.str_or("sessionUpdate", "") ?? "") == "current_mode_update" {
+            let id = c.str_or("currentModeId", "") ?? ""
+            if !id.is_empty() {
+                detail.session.current_mode_id = .Some(id.clone())
+            }
+        }
+    }
+    move detail.session
+}
+
+test "the last session mode takes precedence over the harness default" {
+    let detail = std.json.decode<Detail>(r#"{"session":{"harnessId":"test"},"stateUpdates":[
+        {"sessionUpdate":"current_mode_update","currentModeId":"build"},
+        {"sessionUpdate":"current_mode_update","currentModeId":"plan"},
+        {"sessionUpdate":"config_option_update"}
+    ]}"#)?
+    assert session_from(move detail).current_mode_id == .Some("plan")
 }
