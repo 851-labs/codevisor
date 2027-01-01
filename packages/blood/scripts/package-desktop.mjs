@@ -40,7 +40,13 @@ if (mac) {
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Codevisor uses the microphone so you can talk to a bot on a call.</string>
 </dict></plist>\n`)
-  signMacBundle(execFileSync, signing, app, [library, host])
+  execFileSync("node", [
+    "scripts/heavy.mjs", "sh", "packages/blood/scripts/browser/pages.sh", app, signing.identifier
+  ], {
+    stdio: "inherit",
+    env: { ...process.env, EXPANDED_CODE_SIGN_IDENTITY: values.sign ? process.env.APPLE_CODESIGN_IDENTITY.trim() : "-" }
+  })
+  signMacBundle(execFileSync, signing, app, [library, host, join(bin, "libCodevisorPages.dylib")])
   execFileSync("ditto", ["-c", "-k", "--keepParent", app, join(output, `Codevisor-${version}-mac.zip`)])
 } else {
   copyFileSync("build/client.exe", join(bin, "Codevisor.exe"))

@@ -11,6 +11,10 @@ export UNLOCALIZED_RESOURCES_FOLDER_PATH="$name.app/Contents/Resources"
 export DERIVED_FILE_DIR="$PWD/build/cef/derived"
 node scripts/chromium-artifact.mjs "$arch"
 node scripts/embed-chromium.mjs
+for helper in "$app/Contents/Frameworks/"*.app; do
+    codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --timestamp=none \
+        --entitlements apps/macos/ChromiumHelper/entitlements.plist "$helper"
+done
 sdk="apps/macos/Frameworks/Chromium/$arch"
 source=apps/macos/Codevisor/Chromium
 host=apps/client/web_host/mac

@@ -25,6 +25,7 @@ pub enum Msg {
 }
 /// What a service says about what a pane shows.
 pub enum PaneEvent {
+    WebPicture(core.RequestId, kit.web.Snapshot)
     Web(client.web.Event)
     Files(client.workspaces.FileEvent)
     Found(client.find.Answer)
@@ -190,6 +191,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
         if event is .Model(e) { return part.draft.accepts(e) }
     }
     match event {
+        .WebPicture(id, _) => s is .Web(part) && part.accepts(id)
         .Web(e) => s is .Web(part) && part.accepts(e.id)
         .Files(e) => s is .Picker(part) && part.accepts(e.id())
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
@@ -207,6 +209,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
 }
 pub fn Msg.event(move event: PaneEvent) -> Msg {
     match move event {
+        .WebPicture(id, image) => .Web(.Snapshot(id, image))
         .Web(e) => .Web(.Event(move e))
         .Files(e) => .Picker(.Answer(move e))
         .Found(e) => .Chat(.Found(move e))

@@ -275,7 +275,7 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
                         .Upload(e) => .Side(.Compose(.Uploaded(move e)))
                         .Model(e) => .Side(.Compose(.Model(move e)))
                         .Found(_) | .Browser(_) | .Answered(_) | .Image(_) | .Body(_) | .Chat(_)
-                        | .Files(_) | .Document(_) | .Review(_) | .Web(_) | .Terminal(_) => continue
+                        | .Files(_) | .Document(_) | .Review(_) | .WebPicture(_, _) | .Web(_) | .Terminal(_) => continue
                     }
                 } else { client.contents.Msg.event(move event) }
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move msg })

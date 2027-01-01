@@ -233,7 +233,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
     out
 }
-priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
+fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
     for m in move s.bots.deliver_docks(mut events) { out.push(.Bots(move m)) }
     for page in s.pages {
         if events.is_empty() { break }
@@ -393,10 +393,4 @@ fn child_target(m: client.pages.Msg) -> Option<client.notifications.Target> {
         return .Some(client.notifications.Target { machine: machine.clone(), chat: chat.clone() })
     }
     .None
-}
-
-pub fn State.open_pages(s: State) -> Vec<u64> {
-    let ids: Vec<u64> = []
-    for page in s.pages { page.open_pages(mut ids) }
-    move ids
 }

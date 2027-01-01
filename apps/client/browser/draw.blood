@@ -22,7 +22,7 @@ pub fn State.controls(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Ms
         }
         let capsule = ui.Box { w: .Fixed(width), h: .Fixed(32.0) }
         v.glass_box("location", p.glass(16.0), capsule) { mut v =>
-            v.row("row", ui.Box { align: .Center }) { mut v =>
+            v.row("row", ui.Box { align: .Center, pad: ui.Insets { left: 14.0 } }) { mut v =>
                 let field = kit.field_id(v.scope_id().child("address"))
                 if s.field != field { v.tell_first(.Mounted(field)) }
                 let text = match s.location {
@@ -33,7 +33,8 @@ pub fn State.controls(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Ms
                 }
                 let error = if s.location is .Invalid(_, reason) { reason.clone() } else { "" }
                 let look = kit.TextField {
-                    w: width - 34.0, h: 32.0, is_plain: true, padding: 14.0, prompt: "Search or enter website", error
+                    w: width - 48.0, h: 32.0, is_plain: true, prompt: "Search or enter website", error
+                    plain_alignment: if s.location is .Display { .Center } else { .Left }
                 }
                 kit.text_field(mut v, "address", "Address", text, look, p) { move t => .Type(move t) }
                 if v.is_focused(field) {
@@ -73,7 +74,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
                     let pad = ui.Insets { top: size.w * 0.15, left: margin, right: margin }
                     v.col("sample", ui.Box { pad, gap: 20.0 }) { mut v =>
                         for i in 0..lines.len() {
-                            let font = if i == 0 { p.font(.Title) } else { p.font(.Body) }
+                            let font = if i == 0 { p.font(.Headline) } else { p.font(.Body) }
                             font.size_pt = if i == 0 { 40.0 } else { 20.0 }
                             v.text("line-$i", lines[i], v.style(ui.Style { font, color: .Some(p.label) }))
                         }
