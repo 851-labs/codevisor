@@ -6,7 +6,7 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 pub bundle News = {
     client.control.Control
     client.desktops.Desktops
-    client.projects.Projects, client.sandboxes.Sandboxes
+    client.projects.Projects, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
@@ -70,7 +70,10 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     // A synchronous first echo belongs to the page promoted by Sent on the next turn.
     let visible = s.side is .Code && s.shown is .NewChat
     let channel = s.chosen.preferences.text(.UpdateChannel)
-    if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) { out.push(.Draft(move m)) }
+    if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) {
+        if m is .Connected(_) { s.chosen.sandboxes.published() }
+        out.push(.Draft(move m))
+    }
     if move s.draft.models(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     else if move s.draft.ask_upload(s.known) is .Some(m) { out.push(.Draft(move m)) }
     else if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
@@ -111,6 +114,8 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for e in move client.media.Library.take_events() { out.push(.Preview(.Event(move e))) }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())
+    let boxes = s.settings is .Some(page) && page.place() is .Sandboxes
+    for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
     out
 }
 priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {

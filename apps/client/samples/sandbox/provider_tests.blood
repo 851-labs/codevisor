@@ -1,0 +1,54 @@
+namespace client.samples
+
+test "restore waits for catch up and publishes just one new machine with the saved chat" {
+    provide { Everything } {
+        let id = client.sandboxes.SandboxSettings.request(.Restore("saved", "small"))
+        assert client.sandboxes.SandboxSettings.answers().is_empty()
+        let finished: Vec<str> = []
+        for _ in 0..20 {
+            for event in move client.sandboxes.Sandboxes.take_events() {
+                if event.change is .Ready(box, _) { finished.push(box.clone()) }
+            }
+        }
+        let answers = client.sandboxes.SandboxSettings.answers()
+        assert finished.len() == 1 && answers.len() == 1 && answers[0].id == id
+        let .Snapshot(account) = answers[0].reply else { return assert false }
+        assert account.instances.any({ m => m.id == finished[0] && m.workspace == "Adjust the palette" })
+        assert account.backups.len() == 2
+    }
+}
+test "a rejected restore keeps the checkpoint and releases the failed allocation" {
+    let store = Orchard {}
+    assert store.change(.Restore("saved", "clone")) is .Failed(_)
+    assert store.change(.Restore("legacy", "small")) is .Failed(_)
+    assert store.change(.Delete("legacy")) is .Failed(_)
+    assert store.machines.is_empty() && store.events.is_empty()
+    assert store.account.backups.len() == 2 && store.account.instances.len() == 1
+}
+test "archive checks do not dispose and updates do not alter the backup recipients" {
+    let store = Orchard {}
+    assert store.change(.Apply("demo")) is .Snapshot(_)
+    assert store.account.instances[0].version is .Current(_)
+    assert store.change(.ArchiveCheck("demo")) is .Checked(_)
+    assert store.account.instances.len() == 1 && store.account.backups.len() == 2
+    assert store.change(.Archive("demo")) is .Snapshot(_)
+    assert store.account.instances.is_empty() && store.account.backups.len() == 3
+    assert store.change(.Share("backup-demo", "studio")) is .Snapshot(_)
+    assert store.account.backups[2].recipients.len() == 2
+}
+
+test "a saved checkpoint carries later messages into a different chat" {
+    provide { Everything } {
+        let first = client.workspaces.ChatId { text: "original" }
+        let next = client.workspaces.ChatId { text: "resumed" }
+        SandboxPrompts.seed(first.text, "Hello")
+        let _ = client.chats.Chats.send(first, "More", [])
+        for _ in 0..100 { let _ = client.chats.Chats.take_events() }
+        SandboxPrompts.checkpoint(first.text, "saved")
+        SandboxPrompts.catch_up("saved", next.text, "Restored")
+        client.chats.Chats.open(client.workspaces.MachineId { text: "orchard" }, next)
+        let events = client.chats.Chats.take_events()
+        let .Whole(all) = events[0].changes[0] else { return assert false }
+        assert all.items.len() == 3 && all.items[1] is .Prompt(p) && p.text == "More"
+    }
+}

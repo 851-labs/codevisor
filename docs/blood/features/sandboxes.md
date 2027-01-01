@@ -47,3 +47,20 @@ The primary action names the operation because another start could rent a second
 After a lost acknowledgement, Check Status reads the existing allocation. Retry Setup resumes it.
 Reconnect waits for that machine. Only a rejected request goes back to profile selection.
 Failure opens the log, with the recovery buttons above it so long output cannot hide them.
+
+## Settings in the sample app
+
+Open Settings → Sandboxes. Orchard keeps its state in memory until the app closes.
+Use only sample values. The generated provider key, GitHub token and plugin credentials are
+stand-ins. The settings page never contacts a provider. The profile chooser in the sample
+client reads back the profiles saved here.
+
+The provider confirmation lists the number of profiles and affected workspaces. Orchard refuses
+deletion while a workspace uses the provider or profile. The settings page puts back the
+previous values and explains which workspace to archive. Removing a machine without a backup
+and deleting an existing backup have separate confirmations, so each can name what is lost.
+Archive asks the provider to check the backup before offering to remove the machine.
+
+Use Details to check a version and Update to apply the available release. In Chat Backups,
+a device without a copy sees instructions instead of destructive actions. Restore creates
+a new workspace, leaving the original checkpoint available to its recipients.

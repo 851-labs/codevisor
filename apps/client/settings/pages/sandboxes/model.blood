@@ -1,0 +1,244 @@
+namespace client.settings.pages
+
+pub struct Sandboxes {
+    priv account: client.sandboxes.Account = client.sandboxes.Account {}
+    priv change: Change = .Initial
+    priv serial: u64 = 0
+    priv screen: Screen = .Overview
+}
+pub fn Sandboxes.new() -> Sandboxes { Sandboxes {} }
+enum Change {
+    Initial, Ready, Invalid(str)
+    Queued(client.sandboxes.Operation, client.sandboxes.Account)
+    Waiting(core.RequestId, client.sandboxes.Operation, client.sandboxes.Account)
+    Failed(client.sandboxes.Operation, str)
+}
+enum Screen {
+    Overview, Vendor, Provider(client.sandboxes.Provider), Profile(str, client.sandboxes.Profile)
+    Environment(client.sandboxes.Environment), Plugin(client.sandboxes.Environment, client.sandboxes.Integration)
+    Confirm(Removal), Details(str), Restore(str)
+}
+@derive(Eq) pub enum Removal {
+    Provider(str), Profile(str, str), Instance(str), Backup(str), Integration(str),
+    Archive(str, client.sandboxes.Backup)
+}
+@derive(Copy, Eq) pub enum SandboxField {
+    Name, Size, Image, Project, Repo, Host, Label, Address, Account, ClientId, Plugin, Auth
+}
+@derive(Eq) pub enum SandboxAction {
+    CopyImage, Consent, New, Vendor(client.sandboxes.Host), Provider(str), AddProfile(str), Profile(str, str)
+    Field(SandboxField), Input(SandboxField, str), Enable, Git, Integrations, NewPlugin, Secret
+    Ask(Removal), Cancel, Confirm, Save, Again
+    Check(str), Details(str), Apply(str), Archive(str), Restore(str), Into(str, str), Share(str)
+}
+pub enum SandboxUpdate {
+    Started(core.RequestId, client.sandboxes.Operation, client.sandboxes.Account), Answer(client.sandboxes.Answer)
+}
+pub fn Sandboxes.news(s: Sandboxes, open: bool) -> Vec<SandboxUpdate> needs { client.sandboxes.SandboxSettings } {
+    let events = [SandboxUpdate.Answer(move e) for e in move client.sandboxes.SandboxSettings.answers()]
+    let (op, before) = match s.change {
+        .Initial => {
+            if !open { return events }
+            (client.sandboxes.Operation.Load, s.account.clone())
+        }
+        .Queued(op, before) => (op.clone(), before.clone())
+        .Ready | .Failed(_, _) | .Waiting(_, _, _) | .Invalid(_) => return events
+    }
+    events.push(.Started(client.sandboxes.SandboxSettings.request(op), move op, move before))
+    events
+}
+pub fn Sandboxes.learn(mut s: Sandboxes, move update: SandboxUpdate) {
+    match move update {
+        .Started(id, op, before) => s.change = .Waiting(id, move op, move before)
+        .Answer(event) => {
+            let .Waiting(id, op, before) = s.change else { return }
+            if event.id != id { return }
+            match move event.reply {
+                .Snapshot(account) => { s.account = move account; s.screen = .Overview; s.change = .Ready }
+                .Checked(backup) => if op is .ArchiveCheck(box) {
+                    s.screen = .Confirm(.Archive(box.clone(), move backup))
+                    s.change = .Ready
+                }
+                .Failed(reason) => {
+                    s.account = before.clone()
+                    s.change = .Failed(op.clone(), move reason)
+                }
+            }
+        }
+    }
+}
+fn Sandboxes.queue(mut s: Sandboxes, move op: client.sandboxes.Operation) {
+    let before = s.account.clone()
+    if op is .Save(next) { s.account = next.clone() }
+    s.change = .Queued(move op, move before)
+}
+pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
+    if s.change is .Waiting(_, _, _) | .Queued(_, _) { return }
+    if action is .Again && s.change is .Failed(op, _) { s.queue(op.clone()); return }
+    s.change = .Ready
+    s.serial += 1
+    match move action {
+        .Consent => {
+            let next = s.account.clone()
+            next.access = .Enabled
+            s.queue(.Save(move next))
+        }
+        .New => s.screen = .Vendor
+        .Vendor(host) => s.screen = .Provider(client.sandboxes.Provider {
+            id: "provider-${s.serial}", name: "Orchard", host
+        })
+        .Provider(id) => if s.account.providers.find({ p => p.id == id }) is .Some(p) {
+            s.screen = .Provider(p.clone())
+        }
+        .AddProfile(id) => s.screen = .Profile(id.clone(), client.sandboxes.Profile {
+            id: "$id-${s.serial}-linux", name: "Linux", size: .Small, image: "Linux 24"
+        })
+        .Profile(id, key) => if s.account.providers.find({ p => p.id == id }) is .Some(p)
+            && p.profiles.find({ f => f.id == key }) is .Some(f) { s.screen = .Profile(move id, f.clone()) }
+        .Integrations => s.screen = .Environment(s.account.environment.clone())
+        .Enable => if s.screen is .Environment(env) {
+            let next = env.clone()
+            next.access = if env.access is .Enabled { .Disabled } else { .Enabled }
+            s.screen = .Environment(move next)
+        }
+        .Git => if s.screen is .Environment(env) {
+            let next = env.clone()
+            next.git = .Saved
+            s.screen = .Environment(move next)
+        }
+        .NewPlugin => if s.screen is .Environment(env) {
+            s.screen = .Plugin(env.clone(), client.sandboxes.Integration {
+            label: "Issues", account: "Workspace", plugin: .Bundled("Issues")
+            })
+        }
+        .Input(field, text) => s.input(field, move text)
+        .Secret => if s.screen is .Plugin(env, p) && p.plugin is .Https(url, auth) {
+            let next = p.clone()
+            let updated: client.sandboxes.Auth = match auth {
+                .Bearer(_) => .Bearer(.Saved)
+                .OAuth(id, _) => .OAuth(id.clone(), .Saved)
+            }
+            next.plugin = .Https(url.clone(), move updated)
+            s.screen = .Plugin(env.clone(), move next)
+        }
+        .Save => s.save()
+        .Ask(removal) => s.screen = .Confirm(move removal)
+        .Cancel => {
+            if s.screen is .Plugin(env, _) { s.screen = .Environment(env.clone()) }
+            else { s.screen = .Overview }
+        }
+        .Confirm => if s.screen is .Confirm(removal) { s.remove(removal.clone()) }
+        .Check(id) => s.queue(.Check(move id))
+        .Apply(id) => s.queue(.Apply(move id))
+        .Details(id) => s.screen = .Details(move id)
+        .Archive(id) => s.queue(.ArchiveCheck(move id))
+        .Restore(id) => s.screen = .Restore(move id)
+        .Into(id, profile) => s.queue(.Restore(move id, move profile))
+        .Share(id) => s.queue(.Share(move id, "studio"))
+        .CopyImage | .Field(_) | .Again => {}
+    }
+}
+
+fn Sandboxes.input(mut s: Sandboxes, field: SandboxField, move text: str) {
+    if s.screen is .Provider(provider) && field is .Name {
+        let next = provider.clone()
+        next.name = move text
+        s.screen = .Provider(move next)
+    } else if s.screen is .Profile(id, profile) {
+        let next = profile.clone()
+        if field is .Name { next.name = move text }
+        else if field is .Image { next.image = move text }
+        else if field is .Size {
+            next.size = match text { "large" => .Large, "gpu" => .Gpu, _ => .Small }
+        }
+        s.screen = .Profile(id.clone(), move next)
+    } else if s.screen is .Environment(env) {
+        let next = env.clone()
+        if field is .Project { next.project = move text }
+        else if field is .Repo { next.repository = move text }
+        s.screen = .Environment(move next)
+    } else if s.screen is .Plugin(env, plugin) {
+        let next = plugin.clone()
+        if field is .Label { next.label = move text }
+        else if field is .Account { next.account = move text }
+        else if field is .Plugin {
+            next.plugin = if text == "https" { .Https("", .Bearer(.Missing)) } else { .Bundled("Issues") }
+        } else if plugin.plugin is .Https(url, auth) {
+            if field is .Address { next.plugin = .Https(move text, auth.clone()) }
+            else if field is .Auth {
+                next.plugin = .Https(url.clone(), if text == "oauth" { .OAuth("", .Missing) } else { .Bearer(.Missing) })
+            } else if field is .ClientId && auth is .OAuth(_, secret) {
+                next.plugin = .Https(url.clone(), .OAuth(move text, secret))
+            }
+        }
+        s.screen = .Plugin(env.clone(), move next)
+    }
+}
+fn Sandboxes.save(mut s: Sandboxes) {
+    let next = s.account.clone()
+    match s.screen {
+        .Provider(provider) => {
+            if std.text.trim(provider.name).is_empty() { s.change = .Invalid("Enter a provider name."); return }
+            if next.providers.find_index({ p => p.id == provider.id }) is .Some(i) {
+                next.providers[i] = provider.clone()
+            } else { next.providers.push(provider.clone()) }
+        }
+        .Profile(id, profile) => {
+            if std.text.trim(profile.name).is_empty() || std.text.trim(profile.image).is_empty() {
+                s.change = .Invalid("Enter a name and a system image.")
+                return
+            }
+            let i = next.providers.find_index({ p => p.id == id }) ?? return
+            if next.providers[i].profiles.find_index({ f => f.id == profile.id }) is .Some(j) {
+                next.providers[i].profiles[j] = profile.clone()
+            } else { next.providers[i].profiles.push(profile.clone()) }
+        }
+        .Environment(env) => {
+            if !env.repository.is_empty() && (!env.repository.starts_with("https://") || env.project.is_empty()) {
+                s.change = .Invalid("Enter a project name and an HTTPS repository URL.")
+                return
+            }
+            next.environment = env.clone()
+        }
+        .Plugin(env, p) => {
+            next.environment = env.clone()
+            if p.label.is_empty() || p.account.is_empty() {
+                s.change = .Invalid("Enter a label and an account.")
+                return
+            }
+            if p.plugin is .Https(url, auth) {
+                if !url.starts_with("https://") || url.len() <= 8 {
+                    s.change = .Invalid("Enter an HTTPS MCP address.")
+                    return
+                }
+                if auth is .OAuth(id, secret) && (id.is_empty() || secret is .Missing) {
+                    s.change = .Invalid("Enter a client ID and add the sample OAuth secret.")
+                    return
+                }
+            }
+            next.environment.plugins.retain { item => item.label != p.label }
+            next.environment.plugins.push(p.clone())
+        }
+        .Overview | .Confirm(_) | .Vendor | .Details(_) | .Restore(_) => return
+    }
+    s.queue(.Save(move next))
+}
+fn Sandboxes.remove(mut s: Sandboxes, move removal: Removal) {
+    let next = s.account.clone()
+    match move removal {
+        .Instance(id) => { s.queue(.Destroy(move id)); return }
+        .Archive(id, _) => { s.queue(.Archive(move id)); return }
+        .Backup(id) => { s.queue(.Delete(move id)); return }
+        .Integration(label) => next.environment.plugins.retain { p => p.label != label }
+        .Provider(id) => next.providers.retain { p => p.id != id }
+        .Profile(id, key) => {
+            let i = next.providers.find_index({ p => p.id == id }) ?? return
+            next.providers[i].profiles.retain { f => f.id != key }
+        }
+    }
+    s.queue(.Save(move next))
+}
+
+pub fn Sandboxes.published(mut s: Sandboxes) {
+    if s.change is .Ready && s.screen is .Overview { s.change = .Initial }
+}

@@ -117,7 +117,7 @@ priv fn project(name: str, machine: str) -> api.Project {
         }]
     }
 }
-pub layer Projects: client.projects.Projects needs { SampleWorld } {
+pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
     let queue: std.sync.Mutex<Starts> = std.sync.Mutex.new(Starts {})
     fn identity() -> Option<str> {
         queue.with { mut q => q.serial += 1; .Some("draft-${q.serial}") }
@@ -128,7 +128,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
-                .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: orchard_profiles() }))
+                .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: Catalog.profiles() }))
                 .History(task) => .History(match task {
                     .Harnesses => .Harnesses(.Ok(["demo"]))
                     .Sessions(_) => .Sessions(.Ok([api.AgentSessionSummary {

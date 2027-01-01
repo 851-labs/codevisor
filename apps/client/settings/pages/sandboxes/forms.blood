@@ -1,0 +1,70 @@
+namespace client.settings.pages
+
+fn finish_form(move group: client.settings.rows.Section<Msg>) -> client.settings.rows.Page<Msg> {
+    let save = sandbox_button("Save", .Save)
+    save.kind = .Primary
+    group.buttons.push(sandbox_button("Cancel", .Cancel))
+    group.buttons.push(move save)
+    page_of([move group])
+}
+fn profile_form(f: client.sandboxes.Profile) -> client.settings.rows.Page<Msg> {
+    let sizes: Vec<client.settings.rows.Choice> = [
+        client.settings.rows.Choice.new("small", "2 CPUs · 4 GB")
+        client.settings.rows.Choice.new("large", "4 CPUs · 8 GB")
+        client.settings.rows.Choice.new("gpu", "4 CPUs · 8 GB · GPU")
+    ]
+    let size = match f.size { .Small => "small", .Large => "large", .Gpu => "gpu" }
+    let group = section("Sandbox profile", [
+        sandbox_field("name", "Profile name", f.name, .Name)
+        client.settings.rows.Row.choice("size", "Machine", sizes, size, Msg.Sandbox(.Field(.Size)))
+        client.settings.rows.Row.value("cost", "While running", f.size.cost())
+        sandbox_field("image", "System image", f.image, .Image)
+        sandbox_row("install", "Preinstall Git", [sandbox_button("Copy Instructions", .CopyImage)])
+            .about("Add this line to a Debian image before starting the sandbox.")
+    ])
+    group.note = "The host supports up to 4 CPUs, 8 GB of memory and one GPU. Choose an image with Git preinstalled."
+    finish_form(move group)
+}
+fn environment_form(env: client.sandboxes.Environment) -> client.settings.rows.Page<Msg> {
+    let git = if env.git is .Saved { "Replace Sample Token" } else { "Add Sample Token" }
+    let group = section("Integrations", [
+        client.settings.rows.Row.switch("enabled", "Use integrations in sandboxes", env.access is .Enabled, Msg.Sandbox(.Enable))
+    ])
+    if env.access is .Enabled {
+        group.rows.push(sandbox_field("project", "Project name", env.project, .Project))
+        group.rows.push(sandbox_field("repo", "Repository URL", env.repository, .Repo))
+        group.rows.push(sandbox_row("git", "GitHub", [sandbox_button(git, .Git)]))
+        for p in env.plugins {
+            group.rows.push(sandbox_row("plugin-${p.label}", p.label, [
+                sandbox_button("Revoke…", .Ask(.Integration(p.label.clone())))
+            ]).about(p.account))
+        }
+        group.buttons = [sandbox_button("Add Plugin…", .NewPlugin)]
+    }
+    group.note = "This sample uses made-up sign-ins. Do not enter real credentials."
+    finish_form(move group)
+}
+fn plugin_form(p: client.sandboxes.Integration) -> client.settings.rows.Page<Msg> {
+    let kind = if p.plugin is .Https(_, _) { "https" } else { "bundled" }
+    let group = section("Add plugin", [
+        client.settings.rows.Row.choice("kind", "Source", [
+            client.settings.rows.Choice.new("bundled", "Bundled · Issues")
+            client.settings.rows.Choice.new("https", "HTTPS MCP")
+        ], kind, Msg.Sandbox(.Field(.Plugin)))
+        sandbox_field("label", "Label", p.label, .Label)
+        sandbox_field("account", "Account", p.account, .Account)
+    ])
+    if p.plugin is .Https(url, auth) {
+        group.rows.push(sandbox_field("address", "MCP address", url, .Address))
+        let method = if auth is .OAuth(_, _) { "oauth" } else { "bearer" }
+        group.rows.push(client.settings.rows.Row.choice("auth", "Authentication", [
+            client.settings.rows.Choice.new("bearer", "Optional bearer token")
+            client.settings.rows.Choice.new("oauth", "OAuth")
+        ], method, Msg.Sandbox(.Field(.Auth))))
+        if auth is .OAuth(id, _) { group.rows.push(sandbox_field("client", "Client ID", id, .ClientId)) }
+        let title = if auth is .OAuth(_, _) { "Client secret" } else { "Bearer token" }
+        let button = if auth is .OAuth(_, .Saved) | .Bearer(.Saved) { "Replace Sample Secret" } else { "Add Sample Secret" }
+        group.rows.push(sandbox_row("secret", title, [sandbox_button(button, .Secret)]))
+    }
+    finish_form(move group)
+}

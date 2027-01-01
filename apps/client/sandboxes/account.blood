@@ -1,0 +1,66 @@
+namespace client.sandboxes
+
+/// A provider can have several profiles. An archived chat belongs to its recipients even after the provider is gone.
+@derive(Eq) pub struct Provider {
+    pub id: str
+    pub name: str
+    pub host: Host
+    pub profiles: Vec<Profile> = []
+}
+@derive(Eq) pub enum Host { Cloud, Mac(str) }
+@derive(Eq) pub struct Profile {
+    pub id: str
+    pub name: str
+    pub size: Size
+    pub image: str
+}
+@derive(Copy, Eq) pub enum Size { Small, Large, Gpu }
+pub fn Size.cost(size: Size) -> str {
+    match size {
+        .Small => "2 CPUs · 4 GB · USD 0.08/hour"
+        .Large => "4 CPUs · 8 GB · USD 0.16/hour"
+        .Gpu => "4 CPUs · 8 GB · 1 GPU · USD 0.72/hour"
+    }
+}
+@derive(Eq) pub enum Access { Disabled, Enabled }
+@derive(Eq) pub enum Credential { Missing, Saved }
+@derive(Eq) pub enum Plugin { Bundled(str), Https(str, Auth) }
+@derive(Eq) pub enum Auth { Bearer(Credential), OAuth(str, Credential) }
+@derive(Eq) pub struct Integration {
+    pub label: str
+    pub account: str
+    pub plugin: Plugin
+}
+@derive(Eq) pub struct Environment {
+    pub access: Access = .Disabled
+    pub project: str = ""
+    pub repository: str = ""
+    pub git: Credential = .Missing
+    pub plugins: Vec<Integration> = []
+}
+@derive(Eq) pub struct Instance {
+    pub id: str
+    pub workspace: str
+    pub provider: str
+    pub profile: str
+    pub version: Version
+    pub power: Power
+}
+@derive(Copy, Eq) pub enum Power { Running, Paused }
+@derive(Eq) pub struct Account {
+    pub access: Access = .Disabled
+    pub providers: Vec<Provider> = []
+    pub instances: Vec<Instance> = []
+    pub backups: Vec<Backup> = []
+    pub environment: Environment = Environment {}
+}
+pub enum Operation {
+    Load, Save(Account), Check(str), Apply(str), ArchiveCheck(str), Archive(str), Destroy(str)
+    Restore(str, str), Share(str, str), Delete(str)
+}
+pub enum Reply { Snapshot(Account), Checked(Backup), Failed(str) }
+pub struct Answer { pub id: core.RequestId, pub reply: Reply }
+pub service SandboxSettings {
+    fn request(operation: Operation) -> core.RequestId
+    fn answers() -> Vec<Answer>
+}
