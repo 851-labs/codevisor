@@ -1,0 +1,101 @@
+/// An account for Settings that never launches a browser or contacts a provider.
+namespace client.samples
+
+priv struct AccountWorld {
+    serial: u64 = 0
+    session: client.account.Session
+    agents: Vec<client.account.ConnectedAgent> = []
+    events: Vec<client.account.Event> = []
+    pending: Option<core.RequestId> = .None
+}
+pub fn person() -> client.account.Person {
+    client.account.Person { email: "sample@example.invalid", linked: [.GitHub, .Email] }
+}
+priv fn AccountWorld.next(mut w: AccountWorld) -> core.RequestId {
+    w.serial += 1
+    core.RequestId.new(w.serial)
+}
+priv fn AccountWorld.step(mut w: AccountWorld, step: client.account.Step, id: core.RequestId) -> client.account.After {
+    match step {
+        .WithBrowser(_) => { w.pending = .Some(id); .Page("about:blank") }
+        .WithPassword { email, .. } | .Verify { email, .. } => {
+            let who = client.account.Person { email: email.clone(), linked: [.Email] }
+            w.session = .SignedIn(who.clone())
+            .SignedIn(move who)
+        }
+        .SendResetCode(_) | .SendAgain(_) | .Create { .. } => .CodeSent
+        .ResetPassword { .. } => .PasswordSet
+    }
+}
+priv fn sample_providers() -> Vec<client.account.Provider> { [p for p in client.account.Provider.values()] }
+pub layer AccountService: client.account.AccountService {
+    let state: std.sync.Mutex<AccountWorld> = std.sync.Mutex.new(AccountWorld {
+        session: .SignedIn(person())
+        agents: [client.account.ConnectedAgent { id: "tool", name: "Assistant" }]
+    })
+    fn load() -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            w.events.push(.Loaded(id, .Ok(w.session.clone())))
+            id
+        }
+    }
+    fn providers() -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            w.events.push(.Providers(id, .Ok(sample_providers())))
+            id
+        }
+    }
+    fn agents() -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            let agents = client.account.ConnectedAgents { address: "example.invalid/mcp", all: w.agents.clone() }
+            w.events.push(.Agents(id, .Ok(move agents)))
+            id
+        }
+    }
+    fn sign_in(step: client.account.Step) -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            let after = w.step(step, id)
+            w.events.push(.Stepped(id, .Ok(move after)))
+            id
+        }
+    }
+    fn cancel() {
+        state.with { mut w =>
+            if w.pending is .Some(id) { w.events.retain { e => !(e is .Stepped(old, _) && old == id) } }
+            w.pending = .None
+        }
+    }
+    fn act(deed: client.account.Deed) -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            let result: client.account.Outcome = .Done
+            match deed {
+                .SignOut | .DeleteAccount => w.session = .SignedOut
+                .DisconnectAgent(key) => w.agents.retain { a => a.id != key }
+                .Link(_) => result = .Page("about:blank")
+            }
+            w.events.push(.Done(id, .Ok(move result)))
+            w.events.push(.Changed)
+            id
+        }
+    }
+    fn take_events() -> Vec<client.account.Event> {
+        state.with { mut w => move std.mem.replace(mut w.events, []) }
+    }
+}
+
+test "cancelling drops the browser reply and signing out changes the next load" {
+    provide { AccountService } {
+        let _ = client.account.AccountService.sign_in(.WithBrowser(.Apple))
+        client.account.AccountService.cancel()
+        assert client.account.AccountService.take_events().is_empty()
+        let _ = client.account.AccountService.act(.SignOut)
+        let id = client.account.AccountService.load()
+        let events = client.account.AccountService.take_events()
+        assert events.len() == 3 && events[1] is .Changed && events[2] is .Loaded(n, .Ok(.SignedOut)) && n == id
+    }
+}

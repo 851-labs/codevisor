@@ -1,0 +1,6 @@
+/// Words: the account page and the service behind it.
+Package {
+    name: "client.account"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }]
+}
