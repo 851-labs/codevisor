@@ -7,14 +7,15 @@ namespace client
     NewChat, Chat
     Tabs, Split, Drawer, Palette
     Files, Editor, Review
-    Settings, Appearance, Notifications, Shortcuts, Skills, Developer, SettingsSearch, NarrowSettings
+    Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
-        .Shortcuts => "settings-shortcuts", .Skills => "settings-skills", .Developer => "settings-developer"
+        .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
+        .Skills => "settings-skills", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
         .NewChat => "new-chat", .Chat => "chat"
         .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
@@ -37,7 +38,8 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .Settings | .NarrowSettings => [.Run("settings")]
         .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
-        .Shortcuts => [settings_page(.Shortcuts)], .Skills => [settings_page(.Skills)]
+        .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
+        .Skills => [settings_page(.Skills)]
         .Developer => [settings_page(.Developer)]
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .Files => [open, window.Msg.files()]

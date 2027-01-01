@@ -11,7 +11,7 @@ Package {
         Dep { name: "client.chats.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.checkout", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "client.console", caps: [.Clock, .Net, .Random, .Scheduler] }
-        Dep { name: "client.library", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.library", caps: [.Clock, .Scheduler, .Process, .Net, .Random] }
         Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "window_wake", caps: [.Clock], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }

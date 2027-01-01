@@ -1,0 +1,82 @@
+namespace client.library
+
+pub struct PluginQuestion { priv action: client.workspaces.PluginRequest }
+impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
+    fn request(q: Self) -> api.Request {
+        match q.action {
+            .Status(id) => api.get_mcp_machine_state(id)
+            .Servers => api.get_mcps()
+            .Catalog => api.get_plugins_catalog()
+            .Details(id) => api.get_plugins_catalog_item(id)
+            .SignInOptions(id) => api.get_plugins_catalog_item_sign_in(id)
+            .Install(id, auth) => {
+                let r = api.post_plugins_catalog_item_install(id)
+                r.body = std.json.encode(api.InstallCatalogPluginRequest {
+                    auth_type: match auth { .None => .Some(.None), .OAuth => .Some(.Oauth), .Automatic => .None }
+                })
+                r
+            }
+            .Remove(id) => api.delete_mcp(id)
+            .Enable(id, enabled) => api.put_mcp_machine_state(id, api.SetMachineMcpEnabledRequest { enabled })
+            .Tools(id) => api.get_mcp_tools(id)
+            .Accounts(id) => api.get_plugin_accounts(id)
+            .RemoveAccount(id, account) => api.delete_plugin_account(id, account)
+            .Disconnect(id) => api.post_mcp_oauth_disconnect(id)
+            .Subscriptions => api.get_plugins_events_subscriptions(api.GetPluginsEventsSubscriptionsQuery {})
+            .Unsubscribe(id) => api.delete_plugins_events_subscription(id)
+            .SignIn(id, .Server) => api.post_mcp_oauth_start(id)
+            .SignIn(id, login) => api.post_plugin_accounts_oauth_start(id, api.StartPluginAccountOAuthRequest {
+                account_id: if login is .Again(account, _) { .Some(account.clone()) } else { .None }
+            })
+            .Detect(url) => api.post_mcps_detect_auth(api.DetectMcpAuthRequest { url: url.clone() })
+            .Create(draft) => api.post_mcps(server_body(draft))
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.PluginEvent {
+        client.workspaces.PluginEvent { id, answer: q.decode(reply) }
+    }
+}
+priv fn server_body(d: client.workspaces.ServerDraft) -> api.CreateMcpServerRequest {
+    match d.target {
+        .Http(url, auth) => api.CreateMcpServerRequest {
+            name: d.name.clone(), transport: .Http, url: .Some(url.clone())
+            auth_type: match auth { .OAuth => .Some(.Oauth), .None => .Some(.None), .Automatic => .None }
+        }
+        .Local(command, args) => api.CreateMcpServerRequest {
+            name: d.name.clone(), transport: .Stdio, command: .Some(command.clone())
+            args: .Some([arg.clone() for arg in std.text.split(args, "\n") if !arg.is_empty()])
+        }
+    }
+}
+priv fn PluginQuestion.decode(
+    q: PluginQuestion, reply: api.Reply
+) -> Result<client.workspaces.PluginAnswer, api.Failure> {
+    match q.action {
+        .Servers => .Ok(.Servers(reply.read<Vec<api.McpServer>>()?))
+        .Catalog => .Ok(.Catalog(reply.read<api.PluginCatalogResponse>()?))
+        .Status(_) | .Enable(_, _) => .Ok(.Enabled(reply.read<api.MachineMcpState>()?))
+        .Details(_) => .Ok(.Details(reply.read<api.PluginCatalogEntry>()?))
+        .SignInOptions(_) => .Ok(.Options(reply.read<api.PluginCatalogSignIn>()?))
+        .Install(_, _) | .Disconnect(_) | .Create(_) => .Ok(.Changed(reply.read<api.McpServer>()?))
+        .Tools(_) => .Ok(.Tools(reply.read<Vec<api.McpTool>>()?))
+        .Accounts(_) => .Ok(.Accounts(reply.read<api.PluginAccountsResponse>()?))
+        .Subscriptions => .Ok(.Subscriptions(reply.read<api.PluginEventSubscriptionsResponse>()?))
+        .SignIn(_, _) => {
+            let _ = reply.done()?
+            .Ok(.Browser)
+        }
+        .Detect(_) => .Ok(.Detected(reply.read<api.McpAuthDetection>()?))
+        .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => {
+            let _ = reply.done()?
+            .Ok(.Removed)
+        }
+    }
+}
+pub layer LivePlugins(
+    line: view Mutex<client.calls.Line<PluginQuestion, client.workspaces.PluginEvent>>
+): client.workspaces.Plugins {
+    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.PluginRequest) -> core.RequestId {
+        line.with { mut l => l.ask(machine, PluginQuestion { action: request.clone() }) }
+    }
+    fn take_events() -> Vec<client.workspaces.PluginEvent> { line.with { mut l => l.take_events() } }
+}

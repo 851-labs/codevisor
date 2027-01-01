@@ -1,0 +1,83 @@
+namespace client.settings.pages
+
+test "only a new account finishes Add Account and the first timeout cannot end a retry" {
+    let p = Plugins.new()
+    let first = core.RequestId.new(1)
+    let retry = core.RequestId.new(2)
+    p.learn(.Started(first, .SignIn("notes", .Add(["existing"]))))
+    p.learn(.Answer(client.workspaces.PluginEvent { id: first, answer: .Ok(.Browser) }))
+    p.learn(.Timeout(first))
+    assert p.screen is .SignIn(_, _, .Expired)
+    p.learn(.Started(retry, .SignIn("notes", .Add(["existing"]))))
+    p.learn(.Answer(client.workspaces.PluginEvent { id: retry, answer: .Ok(.Browser) }))
+    p.learn(.Timeout(first))
+    assert p.screen is .SignIn(_, _, .Waiting(id)) && id == retry
+    let check = core.RequestId.new(3)
+    p.learn(.Started(check, .Accounts("notes")))
+    let account = api.PluginAccount {
+        id: "existing", plugin: "notes", method: .Oauth2, values: std.Map.new(), secrets_set: [], status: .Ok
+        created_at: ""
+    }
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [account.clone()] }))
+    }))
+    assert p.screen is .SignIn(_, _, .Different)
+    account.id = "added"
+    p.learn(.Started(check, .Accounts("notes")))
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [account] }))
+    }))
+    assert p.screen is .Accounts(_, items) && items.len() == 1
+}
+
+test "the machine switch rolls back when the server refuses a change" {
+    let p = Plugins.new()
+    let id = core.RequestId.new(9)
+    p.learn(.Started(id, .Enable("notes", false)))
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id, answer: .Err(.Refused { status: 409, message: "Required on this machine" })
+    }))
+    assert p.task is .Failed(.Enable(_, false), why) && why == "Required on this machine"
+    p.on(.Retry)
+    assert p.task is .Queued(.Enable(_, false))
+}
+
+test "reconnecting while entering a server keeps its fields on screen" {
+    let p = Plugins.new()
+    p.on(.Add)
+    p.on(.Set(.Name, "Scratch"))
+    p.observe(.Machines([]))
+    assert p.task is .Ready && p.screen is .Add(d) && d.name == "Scratch"
+}
+
+test "automatic authentication checks the address before creating the server" {
+    let p = Plugins.new()
+    p.on(.Add)
+    p.on(.Set(.Name, "Scratch"))
+    p.on(.Set(.Url, "https://example.invalid/mcp"))
+    p.on(.Submit)
+    assert p.task is .Queued(.Detect(_))
+    let id = core.RequestId.new(4)
+    p.learn(.Started(id, .Detect("https://example.invalid/mcp")))
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id, answer: .Ok(.Detected(api.McpAuthDetection { auth_type: .Oauth, detail: "" }))
+    }))
+    assert p.task is .Queued(.Create(d)) && d.target is .Http(_, .OAuth)
+}
+
+test "an older server returning the same account ID with a new identity asks before continuing" {
+    let p = Plugins.new()
+    let id = core.RequestId.new(1)
+    p.screen = .SignIn("notes", .Again("slot", "First"), .Waiting(id))
+    p.learn(.Started(id, .Accounts("notes")))
+    let account = api.PluginAccount {
+        id: "slot", plugin: "notes", identity: .Some("Second"), method: .Oauth2, values: std.Map.new()
+        secrets_set: [], status: .Ok, created_at: ""
+    }
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [account] }))
+    }))
+    assert p.screen is .SignIn(_, _, .Mismatch(wanted, actual)) && wanted == "First" && actual == "Second"
+    p.on(.Ask(.Accounts("notes")))
+    assert p.task is .Queued(.Accounts(_)) && p.screen is .Server(_)
+}

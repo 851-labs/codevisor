@@ -13,7 +13,7 @@ namespace client.icons
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
     Done, Warning, Again, Remove, Add, PlaySound
     /// The pages of the settings.
-    General, Appearance, Notifications, Shortcuts, Skills, Developer
+    General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
 }
 pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     match i {
@@ -34,7 +34,7 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
         .Done => .CheckmarkCircleFill, .Warning => .ExclamationmarkTriangleFill, .Again => .ArrowClockwise
         .Remove => .Trash, .Add => .Plus, .PlaySound => .PlayFill
         .General => .Gearshape, .Appearance => .CircleLefthalfFilled, .Notifications => .SpeakerWave2
-        .Shortcuts => .Keyboard, .Skills => .ListBulletRectangle, .Developer => .Wrench
+        .Shortcuts => .Keyboard, .Plugins => .Shippingbox, .Skills => .ListBulletRectangle, .Developer => .Wrench
     }
 }
 pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
@@ -43,7 +43,7 @@ pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
 pub fn for_place(place: client.settings.places.Place) -> Icon {
     match place {
         .General => .General, .Appearance => .Appearance, .Notifications => .Notifications
-        .Shortcuts => .Shortcuts, .Skills => .Skills, .Developer => .Developer
+        .Shortcuts => .Shortcuts, .Plugins => .Plugins, .Skills => .Skills, .Developer => .Developer
     }
 }
 pub fn for_tab(content: client.workspaces.TabContent) -> Icon {

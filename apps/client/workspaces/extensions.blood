@@ -1,0 +1,42 @@
+namespace client.workspaces
+
+@derive(Eq) pub enum SkillRequest {
+    List, Read(str), Create(api.CreateSkillRequest), Save(str, str), Remove(str)
+    Discover(str), Import(str, Vec<str>)
+}
+pub enum SkillAnswer {
+    List(Result<api.SkillsList, api.Failure>)
+    Content(Result<api.SkillContent, api.Failure>)
+    Found(Result<api.DiscoverRemoteSkillsResult, api.Failure>)
+}
+pub struct SkillEvent { pub id: core.RequestId, pub answer: SkillAnswer }
+pub service Skills {
+    fn ask(machine: MachineId, request: SkillRequest) -> core.RequestId
+    fn take_events() -> Vec<SkillEvent>
+}
+
+
+@derive(Eq) pub enum PluginRequest {
+    Servers, Status(str), Catalog, Details(str), SignInOptions(str)
+    Install(str, Authentication), Remove(str), Enable(str, bool), Tools(str)
+    Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
+    SignIn(str, Login), Detect(str), Create(ServerDraft)
+}
+@derive(Eq) pub struct ServerDraft {
+    pub name: str = ""
+    pub target: McpTarget = .Http("", .Automatic)
+}
+@derive(Eq) pub enum McpTarget { Http(str, Authentication), Local(str, str) }
+@derive(Copy, Eq) pub enum Authentication { Automatic, OAuth, None }
+@derive(Eq) pub enum Login { Server, Add(Vec<str>), Again(str, str) }
+pub enum PluginAnswer {
+    Browser, Details(api.PluginCatalogEntry), Options(api.PluginCatalogSignIn)
+    Servers(Vec<api.McpServer>), Catalog(api.PluginCatalogResponse), Changed(api.McpServer)
+    Enabled(api.MachineMcpState), Tools(Vec<api.McpTool>), Accounts(api.PluginAccountsResponse)
+    Subscriptions(api.PluginEventSubscriptionsResponse), Removed, Detected(api.McpAuthDetection)
+}
+pub struct PluginEvent { pub id: core.RequestId, pub answer: Result<PluginAnswer, api.Failure> }
+pub service Plugins {
+    fn ask(machine: MachineId, request: PluginRequest) -> core.RequestId
+    fn take_events() -> Vec<PluginEvent>
+}

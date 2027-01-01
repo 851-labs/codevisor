@@ -51,6 +51,7 @@ pub fn main() -> u8 {
                     checkout.LiveFiles(workers.files, workers.transfers)
                     console.LiveTerminals(workers.terminals)
                     library.LiveSkills(workers.skills)
+                    library.LivePlugins(workers.plugins)
                     chats.live.LiveChats(workers.chats)
                     NoMedia, NoPreferences, NoComputer
                 } {

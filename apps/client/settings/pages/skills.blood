@@ -52,7 +52,7 @@ pub fn Skills.news(s: Skills, open: bool, machines: Vec<client.workspaces.Machin
     let out = [SkillUpdate.Answer(move e) for e in move client.workspaces.Skills.take_events()]
     if machines.is_empty() { return out }
     let request: client.workspaces.SkillRequest = match s.load {
-        .Needed => if open { .List } else { return out }
+        .Needed => if open && s.editor is .Closed { .List } else { return out }
         .Queued(q) => q.clone()
         .Waiting(_, _) | .Ready | .Invalid(_) | .Failed(_, _) => return out
     }

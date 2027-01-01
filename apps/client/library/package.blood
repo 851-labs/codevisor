@@ -1,8 +1,9 @@
-/// Adapter: the skills library on a machine.
+/// Adapter: plugins and the skills library on a machine.
 Package {
     name: "client.library"
-    caps: [.Clock, .Scheduler]
+    caps: [.Clock, .Scheduler, .Process, .Net, .Random]
     deps: [
+        Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
     ]

@@ -1,0 +1,99 @@
+namespace client.settings.pages
+
+fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> client.settings.rows.Page<Msg> {
+    let group = plug_section("Browse Plugins", [
+        client.settings.rows.Row.field("query", "Search", query, Msg.Plugin(.Field(.Search)))
+    ])
+    let needle = std.text.lower(std.text.trim(query))
+    for item in items {
+        let words = std.text.lower("${item.name} ${item.publisher} ${item.description}")
+        if !std.text.contains(words, needle) { continue }
+        let status: client.settings.rows.Status = if p.servers.any({ s => s.catalog_id == .Some(item.id.clone()) }) {
+            .Done("Installed")
+        } else { .Quiet }
+        group.rows.push(client.settings.rows.Row.open(
+            "entry-${item.id}", item.name, status, Msg.Plugin(.Inspect(item.id.clone()))
+        ).about(item.description))
+    }
+    if group.rows.len() == 1 {
+        let title = if items.is_empty() { "No plugins available" } else { "No matching plugins" }
+        group.rows.push(client.settings.rows.Row.value<Msg>("empty", title, ""))
+    }
+    page_of([group])
+}
+fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoice) -> client.settings.rows.Page<Msg> {
+    let group = section(item.name, [
+        client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher).about(item.description)
+    ])
+    if item.docs_url is .Some(site) {
+        group.rows.push(client.settings.rows.Row.value<Msg>("website", "Website", site))
+    }
+    group.buttons = [plug_button("Back to Catalog", .Ask(.Catalog))]
+    if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
+        group.buttons.push(plug_button("Open Plugin", .Open(server.id.clone())))
+    } else if choice is .Inspect && item.install is .Remote(_) {
+        group.buttons.push(plug_button("Set Up…", .Ask(.SignInOptions(item.id.clone()))))
+    } else if choice is .Choose(.Optional) | .Choose(.Required) {
+        if choice is .Choose(.Optional) {
+            group.buttons.push(plug_button("Use Without Signing In", .Ask(.Install(item.id.clone(), .None))))
+        }
+        group.buttons.push(plug_button("Connect", .Ask(.Install(item.id.clone(), .OAuth))))
+    } else { group.buttons.push(plug_button("Install", .Ask(.Install(item.id.clone(), .Automatic)))) }
+    let pages: Vec<client.settings.rows.Section<Msg>> = [group]
+    let caps = item.capabilities
+    if !caps.tools.is_empty() {
+        let tools = section("Tools (${caps.tools.len()})", [])
+        for t in caps.tools {
+            let access = if t.effects is .Some(effect) { effect.text() } else { "" }
+            tools.rows.push(client.settings.rows.Row.value<Msg>("t-${t.name}", t.name, access).about(t.description ?? ""))
+        }
+        pages.push(move tools)
+    }
+    contributions(caps, mut pages)
+    page_of(move pages)
+}
+fn contributions(caps: api.PluginCapabilities, mut pages: Vec<client.settings.rows.Section<Msg>>) {
+    if !caps.skills.is_empty() {
+        pages.push(section("Skills (${caps.skills.len()})", [
+            client.settings.rows.Row.value<Msg>("s-${s.name}", s.name, "").about(s.description ?? "") for s in caps.skills
+        ]))
+    }
+    if !caps.events.is_empty() {
+        pages.push(section("Events (${caps.events.len()})", [
+            client.settings.rows.Row.value<Msg>("e-${e.name}", e.name, "").about(e.description ?? "") for e in caps.events
+        ]))
+    }
+    if !caps.panes.is_empty() {
+        pages.push(section("Panes (${caps.panes.len()})", [
+            client.settings.rows.Row.value<Msg>("p-${pane.type_}", pane.title, "") for pane in caps.panes
+        ]))
+    }
+}
+fn server_form(d: client.workspaces.ServerDraft) -> client.settings.rows.Page<Msg> {
+    let transport = if d.target is .Local(_, _) { "local" } else { "http" }
+    let group = section("Add MCP Server", [
+        client.settings.rows.Row.field("name", "Name", d.name, Msg.Plugin(.Field(.Name)))
+        client.settings.rows.Row.choice("transport", "Transport", [
+            client.settings.rows.Choice.new("http", "HTTP"), client.settings.rows.Choice.new("local", "Local command")
+        ], transport, Msg.Plugin(.Field(.Transport)))
+    ])
+    match d.target {
+        .Local(command, args) => {
+            group.rows.push(client.settings.rows.Row.field("command", "Command", command, Msg.Plugin(.Field(.Command))))
+            group.rows.push(row("args", "Arguments", .LongField {
+                value: args.clone(), prompt: "One argument per line", msg: .Plugin(.Field(.Arguments))
+            }))
+        }
+        .Http(url, auth) => {
+            group.rows.push(client.settings.rows.Row.field("url", "Server URL", url, Msg.Plugin(.Field(.Url))))
+            let current = match auth { .Automatic => "auto", .OAuth => "oauth", .None => "none" }
+            group.rows.push(client.settings.rows.Row.choice("auth", "Authentication", [
+                client.settings.rows.Choice.new("auto", "Detect automatically")
+                client.settings.rows.Choice.new("oauth", "OAuth"), client.settings.rows.Choice.new("none", "None")
+            ], current, Msg.Plugin(.Field(.Auth))))
+        }
+    }
+    group.note = "Leave credentials out of URLs, commands and arguments."
+    group.buttons = [plug_button("Cancel", .Home), plug_button("Add Server", .Submit)]
+    page_of([group])
+}

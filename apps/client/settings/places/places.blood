@@ -2,20 +2,20 @@
 namespace client.settings.places
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Place {
-    General, Appearance, Notifications, Shortcuts, Skills, Developer
+    General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
 }
 
 pub fn Place.title(p: Place) -> str {
     match p {
         .General => "General", .Appearance => "Appearance", .Notifications => "Notifications"
-        .Shortcuts => "Shortcuts", .Skills => "Skills", .Developer => "Developer"
+        .Shortcuts => "Shortcuts", .Plugins => "Plugins", .Skills => "Skills", .Developer => "Developer"
     }
 }
 /// What a link calls it. It stays when the title changes.
 pub fn Place.id(p: Place) -> str {
     match p {
         .General => "general", .Appearance => "appearance", .Notifications => "notifications"
-        .Shortcuts => "shortcuts", .Skills => "skills", .Developer => "developer"
+        .Shortcuts => "shortcuts", .Plugins => "plugins", .Skills => "skills", .Developer => "developer"
     }
 }
 pub fn Place.from_id(id: str) -> Option<Place> { Place.values().find({ p => p.id() == id }) }
