@@ -44,7 +44,8 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
 }
 
 fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
-    Host, Web, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks, https.Native, client.connection.Path
+    Host, Web, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks,
+    std.os.Libc, https.Native, client.connection.Path
 } {
     let jobs = std.sync.Channel.unbounded<relay_link.Job>()
     defer std.sync.Channel.release(move jobs)

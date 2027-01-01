@@ -131,7 +131,10 @@ fn changed(end: worker.WorkerEnd<Job, Event>) needs { worker.Wake } {
 
 pub fn run(
     channel: std.sync.Channel<worker.WorkerEnd<Job, Event>>, mode: Mode, folder: str
-) needs { Host, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks, https.Native, client.connection.Path } {
+) needs {
+    Host, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks,
+    std.os.Libc, https.Native, client.connection.Path
+} {
     let end = channel.recv() ?? return
     defer worker.WorkerEnd.release(move end)
     let s: State = match mode {
