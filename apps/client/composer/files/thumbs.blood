@@ -16,6 +16,8 @@ priv const WHY_H: f32 = 18.0
 priv const REMOVE: f32 = 18.0
 priv const REMOVE_MARGIN: f32 = 4.0
 priv const PLAY: f32 = 24.0
+/// The ground of the ring, which is white and has to show on a white picture.
+priv const PROGRESS: f32 = 28.0
 
 fn State.files_height(s: State) -> f32 {
     if s.files.is_empty() { return 0.0 }
@@ -177,7 +179,10 @@ priv fn File.draw_stage(f: File, p: kit.Palette, mut v: ui.View<Msg>) {
     let veil = v.style(ui.Style { bg: .Some(kit.black(if is_wrong { 0.35 } else { 0.25 })) })
     v.col("veil", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 2.0, style: veil }) { mut v =>
         if !is_wrong {
-            client.uploads.marks.draw_progress(mut v, share, p)
+            let ground = v.style(ui.Style { corners: .Circle, bg: .Some(kit.black(0.5)) })
+            v.stack("ground", ui.Box { w: .Fixed(PROGRESS), h: .Fixed(PROGRESS), style: ground }) { mut v =>
+                client.uploads.marks.draw_progress(mut v, share, p)
+            }
             return
         }
         let (symbol, orange) = (client.icons.Icon.Warning.symbol(), ui.IconTint.Color { color: p.orange })
