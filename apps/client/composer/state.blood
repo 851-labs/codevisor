@@ -25,7 +25,7 @@ pub struct State {
     priv recall: Recall = .Writing
     priv quotes: Quotes = Quotes {}
     priv pending_quotes: Vec<Quote> = []
-    priv usage: Option<f32> = .None
+    priv usage: Usage = .Idle(.None)
     priv handoff: Handoff = .Awaiting
     priv picker: Picker = .Initial
     /// Formatted once per configuration change, including while a reply streams.
@@ -37,6 +37,7 @@ fn Availability.can_change_goal(a: Availability) -> bool { a is .Ready | .Runnin
 pub enum Msg {
     Tip(kit.TooltipMsg)
     Search(SearchMsg)
+    Streaming, ReadUsage(core.RequestId)
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
@@ -66,6 +67,8 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
     }
     match move m {
         .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
+        .Streaming => s.usage = .Streaming(s.usage.current())
+        .ReadUsage(id) => s.usage = .Reading(id, s.usage.current())
         .CheckSession(id) => s.session = .Checking(id)
         .Located(place) => {
             s.location = place

@@ -42,22 +42,24 @@ Switching projects on one machine keeps uploads. Switching machines re-uploads s
 
 Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerAttachmentRetargetTests.swift), [ComposerMachineSelectionPersistence](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerMachineSelectionPersistenceTests.swift), [ComposerPromptHistory](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ComposerPromptHistoryTests.swift).
 
+In cards under 320 points wide, the three pickers share a separate row. This keeps them reachable with the mouse or Tab while Send and Stop are both present. The row stays put when typing begins so the caret stays in place. On Linux, a 294-point Side Chat restored both draft lines, model, effort and Plan mode after restart. A scratch turn reporting 600 of 1,000 tokens updated the ring without disturbing the next draft.
+
 ## Left
 
 - [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and input methods on Mac and Windows, including Return to confirm text.
-- [ ] (L) Reopen a side chat with its own unsent message, project and choices. Check files, goal edits and refused sends across restarts in all three editors. Side Chat waits for client-layout.
+- [ ] (L) Check files, goal edits and refused sends across restarts in chat, Side Chat and New Chat, including a change of project.
 - [ ] (S) Check my drafts and attachments after updating the signed Mac app, including a remote chat and a side chat. This waits for the Mac update test.
 - [ ] (M) Send with Return, queue with the primary modifier and Return, or stop the running answer without losing the next message. Check all three with a busy agent.
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
-- [ ] (M) Keep the model, effort, mode, usage, attach and send controls reachable in a narrow split. Match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
+- [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
 - [ ] (M) Switch harnesses and accounts without losing my selections. Keep effort per model and mode where supported, undo a rejected pick and carry the confirmed choices into the first chat.
 - [ ] (M) Remember my New Chat defaults on each machine, including Swift’s saved choices. Opening a draft must leave my defaults and any newer settings intact. This waits for client-settings.
 - [ ] (S) Search grouped models and parameters by keyboard, pick Default and get back to my text. Distinguish loading, unavailable, no models, no matches and a required choice.
 - [ ] (M) Pin favorite models, keep my existing favorites and find them after relaunch. This waits for client-settings.
 - [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
-- [ ] (M) Follow the usage ring as the conversation grows and see current context and account limits without reopening the chat.
+- [ ] (M) Follow context during an answer and see account limits without reopening the chat. The ring refreshes after each answer.
 - [ ] (M) Attach photos and files from the system chooser, clipboard or desktop. See thumbnails and progress, retry or remove failures and send files with or without a message in chat, New Chat and bot panes.
 - [ ] (M) Preview an uploaded file even after the local copy is gone. Keep uploads when switching projects on one machine and ignore old completions when moving files to another machine.
 - [ ] (S) Add a selection with the primary modifier and L, copy and paste the quote with its source intact and click back to the original passage.

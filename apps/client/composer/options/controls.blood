@@ -73,11 +73,9 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
         tint: .Some(.Color { color: secondary.label }), metrics
     }
     let extra = kit.GhostLabel { icon_width: 0.0, leading: 5.0, trailing: 5.0, metrics }
-    let width = if level.is_empty() { 0.0 } else { extra.width(mut v, level) }
-    if width + 90.0 > room { width = 0.0 }
-    let mode_w = if mode.is_empty() { 0.0 } else { extra.width(mut v, mode) }
-    if width + mode_w + 90.0 > room { mode_w = 0.0 }
-    let w = std.num.min(room - width - mode_w, label.width(mut v, model))
+    let effort = if level.is_empty() { 0.0 } else { extra.width(mut v, level) }
+    let kind = if mode.is_empty() { 0.0 } else { extra.width(mut v, mode) }
+    let (w, width, mode_w) = option_widths(room, label.width(mut v, model), effort, kind)
     let colors = secondary
     if selected { colors.label = p.label }
     kit.place(mut v, "model", ui.Rect.new(0.0, 0.0, w, SIDE)) { mut v =>
@@ -105,4 +103,15 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
             }
         }
     }
+}
+
+
+/// Keep all three menu anchors. Share any shortage between long titles,
+/// leaving a short title its natural width and the full values in accessibility.
+priv fn option_widths(room: f32, model: f32, effort: f32, mode: f32) -> (f32, f32, f32) {
+    let available = room - std.num.min(model, std.num.min(90.0, room * 0.42))
+    let half = available / 2.0
+    let level = std.num.min(effort, available - std.num.min(mode, half))
+    let kind = std.num.min(mode, available - level)
+    (std.num.min(model, room - level - kind), level, kind)
 }

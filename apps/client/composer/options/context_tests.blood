@@ -1,0 +1,32 @@
+namespace client.composer
+
+priv fn measured(id: core.RequestId, used: i64, size: i64) -> client.models.Event {
+    client.models.Event {
+        id, answer: .Session(.Ok(client.models.Session {
+            harness_id: "demo", usage: .Some(api.SessionUsage { used: .Some(used), size: .Some(size) })
+        }))
+    }
+}
+
+test "an old token count cannot replace the next answer or touch a draft" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.picker = .Ready(example("demo"))
+    s.editor.reset("Next message")
+    let first = core.RequestId.new(10)
+    let next = core.RequestId.new(11)
+    let _ = s.on(.Streaming, .Running, mut c)
+    let _ = s.on(.ReadUsage(first), .Ready, mut c)
+    let _ = s.on(.Streaming, .Running, mut c)
+    let _ = s.on(.ReadUsage(next), .Ready, mut c)
+    s.hear(measured(first, 20, 200))
+    assert s.usage.accepts(next) && s.usage.current() is .None
+    s.hear(measured(next, 80, 200))
+    assert s.usage.current() is .Some(u) && u.used == 80 && u.size == 200
+    let _ = s.on(.Streaming, .Running, mut c)
+    assert s.usage.current() is .Some(u) && u.used == 80
+    assert s.editor.text == "Next message" && s.picker is .Ready(_)
+    let _ = s.on(.ReadUsage(first), .Ready, mut c)
+    s.hear(measured(first, 80, 0))
+    assert s.usage.current() is .None
+}

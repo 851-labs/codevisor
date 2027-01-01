@@ -1,0 +1,27 @@
+namespace client.composer
+
+struct Context { used: i64, size: i64 }
+enum Usage {
+    Idle(Option<Context>)
+    Streaming(Option<Context>)
+    Reading(core.RequestId, Option<Context>)
+}
+fn Usage.current(u: Usage) -> Option<Context> {
+    match u {
+        .Idle(value) | .Streaming(value) | .Reading(_, value) => value.clone()
+    }
+}
+fn context_of(session: client.models.Session) -> Option<Context> {
+    let u = session.usage ?? return .None
+    let used = u.used ?? return .None
+    let size = u.size ?? return .None
+    if used < 0 || size <= 0 { return .None }
+    .Some(Context { used, size })
+}
+fn Usage.accepts(u: Usage, id: core.RequestId) -> bool { u is .Reading(read, _) && read == id }
+fn State.receive_usage(mut s: State, e: client.models.Event) {
+    if e.answer is .Session(.Ok(session)) {
+        s.usage = .Idle(context_of(session))
+        if session.agent_session_id is .Some(agent) && !agent.is_empty() { s.session = .Existing }
+    } else { s.usage = .Idle(s.usage.current()) }
+}
