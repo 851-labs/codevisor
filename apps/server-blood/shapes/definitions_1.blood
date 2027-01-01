@@ -326,7 +326,7 @@ pub fn definition(name: str) -> str {
         "PiAuthProvider" => r##"["o",["id","s"],["name","s"],["methods",["a","@PiAuthMethod"]],["credentialType?","@PiAuthMethod"]]"##,
         "PiAuthProviderFlow" => r##"["o",["id","s"],["providerId","s"],["state",["l","running","waiting","complete","error"]],["prompt?","@PiAuthPrompt"],["event?","@PiAuthEvent"],["error?","s"]]"##,
         "PlanDocumentPayload" => r##"["o",["sessionUpdate",["l","plan_document"]],["markdown","s"]]"##,
-        "PluginAccount" => r##"["o",["id","s"],["plugin","s"],["label?","s"],["identity?","s"],["method","@PluginAccountMethod"],["values","@ConfigFieldValues"],["secretsSet",["a","s"]],["scopes?",["a","s"]],["githubInstallations?",["a","@GitHubInstallation"]],["status","@PluginAccountStatus"],["createdAt","s"]]"##,
+        "PluginAccount" => r##"["o",["id","s"],["plugin","s"],["label?","s"],["identity?","s"],["method","@PluginAccountMethod"],["values","@ConfigFieldValues"],["secretsSet",["a","s"]],["scopes?",["a","s"]],["githubInstallations?",["a","@GitHubInstallation"]],["status","@PluginAccountStatus"],["signInRevision?","s"],["createdAt","s"]]"##,
         "PluginAccountGuide" => r##"["o",["title","s"],["summary","s"],["steps",["a","@PluginAccountGuideStep"]]]"##,
         "PluginAccountGuideLink" => r##"["o",["title","s"],["url","s"],["query?",["r","?"]]]"##,
         "PluginAccountGuideStep" => r##"["o",["title","s"],["detail","s"],["hint?","s"],["symbol?","s"],["link?","@PluginAccountGuideLink"],["fields?",["a","s"]]]"##,

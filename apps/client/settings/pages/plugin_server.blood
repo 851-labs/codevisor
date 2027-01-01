@@ -1,7 +1,7 @@
 namespace client.settings.pages
 
 fn server_form(
-    d: client.workspaces.ServerDraft, folds: ServerFolds = ServerFolds {}
+    d: client.workspaces.ServerDraft, folds: ServerOptions = ServerOptions {}
 ) -> client.settings.rows.Page<Msg> {
     let group = section("Connection", [transport_row(d)])
     if d.origin is .Existing(server, _) {
@@ -25,7 +25,7 @@ fn server_form(
                 .Automatic => "auto", .OAuth => "oauth", .Bearer => "bearer", .None => "none"
             }
             let options: Vec<client.settings.rows.Choice> = []
-            if d.origin is .New { options.push(.new("auto", "Automatic")) }
+            if d.origin is .New { options.push(.new("auto", folds.label())) }
             if d.origin is .Existing(s, _) && s.auth_type is .Unrecognized(_) {
                 options.push(.new("auto", "Keep saved authentication"))
             }
@@ -35,11 +35,13 @@ fn server_form(
             group.rows.push(client.settings.rows.Row.choice(
                 "auth", "Authorization", options, current, Msg.Plugin(.Field(.Auth))
             ))
-            if auth is .Bearer {
+            let resolved = folds.effective(d)
+            let .Http(_, chosen) = resolved.target else { return page_of([]) }
+            if chosen is .Bearer {
                 let saved = d.origin is .Existing(s, _) && s.auth_type is .Bearer
                 group.rows.push(masked("bearer", "Bearer token", if saved { "Type to replace" } else { "Required" }))
             }
-            if auth is .OAuth {
+            if chosen is .OAuth {
                 let advanced = folded("oauth", "Advanced OAuth", .OAuth, folds.oauth)
                 if folds.oauth is .Expanded || d.origin is .Existing(_, _) {
                     advanced.rows.push(input("scope", "Scopes", d.scopes, "org:read project:read", .Scopes))
@@ -154,7 +156,7 @@ fn server_values(d: client.workspaces.ServerDraft, move fields: Vec<(str, str)>)
 pub fn Plugins.keeps_field(p: Plugins, key: str) -> bool {
     match p.screen {
         .Account(d) => d.accepts_secret(key)
-        .Add(d) => destination(d, key) is .Some(_)
+        .Add(d) => destination(p.folds.effective(d), key) is .Some(_)
         _ => false
     }
 }

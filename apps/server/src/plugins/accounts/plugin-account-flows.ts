@@ -258,6 +258,7 @@ const oauthRecord = (
   ...(scope === undefined ? {} : { scopes: scope.split(" ") }),
   status: "ok",
   createdAt: isoTimestamp(),
+  signInRevision: randomUUID(),
   credential
 })
 

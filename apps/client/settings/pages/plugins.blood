@@ -1,7 +1,9 @@
 namespace client.settings.pages
 
 pub struct Plugins {
-    priv folds: ServerFolds = ServerFolds {}
+    priv images: CatalogImages = CatalogImages {}
+    priv theme: Option<bool> = .None
+    priv folds: ServerOptions = ServerOptions {}
     priv lists: Vec<PluginInventory> = []
     priv peers: Vec<Peer> = []
     priv target: TargetMachine = .First
@@ -27,12 +29,14 @@ enum PluginTask {
     Failed(client.workspaces.PluginRequest, str), Invalid(str)
 }
 pub enum PluginUpdate {
-    Inventory(PluginInventory), Peer(Peer)
+    Icon(client.media.Event)
+    Inventory(PluginInventory), Peer(Peer), Detecting(core.RequestId, str)
     Fetching(core.RequestId, str), FormClosed, Poll(core.RequestId), Timeout(core.RequestId)
     Started(core.RequestId, client.workspaces.PluginRequest), Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
-    Menu(str, Vec<(str, str)>), Preview(Preview)
+    Theme(bool), Website(str)
+    Menu(str, Vec<(str, str)>), Preview(Preview), Probe(str)
     Peer(client.workspaces.MachineId, bool), RepeatPeer(client.workspaces.MachineId, bool)
     ReloadPeer(client.workspaces.MachineId), CopyUrl(str), ReloadHooks, AddName, DropName(u64), Earlier(u64)
     Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
@@ -64,6 +68,7 @@ pub fn Plugins.news(
     }
     let machine = p.machine(machines) ?? return out
     if open {
+        p.look_up(machine.id, mut out)
         p.read_lists(machine.id, machines, mut out)
         p.read_peers(machine.id, machines, mut out)
     }
@@ -78,7 +83,7 @@ pub fn Plugins.news(
     if p.screen is .Account(d) {
         fields.retain { pair => d.accepts_secret(pair.0) }
     } else if p.screen is .Add(d) {
-        fields = server_values(d, move fields)
+        fields = server_values(p.folds.effective(d), move fields)
     }
     out.push(.Started(client.workspaces.Plugins.ask(machine.id, q, fields), move q))
     out
@@ -113,6 +118,8 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
 }
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
     let e = match move update {
+        .Icon(event) => return p.images.receive(event)
+        .Detecting(id, url) => { p.folds.detection = .Looking(id, url); return }
         .Inventory(list) => return p.started_list(move list)
         .Peer(peer) => return p.started_peer(move peer)
         .Fetching(id, key) => {
@@ -142,7 +149,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Answer(event) => move event
     }
-    if p.list_answer(e) || p.peer_answer(e) { return }
+    if p.found_auth(e) || p.list_answer(e) || p.peer_answer(e) { return }
     if p.screen is .Accounts(_, _, _) && p.hook_answer(e) { return }
     let .Waiting(id, request) = p.task else { return }
     if e.id != id { return }
@@ -270,26 +277,13 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             if q is .RemoveAccount(server, _) { p.task = .Queued(.Accounts(server.clone())) }
             if q is .Unsubscribe(_) { p.task = .Queued(.Subscriptions) }
         }
-        .Ok(.Detected(info)) => if p.screen is .Add(draft) && draft.target is .Http(url, _) {
-            if info.auth_type is .Bearer {
-                let body = draft.clone()
-                body.target = .Http(url.clone(), .Bearer)
-                p.screen = .Add(body)
-                p.task = .Invalid("This server requires a bearer token.")
-                return
-            }
-            if info.auth_type is .Unrecognized(_) {
-                p.task = .Invalid("This server needs a credential. Choose another server or set it up on the machine.")
-                return
-            }
-            let body = draft.clone()
-            body.target = .Http(url.clone(), if info.auth_type is .Oauth { .OAuth } else { .None })
-            p.task = .Queued(.Create(body))
-        }
+        .Ok(.Detected(info)) => p.detected_on_submit(info)
     }
 }
 pub fn Plugins.on(mut p: Plugins, move a: PluginAction) { p.act(move a, []) }
 pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
+    if a is .Theme(dark) { p.theme = .Some(dark); return }
+    if a is .Probe(url) { p.probe(url); return }
     if p.interrupts_check(a) { p.task = .Ready }
     if p.task is .Queued(_) | .Waiting(_, _) { return }
     if a is .Retry && p.task is .Failed(q, _) {
@@ -298,12 +292,13 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             p.task = draft.submit_with(entered)
             p.screen = .Account(draft)
         } else if p.screen is .Add(d) && (q is .Create(_) | .Update(_, _) | .Detect(_)) {
-            p.task = submit(d, entered)
+            p.task = submit(p.folds.effective(d), entered)
         } else { p.task = .Queued(q.clone()) }
         return
     }
     p.task = .Ready
     match move a {
+        .Theme(_) | .Website(_) | .Probe(_) => {}
         .Check => if p.screen is .SignIn(id, login, _, _) { p.task = check_login(id, login) }
         .CancelLogin => if p.screen is .SignIn(id, _, _, _) { p.screen = .Server(id.clone()) }
         .Home => {
@@ -319,6 +314,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         }
         .Inspect(id) => p.task = .Queued(.Details(id))
         .Ask(q) => {
+            if q is .Catalog { p.screen = .Catalog("", []) }
             if q is .Accounts(id) && p.screen is .SignIn(_, _, .Mismatch(_, _), _) {
                 p.screen = .Server(id.clone())
             }
@@ -356,7 +352,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             draft.names.retain { pair => pair.0 != index }
             p.screen = .Add(draft)
         }
-        .Add => { p.folds = ServerFolds {}; p.screen = .Add(client.workspaces.ServerDraft {}) }
+        .Add => { p.folds = ServerOptions {}; p.screen = .Add(client.workspaces.ServerDraft {}) }
         .Preview(page) => p.preview(page)
         .Fold(group) => p.folds.toggle(group)
         .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, _, last)
@@ -384,7 +380,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             let name = std.text.lower(std.text.trim(draft.name))
             if draft.origin is .New && p.servers.any({ s => std.text.lower(s.name) == name }) {
                 p.task = .Invalid("A server already has that name.")
-            } else { p.task = submit(draft, entered) }
+            } else { p.task = submit(p.folds.effective(draft), entered) }
         }
         .Set(field, text) => p.change(field, text)
         .Field(_) | .Toggle(_) | .Confirm(_) | .Retry => {}

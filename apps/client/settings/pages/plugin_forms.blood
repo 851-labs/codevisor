@@ -130,19 +130,23 @@ fn Plugins.change(mut p: Plugins, field: PluginField, text: str) {
     }
     let .Add(d) = p.screen else { return }
     let body = d.clone()
-    if field is .Transport { p.folds = ServerFolds {} }
+    if field is .Transport { p.folds = ServerOptions {} }
     match field {
         .Key(index) => for pair in mut body.names {
             if pair.0 == index { pair.1 = std.text.trim(text) }
         }
         .Scopes => body.scopes = std.text.trim(text)
         .ClientId => body.client_id = std.text.trim(text)
-        .Name => body.name = text.clone()
+        .Name => { body.name = text.clone(); p.folds.naming = .Custom }
         .Transport => {
             body.names = []
             body.target = if text == "local" { .Local("", "") } else { .Http("", .Automatic) }
         }
-        .Url => if d.target is .Http(_, auth) { body.target = .Http(text.clone(), auth) }
+        .Url => if d.target is .Http(was, auth) && text != was {
+            if p.folds.naming is .Suggested && p.folds.detection is .Found(_) { body.name = "" }
+            p.folds.detection = .Idle
+            body.target = .Http(text.clone(), auth)
+        }
         .Command => if d.target is .Local(_, args) { body.target = .Local(text.clone(), args.clone()) }
         .Arguments => if d.target is .Local(command, _) { body.target = .Local(command.clone(), text.clone()) }
         .Auth => if d.target is .Http(url, _) {
@@ -295,7 +299,10 @@ fn Hooks.rows(hooks: Hooks, account: str, mut group: client.settings.rows.Sectio
 
 /// An already connected account can still be returned before the browser finishes.
 fn Resume.changed(resume: Resume, current: api.PluginAccount) -> bool {
-    if resume is .Form(d) && d.mode is .Existing(previous) { return previous != current }
+    if resume is .Form(d) && d.mode is .Existing(previous) {
+        if current.sign_in_revision is .Some(revision) { return previous.sign_in_revision != .Some(revision.clone()) }
+        return previous != current
+    }
     true
 }
 

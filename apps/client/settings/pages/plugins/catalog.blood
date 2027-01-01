@@ -1,0 +1,88 @@
+namespace client.settings.pages
+
+enum Logo { Loading(core.RequestId), Ready(str), Missing }
+struct CatalogImages {
+    dark: Option<bool> = .None
+    entries: Vec<(str, Logo)> = []
+}
+
+fn icon_host(url: str) -> str {
+    let rest = url.strip_prefix("https://") ?? url.strip_prefix("http://") ?? return ""
+    let end = rest.len()
+    for sep in ["/", "#", "?", "\\"] { end = std.num.min(end, rest.find(sep) ?? end) }
+    let authority = rest[..end].clone()
+    if authority.contains("@") || authority.contains(" ") { return "" }
+    authority.split(":")[0].clone()
+}
+
+pub fn Plugins.expects_icon(p: Plugins, id: core.RequestId) -> bool {
+    p.images.entries.any({ pair => pair.1 is .Loading(wanted) && wanted == id })
+}
+
+fn CatalogImages.receive(mut images: CatalogImages, event: client.media.Event) {
+    for pair in mut images.entries {
+        if !(pair.1 is .Loading(id) && id == event.id) { continue }
+        pair.1 = match event.state {
+            .Waiting | .Loading { .. } => return
+            .Failed(_) | .Stream(_) => .Missing
+            .Ready(copy) => .Ready("file:${copy.path}")
+        }
+        return
+    }
+}
+
+pub fn Plugins.icons(mut p: Plugins, open: bool, machines: Vec<client.workspaces.Machine>)
+    needs { client.media.Library } {
+    let machine = p.machine(machines)
+    if !open || !(p.screen is .Catalog(_, _)) || machine is .None || p.images.dark != p.theme {
+        for (_, logo) in p.images.entries {
+            if logo is .Loading(id) { client.media.Library.cancel(id) }
+        }
+        p.images = CatalogImages { dark: p.theme }
+        if !open || !(p.screen is .Catalog(_, _)) || machine is .None { return }
+    }
+    let .Some(source) = machine else { return }
+    let .Catalog(query, items) = p.screen else { return }
+    let dark = p.images.dark ?? return
+    let active: u64 = 0
+    for (_, logo) in p.images.entries { if logo is .Loading(_) { active += 1 } }
+    let needle = std.text.lower(std.text.trim(query))
+    for item in items {
+        if active >= 4 { break }
+        if !matches_catalog(item, needle) || p.images.entries.any({ pair => pair.0 == item.id }) { continue }
+        let asset = client.media.Source {
+            origin: .PluginIcon {
+                machine: source.id.text.clone(), plugin: item.id.clone(), host: icon_host(item.url ?? ""), dark
+            }
+            name: "Plugin icon", kind: .Picture
+        }
+        p.images.entries.push((item.id.clone(), .Loading(client.media.Library.load(asset, .Small))))
+        active += 1
+    }
+}
+
+fn matches_catalog(item: api.PluginCatalogEntry, needle: str) -> bool {
+    let words = std.text.lower("${item.name} ${item.publisher} ${item.description}")
+    std.text.contains(words, needle)
+}
+
+test "a catalog icon receives only the public host" {
+    assert icon_host("https://example.invalid:443/mcp?sample=value") == "example.invalid"
+    assert icon_host("https://user@example.invalid/mcp").is_empty()
+    assert icon_host("file:///example").is_empty()
+}
+
+test "a catalog failure keeps the back path and one retry instead of an empty catalog" {
+    let p = Plugins.new()
+    p.task = .Ready
+    p.on(.Ask(.Catalog))
+    assert p.screen is .Catalog(_, _)
+    p.task = .Failed(.Catalog, "Unavailable")
+    let page = catalog(p, "", [])
+    assert page.body is .Sections(groups) && groups.is_empty()
+    p.on(.Retry)
+    assert p.task is .Queued(.Catalog)
+    p.task = .Ready
+    let empty = catalog(p, "", [])
+    assert empty.body is .Sections(groups) && groups.len() == 1 && groups[0].buttons.len() == 1
+}

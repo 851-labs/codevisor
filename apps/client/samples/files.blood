@@ -118,6 +118,7 @@ pub layer Media: client.media.Library {
             let id = core.RequestId.new(q.next)
             q.next += 1
             let state: client.media.State = match source.name {
+                "Plugin icon" => .Failed("No icon for this sample.")
                 "Northern.mp4" => {
                     let suffix = if size is .Small { "png" } else { "mp4" }
                     .Ready(client.media.CopyOnDisk {

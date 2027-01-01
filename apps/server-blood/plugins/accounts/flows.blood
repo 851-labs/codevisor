@@ -71,6 +71,7 @@ pub fn finish_sign_in(app: server.app.App, state: str, code: Option<str>, error:
         .with_some("scopes", scopes_in(tokens))
         .with_text("status", "ok")
         .with_text("createdAt", server.db.now())
+        .with_text("signInRevision", server.db.new_id())
         .with("credential", credential.shown())
     store_signed_in(app, record)?
 }

@@ -65,3 +65,15 @@ priv fn write(app: server.app.App, key: str, value: server.values.Value, is_dele
     })?
     server.plugins.accounts_changed(app, changed)
 }
+
+test "a synced OAuth account keeps the public sign-in revision without disclosing routing data" {
+    let value = server.values.object().with_text("id", "slot").with_text("plugin", "notes")
+        .with_text("method", "oauth2").with("values", server.values.object())
+        .with("secretsSet", server.values.texts([])).with_text("status", "ok")
+        .with_text("createdAt", "original").with_text("signInRevision", "renewed").with_text("routeKey", "local")
+    let entry = server.values.object().with_text("key", "slot").with("value", value)
+    let .Some(account) = live_record(entry) else { return assert false }
+    let visible = public_account(account)
+    assert visible.is_text("signInRevision", "renewed") && visible.is_text("createdAt", "original")
+    assert !visible.has("routeKey")
+}

@@ -1,0 +1,106 @@
+namespace client.settings.pages
+
+enum Detection { Idle, Scheduled(str), Looking(core.RequestId, str), Found(api.McpAuthDetection), Failed }
+enum Naming { Suggested, Custom }
+
+fn Plugins.look_up(p: Plugins, machine: client.workspaces.MachineId, mut out: Vec<PluginUpdate>)
+    needs { client.workspaces.Plugins } {
+    if p.folds.detection is .Scheduled(url) && p.screen is .Add(_) && p.task is .Ready {
+        let id = client.workspaces.Plugins.ask(machine, .Detect(url.clone()), [])
+        out.push(.Detecting(id, url.clone()))
+    }
+}
+fn Plugins.probe(mut p: Plugins, url: str) {
+    if !(p.screen is .Add(d) && d.origin is .New && d.target is .Http(here, _) && here == url) { return }
+    if !(p.folds.detection is .Idle) { return }
+    if !url.starts_with("https://") && !url.starts_with("http://") { return }
+    if url.contains("@") || url.contains(" ") { return }
+    p.folds.detection = .Scheduled(url.clone())
+}
+fn Plugins.found_auth(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    let .Looking(id, url) = p.folds.detection else { return false }
+    if id != e.id { return false }
+    if p.screen is .Add(draft) && draft.origin is .New && draft.target is .Http(here, _) && here == url {
+        if e.answer is .Ok(.Detected(info)) {
+            if p.folds.naming is .Suggested && info.suggested_name is .Some(name) {
+                let next = draft.clone()
+                next.name = name.clone()
+                p.screen = .Add(next)
+            }
+            p.folds.detection = .Found(info.clone())
+        } else { p.folds.detection = .Failed }
+    }
+    true
+}
+fn ServerOptions.label(f: ServerOptions) -> str {
+    match f.detection {
+        .Scheduled(_) | .Looking(_, _) => "Checking…"
+        .Failed => "Automatic (retry on Add)"
+        .Idle => "Automatic"
+        .Found(info) => match info.auth_type {
+            .None => "Automatic (None)"
+            .Oauth => "Automatic (OAuth)"
+            .Bearer => "Automatic (Bearer Token)"
+            .Unrecognized(_) => "Choose authorization"
+        }
+    }
+}
+fn ServerOptions.effective(f: ServerOptions, d: client.workspaces.ServerDraft) -> client.workspaces.ServerDraft {
+    let resolved = d.clone()
+    if d.origin is .New && d.target is .Http(url, .Automatic) && f.detection is .Found(info) {
+        let auth: client.workspaces.ServerAuth = match info.auth_type {
+            .None => .None, .Oauth => .OAuth, .Bearer => .Bearer, .Unrecognized(_) => .Automatic
+        }
+        resolved.target = .Http(url.clone(), auth)
+    }
+    resolved
+}
+
+test "only the current address suggests a name and a typed name and manual auth win" {
+    let p = Plugins.new()
+    p.on(.Add)
+    let first = "https://first.invalid/mcp"
+    let second = "https://second.invalid/mcp"
+    let a = core.RequestId.new(1)
+    let b = core.RequestId.new(2)
+    p.on(.Set(.Url, first.clone()))
+    p.on(.Probe(first.clone()))
+    p.learn(.Detecting(a, first.clone()))
+    p.on(.Set(.Url, second.clone()))
+    p.on(.Probe(first.clone()))
+    assert p.folds.detection is .Idle
+    let reply = api.McpAuthDetection { auth_type: .Bearer, detail: "", suggested_name: .Some("Notes") }
+    p.learn(.Answer(client.workspaces.PluginEvent { id: a, answer: .Ok(.Detected(reply.clone())) }))
+    assert p.screen is .Add(d) && d.name.is_empty()
+    p.on(.Probe(second.clone()))
+    p.learn(.Detecting(b, second.clone()))
+    p.learn(.Answer(client.workspaces.PluginEvent { id: b, answer: .Ok(.Detected(reply.clone())) }))
+    assert p.screen is .Add(d) && d.name == "Notes" && p.folds.effective(d).target is .Http(_, .Bearer)
+    p.on(.Set(.Name, "Custom"))
+    p.on(.Set(.Url, first.clone()))
+    p.on(.Set(.Auth, "none"))
+    p.on(.Probe(first.clone()))
+    p.learn(.Detecting(a, first.clone()))
+    p.learn(.Answer(client.workspaces.PluginEvent { id: a, answer: .Ok(.Detected(reply)) }))
+    p.on(.Submit)
+    assert p.task is .Queued(.Create(d)) && d.name == "Custom" && d.target is .Http(_, .None)
+}
+
+fn Plugins.detected_on_submit(mut p: Plugins, info: api.McpAuthDetection) {
+    if p.screen is .Add(draft) && draft.target is .Http(url, _) {
+        if info.auth_type is .Bearer {
+            let body = draft.clone()
+            body.target = .Http(url.clone(), .Bearer)
+            p.screen = .Add(body)
+            p.task = .Invalid("This server requires a bearer token.")
+            return
+        }
+        if info.auth_type is .Unrecognized(_) {
+            p.task = .Invalid("This server needs a credential. Choose another server or set it up on the machine.")
+            return
+        }
+        let body = draft.clone()
+        body.target = .Http(url.clone(), if info.auth_type is .Oauth { .OAuth } else { .None })
+        p.task = .Queued(.Create(body))
+    }
+}

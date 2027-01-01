@@ -341,6 +341,14 @@ test "checking an existing account requires a change and a browser retry returns
         id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [a.clone()] }))
     }))
     assert p.screen is .SignIn(_, _, .Pending(_), .Form(_))
+    let renewed = p.clone()
+    let same = a.clone()
+    same.sign_in_revision = .Some("updated")
+    renewed.learn(.Started(check, .Accounts("notes")))
+    renewed.learn(.Answer(client.workspaces.PluginEvent {
+        id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [same] }))
+    }))
+    assert renewed.screen is .Accounts("notes", _, _)
     p.learn(.Timeout(id))
     p.on(.Ask(login))
     assert p.screen is .Account(draft) && draft.label == "Review"

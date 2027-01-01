@@ -192,6 +192,10 @@ priv fn draw_catalog<M: std.Clone + std.Storable>(
                 for j in (i * columns)..std.num.min(count, (i + 1) * columns) {
                     let r = section.rows[j]
                     let .Open { status: .Words(action), msg } = r.control else { continue }
+                    if i == 0 && j == 0 && r.tile is .Some(tile) && tile.dark != .Some(p.dark) {
+                        let msg = if p.dark { tile.dark_theme.clone() } else { tile.light_theme.clone() }
+                        v.tell(.Send(move msg, .Press))
+                    }
                     let state = kit.ControlState { is_enabled: section.off_reason.is_empty() && !r.is_off() }
                     let box = ui.Box { w: .Fixed(width), h: .Fixed(48.0), gap: 12.0, align: .Center }
                     v.row(r.id, box) { mut v =>
@@ -206,8 +210,14 @@ priv fn draw_catalog<M: std.Clone + std.Storable>(
                                 v.col("icon", ui.Box {
                                     w: .Fixed(36.0), h: .Fixed(36.0), justify: .Center, style: v.style(icon)
                                 }) { mut v =>
-                                    let ink = ui.Style { font: p.centered(.Title3), color: .Some(p.secondary) }
-                                    v.text_box("letters", kit.initials(r.title), .Fill, .Hug, v.style(ink))
+                                    if r.tile is .Some(tile) && tile.dark == .Some(p.dark) &&
+                                        tile.image is .Some(path) {
+                                        let size = ui.Size { w: 36.0, h: 36.0 }
+                                        v.picture("logo", size, ui.Picture { name: path.clone() }, ui.StyleId.none())
+                                    } else {
+                                        let ink = ui.Style { font: p.centered(.Title3), color: .Some(p.secondary) }
+                                        v.text_box("letters", monogram(r.title), .Fill, .Hug, v.style(ink))
+                                    }
                                 }
                                 let ink = ui.Style { font: p.font(.Body), color: .Some(p.label) }
                                 v.text_box("title", r.title, .Fill, .Hug, v.style(ink))
@@ -215,6 +225,13 @@ priv fn draw_catalog<M: std.Clone + std.Storable>(
                             v.decorative()
                             kit.hit_area(mut v, r.title, state, Msg.Send(msg.clone(), .Press))
                             v.describe_help(r.title, action)
+                            if state.is_enabled && r.tile is .Some(tile) && tile.website is .Some(site) {
+                                v.on_input { move e =>
+                                    if e.kind is .Down { button, .. } && kit.opens_menu(button, e.mods) {
+                                        .Menu(.Send(site.clone(), .Press))
+                                    } else { .Pass }
+                                }
+                            }
                         }
                         let button = kit.Button { state, accessibility_label: "$action ${r.title}" }
                         kit.button(mut v, "action", action, button, p, Msg.Send(msg.clone(), .Press))
@@ -229,4 +246,14 @@ test "catalog columns reserve the full gap at the two tile boundary" {
     assert catalog_columns(503.0) == 1
     assert catalog_columns(504.0) == 2
     assert catalog_columns(675.0) == 2
+}
+
+priv fn monogram(name: str) -> str {
+    if name.is_empty() { return "" }
+    std.text.upper(name[..std.text.next_grapheme(name, 0)])
+}
+
+test "missing catalog artwork uses one initial" {
+    assert monogram("practice notes") == "P"
+    assert monogram("").is_empty()
 }

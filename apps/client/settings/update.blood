@@ -54,6 +54,10 @@ pub fn State.on(
         }
         .SandboxSheet(m) => return s.on_sheet(m, mut cmds)
         .Form(m) => {
+            if s.account is .Sheet(.Server { .. }, _, _, _) && m is .Type("url", url) {
+                out.push(.Page(.Plugin(.Set(.Url, url.clone()))))
+                cmds.after(std.time.millis(500), .Form(.Send(.Plugin(.Probe(url.clone())), .Press)))
+            }
             // A click can submit the page before the focused field sends its blur message.
             if m is .Send(.Skill(.Save), _) | .Send(.Plugin(.Submit), _) | .Send(.Sandbox(.Save), _) {
                 out = s.leave_page(mut cmds)

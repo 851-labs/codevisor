@@ -151,6 +151,14 @@ priv fn download(
             let hosts: Vec<str> = [machine.clone()]
             (move hosts, path.clone(), workspace_request(path))
         }
+        .PluginIcon { machine, plugin, host, dark } => {
+            let r = api.Request.new(.Get, "/v1/tool-icons/mcp/${api.segment(plugin)}")
+            let theme = if dark { "dark" } else { "light" }
+            r.add_query("theme", theme)
+            if !host.is_empty() { r.add_query("host", host) }
+            let hosts: Vec<str> = [machine.clone()]
+            (move hosts, "plugin-icon:$theme:$plugin:$host", move r)
+        }
         .SiteIcon { machine, origin, dark } => {
             let r = api.Request.new(.Get, "/v1/tool-icons/site")
             let theme = if dark { "dark" } else { "light" }

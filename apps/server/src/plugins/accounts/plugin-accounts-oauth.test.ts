@@ -59,6 +59,7 @@ describe("plugin account OAuth", () => {
         secretsSet: ["clientSecret"],
         scopes: ["mail.read", "openid"],
         status: "ok",
+        signInRevision: expect.any(String),
         createdAt: expect.any(String)
       }
     ])
@@ -196,9 +197,13 @@ describe("plugin account OAuth", () => {
     const oldCredential = await storedCredential(account!.id)
 
     const again = await signIn({ accountId: account!.id, values: { clientId: "client-1" } })
+    expect(await accounts.list(server.id)).toEqual([account])
     await accounts.completeOAuth(again.grant.state, again.grant.code)
 
-    expect(await accounts.list(server.id)).toEqual([account])
+    const [renewed] = await accounts.list(server.id)
+    expect(renewed?.signInRevision).toEqual(expect.any(String))
+    expect(renewed?.signInRevision).not.toBe(account?.signInRevision)
+    expect(renewed).toEqual({ ...account, signInRevision: renewed?.signInRevision })
     expect((await accounts.context(server.id, "Work"))?.accessToken).toBe("access-2")
     await expect(vault.token(oldCredential)).rejects.toThrow()
   })
