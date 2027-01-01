@@ -386,6 +386,12 @@ pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
     let content = color(own.content_background, c.text_background)
     let has_custom_base = own.has_custom_base()
     let base: Option<(ui.Color, ui.Color)> = if has_custom_base { .Some((content, full)) } else { .None }
+    // Windows contrast themes supply one highlight, paired with its own text color. An inactive
+    // selection keeps normal text, so give it the same quiet fill as a custom theme.
+    let single_highlight = look.contrast && c.selected_content_background == c.unemphasized_selected_content_background
+    let inactive: Option<(ui.Color, ui.Color)> = if single_highlight && !has_custom_base {
+        .Some((content, c.label))
+    } else { base }
     let secondary = recolor(c.secondary_label, own.foreground)
     let accent = color(own.accent, c.accent)
     let red = color(own.red, c.red)
@@ -421,13 +427,13 @@ pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
         on_accent: color(own.on_accent, c.alternate_selected_control_text)
         selected: if has_own_accent { accent } else { c.selected_content_background }
         on_selected: color(own.on_accent, c.alternate_selected_control_text)
-        selected_inactive: mix_gray(base, c.unemphasized_selected_content_background, INACTIVE_SELECTION_ALPHA)
+        selected_inactive: mix_gray(inactive, c.unemphasized_selected_content_background, INACTIVE_SELECTION_ALPHA)
         text_selection: if has_own_accent {
             ui.Color.over_srgb(content, accent, if dark { 0.45 } else { 0.3 })
         } else {
             c.selected_text_background
         }
-        text_selection_inactive: mix_gray(base, c.unemphasized_selected_text_background, INACTIVE_SELECTION_ALPHA)
+        text_selection_inactive: mix_gray(inactive, c.unemphasized_selected_text_background, INACTIVE_SELECTION_ALPHA)
         focus: color(own.focus, if has_own_accent { accent } else { c.keyboard_focus_indicator })
             .with_alpha(c.keyboard_focus_indicator.alpha())
         find_highlight: c.find_highlight

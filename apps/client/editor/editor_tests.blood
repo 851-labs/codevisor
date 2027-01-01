@@ -3,6 +3,23 @@ namespace client.editor
 priv fn document(content: str) -> client.workspaces.Document {
     client.workspaces.Document { content: content.clone(), version: "base", language: "typescript" }
 }
+test "Home and End move within a line, Control reaches the document edges and Shift keeps the anchor" {
+    let s = State.new("test")
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(.Started(core.RequestId.new(1)), mut cmds)
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(document("a\nblue\nz"))))), mut cmds)
+    s.on(.Place(4, ui.Mods {}), mut cmds)
+    let .Send(end) = key_reply(.End, ui.Mods {}) else { assert false; return }
+    s.on(move end, mut cmds)
+    assert s.carets[0].head == 6 && s.carets[0].anchor == 6
+    let .Send(home) = key_reply(.Home, ui.Mods { shift: true }) else { assert false; return }
+    s.on(move home, mut cmds)
+    assert s.carets[0].head == 2 && s.carets[0].anchor == 6
+    s.on(.Move(.Home, ui.Mods { cmd: true }), mut cmds)
+    assert s.carets[0].head == 0 && s.carets[0].anchor == 0
+    s.on(.Move(.End, ui.Mods { cmd: true, shift: true }), mut cmds)
+    assert s.carets[0].head == s.buffer.len() && s.carets[0].anchor == 0
+}
 test "saving an older revision leaves later typing dirty and undo returns to the save point" {
     let s = State.new("test")
     let cmds = ui.Cmds.new<Msg>()

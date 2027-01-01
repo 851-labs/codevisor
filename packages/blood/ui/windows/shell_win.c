@@ -3453,6 +3453,9 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
 static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
     uint64_t written = 0uLL;
     AcquireSRWLockExclusive(&s->mu);
+    // One window pumps for the whole app. The app and its other windows only drain, so
+    // leaving their wake set would make every later poll see a sibling with work to do.
+    s->wake_signaled = false;
     (void)flush_quit_locked(s);
     while (s->head != s->tail && written < ev_cap) {
         HostEvent popped = s->inbox[s->head];

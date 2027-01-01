@@ -6,6 +6,7 @@
 #include <assert.h>
 #include "ui_win.h"
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
+extern void blood_windows_wake(void);
 
 #include "files_win.h"
 #include "caret_win.h"
@@ -396,6 +397,16 @@ int main(void) {
     // The app goes on without a window, and what is posted to it wakes it.
     uint64_t app = blood_ui_app_open(0);
     assert(app && app != host && blood_ui_app_open(0) == app);
+    // A worker wakes both hosts but only the window pumps. Once both have drained,
+    // the next quiet turn must be able to sleep again. Allow incidental system messages.
+    blood_windows_wake();
+    ULONGLONG start = GetTickCount64();
+    for (int i = 0; i < 64 && GetTickCount64() - start < 32; ++i) {
+        blood_ui_poll(host, 50, NULL, 0);
+        blood_ui_drain(host, ev, ARRAYSIZE(ev));
+        blood_ui_drain(app, ev, ARRAYSIZE(ev));
+    }
+    assert(GetTickCount64() - start >= 32);
     blood_ui_close(host);
     assert(blood_ui_post_event(app, UI_EV_REOPEN, 0, 0, 0));
     assert(blood_ui_poll(app, 1000, ev, 32) == 1 && ev[0].kind == UI_EV_REOPEN);
