@@ -1,0 +1,35 @@
+namespace terminal
+
+priv const ELEVATED: str = "Administrator: "
+
+/// What to call a terminal. Windows names it after the path of its program until the program says something better, and
+/// Command Prompt adds what runs in it.
+pub fn readable_title(title: str) -> str {
+    let plain = if title.starts_with(ELEVATED) { title[ELEVATED.len()..title.len()].clone() } else { title.clone() }
+    let words = std.text.split(plain, " - ")
+    let program = program_at(words[0]) ?? return title.clone()
+    if words.len() == 1 { return program }
+    std.text.join([words[i].clone() for i in 1..words.len()], " - ")
+}
+/// The name of the program at a path of Windows, or nothing for any other text.
+priv fn program_at(path: str) -> Option<str> {
+    if !path.contains(":\\") || !std.text.lower(path).ends_with(".exe") { return .None }
+    let parts = std.text.split(path, "\\")
+    let file = parts[parts.len() - 1]
+    let name = file[0..file.len() - ".exe".len()]
+    .Some(match std.text.lower(name) {
+        "powershell" | "pwsh" => "PowerShell", "cmd" => "Command Prompt", _ => name.clone()
+    })
+}
+
+test "a terminal on Windows has the name of its program instead of the path" {
+    for (title, shown) in [
+        ("", ""), ("vim notes.txt", "vim notes.txt"), ("~/projects - zsh", "~/projects - zsh")
+        ("C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "PowerShell")
+        ("C:\\Program Files\\PowerShell\\7\\pwsh.EXE", "PowerShell")
+        ("Administrator: C:\\WINDOWS\\system32\\cmd.exe", "Command Prompt")
+        ("C:\\WINDOWS\\system32\\cmd.exe - ping -n 4 - host", "ping -n 4 - host")
+        ("C:\\Program Files\\Git\\usr\\bin\\bash.exe", "bash")
+        ("Administrator: Deploy", "Administrator: Deploy")
+    ] { assert readable_title(title) == shown }
+}

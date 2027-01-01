@@ -109,7 +109,7 @@ priv fn perform(profile: str, folder: str, task: client.device.Task) -> client.d
             if access == 1 { access = Audio.permission(1) }
             match access {
                 2 | 4 => .Done
-                3 => .Failed("Notifications are off in System Settings")
+                3 => .Failed("Notifications are off in ${client.device.this_system().settings()}")
                 _ => .Failed("Couldn’t check notification permission.")
             }
         }
@@ -120,10 +120,10 @@ priv fn perform(profile: str, folder: str, task: client.device.Task) -> client.d
             if Audio.disk(1) == 1 { .Done } else { .Failed("Couldn’t open Full Disk Access in System Settings.") }
         }
         .Ask(.Notifications) => {
-            if Audio.permission(1) == 2 { .Done } else { .Failed("Allow notifications in System Settings.") }
+            if Audio.permission(1) == 2 { .Done } else { .Failed("Allow notifications in ${client.device.this_system().settings()}.") }
         }
         .OpenSystemSettings(.Notifications) => {
-            if Audio.permission(2) == 2 { .Done } else { .Failed("Couldn’t open System Settings.") }
+            if Audio.permission(2) == 2 { .Done } else { .Failed("Couldn’t open ${client.device.this_system().settings()}.") }
         }
         .Ask(_) | .OpenSystemSettings(_) | .OpenNetworkSettings | .Restart
         | .OpenWebPage(_) | .PlaySound(_) => .Failed("This action isn’t available here.")

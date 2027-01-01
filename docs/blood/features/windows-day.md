@@ -19,12 +19,12 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] Reopen the installed client from Start with the same scratch data. The OpenCode chat, sample.txt and PowerShell tabs returned. Change Windows display scaling from 100% to 125% with the chat open. The sidebar and composer fit, Ctrl+K focused Search commands and Escape returned focus to Message. Restore 100%.
 - [x] Send another follow-up to the free model, switch to New Chat and minimize. The sidebar marked the conversation unread and Windows recorded one completion for that chat. Closing the client stopped its server. The trial uninstaller removed the application.
 
+- [x] A morning on a scratch server with the made-up agent (`./b server --fake-agent`): chats, a split with PowerShell, editing and saving a file, a review, a bot, a feed post with a picture, settings, Ctrl+K, and a stretch with the keyboard alone. After a restart the tabs, the split, the appearance and the switches were as before. A repository without a pull request says so.
+- [x] The tab of a terminal says PowerShell or Command Prompt instead of the path of the program, also for a terminal that another computer opened.
+- [x] In New Chat, Alt+1 to Alt+3 open the machine, the project and the location. Bots and Code moved to Alt+Shift+1 and Alt+Shift+2. Ctrl+Tab leaves an editor instead of typing a tab.
+
 ## Left
 
-- [ ] The inspector Git row reports a missing integer field named number on a repository without a pull request. Reported to client foundation.
-- [ ] Appearance rolls back to Automatic. The shared profile store explicitly refuses Appearance. Reported to client foundation.
-- [ ] The terminal tab shows the full PowerShell executable path.
-- [ ] Change a setting and check that it survives a restart.
 - [ ] Compare Notifications again after the settings changes. In both themes the Windows sample shows an extra permission warning, different section names and a different sidebar order. The custom list starts below the fold.
 - [ ] Click a completion banner and check its destination. The VM exposes notification history but its notification center was inaccessible to the desktop driver. Listen to the previews and test alert on hardware with an audio device.
 - [ ] Work in several windows and check focus, close and reopen.

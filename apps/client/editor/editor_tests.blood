@@ -20,6 +20,10 @@ test "Home and End move within a line, Control reaches the document edges and Sh
     s.on(.Move(.End, ui.Mods { cmd: true, shift: true }), mut cmds)
     assert s.carets[0].head == s.buffer.len() && s.carets[0].anchor == 0
 }
+test "Tab writes into the text, and with Control it goes to the next tab of the window" {
+    assert key_reply(.Tab, ui.Mods {}) is .Send(.Insert(text)) && text == "\t"
+    assert key_reply(.Tab, ui.Mods { ctrl: true }) is .Pass && key_reply(.Tab, ui.Mods { cmd: true }) is .Pass
+}
 test "saving an older revision leaves later typing dirty and undo returns to the save point" {
     let s = State.new("test")
     let cmds = ui.Cmds.new<Msg>()

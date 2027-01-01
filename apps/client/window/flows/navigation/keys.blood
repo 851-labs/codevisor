@@ -39,7 +39,8 @@ fn Command.pc_keys(c: Command) -> (str, str) {
         .Back => ("opt+left or cmd+[", "opt+left"), .Forward => ("opt+right or cmd+]", "opt+right")
         .PreviousRow => ("shift+cmd+[", "shift+cmd+["), .NextRow => ("shift+cmd+]", "shift+cmd+]")
         .NewBot => ("", ""), .ArchiveBot | .ArchiveWorkspace => ("shift+cmd+a", "")
-        .Bots => ("opt+1", "opt+1"), .Code => ("opt+2", "opt+2")
+        // Alt with a number alone opens the choices of New Chat.
+        .Bots => ("shift+opt+1", "shift+opt+1"), .Code => ("shift+opt+2", "shift+opt+2")
         .Feed => ("shift+cmd+h", "shift+cmd+h")
         .NewProject | .CloseTab | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay => ("", "")
         .Reopen => ("shift+cmd+r", "shift+cmd+r")

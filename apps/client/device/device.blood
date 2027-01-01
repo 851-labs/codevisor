@@ -31,7 +31,9 @@ pub fn System.settings(s: System) -> str {
 /// In the middle of a sentence.
 pub fn System.computer(s: System) -> str { if s is .Mac { "this Mac" } else { "this computer" } }
 /// The command that shows a file in its folder.
-pub fn System.show_in_folder(s: System) -> str { if s is .Mac { "Show in Finder" } else { "Show in Folder" } }
+pub fn System.show_in_folder(s: System) -> str {
+    match s { .Mac => "Show in Finder", .Windows => "Show in File Explorer", .Linux => "Show in Folder" }
+}
 /// Where the icon of an app without windows is. Not every desktop on Linux has a tray, and another start of the app
 /// brings its window there.
 pub fn System.icon_place(s: System) -> str {

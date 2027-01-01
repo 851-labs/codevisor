@@ -55,7 +55,7 @@ In the page there is no further out. There Escape belongs to the pane, for insta
 | The workspace after and before                                                                                | ⌥⌘↓ ⌥⌘↑         | Alt+↓ ↑, in a terminal Ctrl+Shift+↓ ↑ |
 | The tab after and before                                                                                      | ⌃⇥ ⌃⇧⇥          | Ctrl+Tab, Ctrl+Shift+Tab              |
 | Back and forward through what was open                                                                        | ⌘[ ⌘]           | Alt+← →, also Ctrl+[ ] but in a shell |
-| Bots and Code                                                                                                 | ⌥⌘← ⌥⌘→         | Alt+1, Alt+2                          |
+| Bots and Code                                                                                                 | ⌥⌘← ⌥⌘→         | Alt+Shift+1, Alt+Shift+2              |
 | Select Tab 1–9 in this workspace. Nine selects the last tab.                                                  | ⌘1–9            | Ctrl+1–9, Ctrl+Shift+1–9 in a shell   |
 | New Tab                                                                                                       | ⌘T              | Ctrl+T, Ctrl+Shift+T in a shell       |
 | Close the focused split or its tab                                                                            | ⌘W              | Ctrl+W, Ctrl+Shift+W in a shell       |
@@ -139,6 +139,6 @@ The same keys with several meanings, and who gets them:
 | ⌘[ ⌘]       | Everywhere                 | Back and forward through what was open                                                |
 | ⇧⌘[ ⇧⌘]     | The sidebar shows          | The row before and after                                                              |
 |             | It is hidden               | The tab before and after                                                              |
-| ⌥⌘← ⌥⌘→     | Everywhere                 | Bots and Code. Alt+1 and Alt+2 on a PC, where GNOME changes its workspace with them   |
+| ⌥⌘← ⌥⌘→     | Everywhere                 | Bots and Code. Alt+Shift+1 and 2 on a PC, where GNOME changes its workspace with them |
 | Ctrl+[ ]    | A terminal on a PC         | Escape, and a jump in editors. Alt+← and → go back and forward there                  |
 | ⌘← ⌘→       | Simulator                  | Turns it. In text they move the caret                                                 |

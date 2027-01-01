@@ -108,7 +108,7 @@ priv fn tab_of(
             }
         }
         "terminal" => {
-            if p.live_title is .Some(live) && !live.is_empty() { title = live.clone() }
+            if p.live_title is .Some(live) && !live.is_empty() { title = terminal.readable_title(live) }
             .Terminal
         }
         "browser" => .Browser { address: metadata_text(p, "url") }
