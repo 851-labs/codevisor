@@ -55,8 +55,14 @@ test "the keys that open the palette close it, and the list is gone with it" {
     press(mut d, .ShowCommands)
     rest(mut d)
     assert !d.page.state.commands.palette.is_open()
-    d.key(.Char('p'), ui.Mods { cmd: true, shift: true })
+    assert !d.shows("General")
+    let alternate = ui.Mods { cmd: true, shift: true }
+    d.key(.Char('p'), alternate)
     assert d.page.state.commands.palette.is_open()
+    d.type_text("New Chat")
+    d.key(.Char('p'), alternate)
+    rest(mut d)
+    assert !d.page.state.commands.palette.is_open()
 }
 test "a workspace is pinned and renamed without the mouse" {
     let d = open_window(1280.0, client.samples.snapshot())
@@ -90,4 +96,12 @@ test "the debug overlay is there for developers" {
     look_for(mut d, "debug")
     d.key(.Enter)
     assert d.page.state.tools.is_hud_on
+}
+
+test "the Mac name Preferences finds the Settings command" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    look_for(mut d, "Preferences")
+    assert d.shows("Settings…")
+    d.key(.Enter)
+    assert d.page.state.settings is .Some(_)
 }

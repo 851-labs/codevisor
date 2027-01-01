@@ -61,6 +61,7 @@ priv fn State.palette_entries(s: State) -> Vec<client.palette.Entry> {
         for (c, icon) in all {
             if s.is_idle(c) { continue }
             let one = s.command_now(c)
+            if c is .Settings { one.keywords = "Preferences" }
             one.symbol = icon.symbol()
             for item in kit.commands.palette_items([move one], s.commands.keymap, places) {
                 out.push(client.palette.Entry.of_command(item, section))
@@ -68,9 +69,9 @@ priv fn State.palette_entries(s: State) -> Vec<client.palette.Entry> {
         }
     }
     if s.can_run(.ToggleInspector) && s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(w) {
-        for (id, title, symbol) in s.inspector.choices(w.harness) {
+        for (id, title, symbol) in s.inspector.choices(w.harness, s.known.machine(w.machine)) {
             let to = client.palette.Target.Inspector(id.clone())
-            out.push(client.palette.Entry.new(to, .Inspector, "Show $title", symbol))
+            out.push(client.palette.Entry.new(to, .Inspector, "Show $title", symbol, "", "Show $title Inspector"))
         }
     }
     for b in s.bots.found() {

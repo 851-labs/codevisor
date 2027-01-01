@@ -1,5 +1,33 @@
+import { execFile } from "node:child_process"
 import { opendir, stat } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { join, relative, resolve } from "node:path"
+import { promisify } from "node:util"
+
+import { gitExecutable } from "@codevisor/worktrees"
+
+async function ignoredPaths(root: string, signal?: AbortSignal) {
+  try {
+    const { stdout } = await promisify(execFile)(
+      gitExecutable(),
+      ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "."],
+      { cwd: root, signal, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
+    )
+    return new Set(
+      stdout
+        .split("\0")
+        .filter(Boolean)
+        .map((path) => resolve(root, path))
+    )
+  } catch (error) {
+    signal?.throwIfAborted()
+    const code =
+      typeof error === "object" && error !== null && "code" in error ? error.code : undefined
+    if (code === "ENOENT" || code === 128) {
+      return new Set<string>()
+    }
+    throw error
+  }
+}
 
 export interface FileSearchEntry {
   name: string
@@ -18,6 +46,7 @@ export async function searchFileEntries(
   let truncated = false
   let skippedDirectories = 0
   if (!needle) return { path: root, entries, truncated, skippedDirectories }
+  const ignored = await ignoredPaths(root, options.signal)
   const pending = [root]
   const maxResults = options.maxResults ?? 500
   const maxEntries = options.maxEntries ?? 100_000
@@ -29,6 +58,8 @@ export async function searchFileEntries(
       const handle = await opendir(directory)
       for await (const entry of handle) {
         options.signal?.throwIfAborted()
+        if (entry.name.toLowerCase() === ".git" || ignored.has(resolve(directory, entry.name)))
+          continue
         if (++visited > maxEntries) {
           truncated = true
           break search

@@ -133,3 +133,16 @@ test "what is highlighted stays so when the list changes" {
     d.key(.Enter)
     assert d.page.went == .Some(.Command("sidebar"))
 }
+
+test "commands and workspaces precede even exact file and setting matches" {
+    let all: Vec<Entry> = [
+        Entry.new(.File("pilot"), .Files, "pilot", .None)
+        Entry.new(.Setting(client.settings.places.Link { place: .General }), .Settings, "Copilot", .None)
+        Entry.new(.Workspace(workspace("pilot")), .Workspaces, "Checkout pilot", .None)
+        Entry.of_command(kit.CommandPaletteItem { id: "pilot", title: "Show Pilot" }, .View)
+    ]
+    let rows = find(all, "pilot", kit.Usage.new(), "")
+    assert rows.len() == 4
+    assert rows[0].section is "Go to Workspace" | "View"
+    assert rows[1].section is "Go to Workspace" | "View"
+}

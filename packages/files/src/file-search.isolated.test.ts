@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { searchFileEntries } from "./file-search.js"
+import { git } from "./sync-git.js"
 
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof import("node:fs/promises")>()
@@ -75,6 +76,25 @@ it("reports incomplete searches and honors cancellation", async () => {
     await expect(
       searchFileEntries(root, "txt", { signal: AbortSignal.abort() })
     ).rejects.toMatchObject({ name: "AbortError" })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("skips Git metadata and ignored paths but keeps tracked files and ignore exceptions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "codevisor-file-search-"))
+  try {
+    await git(["init", "-q"], { cwd: root })
+    await mkdir(join(root, "output"))
+    await writeFile(join(root, ".git", "hook-sample"), "")
+    await writeFile(join(root, ".gitignore"), "output/\n*.hook\n!keep.hook\n")
+    for (const file of ["output/hook", "tracked.hook", "keep.hook", "ignored.hook"]) {
+      await writeFile(join(root, file), "")
+    }
+    await git(["add", "-f", "tracked.hook"], { cwd: root })
+    const result = await searchFileEntries(root, "hook", { maxResults: 2 })
+    expect(result.entries.map((entry) => entry.name)).toEqual(["keep.hook", "tracked.hook"])
+    expect(result.truncated).toBe(false)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
