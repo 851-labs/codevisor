@@ -40,6 +40,9 @@ static bool is_glass(const QuadInst *q) {
     return is_liquid(q) || (q->flags & QUAD_FROST) != 0u;
 }
 
+// How far glass draws around itself: the line along its rim, and its shadow (glass_shadow).
+static float glass_reach(float lift) { return lift > 0.0f ? 15.0f + (GLASS_SHADOW - 15.0f) * fminf(2.0f * lift, 1.0f) : 2.0f; }
+
 // How far around itself it looks. Large glass takes on the color of what lies around it (glass_body), and a lens has
 // nothing from farther out than its rim bends.
 static float glass_sight(const QuadInst *q) {
@@ -517,8 +520,8 @@ static uint32_t glass_pieces(const Frame *f, uint32_t from, uint32_t to, Piece p
             p->box = box_join(p->box, rect_box(&other->rect));
             lift = fmaxf(lift, half_at(&other->border, 2));
         }
-        if (is_lens(q)) lift = fmaxf(lift, 0.25f);
-        p->box = box_grow(p->box, 2.0f + (GLASS_SHADOW - 2.0f) * fminf(2.0f * lift, 1.0f));
+        if (is_lens(q)) lift = fmaxf(lift, 0.15f);
+        p->box = box_grow(p->box, glass_reach(lift));
     }
     return count;
 }

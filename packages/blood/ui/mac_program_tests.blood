@@ -298,8 +298,9 @@ priv fn native_quad(at: ui.Rect, st: ui.Style) -> ui.engine.QuadInst {
             }
             // Glass without what we add for its words. Ours looks the same in a window that isn't active.
             if !active { continue }
-            let glass: [(str, u32, f32, ui.Rect); 6] = [
+            let glass: [(str, u32, f32, ui.Rect); 7] = [
                 ("glass, card", 2000, 24.0, ui.Rect.new(40.0, 200.0, 240.0, 160.0))
+                ("glass, composer", 2000, 20.0, ui.Rect.new(40.0, 420.0, 560.0, 90.0))
                 ("glass, button", 2000, 18.0, ui.Rect.new(640.0, 200.0, 120.0, 36.0))
                 ("glass, tab", 2000, 12.0, ui.Rect.new(640.0, 280.0, 110.0, 24.0))
                 ("clear glass, card", 2001, 24.0, ui.Rect.new(360.0, 200.0, 240.0, 160.0))
@@ -308,9 +309,7 @@ priv fn native_quad(at: ui.Rect, st: ui.Style) -> ui.engine.QuadInst {
             ]
             for (name, sort, radius, at) in glass {
                 let frost = if sort == 2000 { 1.0f32 } else { 0.0f32 }
-                // Only large frosted glass has a shadow, as if it floated.
-                let lift = if name == "glass, card" { 0.5f32 } else { 0.0f32 }
-                let g = ui.GlassLook { frost, radius, lift, legible: false }.pack()
+                let g = ui.GlassLook { frost, radius, legible: false }.pack()
                 let tone = if dark { ui.engine.LIQUID_DARK } else { 0u32 }
                 let q = ui.engine.liquid_quad(at, ui.Rect.zero(), 0u32, radius, g, ui.Color.clear(), ui.Color.clear(), tone, 1.0)
                 native_case(mut args, name, sort, dark, active, q)

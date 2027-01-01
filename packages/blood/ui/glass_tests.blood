@@ -253,3 +253,18 @@ fn empty_page_is_dark(dark: bool) -> Option<bool> needs { ui.WindowHost } {
         assert empty_page_is_dark(true) == .Some(true)
     }
 }
+
+test "large frosted glass floats by itself, as AppKit's does, and small, clear or lens glass doesn't" {
+    let sizes: [(f32, f32); 5] = [(36.0, 0.0), (64.0, 0.0), (112.0, 0.25), (160.0, 0.5), (400.0, 0.5)]
+    for (side, lift) in sizes {
+        assert lift_of(side, ui.GlassLook {}) == lift
+        assert lift_of(side, ui.GlassLook { frost: 0.0 }) == 0.0
+        assert lift_of(side, ui.GlassLook { lens: .Some(.Sharp) }) == 0.0
+        assert lift_of(side, ui.GlassLook { lift: 1.0 }) == 1.0
+    }
+}
+priv fn lift_of(side: f32, g: ui.GlassLook) -> f32 {
+    let at = ui.Rect.new(0.0, 0.0, 600.0, side)
+    let q = ui.engine.liquid_quad(at, ui.Rect.zero(), 0u32, 12.0, g.pack(), ui.Color.clear(), ui.Color.clear(), 0u32, 1.0)
+    std.simd.f16x4.to_array(q.border)[2].to_f32()
+}

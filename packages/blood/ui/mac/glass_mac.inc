@@ -36,6 +36,8 @@ static bool is_glass_quad(const QuadInst *q) {
     return q->kind == QUAD_LIQUID || (q->flags & QUAD_FROST) != 0u;
 }
 
+// How far glass draws around itself: the line along its rim, and its shadow (glass_shadow).
+static inline float glass_reach(float lift) { return lift > 0.0f ? 15.0f + (GLASS_SHADOW - 15.0f) * fminf(2.0f * lift, 1.0f) : 2.0f; }
 static inline bool is_lens(const QuadInst *q) { return q->kind == QUAD_LIQUID && ((uint32_t)(float)q->shadow[1] & 8u); }
 static inline bool is_solid_glass(const QuadInst *q) { return q->kind == QUAD_LIQUID && ((uint32_t)(float)q->shadow[1] & 2u); }
 
@@ -639,9 +641,8 @@ static id<MTLRenderCommandEncoder> glass_draw(UiMetal *m, id<MTLRenderCommandEnc
             box = box_join(box, quad_box(&quads[ix[k]]));
             lift = fmaxf(lift, (float)quads[ix[k]].border[2]);
         }
-        if (is_lens(q)) lift = fmaxf(lift, 0.25f);
-        // Room for the shadow.
-        if (glass) box = box_grow(box, 2.0f + (GLASS_SHADOW - 2.0f) * fminf(2.0f * lift, 1.0f));
+        if (is_lens(q)) lift = fmaxf(lift, 0.15f);
+        if (glass) box = box_grow(box, glass_reach(lift));
         simd_float4 rect = { box.x, box.y, box.z - box.x, box.w - box.y };
         UiPipeline pipe = glass ? PIPE_GLASS : PIPE_EDGE;
         id<MTLTexture> look = cut->tex;

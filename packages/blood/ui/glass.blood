@@ -140,7 +140,8 @@ pub struct GlassLook {
     tint: Option<ui.Color> = .None
     /// Glass with the same `group`, 1 to 255, flows together when it comes near.
     group: u32 = 0
-    /// 0 to 1: how far it is held down, and how far it floats over what is under it.
+    /// 0 to 1: how far it is held down, and how far it floats over what is under it. Large glass floats a little by
+    /// itself, as AppKit's does (`natural_lift`).
     press: f32 = 0.0
     lift: f32 = 0.0
     /// How strong its shadow and the light along its rim are, 1 as usual.

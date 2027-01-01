@@ -697,6 +697,14 @@ priv fn halves(a: ui.Half, b: ui.Half, c: ui.Half, d: ui.Half) -> simd<f16, 4> {
     std.simd.f16x4.from_array([a.value(), b.value(), c.value(), d.value()])
 }
 
+/// How far glass floats by itself, which only its shadow shows. AppKit goes by the shorter side: up to 64 points there
+/// is next to none, and from 160 on all of it. Clear glass and lenses have none.
+@budget(max_heap_allocs: 0)
+priv fn natural_lift(rect: ui.Rect, g: ui.Liquid) -> f32 {
+    if (g.kinds.to_u32() & ui.engine.LIQUID_LENS) != 0u32 { return 0.0 }
+    0.5 * ui.clamp01((std.num.min(rect.w, rect.h) - 64.0) / 96.0) * g.frost.value().to_f32()
+}
+
 /// Glass over what was drawn before it (`QUAD_LIQUID`). `tint` is straight, `solid` is what shows with
 /// `LIQUID_SOLID`, and `tone` holds the `LIQUID_*` bits.
 @budget(max_heap_allocs: 0)
@@ -705,6 +713,7 @@ pub fn liquid_quad(rect: ui.Rect, clip: ui.Rect, flags: u32, radius: f32, g: ui.
     // Solid glass has no ripple and only one look, so these can lie where its color would be, and nobody watches it.
     let kinds = g.kinds.to_u32() & if solid_glass { ui.engine.LIQUID_LENS } else { 0xFFFFu32 }
     let own = g.night.value().to_f32()
+    let lift = std.num.max(g.lift.value().to_f32(), natural_lift(rect, g))
     let night: f32 = if own >= 0.0 { own } else if (tone & ui.engine.LIQUID_DARK) != 0u32 { 1.0 } else { 0.0 }
     ui.engine.QuadInst {
         rect: rect4(rect)
@@ -712,7 +721,7 @@ pub fn liquid_quad(rect: ui.Rect, clip: ui.Rect, flags: u32, radius: f32, g: ui.
         kind: ui.engine.QUAD_LIQUID
         flags
         radii: half4(radius, radius, radius, radius)
-        border: halves(g.frost, g.press, g.lift, ui.Half.of(ui.clamp01(alpha_mul)))
+        border: halves(g.frost, g.press, ui.Half.of(lift), ui.Half.of(ui.clamp01(alpha_mul)))
         fill: premul(tint, 1.0)
         second_ink: if solid_glass { premul(solid, 1.0) } else { halves(g.x, g.y, g.age, ui.Half.of(night)) }
         shadow: halves(ui.Half.of(g.ground.to_f32()), ui.Half.of((tone | kinds).to_f32()), g.shadow, g.rim)
