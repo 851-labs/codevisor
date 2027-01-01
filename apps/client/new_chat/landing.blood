@@ -6,6 +6,7 @@ fn State.refresh(mut s: State, now: u64) {
         .Editing | .NeedsHost(_) => return
         .Sandbox(_, _) | .Unlinked(_, _, _) => { s.landing.set_status(.None, now); return }
         .Preparing(_) => "Preparing chat…"
+        .Disconnected(_, _, _) => "Connection lost. Waiting for the machine to reconnect…"
         .Next(_, .Worktree(_, _)) | .Waiting(_, .Worktree(_, _), _) => "Creating worktree…"
         .Building(_, _, _) | .Next(_, .CheckTree(_, _)) | .Waiting(_, .CheckTree(_, _), _) =>
             "Preparing the checkout…"
@@ -41,6 +42,9 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
         }
         if s.progress is .NeedsHost(_) {
             note(mut v, "To send these files, choose a machine or remove them before starting a sandbox.", p)
+            kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
+        }
+        if s.progress is .Disconnected(_, _, _) {
             kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
         }
         if s.progress is .Failed(_, step, why) {

@@ -21,8 +21,11 @@ test "failed setup keeps the prompt and the exact operation that needs a retry" 
     let prompt = Prompt { text: "Find the bug", attachments: [file.clone()] }
     s.progress = .Waiting(move prompt, .Worktree("ledger", "tree"), id)
     s.hear(client.projects.Event { id, answer: .Worktree(.Err(.Unreachable { reason: "Disconnected" })) })
-    assert s.progress is .Failed(t, .Worktree(project, _), _) && t.text == "Find the bug" && project == "ledger"
-    assert s.progress is .Failed(p, _, _) && p.attachments.len() == 1 && p.attachments[0] == file
+    assert s.progress is .Disconnected(t, .Worktree(project, _), _) && t.text == "Find the bug" && project == "ledger"
+    s.resume(core.RequestId.new(5))
+    assert s.progress is .Disconnected(_, _, _)
+    s.resume(id)
+    assert s.progress is .Next(p, .Worktree(_, tree)) && tree == "tree" && p.attachments[0] == file
 }
 test "after session confirmation send once while waiting for the matching pane" {
     let known = client.samples.snapshot()
@@ -357,4 +360,48 @@ test "old project files still restore without per-machine choices" {
     let json = "{\"target\":{\"machine\":\"first\",\"project\":\"fruit\"},\"copies\":[]}"
     let record = std.json.decode<client.projects.Checkpoint>(json) ?? return assert false
     assert record.recent is .None && record.target is .Some(t) && t.project == .Some("fruit")
+}
+
+test "reconnecting polls the original checkout and editing cancels its pending retry" {
+    let request = core.RequestId.new(52)
+    let s = State.new()
+    s.progress = .Waiting(Prompt { text: "Check the fruit" }, .CheckTree("p", "one"), request)
+    let lost = client.projects.Event { id: request, answer: .Worktree(.Err(.Interrupted { reason: "Away" })) }
+    s.hear(lost.clone())
+    s.resume(request)
+    assert s.progress is .Next(t, .CheckTree(p, id)) && id == "one" && p == "p" && t.text == "Check the fruit"
+    s.progress = .Waiting(Prompt { text: "New draft" }, .CheckTree("p", "two"), request)
+    s.hear(move lost)
+    s.progress = .Editing
+    s.resume(request)
+    assert s.progress is .Editing
+}
+
+test "a refused checkout stays failed until the person chooses what to do" {
+    let request = core.RequestId.new(54)
+    let s = State.new()
+    s.progress = .Waiting(Prompt { text: "Check the fruit" }, .CheckTree("p", "one"), request)
+    let failure = api.Failure.Refused { status: 409, message: "Missing branch" }
+    s.hear(client.projects.Event { id: request, answer: .Worktree(.Err(failure)) })
+    s.resume(request)
+    assert s.progress is .Failed(t, .Worktree(_, id), why) && id == "one" && why.contains("base branch")
+        && t.text == "Check the fruit"
+}
+
+test "losing the session response keeps the worktree and both IDs for the retry" {
+    provide { client.samples.Everything } {
+        let selection = client.models.Selection {
+            harness_id: "sample", harness_account_id: .None, config_selections: Map.new<str, str>(), mode_id: .None
+        }
+        let step = start("Keep this", "project", .Some("fruit"), move selection) ?? return assert false
+        let .Start(original) = step else { return assert false }
+        let s = State.new()
+        let request = core.RequestId.new(55)
+        s.progress = .Waiting(Prompt { text: "Keep this" }, step.clone(), request)
+        s.hear(client.projects.Event { id: request, answer: .Started(.Err(.Interrupted { reason: "Away" })) })
+        s.resume(request)
+        let .Next(t, .Start(again)) = s.progress else { return assert false }
+        assert t.text == "Keep this" && again.chat == original.chat && again.workspace == original.workspace
+        assert again.body.worktree_name == .Some("fruit")
+    }
 }

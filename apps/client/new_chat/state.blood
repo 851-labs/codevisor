@@ -40,6 +40,7 @@ enum Progress {
     Sandbox(Prompt, Action)
     Preparing(Prompt)
     Building(Prompt, str, str)
+    Disconnected(Prompt, Step, core.RequestId)
     Checkout(Prompt, str, Option<str>), Next(Prompt, Step)
     Waiting(Prompt, Step, core.RequestId)
     Joining(Prompt, client.projects.Start)
@@ -88,7 +89,7 @@ pub enum Msg {
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
-    SentToMachine, CheckTree(str), Folder, Retry, Edit, Reload, Failed(str)
+    SentToMachine, CheckTree(str), Resume(core.RequestId), Folder, Retry, Edit, Reload, Failed(str)
 }
 pub fn State.focus<M>(s: State, mut c: ui.Cmds<M>) {
     let id = s.composer.surface_id()
@@ -213,7 +214,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
         .Editing | .Building(_, _, _) | .Sandbox(_, _) | .NeedsHost(_)
-        | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
+        | .Waiting(_, _, _) | .Disconnected(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
         .Mode(session, mode) => .Mode(session.chat.text.clone(), mode.clone())

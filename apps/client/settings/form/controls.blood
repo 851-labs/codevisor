@@ -123,7 +123,7 @@ fn State.draw_button<M: std.Clone + std.Storable>(
 ) {
     let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
     let role: kit.ButtonRole = match b.kind {
-        .Plain => .Plain, .Primary => .Primary, .Destructive => .Destructive
+        .Plain => .Plain, .Primary => .Primary, .Destructive => .Destructive, .Removal => .Removal
     }
     let send: Msg<M> = .Send(b.msg.clone(), .Press)
     let .Some(icon) = b.icon else {

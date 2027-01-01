@@ -133,7 +133,7 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
 pub fn Status.words(s: Status) -> str {
     match s { .Quiet => "", .Words(text) | .Done(text) | .Warning(text) | .Busy(text) => text.clone() }
 }
-@derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Primary, Destructive }
+@derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Primary, Destructive, Removal }
 /// Independent: how it is drawn, and whether it does something now.
 pub struct Button<M> {
     pub title: str, pub msg: M, pub kind: ButtonKind = .Plain
