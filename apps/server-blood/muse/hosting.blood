@@ -89,8 +89,7 @@ priv fn is_new_enough(version: str) -> bool {
 
 pub fn dialect(is_chat: bool) -> server.harness.Dialect {
     server.harness.Dialect {
-        is_tagged: true,
-        keeps_replies_in_order: is_chat,
+        speech: if is_chat { .MuseChat } else { .TaggedRpc { first: 1 } },
         exit_message: "muse exited",
         exit_reasons: [
             server.harness.ExitReason { code: 3, message: "Muse couldn't load its settings or sign-in. Sign in to Muse again." },

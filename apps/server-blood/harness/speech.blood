@@ -3,13 +3,35 @@ namespace server.harness
 priv const COMMAND_PREFIX: str = "codevisor-"
 priv const CLAUDE_ASIDES: [str; 3] = ["control_cancel_request", "keep_alive", "transcript_mirror"]
 
-@derive(Eq, Copy) pub enum Speech { JsonRpc, PiCommands, ClaudeControl, AntigravityEvents }
+@derive(Eq, Copy) pub enum Speech { JsonRpc, Acp, Codex, MuseChat, TaggedRpc { first: u64 }, PiCommands, ClaudeControl, AntigravityEvents }
+
+fn Speech.first_id(speech: Speech) -> u64 {
+    match speech {
+        .Acp => 0,
+        .TaggedRpc { first } => first,
+        .JsonRpc | .Codex | .MuseChat | .PiCommands | .ClaudeControl | .AntigravityEvents => 1,
+    }
+}
+
+fn Speech.is_tagged(speech: Speech) -> bool {
+    match speech {
+        .Acp | .TaggedRpc { .. } | .MuseChat => true,
+        .JsonRpc | .Codex | .PiCommands | .ClaudeControl | .AntigravityEvents => false,
+    }
+}
+
+fn Speech.orders_replies(speech: Speech) -> bool {
+    match speech {
+        .Acp | .MuseChat | .PiCommands => true,
+        .JsonRpc | .Codex | .TaggedRpc { .. } | .ClaudeControl | .AntigravityEvents => false,
+    }
+}
 
 pub enum Heard { Answered { id: u64, reply: Reply }, Said { event: Incoming }, Nothing }
 
 pub fn Speech.request(speech: Speech, id: u64, method: str, params: Option<server.values.Value>) -> server.values.Value {
     match speech {
-        .JsonRpc | .AntigravityEvents => server.values.object().with_number("id", id).with_text("method", method).with_some("params", params.clone()),
+        .JsonRpc | .Acp | .Codex | .MuseChat | .TaggedRpc { .. } | .AntigravityEvents => server.values.object().with_number("id", id).with_text("method", method).with_some("params", params.clone()),
         .PiCommands => (params.clone() ?? server.values.object()).with_text("id", "$COMMAND_PREFIX$id").with_text("type", method),
         .ClaudeControl => server.values.object()
             .with_text("request_id", "$COMMAND_PREFIX$id")
@@ -20,7 +42,7 @@ pub fn Speech.request(speech: Speech, id: u64, method: str, params: Option<serve
 
 pub fn Speech.hear(speech: Speech, message: server.values.Value, error_label: str) -> Heard {
     match speech {
-        .JsonRpc => json_rpc_heard(message, error_label),
+        .JsonRpc | .Acp | .Codex | .MuseChat | .TaggedRpc { .. } => json_rpc_heard(message, error_label),
         .PiCommands => pi_heard(message),
         .ClaudeControl => claude_heard(message),
         .AntigravityEvents => .Said { event: .Notice { method: message.owned("event") ?? "", params: message.clone() } },
@@ -90,4 +112,21 @@ priv fn code_text(code: Option<f64>) -> str {
         .Some(number) => server.text.number_text(number),
         .None => "unknown",
     }
+}
+
+test "the first tagged request can be ordered or direct" {
+    let acp: Speech = .Acp
+    let program: Speech = .TaggedRpc { first: 0 }
+    assert acp.is_tagged() && program.is_tagged()
+    assert acp.orders_replies() && !program.orders_replies()
+    assert acp.first_id() == program.first_id()
+    assert acp.first_id() == 0
+}
+
+test "Pi orders replies without a JSON-RPC version" {
+    let pi: Speech = .PiCommands
+    assert pi.orders_replies() && !pi.is_tagged()
+    let request = pi.request(pi.first_id(), "sample", .None)
+    assert request.is_text("id", "codevisor-1")
+    assert request.is_text("type", "sample")
 }

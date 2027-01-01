@@ -32,9 +32,7 @@ pub fn unavailable_reason(definition: server.harness.Definition, env: server.env
 
 priv fn dialect() -> server.harness.Dialect {
     server.harness.Dialect {
-        is_tagged: true,
-        first_id: 0,
-        keeps_replies_in_order: true,
+        speech: .Acp,
         exit_message: "ACP connection closed",
         closed_message: "agent connection closed",
         error_label: "agent error",

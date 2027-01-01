@@ -2,10 +2,6 @@ namespace server.harness
 
 pub struct Dialect {
     pub speech: Speech = .JsonRpc,
-    pub is_tagged: bool = false,
-    pub skips_history: bool = false,
-    pub first_id: u64 = 1,
-    pub keeps_replies_in_order: bool = false,
     pub exit_message: str = "process exited",
     pub exit_subject: Option<str> = .None,
     pub exit_reasons: Vec<ExitReason> = [],
@@ -42,7 +38,7 @@ pub fn connect(host: Host, launch: server.processes.Launch, dialect: Dialect) ->
 pub fn connect_with(trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } {
     let (child, output) = start_with(trees, crew, launch)?
     let incoming = std.sync.Channel.unbounded<Incoming>()
-    let client = Client { child: move child, waiting: Waiting.new(dialect.first_id), is_closed: std.sync.Shared.new_atomic<bool>(false), dialect: dialect.clone() }
+    let client = Client { child: move child, waiting: Waiting.new(dialect.speech.first_id()), is_closed: std.sync.Shared.new_atomic<bool>(false), dialect: dialect.clone() }
     let reader = ClientReader { client: client.share(), output: move output, incoming: incoming.sink() }
     crew.keep(std.sys.Thread.spawn<ClientReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| { ClientReader.run(move reader) }), { move refused => ClientReader.release(move refused) })
     (move client, move incoming)
@@ -124,13 +120,13 @@ pub fn Refusal.failure(refusal: Refusal) -> Failure { failed(refusal.message.clo
 
 priv fn Client.send(client: Client, move message: server.values.Value) {
     if client.is_closed() { return }
-    if client.dialect.is_tagged { message.put("jsonrpc", server.values.text("2.0")) }
+    if client.dialect.speech.is_tagged() { message.put("jsonrpc", server.values.text("2.0")) }
     client.child.write(message.to_json_line().view_of().to_vec())
 }
 
 priv fn ClientReader.run(move reader: ClientReader) needs { HarnessHost } {
     let ClientReader { client, output, incoming } = move reader
-    let lines = LineReader { filter: if client.dialect.skips_history { .Some(HistoryFilter {}) } else { .None } }
+    let lines = LineReader { filter: if client.dialect.speech is .Codex { .Some(HistoryFilter {}) } else { .None } }
     let stderr = output.follow({ bytes => for line in lines.take(bytes) { deliver(client, incoming, line) } })
     if !client.is_closed() { let _ = incoming.send(.Ended { message: client.end(stderr) }) }
     incoming.close()
@@ -142,7 +138,7 @@ priv fn Client.end(client: Client, stderr: str) -> str {
     let harmless = client.dialect.harmless.clone()
     let said = process_failure(stderr, client.dialect.exit_message, { line => harmless.any({ pattern => server.text.matches(line, pattern) }) })
     let message = client.exit_reason() ?? said
-    if !client.dialect.keeps_replies_in_order { client.give_up(message) }
+    if !client.dialect.speech.orders_replies() { client.give_up(message) }
     message
 }
 
@@ -201,7 +197,7 @@ priv fn deliver(client: Client, incoming: std.sync.Sink<Incoming>, line: [u8]) {
 }
 
 priv fn Client.pass_reply(client: Client, incoming: std.sync.Sink<Incoming>, id: u64, reply: Reply) {
-    if client.dialect.keeps_replies_in_order {
+    if client.dialect.speech.orders_replies() {
         let _ = incoming.send(.Replied { id, reply: reply.clone() })
     } else {
         client.settle(id, reply.clone())
