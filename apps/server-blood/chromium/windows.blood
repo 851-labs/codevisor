@@ -1,0 +1,27 @@
+namespace server.chromium
+
+pub const WINDOWS_FAMILIES: [str; 4] = ["Google\\Chrome", "Chromium", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser"]
+priv const ROOTS: [str; 4] = ["LOCALAPPDATA", "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+
+pub fn windows_profiles(home: str) -> Vec<str> {
+    [server.files.join(home, "AppData\\Local\\$family\\User Data") for family in WINDOWS_FAMILIES.to_vec()]
+}
+
+pub fn windows_browser(env: server.environment.Environment) -> Option<str> needs { std.sys.Fs } {
+    let profile = std.text.ascii_lower_str(std.text.replace(env.get("USERPROFILE") ?? "", "/", "\\"))
+    let system = profile.ends_with("\\system32\\config\\systemprofile") || profile.ends_with("\\system32\\config\\systemprofile\\")
+    for family in WINDOWS_FAMILIES.to_vec() {
+        let file = match family {
+            "Microsoft\\Edge" => "msedge.exe",
+            "BraveSoftware\\Brave-Browser" => "brave.exe",
+            _ => "chrome.exe",
+        }
+        if system && file == "msedge.exe" { continue }
+        for key in ROOTS.to_vec() {
+            let .Some(root) = env.filled(key) else { continue }
+            let path = server.files.join(root, "$family\\Application\\$file")
+            if server.files.exists(path) { return .Some(path) }
+        }
+    }
+    .None
+}

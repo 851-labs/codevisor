@@ -9,7 +9,6 @@ priv struct Pace { stop_asked_ns: Option<u64>, timed_out: bool }
 priv const LOOK_NS: u64 = 25000000
 priv const KILL_GRACE_NS: u64 = 2000000000
 priv const NS_PER_MS: u64 = 1000000
-priv const FALLBACK_SHELL: str = "/bin/sh"
 
 pub fn run(app: server.app.App, command: Command, timeout_ms: u64, is_given_up: () -> bool) -> Finished needs { server.app.AppHost } {
     let task = begin(app, command)
@@ -70,16 +69,14 @@ priv fn carry_out(app: server.app.App, task: Task, timeout_ns: Option<u64>, is_g
 
 priv fn launched(app: server.app.App, task: Task) -> std.sys.IoChild needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let environment = server.desktops.with_desktop(app, server.environment.Environment.inherited())
-    let shell = environment.filled("SHELL") ?? FALLBACK_SHELL.clone()
-    let command = std.sys.command(shell)
-    command.args = ["-lc", task.command.text.clone()]
+    let command = server.environment.shell_command(environment, task.command.text)
     command.cwd = task.command.folder.clone()
     command.env = .Some(environment.entries())
     let log = std.sys.Stream.File { path: task.output_path.clone(), append: true }
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: log.clone(), stderr: log, own_group: true, reset_sigpipe: true }
     match move try std.sys.spawn_io(command, options) {
         .Ok(child) => move child,
-        .Err(error) => fail server.thrown.Thrown.spawn(error.kind, shell),
+        .Err(error) => fail server.thrown.Thrown.spawn(error.kind, command.program),
     }
 }
 

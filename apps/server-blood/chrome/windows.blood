@@ -1,31 +1,5 @@
 namespace server.chrome
 
-priv const FAMILIES: [str; 4] = ["Google\\Chrome", "Chromium", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser"]
-priv const ROOTS: [str; 4] = ["LOCALAPPDATA", "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
-
-fn windows_profiles(home: str) -> Vec<str> {
-    [server.files.join(home, "AppData\\Local\\$family\\User Data") for family in FAMILIES.to_vec()]
-}
-
-fn windows_browser(env: server.environment.Environment) -> Option<str> needs { std.sys.Fs } {
-    let profile = std.text.ascii_lower_str(std.text.replace(env.get("USERPROFILE") ?? "", "/", "\\"))
-    let system = profile.ends_with("\\system32\\config\\systemprofile") || profile.ends_with("\\system32\\config\\systemprofile\\")
-    for family in FAMILIES.to_vec() {
-        let file = match family {
-            "Microsoft\\Edge" => "msedge.exe",
-            "BraveSoftware\\Brave-Browser" => "brave.exe",
-            _ => "chrome.exe",
-        }
-        if system && file == "msedge.exe" { continue }
-        for key in ROOTS.to_vec() {
-            let .Some(root) = env.filled(key) else { continue }
-            let path = server.files.join(root, "$family\\Application\\$file")
-            if server.files.exists(path) { return .Some(path) }
-        }
-    }
-    .None
-}
-
 fn windows_page(program: str, page: str) -> str {
     if page == "chrome://extensions/" && program.ends_with("msedge.exe") { "edge://extensions/" } else { page.clone() }
 }
@@ -57,7 +31,7 @@ fn windows_register(env: server.environment.Environment) -> bool {
 
 fn register_host(name: str, path: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let program = windows_tool("System32\\reg.exe")
-    for family in FAMILIES.to_vec() {
+    for family in server.chromium.WINDOWS_FAMILIES.to_vec() {
         let key = "HKCU\\Software\\$family\\NativeMessagingHosts\\$name"
         let args: Vec<str> = ["add", key, "/ve", "/t", "REG_SZ", "/d", path.clone(), "/f"]
         let command = server.processes.Launch { program: program.clone(), args, timeout_ns: 5000000000 }

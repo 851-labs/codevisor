@@ -14,6 +14,7 @@ import type { CodevisorServerServices } from "@codevisor/server/src/server-conte
 import type { TerminalManager, TerminalManagerService } from "@codevisor/terminal"
 
 import { removeSoon } from "./removing.js"
+import { runnerPipe } from "./windows-runner.js"
 
 export interface FakeRunner {
   readonly socket: string
@@ -25,7 +26,7 @@ const LOADED_LOOK_MS = 3
 
 export const hostFakeRunner = async (services: CodevisorServerServices): Promise<FakeRunner> => {
   const folder = mkdtempSync(join(tmpdir(), "cvr-"))
-  const socket = join(folder, "s")
+  const socket = process.platform === "win32" ? runnerPipe() : join(folder, "s")
   const journal = savingJournal(join(folder, "events"))
   const host = hostRunner(() => runnerServices(services), makeEventDelivery(journal))
   const channels = acceptChannels((channel) => {

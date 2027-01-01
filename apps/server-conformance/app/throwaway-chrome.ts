@@ -8,15 +8,20 @@ import { join } from "node:path"
 import { onTestFinished, vi } from "vitest"
 
 import { portOf } from "./reading.js"
+import { windowsBrowsers, windowsProfile } from "./windows-browser.js"
 
-const CHROMES = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome-stable",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium"
-]
+const CHROMES =
+  process.platform === "win32"
+    ? windowsBrowsers()
+    : [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/google-chrome-stable",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium"
+      ]
 const FLAGS = [
   "--headless=new",
+  ...(process.platform === "win32" ? ["--disable-background-networking", "--disable-sync"] : []),
   "--use-mock-keychain",
   "--password-store=basic",
   "--remote-debugging-port=0",
@@ -30,7 +35,10 @@ export const chromeProgram = CHROMES.find((path) => existsSync(path))
 
 export const openThrowawayChrome = async (): Promise<string> => {
   const profile = mkdtempSync(join(tmpdir(), "cvs-chrome-"))
-  const child = spawn(chromeProgram!, [...FLAGS, `--user-data-dir=${profile}`], { stdio: "ignore" })
+  const child = spawn(chromeProgram!, [...FLAGS, `--user-data-dir=${profile}`], {
+    stdio: "ignore",
+    env: process.platform === "win32" ? windowsProfile(profile) : process.env
+  })
   const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()))
   onTestFinished(async () => {
     child.kill("SIGKILL")
@@ -38,7 +46,7 @@ export const openThrowawayChrome = async (): Promise<string> => {
     await rm(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
   })
   const [port, path] = await vi.waitFor(() => {
-    const lines = readFileSync(join(profile, "DevToolsActivePort"), "utf8").trim().split("\n")
+    const lines = readFileSync(join(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/)
     if (lines.length < 2) throw new Error("Chrome is still starting")
     return lines
   }, PATIENCE)

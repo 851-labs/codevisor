@@ -19,3 +19,16 @@ priv fn add_folder(mut folders: Vec<str>, path: str) {
     let key = std.text.ascii_lower_str(path)
     if !folders.any({ known => std.text.ascii_lower_str(known) == key }) { folders.push(path.clone()) }
 }
+
+fn windows_command(env: Environment, source: str) -> std.sys.Command needs { std.sys.Process } {
+    let root = env.filled("SystemRoot") ?? env.filled("SYSTEMROOT") ?? "C:\\Windows"
+    let shell = server.files.join(root, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    let program = std.sys.Process.self_path() ?? ""
+    if program == "" { return std.sys.command("") }
+    let helper = server.files.join(server.files.folder_of(program), "codevisor-processes.exe")
+    let command = std.sys.command(helper)
+    let encoding = r#"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)"#
+    let script = "$encoding\n$source"
+    command.args = ["--shell", shell, script]
+    command
+}
