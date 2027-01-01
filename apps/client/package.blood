@@ -38,7 +38,8 @@ Package {
         Dep { name: "client.projects" }, Dep { name: "client.projects.live", caps: [.Clock, .Fs, .Random, .Scheduler] }
         Dep { name: "client.pane_sync" }
         Dep { name: "client.feed.posts" }
-        Dep { name: "client.feed.live", caps: [.Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "client.feed.live", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.local_time.live", caps: [.Clock], allow_ffi: true }
         Dep { name: "client.links" }, Dep { name: "client.links.live", caps: [.Clock, .Process] }
         Dep { name: "client.harnesses.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.models" }, Dep { name: "client.models.live", caps: [.Clock, .Scheduler] }

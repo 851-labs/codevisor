@@ -4,7 +4,7 @@
 
 Items checked only with sample data stay here until they work against a real server and match the Swift pictures in both appearances.
 
-- [ ] (S) See the local weekday and time for a limit that resets tomorrow or later, and how long my remaining allowance will last.
+- [ ] (S) Check my weekly reset and the time my allowance will run out against a connected provider, including a change of time zone.
 - [ ] (M) See my account, plan, credits and both short and weekly limits for the selected chat. Check unlimited credit, exhausted credit and spending ahead of, on or behind pace with a connected provider.
 - [ ] (M) See how much context is used, free or reserved for compaction in an active chat. Check messages, input, cached input, output, reasoning, memory, prompts, tools, agents, skills and instructions against the provider’s counts.
 - [ ] (S) Switch chats while usage loads, keep the last readings during refresh and retry just the part that failed without losing the other card.
@@ -52,6 +52,7 @@ Items checked only with sample data stay here until they work against a real ser
 ## Desktop interaction details
 
 - The task button says **Stop Task** so keyboard and screen reader users can distinguish it from the composer’s **Stop**. In the sample conversation, looking up Stop by name selected the composer first. Output stays in the inspector so the conversation remains accessible. Copy Output includes lines outside the visible area.
+- Harness uses relative times under a day, then the local weekday and time at the reset or projected exhaustion. It reads the desktop clock on opening, at local midnight and at a reset. Usage polling does not re-read the desktop settings.
 - Harness reveals Usage and Context together on the first read. When one fails, its error and Try Again appear alongside the available measurements. Retrying keeps the successful card visible.
 - The Machine card labels the time until a stats reply reaches the window **Response**. This includes scheduling and server work, so it can exceed network latency.
 - Link cards show the destination host alongside the title. Hover or focus to check the full URL. Copy Link has its own tab stop so neither action requires a context menu.

@@ -3,6 +3,7 @@ Package {
     name: "client.feed"
     caps: []
     deps: [
+        Dep { name: "client.local_time" }
         Dep { name: "core" }, Dep { name: "api" }
         Dep { name: "motion", source: .Blood }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }

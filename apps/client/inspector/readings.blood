@@ -42,6 +42,7 @@ fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move r
     }
 }
 struct Readings {
+    clock: LimitClock = .Wanted(client.local_time.WallClock {})
     latency: Latency = .Unknown
     gallery: Gallery = Gallery {}
     activity: Activity = Activity {}
@@ -85,11 +86,12 @@ fn Readings.resample(mut r: Readings, id: core.RequestId) {
 }
 pub enum Query { Git, Size, Stats, Limits, Context, Media, Links }
 pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
-    needs { client.inspections.Inspections } {
+    needs { client.inspections.Inspections, client.local_time.LocalTime } {
     let out: Vec<Msg> = []
     let r = s.readings
     r.gallery.ask(s.section, space, mut out)
     if s.section is .Harness && s.focus is .Chat(chat) | .Awaiting(chat, _) {
+        if r.clock is .Wanted(_) { out.push(.Wall(client.local_time.LocalTime.clock())) }
         if r.limits is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Limits(chat.text.clone()))
             out.push(.Started(.Limits, id))

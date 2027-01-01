@@ -1,0 +1,14 @@
+namespace client.local_time.live
+
+pub layer LiveTime: client.local_time.LocalTime needs { kit.MacCalendar, std.sys.Clock } {
+    /// The person may travel or change the settings, so the system is asked each time.
+    fn clock() -> client.local_time.WallClock {
+        let local = kit.local_clock()
+        client.local_time.WallClock {
+            now_ms: std.time.wall_ns() / 1_000_000, is_24h: local.is_24h
+            utc_offsets: [client.local_time.UtcOffset {
+                since_ms: one.since * 1000, seconds: one.seconds
+            } for one in local.utc_offsets]
+        }
+    }
+}

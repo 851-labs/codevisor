@@ -8,7 +8,7 @@ pub bundle Everything = {
     simulators.Screens, simulators.Screenshots
     Sandboxes, Terminals, Chats, SandboxBots,
     Models, Answers, Bodies, inspection.Inspections, Panes, Control, Preview, Uploads, Setup, Desktops, MacViewer
-    Plugins, Skills, Preferences, Computer, Harnesses, Notifications, Reports, Startup, Local, Feed, FeedTime
+    Plugins, Skills, Preferences, Computer, Harnesses, Notifications, Reports, Startup, Local, Feed, SampleTime
 }
 
 fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {

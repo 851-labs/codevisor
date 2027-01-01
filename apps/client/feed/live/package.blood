@@ -1,11 +1,11 @@
-/// Adapter: the feed from the servers of the machines, and the time from the clock of this one.
+/// Adapter: the feed from the servers of the machines.
 Package {
     name: "client.feed.live"
     caps: [.Clock, .Scheduler]
     deps: [
         Dep { name: "api" }, Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
         Dep { name: "client.feed.posts" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
-        Dep { name: "kit", allow_ffi: true }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "worker", caps: [.Clock] }
     ]
     test_deps: [Dep { name: "api.testing" }]
 }

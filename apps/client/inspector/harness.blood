@@ -11,34 +11,37 @@ pub fn State.follow(mut s: State, chat: Option<view client.workspaces.ChatId>) {
         s.focus = .Other
         if s.section is .Harness { s.select(.Info) }
     }
+    s.readings.clock.request()
     s.readings.context = .Needed
     s.readings.limits = .Needed
 }
 
 enum Pace { Unknown, OnPace, Reserve(i64), Deficit(i64, i64), Exhausted }
 fn pace(used: f64, duration: f64, remaining: f64) -> Pace {
-    if used >= 100.0 { return .Exhausted }
+    if used >= 100.0 && remaining <= 0.0 { return .Exhausted }
     if remaining <= 0.0 || remaining > duration { return .Unknown }
     let elapsed = duration - remaining
     let expected = elapsed / duration * 100.0
     if expected < 3.0 { return .Unknown }
-    let difference = expected - std.num.max(used, 0.0)
+    let actual = std.num.clamp(used, 0.0, 100.0)
+    let difference = expected - actual
     let amount = std.f64.floor(difference.abs() + 0.5).to_i64()
-    if amount == 0 { return .OnPace }
+    if amount == 0 && difference >= 0.0 { return .OnPace }
     if difference > 0.0 { return .Reserve(amount) }
-    .Deficit(amount, ((100.0 - used) * elapsed / used).to_i64())
+    .Deficit(amount, ((100.0 - actual) * elapsed / actual).to_i64())
 }
 fn remaining_seconds(reset: str, fetched: str) -> Option<f64> {
     let .Ok(end) = try std.time.parse_rfc3339(reset) else { return .None }
     let .Ok(now) = try std.time.parse_rfc3339(fetched) else { return .None }
     .Some((end.ns.to_f64() - now.ns.to_f64()) / 1e9)
 }
-fn Pace.label(p: Pace) -> str {
+fn Pace.label(p: Pace, fetched: str, clock: client.local_time.WallClock) -> str {
     match p {
         .Unknown => ""
-        .OnPace => "On pace"
-        .Reserve(n) => "$n% in reserve"
-        .Deficit(n, seconds) => "$n% in deficit · Runs out in ${moment(seconds.to_f64())}"
+        .OnPace => "On pace · Lasts until reset"
+        .Reserve(n) => "$n% in reserve · Lasts until reset"
+        .Deficit(0, seconds) => "On pace · Runs out ${deadline(fetched, seconds.to_f64(), clock)}"
+        .Deficit(n, seconds) => "$n% in deficit · Runs out ${deadline(fetched, seconds.to_f64(), clock)}"
         .Exhausted => "Exhausted"
     }
 }
@@ -66,7 +69,7 @@ fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.
                 metrics(mut v, "Usage", rows, inner, p)
                 for i in 0..limits.windows.len() {
                     if i > 0 || !rows.is_empty() { kit.divider(mut v, "line-$i", p) }
-                    draw_limit(mut v, i, limits.windows[i], limits.fetched_at, inner, p)
+                    draw_limit(mut v, i, limits.windows[i], limits.fetched_at, r.clock.snapshot(), inner, p)
                 }
             }
         }

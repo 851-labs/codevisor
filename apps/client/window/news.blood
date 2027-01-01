@@ -18,7 +18,7 @@ pub bundle News = {
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
     client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
     client.answers.Answers, client.answers.Archives
-    client.harnesses.HarnessService, client.feed.posts.FeedService, client.feed.posts.LocalTime
+    client.harnesses.HarnessService, client.feed.posts.FeedService, client.local_time.LocalTime
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {

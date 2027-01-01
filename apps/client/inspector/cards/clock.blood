@@ -1,0 +1,35 @@
+namespace client.inspector
+
+/// Usage can refresh many times before the next change of day or reset.
+enum LimitClock {
+    Wanted(client.local_time.WallClock)
+    Waiting(client.local_time.WallClock, u64, i64)
+}
+fn LimitClock.snapshot(c: LimitClock) -> view client.local_time.WallClock {
+    match c { .Wanted(w) | .Waiting(w, _, _) => w }
+}
+fn LimitClock.request(mut c: LimitClock) {
+    c = match move c { .Wanted(w) | .Waiting(w, _, _) => .Wanted(move w) }
+}
+fn LimitClock.start(mut c: LimitClock, move wall: client.local_time.WallClock, mut cmds: ui.Cmds<Msg>) {
+    let at = wall.next_day_ms()
+    cmds.after(std.time.millis(at - wall.now_ms), .CheckClock(at))
+    c = .Waiting(move wall, cmds.now(), at)
+}
+/// A late reply can bring a nearer reset. Measure from when the clock was read, not from when the reply arrived.
+fn Readings.schedule_clock(mut r: Readings, mut cmds: ui.Cmds<Msg>) {
+    let .Waiting(wall, start, due) = r.clock else { return }
+    let .Some(limits) = r.limits.data() else { return }
+    let elapsed = (std.num.max(cmds.now(), start) - start) / 1_000_000
+    let now = wall.now_ms + elapsed.to_i64()
+    let at = due
+    for window in limits.windows {
+        if window.resets_at is .Some(reset) && (try std.time.parse_rfc3339(reset)) is .Ok(t) {
+            let ms = t.ns / 1_000_000
+            if ms > now { at = std.num.min(ms, at) }
+        }
+    }
+    if at >= due { return }
+    cmds.after(std.time.millis(at - now), .CheckClock(at))
+    r.clock = .Waiting(wall.clone(), start, at)
+}

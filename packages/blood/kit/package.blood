@@ -16,6 +16,7 @@ Package {
     ffi: Ffi {
         symbols: ["kit_calendar_facts", "kit_clock_is_24h", "kit_utc_offsets"]
         linux: Link { c_sources: ["linux/calendar.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["windows/calendar.c"], c_flags: ["-std=c23"] }
         macos: Link {
             c_sources: ["images/sample_images.m", "pickers/mac_calendar.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]

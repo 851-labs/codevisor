@@ -1,18 +1,18 @@
 namespace client.inspector
 
 fn draw_limit(
-    mut v: ui.View<Msg>, i: u64, window: api.HarnessUsageWindow, fetched: str, w: f32, p: kit.Palette
+    mut v: ui.View<Msg>, i: u64, window: api.HarnessUsageWindow, fetched: str,
+    clock: client.local_time.WallClock, w: f32, p: kit.Palette
 ) {
     let used = window.used_percent
     let seconds: Option<f64> = if window.resets_at is .Some(reset) { remaining_seconds(reset, fetched) } else { .None }
     let duration = (window.duration_minutes ?? 0).to_f64() * 60.0
     let phase = pace(used, duration, seconds ?? 0.0)
     let over = phase is .Deficit(_, _) | .Exhausted
-    let hint = phase.label()
-    if phase is .Reserve(_) { hint.push(" · Lasts until reset") }
+    let hint = phase.label(fetched, clock)
     if seconds is .Some(t) {
         if !hint.is_empty() { hint.push(" · ") }
-        hint.push(if t > 0.0 { "Resets in ${moment(t)}" } else { "Reset due now" })
+        hint.push(if t > 0.0 { "Resets ${deadline(fetched, t, clock)}" } else { "Resets soon" })
     }
     v.col("window-$i", ui.Box { w: .Fixed(w) }) { mut v =>
         metric(mut v, "limit", row(window.label, load_text(.Some(used))), w, p)
@@ -49,3 +49,20 @@ fn tokens(n: i64) -> str {
 /// Spell out units in the session fallback. Keep the compact legend consistent with Swift’s meter.
 fn token_count(n: i64) -> str { tokens(n).replace("k", "K") }
 fn token_label(n: i64) -> str { "${token_count(n)} tokens" }
+
+/// Resolve the offset at the projected instant. A weekly window can span a clock change.
+fn deadline(fetched: str, seconds: f64, clock: client.local_time.WallClock) -> str {
+    if seconds <= 0.0 { return "now" }
+    if seconds < 86400.0 { return "in ${moment(seconds)}" }
+    let .Ok(now) = try std.time.parse_rfc3339(fetched) else { return "in ${moment(seconds)}" }
+    let t = clock.at(now.ns / 1_000_000 + (seconds * 1000.0).to_i64())
+    let day = std.time.weekday_short(std.time.weekday(t.date))
+    let (h, m) = (t.time.hour.to_u64(), t.time.minute.to_u64())
+    let minute = if m < 10 { "0$m" } else { "$m" }
+    if clock.is_24h {
+        let hour = if h < 10 { "0$h" } else { "$h" }
+        return "$day $hour:$minute"
+    }
+    let half = if h < 12 { "AM" } else { "PM" }
+    "$day ${(h + 11) % 12 + 1}:$minute $half"
+}

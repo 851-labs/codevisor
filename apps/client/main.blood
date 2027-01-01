@@ -102,7 +102,7 @@ pub fn main() -> u8 {
                     find.live.Live(workers.search)
                     chats.live.LiveBodies(workers.bodies)
                     links.live.Live(workers.browser)
-                    kit.MacCalendar, feed.live.LiveTime, feed.live.LiveFeed(workers.feed)
+                    kit.MacCalendar, local_time.live.LiveTime, feed.live.LiveFeed(workers.feed)
                     saving.Image, saving.Live(workers.saves)
                     profile.Database, profile.Local(workers.local), profile.Store(workers.local)
                     profile.LiveDrafts(workers.local)

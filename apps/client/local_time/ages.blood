@@ -1,5 +1,10 @@
-/// How long ago a post was written, as it says so, and when.
-namespace client.feed.posts
+/// Local date and clock readings for usage deadlines and feed timestamps.
+namespace client.local_time
+
+/// The time on the clock of the person.
+pub service LocalTime {
+    fn clock() -> WallClock
+}
 
 /// The clock on the wall where the person is.
 @derive(Eq) pub struct WallClock {
@@ -14,7 +19,7 @@ priv const MINUTE_MS: i64 = 60_000
 priv const HOUR_MS: i64 = 3_600_000
 priv const DAY_MS: i64 = 86_400_000
 
-priv fn WallClock.at(c: WallClock, ms: i64) -> std.time.DateTime {
+pub fn WallClock.at(c: WallClock, ms: i64) -> std.time.DateTime {
     let seconds: i64 = 0
     // What was before the first one is as it was then.
     for i in 0..c.utc_offsets.len() {
@@ -63,4 +68,30 @@ test "a post says how long ago it was written, and after a week the day" {
     assert c.age_changes_in_ms(read_time("2026-08-12T09:54:10Z")) == 10_000
     assert c.written(read_time("2026-01-05T12:07:00Z")) == "January 5, 2026 at 1:07 PM"
     assert c.written(read_time("2026-07-05T22:07:00Z")) == "July 6, 2026 at 12:07 AM"
+}
+
+priv fn read_time(text: str) -> i64 {
+    let .Ok(t) = try std.time.parse_rfc3339(text) else { return 0 }
+    t.ns / 1_000_000
+}
+
+/// Find the first instant of the next local date, including days with a clock change.
+pub fn WallClock.next_day_ms(c: WallClock) -> i64 {
+    let today = c.at(c.now_ms).date
+    let lo = c.now_ms
+    let hi = lo + 2 * DAY_MS
+    while hi - lo > 1 {
+        let middle = lo + (hi - lo) / 2
+        let date = c.at(middle).date
+        if date.day == today.day && date.month == today.month && date.year == today.year { lo = middle }
+        else { hi = middle }
+    }
+    hi
+}
+
+test "midnight after a spring clock change comes an hour early" {
+    let c = WallClock { now_ms: read_time("2026-03-29T00:00:00Z"), utc_offsets: [
+        UtcOffset { since_ms: 0, seconds: 0 }, UtcOffset { since_ms: read_time("2026-03-29T01:00:00Z"), seconds: 3600 }
+    ] }
+    assert c.next_day_ms() == read_time("2026-03-29T23:00:00Z")
 }

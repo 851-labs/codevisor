@@ -46,16 +46,3 @@ pub layer LiveFeed(
     }
     fn take_events() -> Vec<client.feed.posts.FeedEvent> { line.with { mut l => l.take_events() } }
 }
-
-pub layer LiveTime: client.feed.posts.LocalTime needs { kit.MacCalendar, std.sys.Clock } {
-    /// The person may travel or change the settings, so the system is asked each time. That is about once a minute.
-    fn clock() -> client.feed.posts.WallClock {
-        let local = kit.local_clock()
-        client.feed.posts.WallClock {
-            now_ms: std.time.wall_ns() / 1_000_000, is_24h: local.is_24h
-            utc_offsets: [client.feed.posts.UtcOffset {
-                since_ms: one.since * 1000, seconds: one.seconds
-            } for one in local.utc_offsets]
-        }
-    }
-}
