@@ -26,7 +26,7 @@ fn Access.canvas(
     let now = Pose.turning(layout, room, v.spring("turn", a.angle.to_f32(), TURN).to_f64())
     if a.art is .Some(art) { now.image(mut v, "shadow", art.shadow_place, art.shadow) }
     a.side_buttons(layout, now, .Below, mut v)
-    a.picture(layout, image, now, mut v)
+    picture(layout, image, now, mut v)
     if a.art is .Some(art) {
         let whole = client.simulators.Rect { x: 0.0, y: 0.0, w: layout.canvas.w, h: layout.canvas.h }
         now.image(mut v, "frame", whole, art.frame)
@@ -41,19 +41,12 @@ fn Access.canvas(
 }
 
 /// What the device shows, behind its frame.
-priv fn Access.picture(
-    a: Access, l: client.simulators.Layout, image: kit.video.Surface, now: Pose, mut v: ui.View<Msg>
-) {
+priv fn picture(l: client.simulators.Layout, image: kit.video.Surface, now: Pose, mut v: ui.View<Msg>) {
     // The frame has the exact shape of the screen. This only keeps the corners from reaching beyond the frame.
     let radius = l.screen_radius * 0.85
-    let (w, h) = if a.came_turned % 2 == 0 { (l.screen.w, l.screen.h) } else { (l.screen.h, l.screen.w) }
-    let round = ui.Spot { x: (radius / std.num.max(1.0, w)).to_f32(), y: (radius / std.num.max(1.0, h)).to_f32() }
-    lay_image(mut v, "picture", came_as(now.corners(l.screen), a.came_turned), image.image, round)
-}
-/// The corners in the order of a picture that was turned before it came: its first one is another of the device.
-priv fn came_as(c: [(f64, f64); 4], quarters: u64) -> [(f64, f64); 4] {
-    let first = 4 - quarters % 4
-    [c[first % 4], c[(first + 1) % 4], c[(first + 2) % 4], c[(first + 3) % 4]]
+    let (w, h) = (std.num.max(1.0, l.screen.w), std.num.max(1.0, l.screen.h))
+    let round = ui.Spot { x: (radius / w).to_f32(), y: (radius / h).to_f32() }
+    lay_image(mut v, "picture", now.corners(l.screen), image.image, round)
 }
 
 /// Hears the pointer and the keyboard over the screen, where the device comes to rest.

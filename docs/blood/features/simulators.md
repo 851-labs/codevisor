@@ -76,7 +76,7 @@ Use a disposable simulator on a development Mac with Xcode. Start `./b server --
 
 Open a workspace simulator tab or run `./b client --server-data "$DATA" --cache build/sim-cache --simulator`. Choose the booted device. The client passes the bare device UUID to `run_simulator`. It opens `simulator:<UUID>` and carries state and input on channel 8.
 
-Rotate both ways and tap a distinct control near each edge. The display turns by the held orientation plus the display mounting. Touch points and edge names stay relative to the visible screen. The Swift host already reverses the turn in `SimulatorLiveDevice.framebufferPoint` and `edgeCode`. Applying it again in the client would move taps onto the wrong controls.
+Rotate both ways and tap a distinct control near each edge. The display turns by the held orientation plus the display mounting. Its picture always comes upright, and the window turns it while it draws the device. Touch points and edge names stay relative to the visible screen. The Swift host already reverses the turn in `SimulatorLiveDevice.framebufferPoint` and `edgeCode`. Applying it again in the client would move taps onto the wrong controls.
 
 Save Screenshot asks for a destination so the person can cancel or choose where the PNG goes. This also keeps an unattended save from writing directly to the desktop.
 

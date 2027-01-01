@@ -57,17 +57,17 @@ test "Only compatible devices can be created and the host keeps the new device s
     }
 }
 
-test "A rotation replaces the sample frame, and closing drops any pending picture" {
+test "A rotation says how the device is held and leaves its picture upright, and closing drops both" {
     provide { Screens } {
         let id = client.simulators.StreamId { number: 1 }
         let target = client.simulators.Target { machine: client.workspaces.MachineId { text: "studio" }, udid: "one" }
         client.simulators.Video.open(id, target)
         let first = client.simulators.Video.updates(id)
-        assert first.len() == 2 && first[1] is .Picture(frame) && frame.height > frame.width
+        assert first.len() == 2 && first[1] is .Picture(.Pixels(frame)) && frame.height > frame.width
         client.simulators.Video.send(id, .Rotate(.LandscapeRight))
         let second = client.simulators.Video.updates(id)
         assert second.len() == 2 && second[0] is .Geometry(g) && g.orientation == .LandscapeRight
-        assert second[1] is .Picture(wide) && wide.width > wide.height
+        assert second[1] is .Picture(.Pixels(same)) && same.height > same.width
         client.simulators.Video.send(id, .Rotate(.Portrait))
         client.simulators.Video.close(id)
         assert client.simulators.Video.updates(id).is_empty()
@@ -117,7 +117,7 @@ test "rotating and closing one stream leaves its neighbor's picture and input al
         client.simulators.Video.close(a)
         let events = client.simulators.Video.updates(b)
         assert events.len() == 2 && events[0] is .Geometry(g) && g.orientation == .Portrait
-        assert events[1] is .Picture(frame) && frame.width == 222
+        assert events[1] is .Picture(.Pixels(frame)) && frame.width == 222
         client.simulators.Video.close(b)
     }
 }

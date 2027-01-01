@@ -5,6 +5,6 @@ Package {
     deps: [
         Dep { name: "rfb" }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.simulators" }
-        Dep { name: "client.simulators.bezels" }
+        Dep { name: "client.simulators.bezels" }, Dep { name: "client.desktops" }
     ]
 }

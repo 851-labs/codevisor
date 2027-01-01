@@ -30,8 +30,6 @@ struct Access {
     art: Option<Art> = .None
     /// How far the device is turned, see `Pose`.
     angle: f64 = 0.0
-    /// The quarters that the picture was turned by before it came.
-    came_turned: u64 = 0
     surface: ui.Id = ui.Id.none()
     responder: Responder = .Away
 }
@@ -95,10 +93,8 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
             s.screen = .Failed(reason.clone())
             return deliveries(a.id, a.contacts.release())
         }
-        .Picture(id, image) if a.id == id && image.width > 0 && image.height > 0 && !image.image.is_none() => {
+        .Picture(id, image) if a.id == id && image.width > 0 && image.height > 0 && !image.image.is_none() =>
             frame = .Some(image)
-            a.came_turned = a.quarters()
-        }
         .Geometry(id, geometry) if a.id == id => a.hold(geometry)
         .Input(id, e) if a.id == id && frame is .Some(_) => {
             if e.kind is .Focus { a.responder = .Screen }

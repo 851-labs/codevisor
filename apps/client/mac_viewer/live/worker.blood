@@ -119,35 +119,13 @@ priv fn show_simulator(
 ) needs {
     worker.Wake, std.sys.Clock, std.sys.Poll, screen_media.channel.Native, screen_media.decode.Native
 } {
-    let turns: u64 = 0
-    let latest: Option<(rfb.Bitmap, u64)> = .None
     loop {
         while move stream.event() is .Some(event) {
-            let redraw = false
-            match move event {
-                .Desktop(.Picture { frame, number }) => {
-                    latest = .Some((move (bitmap_of(move frame) ?? continue), number))
-                    redraw = true
-                }
-                .Simulator(bytes) => {
-                    let text = std.bytes.to_str(bytes) ?? continue
-                    if client.simulators.device_state(text) is .Some(g) {
-                        redraw = turns != g.turns()
-                        turns = g.turns()
-                    }
-                    line.post(.Simulator(move bytes))
-                }
-                .Desktop(other) => {
-                    let terminal = other is .Connection(.Failed(_))
-                    line.post(.Desktop(move other))
-                    if terminal { return }
-                }
-            }
-            // A stationary screen may not produce another video frame after a rotation.
-            if redraw && latest is .Some((source, number)) {
-                let frame = client.desktops.Frame.Pixels(client.simulators.present(source, turns))
-                line.post_latest(.Desktop(.Picture { frame, number }), { e => e is .Desktop(.Picture { .. }) })
-            }
+            let is_last = event is .Desktop(.Connection(.Failed(_)))
+            if event is .Desktop(.Picture { .. }) {
+                line.post_latest(move event, { e => e is .Desktop(.Picture { .. }) })
+            } else { line.post(move event) }
+            if is_last { return }
         }
         let item: Option<Arrival> = .None
         match move t.wait(jobs, stream.due()) {

@@ -122,7 +122,7 @@ fn App.transfer_screen(
         if !separate && !(route is .Dedicated) && finished(event) { a.screen = .Ended(route.clone()) }
         let msg: desktop.Msg = match move event {
             .Connection(state) => .Connection(move state)
-            .Picture { frame, number } => match show_frame(mut sh, frame) {
+            .Picture { frame, number } => match show_frame(mut sh, frame, SCREEN_SLOT) {
                 .Some(surface) => .Picture(surface, number)
                 .None => .Notice("Can’t display the desktop picture.")
             }
@@ -148,10 +148,10 @@ fn App.transfer_screen(
 }
 
 /// On a Mac the window draws from the memory that the decoder wrote to. Elsewhere it gets a copy.
-priv fn show_frame(mut sh: ui.Window, frame: desktops.Frame) -> Option<kit.video.Surface> needs {
+fn show_frame(mut sh: ui.Window, frame: desktops.Frame, number: u32) -> Option<kit.video.Surface> needs {
     ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native
 } {
-    let slot = ui.ExternalSlot { raw: SCREEN_SLOT }
+    let slot = ui.ExternalSlot { raw: number }
     let image = ui.ImageId.external(slot)
     match frame {
         .Pixels(bitmap) => {

@@ -40,8 +40,7 @@ priv fn chart(orientation: client.simulators.Orientation, tablet: bool) -> Vec<c
             frame.rgba.push(255)
         }
     }
-    let shown = client.simulators.present(frame, geometry.turns())
-    [.Geometry(move geometry), .Picture(move shown)]
+    [.Geometry(move geometry), .Picture(.Pixels(move frame))]
 }
 
 /// Sample windows never write a file selected on the person's machine.

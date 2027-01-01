@@ -9,7 +9,7 @@ pub fn DeviceState.turns(g: DeviceState) -> u64 {
     ((held + (g.screen_turns ?? 0) % 4 + 4) % 4).to_u64()
 }
 
-/// Only on the stream worker. A quarter turn transposes blocks small enough to keep both sides in cache.
+/// For the artwork of a frame. A quarter turn transposes blocks small enough to keep both sides in cache.
 pub fn present(source: rfb.Bitmap, turns: u64) -> rfb.Bitmap {
     let w = source.width.to_u64()
     let h = source.height.to_u64()

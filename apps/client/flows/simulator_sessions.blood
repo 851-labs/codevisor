@@ -118,7 +118,8 @@ priv fn Devices.replace_frame(mut d: Devices, pane: simulators.PaneId, move imag
 }
 
 fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) -> u64 needs {
-    simulators.Simulators, simulators.Video, simulators.Screenshots, simulators.Frames, ui.WindowHost
+    simulators.Simulators, simulators.Video, simulators.Screenshots, simulators.Frames
+    ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native
 } {
     let mounts = a.window.take_simulators()
     if mounts.is_empty() && a.devices.panes.is_empty() && a.devices.frames.is_empty() { return 0 }
@@ -135,16 +136,13 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
                     .Geometry(id, move g)
                 }
                 .Failed(why) => .Lost(id, move why)
-                .Picture(frame) => {
-                    let slot = ui.ExternalSlot { raw: v.slot }
-                    let width = frame.width.to_u64()
-                    let height = frame.height.to_u64()
-                    if sh.upload_external(slot, frame.rgba, width, height, .Rgba8) {
+                .Picture(frame) => match show_frame(mut sh, frame, v.slot) {
+                    .Some(surface) => {
                         let _ = a.devices.streams.update(id, .Streaming)
-                        let surface = kit.video.Surface { image: ui.ImageId.external(slot), width, height }
                         v.picture = .Some(surface)
                         .Picture(id, surface)
-                    } else { .Lost(id, "Can’t display the simulator picture.") }
+                    }
+                    .None => .Lost(id, "Can’t display the simulator picture.")
                 }
             }
             changed = true
