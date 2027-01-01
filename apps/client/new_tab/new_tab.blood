@@ -98,8 +98,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                             let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
                             v.text("empty", "No matching options", v.style(look))
                         } else if keys {
-                            v.key(.Down, ui.Mods {}, .Step(false))
-                            v.key(.Up, ui.Mods {}, .Step(true))
+                            v.key_first(.Down, ui.Mods {}, .Step(false))
+                            v.key_first(.Up, ui.Mods {}, .Step(true))
                             v.key(.Enter, ui.Mods {}, .Choose(choices[selected]))
                         }
                         for i in 0..choices.len() {
