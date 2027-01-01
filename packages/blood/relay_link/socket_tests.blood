@@ -1,0 +1,114 @@
+namespace relay_link
+
+@tag("live") test "the relay drops the WebSocket after one POST and sends the response on a resumed socket" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks, relay_channel.Standard, https.Native, https.Live } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let app = relay_channel.new_key_pair()?
+        let peer = relay_channel.new_key_pair()?
+        let login = Login {
+            origin: http_client.testing.url(listener), device: "app", secret: app.secret_key.clone(), token: "test"
+        }
+        let target = Target { id: "peer", key: peer.public_key.clone() }
+        let jobs = std.sync.Channel.unbounded<Job>()
+        defer std.sync.Channel.release(move jobs)
+        let events = std.sync.Channel.unbounded<Notice>()
+        defer std.sync.Channel.release(move events)
+        let _ = jobs.try_send(.Connect(Plan { login, trusted: [target] }))
+        scope {
+            let server = fork { simulate(listener, peer, app.public_key) }
+            let link = fork { run(jobs, events) }
+            defer std.tasks.Task.cancel(move link)
+            let ok = request(events)
+            let sent = std.tasks.Task.join_ok(move server)
+            assert sent && ok
+        }
+    }
+}
+priv fn request(events: std.sync.Channel<Notice>) -> bool needs { Host } {
+    let .Ok(.Routes(routes)) = events.recv_timeout(5000000000) else { return false }
+    if routes.len() != 1 { return false }
+    let c = http_client.Connection.open(routes[0].url, 3000) ?? return false
+    defer http_client.Connection.close(move c)
+    let q = http_client.Question { method: "POST", path: "/send", body: "once" }
+    let answer = c.ask(q, 10000) ?? return false
+    answer.status == 200 && answer.body == "ok"
+}
+priv fn simulate(listener: std.os.Fd, peer: relay_channel.KeyPair, public: str) -> bool needs { Host } {
+    let row = "{\"deviceId\":\"peer\",\"publicKey\":\"${peer.public_key}\",\"online\":true}"
+    let welcome = "{\"t\":\"welcome\",\"connectionId\":\"same\",\"machines\":[$row],\"resume\":\"ticket\""
+    let (channel, cipher) = receive_post(listener, peer.secret_key, public, "$welcome}") ?? return false
+    // Keep the relay offline through the first reconnect attempt.
+    std.sys.Clock.sleep(std.time.nanos(2000000000))
+    let socket = std.sys.Net.accept(listener) ?? return false
+    defer std.sys.Net.close_quiet(move socket)
+    if !http_client.testing.upgrade(socket) { return false }
+    let hello = masked(socket) ?? return false
+    if !std.text.from_utf8_lossy(hello).contains("\"resume\":\"ticket\"") { return false }
+    if !send(socket, 129, std.bytes.of_str("$welcome,\"resumed\":true}")) { return false }
+    let text = std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    let body = cipher.seal(channel, .FromResponder, 1, text) ?? return false
+    let batch = std.bytes.Bytes.new()
+    let header = "{\"machineId\":\"peer\",\"frame\":{\"channelId\":\"$channel\",\"t\":\"data\",\"seq\":1}}"
+    relay_wire.append(mut batch, header, body)
+    if !send(socket, 130, batch.view_of()) { return false }
+    let ack = masked(socket) ?? return false
+    let part = relay_wire.envelope(ack, 0) ?? return false
+    let json = std.bytes.to_str(ack[part.header..part.header_end]) ?? return false
+    let reply = std.json.decode<relay_stream.Header>(json) ?? return false
+    reply.frame.t == "credit" && reply.frame.seq == 3
+}
+priv fn receive_post(
+    listener: std.os.Fd, secret: str, public: str, welcome: str
+) -> Option<(str, relay_channel.Cipher)> needs { Host } {
+    let socket = std.sys.Net.accept(listener) ?? return .None
+    defer std.sys.Net.close_quiet(move socket)
+    if !http_client.testing.upgrade(socket) || masked(socket) is .None { return .None }
+    if !send(socket, 129, std.bytes.of_str(welcome)) { return .None }
+    let opening = masked(socket)?
+    let part = relay_wire.envelope(opening, 0)?
+    let text = std.bytes.to_str(opening[part.header..part.header_end]) ?? return .None
+    let probe = std.json.decode<Opening>(text) ?? return .None
+    let frame = std.json.decode<relay_stream.Header>(text) ?? return .None
+    let channel = frame.frame.channel_id
+    let cipher = relay_channel.accept_channel(secret, public, probe.frame.ephemeral_key) ?? return .None
+    let credit = std.bytes.Bytes.new()
+    let grant = "{\"machineId\":\"peer\",\"frame\":{\"channelId\":\"$channel\",\"t\":\"credit\",\"bytes\":1048576,\"seq\":0}}"
+    relay_wire.append(mut credit, grant, [])
+    if !send(socket, 130, credit.view_of()) { return .None }
+    let request = masked(socket)?
+    let next = relay_wire.envelope(request, 0)?
+    let body = cipher.open(channel, .FromOpener, 2, request[next.payload..next.end]) ?? return .None
+    let http = std.text.from_utf8_lossy(body)
+    if !http.starts_with("POST /send ") || !http.ends_with("once") { return .None }
+    .Some((channel, cipher))
+}
+priv fn send(socket: std.os.Fd, kind: u8, bytes: [u8]) -> bool needs { std.sys.Net } {
+    let frame = std.bytes.Bytes.new()
+    frame.push_byte(kind)
+    frame.push_byte(126)
+    frame.push_u16_be(bytes.len.to_u16())
+    frame.push_bytes(bytes)
+    (try std.sys.Net.send(socket, frame.view_of())) is .Ok(_)
+}
+priv fn read(socket: std.os.Fd, size: u64) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let buffer = std.bytes.Bytes.new()
+    while buffer.len() < size {
+        let left = size - buffer.len()
+        if (std.sys.Net.recv_upto(socket, mut buffer, left) ?? 0) == 0 { return .None }
+    }
+    .Some(buffer.view_of().to_vec())
+}
+priv fn masked(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
+    let header = read(socket, 2)?
+    let size = (header[1] & 127).to_u64()
+    if size == 126 {
+        let more = read(socket, 2)?
+        size = more[0].to_u64() * 256 + more[1].to_u64()
+    }
+    let mask = read(socket, 4)?
+    let data = read(socket, size)?
+    for i in 0..size { data[i] = data[i] ^ mask[i % 4] }
+    .Some(move data)
+}

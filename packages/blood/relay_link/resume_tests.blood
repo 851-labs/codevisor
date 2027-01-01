@@ -1,0 +1,62 @@
+namespace relay_link
+
+@tag("live") test "matching resume delivers the reply on the original local socket without another request" {
+    provide { std.sys.Host, relay_channel.Standard, https.Native, https.Live } {
+        let app = relay_channel.new_key_pair()?
+        let peer = relay_channel.new_key_pair()?
+        let target = Target { id: "peer", key: peer.public_key.clone() }
+        let login = Login { origin: "", device: "client", secret: app.secret_key.clone(), token: "" }
+        let l = Link.new(Plan { login, trusted: [target] })
+        defer Link.close(move l)
+        let notices = std.sync.Channel.unbounded<Notice>()
+        defer std.sync.Channel.release(move notices)
+        let presence = Presence { device_id: "peer", public_key: peer.public_key.clone(), online: true }
+        let welcome = Control {
+            t: "welcome", connection_id: .Some("a"), resume: .Some("ticket"), machines: .Some([presence.clone()])
+        }
+        assert l.welcome(welcome, notices)
+        assert l.doors.len() == 1
+        let port = std.sys.Net.local_port(l.doors[0].socket)?
+        let client = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move client)
+        let socket = std.sys.Net.accept(l.doors[0].socket)?
+        let out = std.bytes.Bytes.new()
+        let .Ok(stream) = try relay_stream.open("peer", "call", app.secret_key, peer.public_key, mut out) else {
+            std.sys.Net.close_quiet(move socket)
+            return assert false
+        }
+        l.pipes.push_linear(Pipe { machine: "peer", id: "call", socket: move socket, stream })
+        let first = relay_wire.envelope(out.view_of(), 0) ?? return assert false
+        let text = std.bytes.to_str(out.view_range(first.header, first.header_end))?
+        let header = std.json.decode<Opening>(text)?
+        let cipher = relay_channel.accept_channel(peer.secret_key, app.public_key, header.frame.ephemeral_key)?
+        let incoming = std.bytes.Bytes.new()
+        relay_wire.append(mut incoming, r#"{"machineId":"peer","frame":{"t":"credit","bytes":1048576,"channelId":"call","seq":0}}"#, [])
+        out.clear()
+        assert l.incoming(incoming.view_of(), mut out)
+        std.sys.Net.send(client, [1, 2, 3])?
+        assert l.pipes[0].ready(mut out)
+        let sent = relay_wire.envelope(out.view_of(), 0) ?? return assert false
+        let payload = out.view_range(sent.payload, sent.end)
+        assert cipher.open("call", .FromOpener, 2, payload)? == [1u8, 2, 3].to_vec()
+        out.clear()
+        let resumed = Control { resumed: .Some(true), ..welcome.clone() }
+        assert l.welcome(resumed, notices)
+        assert l.pipes.len() == 1 && out.is_empty()
+        incoming.clear()
+        let reply = cipher.seal("call", .FromResponder, 1, [4, 5])?
+        relay_wire.append(mut incoming, r#"{"machineId":"peer","frame":{"t":"data","channelId":"call","seq":1}}"#, reply)
+        assert l.incoming(incoming.view_of(), mut out)
+        let answer = std.bytes.Bytes.new()
+        assert std.sys.Net.recv_upto(client, mut answer, 2)? == 2
+        assert answer.view_of().to_vec() == [4u8, 5].to_vec()
+        let other = Control { connection_id: .Some("b"), ..resumed.clone() }
+        assert l.welcome(other, notices) && l.pipes.is_empty()
+        let changed = Presence { public_key: "new", ..presence }
+        l.control(Control { t: "presence", machine: .Some(changed) }, notices)
+        assert l.doors.is_empty()
+    }
+}
+
+@derive(std.Json) priv struct Opening { frame: Key }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Key { ephemeral_key: str }

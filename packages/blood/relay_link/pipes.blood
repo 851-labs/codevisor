@@ -1,0 +1,115 @@
+namespace relay_link
+
+/// Nonblocking local sockets. A reader with a full socket keeps its own credit until the write completes.
+linear struct Pipe {
+    machine: str
+    id: str
+    socket: std.os.Fd
+    stream: relay_stream.Stream
+    waiting: Vec<std.bytes.Bytes> = []
+    sent: u64 = 0
+    ending: bool = false
+}
+
+fn Pipe.close(move p: Pipe) needs { std.sys.Net } {
+    let Pipe { socket, .. } = move p
+    std.sys.Net.close_quiet(move socket)
+}
+
+fn Door.accept(
+    d: Door, secret: str, mut batch: std.bytes.Bytes
+) -> Option<Pipe> needs { Host } {
+    let .Ok(socket) = move try std.sys.Net.accept(d.socket) else { return .None }
+    if !d.ticket.accepts(socket) || (try std.sys.Net.set_nonblocking(socket, true)) is .Err(_) {
+        std.sys.Net.close_quiet(move socket)
+        return .None
+    }
+    let .Ok(random) = try std.sys.Random.bytes(16) else { std.sys.Net.close_quiet(move socket); return .None }
+    let id = std.enc.hex_str(random)
+    let .Ok(stream) = try relay_stream.open(d.target.id, id, secret, d.target.key, mut batch) else {
+        note("could not open a channel to ${d.target.id}")
+        std.sys.Net.close_quiet(move socket)
+        return .None
+    }
+    .Some(Pipe { machine: d.target.id.clone(), id, socket: move socket, stream })
+}
+fn Pipe.interest(p: Pipe) -> std.sys.Interest {
+    let wants = std.sys.Interest.empty()
+    if p.stream.can_read() && !p.ending { wants = wants.with(.Readable) }
+    if !p.waiting.is_empty() { wants = wants.with(.Writable) }
+    wants
+}
+
+fn Pipe.ready(mut p: Pipe, mut batch: std.bytes.Bytes) -> bool needs { Host } {
+    if !p.flush(mut batch) { return false }
+    if !p.stream.can_read() || p.ending { return true }
+    let buffer = std.bytes.Bytes.new()
+    match try std.sys.Net.recv_upto(p.socket, mut buffer, relay_stream.CHUNK) {
+        .Err(e) => e.kind is .WouldBlock
+        .Ok(_) => (try p.stream.send(mut batch, buffer.view_of())) is .Ok(_)
+    }
+}
+priv fn Pipe.flush(mut p: Pipe, mut batch: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    while !p.waiting.is_empty() {
+        let count = p.waiting[0].len()
+        if count == 0 {
+            if (try std.sys.Net.shutdown_write(p.socket)) is .Err(_) { return false }
+        } else {
+            match try std.sys.Net.send_from(p.socket, p.waiting[0], p.sent) {
+                .Ok(n) => p.sent += n
+                .Err(e) => return e.kind is .WouldBlock
+            }
+            if p.sent < count { return true }
+        }
+        if (try p.stream.consumed(mut batch, count)) is .Err(_) { return false }
+        p.sent = 0
+        let _ = p.waiting.remove(0) ?? return false
+    }
+    !p.ending
+}
+priv fn Pipe.arrive(
+    mut p: Pipe, header: relay_stream.Header, payload: [u8], mut batch: std.bytes.Bytes
+) -> bool needs { Host } {
+    if p.ending { return false }
+    let .Ok(arrival) = move try p.stream.receive(header, payload) else {
+        note("invalid stream frame from ${p.machine}")
+        return false
+    }
+    match move arrival {
+        .Ready => return true
+        .Closed(reason) => {
+            if reason != "done" { note("stream closed by ${p.machine}"); return false }
+            p.ending = true
+        }
+        .End => p.waiting.push(std.bytes.Bytes.new())
+        .Data(bytes) => {
+            let data = std.bytes.Bytes.new()
+            data.push_bytes(bytes)
+            p.waiting.push(move data)
+        }
+    }
+    p.flush(mut batch)
+}
+
+fn Link.remove(mut l: Link, index: u64, mut batch: std.bytes.Bytes) needs { std.sys.Net } {
+    let pipe = l.pipes.swap_remove(index) ?? return
+    if !pipe.ending {
+        // A stream with an exhausted sequence cannot send another close.
+        let _ = try pipe.stream.close(mut batch)
+    }
+    pipe.close()
+}
+
+fn Link.incoming(mut l: Link, data: [u8], mut batch: std.bytes.Bytes) -> bool needs { Host } {
+    let at: u64 = 0
+    while at < data.len {
+        let e = relay_wire.envelope(data, at) ?? return false
+        let text = std.bytes.to_str(data[e.header..e.header_end]) ?? return false
+        let .Ok(header) = try std.json.decode<relay_stream.Header>(text) else { return false }
+        at = e.end
+        let index = l.pipes.find_index({ p => p.machine == header.machine_id && p.id == header.frame.channel_id })
+        let .Some(i) = index else { continue }
+        if !l.pipes[i].arrive(header, data[e.payload..e.end], mut batch) { l.remove(i, mut batch) }
+    }
+    true
+}

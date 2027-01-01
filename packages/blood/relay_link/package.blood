@@ -1,0 +1,13 @@
+/// Adapter: the app side of a resumable relay connection and its local sockets.
+Package {
+    name: "relay_link"
+    caps: [.Net, .Scheduler, .Random, .Clock, .Stdio]
+    test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
+    deps: [
+        Dep { name: "relay_channel", caps: [.Random] }
+        Dep { name: "relay_wire" }
+        Dep { name: "relay_stream", caps: [.Random] }
+        Dep { name: "https", allow_ffi: true }
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+    ]
+}

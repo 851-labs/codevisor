@@ -1,0 +1,61 @@
+namespace relay_link
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Presence {
+    device_id: str, public_key: str, online: bool
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Control {
+    t: str
+    connection_id: Option<str> = .None
+    resumed: Option<bool> = .None
+    resume: Option<str> = .None
+    machines: Option<Vec<Presence>> = .None
+    machine: Option<Presence> = .None
+    machine_id: Option<str> = .None
+    channel_id: Option<str> = .None
+    removed: Option<bool> = .None
+}
+fn Link.hello(l: Link) -> Option<str> needs { relay_channel.Locks } {
+    let key = (try relay_channel.public_key_for(l.plan.login.secret)).ok()?
+    let device = std.json.encode(l.plan.login.device)
+    let resume = if l.resume is .Some(r) { ",\"resume\":${std.json.encode(r.token)}" } else { "" }
+    let who = "{\"deviceId\":$device,\"kind\":\"app\",\"name\":\"Codevisor\",\"publicKey\":\"$key\"}"
+    .Some("{\"t\":\"hello\",\"protocol\":2,\"device\":$who$resume}")
+}
+fn Link.welcome(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) -> bool needs { Host } {
+    let id = frame.connection_id.clone() ?? return false
+    if frame.t != "welcome" || id.is_empty() { return false }
+    let machines = frame.machines.clone() ?? return false
+    if l.resume is .Some(previous) {
+        if frame.resumed == .Some(true) && id == previous.id {
+            note("resumed relay session with ${l.pipes.len()} open streams")
+        } else {
+            note("relay declined resume, closing ${l.pipes.len()} streams")
+            l.drop_pipes(.None)
+        }
+    }
+    l.resume = .None
+    if frame.resume is .Some(token) && !token.is_empty() { l.resume = .Some(Resume { id, token: token.clone() }) }
+    l.machines = move machines
+    l.sync(notices)
+    let _ = notices.try_send(.Refresh)
+    true
+}
+fn Link.control(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) needs { Host } {
+    if frame.t == "presence" && frame.machine is .Some(m) {
+        if l.machines.find_index({ old => old.device_id == m.device_id }) is .Some(i) {
+            let _ = l.machines.swap_remove(i) ?? return
+        }
+        if frame.removed != .Some(true) { l.machines.push(m.clone()) }
+        l.sync(notices)
+        let _ = notices.try_send(.Refresh)
+    }
+    if frame.t == "machine-reset" || frame.t == "error" {
+        let device = frame.machine_id ?? return
+        note("relay lost a stream to $device")
+        if frame.channel_id is .Some(id) {
+            let i = l.pipes.find_index({ p => p.machine == device && p.id == id }) ?? return
+            let pipe = l.pipes.swap_remove(i) ?? return
+            pipe.close()
+        } else { l.drop_pipes(.Some(device.clone())) }
+    }
+}
