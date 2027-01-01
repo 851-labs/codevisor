@@ -1,12 +1,12 @@
 namespace server.tunnel
 
 // Blood owns the descriptor. Only lend WinSock's handle for this accept.
-fn accept_windows(tunnel: u64, mut remote: Vec<u8>, mut problem: Vec<u8>) -> i64 needs { Tunnels, std.os.Libc } {
-    let .Ok(raw) = try std.os.socket_stream() else { return -2 }
+fn accept_windows(tunnel: u64, mut remote: Vec<u8>, mut problem: Vec<u8>) -> Acceptance needs { Tunnels, std.os.Libc } {
+    let .Ok(raw) = try std.os.socket_stream() else { return .Failed }
     let socket = std.os.from_raw(raw)
     let handle = std.os.with_win32_socket(socket.borrow(), { value => value }) ?? 0
-    let result = Tunnels.accept(tunnel, handle, mut remote, mut problem)
-    if result >= 0 { return std.os.into_raw(move socket).to_i64() }
+    let result = acceptance(Tunnels.accept(tunnel, handle, mut remote, mut problem))
+    if result is .Connected { .. } { return .Connected { descriptor: std.os.into_raw(move socket).to_i64() } }
     let _ = try std.os.close(move socket)
     result
 }
