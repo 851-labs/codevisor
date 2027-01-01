@@ -93,12 +93,15 @@ fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>) -> transcri
         id: .Some(id), title: transcript.working_title(seconds), is_timeline: true, open: true, children: move notes
     }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
-    transcript.Row.work_with_assets(step, assets).with_id(id)
+    let row = transcript.Row.work_with_assets(step, assets).with_id(id)
+    if t.progress is .Running(.Reasoning) { row.show_thinking() }
+    move row
 }
 
 fn State.observe_timer(mut s: State, now: u64) {
     let n = s.known.items.len()
     if n > 0 && s.known.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.elapsed is .Live(initial) {
-        s.transcript.watch_work(row_id(t.id, "working"), now, initial, timeline_end(t) > 0)
+        let timed = t.progress is .Running(.Reasoning) || timeline_end(t) > 0
+        s.transcript.watch_work(row_id(t.id, "working"), now, initial, timed)
     } else { s.transcript.stop_clock() }
 }

@@ -59,3 +59,25 @@ test "the working clock sleeps above a long reply and catches up on return" {
         assert d.page.state.transcript.row_texts()[0] == "Working for 13s"
     }
 }
+
+test "explicit thinking sits above the reply and goes away when writing resumes" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let t = client.chats.Turn { id: "think", progress: .Running(.Reasoning), elapsed: .Fixed(131) }
+        say(mut d, .Whole(client.chats.Chat { items: [.Turn(t.clone())] }))
+        assert d.page.state.transcript.row_texts() == ["Working for 2m 11s"]
+        t.parts.push(.Said(client.chats.Message { id: "m", text: "I’ll read the code around it first." }))
+        say(mut d, .Item(.Turn(t.clone())))
+        assert d.page.state.transcript.row_texts() == ["Working for 2m 11s", "I’ll read the code around it first."]
+        let chat = d.page.state.known
+        let made = rows_of(chat, .All, [])
+        let kept = rows_of(chat, .Items(Set.new()), [])
+        assert made.len() == kept.len()
+        for i in 0..made.len() {
+            assert made[i] is .Changed(r) && kept[i] is .Unchanged(id) && r.id == id
+        }
+        t.progress = .Running(.Writing)
+        say(mut d, .Item(.Turn(t)))
+        assert d.page.state.transcript.row_texts() == ["I’ll read the code around it first."]
+    }
+}

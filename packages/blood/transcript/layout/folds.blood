@@ -27,7 +27,7 @@ fn Row.last_line_indent<Msg>(row: Row, mut v: ui.View<Msg>, m: kit.Metrics) -> f
 priv const LINE_GAP: f32 = 15.0
 @budget(max_heap_allocs: 0)
 priv fn Line.gap_above(line: Line, above: LineAbove) -> f32 {
-    if line.placement is .Entry {
+    if line.placement is .Entry | .Thinking {
         return match above { .Nothing => 0.0, .Title => 13.0, .Line(_) => if line.is_text() { 6.5 } else { 5.0 } }
     }
     match above {
@@ -78,6 +78,8 @@ priv fn layout_section<Msg>(
             shown.lines.push(LineLayout { line: i, y, h, open_progress: open, appear_progress: share })
             if share < 1.0 { shown.text_layout.is_animating = true }
             y += h * share
+            // The final thinking line leaves the same separation before a reply as prose.
+            if line.placement is .Thinking { y += 7.0 * share }
             let beside: f32 = 0.0
             if open > 0.002 {
                 let first = shown.text_layout.texts.len()

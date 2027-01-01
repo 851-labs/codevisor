@@ -35,9 +35,12 @@ namespace client.chats
     Declined(str)
     NotInstalled(str)
     Failed { reason: str }
+    Retryable(str)
 }
 @derive(Eq, Show) pub enum Activity {
     Thinking
+    /// The provider explicitly reported a thought. Its contents stay out of the chat.
+    Reasoning
     /// The last message grows.
     Writing
     /// Such as a command, by its title.

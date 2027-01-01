@@ -1,0 +1,61 @@
+namespace client.conversation
+
+test "Retry sends the full prompt and files once, leaving the current draft alone" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let sample = client.samples.sample_chat("show-fan-speed-in-the-menu-bar-chat")
+        let .Prompt(p) = sample.items[0] else { assert false; return }
+        assert !p.attachments.is_empty()
+        let t = client.chats.Turn { id: "failed", progress: .Retryable("The build broke.") }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(p.clone()), .Turn(t)] }))
+        d.advance_ms(500)
+        d.click("Message")
+        d.type_text("Next question")
+        d.press_with_keyboard("Retry")
+        let row = row_id("failed", "end")
+        d.send_msg(.Transcript(.RetryAnswer(row)))
+        assert d.page.state.asks.len() == 1
+        assert d.page.state.asks[0] is .Send { text, attachments, .. } && text == p.text && attachments == p.attachments
+        d.send_msg(.Sent { id: "again" })
+        d.send_msg(.Transcript(.RetryAnswer(row)))
+        assert d.page.state.asks.is_empty()
+        assert d.page.state.known.waiting[0].prompt.id == "again"
+        assert d.page.state.composer.text() == "Next question"
+    }
+}
+
+test "an old, shortened or read-only prompt cannot be sent by a stale retry click" {
+    let p = client.chats.Prompt { id: "one", text: "First" }
+    let turn = client.chats.Turn { id: "t", progress: .Retryable("Offline") }
+    let chat = client.chats.Chat { items: [.Prompt(p.clone()), .Turn(turn.clone())] }
+    assert retry_prompt(chat, .Interactive) == .Some((row_id("t", "end"), 0))
+    assert retry_prompt(chat, .ReadOnly) is .None
+    chat.items.push(.Prompt(client.chats.Prompt { id: "two", text: "Second" }))
+    assert retry_prompt(chat, .Interactive) is .None
+    chat.items.push(.Turn(client.chats.Turn { id: "later", progress: .Running(.Writing) }))
+    assert retry_prompt(chat, .Interactive) is .None
+    p.source = .External
+    chat.items = [.Prompt(p.clone()), .Turn(turn.clone())]
+    assert retry_prompt(chat, .Interactive) == .Some((row_id("t", "end"), 0))
+    p.more = .Some(client.chats.Body { item: "one", key: "body", field: "text", bytes: 42, revision: 1 })
+    chat.items = [.Prompt(p), .Turn(turn)]
+    assert retry_prompt(chat, .Interactive) is .None
+}
+
+test "a stopped answer can open saved steps without losing the partial reply" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let t = client.chats.Turn {
+            id: "stop", progress: .Stopped, details: .OnServer
+            parts: [.Said(client.chats.Message { id: "reply", text: "Checking" })]
+        }
+        say(mut d, .Whole(client.chats.Chat { items: [.Turn(t.clone())] }))
+        d.advance_ms(500)
+        assert d.page.state.transcript.row_texts() == ["Show work", "Checking", "Stopped"]
+        d.press_with_keyboard("Show work")
+        assert d.page.state.asks[0] is .Details("stop")
+        t.details = .Here
+        say(mut d, .Item(.Turn(t)))
+        assert d.page.state.transcript.row_texts() == ["Checking", "Stopped"]
+    }
+}

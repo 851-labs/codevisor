@@ -1,0 +1,42 @@
+/// Retry is a fresh send of the original message. A refused outgoing message has its own recovery.
+namespace client.conversation
+
+fn retry_prompt(c: client.chats.Chat, access: Access) -> Option<(transcript.RowId, u64)> {
+    let n = c.items.len()
+    if access is .ReadOnly || n < 2 || !c.waiting.is_empty() || c.request is .Some(_) || c.gate is .Some(_) {
+        return .None
+    }
+    let .Turn(turn) = c.items[n - 1] else { return .None }
+    if !(turn.progress is .Retryable(_)) { return .None }
+    let id = row_id(turn.id, "end")
+    let fallback: Option<u64> = .None
+    let i = n - 1
+    while i > 0 {
+        i -= 1
+        let .Prompt(p) = c.items[i] else { continue }
+        match p.source {
+            // Some servers give even a complete prompt a text resource. Only a longer body is missing.
+            .External | .Written => return if p.more is .Some(_) { .None } else { .Some((id, i)) }
+            .Event => if fallback is .None { fallback = .Some(i) }
+            .ForkMarker => {}
+        }
+    }
+    if fallback is .Some(at) && c.items[at] is .Prompt(p) && p.more is .None { return .Some((id, at)) }
+    .None
+}
+
+fn State.retry_answer(mut s: State, row: transcript.RowId) {
+    if !(s.stage is .Open) || s.asks.any({ a => a is .Send { .. } }) { return }
+    let .Some((id, index)) = retry_prompt(s.known, s.access) else { return }
+    if row != id { return }
+    let .Prompt(p) = s.known.items[index] else { return }
+    s.asks.push(.Send {
+        delivery: .Automatic, text: p.text.clone(), attachments: p.attachments.clone(), from: .None
+    })
+}
+
+/// Only the last failure can gain or lose its button when a neighbour or the queue changes.
+fn mark_failure(c: client.chats.Chat, mut ids: Set<str>) {
+    let n = c.items.len()
+    if n > 0 && c.items[n - 1] is .Turn(t) && t.progress is .Retryable(_) { let _ = ids.insert(t.id.clone()) }
+}

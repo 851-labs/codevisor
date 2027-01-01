@@ -147,3 +147,29 @@ test "the image tool keeps the attachment out of the text preview" {
     assert !event.apply_tool(mut t)
     assert t.parts[0] is .Did(s) && s.stage is .Generated(_)
 }
+
+/// A cancelled run may never send the final tool updates. A later actual result still takes precedence.
+fn cancel_unfinished(mut turn: client.chats.Turn) {
+    match turn.progress {
+        .Stopped | .Failed { .. } | .Retryable(_) => {}
+        .Running(_) | .Ended { .. } | .NotInstalled(_) | .Declined(_) => return
+    }
+    for i in 0..turn.parts.len() {
+        if turn.parts[i] is .Did(step) {
+            let next = step.clone()
+            cancel_step(mut next)
+            turn.parts[i] = .Did(move next)
+        }
+    }
+}
+
+priv fn cancel_step(mut step: client.chats.Step) {
+    if step.stage is .Waiting | .Running {
+        step.stage = .Cancelled
+        if step.kind is .Command && step.title.starts_with("Running ") {
+            let command = step.title["Running ".len()..].clone()
+            step.title = move command
+        }
+    }
+    for i in 0..step.children.len() { cancel_step(mut step.children[i]) }
+}

@@ -179,3 +179,18 @@ fn draw_generation(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, state: Im
         }
     }
 }
+
+/// A provider's live activity, aligned with the text beside the rail.
+fn draw_thinking(mut v: ui.View<Msg>, g: DrawContext, x: f32, y: f32, h: f32) {
+    let font = g.p.font(.Body)
+    let w = v.measure_text("Thinking", font).ceil()
+    let ink = if g.p.reduce_motion { kit.markdown.TextColor.Secondary.color(g.p) } else { g.p.ink(1.0) }
+    kit.paint_text(mut v, "Thinking", x, y + g.row_baseline(h), w, font, ink)
+    kit.place(mut v, "thinking", ui.Rect.new(x, y, w, h)) { mut v =>
+        if !g.p.reduce_motion {
+            draw_shimmer(mut v, ui.Size { w, h }, g.p.content_background, if g.p.dark { 0.45 } else { 0.5 })
+        }
+    }
+    v.describe_role(.Progress)
+    v.describe_name("Thinking")
+}

@@ -69,11 +69,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .OpenAgain => if s.stage is .Failed { .. } { s.stage = .Closed }
         .Sent { id } => if move s.asks.try_remove(0) is .Some(.Send { delivery, text, attachments, from }) {
             s.composer.sent()
+            let ids: Set<str> = Set.new()
+            mark_failure(s.known, mut ids)
             s.known.waiting.push(client.chats.WaitingPrompt {
                 prompt: client.chats.Prompt { delivery, id: move id, text: text.clone(), attachments: move attachments }
                 stage: .Sending
             })
-            s.sync_rows(.Items(Set.new()), now)
+            s.sync_rows(.Items(move ids), now)
             s.transcript.scroll_to_end(now)
             if from is .Some(at) { s.transcript.animate_send(text, at, now) }
         }
@@ -156,6 +158,7 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
         .Some(.LoadAttachment(file)) => s.want_image(file, now)
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
         .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
+        .Some(.RetryAnswer(row)) => s.retry_answer(row)
         .Some(.Accept) => if s.refused_prompt() is .Some(id) { s.asks.push(.Retry(id)) }
         .Some(.Decline) => if s.refused_prompt() is .Some(id) { s.asks.push(.Discard(id)) }
         // What the rows of this part don't have: subagents and speech.
@@ -202,13 +205,16 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .Waiting(_) | .Request(_) | .Gate(_) => {}
         }
     }
-    let changed: Changed = if event.changes.any({ c => c is .Whole(_) }) { .All } else { .Items(move ids) }
+    let whole = event.changes.any({ c => c is .Whole(_) })
+    mark_failure(s.known, mut ids)
     let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
+    mark_failure(s.known, mut ids)
+    let changed: Changed = if whole { .All } else { .Items(move ids) }
     if s.installation() is .None { s.install = .Unknown }
     s.questions.observe(s.known.request)
     if paging {
-        let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now)
+        let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.access)
         s.transcript.sync_history(move rows, earlier_row_id(), now)
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
@@ -230,13 +236,14 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
-    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now), now)
+    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.access), now)
     s.observe_timer(now)
     s.refresh_find(0)
 }
 
 /// A conversation with its own history source still uses the normal composer, delivery queue and transcript.
 pub fn State.present(mut s: State, move items: Vec<client.chats.Item>, now: u64) {
+    s.access = .ReadOnly
     let chat = client.chats.Chat {
         items, waiting: std.mem.take(mut s.known.waiting), request: s.known.request.clone()
     }

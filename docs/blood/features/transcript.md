@@ -28,15 +28,19 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy.
 
+**Thinking and recovery.** A reported thought adds a live Thinking line under the work clock. The text of a thought never enters a message. The server drops thought chunks from saved history, so a reopened chat needs another live signal to show that line. A stopped turn keeps the partial answer. Unfinished calls stop with it, including calls inside a child agent.
+
+Failure notices wrap the explanation in place so the cause stays readable without hovering. Retry sends the original complete prompt and its files under a new message ID. Only the last eligible answer offers it, and the click checks the turn ID again. An archive, a waiting message, a shortened prompt or an unanswered request prevents another send. Retrying a refused outgoing message remains a separate operation.
+
 ## Left
 
 - [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) Stay on the same line when I resize the window, a picture loads or I fold output, and follow new words only when I return to the bottom.
 - [ ] (S) Move through a long answer with arrows, Home, End and Page Up or Down, and jump back to the latest message.
-- [ ] (M) See when the agent is thinking and expand its earlier reasoning separately from the work it did.
-- [ ] (M) See why an answer stopped, including after reopening the chat, without an empty button or a cut-off explanation.
-- [ ] (M) Retry the latest eligible interrupted answer once with my original prompt and attachments. This waits for client-foundation.
+- [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
+- [ ] (M) Recognize a failure by the filled warning triangle and see the correct recovery action for each provider error.
+- [ ] (M) Retry an interrupted answer with the original attachments and open those files after the retry.
 - [ ] (M) Read plans and their steps after approval or reopening the chat, including which steps are done.
 - [ ] (S) Read nested numbered lists, bullets and checklists with the right indentation as each line streams in.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
@@ -49,7 +53,7 @@ Server history plus local client transcript and attachment caches survive restar
 - [ ] (M) Keep links, hover targets and selected words under my pointer when streaming Markdown changes shape.
 - [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
 - [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
-- [ ] (S) See the same failed-answer detail in an archived chat as in a live chat. This waits for client-transcript.
+- [ ] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.
 - [ ] (S) See the same subtly rounded Reset Tab button when a chat disappears. This waits for client-look to support the standard button shape.
 - [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
