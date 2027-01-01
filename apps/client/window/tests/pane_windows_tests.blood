@@ -38,6 +38,9 @@ test "the New Tab list follows the keyboard in a short horizontal split" {
     d.send_msg(.Start)
     open_workspace(mut d, "Chart token spend per model")
     press(mut d, .SplitDown)
+    provide { client.samples.Everything } {
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+    }
     rest(mut d)
     assert d.focused_name().starts_with("Search new tab options")
     let field = d.rect_of("Search new tab options")
