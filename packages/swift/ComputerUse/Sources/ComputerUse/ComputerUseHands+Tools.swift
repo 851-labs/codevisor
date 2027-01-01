@@ -110,7 +110,7 @@ extension ComputerUseHands {
       result = try accessibilityMutationResult(error: error, kind: tool, verified: verified)
       if arguments["submit"] as? Bool == true {
         if singleLineText {
-          _ = axSetAttribute(element, kAXFocusedAttribute as CFString, kCFBooleanTrue, pid: app.processIdentifier)
+          try focus(element: element, application: application, pid: app.processIdentifier)
           try keyPress("Return", pid: app.processIdentifier)
           result["submitted"] = true
           result["submitPath"] = "return_key"

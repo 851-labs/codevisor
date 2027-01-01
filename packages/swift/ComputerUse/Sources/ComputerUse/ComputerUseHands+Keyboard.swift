@@ -145,7 +145,8 @@ extension ComputerUseHands {
 
   func announceTextEdit(_ element: AXUIElement, text: String, pid: pid_t) throws -> Bool {
     guard let last = text.last else { return true }
-    _ = axSetAttribute(element, kAXFocusedAttribute as CFString, kCFBooleanTrue, pid: pid)
+    let application = AXUIElementCreateApplication(pid)
+    guard (try? focus(element: element, application: application, pid: pid)) != nil else { return true }
     var end = CFRange(location: (text as NSString).length, length: 0)
     guard let range = AXValueCreate(.cfRange, &end) else { return true }
     _ = axSetAttribute(element, kAXSelectedTextRangeAttribute as CFString, range, pid: pid)
