@@ -102,6 +102,11 @@ static void x11_limit(Window *w) {
     // WM_NORMAL_HINTS: flags, 4 that nobody reads any more, and the smallest size.
     const float scale = w->scale * window_zoom(w);
     uint32_t hints[18] = { [0] = 1u << 4, [5] = (uint32_t)ceilf(w->min_w * scale) + 2u * (uint32_t)margin_px(w), [6] = (uint32_t)ceilf(w->min_h * scale) + 2u * (uint32_t)margin_px(w) };
+    if (w->role == WINDOW_PANEL) {
+        hints[0] |= 1u | (1u << 5); // User position, fixed size.
+        hints[7] = hints[5];
+        hints[8] = hints[6];
+    }
     x11_set(native_of(w)->id, XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_SIZE_HINTS, 32, hints, 18u);
 }
 static void x11_rename(Window *w) {
@@ -186,14 +191,36 @@ static void fit_window(Window *w) {
 }
 
 static void write_state(const Window *w) {
-    xcb_atom_t state[2];
+    xcb_atom_t state[3];
     uint32_t count = 0u;
+    if (w->role == WINDOW_PANEL) state[count++] = ATOM(_NET_WM_STATE_ABOVE);
     if (w->fill == FILLS_SCREEN) state[count++] = ATOM(_NET_WM_STATE_FULLSCREEN);
     if (w->fill == FILLS_WORKSPACE) {
         state[count++] = ATOM(_NET_WM_STATE_MAXIMIZED_HORZ);
         state[count++] = ATOM(_NET_WM_STATE_MAXIMIZED_VERT);
     }
     x11_set(native_of(w)->id, ATOM(_NET_WM_STATE), XCB_ATOM_ATOM, 32, state, count);
+}
+static bool x11_display(Window *w, bool at_pointer, DisplayMetrics *out);
+static void place_panel(Window *w) {
+    Native *n = native_of(w);
+    const int margin = margin_px(w);
+    const bool saved = w->panel_origin.saved;
+    if (saved) {
+        n->x = (int)lroundf(fminf(32767, fmaxf(-32768, w->panel_origin.x * w->scale))) - margin;
+        n->y = (int)lroundf(fminf(32767, fmaxf(-32768, w->panel_origin.y * w->scale))) - margin;
+    }
+    // Fall back to an attached monitor when the old one is gone.
+    DisplayMetrics display;
+    if (!x11_display(w, !saved, &display)) return;
+    const float left = display.visible[0] * w->scale - margin;
+    const float top = display.visible[1] * w->scale - margin;
+    const float right = left + display.visible[2] * w->scale - n->width_px + 2 * margin;
+    const float bottom = top + display.visible[3] * w->scale - n->height_px + 2 * margin;
+    n->x = (int)lroundf(fmaxf(left, fminf(right, saved ? n->x : (left + right) / 2)));
+    n->y = (int)lroundf(fmaxf(top, fminf(bottom, saved ? n->y : bottom - 64 * w->scale)));
+    const uint32_t pos[] = { (uint32_t)n->x, (uint32_t)n->y };
+    xcb_configure_window(x11.c, n->id, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
 }
 static void x11_show(Window *w) {
     Native *n = native_of(w);
@@ -203,6 +230,7 @@ static void x11_show(Window *w) {
         return;
     }
     fit_window(w);
+    if (w->role == WINDOW_PANEL) place_panel(w);
     write_state(w);
     // Whoever started the app passed on the right to come to the front.
     const char *token = getenv("DESKTOP_STARTUP_ID");
@@ -387,7 +415,15 @@ static void state_changed(Window *w) {
 }
 static void configured(Window *w, const xcb_configure_notify_event_t *e) {
     Native *n = native_of(w);
-    if (e->response_type & 0x80) { n->x = e->x; n->y = e->y; }
+    if (e->response_type & 0x80) {
+        n->x = e->x;
+        n->y = e->y;
+        if (w->role == WINDOW_PANEL) {
+            w->panel_origin.saved = true;
+            w->panel_origin.x = (int)lroundf((float)(n->x + margin_px(w)) / w->scale);
+            w->panel_origin.y = (int)lroundf((float)(n->y + margin_px(w)) / w->scale);
+        }
+    }
     n->width_px = e->width;
     n->height_px = e->height;
     const int32_t m = 2 * margin_px(w);

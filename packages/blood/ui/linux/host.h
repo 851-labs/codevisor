@@ -101,6 +101,7 @@ typedef struct Window {
     void *native;
     char *title;
     struct Tree *tree; // What screen readers find in it, kept whether or not one runs.
+    struct { bool saved; int x, y; } panel_origin;
     char place_name[64]; // Under which its size is kept, or empty.
     uint32_t lacks;
     WindowFill fill;

@@ -3,6 +3,7 @@ namespace client.window
 test "a voice call belongs to the root bot, stays open on another page and ends with its controls" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.headless.is_on = true
         press(mut d, .Bots)
         settle_phone(mut d)
         assert !d.shows("Call")
@@ -42,6 +43,7 @@ priv fn settle_phone(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
 test "voice settings load on the local machine, play, replay and remove a saved key" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.headless.is_on = true
         d.send_msg(.Run("settings"))
         settle_phone(mut d)
         assert !d.shows("Voice")
@@ -61,16 +63,26 @@ test "voice settings load on the local machine, play, replay and remove a saved 
         d.click("Hear this voice")
         settle_phone(mut d)
         assert d.shows("Hear this voice")
+        assert d.tab_to("Replace key")
+        d.type_text("replacement")
+        d.click("Save")
+        settle_phone(mut d)
+        assert d.shows("Remove")
         d.click("Remove")
         settle_phone(mut d)
         assert !d.shows("Remove")
         assert d.page.state.chosen.voice.options.settings is .Ready(v) && !v.has_api_key
+        d.page.state.choose(.Voice, .On(false))
+        settle_phone(mut d)
+        assert !d.shows("Voice") && !d.shows("Hear this voice")
+        assert d.page.state.settings is .Some(settings) && settings.is_at(.General)
     }
 }
 
 test "the phone stays out of hosted agents and a click on the pill reopens the same muted call" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.headless.is_on = true
         d.page.state.chosen.preferences.choose(.Voice, .On(true))
         for id in ["audit", "orbit"] {
             let t = client.notifications.Target {
@@ -103,6 +115,7 @@ test "the phone stays out of hosted agents and a click on the pill reopens the s
 test "retry while offline cannot reopen audio" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.headless.is_on = true
         let host = d.page.state.known.machines[0].id.clone()
         let bot = client.voice.Bot { machine: host.clone(), session: "demo", name: "Scout" }
         d.page.state.known.machines[0].reach = .Offline { reason: "Away", last_seen: .None }

@@ -10,9 +10,16 @@ fn State.voice_choice(mut s: State, move choice: client.voice.line.Choice) {
 }
 
 fn State.voice_changed(mut s: State, update: client.workspaces.MachineUpdate) {
-    let refresh = update is .Missed { .. } || update is .Event { event, .. } && event.kind is .SyncChanged
-    if refresh && s.chosen.voice.flag is .Current { s.chosen.voice.flag = .Unknown }
-    if !refresh || s.chosen.voice.options.settings is .Writing(_, _, _) | .Reading(_) { return }
+    if s.known.machines.is_empty() { return }
+    let local = s.known.machines[0].id
+    let missed = update is .Missed { machine } && machine == local
+    if !missed && !(update is .Event { machine, event } && machine == local && event.kind is .SyncChanged) { return }
+    if missed || update is .Event { event, .. } && event.subject_id == "feature-flags" {
+        if s.chosen.voice.flag is .Current { s.chosen.voice.flag = .Unknown }
+    }
+    // A save elsewhere on the account must not stop a preview or replace the key being typed.
+    if !missed && !(update is .Event { event, .. } && event.subject_id == "voice") { return }
+    if s.chosen.voice.options.settings is .Writing(_, _, _) | .Reading(_) { return }
     if s.settings is .Some(page) && page.is_at(.Voice) { s.voice_choice(.Reload) }
     else { s.chosen.voice.options.settings = .Unknown }
 }

@@ -13,6 +13,7 @@ pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     sh.on_quit(.Quitting(.Begin), s.quitting is .SavingSettings)
     if s.windows.main is .Front(raised) | .Behind(raised) { s.ask_for_main(raised, mut sh) }
     s.settings_window(mut sh)
+    s.call_window(mut sh)
     s.viewer_windows(mut sh)
     s.pane_windows(mut sh)
 }
@@ -27,6 +28,7 @@ priv fn State.ask_for_main(s: State, raised: u64, mut sh: ui.app.Shell<WindowId,
     sh.raised(raised)
 }
 pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
+    if id is .Call { s.draw_call_window(mut v); return }
     if id is .Pane(key) { s.draw_pane_window(key, mut v); return }
     if id is .Viewer(key) { s.draw_viewer(key, mut v); return }
     if id is .Settings { s.draw_settings(mut v); return }
@@ -187,7 +189,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 /// What lies over the page.
 priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    if !s.bots.sheet_open() { s.call_pill(size, p, mut v) }
+    if !s.floating_call() && !s.bots.sheet_open() { s.call_pill(size, p, mut v) }
     if s.side is .Code && s.shown is .NewChat {
         v.scope("draft menus", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
             s.draft.menus(s.known, s.project_sources(), p, mut v)
