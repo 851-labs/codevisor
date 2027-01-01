@@ -9,12 +9,25 @@ pub fn windows_drive_url(encoded: str) -> bool {
 
 pub fn windows_file_path(encoded: str) -> Option<str> {
     if !windows_drive_url(encoded) { return .None }
+    let path = decoded_windows_path(encoded)?
+    .Some(std.path.normalize_in(.Windows, path[1..].clone()))
+}
+
+pub fn windows_file_location(location: str) -> Option<str> {
+    let parts = server.text.first_match(location, "^([^/]*)(/[^?#]*)")?
+    let host = std.text.lower(parts.said(1))
+    let encoded = parts.said(2)
+    if host == "" || host == "localhost" { return windows_file_path(encoded) }
+    if server.text.first_match(host, "^[a-z0-9_-][a-z0-9._-]*$$") is .None { return .None }
+    let path = decoded_windows_path(encoded)?
+    .Some(std.path.normalize_in(.Windows, "//$host$path"))
+}
+
+priv fn decoded_windows_path(encoded: str) -> Option<str> {
     let lower = std.text.lower(encoded)
     if lower.contains("%2f") || lower.contains("%5c") { return .None }
     let path = ""
     let decoded = try std.enc.push_percent_decode(mut path, encoded)
     if decoded is .Err(_) || path.contains("\u{0}") { return .None }
-    let drive_path = path[1..].clone()
-    let folder = std.path.normalize_in(.Windows, drive_path)
-    .Some(folder)
+    .Some(path)
 }

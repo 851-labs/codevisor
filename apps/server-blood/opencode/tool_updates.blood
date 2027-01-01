@@ -87,7 +87,7 @@ priv fn Tool.locations(tool: Tool, folder: str) -> server.values.Value {
     let places: Vec<str> = []
     for path in tool.paths(folder) {
         if path == "" { continue }
-        let place = if path.starts_with("/") { path.clone() } else { server.files.join(folder, path) }
+        let place = if server.files.is_absolute(path) { path.clone() } else { server.files.join(folder, path) }
         if !places.contains(place) { places.push(place) }
     }
     server.values.list([server.values.object().with_text("path", place) for place in places])

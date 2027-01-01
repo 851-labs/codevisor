@@ -62,7 +62,10 @@ priv fn send_stream(
 }
 
 priv fn send_file(path: str, start: Option<u64>, end: Option<u64>, mut sending: Sending, to_server: server.wire.Outgoing) -> Finish needs { Machine } fails { server.thrown.Thrown } {
-    let fd = server.files.open_file(path)?
+    let fd = match move try server.files.open_file(path) {
+        .Ok(opened) => move opened,
+        .Err(problem) => fail read_failure(problem),
+    }
     defer std.sys.Fs.close_quiet(move fd)
     if start is .None && end is .None {
         return send_all(mut sending, to_server) { mut chunk => try server.files.read_next(fd, mut chunk) }?
@@ -146,7 +149,10 @@ priv fn receive_file(
     let .Some(stream) = request.number_field(1, "$$stream") else { fail request.unexpected(1) }
     let staged = server.files.staging_path(target)
     receive_staged(staged, stream, to_server, streams)?
-    server.files.place_upload(staged, target, conflict)?
+    match try server.files.place_upload(staged, target, conflict) {
+        .Ok(saved) => saved.clone(),
+        .Err(problem) => fail upload_failure(problem, staged, target),
+    }
 }
 
 priv fn receive_staged(staged: str, stream: u64, to_server: server.wire.Outgoing, streams: Streams) needs { Machine } fails { server.thrown.Thrown } {

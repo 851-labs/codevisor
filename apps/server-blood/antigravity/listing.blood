@@ -51,6 +51,7 @@ priv fn workspaces_in(written: str) -> Vec<str> {
 priv fn folder_from(entry: str) -> Option<str> {
     if entry.starts_with("/") { return .Some(entry.clone()) }
     let .Ok(rest) = try entry.strip_prefix(FILE_SCHEME) else { return .None }
+    if std.os.target() == .Windows { return server.files.windows_file_location(rest.clone()) }
     let encoded = (rest.strip_prefix("localhost") ?? rest).clone()
     if !encoded.starts_with("/") || std.text.lower(encoded).contains("%2f") { return .None }
     let path = ""

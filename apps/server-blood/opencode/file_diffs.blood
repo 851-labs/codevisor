@@ -18,7 +18,7 @@ priv fn diff_of(file: server.values.Value, folder: str) -> Option<server.values.
     let name = file.owned("file")?
     let patch = file.owned("patch")?
     let status = file.owned("status")?
-    let path = if name.starts_with("/") { name } else { server.files.join(folder, name) }
+    let path = if server.files.is_absolute(name) { name } else { server.files.join(folder, name) }
     let current = ""
     if status != "deleted" {
         let .Ok(text) = try server.files.text_of(path) else { return .None }

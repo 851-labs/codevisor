@@ -108,11 +108,12 @@ export const startComparing = (service = "files", inNode = localFiles) => {
     started.runner = startBloodRunner(join(started.base, "data"))
     await started.runner.started
   })
-  after(() => {
+  after(async () => {
     if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES
     else process.env.GIT_CEILING_DIRECTORIES = ceiling
     started.runner.close()
-    fs.rmSync(started.base, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 })
+    await started.runner.process.exited
+    await fs.promises.rm(started.base, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 })
   })
 
   const same = async (prepare, act) => {
