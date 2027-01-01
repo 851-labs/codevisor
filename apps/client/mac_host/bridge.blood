@@ -17,6 +17,12 @@ pub fn stop() needs { Native } {
     let _ = Native.call(1, 0, [], mut empty)
 }
 
+pub fn wait(lane: Lane, milliseconds: u64) -> bool needs { Native } {
+    let op = if lane is .ComputerUse { 6u64 } else { 7u64 }
+    let empty: Vec<u8> = []
+    Native.call(op, milliseconds, [], mut empty) == 1
+}
+
 /// One consumer per lane. A peer can disappear between sizing and draining the head.
 pub fn take(lane: Lane) -> Option<Event> needs { Native } {
     let op = if lane is .ComputerUse { 2u64 } else { 3u64 }

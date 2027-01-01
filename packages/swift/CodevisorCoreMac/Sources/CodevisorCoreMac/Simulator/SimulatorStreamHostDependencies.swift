@@ -22,7 +22,7 @@ struct SimulatorStreamHostDependencies {
       makePeer: { size, media, chroma in
         try SimulatorV2Peer(size: size, viewerEndpointId: media.viewerEndpointId, encoder: .forViewer(chroma: chroma))
       },
-      offersV2: { ScreenSharingMediaEndpoint.shared.isAvailable },
+      offersV2: { ScreenSharingStreamIdentity.offersV2 },
       hostKey: { await ScreenSharingStreamIdentity.mediaEndpointKey() },
       now: { ProcessInfo.processInfo.systemUptime },
       sleep: { try? await Task.sleep(for: $0) })

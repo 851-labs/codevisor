@@ -9,12 +9,19 @@ let features: [SwiftSetting] =
 
 let package = Package(
   name: "CodevisorMacHost",
-  platforms: [.macOS(.v14)],
+  platforms: [.macOS(.v15)],
   products: [
     .library(name: "CodevisorMacHost", type: .dynamic, targets: ["CodevisorMacHost"])
   ],
+  dependencies: [.package(path: "../ScreenSharing")],
   targets: [
-    .target(name: "CodevisorMacHost", swiftSettings: features),
-    .testTarget(name: "CodevisorMacHostTests", dependencies: ["CodevisorMacHost"]),
+    .target(name: "CodevisorClient"),
+    .target(
+      name: "CodevisorMacHost",
+      dependencies: [
+        "CodevisorClient", .product(name: "ScreenSharingHost", package: "ScreenSharing"),
+      ],
+      swiftSettings: features),
+    .testTarget(name: "CodevisorMacHostTests", dependencies: ["CodevisorMacHost", "CodevisorClient"]),
   ]
 )

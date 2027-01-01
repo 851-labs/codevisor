@@ -11,6 +11,7 @@ private final class ComputerUseCall: @unchecked Sendable {
       return
     }
     lock.withLock { values.append(bytes) }
+    Companion.shared.wake(.computerUse).signal()
   }
 
   func take(_ output: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64) -> UInt64 {

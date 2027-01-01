@@ -13,7 +13,15 @@ public func macBridgeCall(
   guard count <= 32 * 1024 * 1024, capacity <= 8 * 1024 * 1024 + 16,
     input != nil || count == 0, output != nil || capacity == 0
   else { return 0 }
+  if op == 204 || op == 211 {
+    let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
+    DispatchQueue.main.async { SimulatorRequests.shared.receive(op, ticket, bytes) }
+    return 1
+  }
   let bridge = Companion.shared
+  if op == 6 || op == 7 {
+    return bridge.wake(op == 6 ? .computerUse : .screenSharing).wait(milliseconds: ticket) ? 1 : 0
+  }
   return bridge.serial.sync {
     if op == 1 {
       bridge.stop()

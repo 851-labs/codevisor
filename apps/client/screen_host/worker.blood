@@ -1,0 +1,29 @@
+namespace client.screen_host
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Target { display_id: Option<str> }
+@derive(std.Json) priv struct Destination { request: Target }
+
+fn simulator(json: str) -> bool {
+    let .Ok(envelope) = try std.json.decode<Destination>(json) else { return false }
+    envelope.request.display_id is .Some(id) && id.starts_with("simulator:")
+}
+
+pub fn run() needs { client.mac_host.Native } {
+    defer { let _ = send(204, 0, "") }
+    loop {
+        match move client.mac_host.take(.ScreenSharing) {
+            .Some(.Request { ticket, json, .. }) => {
+                if simulator(json) && send(211, ticket, json) { continue }
+                let why = client.mac_host.Reply.Failure { message: "Screen Sharing host is stopped.", code: "" }
+                let _ = client.mac_host.respond(ticket, move why)
+            }
+            .Some(.Disconnected(_)) => {}
+            .None => { if !client.mac_host.wait(.ScreenSharing, 0) { return } }
+        }
+    }
+}
+
+fn send(op: u64, ticket: u64, text: str) -> bool needs { client.mac_host.Native } {
+    let bytes: Vec<u8> = []
+    client.mac_host.Native.call(op, ticket, std.bytes.of_str(text), mut bytes) == 1
+}

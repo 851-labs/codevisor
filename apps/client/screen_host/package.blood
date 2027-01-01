@@ -1,0 +1,9 @@
+/// Adapter: Screen Sharing sessions in the local Mac host.
+Package {
+    name: "client.screen_host"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }
+        Dep { name: "client.mac_host", allow_ffi: true }, Dep { name: "worker", caps: [.Clock] }
+    ]
+}
