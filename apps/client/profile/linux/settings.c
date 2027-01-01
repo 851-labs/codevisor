@@ -46,7 +46,7 @@ struct store {
 };
 struct text { const uint8_t *bytes; uint64_t size; };
 static const struct text nothing = {NULL, 0};
-enum import { TRY_AGAIN, TAKEN_OVER, TAKEN_BEFORE };
+enum import { IMPORT_RETRY, TAKEN_OVER, TAKEN_BEFORE };
 
 static int is_missing(const char *file) {
 #ifdef _WIN32
@@ -197,8 +197,8 @@ uint64_t cv_profile_import(const uint8_t *folder, uint64_t len, const uint8_t *n
                            const uint8_t *drafts, uint64_t size) {
     struct store s;
     struct text who = {name, name_size};
-    enum import result = TRY_AGAIN;
-    if (!name_size || name_size > 256 || size > 16777216) return TRY_AGAIN;
+    enum import result = IMPORT_RETRY;
+    if (!name_size || name_size > 256 || size > 16777216) return IMPORT_RETRY;
     if (!open_store(&s, (struct text){folder, len}) || !run(&s, drafts_table) || !run(&s, imports_table)) goto done;
     if (!size) {
         uint8_t found[8];
@@ -216,7 +216,7 @@ uint64_t cv_profile_import(const uint8_t *folder, uint64_t len, const uint8_t *n
     }
     if (!run(&s, result == TAKEN_OVER ? "COMMIT" : "ROLLBACK") && result == TAKEN_OVER) {
         run(&s, "ROLLBACK");
-        result = TRY_AGAIN;
+        result = IMPORT_RETRY;
     }
 done:
     close_store(&s);
