@@ -1953,6 +1953,7 @@ pub struct InputMeta {
     time_ns: u64 = 0u64
     text_scalar: u32 = 0u32
     repeat: bool = false
+    confirmed: bool = false
     from_text: bool = false
     /// A move while no button is down.
     free: bool = false
@@ -2971,6 +2972,10 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
             apply_input_plan(mut d, mut w, move plan)
         }
         ui.Input.Key { key, mods } => {
+            // A confirmation must also precede shortcuts such as accepting a suggestion or queueing a message.
+            if d.input_meta.confirmed && key is .Enter && focused_text_input(w) is .Some(field) && field.confirm_return {
+                return .Done
+            }
             let taken = ui.bound_early_key_slot(w, key, mods) is .Some(_) || ui.bound_owned_key_slot(w, key, mods) is .Some(_)
             if !(key is ui.KeyIn.Hotkey { .. }) && !taken {
                 if focused_input_target(w) is .Some((tgt, rect)) {

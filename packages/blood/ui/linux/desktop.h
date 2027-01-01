@@ -151,7 +151,7 @@ void keys_take_map(struct xkb_keymap *map);
 void keys_set_mods(Window *w, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
 void keys_set_repeat(int32_t each_second, int32_t delay_ms);
 uint32_t keys_mods(void);
-void keys_press(Window *w, uint32_t code); // An xkb code. It repeats until the key is up.
+void keys_press(Window *w, uint32_t code, bool confirmed); // An xkb code. It repeats until the key is up.
 void keys_release(Window *w, uint32_t code);
 Key keys_named(uint32_t sym, uint32_t mods); // A key that nobody pressed.
 // What a key does that no input method took.

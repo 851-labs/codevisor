@@ -11,7 +11,8 @@
 #define PATH "/org/freedesktop/IBus/InputContext_1"
 #define WAIT_NS 5000000000uLL
 // Keys of an American keyboard. Each makes the input method do something else.
-enum { KEY_MARKS = 38 /* a */, KEY_TYPES = 10 /* 1 */, KEY_REFUSED = 53 /* x */, KEY_LATE = 40 /* d */, KEY_HANGS = 43 /* h */ };
+enum { KEY_RETURN = 36, KEY_NEXT = 104 /* keypad Enter */,
+       KEY_MARKS = 38 /* a */, KEY_TYPES = 10 /* 1 */, KEY_REFUSED = 53 /* x */, KEY_LATE = 40 /* d */, KEY_HANGS = 43 /* h */ };
 
 // ---- The input method, on a thread of its own
 
@@ -79,6 +80,11 @@ static void take_key(DBusConnection *bus, DBusMessage *call, uint32_t code) {
     switch (code + 8u) {
         case KEY_MARKS: send_text(bus, to, "UpdatePreeditTextWithMode", "\xE3\x81\x82\xE3\x81\x84"); answer(bus, call, TRUE); break;
         case KEY_TYPES: send_text(bus, to, "CommitText", "\xE4\xBD\xA0\xE5\xA5\xBD"); answer(bus, call, TRUE); break;
+        case KEY_RETURN:
+            send_text(bus, to, "UpdatePreeditText", "");
+            send_text(bus, to, "CommitText", "ok");
+            answer(bus, call, FALSE);
+            break;
         case KEY_LATE: method.late = dbus_message_ref(call); break;
         case KEY_HANGS: break;
         default:
@@ -159,7 +165,7 @@ static void hear(void) {
     for (uint64_t i = 0; i < n; i++) {
         const HostEvent e = all[i];
         if (e.kind == UI_INBOX_EV_TEXT) { text[0] = (uint8_t)e.b; text[1] = 0; tell("%s", (const char *)text, 0, 0); }
-        if (e.kind == UI_INBOX_EV_KEY) tell("{%s%d}", "", e.a, 0);
+        if (e.kind == UI_INBOX_EV_KEY) tell("{%s%d}", e.mods & UI_MOD_CONFIRMED ? "confirmed " : "", e.a, 0);
         if (e.kind == UI_EV_PREEDIT) { text[blood_ui_ime_preedit(app, text, sizeof text - 1u)] = 0; tell("[%s|%d|%d]", (const char *)text, e.a, e.b); }
         if (e.kind == UI_EV_COMMIT) { text[blood_ui_ime_commit(app, text, sizeof text - 1u)] = 0; tell("<%s>", (const char *)text, 0, 0); }
     }
@@ -181,7 +187,7 @@ static void expect(bool (*side)(void), const char *what) {
     method.heard[0] = 0;
     pthread_mutex_unlock(&method.mu);
 }
-static void press(Window *w, uint32_t code) { keys_press(w, code); keys_release(w, code); }
+static void press(Window *w, uint32_t code) { keys_press(w, code, false); keys_release(w, code); }
 static void put_caret(uint32_t active, uint32_t epoch, float x) { assert(blood_ui_set_ime_cursor(app, &(ImeCursor){ .x = x, .y = 5.0f, .w = 1.0f, .h = 20.0f, .active = active, .pad = epoch }, 1u)); }
 
 int main(void) {
@@ -215,6 +221,14 @@ int main(void) {
     expect(has_heard, "dx");
     put_caret(1u, 1u, 40.0f);
     expect(was_told, " ProcessKeyEvent=d ProcessKeyEvent=d-up ProcessKeyEvent=x ProcessKeyEvent=x-up SetCursorLocation=40,5,1,20");
+
+    // Hangul finishes a syllable and returns false for the same Return. Only the next key submits.
+    press(w, KEY_MARKS);
+    expect(has_heard, "[\xE3\x81\x82\xE3\x81\x84|3|6]");
+    press(w, KEY_RETURN);
+    press(w, KEY_NEXT);
+    press(w, KEY_REFUSED);
+    expect(has_heard, "<ok>{confirmed 13}{13}x");
 
     // The app took the marked text, and what the person types next begins anew.
     press(w, KEY_MARKS);

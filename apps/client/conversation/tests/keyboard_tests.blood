@@ -15,3 +15,17 @@ test "typing during the mouse press reaches the chat before another frame" {
         assert d.page.state.composer.text() == "Does search find them?"
     }
 }
+
+test "Return that committed marked text keeps the draft and the next Return sends" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.scene.input(mut d.page, .Commit { text: "한" })
+        d.send_host_event(ui.engine.HostEvent {
+            kind: ui.engine.EV_KEY, mods: ui.MOD_CONFIRMED, a: ui.engine.HOST_KEY_ENTER, b: 0, t_ns: 1
+        })
+        assert d.page.state.composer.text() == "한" && d.page.state.asks.is_empty()
+        d.key(.Enter)
+        assert d.page.state.composer.text().is_empty() && d.page.state.asks.len() == 1
+    }
+}

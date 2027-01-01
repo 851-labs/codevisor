@@ -560,7 +560,7 @@ void x11_handle(const xcb_generic_event_t *e) {
             const xcb_key_press_event_t *k = (const void *)e;
             Window *w = x11_window(k->event);
             x11.time = k->time;
-            if (w && !x11_drags_key(k)) keys_press(w, k->detail);
+            if (w && !x11_drags_key(k)) keys_press(w, k->detail, false);
             return;
         }
         case XCB_KEY_RELEASE: {

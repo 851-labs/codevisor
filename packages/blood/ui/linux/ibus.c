@@ -16,6 +16,7 @@ enum { STATE_RELEASED = 1 << 30, PURPOSE_FREE = 0u, PURPOSE_PASSWORD = 8u, HINT_
 typedef struct {
     Window *window;
     Key key;
+    enum { NO_MARK, HAS_MARK, COMMITTED_MARK } composition;
     uint32_t number;
     uint64_t since;
     enum { ANSWER_WAITS, ANSWER_TAKEN, ANSWER_REFUSED } answer;
@@ -79,7 +80,11 @@ static void let_through(void) {
         const Waiting w = method.queue[method.first];
         method.first = (method.first + 1u) % QUEUE;
         method.count--;
-        if (w.answer == ANSWER_REFUSED && w.window) keys_enter(w.window, w.key);
+        if (w.answer == ANSWER_REFUSED && w.window) {
+            Key key = w.key;
+            if (w.composition == COMMITTED_MARK) key.mods |= UI_MOD_CONFIRMED;
+            keys_enter(w.window, key);
+        }
     }
 }
 static void give_up(void) {
@@ -110,7 +115,11 @@ bool ibus_sees(Window *w, uint32_t code, uint32_t held, Key key) {
     if (method.count == QUEUE) give_up();
     if (method.count == 0u && !asks) return false;
     const uint32_t number = ++method.last_number;
-    method.queue[(method.first + method.count++) % QUEUE] = (Waiting){ .window = w, .key = key, .number = number, .since = blood_ui_probe_clock(), .answer = asks ? ANSWER_WAITS : ANSWER_REFUSED };
+    method.queue[(method.first + method.count++) % QUEUE] = (Waiting){
+        .window = w, .key = key, .number = number, .since = blood_ui_probe_clock(),
+        .answer = asks ? ANSWER_WAITS : ANSWER_REFUSED,
+        .composition = asks && method.marked.shown == MARKED_SHOWN && method.marked.text && *method.marked.text ? HAS_MARK : NO_MARK,
+    };
     if (asks) bus_ask(bus_session(), key_call(key.sym, code, held), key_answered, (void *)(uintptr_t)number);
     return true;
 }
@@ -207,6 +216,12 @@ static void heard(DBusMessage *signal) {
     if (!strcmp(name, "CommitText")) {
         const char *text = says ? text_of(at, NULL) : NULL;
         if (!text || !method.window) return;
+        // Hangul can clear the preedit before committing, then give the key back.
+        // Mark only the outstanding key that produced the commit.
+        if (*text && method.count) {
+            Waiting *w = &method.queue[method.first];
+            if (w->window == method.window && w->composition == HAS_MARK) w->composition = COMMITTED_MARK;
+        }
         window_types(method.window, (const uint8_t *)text, strlen(text));
         // Some say what is marked from now on only when that changed.
         show_marked();

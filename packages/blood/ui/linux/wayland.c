@@ -452,15 +452,18 @@ static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t se
     (void)data; (void)keyboard; (void)serial;
     Window *w = window_of(surface);
     keys_drop();
+    wl.confirmation = TYPING_IDLE;
     wl.keyed = NULL;
     if (w) window_focus(w, WINDOW_BLURRED);
 }
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t ms, uint32_t key, uint32_t state) {
     (void)data; (void)keyboard; (void)ms;
     if (!wl.keyed) return;
+    const bool confirmed = wl.confirmation == TYPING_CONFIRMED;
+    if (confirmed) wl.confirmation = TYPING_IDLE;
     if (state == WL_KEYBOARD_KEY_STATE_RELEASED) { keys_release(wl.keyed, key + 8u); return; }
     wl.serial = serial;
-    keys_press(wl.keyed, key + 8u);
+    keys_press(wl.keyed, key + 8u, confirmed);
 }
 static void keyboard_mods(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
     (void)data; (void)keyboard; (void)serial;
@@ -509,6 +512,7 @@ static const struct wl_seat_listener seat_listener = { .capabilities = seat_capa
 static void wayland_caret(Window *w, CaretNews news) {
     if (!wl.text || wl.keyed != w) return;
     const Letters letters = keys_letters(w);
+    if (news == CARET_ANEW || letters != wl.texts_open) wl.confirmation = TYPING_IDLE;
     if (letters == LETTERS_ARE_KEYS && wl.texts_open == LETTERS_ARE_KEYS) return;
     if (letters == LETTERS_ARE_KEYS) zwp_text_input_v3_disable(wl.text);
     else {
@@ -544,6 +548,7 @@ static void text_leave(void *data, struct zwp_text_input_v3 *text, struct wl_sur
     zwp_text_input_v3_disable(text);
     zwp_text_input_v3_commit(text);
     wl.texts_open = LETTERS_ARE_KEYS;
+    wl.confirmation = TYPING_IDLE;
     if (w) window_marks(w, NULL, 0u, 0, 0);
 }
 static void text_preedit(void *data, struct zwp_text_input_v3 *text, const char *marked, int32_t begin, int32_t end) {
@@ -564,6 +569,9 @@ static void text_done(void *data, struct zwp_text_input_v3 *text, uint32_t seria
     (void)data; (void)text; (void)serial;
     Window *w = wl.keyed;
     if (w) {
+        // A compositor can commit the preedit before delivering the key that ended it.
+        if (wl.typing.preedit.len) wl.confirmation = TYPING_MARKED;
+        else if (wl.confirmation == TYPING_MARKED) wl.confirmation = wl.typing.commit.len ? TYPING_CONFIRMED : TYPING_IDLE;
         if (wl.typing.commit.len) window_types(w, (const uint8_t *)ui_ime_buf_data(&wl.typing.commit), wl.typing.commit.len);
         // Each `done` says all there is, so without marked text there is none any more.
         const bool marked = wl.typing.marked == MARKED_NEW;
