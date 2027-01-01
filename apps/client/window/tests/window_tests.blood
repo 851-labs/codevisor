@@ -874,7 +874,7 @@ test "the first selection addresses the new chat by ID even with other tabs" {
         harness_id: "sample", mode_id: .Some("plan"), harness_account_id: .None
         config_selections: Map.new<str, str>()
     }
-    let msg = client.contents.Msg.Chat(.InitialSelection(move choice))
+    let msg = client.contents.Msg.Chat(.FromDraft(.Some(move choice)))
     let absent = client.workspaces.ChatId { text: "unrelated" }
     assert page.chat_message(absent, msg.clone()) is .None
     assert page.chat_message(id, move msg) is .Some(.Content { tab, .. }) && tab == space.tabs[0].id.text
@@ -895,6 +895,20 @@ test "canceling project selection returns typing to the same draft" {
         for _ in 0..14 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     assert d.page.state.title() == "Check search"
+}
+
+test "sending the first message leaves the keyboard in the new chat" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.type_text("Check search")
+    d.key(.Enter)
+    provide { client.samples.Everything } {
+        for _ in 0..14 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    rest(mut d)
+    assert d.page.state.title() == "Check search"
+    assert d.focused_name().starts_with("Message")
+    d.type_text("Also check flags")
+    assert d.shows("Send")
 }
 
 test "a covered file and review make no requests until their tab is selected" {
