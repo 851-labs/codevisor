@@ -166,7 +166,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     for a in move client.pane_sync.Panes.take_events() { out.push(.Page(a.workspace.clone(), .Written(move a))) }
     for page in s.pages {
-        if move page.publish() is .Some(m) { out.push(.Page(page.id().to_owned(), move m)) }
+        if move page.publish(s.known) is .Some(m) { out.push(.Page(page.id().to_owned(), move m)) }
     }
     for event in move client.workspaces.Filing.take_events() { out.push(.Sidebar(.Answer(move event))) }
     // Pictures share the sample server. A grouping choice in one picture must stay local to it.

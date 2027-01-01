@@ -8,11 +8,13 @@ namespace client.pages
     windows: Option<Vec<SavedWindow>> = .None
 }
 @derive(std.Json) struct SavedTab {
+    pending: Option<Vec<PendingPane>> = .None
     reviews: Option<Vec<SavedReview>> = .None
     identities: Option<Vec<Link>> = .None
     imported: Option<Vec<Link>> = .None
     id: str, name: Option<str>, tree: kit.dock.StoredTree, shared: Vec<Link>, drafts: Vec<u64>
 }
+@derive(std.Json) struct PendingPane { pane: u64, body: api.UpsertWorkspacePaneRequest }
 @derive(std.Json) struct SavedReview { pane: u64, settings: client.workspaces.ReviewSettings }
 @derive(std.Json) struct Link { pane: u64, id: str }
 @derive(std.Json) struct SavedWindow { tab: str, pane: u64 }
@@ -33,6 +35,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
     for tab in s.tabs {
         if tab.lifetime is .Preview | .Initial { continue }
         let shared: Vec<Link> = []
+        let pending: Vec<PendingPane> = []
         let drafts: Vec<u64> = []
         let reviews: Vec<SavedReview> = []
         let imported: Vec<Link> = []
@@ -44,14 +47,19 @@ pub fn State.device_layout(s: State) -> Option<str> {
             // The server can already have a pane or session while the first prompt is still local.
             if l.content is .Side(side) && side.pending() { drafts.push(l.pane.n) }
             match l.origin {
-                .Shared(id) | .Publishing(id, _) | .Retry(id) | .Failed { id, .. } =>
-                    shared.push(Link { pane: l.pane.n, id: id.clone() })
-                .Local => {}
+                .Shared(id) | .Failed { id, .. } => shared.push(Link { pane: l.pane.n, id: id.clone() })
+                .Local | .Publishing(_, _) | .Retry(_) => {
+                    if l.descriptor is .Empty | .NewChat { continue }
+                    let body = client.pane_sync.record(l.title, l.descriptor, l.resource_key(s.id, tab.id.text))
+                    if l.origin is .Publishing(id, _) | .Retry(id) { body.id = .Some(id.clone()) }
+                    pending.push(PendingPane { pane: l.pane.n, body })
+                }
             }
         }
         let tree = tab.panes.tree.store_shares()?
         let identities = [Link { pane: l.pane.n, id: l.wire_id.clone() } for l in tab.leaves]
         tabs.push(SavedTab {
+            pending: if pending.is_empty() { .None } else { .Some(move pending) }
             imported: .Some(move imported), reviews: if reviews.is_empty() { .None } else { .Some(move reviews) }
             id: tab.id.text.clone(), name: tab.name.clone(), tree, shared, drafts, identities: .Some(identities)
         })
@@ -79,8 +87,25 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
             wire_id = ids[at].id.clone()
         }
         let leaf = Leaf { wire_id, pane: p, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
-        if saved.shared.find_index({ l => l.pane == p.n }) is .Some(i) {
-            let key = saved.shared[i].id
+        let remote: Option<str> = .None
+        if saved.shared.find_index({ l => l.pane == p.n }) is .Some(i) { remote = .Some(saved.shared[i].id.clone()) }
+        if saved.pending is .Some(rows) && rows.find_index({ l => l.pane == p.n }) is .Some(at) {
+            let body = rows[at].body
+            // A navigation snapshot may have acknowledged the PUT while the app was closed.
+            if body.id is .Some(key) && w.tabs.any({ t => t.id.text == key }) {
+                remote = .Some(key.clone())
+            } else if client.pane_sync.pending_content(body) is .Some(content) {
+                if body.id is .Some(key) {
+                    if !seen.insert(key.clone()) { return .None }
+                    leaf.origin = .Retry(key.clone())
+                }
+                leaf.title = body.title.clone()
+                leaf.descriptor = content.clone()
+                leaf.content = client.contents.State.new(content)
+                if content is .Terminal { leaf.terminal_resource = body.resource_id.clone() }
+            }
+        }
+        if remote is .Some(key) {
             if !seen.insert(key.clone()) { return .None }
             if w.tabs.find_index({ item => item.id.text == key }) is .Some(k) {
                 let item = w.tabs[k]

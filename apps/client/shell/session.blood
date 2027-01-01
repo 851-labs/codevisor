@@ -56,6 +56,10 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             s.uncertain(mut session)
             s.connection = if e is .Unreachable { .. } | .Interrupted { .. } {
                 if session.id.is_empty() { .Offline(e.message()) } else { .Disconnected(move session) }
+            } else if !session.id.is_empty() && e is .Refused { message, .. }
+                && message.starts_with("No terminal registered for session: ") {
+                // Attach-only has no dedicated status code. Keep the screen until the person restarts.
+                .Ended(move session.id, .Gone)
             } else { .Failed(e.message()) }
             return
         }
@@ -72,11 +76,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             session.id = id
             session.sequence = sequence
             session.resume(acknowledged)
-            s.screen = terminal.Terminal.restored(s.screen, s.grid.cols, s.grid.rows, replay)
-            s.visible.clear()
-            s.events(false)
-            s.selection = .None
-            s.position = .Bottom
+            s.replay(replay)
             session.commands.push(.Resize(session.id.clone(), s.grid))
             session.commands.push(.Presence(session.id.clone(), s.presence))
             s.connection = .Live(move session)
@@ -90,12 +90,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
         }
         .Reset(sequence, data) => {
             session.sequence = sequence
-            s.screen = terminal.Terminal.restored(s.screen, s.grid.cols, s.grid.rows, data)
-            s.events(false)
-            s.selection = .None
-            s.position = .Bottom
-            s.display = .Current
-            s.visible.clear()
+            s.replay(data)
             s.refresh()
         }
         .Replay(sequence, data) => {
@@ -106,7 +101,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             s.refresh()
         }
         .Archived => { s.connection = .Archived; return }
-        .Exit(code) => { s.connection = .Ended(session.id, code); return }
+        .Exit(code) => { s.connection = .Ended(session.id, .Exited(code)); return }
         .Pong | .Ready => {}
         .Ack(through) => session.confirm(through)
         .Output { sequence, data, .. } | .Batch(sequence, data) => {
@@ -187,4 +182,53 @@ priv fn State.uncertain(mut s: State, mut session: Session) {
         session.sent.clear()
         s.prompt = .Error("Input unconfirmed · check the terminal before repeating it")
     }
+}
+
+/// Replayed rows start at zero again. Keep the reader at the same row of retained history
+/// unless a program entered or left the alternate screen while the tab was closed.
+priv fn State.replay(mut s: State, data: [u8]) {
+    let next = terminal.Terminal.restored(s.screen, s.grid.cols, s.grid.rows, data)
+    if s.position is .At(row) && s.screen.is_alternate() == next.is_alternate() {
+        // Attach can be empty, followed by Reset and several Replay frames. Only first() clamps
+        // the visible row. Clamping the saved position here loses it before the history arrives.
+        s.position = .At(next.first() + row.saturating_sub(s.screen.first()))
+    } else { s.position = .Bottom }
+    s.screen = move next
+    s.events(false)
+    s.selection = .None
+    s.display = .Current
+    s.visible.clear()
+}
+
+test "replay keeps a scrolled terminal in its history and a live terminal at the prompt" {
+    let s = State.new()
+    let history = std.bytes.Bytes.new()
+    for _ in 0..100 { history.push_bytes(b"line\r\n") }
+    s.screen.feed(history.view_of())
+    s.scroll(12)
+    s.replay(b"")
+    assert s.first() == 0
+    history.push_bytes(b"more\r\n")
+    s.replay(history.view_of())
+    assert s.first() == 12
+    s.position = .Bottom
+    s.replay(history.view_of())
+    assert s.first() == s.screen.top()
+    s.scroll(12)
+    s.replay(b"short")
+    assert s.first() == 0
+}
+
+test "an expired server session keeps the screen until an explicit restart" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(5)
+    s.screen.feed(b"retained")
+    s.connection = .Restoring(.Quiet(id), Session { id: "old", sequence: 14, next: 1 })
+    s.receive(.Answer(id, .Err(.Refused { status: 500, message: "No terminal registered for session: old" })), mut cmds)
+    assert s.connection is .Ended(_, .Gone)
+    s.refresh()
+    assert s.visible[0].strip.text.starts_with("retained")
+    s.on(.Restart, mut cmds)
+    assert s.connection is .Opening(.Open)
 }

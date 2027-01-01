@@ -1,44 +1,6 @@
 namespace client.pane_sync.live
 
 pub struct Question { priv change: client.pane_sync.Change }
-@derive(std.Json) struct Address { url: str }
-
-@derive(std.Json) @std.Json(rename_all: "camelCase")
-priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Option<str> }
-
-fn record(title: str, content: client.workspaces.TabContent, resource: str) -> api.UpsertWorkspacePaneRequest {
-    let pane = api.UpsertWorkspacePaneRequest { provider_id: "codevisor", pane_type: "chat", title: title.clone() }
-    match content {
-        .Empty => pane.pane_type = "new-tab"
-        .NewChat => {}
-        .Chat { id, .. } => { pane.resource_kind = .Some("session"); pane.resource_id = .Some(id.text.clone()) }
-        .Terminal => {
-            pane.pane_type = "terminal"
-            pane.resource_kind = .Some("terminal")
-            pane.resource_id = .Some(resource.clone())
-        }
-        .Desktop { display } => {
-            pane.pane_type = "screen-sharing"
-            let prefs = DesktopPreferences { schema_version: 1, preferred_display_id: display.clone() }
-            pane.metadata = .Some(std.json.encode(prefs))
-        }
-        .Changes => pane.pane_type = "review"
-        .Simulator { udid } => {
-            pane.pane_type = "simulator"
-            pane.metadata = .Some(std.json.encode(client.simulators.Preferences { udid: udid.clone() }))
-        }
-        .File { path } => {
-            pane.pane_type = "file"
-            pane.resource_kind = .Some("file")
-            pane.resource_id = .Some(path.clone())
-        }
-        .Browser { address } => {
-            pane.pane_type = "browser"
-            pane.metadata = .Some(std.json.encode(Address { url: address.clone() }))
-        }
-    }
-    pane
-}
 
 impl client.calls.Question<client.pane_sync.Answer> for Question {
     fn request(q: Self) -> api.Request {
@@ -49,7 +11,9 @@ impl client.calls.Question<client.pane_sync.Answer> for Question {
             .Promote(session) => api.post_workspace_pane_promote_chat(w, pane, api.PromoteWorkspacePaneToChatRequest {
                 session: session.clone(), title: session.title.clone()
             })
-            .Open { title, content, resource } => api.put_workspace_pane(w, pane, record(title, content, resource))
+            .Open { title, content, resource } => api.put_workspace_pane(
+                w, pane, client.pane_sync.record(title, content, resource)
+            )
             .Rename(name) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
                 title: .Some(name.clone())
             })

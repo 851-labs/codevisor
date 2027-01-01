@@ -78,7 +78,7 @@ fn Tab.remote(item: client.workspaces.Tab) -> Tab {
     if item.content is .Terminal { tab.leaves[0].terminal_resource = item.resource.clone() }
     tab
 }
-priv fn Origin.matches(o: Origin, key: str) -> bool {
+fn Origin.matches(o: Origin, key: str) -> bool {
     match o {
         .Shared(id) | .Publishing(id, _) | .Failed { id, .. } | .Retry(id) => id == key
         .Local => false
@@ -116,7 +116,15 @@ fn State.next_change(s: State) -> NextWrite {
     .Idle
 }
 
-pub fn State.publish(s: State) -> Option<Msg> needs { client.pane_sync.Panes } {
+fn Leaf.resource_key(l: Leaf, workspace: client.workspaces.WorkspaceId, tab: str) -> str {
+    if l.terminal_resource is .Some(key) { return key.clone() }
+    let (tab_id, pane_id) = l.address.clone() ?? (tab.clone(), l.pane)
+    "${workspace.text}:$tab_id:${pane_id.n}"
+}
+
+pub fn State.publish(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.pane_sync.Panes } {
+    // Let navigation catch up before applying local changes to the machine's current panes.
+    if !(known.machine(s.machine) is .Some(host) && host.reach is .Online(_)) { return .None }
     if s.edits.send(s.machine, s.id) is .Some(sent) { return .Some(.Edited(sent)) }
     match s.next_write {
         .Idle => .None
@@ -129,8 +137,7 @@ pub fn State.publish(s: State) -> Option<Msg> needs { client.pane_sync.Panes } {
             let tab = s.tabs[i]
             let leaf = tab.leaves[j]
             let pane = if leaf.origin is .Retry(id) { id.clone() } else { client.pane_sync.Panes.new_id() }
-            let (tab_id, pane_id) = leaf.address.clone() ?? (tab.id.text.clone(), leaf.pane)
-            let key = leaf.terminal_resource.clone() ?? "${s.id.text}:$tab_id:${pane_id.n}"
+            let key = leaf.resource_key(s.id, tab.id.text)
             let change = client.pane_sync.Change {
                 workspace: s.id.clone(), pane: pane.clone()
                 write: .Open {

@@ -1,0 +1,70 @@
+/// Use the same pane descriptor on disk while offline and on the wire when connected.
+namespace client.pane_sync
+
+@derive(std.Json) priv struct Address { url: str }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Option<str> }
+
+pub fn record(title: str, content: client.workspaces.TabContent, resource: str) -> api.UpsertWorkspacePaneRequest {
+    let pane = api.UpsertWorkspacePaneRequest { provider_id: "codevisor", pane_type: "chat", title: title.clone() }
+    match content {
+        .Empty => pane.pane_type = "new-tab"
+        .NewChat => {}
+        .Chat { id, .. } => { pane.resource_kind = .Some("session"); pane.resource_id = .Some(id.text.clone()) }
+        .Terminal => {
+            pane.pane_type = "terminal"
+            pane.resource_kind = .Some("terminal")
+            pane.resource_id = .Some(resource.clone())
+        }
+        .Desktop { display } => {
+            pane.pane_type = "screen-sharing"
+            let prefs = DesktopPreferences { schema_version: 1, preferred_display_id: display.clone() }
+            pane.metadata = .Some(std.json.encode(prefs))
+        }
+        .Changes => pane.pane_type = "review"
+        .Simulator { udid } => {
+            pane.pane_type = "simulator"
+            pane.metadata = .Some(std.json.encode(client.simulators.Preferences { udid: udid.clone() }))
+        }
+        .File { path } => {
+            pane.pane_type = "file"
+            pane.resource_kind = .Some("file")
+            pane.resource_id = .Some(path.clone())
+        }
+        .Browser { address } => {
+            pane.pane_type = "browser"
+            pane.metadata = .Some(std.json.encode(Address { url: address.clone() }))
+        }
+    }
+    pane
+}
+
+/// Only decode kinds this client can publish. Never turn an unknown record into a write.
+pub fn pending_content(pane: api.UpsertWorkspacePaneRequest) -> Option<client.workspaces.TabContent> {
+    if pane.provider_id != "codevisor" { return .None }
+    match pane.pane_type {
+        "chat" => {
+            let id = client.workspaces.ChatId { text: pane.resource_id.clone()? }
+            .Some(.Chat { id, attention: .None })
+        }
+        "file" => .Some(.File { path: pane.resource_id.clone()? })
+        "review" => .Some(.Changes)
+        "terminal" => .Some(.Terminal)
+        "browser" => {
+            let a = std.json.decode<Address>(pane.metadata ?? "") ?? return .None
+            .Some(.Browser { address: a.url.clone() })
+        }
+        "screen-sharing" => {
+            let d = std.json.decode<DesktopPreferences>(pane.metadata ?? "") ?? return .None
+            if d.schema_version != 1 { return .None }
+            .Some(.Desktop { display: d.preferred_display_id.clone() })
+        }
+        "simulator" => {
+            let d = std.json.decode<client.simulators.Preferences>(pane.metadata ?? "") ?? return .None
+            if d.schema_version != 1 { return .None }
+            .Some(.Simulator { udid: d.udid.clone() })
+        }
+        _ => .None
+    }
+}
