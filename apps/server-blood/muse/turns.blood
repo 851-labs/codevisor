@@ -63,7 +63,7 @@ pub fn said(move outcome: Result<server.values.Value, server.harness.Refusal>) -
 }
 
 priv fn Session.start(session: Session, mut state: State, prompt: server.harness.Prompt, command: str, move finished: std.sync.Sink<str>) -> (server.harness.Pending, str) needs { server.harness.EmitHost } {
-    state.end_turn(Outcome {})
+    state.end_turn(.Completed)
     let asked = session.client.reserve()
     state.start_turn(.Starting { request: asked.id, command: command.clone() }, .User { finished: move finished })
     let request = server.values.object().with_text("commandId", command).with("input", turn_input(prompt, state.attachment.skills())).with_text("sessionId", state.attachment.key() ?? "")

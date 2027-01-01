@@ -61,11 +61,11 @@ pub fn State.end_turn(mut state: State, outcome: Outcome) needs { server.harness
     let ended: Option<Turn> = std.mem.replace(mut state.turn, .None)
     let .Some(turn) = move ended else { return }
     for held in std.mem.replace(mut state.questions, []) { state.show_settled(held, .Cancelled, .None) }
-    let reason = if turn.phase is .Cancelling { .. } || outcome.is_cancelled { "cancelled" } else { "end_turn" }
+    let reason = if turn.phase is .Cancelling { .. } || outcome is .Cancelled { "cancelled" } else { "end_turn" }
     state.emitter.update(server.values.object()
         .with_text("initiatedBy", turn.source.name())
         .with_text("stopReason", reason)
-        .with_all(outcome.stop)
+        .with_all(outcome.stop())
         .with_text("turnId", turn.id)
         .with_text("turnState", "ended"))
     if turn.source is .User { finished } { let _ = finished.send(reason) }
