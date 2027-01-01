@@ -26,10 +26,15 @@ fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.san
     }
     s.profiles = .Ready(move all)
 }
+fn State.profile_id(s: State) -> Option<str> {
+    if s.place is .Sandbox(id) { .Some(id.clone()) } else { .None }
+}
+
 fn State.capacity(s: State) -> Capacity {
     let .Sandbox(id) = s.place else { return .Available }
+    if s.profiles is .Failed(_) { return .Blocked(.Unavailable) }
     let .Ready(all) = s.profiles else { return .Checking }
-    let .Some(choice) = all.find({ p => p.id == id }) else { return .Checking }
+    let .Some(choice) = all.find({ p => p.id == id }) else { return .Blocked(.Unavailable) }
     choice.capacity.clone()
 }
 pub fn State.profiles(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.projects.Projects } {
@@ -44,6 +49,7 @@ fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
         s.place = .Sandbox(id.clone())
         return
     }
+    if s.place is .Sandbox(old) && old == id { s.profiles = .Initial; return }
     let machine = client.workspaces.MachineId { text: id.clone() }
     if known.machine(machine) is .None { return }
     s.place = .Host
@@ -108,7 +114,15 @@ fn State.add_profiles(s: State, mut menu: kit.ComboMenu) {
             })
         }
     }
-    if s.place is .Sandbox(profile) { menu.selected = profile.clone() }
+    if s.place is .Sandbox(profile) {
+        menu.selected = profile.clone()
+        if !menu.options.any({ o => o.id == profile }) {
+            let title = if s.capacity() is .Checking { "Checking sandbox…" } else { "Unavailable sandbox" }
+            menu.options.push(kit.ComboOption {
+                id: profile.clone(), title, symbol: client.icons.Icon.Sandbox.symbol(), section: "Sandboxes"
+            })
+        }
+    }
 }
 
 pub enum Action { Send, Follow, Retry, Wake }
@@ -190,6 +204,11 @@ fn State.profile_status(s: State, known: client.workspaces.Snapshot, p: kit.Pale
     }
     if !(s.place is .Sandbox(_)) { return }
     if s.capacity() is .Checking { note(mut v, "Checking availability…", p); return }
+    if s.capacity() is .Blocked(.Unavailable) {
+        note(mut v, "This sandbox is unavailable. Choose another machine or retry.", p)
+        kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
+        return
+    }
     if s.setup.run is .Preparing(_, _, stage) { note(mut v, stage.title(), p) }
 }
 

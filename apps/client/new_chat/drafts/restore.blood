@@ -9,14 +9,16 @@ fn State.destination(s: State, fallback: str) -> client.composer.SavedProject {
         .Missing(source) => source.project.id.clone()
         .Default | .Scratch => ""
     }
-    client.composer.SavedProject { machine: move machine, id: move id }
+    client.composer.SavedProject { machine: move machine, id: move id, sandbox: s.profile_id() }
 }
 
 fn State.begin(mut s: State, move slot: client.composer.Place, fallback: str, book: client.composer.DraftBook) {
     if !(s.writing is .First) { return }
     if move s.composer.restore_at(slot, book) is .Some(saved) {
         let project: Option<str> = if saved.id.is_empty() { .None } else { .Some(move saved.id) }
-        s.restore(client.projects.LastTarget { machine: move saved.machine, project: move project })
+        s.restore(client.projects.LastTarget {
+            machine: move saved.machine, project: move project, sandbox: move saved.sandbox
+        })
     }
     let target = s.destination(fallback)
     s.writing = .Open(move slot, move target)

@@ -9,7 +9,10 @@ namespace client.composer
     pub project: Option<SavedProject> = .None
 }
 @derive(std.Json) pub struct SavedGoal { pub previous: Option<str> }
-@derive(Eq, std.Json) pub struct SavedProject { pub machine: str, pub id: str }
+@derive(Eq, std.Json) pub struct SavedProject {
+    pub machine: str, pub id: str
+    pub sandbox: Option<str> = .None
+}
 @derive(std.Json) pub struct SavedSelection {
     pub machine: str
     pub choice: client.models.Selection
