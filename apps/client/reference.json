@@ -6,6 +6,10 @@
   "sidebar-feed": ["press New Chat", "move 620 110"],
   "feed": [],
   "feed-thread": ["press Show 2 more replies", "move 620 110"],
+  "feed-post": ["press Redesign the pricing page, 1h", "move 620 700"],
+  "feed-empty": ["move 620 700"],
+  "feed-compose": ["press New Post", "move 620 700"],
+  "feed-mentions": ["press New Post", "type @", "move 620 700"],
   "command-palette": ["key cmd+k"],
   "open-file": [
     "press Add skin tones to the picker, unread",

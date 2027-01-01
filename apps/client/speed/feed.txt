@@ -1,0 +1,36 @@
+# The feed with its first page, and then with thousands of posts. Play it with
+# ./b client --samples --light --headless --bench --open feed --script apps/client/speed/feed.txt
+0 settle
+0 move 700 400
+0 mark few_scroll
+0 wheel 0 -900 0.5
+0 wheel 0 900 0.5
+1.2 settle
+1.2 type n
+1.6 settle
+1.6 mark few_type
+1.6 type What came of the release?
+2.4 settle
+2.4 key escape
+2.8 settle
+# Each turn of the wheel near the end brings another page.
+2.8 mark fill
+2.8 wheel 0 -2000000 8.0
+12 settle
+12 mark many_scroll
+12 wheel 0 -900 0.5
+12 wheel 0 900 0.5
+13.2 settle
+13.2 type n
+13.6 settle
+13.6 mark many_type
+13.6 type What came of the release?
+14.4 settle
+14.4 key escape
+14.8 settle
+14.8 mark many_like
+14.8 key j
+14.9 key l
+15.2 key l
+15.5 key l
+16 settle
