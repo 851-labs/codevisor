@@ -56,7 +56,8 @@ priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { cl
         }
         "get_app_state" | "find" => h.inspect(peer, ticket, session, m.agent_label, m.tool, m.arguments)?
         "await_change" => h.watch(peer, ticket, session, m.arguments)?
-        "set_value" | "press_key" | "type_text" | "click" | "drag" | "scroll" => h.input(peer, ticket, session, m.tool, m.arguments)?
+        "set_value" | "set_expanded" | "select_text" | "paste_text" | "press_key" | "type_text" | "click"
+        | "drag" | "scroll" => h.input(peer, ticket, session, m.tool, m.arguments)?
         "list_recording_targets" => {
             h.wait(peer, ticket, .Targets)
             h.effects.push(.Device(101, ticket, ""))

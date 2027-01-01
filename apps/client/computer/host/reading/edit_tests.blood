@@ -1,0 +1,44 @@
+namespace client.computer.host
+
+priv fn edit(tool: str, args: str) -> Host {
+    let h = found()
+    h.update(sample_window())
+    h.effects = []
+    let json = "{\"type\":\"tool\",\"sessionId\":\"chat\",\"tool\":\"${tool}\",\"arguments\":${args}}"
+    h.handle(.Request { peer: 3, ticket: 9, json })
+    move h
+}
+
+test "selection and expansion require a control from the current snapshot" {
+    for tool in ["select_text", "set_expanded"] {
+        let missing = edit(tool, r#"{"app":"Paint"}"#)
+        assert missing.effects[0] is .Answer(9, .Failure { .. })
+        let stale = edit(tool, r#"{"app":"Paint","element_index":12,"snapshot_id":"old"}"#)
+        assert stale.effects[0] is .Answer(9, .Failure { .. })
+    }
+    let h = edit("select_text", r#"{"app":"Paint","element_index":12,"text":"Blue"}"#)
+    assert h.effects[0] is .Device(112, 9, _)
+    h.effects = []
+    h.update(Callback { ticket: 9, kind: "confirmed", value: api.Json { text: "{}" } })
+    assert h.effects[0] is .Answer(9, .Result(text)) && std.text.contains(text, "confirmed")
+    let expanded = edit("set_expanded", r#"{"app":"Paint","elementId":12,"expanded":true}"#)
+    assert expanded.effects[0] is .Device(112, 9, _)
+}
+
+test "a paste requires foreground and a reason, then reports only what the Mac verified" {
+    let background = edit("paste_text", r#"{"app":"Paint","text":"Blue"}"#)
+    assert background.effects[0] is .Answer(9, .Failure { .. })
+    let reason = edit("paste_text", r#"{"app":"Paint","delivery_mode":"foreground","text":"Blue"}"#)
+    assert reason.effects[0] is .Answer(9, .Failure { .. })
+    let args = r#"{"app":"Paint","delivery_mode":"foreground","foreground_reason":"Paste colors","text":"Blue"}"#
+    let h = edit("paste_text", args)
+    assert h.effects[0] is .Device(112, 9, _)
+    h.effects = []
+    h.update(Callback { ticket: 9, kind: "pasted", value: api.Json { text: "{}" } })
+    assert h.effects[0] is .Answer(9, .Result(text)) && std.text.contains(text, "clipboard")
+        && std.text.contains(text, "unverifiable")
+    let other = edit("paste_text", args)
+    other.effects = []
+    other.delivered(9)
+    assert other.effects[0] is .Answer(9, .Failure { .. })
+}

@@ -27,6 +27,8 @@ struct ControlInput: Decodable, Sendable {
     let clickCount: Int?
     let elementIndex: Int?
     let value: ControlValue?
+    let expanded: Bool?
+    let html: String?
   }
   let owner: UInt64
   let pid: pid_t
@@ -56,16 +58,9 @@ struct ControlInput: Decodable, Sendable {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let request = try decoder.decode(Self.self, from: data)
-        if let index = request.args.elementIndex ?? request.args.elementId {
-          try request.performElement(index)
-          try Task.checkCancellation()
-          captureReply(ticket, "accessibility")
-          await MainActor.run { _ = pending.removeValue(forKey: ticket) }
-          return
-        }
-        try request.perform(ticket)
+        let result = try request.apply(ticket, data, decoder)
         try Task.checkCancellation()
-        captureReply(ticket, "delivered")
+        captureReply(ticket, result)
       } catch {
         if !Task.isCancelled { captureReply(ticket, "failed", ["message": error.localizedDescription]) }
       }
@@ -94,6 +89,28 @@ struct ControlInput: Decodable, Sendable {
       throw MacHostFailure("Bring the chosen app to the foreground before sending input.")
     }
     try Task.checkCancellation()
+  }
+
+  private struct SelectionRequest: Decodable { let args: ControlSelection }
+
+  private func apply(_ ticket: UInt64, _ data: Data, _ decoder: JSONDecoder) throws -> String {
+    if let index = args.elementIndex ?? args.elementId {
+      if tool == "select_text" {
+        let selection = try decoder.decode(SelectionRequest.self, from: data).args
+        return try select(index, selection) ? "confirmed" : "accessibility"
+      }
+      if tool == "paste_text" || tool == "type_text" {
+        try focus(index)
+        if tool == "paste_text" { return try paste() }
+        guard let text = args.text else { throw MacHostFailure("text is required") }
+        try typeText(text, pid: pid)
+        return "delivered"
+      }
+      return try performElement(index) ? "confirmed" : "accessibility"
+    }
+    if tool == "paste_text" { return try paste() }
+    try perform(ticket)
+    return "delivered"
   }
 
   private func perform(_ ticket: UInt64) throws {
