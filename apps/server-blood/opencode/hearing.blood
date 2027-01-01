@@ -6,7 +6,7 @@ pub enum Heard {
     AskedPermission { request: server.values.Value, tool: Option<Tool>, child: Option<ChildSession> },
     SettledPermission { id: str },
     AskedForm { form: server.values.Value },
-    Finished { terminal: Terminal },
+    Finished { input: str, terminal: Terminal },
 }
 
 priv const RETRY_META: str = "opencode/retry"
@@ -60,8 +60,9 @@ priv fn State.hear_root(mut state: State, kind: str, data: server.values.Value) 
         let .Some(title) = data.owned("title") else { return [] }
         return [.Shown { update: server.values.object().with_text("sessionUpdate", "session_info_update").with_text("title", title), metadata: .None }]
     }
-    let has_started = state.turn is .Some(turn) && turn.is_started
-    if !has_started { return [] }
+    let .Some(turn) = state.turn else { return [] }
+    if !turn.phase.started() { return [] }
+    let input = turn.input.clone()
     match kind {
         "session.step.started" => {
             state.change_turn { mut turn => turn.summary.step_error = .None }
@@ -71,12 +72,12 @@ priv fn State.hear_root(mut state: State, kind: str, data: server.values.Value) 
             state.change_turn { mut turn => turn.summary.note_step(data, kind == "session.step.failed") }
             []
         },
-        "session.execution.succeeded" => [.Finished { terminal: .Succeeded }],
-        "session.execution.interrupted" => [.Finished { terminal: .Interrupted }],
+        "session.execution.succeeded" => [.Finished { input, terminal: .Succeeded }],
+        "session.execution.interrupted" => [.Finished { input, terminal: .Interrupted }],
         "session.execution.failed" => {
             let error = turn_error(data)
             state.change_turn { mut turn => turn.summary.run_error = either_error(error, turn.summary.run_error) }
-            [.Finished { terminal: .Failed }]
+            [.Finished { input, terminal: .Failed }]
         },
         _ => state.hear_content(kind, data, .None),
     }

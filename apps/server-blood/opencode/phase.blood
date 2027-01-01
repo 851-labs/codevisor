@@ -1,0 +1,73 @@
+namespace server.opencode
+
+@derive(Copy) pub enum Phase { Submitted, Running, Waking, CancellingSubmission, Interrupting, CancellingWake }
+
+fn Phase.started(phase: Phase) -> bool {
+    match phase {
+        .Submitted | .CancellingSubmission => false,
+        .Running | .Waking | .Interrupting | .CancellingWake => true,
+    }
+}
+
+fn Phase.cancelled(phase: Phase) -> bool {
+    match phase {
+        .Submitted | .Running | .Waking => false,
+        .CancellingSubmission | .Interrupting | .CancellingWake => true,
+    }
+}
+
+fn Phase.cancel(phase: Phase) -> Phase {
+    match phase {
+        .Submitted | .CancellingSubmission => .CancellingSubmission,
+        .Running | .Interrupting => .Interrupting,
+        .Waking | .CancellingWake => .CancellingWake,
+    }
+}
+
+fn Phase.delivered(phase: Phase) -> Phase {
+    match phase {
+        .Submitted | .Running | .Waking => .Running,
+        .CancellingSubmission | .Interrupting | .CancellingWake => .Interrupting,
+    }
+}
+
+test "delivery while cancelling calls for an interrupt" {
+    let early = Phase.Submitted.cancel()
+    assert !early.started()
+    assert early.delivered() is .Interrupting
+    assert Phase.Waking.cancel() is .CancellingWake
+    assert Phase.Waking.delivered().cancel() is .Interrupting
+}
+
+test "only delivery of a waiting message resumes the execution" {
+    let endings = std.sync.Channel.unbounded<Ending>()
+    defer std.sync.Channel.release(move endings)
+    let steer = Steer { id: "more", body: server.values.object() }
+    let turn = Turn { input: "input", phase: .Waking, pending: [steer], summary: Summary {}, endings: endings.sink() }
+    turn.deliver("input")
+    turn.deliver("older")
+    assert turn.phase.cancel() is .CancellingWake
+    turn.deliver("more")
+    assert turn.pending.len() == 0
+    assert turn.phase.cancel() is .Interrupting
+    release_turn(.Some(move turn))
+}
+
+// A delivery event can arrive before the HTTP response and outlive its turn.
+enum Receipt { Posting { input: str }, Delivered }
+
+fn Receipt.accepted(receipt: Receipt, running: Option<str>, succeeded: bool) -> bool {
+    match receipt {
+        .Posting { input } => succeeded && running == .Some(input.clone()),
+        .Delivered => true,
+    }
+}
+
+test "steering acknowledged before the POST returns survives turn completion" {
+    let posting = Receipt.Posting { input: "old" }
+    assert posting.accepted(.Some("old"), true)
+    assert !posting.accepted(.Some("new"), true)
+    assert !posting.accepted(.None, true)
+    assert Receipt.Delivered.accepted(.None, true)
+    assert Receipt.Delivered.accepted(.Some("new"), true)
+}
