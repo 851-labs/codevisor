@@ -1,45 +1,35 @@
 namespace server.chats
 
+pub enum Placement {
+    Append,
+    Import { id: str, position: i64, plan: Option<str>, has_details: bool, revision: i64 },
+}
+
 pub struct NewItem {
-    pub id: Option<str> = .None,
+    pub placement: Placement = .Append,
     pub role: str,
     pub created_at: str,
-    pub status: str,
-    pub position: Option<i64> = .None,
+    pub phase: ItemPhase,
     pub text: Option<str> = .None,
     pub message: Option<str> = .None,
-    pub plan: Option<str> = .None,
     pub turn: Option<str> = .None,
-    pub started_at: Option<str> = .None,
-    pub completed_at: Option<str> = .None,
-    pub stop_reason: Option<str> = .None,
-    pub stop_detail: Option<str> = .None,
-    pub retryable: bool = false,
     pub attachments: Option<server.values.Value> = .None,
-    pub has_details: bool = false,
-    pub revision: i64 = 1,
     pub is_event: bool = false,
     pub attribution: Option<server.values.Value> = .None,
     pub sender: Option<AgentRef> = .None,
 }
 
-pub struct Stop {
-    pub reason: Option<str> = .None,
-    pub detail: Option<str> = .None,
-    pub kind: Option<str> = .None,
-    pub is_retryable: bool = false,
-    pub has_failed: bool = false,
-}
-
 pub fn create_item(mut db: server.db.Database, chat: str, new: NewItem) -> str needs { server.db.Host } fails { server.db.Failure } {
     let state = chat_state(mut db, chat)?
-    let id = new.id.clone() ?? server.db.new_id()
-    let position = new.position ?? state.next_position
+    let (id, position) = match new.placement {
+        .Append => (server.db.new_id(), state.next_position),
+        .Import { id, position, .. } => (id.clone(), position),
+    }
     insert_item(mut db, chat, new.item(id, position))?
     seed_text(mut db, id, new)?
     seed_plan(mut db, id, new)?
     state.next_position = std.num.max(state.next_position, position + 1)
-    if new.role == "assistant" && new.status == "streaming" { state.current_item_id = .Some(id.clone()) }
+    if new.role == "assistant" && new.phase.streaming() { state.current_item_id = .Some(id.clone()) }
     set_chat_state(mut db, chat, state)?
     id
 }
@@ -50,12 +40,12 @@ pub fn ensure_assistant(mut db: server.db.Database, chat: str, created_at: str, 
         bind_turn(mut db, chat, current, turn)?
         return current.clone()
     }
-    let id = create_item(mut db, chat, NewItem { role: "assistant", created_at: created_at.clone(), status: "streaming", turn: turn.clone() })?
+    let id = create_item(mut db, chat, NewItem { role: "assistant", created_at: created_at.clone(), phase: .Streaming { started: .None }, turn: turn.clone() })?
     if turn is .Some(known) { set_route(mut db, chat, "turn:$known", id)? }
     id
 }
 
-pub fn finish_assistant(mut db: server.db.Database, chat: str, id: str, at: str, stop: Stop = Stop {}) needs { server.db.Host } fails { server.db.Failure } {
+pub fn finish_assistant(mut db: server.db.Database, chat: str, id: str, at: str, stop: Stop = .Complete { details: ItemEnd {} }) needs { server.db.Host } fails { server.db.Failure } {
     if read_item(mut db, chat, id)? is .Some(found) { put_item(mut db, chat, found.finished(at, stop))? }
     let summary = assistant_summary(mut db, chat, id)?
     put_part(mut db, id, "text", summary.text)?
@@ -63,37 +53,29 @@ pub fn finish_assistant(mut db: server.db.Database, chat: str, id: str, at: str,
 }
 
 priv fn Item.finished(item: Item, at: str, stop: Stop) -> Item {
-    let finished = item.clone()
-    if item.status != "complete" || item.completed_at is .None { finished.completed_at = .Some(at.clone()) }
-    finished.status = if stop.has_failed { "failed" } else { "complete" }
-    finished.updated_at = at.clone()
-    finished.stop_reason = server.text.either(stop.reason, item.stop_reason)
-    finished.stop_detail = server.text.either(stop.detail, item.stop_detail)
-    finished.stop_kind = server.text.either(stop.kind, item.stop_kind)
-    finished.retryable = if stop.is_retryable { 1 } else { 0 }
-    finished.revision = item.revision + 1
+    let finished = item.touched(at)
+    finished.phase.on(.Finish { at: at.clone(), stop: stop.clone() })
     finished
 }
 
 priv fn NewItem.item(new: NewItem, id: str, position: i64) -> Item {
     let sender = new.sender
+    let (details, revision): (i64, i64) = match new.placement {
+        .Append => (0, 1),
+        .Import { has_details, revision, .. } => (if has_details { 1 } else { 0 }, revision),
+    }
     Item {
         id: id.clone(),
         position,
         role: new.role.clone(),
         message_id: new.message.clone(),
-        status: new.status.clone(),
+        phase: new.phase.clone(),
         created_at: new.created_at.clone(),
-        updated_at: new.completed_at.clone() ?? new.created_at.clone(),
+        updated_at: new.phase.stop_info().at ?? new.created_at.clone(),
         turn_id: new.turn.clone(),
-        started_at: new.started_at.clone(),
-        completed_at: new.completed_at.clone(),
-        stop_reason: new.stop_reason.clone(),
-        stop_detail: new.stop_detail.clone(),
-        retryable: if new.retryable { 1 } else { 0 },
         attachments: serialized_attachments(new.attachments),
-        has_details: if new.has_details { 1 } else { 0 },
-        revision: new.revision,
+        has_details: details,
+        revision,
         origin: if new.is_event { .Some("event") } else { .None },
         attribution: json_of(new.attribution),
         sent_by_agent_id: if sender is .Some(known) { .Some(known.agent.clone()) } else { .None },
@@ -129,7 +111,7 @@ pub fn seed_standalone_text(mut db: server.db.Database, id: str, text: str, mess
 }
 
 priv fn seed_plan(mut db: server.db.Database, id: str, new: NewItem) needs { server.db.Host } fails { server.db.Failure } {
-    let .Some(plan) = new.plan else { return }
+    let .Import { plan: .Some(plan), .. } = new.placement else { return }
     put_part(mut db, id, "plan", preview_when_migrated(mut db, plan)?)?
     let _ = insert_entry(mut db, seeded_entry(id, "plan", 1, "plan", server.values.object().with_text("sessionUpdate", "plan_document")))?
     append_text(mut db, id, "plan", plan, true)?

@@ -5,7 +5,7 @@ pub struct NewMessage {
     pub role: str,
     pub message: Option<str>,
     pub text: str,
-    pub is_generating: bool,
+    pub phase: ItemPhase,
     pub attachments: Option<server.values.Value>,
 }
 
@@ -83,14 +83,14 @@ priv fn extend_message(mut db: server.db.Database, id: str, message: NewMessage,
     let key = "message::${message.message ?? ""}"
     append_text(mut db, id, key, message.text)?
     let _ = db.run(REPLACE_PART_TEXT, [sql.text(read_text(mut db, id, key, PREVIEW_UNITS)?), sql.text(id)])?
-    let _ = db.run(SET_STATUS, [sql.text(message.status()), sql.text(at), sql.text(id)])?
+    let _ = db.run(SET_STATUS, [sql.text(message.phase.status()), sql.text(at), sql.text(id)])?
 }
 
 priv fn create_message(mut db: server.db.Database, message: NewMessage, at: str, has_files: bool) needs { server.db.Host } fails { server.db.Failure } {
     let new = NewItem {
         role: message.role.clone(),
         created_at: at.clone(),
-        status: message.status(),
+        phase: message.phase.clone(),
         text: .Some(message.text.clone()),
         message: message.message.clone(),
         attachments: message.attachments.clone(),
@@ -99,13 +99,11 @@ priv fn create_message(mut db: server.db.Database, message: NewMessage, at: str,
     if message.message is .Some(known) && !has_files { set_route(mut db, message.session, "message:${message.role}:$known", id)? }
 }
 
-priv fn NewMessage.status(message: NewMessage) -> str { if message.is_generating { "streaming" } else { "complete" } }
-
 priv fn finish_stale(mut db: server.db.Database, session: str, except: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
     let at = server.db.now()
     let stale = db.texts(STALE_STREAMING, [sql.text(session), sql.text(except)])?
     for item in stale {
-        finish_assistant(mut db, session, item, at, Stop { reason: .Some("end_turn") })?
+        finish_assistant(mut db, session, item, at, .Complete { details: ItemEnd { reason: .Some("end_turn") } })?
         let _ = db.run(FORGET_CURRENT, [sql.text(session), sql.text(item)])?
     }
     stale.len().to_i64()

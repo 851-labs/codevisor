@@ -1,6 +1,6 @@
 namespace server.chats
 
-@derive(sql.Row) pub struct Item {
+@derive(sql.Row) struct ItemRow {
     pub id: str,
     pub position: i64,
     pub role: str,
@@ -24,6 +24,58 @@ namespace server.chats
     pub sent_by_agent_machine_id: Option<str> = .None,
     pub plan_proposed_at: Option<str> = .None,
     pub plan_resumed_at: Option<str> = .None,
+}
+
+pub struct Item {
+    pub id: str,
+    pub position: i64,
+    pub role: str,
+    pub message_id: Option<str> = .None,
+    pub phase: ItemPhase,
+    pub created_at: str,
+    pub updated_at: str,
+    pub turn_id: Option<str> = .None,
+    pub attachments: Option<str> = .None,
+    pub has_details: i64 = 0,
+    pub revision: i64 = 1,
+    pub origin: Option<str> = .None,
+    pub attribution: Option<str> = .None,
+    pub sent_by_agent_id: Option<str> = .None,
+    pub sent_by_agent_machine_id: Option<str> = .None,
+    pub plan_proposed_at: Option<str> = .None,
+    pub plan_resumed_at: Option<str> = .None,
+}
+
+priv fn ItemRow.decoded(row: ItemRow) -> Item {
+    let end = ItemEnd {
+        at: row.completed_at.clone(), reason: row.stop_reason.clone(), detail: row.stop_detail.clone(),
+        kind: row.stop_kind.clone(), retry: if row.retryable == 1 { .Yes } else { .No },
+    }
+    let started = row.started_at.clone()
+    let phase: ItemPhase = match row.status {
+        "failed" => .Failed { started, end },
+        "streaming" => ItemPhase.from_history(true, started, end),
+        _ => .Complete { started, end },
+    }
+    Item {
+        phase,
+        id: row.id.clone(),
+        position: row.position,
+        role: row.role.clone(),
+        message_id: row.message_id.clone(),
+        created_at: row.created_at.clone(),
+        updated_at: row.updated_at.clone(),
+        turn_id: row.turn_id.clone(),
+        attachments: row.attachments.clone(),
+        has_details: row.has_details,
+        revision: row.revision,
+        origin: row.origin.clone(),
+        attribution: row.attribution.clone(),
+        sent_by_agent_id: row.sent_by_agent_id.clone(),
+        sent_by_agent_machine_id: row.sent_by_agent_machine_id.clone(),
+        plan_proposed_at: row.plan_proposed_at.clone(),
+        plan_resumed_at: row.plan_resumed_at.clone(),
+    }
 }
 
 @derive(sql.Row) pub struct ChatState { pub next_position: i64, pub current_item_id: Option<str> }
@@ -85,7 +137,8 @@ pub fn set_chat_state(mut db: server.db.Database, chat: str, state: ChatState) n
 }
 
 pub fn read_item(mut db: server.db.Database, chat: str, id: str) -> Option<Item> needs { server.db.Host } fails { server.db.Failure } {
-    db.first<Item>(READ_ITEM, [sql.text(id), sql.text(chat)])?
+    let .Some(row) = db.first<ItemRow>(READ_ITEM, [sql.text(id), sql.text(chat)])? else { return .None }
+    .Some(row.decoded())
 }
 
 pub fn insert_item(mut db: server.db.Database, chat: str, item: Item) needs { server.db.Host } fails { server.db.Failure } {
@@ -129,20 +182,21 @@ pub fn move_turn_routes(mut db: server.db.Database, chat: str, from: str, to: st
 pub fn has_transcript_state(mut db: server.db.Database) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(TRANSCRIPT_MIGRATED, [])? }
 
 priv fn Item.values(item: Item, chat: str) -> Vec<sql.Val> {
+    let end = item.phase.stop_info()
     [
         .Int(item.position),
         sql.text(item.role),
         server.db.maybe(item.message_id),
-        sql.text(item.status),
+        sql.text(item.phase.status()),
         sql.text(item.created_at),
         sql.text(item.updated_at),
         server.db.maybe(item.turn_id),
-        server.db.maybe(item.started_at),
-        server.db.maybe(item.completed_at),
-        server.db.maybe(item.stop_reason),
-        server.db.maybe(item.stop_detail),
-        server.db.maybe(item.stop_kind),
-        .Int(item.retryable),
+        server.db.maybe(item.phase.start_time()),
+        server.db.maybe(end.at),
+        server.db.maybe(end.reason),
+        server.db.maybe(end.detail),
+        server.db.maybe(end.kind),
+        server.db.flag(end.retry == .Yes),
         server.db.maybe(item.attachments),
         .Int(item.has_details),
         .Int(item.revision),

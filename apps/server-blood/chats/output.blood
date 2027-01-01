@@ -69,7 +69,7 @@ priv fn project_message(mut db: server.db.Database, event: Event, payload: serve
     let id = create_item(mut db, chat, NewItem {
         role: conversation.role.clone(),
         created_at: conversation.sent_at.clone() ?? event.created_at.clone(),
-        status: "complete",
+        phase: .Complete { started: .None, end: ItemEnd {} },
         text: .Some(conversation.text.clone()),
         message: conversation.message.clone(),
         attachments: conversation.attachments.clone(),
@@ -85,8 +85,8 @@ priv fn project_message(mut db: server.db.Database, event: Event, payload: serve
 priv fn start_answer(mut db: server.db.Database, event: Event) needs { server.db.Host } fails { server.db.Failure } {
     let id = ensure_assistant(mut db, event.session_id, event.created_at)?
     let .Some(item) = read_item(mut db, event.session_id, id)? else { return }
-    if item.started_at is .Some(_) { return }
-    item.started_at = .Some(event.created_at.clone())
+    if item.phase.start_time() is .Some(_) { return }
+    item.phase.on(.Start { at: event.created_at.clone() })
     put_item(mut db, event.session_id, item)?
 }
 
@@ -108,8 +108,7 @@ priv fn continue_turn(mut db: server.db.Database, event: Event, closed: str) nee
     let id = create_item(mut db, chat, NewItem {
         role: "assistant",
         created_at: event.created_at.clone(),
-        status: "streaming",
-        started_at: .Some(event.created_at.clone()),
+        phase: .Streaming { started: .Some(event.created_at.clone()) },
         turn,
     })?
     move_turn_routes(mut db, chat, closed, id)?
