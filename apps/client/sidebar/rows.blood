@@ -334,38 +334,3 @@ test "a project heading seeds the preferred reachable copy by server ID, not by 
     assert s.seed("machine:two", known, selected).is_none()
     assert s.seed("machine:one", known, selected) is .Some((_, .None))
 }
-
-/// Restore disclosures even when the list and the sections arrive after launch.
-@derive(std.Json) pub struct Disclosures { pub folded: Vec<str>, pub archive_expanded: bool }
-pub fn State.disclosures(s: State) -> Disclosures {
-    Disclosures { folded: [g.id() for g in s.folded], archive_expanded: s.archive is .Open(_) }
-}
-pub fn State.restore_disclosures(mut s: State, saved: Disclosures) {
-    s.folded.clear()
-    s.archive = if saved.archive_expanded { .Open(10) } else { .Closed }
-    for key in saved.folded {
-        let group = if key == "Workspaces" { Group.Workspaces }
-        else if key == "Machines" { Group.Machines }
-        else if key == "Projects" { Group.Projects }
-        else if key.starts_with("machine:") { Group.Machine(client.workspaces.MachineId { text: key[8..].clone() }) }
-        else if key.starts_with("repository:") { Group.Repository(key[11..].clone()) }
-        else if key.starts_with("section:") { Group.Section(key[8..].clone()) }
-        else if key.starts_with("project:") {
-            let parts = std.text.split(key, ":")
-            if parts.len() != 3 { continue }
-            Group.Project(client.workspaces.MachineId { text: parts[1].clone() }, parts[2].clone())
-        } else { continue }
-        if !s.folded.contains(group) { s.folded.push(move group) }
-    }
-}
-
-test "headings survive launch without the old archive page depth" {
-    let s = State.new()
-    s.folded = [.Workspaces, .Machines, .Projects, .Machine(client.workspaces.MachineId { text: "host" }),
-        .Repository("repo"), .Section("examples"), .Project(client.workspaces.MachineId { text: "host" }, "docs")]
-    s.archive = .Open(40)
-    let after = State.new()
-    after.restore_disclosures(s.disclosures())
-    assert after.folded == s.folded
-    assert after.archive is .Open(10)
-}

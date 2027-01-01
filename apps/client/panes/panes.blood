@@ -79,7 +79,12 @@ priv fn State.drawer(s: State) -> Option<Pane> {
     }
 }
 /// The desktop preference survives temporary drawer placement in a narrow window.
-pub fn State.sidebar_preferred(s: State) -> bool { s.wants_sidebar }
+pub fn State.prefers_sidebar(s: State) -> bool { s.wants_sidebar }
+pub fn State.restore_sidebar(mut s: State, presented: bool) {
+    if s.wants_sidebar == presented { return }
+    s.wants_sidebar = presented
+    s.slide.jump_to(s.widths_beside())
+}
 
 @budget(max_heap_allocs: 0)
 pub fn State.placement(s: State, pane: Pane) -> Placement {

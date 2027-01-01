@@ -14,7 +14,7 @@ test "relaunch retains a missing archive through catch-up and ignores another ma
     let restored = State.new(source.clone())
     restored.restore_sidebar(text)
     restored.hear_machines([.Workspaces { machine: machine.clone(), workspaces: [], archived: [] }], 2)
-    assert restored.shown is .NewChat && restored.saved_sidebar() == text
+    assert restored.shown is .NewChat && restored.history.restore is .Waiting(_, _)
     source.machines[0].reach = .Online
     restored.hear_machines([.Machines(source.machines.clone())], 3)
     let other = source.machines[1].id.clone()
@@ -51,6 +51,7 @@ test "the cached Code page survives a launch in Bots, without restoring travel h
     before.side = .Bots
     let after = State.new(known.clone())
     after.restore_sidebar(before.saved_sidebar())
+    after.choose(.SidebarMode, .Text("chat"))
     assert after.side is .Bots && after.shown == .Workspace(id)
     assert after.history.back.is_empty() && after.history.forward.is_empty()
 }
@@ -58,16 +59,34 @@ test "the cached Code page survives a launch in Bots, without restoring travel h
 test "only deliberate collapse survives narrow windows and an unreadable cache leaves the defaults" {
     let s = State.new(client.samples.snapshot())
     s.restore_sidebar("{")
-    assert s.shown is .NewChat && s.panes.sidebar_preferred()
+    assert s.shown is .NewChat && s.panes.prefers_sidebar()
     s.panes.resize(500.0)
     let wide = State.new(client.samples.snapshot())
-    wide.restore_sidebar(s.saved_sidebar())
+    wide.choose(.SidebarCollapsed, .On(!s.panes.prefers_sidebar()))
     assert wide.panes.placement(.Sidebar) is .Beside
     wide.panes.toggle(.Sidebar, 1)
     wide.panes.resize(500.0)
     wide.panes.toggle(.Sidebar, 2)
     assert wide.panes.placement(.Sidebar) is .Drawer
     let restored = State.new(client.samples.snapshot())
-    restored.restore_sidebar(wide.saved_sidebar())
+    restored.choose(.SidebarCollapsed, .On(!wide.panes.prefers_sidebar()))
     assert restored.panes.placement(.Sidebar) is .Hidden
+}
+
+test "the Swift session link opens its parent workspace and saving Code preserves the Bots record" {
+    let source = client.samples.snapshot()
+    let w = source.workspaces[0]
+    let id = std.json.encode(w.id.text)
+    let host = std.json.encode(w.machine.text)
+    let bot = r#"{"selection":{"bot":{"serverId":"host","id":"bot"}}}"#
+    let session = "{\"session\":{\"serverId\":$host,\"id\":\"chat\"}}"
+    let raw = "{\"chat\":$bot,\"code\":{\"workspaceId\":$id,\"selection\":$session}}"
+    let s = State.new(source.clone())
+    s.learn(.Preference(.Changed(.SidebarSelections, .Text(raw))), 0)
+    assert s.shown == .Workspace(w.id.clone())
+    let saved = std.json.decode<Destinations>(s.saved_sidebar())?
+    assert saved.chat is .Some(entry) && entry.text == bot
+    let restored = State.new(source.clone())
+    restored.restore_sidebar(s.saved_sidebar())
+    assert restored.shown == s.shown
 }

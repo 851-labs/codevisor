@@ -22,6 +22,8 @@
 
 Client preferences in `client.sqlite` retain `sidebar.mode` (legacy `chat` means Bots), `sidebar.lastSelections`, `sidebar.collapsed`, `sidebar.collapsedGroups` and expansion flags. Sync `sidebar.grouping`, `sidebar.pinnedWorkspaces`, `sidebar.machineOrder`, `sidebar.projectOrder` and row details. Per-property keys override the legacy list. Handle honors the former worktree preference. Sync `workspace-sections` entries by `section:` and `member:`. Back stack, drag and archive page depth are transient.
 
+The profile worker reads the local rows at launch and writes changes off the window thread. A narrow window temporarily hides a column without changing the saved collapse preference. A saved session can reopen through its parent workspace. A late reply for another machine cannot clear a pending selection. Changing the Code selection preserves the existing Bots record.
+
 GET `/v1/navigation` and `navigation.changed` on `/v1/events/socket` drive membership. PATCH `/v1/workspaces/{id}` for name/custom flag, archive or position with expected revision. Session read/unread goes to `/v1/sessions/{id}/read` or `/unread`. PUT `/v1/sync/{namespace}` and `sync.changed` carry preferences and sections.
 
 **Archive failures** The Blood client rolls back a refused archive, including HTTP 404 and 405, and shows the reason with a retry action. Treating either status as success can make work disappear and then return on refresh. If a newer navigation snapshot has already removed the workspace, its late HTTP reply cannot put the row back.

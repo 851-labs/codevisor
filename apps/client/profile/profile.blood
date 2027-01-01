@@ -20,7 +20,9 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
     fn save(id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value)
         -> client.preferences.Answer {
         let field = match setting {
-            .InspectorTab | .InspectorPresented | .InspectorCollapsed => preference_key(setting)
+            .InspectorTab | .InspectorPresented | .InspectorCollapsed | .SidebarMode | .SidebarCollapsed
+            | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList | .SidebarPinned =>
+                preference_key(setting)
             .Notifications => "notificationsEnabled"
             .Banners => "systemNotificationsEnabled"
             .Sounds => "notificationSoundsEnabled"
@@ -39,8 +41,9 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
         }
         if fresh {
             let text = match value { .On(on) => std.json.encode(on), .Text(path) => std.json.encode(path) }
-            if setting is .InspectorPresented | .InspectorTab | .InspectorCollapsed {
-                let json = if setting is .InspectorCollapsed && value is .Text(raw) { raw.clone() } else { text }
+            if local_row(setting) {
+                let raw = setting is .InspectorCollapsed | .SidebarGroups | .SidebarSelections
+                let json = if raw && value is .Text(data) { data.clone() } else { text }
                 line.send_latest(.Preference(id, field, move json), { _ => false })
             } else {
                 let patch = "{${std.json.encode(field)}:$text}"
@@ -92,7 +95,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
                 .None => line.post(.Launch(.Problem(.LocalData("Check the permissions on the data folder."))))
                 .Some(s) => {
                     line.post(.Preference(s.preferences()))
-                    for key in [client.preferences.Setting.InspectorPresented, .InspectorTab, .InspectorCollapsed] {
+                    for key in LOCAL_ROWS {
                         if move read_preference(folder, key) is .Some(value) {
                             line.post(.Preference(.Changed(key, move value)))
                         }
@@ -112,7 +115,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
                 let saved = Database.preference(std.bytes.of_str(folder), std.bytes.of_str(key),
                     std.bytes.of_str(value), mut std.buf.slice_mut<u8>(mut none, 0, 0))
                 if saved == 1 { line.post(.Preference(.Saved(id))) }
-                else { line.post(.Preference(.Failed(id, "Couldn’t save the inspector setting."))) }
+                else { line.post(.Preference(.Failed(id, "Couldn’t save the window setting."))) }
             }
             .Set(id, patch) => {
                 if save(folder, patch) { line.post(.Preference(.Saved(id))) }
@@ -151,6 +154,14 @@ priv fn open_help(target: client.launch.Target, folder: str) -> client.launch.Op
     .Failed
 }
 
+priv const LOCAL_ROWS: [client.preferences.Setting; 10] = [
+    .InspectorPresented, .InspectorTab, .InspectorCollapsed, .SidebarCollapsed, .SidebarGroups,
+    .SidebarArchive, .SidebarList, .SidebarPinned, .SidebarSelections, .SidebarMode
+]
+priv fn local_row(setting: client.preferences.Setting) -> bool {
+    for row in LOCAL_ROWS { if row == setting { return true } }
+    false
+}
 priv fn preference_key(setting: client.preferences.Setting) -> str {
     for place in move setting.places() {
         if move place is .PreferenceRow(key) { return key }
@@ -160,15 +171,20 @@ priv fn preference_key(setting: client.preferences.Setting) -> str {
 priv fn read_preference(folder: str, setting: client.preferences.Setting)
     -> Option<client.preferences.Value> needs { Database } {
     let key = preference_key(setting)
-    let limit = 8192u64
+    let limit = if setting is .SidebarGroups { 1048576u64 } else { 8192u64 }
     let bytes = std.buf.filled<u8>(limit, 0)
     let n = Database.preference(std.bytes.of_str(folder), std.bytes.of_str(key), std.bytes.of_str(""),
         mut std.buf.slice_mut<u8>(mut bytes, 0, limit))
     if n == 0 || n > limit { return .None }
     let text = std.bytes.to_str(std.buf.slice<u8>(bytes, 0, n)) ?? return .None
-    if setting is .InspectorPresented { return .Some(.On(std.json.decode<bool>(text) ?? return .None)) }
-    if setting is .InspectorTab { return .Some(.Text(std.json.decode<str>(text) ?? return .None)) }
-    if setting is .InspectorCollapsed && (try std.json.decode<Vec<str>>(text)) is .Ok(_) {
+    if setting is .InspectorPresented | .SidebarArchive | .SidebarList | .SidebarPinned | .SidebarCollapsed {
+        return .Some(.On(std.json.decode<bool>(text) ?? return .None))
+    }
+    if setting is .SidebarSelections { return .Some(.Text(text.clone())) }
+    if setting is .InspectorTab | .SidebarMode {
+        return .Some(.Text(std.json.decode<str>(text) ?? return .None))
+    }
+    if setting is .InspectorCollapsed | .SidebarGroups && (try std.json.decode<Vec<str>>(text)) is .Ok(_) {
         return .Some(.Text(text.clone()))
     }
     .None

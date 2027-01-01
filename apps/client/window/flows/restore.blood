@@ -3,68 +3,68 @@ namespace client.window
 /// A destination is provisional until the owning machine supplies its list.
 enum Restore { Idle, Waiting(client.workspaces.MachineId, client.sidebar.Selection) }
 
-/// A cache record holds stable identifiers only. The history, editor state and archive page size are transient.
-// Independent: the column can be collapsed with any selection, including New Chat.
-@derive(std.Json) priv struct SavedSidebar {
-    mode: str
-    collapsed: bool = false
-    groups: client.sidebar.Disclosures
-    code: Option<LastWorkspace>
+/// Swift's SidebarModeSelections. Keep the Bots entry opaque when changing Code.
+@derive(std.Json) priv struct Destinations { chat: Option<api.Json> = .None, code: Option<api.Json> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Link { server_id: str, id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Remembered {
+    selection: api.Json
+    workspace_id: Option<str> = .None
 }
-@derive(std.Json) priv struct LastWorkspace { machine: str, id: str, collection: str }
 
-priv fn encode_choice(
-    machine: client.workspaces.MachineId, choice: client.sidebar.Selection
-) -> Option<LastWorkspace> {
-    let (id, collection) = match choice {
-        .Workspace(id) => (id.text.clone(), "active")
-        .Archived(id) => (id.text.clone(), "archive")
-        .NewChat => return .None
-    }
-    .Some(LastWorkspace { machine: machine.text.clone(), id, collection })
-}
-priv fn State.last_workspace(s: State) -> Option<LastWorkspace> {
-    if s.history.restore is .Waiting(machine, choice) { return encode_choice(machine, choice) }
-    match s.shown {
+fn State.saved_sidebar(s: State) -> str {
+    let old = s.chosen.preferences.text(.SidebarSelections)
+    // Never overwrite an unreadable entry belonging to another mode.
+    let entries = std.json.decode<Destinations>(old) ?? return old
+    let (machine, id, key) = match s.shown {
         .Workspace(id) => {
-            let w = s.known.workspace(id) ?? return .None
-            encode_choice(w.machine, s.shown)
+            let w = s.known.workspace(id) ?? return old
+            (w.machine.text.clone(), id.text.clone(), "workspace")
         }
         .Archived(id) => {
-            let w = client.sidebar.archived(s.known, id) ?? return .None
-            encode_choice(w.machine, s.shown)
+            let w = client.sidebar.archived(s.known, id) ?? return old
+            (w.machine.text.clone(), id.text.clone(), "archivedWorkspace")
         }
-        .NewChat => .None
+        .NewChat => {
+            if s.history.restore is .Waiting(_, _) { return old }
+            entries.code = .None
+            return std.json.encode(entries)
+        }
     }
-}
-pub fn State.saved_sidebar(s: State) -> str {
-    std.json.encode(SavedSidebar {
-        collapsed: !s.panes.sidebar_preferred()
-        mode: if s.side is .Bots { "chat" } else { "code" }
-        groups: s.sidebar.disclosures(), code: s.last_workspace()
-    })
+    let link = std.json.encode(Link { server_id: machine, id: id.clone() })
+    let selection = api.Json { text: "{${std.json.encode(key)}:$link}" }
+    entries.code = .Some(api.Json.of(Remembered { selection, workspace_id: .Some(id) }))
+    std.json.encode(entries)
 }
 
-pub fn State.restore_sidebar(mut s: State, text: str) {
-    // An unrecognized cache leaves the initial New Chat page alone.
-    let saved = std.json.decode<SavedSidebar>(text) ?? return
-    if saved.collapsed && s.panes.placement(.Sidebar) is .Beside { s.panes.toggle(.Sidebar, 0) }
-    s.sidebar.restore_disclosures(saved.groups)
-    s.sidebar.show(s.known, s.shown, 0)
-    if saved.code is .Some(entry) && !entry.id.is_empty() && !entry.machine.is_empty() {
-        let id = client.workspaces.WorkspaceId { text: entry.id.clone() }
-        let choice: client.sidebar.Selection = match entry.collection {
-            "active" => .Workspace(move id), "archive" => .Archived(move id), _ => return
-        }
-        let machine = client.workspaces.MachineId { text: entry.machine.clone() }
-        s.history.restore = .Waiting(move machine, move choice)
-        s.resume_sidebar(false, 0)
-    }
-    if saved.mode == "chat" {
-        s.side = .Bots
-        s.panes.show_page(false)
-        s.bots.show(s.known, 0)
-    }
+fn State.restore_sidebar(mut s: State, text: str) {
+    // A missing or unreadable preference leaves New Chat in place.
+    let saved = std.json.decode<Destinations>(text) ?? return
+    let entry = saved.code ?? return
+    // Older versions can remember a page this app cannot open.
+    let page = entry.read<Remembered>() ?? return
+    let (machine, choice) = if move (try page.selection.read<Active>()) is .Ok(a) {
+        let id = client.workspaces.WorkspaceId { text: a.workspace.id }
+        (a.workspace.server_id, client.sidebar.Selection.Workspace(id))
+    } else if move (try page.selection.read<Archived>()) is .Ok(a) {
+        let id = client.workspaces.WorkspaceId { text: a.archived_workspace.id }
+        (a.archived_workspace.server_id, client.sidebar.Selection.Archived(id))
+    } else if move (try page.selection.read<Session>()) is .Ok(a) {
+        let id = client.workspaces.WorkspaceId { text: page.workspace_id ?? return }
+        (a.session.server_id, client.sidebar.Selection.Workspace(id))
+    } else { return }
+    if machine.is_empty() { return }
+    s.history.restore = .Waiting(client.workspaces.MachineId { text: machine }, move choice)
+    s.resume_sidebar(false, 0)
+}
+@derive(std.Json) priv struct Active { workspace: Link }
+@derive(std.Json) priv struct Session { session: Link }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Archived { archived_workspace: Link }
+
+fn State.remember_groups(mut s: State) {
+    s.chosen.preferences.choose(.SidebarGroups, .Text(std.json.encode(s.sidebar.closed_groups())))
+    s.chosen.preferences.choose(.SidebarList, .On(s.sidebar.list_open()))
+    s.chosen.preferences.choose(.SidebarPinned, .On(s.sidebar.pins_open()))
+    s.chosen.preferences.choose(.SidebarArchive, .On(s.sidebar.archive_open()))
 }
 
 fn State.resume_sidebar(mut s: State, answered: bool, now: u64) {
