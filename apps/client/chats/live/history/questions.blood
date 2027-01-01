@@ -122,7 +122,8 @@ fn Record.receive_status(mut r: Record, payload: api.Json, mut changes: Vec<clie
     let before = r.request()
     if update.pending_plan_approval is .Some(pending) {
         if !pending { r.plan = .None }
-        else { r.plan = .Some((update.plan_document ?? r.plan ?? "").clone()) }
+        else if update.plan_document is .Some(doc) { r.plan = .Some(doc.clone()) }
+        else if r.plan is .None { r.plan = .Some("") }
     }
     if update.pending_question is .Some(q) && !q.questions.is_empty() && !r.resolved.contains(q.question_id) {
         r.question = .Some(question_request(q.question_id, q.message, q.questions))

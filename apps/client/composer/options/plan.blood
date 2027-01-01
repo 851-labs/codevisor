@@ -8,10 +8,10 @@ pub fn State.build_mode(mut s: State) -> BuildMode {
         .Ready(h) => h
         .Refused(_, reason) | .Failed(reason) => return .Failed(reason.clone())
         .Draft(_) => return .Failed("Open the chat before implementing this plan.")
-        _ => return .Waiting
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Pending(_, _) | .Saving(_, _, _) => return .Waiting
     }
     for option in h.options {
-        if !(option.id is .Mode | .Config("mode")) { continue }
+        if option.id is .Config(key) && key != "mode" { continue }
         if !std.text.lower(option.current).starts_with("plan") { return .Ready }
         let target = option.choices.find({ choice =>
             let value = std.text.lower(choice.value)

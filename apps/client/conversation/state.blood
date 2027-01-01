@@ -2,7 +2,7 @@
 namespace client.conversation
 
 pub struct State {
-    priv questions: client.questions.State = client.questions.State {}
+    priv questions: client.questions.State = client.questions.State.new()
     priv find: kit.FindState = kit.FindState.new()
     priv search: Search = .Closed
     priv original: Original = .Idle

@@ -156,7 +156,7 @@ fn Record.take(
 }
 /// The turn that an event is about. One that isn't there yet begins with it. What an agent thinks and does names none,
 /// and is about the turn that runs.
-priv fn Record.turn_index(mut r: Record, said: Said) -> Option<u64> {
+fn Record.turn_index(mut r: Record, said: Said) -> Option<u64> {
     let i = r.items.len()
     let .Some(id) = said.chat_item_id else {
         let runs = i > 0 && r.items[i - 1] is .Turn(client.chats.Turn { progress: .Running(_), .. })

@@ -35,7 +35,9 @@ fn Page.entry(p: Page) -> Option<api.QuestionAnswerEntry> {
         labels.push(text.clone())
     }
     if labels.is_empty() { return .None }
-    let note: Option<str> = if p.spec.kind is .Approval && !p.other() && !text.is_empty() { .Some(text.clone()) } else { .None }
+    let note: Option<str> = if p.spec.kind is .Approval && !p.other() && !text.is_empty() {
+        .Some(text.clone())
+    } else { .None }
     .Some(api.QuestionAnswerEntry { answers: move labels, note: move note })
 }
 
@@ -46,7 +48,8 @@ struct Form {
     page: u64 = 0
 }
 fn Form.of(request: client.chats.Questionnaire) -> Form {
-    Form { request: request.clone(), pages: [Page { spec: q.clone(), input: empty(q.secret) } for q in request.questions] }
+    let pages = [Page { spec: q.clone(), input: empty(q.secret) } for q in request.questions]
+    Form { request: request.clone(), pages: move pages }
 }
 fn Form.reply(f: Form) -> Option<client.answers.Reply> {
     if f.purpose is .Plan(_) { return .Some(.ClearPlan) }

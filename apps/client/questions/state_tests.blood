@@ -1,7 +1,9 @@
 namespace client.questions
 
 priv fn example(id: str) -> client.chats.Questionnaire {
-    let choices = [client.chats.AnswerOption { label: "Blue" }, client.chats.AnswerOption { label: "Gold" }]
+    let choices: Vec<client.chats.AnswerOption> = [
+        client.chats.AnswerOption { label: "Blue" }, client.chats.AnswerOption { label: "Gold" }
+    ]
     client.chats.Questionnaire { id: id.clone(), questions: [
         client.chats.Question { id: "first", title: "Pick a colour", options: choices.clone() }
         client.chats.Question { id: "then", title: "Add colours", options: choices, multiple: true, other: true }

@@ -3,14 +3,20 @@ namespace client.questions
 priv const ROW: f32 = 34.0
 priv const VISIBLE: u64 = 5
 pub fn State.height(s: State) -> f32 {
-    let form = match s.state { .Editing(f) | .Failed(f, _) => f, _ => return 0.0 }
+    let form = match s.state {
+        .Editing(f) | .Failed(f, _) => f
+        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared => return 0.0
+    }
     let page = form.pages[form.page]
     let input = page.other() || page.spec.kind is .Approval
     100.0 + ROW * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
 }
 
 pub fn State.draw(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let f = match s.state { .Editing(f) | .Failed(f, _) => f, _ => return }
+    let f = match s.state {
+        .Editing(f) | .Failed(f, _) => f
+        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared => return
+    }
     let i = f.page
     let page = f.pages[i]
     let width = w - 24.0

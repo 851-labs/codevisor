@@ -2,6 +2,7 @@
 namespace client.questions
 
 pub struct State { priv state: Stage = .Idle }
+pub fn State.new() -> State { State {} }
 enum Stage {
     Idle
     Editing(Form)
@@ -39,7 +40,8 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
     if q.questions.is_empty() { s.state = .Idle; return }
     match s.state {
         .Idle | .PlanCleared | .Continue(_) => {}
-        .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) => if f.purpose is .Question && f.request.id == q.id { return }
+        .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) =>
+            if f.purpose is .Question && f.request.id == q.id { return }
         .Answered(id) => if id == q.id { return }
     }
     s.state = .Editing(Form.of(q))
@@ -78,7 +80,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
     let f = match move std.mem.replace(mut s.state, .Idle) {
         .Editing(f) | .Failed(f, _) => move f
-        _ => return
+        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared => return
     }
     let i = f.page
     let count = f.pages[i].count()
