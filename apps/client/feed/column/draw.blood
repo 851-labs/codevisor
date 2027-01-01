@@ -1,0 +1,90 @@
+/// Draws the items in sight. Their owner goes through them:
+///
+///     let o = s.column.open(mut v, room, { move m => .Column(move m) })
+///     for i in o.first..o.end {
+///         let laid = lay_out(mut v, i)
+///         let g = s.column.open_item(mut v, mut o, i, laid.h)
+///         laid.draw(mut v)
+///         v.end(move g)
+///     }
+///     for i in s.column.near(o) { s.column.note(mut o, i, lay_out(mut v, i).h) }
+///     s.column.close(mut v, move o, "Posts", p, { move m => .Column(move m) }, { move e => … })
+namespace client.feed.column
+
+/// Items are drawn this far beyond the edges.
+priv const OVERSCAN: f32 = 120.0
+
+/// A column while it is drawn.
+pub struct OpenColumn {
+    pub first: u64
+    /// The one after the last that is drawn.
+    pub end: u64
+    /// Where the next item comes in the column's box.
+    pub y: f32
+    priv offset: f32
+    priv heights: Vec<Height> = []
+    priv box: ui.Group
+    priv list: ui.Group
+}
+pub fn Column.open<M>(c: Column, mut v: ui.View<M>, room: Room, send: (move Msg) -> M) -> OpenColumn {
+    let focus = v.scope_id().child("column").child("items")
+    if c.room != room || c.focus != focus { v.tell_first(send(.Sized(room, focus))) }
+    if c.scroll.is_animating(v.now_ns) { v.keep_moving() }
+    let offset = ui.engine.on_pixels(c.scroll.offset(v.now_ns))
+    let count = c.keys.len()
+    // A frame that doesn't have its size yet is drawn again with it, so this one is for nothing.
+    let is_sized = c.room == room && count > 0
+    let first = if is_sized { c.item_at(offset - OVERSCAN) } else { 0 }
+    let end = if is_sized { c.item_at(offset + room.h + OVERSCAN) + 1 } else { 0 }
+    let y = c.tops[first] - offset
+    let clip = v.style(ui.Style { clip_children: true })
+    let box = v.open_stack("column", ui.Box { w: .Fixed(room.w), h: .Fixed(room.h), style: clip })
+    let list = v.open_list(
+        "items", ui.Box { w: .Fill, h: .Fill }, ui.ListAt { first, end, anchor: first, top: y, sticky: .None, count }
+    )
+    OpenColumn { first, end, y, offset, box: move box, list: move list }
+}
+/// Begins item `i`, which came out `h` tall. End the group after what is in it.
+pub fn Column.open_item<M>(c: Column, mut v: ui.View<M>, mut o: OpenColumn, i: u64, h: f32) -> ui.Group {
+    c.note(mut o, i, h)
+    o.y += h
+    v.open_stack_at("item", c.keys[i], ui.Box { w: .Fixed(c.room.w), h: .Fixed(h) })
+}
+/// The id of an item, for a menu beside it and for an answer to its own input.
+pub fn Column.item_id<M>(c: Column, v: ui.View<M>, i: u64) -> ui.Id { c.focus.child("item").index(c.keys[i]) }
+/// Item `i` is `h` tall, whether it is drawn or not.
+pub fn Column.note(c: Column, mut o: OpenColumn, i: u64, h: f32) {
+    if c.is_known(i) != .Some(h) { o.heights.push(Height { index: i, key: c.keys[i], h }) }
+}
+/// The items close to those in sight that have no height yet. They get it before anybody comes there, so that nothing
+/// jumps then.
+pub fn Column.near(c: Column, o: OpenColumn) -> Vec<u64> {
+    if o.end == 0 { return [] }
+    let first = c.item_at(o.offset - c.room.h)
+    let end = c.item_at(o.offset + c.room.h * 2.0) + 1
+    [i for i in first..end if (i < o.first || i >= o.end) && c.is_known(i) is .None]
+}
+/// What the column hears besides scrolling goes to `input`.
+pub fn Column.close<M>(
+    c: Column, mut v: ui.View<M>, move o: OpenColumn, name: str, p: kit.Palette, send: (move Msg) -> M from {}
+    input: (move ui.InputEvent) -> ui.Reply<M>
+) {
+    let OpenColumn { offset, heights, box, list, .. } = move o
+    v.end(move list)
+    v.describe_name(name)
+    v.on_input { move e =>
+        if c.scroll.input(e) is .Some(reply) { return match reply {
+            .Send(m) => .Send(send(.Scroll(m))), .Menu(m) => .Menu(send(.Scroll(m))), .Take => .Take, .Pass => .Pass
+        } }
+        input(move e)
+    }
+    v.always_tab()
+    let zone = ui.Rect.new(0.0, c.room.bar, c.room.w, c.room.h - c.room.bar)
+    let always = v.scrollers_take_room
+    if c.scroll.vertical_scroller(zone, c.scroll.content_len, offset, v.now_ns, always) is .Some(k) {
+        c.scroll.draw_scroller(mut v, k, p, { m => send(.Scroll(m)) })
+    }
+    kit.scroll.top_edge_effect(mut v, "edge", c.room.bar, offset, p)
+    v.end(move box)
+    if !heights.is_empty() { v.tell_first(send(.Measured(move heights))) }
+}

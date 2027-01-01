@@ -1,0 +1,99 @@
+/// The words of a post, ready to be laid out: made once, and not for each frame.
+namespace client.feed.post
+
+/// How much of a long text shows.
+@derive(Copy, Eq, Show) pub enum Extent { Whole, Excerpt }
+
+/// A timeline shows so many letters and lines of a text, and the rest in its thread. One that is only a little longer
+/// shows whole.
+priv const EXCERPT_LETTERS: u64 = 600
+priv const EXCERPT_LINES: u64 = 12
+priv const EXCERPT_SLACK: u64 = 120
+
+pub struct PostText {
+    priv doc: kit.markdown.Doc
+    /// `Excerpt` only when something is left out.
+    priv extent: Extent
+    /// Where its links lead, by their number.
+    priv targets: Vec<client.feed.posts.LinkTarget>
+}
+pub fn PostText.new(post: client.feed.posts.Post, extent: Extent) -> PostText {
+    let cut: Option<u64> = if extent is .Excerpt { excerpt_end(post.text) } else { .None }
+    let end = cut ?? post.text.len()
+    let links: Vec<kit.markdown.TextLink> = []
+    let targets: Vec<client.feed.posts.LinkTarget> = []
+    for l in post.links {
+        if l.end > end { break }
+        links.push(kit.markdown.TextLink { start: l.start, end: l.end, to: l.to.label() })
+        targets.push(l.to.clone())
+    }
+    let words = if cut is .Some(_) { "${post.text[..end]}…" } else { post.text.clone() }
+    PostText {
+        doc: kit.markdown.Doc.plain_with_links(words, links), targets
+        extent: if cut is .Some(_) { .Excerpt } else { .Whole }
+    }
+}
+/// What a tip says about a link.
+priv fn client.feed.posts.LinkTarget.label(t: client.feed.posts.LinkTarget) -> str {
+    match t { .Web(address) => address.clone(), .Person(p) => if p.is_you() { "You" } else { "Open ${p.name}" } }
+}
+pub fn PostText.is_empty(t: PostText) -> bool { t.doc.text.is_empty() }
+/// What is written from byte `from` up to `to`.
+pub fn PostText.words(t: PostText, from: u32, to: u32) -> str {
+    t.doc.copy_range(from.to_u64(), to.to_u64(), .Text)
+}
+pub fn PostText.all_words(t: PostText) -> view str { t.doc.text }
+pub fn PostText.target(t: PostText, link: u32) -> Option<client.feed.posts.LinkTarget> {
+    if link.to_u64() < t.targets.len() { .Some(t.targets[link.to_u64()].clone()) } else { .None }
+}
+/// For a link that says only what its tip does.
+pub fn PostText.target_called(t: PostText, label: str) -> Option<client.feed.posts.LinkTarget> {
+    for one in t.targets { if one.label() == label { return .Some(one.clone()) } }
+    .None
+}
+
+/// Where the excerpt of a text ends, or nothing when it is short enough to show whole.
+priv fn excerpt_end(text: str) -> Option<u64> {
+    let (at, letters, lines) = (0u64, 0u64, 1u64)
+    let last_space: u64 = 0
+    while at < text.len() {
+        let next = text.decode_char(at)
+        if next.c == '\n' {
+            lines += 1
+            if lines > EXCERPT_LINES {
+                return .Some(trimmed_end(text, if letters > EXCERPT_LETTERS { last_space } else { at }))
+            }
+        }
+        letters += 1
+        if letters <= EXCERPT_LETTERS && std.text.is_whitespace(next.c) { last_space = at }
+        if letters > EXCERPT_LETTERS + EXCERPT_SLACK {
+            // A text without a space is cut between two letters.
+            let hard = text.floor_char_boundary(std.num.min(text.len(), EXCERPT_LETTERS))
+            return .Some(trimmed_end(text, if last_space > 0 { last_space } else { hard }))
+        }
+        at += next.len
+    }
+    .None
+}
+priv fn trimmed_end(text: str, end: u64) -> u64 { text[..end].trim_end().len() }
+
+priv fn post(text: str, mentions: Vec<client.feed.posts.Person>) -> client.feed.posts.Post {
+    client.feed.posts.Post {
+        id: "a", root: "a", machine: client.workspaces.MachineId { text: "m" }, author: client.feed.posts.Person.you()
+        text: text.clone(), links: client.feed.posts.find_links(text, mentions), at_ms: 0
+    }
+}
+test "a long text ends at a word, and a short one shows whole" {
+    let words = "word ".repeat(200)
+    let t = PostText.new(post(words, []), .Excerpt)
+    assert t.extent is .Excerpt && t.doc.text.len() == 602 && t.all_words().ends_with(" word…")
+    assert PostText.new(post(words, []), .Whole).extent is .Whole
+    let lines = PostText.new(post("line\n".repeat(20), []), .Excerpt)
+    assert lines.doc.text.count("\n") == 11 && lines.all_words().ends_with("line…")
+    assert PostText.new(post("word ".repeat(130), []), .Excerpt).extent is .Whole
+}
+test "a link leads where it says" {
+    let t = PostText.new(post("@user see https://blood-lang.org", [client.feed.posts.Person.you()]), .Whole)
+    assert t.target(1) == .Some(.Web("https://blood-lang.org")) && t.target(2) is .None
+    assert t.target_called("You") == t.target(0)
+}

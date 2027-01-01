@@ -97,3 +97,35 @@ priv fn draw_image_icon<M>(mut v: ui.View<M>, x: f32, y: f32, p: kit.Palette) {
     v.decorative()
     v.end(move at)
 }
+
+/// Bytes `start..end` of a text without markup, and where they lead.
+pub struct TextLink { pub start: u64, pub end: u64, pub to: str }
+/// Words as they are, as from `Doc.plain`, with links in them. Those are in order and have no byte in common, and each
+/// keeps its number.
+pub fn Doc.plain_with_links(value: str, links: [TextLink]) -> Doc {
+    let d = Doc { text: value.clone() }
+    let spans: Vec<ui.RichSpan> = []
+    let at: u64 = 0
+    for l in links {
+        if l.start > at { spans.push(ui.RichSpan { end: l.start.to_u32(), font: plain_font() }) }
+        d.links.push(l.to.clone())
+        let mark = TextColor.Link.code() + d.links.len().to_u32() * MARK_LINK
+        spans.push(ui.RichSpan { end: l.end.to_u32(), font: plain_font(), mark })
+        at = l.end
+    }
+    if at < value.len() || spans.is_empty() {
+        spans.push(ui.RichSpan { end: value.len().to_u32(), font: plain_font() })
+    }
+    d.push_piece(0, value.len(), move spans)
+    d.blocks.push(Block { kind: .Prose(kit.BODY_FONT_SIZE), first: 0, last: 1 })
+    move d
+}
+test "words without markup keep their signs and have links" {
+    let words = "*Not* bold, ask @ada about https://blood-lang.org"
+    let d = Doc.plain_with_links(words, [
+        TextLink { start: 16, end: 20, to: "ada" }, TextLink { start: 27, end: words.len(), to: words[27..].clone() }
+    ])
+    assert d.text == words && d.links == ["ada", "https://blood-lang.org"]
+    assert [link_of(s.mark) for s in d.pieces[0].spans] == [.None, .Some(0), .None, .Some(1)]
+    assert link_words(d, d.pieces[0], 0) == "@ada"
+}

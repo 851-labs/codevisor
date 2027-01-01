@@ -18,6 +18,8 @@ namespace client.icons
     Done, Warning, Again, Remove, Add, PlaySound
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
+    /// The feed.
+    Feed, Like, Liked, Reply, Copy, OpenChat, Person, Play, Back
 }
 /// Every icon is drawn on a square of this size, so that icons in a column share one middle.
 priv const ICON_SIDE: f32 = 16.0
@@ -26,9 +28,9 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     let name = i.drawing().symbol_name()
     .Custom { name: if i.is_solid() { "$name.fill" } else { name }, width: ICON_SIDE }
 }
-/// Those that color a few words stand on a solid shape, because a thin line shows too little of the color. Stop is the
-/// square that every player has.
-priv fn Icon.is_solid(i: Icon) -> bool { i == .Done || i == .Warning || i == .Stop }
+/// Those that color a few words stand on a solid shape, because a thin line shows too little of the color. Stop and
+/// Play are as every player has them, and a person without a picture is a shape on a color.
+priv fn Icon.is_solid(i: Icon) -> bool { i is .Done | .Warning | .Stop | .Liked | .Person | .Play }
 priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
@@ -53,6 +55,8 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
         .Plugins => .Plugin, .Skills => .Skills, .Developer => .Tools
+        .Feed => .Feed, .Like | .Liked => .Like, .Reply => .Chat, .Copy => .Copy, .OpenChat => .GoTo
+        .Person => .Person, .Play => .Play, .Back => .Back
     }
 }
 pub fn for_harness(id: str) -> Icon {

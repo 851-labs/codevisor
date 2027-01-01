@@ -1,0 +1,6 @@
+/// Words: the posts of the feed, who wrote them, and what the machines can be asked about them.
+Package {
+    name: "client.feed.posts"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}

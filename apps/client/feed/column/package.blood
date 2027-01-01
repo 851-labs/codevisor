@@ -1,0 +1,6 @@
+/// Tool: a column of things of any height, of which only those in sight are drawn.
+Package {
+    name: "client.feed.column"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }]
+}

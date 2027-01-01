@@ -1,0 +1,59 @@
+/// A post as every part of the feed takes it. Times are milliseconds since 1970, and its links are found already, so
+/// that nobody reads its text again for each frame.
+namespace client.feed.posts
+
+/// Who posts, likes and is mentioned.
+@derive(Eq, Show) pub struct Person { pub role: Role, pub handle: str, pub name: str }
+@derive(Eq, Show) pub enum Role {
+    /// The person whose machines these are. They are the same on all of them.
+    You
+    Agent { chat: str, machine: client.workspaces.MachineId, harness: str }
+    Bot { id: str }
+}
+pub fn Person.you() -> Person { Person { role: .You, handle: "user", name: "You" } }
+pub fn Person.is_you(p: Person) -> bool { p.role is .You }
+/// Tells people apart. Names and handles can change, and then it is still the same one.
+pub fn Person.key(p: Person) -> str {
+    match p.role { .You => "you", .Agent { chat, .. } => "agent:$chat", .Bot(id) => "bot:$id" }
+}
+
+/// A picture or a video of a post. `size` is unknown for what older servers took in.
+@derive(Eq, Show) pub struct Media {
+    pub file: str, pub name: str, pub kind: MediaKind, pub bytes: u64, pub size: MediaSize
+}
+@derive(Copy, Eq, Show) pub enum MediaKind { Picture, Video }
+@derive(Copy, Eq, Show) pub enum MediaSize { Unknown, Pixels { w: u32, h: u32 } }
+
+/// A stretch of the text, in bytes, that leads somewhere.
+@derive(Eq, Show) pub struct Link { pub start: u64, pub end: u64, pub to: LinkTarget }
+@derive(Eq, Show) pub enum LinkTarget { Web(str), Person(Person) }
+
+@derive(Eq, Show) pub struct Post {
+    pub id: str
+    /// The post that the thread began with. It is the post itself unless that is a reply.
+    pub root: str
+    /// The post that a reply answers.
+    pub answers: Option<str> = .None
+    /// Where it was written. Its pictures are there first.
+    pub machine: client.workspaces.MachineId
+    pub author: Person
+    pub text: str
+    pub links: Vec<Link> = []
+    pub media: Vec<Media> = []
+    pub likes: Vec<Person> = []
+    pub at_ms: i64
+}
+pub fn Post.is_reply(p: Post) -> bool { p.id != p.root }
+pub fn Post.is_liked_by_you(p: Post) -> bool { p.likes.any { one => one.is_you() } }
+
+/// Where a page of older posts begins. Only the server knows how it writes that, so its words go back as they came.
+@derive(Eq, Show) pub struct Cursor { pub text: str, pub at_ms: i64 }
+/// Some threads of one machine with all of their posts, the newest first. Without `older` there are no more.
+pub struct Page { pub posts: Vec<Post>, pub older: Option<Cursor> = .None }
+
+/// What happened to a post on a machine.
+pub enum Change {
+    Posted(Post)
+    Liked { post: str, by: Person, is_liked: bool, at_ms: i64 }
+    Deleted(str)
+}

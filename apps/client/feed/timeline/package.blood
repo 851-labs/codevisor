@@ -1,0 +1,8 @@
+/// Model: the posts of all machines as one timeline, how much of it is here, and what of it was read.
+Package {
+    name: "client.feed.timeline"
+    caps: []
+    deps: [
+        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "client.feed.posts" }
+    ]
+}

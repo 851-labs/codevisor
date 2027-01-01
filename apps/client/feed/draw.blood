@@ -1,0 +1,138 @@
+/// Draws the page: the column of posts, what lies over it, and what stands there when there is nothing.
+namespace client.feed
+
+/// Before the first post and after the last one.
+priv const TOP_MARGIN: f32 = 4.0
+priv const BOTTOM_MARGIN: f32 = 24.0
+
+/// The page, under a bar that is `bar` tall.
+pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let under = ui.Rect.new(0.0, bar, size.w, std.num.max(size.h - bar, 1.0))
+    if s.shows_thread() && s.list().rows.is_empty() {
+        let gone = kit.EmptyState {
+            symbol: client.icons.Icon.Feed.symbol(), title: "This Post Was Deleted", action: "Back to Feed"
+        }
+        kit.place(mut v, "gone", under) { mut v => kit.empty_state(mut v, "page", gone, p, .Some(.Back), .None) }
+    } else if !s.shows_thread() && s.timeline.emptiness() is .Some(why) {
+        kit.place(mut v, "empty", under) { mut v => s.draw_empty(why, ui.Size { w: under.w, h: under.h }, p, mut v) }
+    } else {
+        s.draw_column(s.list(), size, bar, p, mut v)
+        if !s.shows_thread() { s.draw_waiting(size, bar, p, mut v) }
+    }
+    kit.toast_layer_in(mut v, "toasts", s.toasts, size, p) { m => .Toast(m) }
+    kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+}
+
+priv fn State.draw_column(s: State, l: List, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let room = column.Room {
+        w: size.w, h: size.h, bar, above: bar + TOP_MARGIN, below: BOTTOM_MARGIN
+        is_motion_reduced: p.reduce_motion || !(v.springs.pref is .Full)
+    }
+    let o = l.column.open(mut v, room, { move m => .Column(move m) })
+    let has_keyboard = p.is_key && v.is_focused(l.column.focus_id())
+    for i in o.first..o.end {
+        if s.post_in_row(i) is .Some(_) {
+            s.draw_post(l, mut o, i, has_keyboard, p, mut v)
+            continue
+        }
+        let h = row_height(l.rows[i], p)
+        let g = l.column.open_item(mut v, mut o, i, h)
+        let is_current = has_keyboard && l.at == .Some(l.column.key_at(i))
+        s.draw_line(l.rows[i], l.column.key_at(i), ui.Size { w: size.w, h }, is_current, p, mut v)
+        v.end(move g)
+    }
+    for i in l.column.near(o) {
+        let h = row_height(l.rows[i], p)
+        if s.view_of(l, i) is .Some(one) {
+            let laid = post.lay_out(mut v, one, s.text_tools, size.w, p)
+            h = laid.h
+            laid.recycle(mut v)
+        }
+        l.column.note(mut o, i, h)
+    }
+    l.column.close(mut v, move o, if s.shows_thread() { "Thread" } else { "Posts" }, p, { move m => .Column(move m) }, {
+        move e => s.reply_to_key(e)
+    })
+}
+/// What a post shows in its row.
+priv fn State.view_of(s: State, l: List, i: u64) -> Option<post.PostView> {
+    let .Post { thread, entry, line, has_rule } = l.rows[i] else { return .None }
+    let one = s.timeline.at(thread)
+    let post: view posts.Post = one.entries[entry].post
+    let above: Option<Row> = if i > 0 { .Some(l.rows[i - 1]) } else { .None }
+    .Some(post.PostView {
+        post, text: s.text_of(post_key(post.id)) ?? return .None, line, has_rule
+        answers: answered(s.timeline, one, entry, above), age: s.clock.age(post.at_ms)
+        replies: if entry == 0 { one.entries.len() - 1 } else { 0 }
+    })
+}
+priv fn State.draw_post(
+    s: State, l: List, mut o: column.OpenColumn, i: u64, has_keyboard: bool, p: kit.Palette
+    mut v: ui.View<Msg>
+) {
+    let key = l.column.key_at(i)
+    let .Some(one) = s.view_of(l, i) else { return }
+    let laid = post.lay_out(mut v, one, s.text_tools, p_width(l), p)
+    let selected: Option<post.Selected> = .None
+    if s.chosen is .Some(c) && c.key == key && c.selection.bytes(0) is .Some((from, to)) {
+        selected = .Some(post.Selected { from, to, has_keyboard })
+    }
+    let is_pressed = s.press is .Opening { key: pressed, .. } && pressed == key
+    let has_ring = has_keyboard && l.at == .Some(key)
+    let look = post.Look {
+        ground: if is_pressed { .Pressed } else if has_ring { .Ring } else { .Plain }, selected
+        hovered_link: if s.hovered_link is .Some((row, link)) && row == key { .Some(link) } else { .None }
+        written: s.clock.written(one.post.at_ms)
+    }
+    let g = l.column.open_item(mut v, mut o, i, laid.h)
+    let fade: f32 = if s.errands.is_deleting(one.post.id) { 0.4 } else { 1.0 }
+    let faded = v.open_stack("post", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: fade }) })
+    laid.draw(mut v, one, look, s.text_tools, s.tips, p) { move action => .Post(key, move action) }
+    v.end(move faded)
+    v.end(move g)
+    s.hear_pointer(l, i, one, laid, mut v)
+    laid.recycle(mut v)
+}
+priv fn p_width(l: List) -> f32 { l.column.room().w }
+
+/// What the pointer does on the post that was just drawn.
+priv fn State.hear_pointer(
+    s: State, l: List, i: u64, one: post.PostView, laid: post.PostLayout, mut v: ui.View<Msg>
+) {
+    let key = l.column.key_at(i)
+    let hit: Option<(u32, kit.markdown.HoverTarget)> = .None
+    // Only the post under the pointer has to find out what is there.
+    if v.input_request is .Some(asked) && asked.key == l.column.item_id(v, i).bits {
+        let (x, y) = (asked.event.x, asked.event.y)
+        let is_held = s.press is .Down { key: held, .. } | .Selecting(held) && held == key
+        if is_held || laid.is_beside_text(x, y) { hit = laid.hit(mut v, one.text, x, y) }
+    }
+    v.on_input { move e => s.reply_to_pointer(key, e, hit) }
+    v.skip_tab()
+    v.keep_focus()
+}
+priv fn State.reply_to_pointer(
+    s: State, key: u64, e: ui.InputEvent, hit: Option<(u32, kit.markdown.HoverTarget)>
+) -> ui.Reply<Msg> {
+    let byte: Option<u32> = if hit is .Some((at, _)) { .Some(at) } else { .None }
+    let link: Option<u32> = if hit is .Some((_, .Link(i))) { .Some(i) } else { .None }
+    match e.kind {
+        .Down { button, clicks } => {
+            if kit.opens_menu(button, e.mods) { return .Menu(.Menu { key, link }) }
+            if !(button is .Left) { return .Pass }
+            .Send(.Pointer(.Press { key, byte, clicks, extends: e.mods.shift, x: e.x, y: e.y }))
+        }
+        .Move => {
+            if s.press is .Down { key: held, .. } | .Selecting(held) && held == key {
+                let .Some(at) = byte else { return .Take }
+                return .Send(.Pointer(.Drag { byte: at, x: e.x, y: e.y }))
+            }
+            let over: Option<(u64, u32)> = if link is .Some(i) { .Some((key, i)) } else { .None }
+            if over == s.hovered_link { .Take } else { .Send(.Pointer(.Hover(over))) }
+        }
+        .Up { .. } => .Send(.Pointer(.Release { link }))
+        .Cancel => .Send(.Pointer(.Cancel))
+        .Leave => if s.hovered_link is .Some((row, _)) && row == key { .Send(.Pointer(.Hover(.None))) } else { .Pass }
+        _ => .Pass
+    }
+}

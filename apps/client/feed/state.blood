@@ -1,0 +1,209 @@
+/// The feed as the window keeps it. It hears of every post all the time, also while another page shows.
+namespace client.feed
+
+pub enum Msg {
+    Column(column.Msg)
+    Key(ui.KeyIn), Letter(str)
+    /// Somebody came here with a key, so the posts get the keyboard.
+    TakeKeyboard
+    /// Something pressed in a post, by the key of its row.
+    Post(u64, post.Action)
+    Pointer(Pointer)
+    /// The press on some words wasn't the first of two.
+    OpenPressed(u64)
+    Menu { key: u64, link: Option<u32> }
+    CopyText(u64), CopySelection, SelectAll, CopyAddress(str)
+    ShowThread(u64), Back, ShowLatest, Retry
+    AskToDelete(u64), Delete(str)
+    /// What the machines answered, and what was just asked.
+    News(Vec<posts.FeedEvent>), Asked(Vec<timeline.Asked>), Sent(Vec<(Errand, core.RequestId)>)
+    /// The browser was asked to show a page, and whether it did.
+    PageAsked(core.RequestId), PageAnswered(client.links.Answer)
+    Clock(posts.WallClock)
+    /// An age that shows is another one now. Only the last clock that was set counts.
+    Tick(u64)
+    Toast(kit.ToastMsg), Tip(kit.TooltipMsg)
+}
+/// What others have to do.
+@derive(Eq, Show) pub enum Out {
+    OpenChat { machine: client.workspaces.MachineId, chat: str }
+}
+
+/// Something that shows in the column. A thread is named by its first post.
+@derive(Eq, Show) enum Place { Timeline, Thread(str) }
+struct Page { place: Place, list: List }
+
+/// Whether the timeline may move. Somebody who reads gets nothing new before they ask for it.
+@derive(Copy, Eq, Show) enum Reading { Latest, Since(i64) }
+
+/// Whether the page shows in the window.
+@derive(Copy, Eq) enum Presence {
+    Away, Shown
+    /// It shows, and gets the keyboard as soon as it is drawn.
+    Arriving
+}
+
+/// A web page that the person wants to see in their browser.
+@derive(Eq) enum WebPage { None, Wanted(str), Opening(core.RequestId, str) }
+
+/// Whether the time is known well enough for the ages that show.
+@derive(Copy, Eq) enum ClockState { Wanted, Running(u64) }
+
+pub struct State {
+    // Independent: words stay selected while the pointer is on a link of another post.
+    priv timeline: timeline.Timeline = timeline.Timeline.new()
+    /// The timeline, and what was opened from it. The last one shows.
+    priv pages: Vec<Page> = [Page { place: .Timeline, list: List {} }]
+    priv presence: Presence = .Away
+    priv reading: Reading = .Latest
+    /// The words of the posts that are in the rows, by `text_key`.
+    priv texts: std.BTreeMap<u64, post.PostText> = std.BTreeMap.new()
+    priv text_tools: post.TextTools = post.TextTools.new()
+    priv press: Press = .None
+    /// The words of one post that are selected.
+    priv chosen: Option<Chosen> = .None
+    /// The link under the pointer, and the row that it is in.
+    priv hovered_link: Option<(u64, u32)> = .None
+    priv web_page: WebPage = .None
+    priv errands: Errands = Errands {}
+    priv clock: posts.WallClock = posts.WallClock {}
+    priv clock_read_ns: u64 = 0
+    priv clock_state: ClockState = .Wanted
+    /// Counts what runs out, so that only the last of each kind counts.
+    priv serial: u64 = 0
+    priv toasts: kit.ToastState = kit.ToastState.new()
+    priv tips: kit.TooltipState = kit.TooltipState.new()
+}
+/// Everything up to `read_until_ms` was read before.
+pub fn State.new(read_until_ms: i64 = 0) -> State {
+    let s = State {}
+    s.timeline.set_seen(read_until_ms)
+    s
+}
+
+/// For the sidebar.
+pub fn State.unread_count(s: State) -> u64 { s.timeline.unread_count() }
+pub fn State.shows_thread(s: State) -> bool { s.place() is .Thread(_) }
+/// What the page is called in the bar over it. A thread says itself what it is.
+pub fn State.title(s: State) -> str { if s.shows_thread() { "" } else { "Feed" } }
+
+fn State.is_open(s: State) -> bool { !(s.presence is .Away) }
+/// The page comes to the window.
+pub fn State.open(mut s: State, now: u64) {
+    if s.is_open() { return }
+    s.presence = .Shown
+    s.clock_state = .Wanted
+    s.settle(now)
+}
+/// Another page shows. The feed stays where it is, for when somebody comes back.
+pub fn State.leave(mut s: State) {
+    if !s.is_open() { return }
+    s.presence = .Away
+    s.press = .None
+    s.timeline.leave()
+}
+/// What gets the keyboard when the page does.
+pub fn State.focus_id(s: State) -> ui.Id { s.list().column.focus_id() }
+
+/// The machines there are, after something about them changed.
+pub fn State.set_machines(mut s: State, machines: Vec<client.workspaces.Machine>, now: u64) {
+    s.timeline.set_machines(machines)
+    s.arrange(now)
+    s.settle(now)
+}
+/// Events of a machine got lost.
+pub fn State.refresh(mut s: State, machine: client.workspaces.MachineId) { s.timeline.refresh(machine) }
+/// Something happened to a post on a machine.
+pub fn State.hear(
+    mut s: State, change: posts.Change, from: client.workspaces.MachineId, now: u64
+) {
+    s.timeline.apply(change, from)
+    // A new post is from now.
+    if change is .Posted(_) { s.clock_state = .Wanted }
+    s.arrange(now)
+    s.settle(now)
+}
+
+/// The page that shows, by its place among the pages.
+fn State.top(s: State) -> u64 { s.pages.len() - 1 }
+fn State.place(s: State) -> view Place { s.pages[s.top()].place }
+fn State.list(s: State) -> view List { s.pages[s.top()].list }
+fn State.since(s: State) -> Option<i64> { if s.reading is .Since(ms) { .Some(ms) } else { .None } }
+/// The post in a row of what shows.
+fn State.post_in_row(s: State, i: u64) -> Option<view posts.Post> {
+    if i >= s.list().rows.len() { return .None }
+    let .Post { thread, entry, .. } = s.list().rows[i] else { return .None }
+    .Some(s.timeline.post_at(thread, entry))
+}
+fn State.post_with_key(s: State, key: u64) -> Option<view posts.Post> {
+    let i = s.list().column.index_of(key) ?? return .None
+    s.post_in_row(i)
+}
+priv fn text_key(post: u64, extent: post.Extent) -> u64 {
+    if extent is .Whole { post } else { std.hash.mix64(post ^ 1) }
+}
+/// The words of a post as the page shows them.
+fn State.text_of(s: State, post: u64) -> Option<view post.PostText> {
+    s.texts.get_view(text_key(post, s.extent()))
+}
+priv fn State.extent(s: State) -> post.Extent { if s.shows_thread() { .Whole } else { .Excerpt } }
+
+/// Makes the rows again. Everything that changes the timeline ends with this, because rows count its threads.
+fn State.arrange(mut s: State, now: u64) {
+    for i in 0..s.pages.len() {
+        let (made, extent) = match s.pages[i].place {
+            .Timeline => (timeline_rows(s.timeline, s.since()), post.Extent.Excerpt)
+            .Thread(root) => (thread_rows(s.timeline, root), post.Extent.Whole)
+        }
+        s.prepare_texts(made.rows, extent)
+        s.pages[i].list.column.set_items(made.items, now)
+        s.pages[i].list.rows = made.rows.clone()
+    }
+}
+/// A post never changes its words, so they are made once.
+priv fn State.prepare_texts(mut s: State, rows: Vec<Row>, extent: post.Extent) {
+    for row in rows {
+        let .Post { thread, entry, .. } = row else { continue }
+        let one: view posts.Post = s.timeline.post_at(thread, entry)
+        let key = text_key(post_key(one.id), extent)
+        if !s.texts.contains(key) { s.texts.insert(key, post.PostText.new(one, extent)) }
+    }
+}
+
+/// Whether somebody is in the middle of something that new posts would take away from under them.
+priv fn State.is_reading(s: State) -> bool {
+    s.shows_thread() || !s.list().column.is_at_top() || s.list().at is .Some(_) || s.chosen is .Some(_)
+        || !(s.press is .None)
+}
+/// After anything happened: holds the timeline while somebody reads, and lets it go on when they are back at its top.
+/// What shows then has been seen.
+fn State.settle(mut s: State, now: u64) {
+    let is_reading = s.is_open() && s.is_reading()
+    if is_reading && s.reading is .Latest { s.reading = .Since(s.timeline.newest_ms()) }
+    if !is_reading && !(s.reading is .Latest) {
+        s.reading = .Latest
+        s.arrange(now)
+    }
+    if !s.is_open() { return }
+    if s.place() is .Thread(root) { s.timeline.see_thread(root.clone()) }
+    // The line over what was read before comes with it.
+    if s.reading is .Latest && s.timeline.see() { s.arrange(now) }
+}
+
+/// Once in each turn of the window's loop, also while another page shows: the sidebar counts what is new.
+pub fn State.ask(s: State) -> Vec<Msg> needs { posts.FeedService, posts.LocalTime, client.links.Browser } {
+    let out: Vec<Msg> = []
+    if s.clock_state is .Wanted { out.push(.Clock(posts.LocalTime.clock())) }
+    let asked = s.timeline.ask()
+    if !asked.is_empty() { out.push(.Asked(move asked)) }
+    let sent = s.errands.ask()
+    if !sent.is_empty() { out.push(.Sent(move sent)) }
+    if s.web_page is .Wanted(address) { out.push(.PageAsked(client.links.Browser.open(address))) }
+    let events = posts.FeedService.take_events()
+    if !events.is_empty() { out.push(.News(move events)) }
+    out
+}
+/// Whether an answer of the browser is for the feed. Chats open pages too.
+pub fn State.awaits_page(s: State, answer: client.links.Answer) -> bool {
+    s.web_page is .Opening(id, _) && id == answer.id()
+}

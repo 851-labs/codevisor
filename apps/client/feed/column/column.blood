@@ -1,0 +1,187 @@
+/// A column of things that are as tall as what is in them, of which only those in sight are drawn. What somebody reads
+/// stays where it is when something above it comes, goes or turns out taller than it was thought to be.
+namespace client.feed.column
+
+/// One thing in it. `key` tells it from all others for as long as it exists, and `guess` is how tall it may be, until
+/// it is drawn.
+@derive(Copy) pub struct Item { pub key: u64, pub guess: f32 }
+
+/// The place that the column has. `bar` is how much of its top lies under a bar. `above`, with the bar in it, is free
+/// before the first item, and `below` after the last one.
+@derive(Copy, Eq) pub struct Room {
+    pub w: f32
+    pub h: f32
+    pub bar: f32 = 0.0
+    pub above: f32 = 0.0
+    pub below: f32 = 0.0
+    pub is_motion_reduced: bool = false
+}
+/// What stays in its place when heights change.
+@derive(Copy, Eq) enum Hold {
+    /// The first item in sight.
+    Reading
+    /// The end, until somebody scrolls.
+    End
+    /// The item with this key comes into sight, until somebody scrolls. For one whose place isn't known well yet.
+    Item(u64)
+    /// The same for the end of the item that is the last one now.
+    EndOf(u64)
+}
+/// How tall something came out in a column of this width.
+@derive(Copy) struct Measure { h: f32, w: f32 }
+
+pub struct Column {
+    priv scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
+    priv room: Room = Room { w: 0.0, h: 0.0 }
+    priv keys: Vec<u64> = []
+    /// The top of every item, and the bottom of the last.
+    priv tops: Vec<f32> = [0.0]
+    priv measures: Map<u64, Measure> = Map.new()
+    priv hold: Hold = .Reading
+    /// What has the keyboard when the column does.
+    priv focus: ui.Id = ui.Id.none()
+}
+pub enum Msg {
+    Scroll(kit.scroll.ScrollMsg)
+    /// Draw saw a new size, or another place in the window.
+    Sized(Room, ui.Id)
+    /// What was laid out for the first time, or came out another height.
+    Measured(Vec<Height>)
+}
+/// Item `index`, if it still has this key, is `h` tall.
+@derive(Copy) pub struct Height { priv index: u64, priv key: u64, priv h: f32 }
+
+pub fn Column.new() -> Column { Column {} }
+pub fn Column.count(c: Column) -> u64 { c.keys.len() }
+pub fn Column.room(c: Column) -> Room { c.room }
+/// Where item `i` is in the column's box.
+pub fn Column.top(c: Column, i: u64, now: u64) -> f32 { c.tops[i] - c.scroll.offset(now) }
+pub fn Column.is_at_top(c: Column) -> bool { c.scroll.target() < 1.0 }
+pub fn Column.is_at_end(c: Column) -> bool { c.scroll.target() > c.scroll.max_offset() - 1.0 }
+/// The first and the last item that show, when there are any.
+pub fn Column.in_sight(c: Column, now: u64) -> Option<(u64, u64)> {
+    if c.keys.is_empty() || c.room.h <= 0.0 { return .None }
+    let top = c.scroll.offset(now)
+    .Some((c.item_at(top + 1.0), c.item_at(top + c.room.h - c.room.below - 1.0)))
+}
+/// How much is left to see after what shows.
+pub fn Column.left_below(c: Column) -> f32 { c.scroll.max_offset() - c.scroll.target() }
+
+/// The item at `y` of the content, the first one above them and the last one below.
+fn Column.item_at(c: Column, y: f32) -> u64 {
+    std.slice.partition_point(c.tops[0..c.keys.len()], { top => top <= y }).saturating_sub(1)
+}
+priv fn Column.height_of(c: Column, item: Item) -> f32 {
+    let m = c.measures.get(item.key) ?? return item.guess
+    m.h
+}
+/// Whether item `i` was laid out as wide as the column is, and came out this tall.
+fn Column.is_known(c: Column, i: u64) -> Option<f32> {
+    let m = c.measures.get(c.keys[i]) ?? return .None
+    if m.w == c.room.w { .Some(m.h) } else { .None }
+}
+
+/// Other items. The first one in sight that is still there stays where it is, or the end if somebody is there. Whoever
+/// is at the top sees what comes there slide in.
+pub fn Column.set_items(mut c: Column, items: [Item], now: u64) {
+    let anchor: Option<(u64, f32)> = .None
+    if c.in_sight(now) is .Some((first, last)) {
+        for i in first..std.num.min(last + 2, c.keys.len()) {
+            let key = c.keys[i]
+            if items.find_index({ one => one.key == key }) is .Some(to) {
+                anchor = .Some((to, c.tops[i]))
+                break
+            }
+        }
+    }
+    c.keys = [one.key for one in items]
+    let y = c.room.above
+    let tops = Vec.with_capacity<f32>(items.len() + 1)
+    tops.push(y)
+    for one in items {
+        y += c.height_of(one)
+        tops.push(y)
+    }
+    c.tops = move tops
+    c.scroll.content_len = y + c.room.below
+    if c.hold is .End { return c.go_to(c.scroll.max_offset(), now) }
+    if anchor is .Some((to, was)) { c.make_room(c.tops[to] - was, now) }
+    c.keep_hold()
+}
+/// What is above the items in sight grew by `by`. They stay, unless the column was at its top: it goes back there.
+priv fn Column.make_room(mut c: Column, by: f32, now: u64) {
+    let was_at_top = c.is_at_top()
+    c.scroll.shift_by(by)
+    if was_at_top && !c.is_at_top() { c.go_to(0.0, now) }
+}
+/// Goes on to what it holds after sizes changed.
+priv fn Column.keep_hold(mut c: Column) {
+    match c.hold {
+        .End => c.scroll.jump_to(c.scroll.max_offset())
+        .Item(key) => if c.index_of(key) is .Some(i) { c.scroll.jump_to(c.offset_to_reveal(i, 0.0)) }
+        .EndOf(key) => if c.index_of(key) is .Some(i) { c.scroll.jump_to(c.tops[i + 1] + c.room.below - c.room.h) }
+        .Reading => c.clamp()
+    }
+}
+pub fn Column.index_of(c: Column, key: u64) -> Option<u64> { c.keys.find_index({ one => one == key }) }
+pub fn Column.key_at(c: Column, i: u64) -> u64 { c.keys[i] }
+/// What takes the keyboard, for `cmds.focus`.
+pub fn Column.focus_id(c: Column) -> ui.Id { c.focus }
+/// A shorter column can't stay where the longer one was.
+priv fn Column.clamp(mut c: Column) {
+    if c.room.h > 0.0 && c.scroll.unbounded_target() > c.scroll.max_offset() && c.is_resting() {
+        c.scroll.jump_to(c.scroll.max_offset())
+    }
+}
+priv fn Column.is_resting(c: Column) -> bool { c.scroll.is_at_rest(std.u64.MAX) }
+
+pub fn Column.on(mut c: Column, move m: Msg, now: u64) {
+    match move m {
+        .Scroll(m) => {
+            c.scroll.on(m, now)
+            if m.is_by_person() { c.hold = .Reading }
+        }
+        .Sized(room, focus) => {
+            let by = room.above - c.room.above
+            c.focus = focus
+            c.room = room
+            for i in 0..c.tops.len() { c.tops[i] += by }
+            c.scroll.viewport_len = room.h
+            c.scroll.content_len = c.tops[c.keys.len()] + room.below
+            c.keep_hold()
+        }
+        .Measured(all) => c.take_heights(all, now)
+    }
+}
+priv fn Column.take_heights(mut c: Column, all: Vec<Height>, now: u64) {
+    let offset = c.scroll.offset(now)
+    let above: f32 = 0.0
+    let first = c.keys.len()
+    let heights: Vec<(u64, f32)> = []
+    for one in all {
+        if one.index >= c.keys.len() || c.keys[one.index] != one.key { continue }
+        let (top, bottom) = (c.tops[one.index], c.tops[one.index + 1])
+        // What comes into sight from above for the first time grows upward, and what was there already downward.
+        let is_above = bottom <= offset || top < offset && c.is_known(one.index) is .None
+        if is_above { above += one.h - (bottom - top) }
+        let _ = c.measures.insert(one.key, Measure { h: one.h, w: c.room.w })
+        heights.push((one.index, one.h))
+        first = std.num.min(first, one.index)
+    }
+    let shift: f32 = 0.0
+    let next: u64 = 0
+    heights.sort_by { a, b => a.0.cmp(b.0) }
+    for i in first..c.keys.len() {
+        let bottom = c.tops[i + 1] + shift
+        if next < heights.len() && heights[next].0 == i {
+            let by = heights[next].1 - (bottom - c.tops[i])
+            bottom += by
+            shift += by
+            next += 1
+        }
+        c.tops[i + 1] = bottom
+    }
+    c.scroll.content_len = c.tops[c.keys.len()] + c.room.below
+    if c.hold is .Reading && above != 0.0 { c.make_room(above, now) }
+    c.keep_hold()
+}

@@ -1,0 +1,49 @@
+/// The feed asks a server, which is made up here.
+namespace client.feed.live
+
+priv layer OnlyLaptop: client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        if machine.text != "laptop" { return .Err(.Unreachable { reason: "It’s asleep" }) }
+        .Ok(api.Address { url: "http://laptop" })
+    }
+}
+priv const POST: str = r#"{"id":"a","rootId":"a","machineId":"laptop","author":{"kind":"user","handle":"user","name":"You"},"text":"Hi","mentions":[],"media":[],"likes":[],"createdAt":"2026-06-11T12:00:00.000Z"}"#
+
+priv fn words(e: client.feed.posts.FeedEvent) -> str {
+    match e {
+        .Loaded(id, .Ok(page)) | .LoadedThread(id, .Ok(page)) => "${id.number} has ${page.posts[0].text}"
+        .Liked(id, .Ok(_)) | .Deleted(id, .Ok(_)) => "${id.number} done"
+        .Loaded(id, .Err(why)) | .LoadedThread(id, .Err(why)) | .Liked(id, .Err(why)) | .Deleted(id, .Err(why)) => {
+            "${id.number} failed: ${why.message()}"
+        }
+    }
+}
+@tag("live") test "what the feed asks goes to the server of its machine, and each question has an answer" {
+    let (line, worker_end) = client.calls.Line.open<Question, client.feed.posts.FeedEvent>()
+    let shared = std.sync.Mutex.new(move line)
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyLaptop, api.testing.FakeServer, LiveFeed(shared)
+    } {
+        let thread = "{\"rootId\":\"a\",\"bumpedAt\":\"2026-06-11T12:00:00.000Z\",\"posts\":[$POST]}"
+        api.testing.Server.answer(.Get, "/v1/feed", "{\"threads\":[$thread]}")
+        api.testing.Server.answer(.Get, "/v1/feed/posts/a", thread)
+        api.testing.Server.answer(.Put, "/v1/feed/posts/a/like", POST)
+        api.testing.Server.fail_with(.Delete, "/v1/feed/posts/a", .Refused { status: 404, message: "It’s gone" })
+        let laptop = client.workspaces.MachineId { text: "laptop" }
+        scope {
+            let work = fork { client.calls.run_worker<Question, client.feed.posts.FeedEvent>(worker_end) }
+            let _ = client.feed.posts.FeedService.load(laptop, .None)
+            let _ = client.feed.posts.FeedService.load_thread(laptop, "a")
+            let _ = client.feed.posts.FeedService.like(laptop, "a", true)
+            let _ = client.feed.posts.FeedService.delete(laptop, "a")
+            let _ = client.feed.posts.FeedService.load(client.workspaces.MachineId { text: "studio" }, .None)
+            let deadline = worker.now_ms() + 5000
+            assert shared.with({ mut l => l.flush(deadline) })
+            let said = [words(e) for e in client.feed.posts.FeedService.take_events()]
+            said.sort()
+            assert said == ["1 has Hi", "2 has Hi", "3 done", "4 failed: It’s gone", "5 failed: It’s asleep"]
+            std.tasks.Task.cancel(move work)
+        }
+    }
+    client.calls.Line.close(std.sync.Mutex.into_inner(move shared), move worker_end)
+}
