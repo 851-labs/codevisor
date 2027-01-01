@@ -152,15 +152,8 @@ priv fn add_step(
         )
     }
     if step.patch is .Some(patch) {
-        let first = doc.blocks.len()
         if !step.title.is_empty() { lines[me].edits = .Some(edit_count(patch)) }
-        let code = kit.markdown.Doc.code_file("changes.diff", patch)
-        code.blocks[0].kind = .ToolOutput
-        doc.add(move code)
-        lines.push(Line {
-            title: "", children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
-            first_block: first, blocks_end: first + 1
-        })
+        add_patch(mut lines, mut doc, patch, child)
     }
     if !step.images.is_empty() {
         let id: Option<RowId> = match step.id { .Some(id) => .Some(id.image_strip_id()), .None => .None }

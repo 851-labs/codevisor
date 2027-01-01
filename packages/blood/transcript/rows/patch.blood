@@ -79,3 +79,38 @@ test "patch totals omit the path and context and span files" {
     assert edit_count("-notes\n x+y\n-before\n+after\nnext\n+more\n -context") == EditCount { added: 2, removed: 1 }
     assert edit_count("") == EditCount {}
 }
+
+/// Each unprefixed line starts a new file. Give every file its own language, totals and line numbering.
+fn add_patch(mut lines: Vec<Line>, mut doc: kit.markdown.Doc, patch: str, child: bool) {
+    let start: u64 = 0
+    while start < patch.len() {
+        let path = start
+        while path < patch.len() && patch.byte(path) != '\n' { path += 1 }
+        let end = path
+        while end + 1 < patch.len() && patch.byte(end + 1) is ' ' | '+' | '-' {
+            end += 1
+            while end < patch.len() && patch.byte(end) != '\n' { end += 1 }
+        }
+        let file = patch[start..end].clone()
+        let code = kit.markdown.Doc.code_file(patch[start..path].clone(), file)
+        code.blocks[0].kind = .ToolOutput
+        let first = doc.blocks.len()
+        doc.add(move code)
+        lines.push(Line {
+            title: "", children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
+            first_block: first, blocks_end: first + 1, edits: .Some(edit_count(file))
+        })
+        start = end + 1
+    }
+}
+
+test "two edited files keep separate totals, coloured code and one copyable patch" {
+    let patch = "src/cache.ts\n-const n = 1\n+const n = 2\nlib/math.py\n+return 5"
+    let doc = kit.markdown.Doc {}
+    let lines: Vec<Line> = []
+    add_patch(mut lines, mut doc, patch, true)
+    assert doc.text == patch && lines.len() == 2 && doc.blocks.len() == 2
+    assert lines[0].edits == .Some(EditCount { added: 1, removed: 1 })
+    assert lines[1].edits == .Some(EditCount { added: 1 })
+    assert doc.pieces[0].spans.len() > 1 && doc.pieces[1].spans.len() > 1
+}

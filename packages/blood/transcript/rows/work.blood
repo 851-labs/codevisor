@@ -105,7 +105,16 @@ priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Lin
             at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
         })
     }
-    if line.output_style is .Patch { paint_patch(mut v, g, r, first, top, gutter) }
+    if line.output_style is .Patch {
+        paint_patch(mut v, g, r, first, top, gutter)
+        if line.edits is .Some(edits) && first.visible_lines > 0 {
+            let end = r.x + first.x + first.w
+            let start = end - 72.0
+            if r.x + first.x + first.text.lines[0].w < start {
+                let _ = edits.draw(mut v, g.p, start, top + 3.0 + first.baseline, end)
+            }
+        }
+    }
     let a = g.text_drawing(r)
     for k in spot.first_body..spot.bodies_end {
         let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]
@@ -147,7 +156,9 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     let w = g.plan.page_size.column - inset
     let has = !(line.placement is .Header) && (line.opens_message || line.children_end > spot.line + 1)
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
-    if !line.symbol.is_none() {
+    let group = line.placement is .Entry && line.children_end > spot.line + 1
+        && r.row.lines[spot.line + 1].is_in_group && !r.row.lines[spot.line + 1].is_text()
+    if !group && !line.symbol.is_none() {
         // Its image starts before the column. What shows of it doesn't.
         kit.Glyph {
             symbol: line.symbol, color: ink
@@ -171,7 +182,8 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
         let arrow_space: f32 = 13.0
         let arrow = std.num.min(w - arrow_space, end + 7.5)
         let progress: f32 = if line.opens_message && line.open { 1.0 } else { spot.open_progress }
-        look.draw(mut v, progress, ink, arrow, spot.h / 2.0 - 6.0)
+        if group { Chevron.Leading.draw(mut v, progress, ink, 2.0, spot.h / 2.0 - 6.0) }
+        else { look.draw(mut v, progress, ink, arrow, spot.h / 2.0 - 6.0) }
         if lit { draw_focus_ring(mut v, g, arrow + arrow_space, spot.h) }
         kit.set_accessibility_label(mut v, line.title)
     }
