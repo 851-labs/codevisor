@@ -21,6 +21,7 @@ export interface RunningBuild {
   readonly cores: number
   readonly startedAt: number
   readonly gigabytes?: number
+  readonly work?: string
   readonly pid?: number
 }
 
@@ -63,6 +64,11 @@ export function joinLine(folder: string): Place {
       closeSync(file)
     }
   }
+}
+
+export function hasWaiting(folder: string): boolean {
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  return readdirSync(folder).some((name) => isWaiting(join(folder, name)))
 }
 
 export function lookAtSlots(folder: string, count: number): Slots {

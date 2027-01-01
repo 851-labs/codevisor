@@ -47,6 +47,9 @@ node dev.mjs check .
 node dev.mjs test server.journal
 ```
 
+[What each of these costs in a fresh worktree](../../packages/blood/docs/TOOLS.md#many-worktrees-on-one-mac)
+has been measured. Build only the program you need, and check after each change.
+
 Development builds come from Blood's `--dev` mode. They start faster and trap with a file and line.
 
 ### Trial servers

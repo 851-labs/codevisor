@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { describe, onTestFinished, test, vi } from "vitest"
 
 import { chipDegreesIn, coresIn, freeGigabytesAt, gigabytesIn } from "./cpu-queue-load.ts"
-import { type CoreGrant, type Pace, paceOf, runHeavy, takeCores } from "./cpu-queue.ts"
+import { type CoreGrant, type Pace, paceOf, runHeavy, takeCores, type Work } from "./cpu-queue.ts"
 
 const queueSource = new URL("./cpu-queue.ts", import.meta.url).href
 
@@ -22,7 +22,9 @@ async function queueOf(
   const queue = { folder, load: async () => load }
   const take = (wanted: number, environment = {}, pace: Pace = "long") =>
     takeCores({ wanted, environment, pace, queue, say: () => undefined })
-  return { folder, load, queue, take }
+  const takeWork = (work: Work) =>
+    takeCores({ wanted: 4, work, environment: {}, queue, say: () => undefined })
+  return { folder, load, queue, take, takeWork }
 }
 
 const afterWarmUp = () => later(11_000)
@@ -90,6 +92,81 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
     await Promise.all(waiting)
 
     assert.deepEqual(order, [1, 2, 3])
+  })
+
+  test("a simulator that starts and a Swift build wait for each other", async () => {
+    const { take, takeWork } = await queueOf()
+    const swift = await takeWork("swift")
+    const simulator = takeWork("simulator")
+    assert.equal(await stillWaiting(simulator), true)
+    const nextSwift = takeWork("swift")
+    assert.equal((await take(2, {}, "short")).cores, 2)
+
+    swift.release()
+    const started = await simulator
+    assert.equal(await stillWaiting(nextSwift), true)
+
+    started.release()
+    assert.equal((await nextSwift).cores, 4)
+  })
+
+  test("only one simulator starts at a time, beside a build of another kind", async () => {
+    const { take, takeWork } = await queueOf()
+    await take(4)
+    const first = await takeWork("simulator")
+    const second = takeWork("simulator")
+    assert.equal(await stillWaiting(second), true)
+
+    first.release()
+
+    assert.equal((await second).cores, 4)
+  })
+
+  test("a waiting simulator goes before other builds, unless a Swift build holds it up", async () => {
+    const { take, takeWork } = await queueOf()
+    const running = [await take(4), await take(4)]
+    const build = take(4)
+    const simulator = takeWork("simulator")
+    assert.equal(await stillWaiting(simulator), true)
+    running[0]?.release()
+    const started = await simulator
+    assert.equal(await stillWaiting(build), true)
+    running[1]?.release()
+    await build
+    started.release()
+
+    const swift = await queueOf()
+    await swift.takeWork("swift")
+    const heldUp = swift.takeWork("simulator")
+    assert.equal(await stillWaiting(heldUp), true)
+    assert.equal((await swift.take(4)).cores, 4)
+  })
+
+  test("a simulator doesn't wait longer than ten minutes for a Swift build", async () => {
+    const { takeWork } = await queueOf()
+    await takeWork("swift")
+    later(11 * 60_000)
+
+    assert.equal((await takeWork("simulator")).cores, 4)
+  })
+
+  test("a start that is stopped leaves the line", async () => {
+    const { folder, queue, takeWork } = await queueOf()
+    await takeWork("swift")
+    const stop = new AbortController()
+    const simulator = takeCores({
+      work: "simulator",
+      environment: {},
+      queue,
+      signal: stop.signal,
+      say: () => undefined
+    })
+    assert.equal(await stillWaiting(simulator), true)
+
+    stop.abort()
+
+    await assert.rejects(simulator, { name: "AbortError" })
+    assert.deepEqual(await readdir(join(folder, "waiting-simulator")), [])
   })
 
   test("a build killed while it waits doesn't hold up the others", async () => {

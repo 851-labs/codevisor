@@ -243,7 +243,7 @@ const finishedTestLine =
   /^\S+ Test (?!case )(.+?)(?: with \d+ test cases?)? (?:passed|failed) after [\d.]+ seconds/gm
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await queueThisScript()
+  await queueThisScript({ work: "swift" })
   process.env.TMPDIR = swiftTemporaryFolder()
   const net = spawnSync("node", ["scripts/net-artifact.mjs", "ensure-swift"], {
     cwd: repoRoot,

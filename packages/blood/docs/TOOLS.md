@@ -50,6 +50,28 @@ A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` an
 
 Each worktree has its own `build/`, and all share the compiler and its cache in `~/.codevisor-development/artifacts/blood`. So a second worktree doesn't compile again what the first one has. Everything that compiles asks the repository's queue for cores first (`scripts/heavy.mjs`), four at most, and for memory. A check and the tests of a few packages have cores of their own there, so they hardly wait. Several steps in a row wait once with `node scripts/heavy.mjs sh -c './b check && ./b style'`. The app itself doesn't wait.
 
+What a fresh worktree costs for work on the server, measured on a Mac with 14 cores while other agents were building. The time leaves out the wait in the queue. The cores' time says more than the minutes, which depend on what else runs:
+
+| Step | Time | Time of the cores | Largest process |
+| --- | --- | --- | --- |
+| Create the worktree, with its packages | 52 s | | |
+| `node apps/server-blood/dev.mjs check .`, the first time | 2 min 30 s | 57 s | 0.9 GB |
+| The same with one line changed | 12 s | 4 s | 0.1 GB |
+| `dev.mjs programs`, the first time: all four | 12 min 4 s | 6 min | 2.3 GB |
+| The same with nothing changed | 6 s | 3 s | 0.2 GB |
+| `dev.mjs programs codevisor-server` after one line | 55 s | 35 s | 2.3 GB |
+| `dev.mjs test server.journal`, the first time | 55 s | 25 s | 2.2 GB |
+| The same again | 13 s | 4 s | 0.5 GB |
+
+The worktree takes 0.6 GB of the disk, 0.2 GB of it built programs. `du` says 2.4 GB, because it counts the packages that all worktrees share. The terminal and networking libraries of the server are built once for the whole Mac. The first build of them took 38 minutes, and no worktree after it waits for them.
+
+So work on the server like this:
+
+- Check after each change. It costs next to nothing, and finds most mistakes.
+- Run the tests of the folder you changed, by its name.
+- Build only the program you need: `dev.mjs programs codevisor-server`. All four are for a change that reaches all of them.
+- Keep one worktree for a task until it is done. Nearly all of the cost is in its first check and its first build.
+
 ## Without a window
 
 The app has its normal state, but no window, no Dock icon and no menu bar, and needs no permission. Nothing on the screen changes, and any number can run beside each other.

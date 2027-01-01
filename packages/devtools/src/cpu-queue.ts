@@ -3,7 +3,13 @@ import { homedir } from "node:os"
 import { basename, isAbsolute, join, resolve as resolvePath } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { joinLine, lookAtSlots, type RunningBuild, type Slot } from "./cpu-queue-line.ts"
+import {
+  hasWaiting,
+  joinLine,
+  lookAtSlots,
+  type RunningBuild,
+  type Slot
+} from "./cpu-queue-line.ts"
 import { gigabytesByFamily, type MacLoad, macLoad } from "./cpu-queue-load.ts"
 import { runsSwift, swiftTemporaryFolder } from "./swift-temporary.ts"
 
@@ -15,10 +21,14 @@ export interface CpuQueue {
 
 export type Pace = "short" | "long"
 
+export type Work = "swift" | "simulator" | "other"
+
 export interface CoreRequest {
   readonly wanted?: number
   readonly pace?: Pace
+  readonly work?: Work
   readonly gigabytes?: number
+  readonly signal?: AbortSignal
   readonly environment?: Environment
   readonly queue?: CpuQueue
   readonly say?: (message: string) => void
@@ -55,6 +65,7 @@ const reminderMilliseconds = 30_000
 const bloodPackageOfManyGigabytes = join("packages", "blood", "ui")
 const linesOf: Readonly<Record<Pace, string>> = { short: "waiting-short", long: "waiting" }
 const lineOfLargeShortCommands = "waiting-short-large"
+const lineOfSimulators = "waiting-simulator"
 
 export function machineQueue(): CpuQueue {
   return { folder: join(homedir(), ".codevisor-development", "cpu-queue"), load: macLoad }
@@ -68,7 +79,8 @@ export async function runHeavy(
   const environment = request.environment ?? { ...process.env, ...options.env }
   if (isUnqueued(environment)) return runNow(command, args, options)
 
-  const grant = await takeCores({ ...request, environment })
+  const work = request.work ?? (runsSwift(command, args) ? "swift" : "other")
+  const grant = await takeCores({ ...request, work, environment })
   try {
     const words = ["-n", "10", command, ...args]
     const env: NodeJS.ProcessEnv = {
@@ -128,6 +140,8 @@ const isTestFile = (word: string): boolean => /\.test\.[cm]?[jt]sx?$/.test(word)
 export async function takeCores({
   wanted = usualCores,
   pace = "long",
+  work = "other",
+  signal,
   gigabytes = usualGigabytes[pace],
   environment = process.env,
   queue = machineQueue(),
@@ -136,25 +150,31 @@ export async function takeCores({
   const inherited = coresOfParent(environment)
   if (inherited !== undefined) return grantOf(Math.min(inherited, wanted))
   if (isUnqueued(environment)) return grantOf(wanted)
-  const start = pace === "short" ? startShortCommand : startBuild
-  const line = join(queue.folder, lineFor(pace, gigabytes))
-  return waitForTurn(line, () => start(queue, wanted, gigabytes), say)
+  const line = join(queue.folder, lineFor(pace, gigabytes, work))
+  const start = () =>
+    pace === "short"
+      ? startShortCommand(queue, wanted, gigabytes)
+      : startBuild(queue, wanted, gigabytes, work)
+  return waitForTurn(line, start, say, signal)
 }
 
-const lineFor = (pace: Pace, gigabytes: number): string =>
-  pace === "short" && gigabytes >= gigabytesOfLargeCommand
-    ? lineOfLargeShortCommands
-    : linesOf[pace]
+function lineFor(pace: Pace, gigabytes: number, work: Work): string {
+  if (work === "simulator") return lineOfSimulators
+  const isLargeAndShort = pace === "short" && gigabytes >= gigabytesOfLargeCommand
+  return isLargeAndShort ? lineOfLargeShortCommands : linesOf[pace]
+}
 
 async function waitForTurn(
   line: string,
   start: () => Promise<CoreGrant | undefined>,
-  say: (message: string) => void
+  say: (message: string) => void,
+  signal: AbortSignal | undefined
 ): Promise<CoreGrant> {
   const place = joinLine(line)
   const reminder = remindWhileWaiting(say)
   try {
     for (;;) {
+      signal?.throwIfAborted()
       if (place.isFirst()) {
         const grant = await start()
         if (grant !== undefined) return grant
@@ -218,10 +238,17 @@ function mostShortCommandsOn(load: MacLoad, hasRoom: boolean): number {
 async function startBuild(
   queue: CpuQueue,
   wanted: number,
-  gigabytes: number
+  gigabytes: number,
+  work: Work
 ): Promise<CoreGrant | undefined> {
   const { free, running } = lookAtSlots(join(queue.folder, "running"), mostBuilds)
   if (free === undefined) return undefined
+
+  const recent = running.filter(({ startedAt }) => Date.now() - startedAt < longBuildMilliseconds)
+  if (waitsForOtherWork(work, recent, queue)) {
+    free.close()
+    return undefined
+  }
 
   const load = await queue.load(buildMeasuringMilliseconds)
   if (load.isTooHot || running.length >= mostBuildsOn(load)) {
@@ -233,14 +260,27 @@ async function startBuild(
   const least = Math.min(fewestCores, wanted)
   const isShortOfMemory = load.isShortOfMemory || !hasRoomFor(gigabytes, load, queue)
   const alwaysRun = isShortOfMemory ? 1 : buildsThatAlwaysRun
-  const recent = running.filter(({ startedAt }) => Date.now() - startedAt < longBuildMilliseconds)
   const counted = isShortOfMemory ? running : recent
   if (counted.length < alwaysRun)
-    return buildIn(free, Math.min(wanted, Math.max(least, quiet)), gigabytes)
-  if (!isShortOfMemory && quiet >= least) return buildIn(free, Math.min(wanted, quiet), gigabytes)
+    return buildIn(free, Math.min(wanted, Math.max(least, quiet)), gigabytes, work)
+  if (!isShortOfMemory && quiet >= least)
+    return buildIn(free, Math.min(wanted, quiet), gigabytes, work)
 
   free.close()
   return undefined
+}
+
+function waitsForOtherWork(
+  work: Work,
+  running: ReadonlyArray<RunningBuild>,
+  queue: CpuQueue
+): boolean {
+  const isRunning = (other: Work) => running.some((build) => build.work === other)
+  const holdsUpSimulators = isRunning("simulator") || isRunning("swift")
+  if (work === "simulator") return holdsUpSimulators
+  if (work === "swift" && isRunning("simulator")) return true
+  const isSimulatorsTurn = work === "swift" || !holdsUpSimulators
+  return isSimulatorsTurn && hasWaiting(join(queue.folder, lineOfSimulators))
 }
 
 const mostBuildsOn = ({ usable }: MacLoad): number =>
@@ -253,8 +293,8 @@ function quietCores({ usable, busy }: MacLoad, running: ReadonlyArray<RunningBui
   return Math.floor(usable * shareOfTheMac - busy - warmingUp)
 }
 
-function buildIn(slot: Slot, cores: number, gigabytes: number): CoreGrant {
-  const build = { cores, startedAt: Date.now(), gigabytes }
+function buildIn(slot: Slot, cores: number, gigabytes: number, work: Work = "other"): CoreGrant {
+  const build = { cores, startedAt: Date.now(), gigabytes, work }
   slot.record(build)
   let isReleased = false
   return {
