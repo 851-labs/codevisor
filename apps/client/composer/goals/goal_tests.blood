@@ -70,3 +70,22 @@ test "clear requires confirmation and a late pause cannot replace a different go
     s.goal_msg(.Confirm, .Ready, mut c)
     assert s.goal is .Pending(change) && change.action is .Clear
 }
+
+test "a machine update holds goal changes without taking away the draft or queued prompts" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    s.observe_goal(.Some(goal()))
+    s.editor.reset("A draft")
+    s.goal_msg(.Pause, .Updating, mut c)
+    assert s.goal is .Known(.Some(_))
+    s.goal_msg(.Edit, .Updating, mut c)
+    assert !s.editing_goal()
+    assert s.on(.SendPressed, .Updating, mut c) is .Some(.Submit("A draft", _))
+    s.goal_msg(.Edit, .Ready, mut c)
+    s.editor.reset("A new objective")
+    assert s.on(.SendPressed, .Updating, mut c) is .None
+    assert s.editing_goal() && s.text() == "A new objective"
+    assert s.on(.SendPressed, .Ready, mut c) is .None
+    assert !s.editing_goal() && s.text() == "A draft"
+    assert s.goal is .Pending(change) && change.action is .Set("A new objective")
+}
