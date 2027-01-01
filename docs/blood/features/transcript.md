@@ -54,7 +54,6 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
-- [ ] (S) Copy a pending or bot message from its menu with the same text as a sent prompt.
 - [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
 - [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [ ] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.

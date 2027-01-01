@@ -29,3 +29,21 @@ test "a pending message keeps its readable quote through delivery and a read-onl
         assert d.page.state.asks.is_empty()
     }
 }
+
+test "Copy from a menu opened while sending still targets the same prompt after delivery" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let prompt = client.chats.Prompt { id: "blue", text: "Check the bluebird trail." }
+        let wait = client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .Sending }
+        say(mut d, .Whole(client.chats.Chat { waiting: [wait] }))
+        let key = row_id("blue", "prompt")
+        let cmds = ui.Cmds.new<Msg>()
+        let _ = d.page.state.on(.Transcript(.PromptMenu(key)), mut cmds)
+        assert cmds.asks.len() == 1
+        say(mut d, .Item(.Prompt(prompt.clone())))
+        say(mut d, .Waiting([]))
+        say(mut d, .Item(.Prompt(client.chats.Prompt { id: "other", text: "Try a different trail." })))
+        let _ = d.page.state.on(.Transcript(.CopyPrompt(key)), mut cmds)
+        assert cmds.copied == prompt.text
+    }
+}
