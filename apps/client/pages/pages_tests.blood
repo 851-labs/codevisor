@@ -579,3 +579,29 @@ test "a repeated close remains hidden through a transport loss and an already ab
     again.reconcile(visible, 0)
     assert again.removals.is_empty()
 }
+
+test "the hosted conversation stays at the root when shared panes arrive, reorder or disappear" {
+    let chat = client.workspaces.ChatId { text: "bot" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone())
+    }
+    let s = State.hosted(w, "Scratch", chat)
+    let first = s.tabs[0].panes.focused()
+    assert s.next_write is .Idle
+    w.tabs.push(remote_tab("a"))
+    s.reconcile_hosted(w, 1)
+    assert s.tabs.len() == 1 && s.tabs[0].leaves.len() == 2 && s.tabs[0].panes.focused() == first
+    let a = s.tabs[0].leaves[1].pane
+    let _ = s.tabs[0].panes.tree.focus_on(a)
+    w.tabs[0].position = "ffee000000008"
+    let b = remote_tab("b")
+    b.position = "ffee000000002"
+    w.tabs.push(move b)
+    s.reconcile_hosted(w, 2)
+    assert s.tabs.len() == 1 && s.tabs[0].leaves.len() == 3 && s.tabs[0].panes.focused() == a
+    assert s.tabs[0].leaves[0].is_main(s.main_chat) && s.next_write is .Idle
+    w.tabs.clear()
+    s.reconcile_hosted(w, 3)
+    assert s.tabs.len() == 1 && s.tabs[0].leaves.len() == 1 && s.tabs[0].panes.focused() == first
+}

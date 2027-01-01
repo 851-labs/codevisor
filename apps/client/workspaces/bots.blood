@@ -4,6 +4,7 @@ namespace client.workspaces
     pub session: str, pub title: str, pub project: Option<str>, pub harness: str, pub attention: Attention
 }
 @derive(Eq, Show) pub struct BotSession {
+    pub panes: Vec<Tab> = []
     pub agents: Vec<BotAgent> = []
     pub workspace: str = "", pub position: str = "", pub revision: Option<i64> = .None
     pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str

@@ -168,7 +168,11 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         else if s.inspector.awaits_files(e) { out.push(.Inspector(client.inspector.Msg.event(move e))) }
         else { events.push(.Files(move e)) }
     }
-    for a in move client.pane_sync.Panes.take_events() { out.push(.Page(a.workspace.clone(), .Written(move a))) }
+    for a in move client.pane_sync.Panes.take_events() {
+        if s.bots.dock_owner(a.workspace) is .Some(key) {
+            out.push(.Bots(.Talk(key.clone(), .Dock(.Written(move a)))))
+        } else { out.push(.Page(a.workspace.clone(), .Written(move a))) }
+    }
     for page in s.pages {
         if move page.publish(s.known) is .Some(m) { out.push(.Page(page.id().to_owned(), move m)) }
     }

@@ -206,10 +206,12 @@ fn wait_for(
 
 test "bot homes only appear on the bot side with their latest message and attention" {
     let chat = session("a", r#","sidebarState":"inProgress","actionRequired":true,"latestBotMessage":{"text":"Which branch?","attachmentNames":[]}"#)
-    let all = read_all(records(1, [workspace("w", "Bot", "")], [chat], [], "")) ?? return assert false
+    let panes: Vec<str> = [pane("a", "chat", ""), pane("code", "file", r#","resourceId":"test.md""#)]
+    let all = read_all(records(1, [workspace("w", "Bot", "")], [chat], panes, "")) ?? return assert false
     all.projects[0].is_bot = .Some(true)
     assert lines(all).is_empty()
     let bots = bot_sessions(all, client.workspaces.MachineId { text: "local" })
+    assert bots[0].panes.len() == 1 && bots[0].panes[0].content is .File { path } && path == "test.md"
     assert bots.len() == 1 && bots[0].attention is .Question && bots[0].preview == "Which branch?"
 }
 

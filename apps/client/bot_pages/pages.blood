@@ -68,6 +68,7 @@ pub fn Pages.observe(mut p: Pages, key: str, home: client.workspaces.BotSession,
     let agents = home.agents
     for item in mut p.pages {
         if item.key != key { continue }
+        item.state.observe_panes(home, now)
         if item.state.page is .Agent(id) && !agents.any({ a => a.session == id }) {
             item.state.page = .Conversation
         }

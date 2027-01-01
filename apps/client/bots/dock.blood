@@ -30,7 +30,7 @@ pub fn State.apply_layout(
 }
 
 pub fn State.ask_docks(mut s: State, shows: bool, known: client.workspaces.Snapshot)
-    -> Vec<Msg> needs { client.pages.Services, client.media.Library } {
+    -> Vec<Msg> needs { client.pages.Services, client.media.Library, client.pane_sync.Panes } {
     let selected: Option<str> = if shows { s.selected.clone() } else { .None }
     let out: Vec<Msg> = []
     for (key, m) in move s.pages.ask_docks(selected, known) { out.push(.Talk(key, move m)) }
@@ -65,4 +65,8 @@ pub fn State.focus_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<M
     cmds.scope({ (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut c =>
         s.pages.focus_toward(key, side, mut c)
     }
+}
+
+pub fn State.dock_owner(s: State, workspace: client.workspaces.WorkspaceId) -> Option<str> {
+    s.pages.dock_owner(workspace)
 }

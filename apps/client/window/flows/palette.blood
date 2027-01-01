@@ -77,6 +77,7 @@ priv fn State.palette_entries(s: State) -> Vec<client.palette.Entry> {
 }
 /// What could run and would change nothing that a person sees, or only go where another command says it better.
 priv fn State.is_idle(s: State, c: Command) -> bool {
+    if s.side is .Bots && c is .NewTab | .CloseTab | .Reopen | .NextTab | .PreviousTab { return true }
     c is .Bots && s.side is .Bots || c is .Code && s.side is .Code
         || c is .FocusLeft | .FocusRight | .FocusUp | .FocusDown && !s.can_run(.NextPane)
 }
