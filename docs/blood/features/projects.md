@@ -61,11 +61,16 @@ Storage in Settings → Projects lists online computers, excluding sandboxes. Se
 
 For the Swift Projects reference, use `./b drive start --samples --all-online --size 900x872 --light` or `--dark`. Open Settings and choose Projects. All three demo machines are online in the Swift capture. Without the flag the demo server is offline, as in the disconnected sidebar example.
 
+## Live checks
+
+With two disposable servers, New Chat lists a remote checkout, keeps its name visible offline, and offers setup after reconnecting. Setup cloned a local Git fixture into the other server without clearing the draft. Adding a checkout while searching kept the query. Deleting the selection and then adding a folder with the same name left Send disabled until the new ID was chosen.
+
+With a disposable Git remote and the fake agent, choosing a base branch, advancing its remote tip, then starting a new worktree produced the latest files. Restarting reopened the same conversation and checkout. Choosing No project for the next message created a scratch session without a worktree and survived another restart. Both Linux appearances were exercised.
+
 ## Left
 
-- [ ] (M) Check picking and setting up a project across two connected machines. Show cached projects when the other machine goes offline. waits for client-foundation
 - [ ] (S) Match the project detail picker, row spacing and Delete button to Swift in both appearances.
-- [ ] (M) See projects appear, change or disappear in an open picker after another window changes them or the connection drops. Never send a draft to a replacement folder.
+- [ ] (S) Compare the open machine, project and run location menus and the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (M) Remember my last project or No project separately on each machine, and carry my worktree choice to a linked checkout.
 - [ ] (M) Pin favourite machines, sandbox profiles, projects and No project in the pickers.
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
@@ -74,12 +79,9 @@ For the Swift Projects reference, use `./b drive start --samples --all-online --
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
-- [ ] (S) Check that choosing No project after a worktree opens a scratch chat and stays selected after restart.
-- [ ] (S) Check that I can quit and reopen the same chat in the same worktree after setup.
 - [ ] (S) Check that losing the connection during checkout resumes the same worktree and first message.
 - [ ] (M) Type to filter branches directly inside the menu, with Default and Unavailable beside their branch names.
 - [ ] (M) Check that each online copy offers its branches and an offline copy picks up the new base and run location when it reconnects.
-- [ ] (S) Check that the next worktree starts at the latest remote commit after I change the base branch.
 - [ ] (M) Add a folder on this Mac with the system folder chooser.
 - [ ] (M) Browse a remote folder in columns, move left and right with the keyboard and create a folder in the column I choose.
 - [ ] (S) See the last recent folders while suggestions refresh, without mixing folders from two machines.

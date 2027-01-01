@@ -6,6 +6,14 @@ enum Catalog {
     Loading(core.RequestId)
     Failed(str)
     Ready(Vec<api.Project>)
+    Stale(Vec<api.Project>)
+    Refreshing(core.RequestId, Vec<api.Project>)
+}
+fn Catalog.items(c: Catalog) -> Option<view Vec<api.Project>> {
+    match c {
+        .Ready(all) | .Stale(all) | .Refreshing(_, all) => .Some(all)
+        .Initial | .Loading(_) | .Failed(_) => .None
+    }
 }
 @derive(Copy, Eq) enum Location { Directory, Worktree }
 enum Target { Default, Remembered(str), Scratch, Project { id: str, location: Location }, Missing(Source) }
@@ -81,13 +89,13 @@ fn State.host(s: State, known: client.workspaces.Snapshot) -> Option<view client
 }
 fn State.project(s: State) -> Option<view api.Project> {
     let .Project { id, .. } = s.target else { return .None }
-    let .Ready(all) = s.catalog else { return .None }
+    let all = s.catalog.items()?
     for one in all { if one.id == id { return .Some(one) } }
     .None
 }
 fn State.choose(mut s: State, id: str) {
     if id.is_empty() { s.target = .Scratch; return }
-    if s.catalog is .Ready(all) {
+    if s.catalog.items() is .Some(all) {
         for one in all {
             if one.id != id { continue }
             let tree = one.default_run_location is .Some(.NewWorktree)
@@ -139,7 +147,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         return .Some(.Sent(space.clone(), chat.clone()))
     }
     let host = s.host(known)?
-    if s.catalog is .Initial && (visible || s.progress is .Preparing(_)) && host.reach is .Online {
+    if s.catalog is .Initial | .Stale(_) && (visible || s.progress is .Preparing(_)) && host.reach is .Online {
         return .Some(.Loading(host.id.clone(), client.projects.Projects.ask(host.id, .List)))
     }
     let step: Step = match s.progress {
@@ -198,7 +206,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
     .Some(.Asked(step, client.projects.Projects.ask(host.id, request)))
 }
 fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.composer.Availability {
-    if s.catalog is .Failed(_) { return .Unavailable }
+    if s.catalog is .Failed(_) | .Stale(_) | .Refreshing(_, _) { return .Unavailable }
     if s.target is .Missing(_) { return .Unavailable }
     if s.target is .Remembered(_) && s.catalog is .Ready(_) { return .Unavailable }
     if s.host(known) is .Some(m) && m.reach is .Online { .Ready } else { .Unavailable }

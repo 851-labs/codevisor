@@ -21,8 +21,30 @@ fn State.add_sources(s: State, copies: Vec<client.projects.Candidate>, mut menu:
     for item in copies {
         if !ids.insert(item.project.id.clone()) || !seen.insert(client.projects.group(item.project)) { continue }
         menu.options.push(kit.ComboOption {
-            id: item.key(), title: item.project.name.clone(), detail: item.name.clone()
+            id: item.key(), title: item.project.name.clone()
+            detail: if item.reach is .Online { item.name.clone() } else { "${item.name} · Offline" }
             section: "On Other Machines", symbol: client.icons.Icon.Project.symbol()
         })
+    }
+}
+
+/// Keep the menu and its query in place. A refreshed listing must confirm the target before Send.
+fn State.observe_catalog(mut s: State, update: client.workspaces.MachineUpdate) {
+    let host = s.machine ?? return
+    let changed = match update {
+        .Missed { machine } => machine == host
+        .Machines(all) => !all.any({ m => m.id == host && m.reach is .Online })
+        .Event { machine, event } => machine == host
+            && event.kind is .ProjectCreated | .ProjectUpdated | .ProjectDeleted
+        .Workspaces { .. } | .Sessions { .. } | .BotSessions { .. } => false
+    }
+    if !changed { return }
+    let old = std.mem.replace(mut s.catalog, .Initial)
+    s.catalog = match move old {
+        .Ready(all) | .Refreshing(_, all) | .Stale(all) => .Stale(move all)
+        .Initial | .Failed(_) | .Loading(_) => .Initial
+    }
+    s.choices.retain { one =>
+        one.machine != host || one.save is .Changed(_, _) | .Saving(_, _, _) | .Reverting(_, _, _)
     }
 }
