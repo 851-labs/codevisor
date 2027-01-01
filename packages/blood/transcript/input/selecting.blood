@@ -83,13 +83,6 @@ pub fn State.first_selected_message(s: State) -> Option<RowId> {
 }
 pub fn State.clear_selection(mut s: State) { s.selection = .None }
 
-/// Reveal an original without moving the caret in the composer.
-pub fn State.reveal_selection(mut s: State, start: kit.markdown.Pos, end: kit.markdown.Pos) {
-    if start.text_index >= s.rows.len() || end.text_index >= s.rows.len() { return }
-    s.selection = .Some(kit.markdown.Selection.from_anchor(start, kit.markdown.Caret { pos: end }))
-    s.footnote_target = .Some(start)
-}
-
 /// While the composer grows around a pasted quote, a frame at the bottom must not restart following.
 enum EndHold { Free, Quoting(u64) }
 pub fn State.quoted(mut s: State, mut cmds: ui.Cmds<Msg>) {
@@ -100,4 +93,10 @@ pub fn State.quoted(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 fn State.holds_end(s: State) -> bool {
     s.end_hold is .Quoting(_) || s.selection is .Some(chosen) && !chosen.is_empty()
+}
+
+/// The part of a work disclosure that was visible to Copy.
+pub fn Row.visible_work(row: Row) -> str {
+    if row.shape is .Work && row.doc is .Some(doc) { return row.copy_range(doc, 0, std.u64.MAX, .Text) }
+    ""
 }

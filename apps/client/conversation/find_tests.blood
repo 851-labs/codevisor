@@ -22,13 +22,13 @@ test "find starts near the reader, wraps in both directions and keeps the messag
         assert d.page.state.search is .Open(r) && r.current == .Some(0)
         d.key(.Enter, ui.Mods { shift: true })
         assert d.page.state.search is .Open(r) && r.current == .Some(31)
-        let mark = d.page.state.transcript.highlight ?? return assert false
+        let .Match(mark) = d.page.state.transcript.highlight else { return assert false }
         let id = mark.id
         let older = client.chats.Prompt { id: "before", text: "Step one" }
         say(mut d, .Earlier { items: [.Prompt(older)], has_earlier: false })
         answers(mut d)
         assert d.page.state.search is .Open(r) && r.current == .Some(32)
-        assert d.page.state.transcript.highlight is .Some(h) && h.id == id
+        assert d.page.state.transcript.highlight is .Match(h) && h.id == id
         d.key(.Escape)
         assert d.page.state.search is .Closed && d.page.state.transcript.highlight is .None
         d.type_text("Hello")
@@ -84,7 +84,7 @@ test "two updates while searching a streaming reply keep the same occurrence" {
         answers(mut d)
         answers(mut d)
         assert d.page.state.search is .Open(r) && r.current == .Some(1) && r.hits.len() == 4 && r.phase is .Ready
-        assert d.page.state.transcript.highlight is .Some(h) && h.lo == 5 && h.hi == 9
+        assert d.page.state.transcript.highlight is .Match(h) && h.lo == 5 && h.hi == 9
         d.key(.Escape)
         assert d.page.state.asks.is_empty()
     }

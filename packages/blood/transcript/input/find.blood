@@ -1,14 +1,33 @@
 namespace transcript
 
 /// Highlight a search result independently of what is selected for copying.
+pub enum Mark { None, Match(Highlight), Original(u64, Map<RowId, (u32, u32)>) }
+pub fn Mark.bytes(m: Mark, row: RowId) -> Option<(u32, u32)> {
+    match m {
+        .None => .None
+        .Match(h) => if row == h.id { .Some((h.lo, h.hi)) } else { .None }
+        .Original(_, ranges) => ranges.lookup(row)
+    }
+}
 pub struct Highlight { pub id: RowId, pub lo: u32, pub hi: u32 }
 pub fn State.mark(mut s: State, row: u64, lo: u32, hi: u32, reveal: bool) {
     if row >= s.rows.len() { return }
-    s.highlight = .Some(Highlight { id: s.rows[row].id, lo, hi })
+    s.highlight = .Match(Highlight { id: s.rows[row].id, lo, hi })
     if reveal { s.footnote_target = .Some(kit.markdown.Pos { text_index: row, byte: lo }) }
 }
 pub fn State.start_row(s: State) -> u64 {
     if s.anchor is .Row { row, .. } { return row }
     if s.anchor_at(0.999999) is .Row { row, .. } { return row }
     0
+}
+
+/// Reposition the highlight by message identity while the rows above it settle.
+pub fn State.show_original(mut s: State, move hits: Vec<Highlight>, at: u64) {
+    if hits.is_empty() { return }
+    let first = hits[0]
+    let row = s.row_index(first.id) ?? return
+    let ranges: Map<RowId, (u32, u32)> = Map.new()
+    for hit in hits { ranges.insert(hit.id, (hit.lo, hit.hi)) }
+    s.highlight = .Original(at, move ranges)
+    s.footnote_target = .Some(kit.markdown.Pos { text_index: row, byte: first.lo })
 }

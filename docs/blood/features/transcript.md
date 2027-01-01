@@ -16,7 +16,7 @@
 
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
-**Reconsider** Missing quoted originals and unloaded originals can feel identical. Preserve a path to load older content before declaring the target lost.
+**Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy.
 
 ## Parity check
 

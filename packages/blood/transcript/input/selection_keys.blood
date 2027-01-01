@@ -70,17 +70,20 @@ fn FrameLayout.scroll_to_show(
     let .Some((top, tall)) = line else { return .None }
     let at = plan.scroll_position()
     let (low, high) = (s.top + CARET_MARGIN, at.window_height - plan.page_size.cover - CARET_MARGIN)
+    let original = s.highlight is .Original(_, _) && s.footnote_target == .Some(c.pos)
+    let target = if original { low + (high - low) * 0.35 } else { low }
     for near in plan.rows {
         if near.row != c.pos.text_index { continue }
         // Where it comes to rest, so that a held key adds up.
         let y = near.y - at.offset + top
-        let by = if y < low { y - low } else if y + tall > high { y + tall - high } else { return .None }
+        if y >= low && y + tall <= high { return .None }
+        let by = if original || y < low { y - target } else { y + tall - high }
         return .Some(scroll_target(at, by, true))
     }
     let above = !plan.rows.is_empty() && c.pos.text_index < plan.rows[0].row
     .Some(ScrollTarget {
         anchor: .Row {
-            row: c.pos.text_index, within: top - low
+            row: c.pos.text_index, within: top - target
         }, distance: if above { 0.0 - at.window_height } else { at.window_height }, is_quick: true
     })
 }

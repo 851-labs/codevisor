@@ -50,12 +50,13 @@ test "the quote locator crosses rows and whitespace changes but never accepts a 
         d.page.state.reveal(Source { item_id: "request", text: "trail?   The\nblue" })
         d.redraw()
         answers(mut d)
-        assert d.page.state.transcript.selected() == "trail?\n\nThe blue"
+        assert d.page.state.transcript.highlight.bytes(row_id("request", "prompt")) == .Some((6, 12))
+        assert d.page.state.transcript.highlight.bytes(message_row_id("turn", "route")) == .Some((0, 8))
+        assert d.page.state.transcript.selected().is_empty()
         d.page.state.reveal(Source { item_id: "request", text: "The blue" })
         d.redraw()
         answers(mut d)
-        assert d.shows("Original message not found")
-        d.click("Dismiss")
+        assert d.page.state.transcript.highlight is .None
         assert d.page.state.original is .Idle
     }
 }
@@ -72,7 +73,9 @@ test "a quote outside the current page can load its original before declaring it
         say(mut d, .Earlier { items: example().items, has_earlier: false })
         answers(mut d)
         d.advance_ms(1500)
-        assert d.page.state.transcript.selected() == "blue"
+        assert d.page.state.transcript.highlight.bytes(message_row_id("turn", "route")) == .Some((4, 8))
+        d.advance_ms(600)
+        assert d.page.state.transcript.highlight is .None
         d.page.state.reveal(Source { item_id: "missing", text: "blue" })
         d.redraw()
         d.draw_frames(2)
@@ -94,5 +97,18 @@ test "retry a page the machine never delivered and ignore a timeout after dismis
         d.click("Dismiss")
         d.send_msg(.SourceTimeout(at))
         assert d.page.state.original is .Idle
+    }
+}
+
+test "a selection across a disclosure can find its way back to both messages" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.send_msg(.Transcript(.SelectAll))
+        let words = d.page.state.transcript.selected()
+        assert words.contains("Worked for 12s")
+        d.page.state.reveal(Source { item_id: "ask", text: words })
+        answers(mut d)
+        assert d.page.state.transcript.highlight.bytes(row_id("ask", "prompt")) is .Some(_)
+        assert d.page.state.transcript.highlight.bytes(message_row_id("work", "0")) is .Some(_)
     }
 }

@@ -87,16 +87,23 @@ fn State.recheck_original(mut s: State, paging: bool) {
         .Missing | .Idle => {}
     }
 }
-fn State.located(mut s: State, move answer: client.find.Answer) {
+fn State.located(mut s: State, move answer: client.find.Answer, mut cmds: ui.Cmds<Msg>) {
     let .Looking(_, q) = move std.mem.replace(mut s.original, .Idle) else { return }
     let .Found(_, hits) = move answer else { s.original = .Failed(move q); return }
-    if hits.is_empty() { s.original = .Missing; return }
-    let first = hits[0]
-    let last = hits[hits.len() - 1]
-    s.transcript.reveal_selection(
-        kit.markdown.Pos { text_index: first.row, byte: first.lo }
-        kit.markdown.Pos { text_index: last.row, byte: last.hi }
-    )
+    if hits.is_empty() {
+        if s.source_row(q.item_id) is .Some(row) {
+            s.transcript.scroll_to_row(s.transcript.rows[row].id, kit.SPACE_L)
+        } else { s.original = .Missing }
+        return
+    }
+    let ranges: Vec<transcript.Highlight> = []
+    for h in hits {
+        if h.row >= s.transcript.rows.len() { return }
+        ranges.push(transcript.Highlight { id: s.transcript.rows[h.row].id, lo: h.lo, hi: h.hi })
+    }
+    let at = cmds.now()
+    s.transcript.show_original(move ranges, at)
+    cmds.after(std.time.millis(2000), .ClearOriginal(at))
 }
 fn State.draw_original(s: State, x: f32, bottom: f32, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.original is .Idle { return }

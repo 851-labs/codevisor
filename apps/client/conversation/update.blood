@@ -17,7 +17,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .ShowFind => { s.original = .Idle; s.find.start("", false); s.start_find(); cmds.focus(s.field) }
         .Field(id) => s.field = id
         .Searching(id) => s.searching(id)
-        .Found(answer) => s.found(move answer)
+        .Found(answer) => s.found(move answer, mut cmds)
+        .ClearOriginal(at) => if s.transcript.highlight is .Original(since, _) && since == at {
+            s.transcript.highlight = .None
+        }
         .Find(m) => s.on_find(move m, mut cmds)
         .InitialSelection(selection) => s.initial_selection(selection)
         .Reading(line, id) => s.reading(line, id)
