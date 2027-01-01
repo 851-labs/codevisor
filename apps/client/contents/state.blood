@@ -261,8 +261,12 @@ pub fn State.ask(
         let m = e.ask(space) ?? return .None
         return .Some(.Editor(move m))
     }
+    if s is .Review(part) && part.wants_branches() {
+        return .Some(.Review(.Checking(client.workspaces.Review.branches(space.machine, space.root))))
+    }
     if s is .Review(part) && part.request() is .Some(mode) {
-        return .Some(.Review(.Started(client.workspaces.Review.diff(space.machine, space.root, mode))))
+        let id = client.workspaces.Review.diff(space.machine, space.root, mode, part.base())
+        return .Some(.Review(.Started(id)))
     }
     .None
 }

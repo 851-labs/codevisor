@@ -1,0 +1,102 @@
+namespace client.review
+
+enum Branches {
+    Closed, Requested, Reading(client.workspaces.Wait), Offline(str), Failed(str)
+    Open { refs: api.GitRefs, query: str, rows: kit.list.State }
+}
+pub fn State.wants_branches(s: State) -> bool { s.branches is .Requested }
+pub fn State.base(s: State) -> Option<str> { s.base.clone() }
+fn Branches.accepts(b: Branches, id: core.RequestId) -> bool { b is .Reading(w) && w.id() == id }
+
+fn choices(refs: api.GitRefs, query: str, selected: Option<str>) -> kit.list.State {
+    let empty = if refs.branches.is_empty() { "No Branches" } else { "No Matching Branches" }
+    let rows = kit.list.State.new("Branches", kit.list.Options { allows_multiple: false, open_on: .SingleClick, empty })
+    let items: Vec<kit.list.Item> = []
+    let first = ""
+    let needle = std.text.lower(std.text.trim(query))
+    for remote in [false, true] {
+        let before = items.len()
+        for branch in refs.branches {
+            if branch.remote != remote || !std.text.contains(std.text.lower(branch.name), needle) { continue }
+            if before == items.len() {
+                items.push(kit.list.Item.header(if remote { "" } else { "/" },
+                    if remote { "Remote" } else { "Branches" }))
+            }
+            if first.is_empty() || selected is .Some(name) && name == branch.name { first = branch.name.clone() }
+            items.push(kit.list.Item.new(branch.name, branch.name, client.icons.Icon.Changes.symbol()))
+        }
+    }
+    rows.set_items(move items)
+    if !first.is_empty() { rows.select(first, 0) }
+    move rows
+}
+fn State.show_branches(mut s: State, move answer: Result<api.GitRefs, api.Failure>) {
+    s.branches = match move answer {
+        .Err(e) => if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(e.message()) }
+            else { .Failed(e.message()) }
+        .Ok(refs) => {
+            let selected = if s.base is .Some(_) { s.base.clone() } else { refs.default_base.clone() }
+            let rows = choices(refs, "", selected)
+            .Open { refs, query: "", rows }
+        }
+    }
+}
+fn State.filter_branches(mut s: State, text: str) {
+    if !(s.branches is .Open { .. }) { return }
+    let old = std.mem.replace(mut s.branches, .Closed)
+    let .Open { refs, .. } = move old else { return }
+    let rows = choices(refs, text, s.base)
+    s.branches = .Open { refs, query: text.clone(), rows }
+}
+fn State.branch_key(mut s: State, move msg: kit.list.Msg, mut cmds: ui.Cmds<Msg>) {
+    if !(s.branches is .Open { .. }) { return }
+    let old = std.mem.replace(mut s.branches, .Closed)
+    let .Open { refs, rows, query } = move old else { return }
+    let answer = cmds.scope({ (move m: kit.list.Msg) -> Msg => .BranchRow(move m) }) { mut c =>
+        rows.on(move msg, mut c)
+    }
+    if answer is .Some(.Opened(name)) {
+        s.base = .Some(name.clone())
+        s.mode = .Branch
+        s.load = .Waiting
+        s.index()
+        cmds.focus(s.rows.focus_id())
+    } else { s.branches = .Open { refs, query, rows } }
+}
+fn State.draw_branches(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let w = std.num.clamp(size.w - 40.0, 80.0, 360.0)
+    let inner = w - kit.SPACE_M * 2.0
+    v.key(.Escape, ui.Mods {}, .CloseBranches)
+    v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.glass_box("branches", p.glass(p.clamped_radius(18.0)), ui.Box { w: .Fixed(w) }) { mut v =>
+            v.col("items", ui.Box { pad: ui.Insets.all(kit.SPACE_M), gap: kit.SPACE_S }) { mut v =>
+                match s.branches {
+                    .Open { rows, query, .. } => {
+                        let field = kit.SearchField { w: inner, prompt: "Search branches" }
+                        kit.search_field(mut v, "search", query, field, p, { move q => .FilterBranches(move q) })
+                        let id = kit.field_id(v.scope_id().child("search"))
+                        if s.branch_field != id { v.tell_first(.BranchField(id)) }
+                        if v.is_focused(id) {
+                            for key in [ui.KeyIn.Up, ui.KeyIn.Down, ui.KeyIn.Enter] {
+                                v.key_first(key, ui.Mods {}, .BranchRow(.Rows(.Key { key, mods: ui.Mods {} })))
+                            }
+                        }
+                        let cap = std.num.clamp(size.h - 160.0, 40.0, 360.0)
+                        let room = std.num.min(cap, std.num.max(68.0, rows.content_height()))
+                        v.scope("list", { (move m: kit.list.Msg) -> Msg => .BranchRow(move m) }) { mut v =>
+                            rows.draw(p, mut v, inner, room)
+                        }
+                    }
+                    .Reading(.Visible(_)) => kit.spinner(mut v, "busy", "Loading branches", 16.0, p)
+                    .Failed(why) | .Offline(why) => {
+                        let label = if s.branches is .Offline(_) { "Offline · $why" } else { why.clone() }
+                        empty(label, p, mut v)
+                        kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Branches)
+                    }
+                    .Closed | .Reading(.Quiet(_)) | .Requested => {}
+                }
+                kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .CloseBranches)
+            }
+        }
+    }
+}

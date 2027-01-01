@@ -10,15 +10,20 @@ pub struct Hunk {
 pub enum Lines { Context(Vec<str>), Replace { removed: Vec<str>, added: Vec<str> } }
 pub enum Patch { Text(Vec<Hunk>), Binary, TooLarge, Renamed(str), CreatedEmpty, DeletedEmpty }
 pub struct Change { pub path: str, pub fingerprint: str, pub language: str, pub patch: Patch }
-pub enum Diff { Files(Vec<Change>), Partial(Vec<Change>), NoRepository, MissingBranch, NoTurn }
+pub enum Diff {
+    Files(Vec<Change>), Partial(Vec<Change>), Against(str, Vec<Change>, Coverage)
+    NoRepository, MissingBranch, NoTurn
+}
 
 pub enum ReviewEvent {
+    Branches(core.RequestId, Result<api.GitRefs, api.Failure>)
     Loaded(core.RequestId, Result<Diff, api.Failure>)
 }
 pub fn ReviewEvent.id(e: ReviewEvent) -> core.RequestId {
-    match e { .Loaded(id, _) => id }
+    match e { .Branches(id, _) | .Loaded(id, _) => id }
 }
 pub service Review {
-    fn diff(machine: MachineId, root: Option<str>, mode: Compare) -> core.RequestId
+    fn branches(machine: MachineId, root: Option<str>) -> core.RequestId
+    fn diff(machine: MachineId, root: Option<str>, mode: Compare, base: Option<str>) -> core.RequestId
     fn take_events() -> Vec<ReviewEvent>
 }

@@ -1,17 +1,39 @@
 namespace client.checkout
 
-pub struct ReviewQuestion { priv root: str, priv mode: client.workspaces.Compare }
+pub enum ReviewQuestion { Branches(str), Compare(str, client.workspaces.Compare, Option<str>) }
 impl client.calls.Question<client.workspaces.ReviewEvent> for ReviewQuestion {
     fn request(q: Self) -> api.Request {
-        let mode: api.GitDiffMode = match q.mode {
-            .Branch => .Branch, .Staged => .Staged, .Unstaged => .Unstaged
-            .Uncommitted => .Uncommitted, .LastTurn => .LastTurn
+        match q {
+            .Branches(root) => api.get_fs_git_refs(root)
+            .Compare(root, scope, base) => compare(root, scope, base)
         }
-        api.get_fs_git_diff(q.root, mode.text(), api.GetFsGitDiffQuery {})
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.ReviewEvent {
-        .Loaded(id, changes(reply))
+        match q {
+            .Branches(_) => .Branches(id, reply.read<api.GitRefs>())
+            .Compare(_, scope, _) => {
+                if reply is .Failed(.Refused { status, message }) {
+                    if status == 404 && scope is .LastTurn { return .Loaded(id, .Ok(.NoTurn)) }
+                    if status == 422 {
+                        if scope is .Branch && !message.contains("Git repository") {
+                            return .Loaded(id, .Ok(.MissingBranch))
+                        }
+                        return .Loaded(id, .Ok(.NoRepository))
+                    }
+                }
+                .Loaded(id, changes(reply))
+            }
+        }
     }
+}
+
+fn compare(root: str, scope: client.workspaces.Compare, base: Option<str>) -> api.Request {
+    let mode: api.GitDiffMode = match scope {
+        .Branch => .Branch, .Staged => .Staged, .Unstaged => .Unstaged
+        .Uncommitted => .Uncommitted, .LastTurn => .LastTurn
+    }
+    let chosen: Option<str> = if scope is .Branch { base.clone() } else { .None }
+    api.get_fs_git_diff(root, mode.text(), api.GetFsGitDiffQuery { base: chosen })
 }
 
 priv fn patch(f: api.GitDiffFile) -> client.workspaces.Patch {
@@ -35,6 +57,9 @@ priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure>
             language: text.Language.of_file(file.path).name(), patch: patch(file)
         })
     }
+    if result.mode is .Branch && result.base is .Some(branch) {
+        return .Ok(.Against(branch.clone(), move files, if result.truncated { .Limited } else { .Complete }))
+    }
     if result.truncated { return .Ok(.Partial(move files)) }
     .Ok(.Files(move files))
 }
@@ -43,10 +68,18 @@ pub layer LiveReview(
     line: view std.sync.Mutex<client.calls.Line<ReviewQuestion, client.workspaces.ReviewEvent>>
 ): client.workspaces.Review {
     let missing: std.sync.Mutex<Vec<client.workspaces.ReviewEvent>> = std.sync.Mutex.new([])
+    fn branches(machine: client.workspaces.MachineId, root: Option<str>) -> core.RequestId {
+        if root is .Some(path) { return line.with { mut l => l.ask(machine, .Branches(path.clone())) } }
+        let id = line.with { mut l => l.next_id() }
+        missing.with { mut events =>
+            events.push(.Branches(id, .Err(.Refused { status: 422, message: "No workspace folder" })))
+        }
+        id
+    }
     fn diff(machine: client.workspaces.MachineId, root: Option<str>,
-        mode: client.workspaces.Compare) -> core.RequestId {
+        mode: client.workspaces.Compare, base: Option<str>) -> core.RequestId {
         if root is .Some(path) {
-            return line.with { mut l => l.ask(machine, ReviewQuestion { root: path.clone(), mode }) }
+            return line.with { mut l => l.ask(machine, .Compare(path.clone(), mode, base.clone())) }
         }
         let id = line.with { mut l => l.next_id() }
         missing.with { mut events => events.push(.Loaded(id, .Ok(.NoRepository))) }
