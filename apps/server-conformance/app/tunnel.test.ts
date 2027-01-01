@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import {
@@ -17,6 +17,7 @@ import {
 import { jsonRequest, makeServices, startWithApp } from "@codevisor/server/src/test-support.js"
 import { expect, onTestFinished, test, vi } from "vitest"
 
+import { expectPrivateFile } from "./private-file.js"
 import { parsed, shaped } from "./reading.js"
 import {
   newApp,
@@ -125,7 +126,7 @@ test("serves an app the cloud vouches for over an encrypted tunnel", async () =>
   const { cloud, server, deviceId, address, data } = await tunnelledMachine()
   const app = newApp()
   const endpoint = await newEndpoint()
-  expect(statSync(join(data, "cloud-tunnel.json")).mode & 0o777).toBe(0o600)
+  expectPrivateFile(join(data, "cloud-tunnel.json"))
 
   const early = await greet(endpoint, address, app)
   await expect(early.stream.recv()).rejects.toThrow("not paired with this machine (code 4202)")
