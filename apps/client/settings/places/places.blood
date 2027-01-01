@@ -2,22 +2,26 @@
 namespace client.settings.places
 
 @derive(Eq, Show) pub enum Place {
-    General, Updates, Appearance, Notifications, Shortcuts, Voice, Developer
-    Harnesses, Plugins, Skills, Projects, Sandboxes
+    Projects, Sandboxes
+    General, Updates, Notifications, Shortcuts, Appearance
+    Harnesses, Plugins, Skills, Voice
+    Developer
     /// One of them, by its id.
     Harness(str), SandboxProfile(str), Project(str)
 }
-/// The pages of the list, in its order. A group without a title is the first.
-pub fn groups() -> Vec<(str, Vec<Place>)> {
+/// The pages of the list in its order: what agents work on and where, this app, what agents work with, and the rest.
+pub fn groups() -> Vec<Vec<Place>> {
     [
-        ("", [.General, .Updates, .Appearance, .Notifications, .Shortcuts, .Voice, .Developer])
-        ("Agents", [.Harnesses, .Plugins, .Skills, .Projects, .Sandboxes])
+        [.Projects, .Sandboxes]
+        [.General, .Updates, .Notifications, .Shortcuts, .Appearance]
+        [.Harnesses, .Plugins, .Skills, .Voice]
+        [.Developer]
     ]
 }
 /// The same without the groups.
 pub fn listed() -> Vec<Place> {
     let out: Vec<Place> = []
-    for (_, pages) in groups() { out.append_cloned(pages) }
+    for pages in groups() { out.append_cloned(pages) }
     out
 }
 /// The page that it lies below, if it isn't in the list itself.
@@ -65,7 +69,7 @@ pub fn Place.id(p: Place) -> str {
 }
 pub fn Place.from_id(id: str) -> Option<Place> {
     let parts = std.text.split(id, "/")
-    for (_, all) in groups() {
+    for all in groups() {
         for p in all {
             if p.id() != parts[0] { continue }
             return if parts.len() == 1 { .Some(p.clone()) } else { p.below(decoded(parts[1])?) }

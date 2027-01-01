@@ -50,7 +50,8 @@ pub fn State.draw_with(
         s.layout.resting(low, high)
     }
     let f = FrameContext {
-        w, now, is_motion_reduced: calm, is_list_focused: v.is_focused(s.focus_id()), folder_animation: turning
+        w, now, is_motion_reduced: calm, folder_animation: turning
+        is_list_focused: v.is_focused(s.focus_id()) && (!(s.style is .Sections) || s.touch is .Keys)
     }
     let g = v.open_stack(
         "list", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) },
@@ -176,7 +177,10 @@ priv fn State.reply(s: State, move e: ui.InputEvent, now: u64) -> ui.Reply<Msg> 
             // The Mac doesn't bring control characters as text.
             if s.forwards_typing || starts_word(text) { .Send(.Type(move text)) } else { .Pass }
         }
-        .Blur => if s.focus_group is .None { .Pass } else { .Send(.Blur) }
+        .Blur => {
+            let counts = s.style is .Sections && s.touch is .Pointer
+            if s.focus_group is .None && !counts { .Pass } else { .Send(.Blur) }
+        }
         _ => .Pass
     }
 }

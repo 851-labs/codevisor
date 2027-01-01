@@ -14,6 +14,7 @@ priv const SMALL_LINE_HEIGHT: f32 = 14.0
 /// into the open container, which only works before it has children: symbols come last.
 fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle, now: u64) {
     let item = l.item
+    if item.role is .Gap { return }
     let menu = s.style is .Menu
     let heading = item.role is .Heading
     let quiet = s.content_color(p, l, p.secondary)
@@ -112,7 +113,8 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         let h = p.metrics.badge_height
         let at = ui.Rect.new(indicator_x, k.mid - h / 2.0, indicator_w, h)
         kit.decoration(mut v, "count", at, ui.Style {}) { mut v =>
-            kit.count(mut v, "count", n, "", kit.Badge { tone: .Accent }, p)
+            let tone: kit.Tone = if s.style is .Sections { .Neutral } else { .Accent }
+            kit.count(mut v, "count", n, "", kit.Badge { tone }, p)
         }
     } else if indicates {
         let ink = s.content_color(p, l, item.indicator.tint().color(p))
@@ -120,7 +122,12 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
             x: indicator_x, size_pt: item.indicator.size(), color: ink, ..spot
         }.draw(mut v, "indicator", item.indicator.symbol())
     }
-    if !item.symbol.is_none() && !(opens && item.role is .Group) {
+    if item.tile is .Some(color) {
+        let at = ui.Rect.new(k.x, k.mid - SECTION_TILE / 2.0, SECTION_TILE, SECTION_TILE)
+        kit.decoration(mut v, "icon", at, ui.Style {}) { mut v =>
+            kit.tile(mut v, "tile", item.symbol, color, SECTION_TILE, p)
+        }
+    } else if !item.symbol.is_none() && !(opens && item.role is .Group) {
         let own = if item.symbol_tint is .Accent { p.sidebar_symbol } else { item.symbol_tint.color(p) }
         let rest = item.symbol_color ?? item.symbol.color(own, p)
         let ink = if l.is_selected && !(s.style is .Menu) { p.selected_symbol_color(l.is_list_focused, rest) } else {
@@ -153,6 +160,7 @@ priv fn heading_color(p: kit.Palette) -> ui.Color {
 @budget(max_heap_allocs: 0)
 fn State.title_x(s: State, item: Item, k: RowGuides) -> f32 {
     if item.role is .Heading { return k.x + if s.is_compact { -5.0 } else { 2.0 } }
+    if item.tile is .Some(_) { return k.x + SECTION_TILE + kit.SPACE_S - kit.TEXT_FIELD_INSET }
     k.x + if item.symbol.is_none() { 0.0 } else { 25.0 }
 }
 /// The old content of a row while it is mixed out.

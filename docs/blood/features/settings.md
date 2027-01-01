@@ -18,7 +18,8 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 
 ## Left
 
-- [ ] (M) See the settings with the sidebar order, the spacing and the switches of the Swift app in light and dark.
+- [ ] (S) See Account and Machines in the list of pages.
+- [ ] (M) Have every page look like the Swift app in light and dark: its sections, its words and its spacing. The window and the list of pages do.
 - [ ] (M) Change a setting that counts on all my machines: usage analytics, crash reports, the experiments and how long archived chats are kept. Today they are kept only on this computer, and the time for archived chats not at all.
 - [ ] (S) Choose Stable or Alpha, with the choice locked while an update is checked or installed. This waits for the updater.
 - [ ] (S) Grant Full Disk Access from General and see it change after I come back. Screen Recording and Accessibility are there, and I have tried their buttons only with made-up answers.

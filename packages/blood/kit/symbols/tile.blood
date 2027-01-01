@@ -1,0 +1,39 @@
+/// The small colored squares that System Settings has before the names of its pages.
+namespace kit
+
+/// The system's color at the foot of a tile, and a lighter one at its top.
+@derive(Copy, Eq, Show, std.Variants) pub enum TileColor {
+    Blue, Indigo, Purple, Pink, Red, Orange, Brown, Green, Teal, Cyan, Gray, Graphite
+}
+@budget(max_heap_allocs: 0)
+priv fn TileColor.shades(c: TileColor, dark: bool) -> (u32, u32) {
+    match c {
+        .Blue => if dark { (0x28A7FF, 0x0091FF) } else { (0x31A8FF, 0x0088FF) }
+        .Indigo => if dark { (0x8E9CFF, 0x6D7CFF) } else { (0x877DFF, 0x6155F5) }
+        .Purple => if dark { (0xF158FF, 0xDB34F2) } else { (0xE65EF9, 0xCB30E0) }
+        .Pink => if dark { (0xFF5B7F, 0xFF375F) } else { (0xFF5C7F, 0xFF2D55) }
+        .Red => if dark { (0xFF6467, 0xFF4245) } else { (0xFF6569, 0xFF383C) }
+        .Orange => if dark { (0xFFAB56, 0xFF9230) } else { (0xFFAC59, 0xFF8D28) }
+        .Brown => if dark { (0xCDA587, 0xB78A66) } else { (0xC9A489, 0xAC7F5E) }
+        .Green => if dark { (0x57DF79, 0x30D158) } else { (0x63DC81, 0x34C759) }
+        .Teal => if dark { (0x44E2EE, 0x00D2E0) } else { (0x39D9E4, 0x00C3D0) }
+        .Cyan => if dark { (0x5FE3FF, 0x3CD3FE) } else { (0x39D6F8, 0x00C0E8) }
+        .Gray => if dark { (0xB1B1B6, 0x98989D) } else { (0xAEAEB2, 0x8E8E93) }
+        .Graphite => if dark { (0x757575, 0x525252) } else { (0x7D7D7E, 0x525252) }
+    }
+}
+/// Shares of its side: the corner, and the symbol in points.
+priv const TILE_CORNER: f32 = 0.26
+priv const TILE_SYMBOL: f32 = 0.6
+
+/// `symbol` in white on a square of `color`, `side` wide. A solid symbol reads best. The words beside it say what it
+/// means, so a screen reader passes over it.
+pub fn tile<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, color: TileColor, side: f32, p: Palette) {
+    let (top, foot) = color.shades(p.dark)
+    let fill = ui.Gradient { from: ui.Color.from_rgb(top, 1.0), to: ui.Color.from_rgb(foot, 1.0), vertical: true }
+    let look = ui.Style { gradient: .Some(fill), radius: p.clamped_radius(side * TILE_CORNER), squircle: true }
+    v.stack(key, ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(look) }) { mut v =>
+        draw_symbol(mut v, "symbol", symbol, side / 2.0, side * TILE_SYMBOL, ui.SYMBOL_MEDIUM, white(1.0))
+    }
+    v.decorative()
+}

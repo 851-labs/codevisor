@@ -102,7 +102,8 @@ priv const MAX_CONTROL_SHARE: f32 = 0.55
 
 /// The room of a symbol before a title, the same for all of them so that the titles line up.
 priv const FORM_SYMBOL_SLOT: f32 = 20.0
-priv const FORM_SYMBOL_SIZE: f32 = 15.0
+/// A laptop is 18 points wide at this size, as on the Mac.
+priv const FORM_SYMBOL_SIZE: f32 = 16.0
 
 /// The widest that something at the end of a row gets in a group `w` wide.
 @budget(max_heap_allocs: 0)
@@ -134,7 +135,7 @@ pub fn form_row<Msg>(
     let line = v.open_row("line", ui.Box { h: .Hug, min_h: p.metrics.form_row_height, gap: SPACE_M, align, style: pad })
     if !r.symbol.is_none() {
         v.stack("symbol", ui.Box { w: .Fixed(FORM_SYMBOL_SLOT), h: .Fixed(p.line_height(.Body)) }) { mut v =>
-            draw_symbol(mut v, "image", r.symbol, FORM_SYMBOL_SLOT / 2.0, FORM_SYMBOL_SIZE, 0, p.secondary)
+            draw_symbol(mut v, "image", r.symbol, FORM_SYMBOL_SLOT / 2.0, FORM_SYMBOL_SIZE, 0, p.label)
         }
     }
     let words = v.open_col(

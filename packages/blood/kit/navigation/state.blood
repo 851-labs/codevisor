@@ -57,6 +57,8 @@ pub struct State {
     priv selection: Option<str> = .None
     /// A folder that has the keyboard while another row is selected.
     priv focus_group: Option<str> = .None
+    /// What the list was used with last.
+    priv touch: Touch = .Pointer
     /// A fold, a move and the scroll that keeps rows in place, from 0 to 1.
     priv transition: Option<ui.motion.Track> = .None
     /// The scroll that goes with the fold.
@@ -91,6 +93,8 @@ pub fn State.new(name: str, options: Options = Options {}) -> State {
 }
 /// A place between two rows, from the row on one side of it.
 @derive(Eq, Show) pub enum InsertionPoint { Before(str), After(str) }
+/// A list that just opened counts as touched by the pointer, and one that got the keyboard back as used with that.
+@derive(Copy, Eq) enum Touch { Pointer, Keys }
 /// A title being edited in its row.
 struct Rename { id: str, text: str, had_focus: bool = false }
 

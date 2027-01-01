@@ -3,7 +3,7 @@
 namespace client.settings
 
 /// `page` says where it is.
-struct Match { link: places.Link, title: str, page: str, symbol: kit.Symbol, rank: u32 }
+struct Match { link: places.Link, title: str, page: str, rank: u32 }
 
 fn find(query: str, known: pages.Known) -> Vec<Match> {
     let words = std.text.split_whitespace(std.text.lower(query))
@@ -15,7 +15,7 @@ fn find(query: str, known: pages.Known) -> Vec<Match> {
             // A page is found by its own name before the rows on it are.
             let page = if place.parent() is .Some(parent) { parent.title() } else { "Page" }
             let link = places.Link { place: place.clone() }
-            out.push(Match { link, title: name.clone(), page, symbol: client.icons.for_place(place).symbol(), rank })
+            out.push(Match { link, title: name.clone(), page, rank })
         }
         let page = pages.page(place, known)
         let .Sections(all) = page.body else { continue }
@@ -26,8 +26,7 @@ fn find(query: str, known: pages.Known) -> Vec<Match> {
                 let more = "${r.shown_detail()} ${r.words} ${section.title}"
                 let .Some(rank) = rank_of(words, r.title, more, name) else { continue }
                 let link = places.Link.to(place, r.id)
-                let symbol = if r.symbol.is_none() { client.icons.for_place(place).symbol() } else { r.symbol.clone() }
-                out.push(Match { link, title: r.title.clone(), page: name.clone(), symbol, rank: rank + 1 })
+                out.push(Match { link, title: r.title.clone(), page: name.clone(), rank: rank + 1 })
             }
         }
     }

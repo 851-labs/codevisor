@@ -38,6 +38,10 @@ test "a row leads to its page by keyboard, and Escape back to it" {
         d.key(.Escape)
         d.advance_ms(200)
         assert title(d) == "Harnesses" && d.focused_name().starts_with("Codex")
+        // There is nothing above it, and the window stays.
+        d.key(.Escape)
+        d.advance_ms(200)
+        assert title(d) == "Harnesses"
     }
 }
 test "the search finds a harness and what is on its page" {

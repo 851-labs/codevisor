@@ -132,7 +132,7 @@ pub struct State {
     priv preview: client.preview.State = client.preview.State.new()
     priv commands: Commands = Commands.new()
     priv overlays: Overlays = Overlays {}
-    priv chosen: Chosen = Chosen.new()
+    priv chosen: Chosen = Chosen {}
     /// They have a window of their own as long as they are open.
     priv settings: Option<client.settings.State> = .None
     priv quitting: Quitting = .No

@@ -15,20 +15,13 @@ struct Chosen {
     device: client.device.Device = client.device.Device.new()
     harnesses: client.harnesses.Harnesses = client.harnesses.Harnesses.new()
     updates: client.updates.Watch = client.updates.Watch.new()
-    /// The commands as the page of shortcuts lists them.
-    groups: Vec<client.settings.pages.CommandGroup> = []
-}
-fn Chosen.new() -> Chosen {
-    Chosen { groups: [
-        client.settings.pages.CommandGroup { title: title.clone(), commands: [c.for_kit() for c in all] }
-        for (title, all) in command_groups()
-    ] }
 }
 fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
         voice: s.chosen.voice.options, calling: s.chosen.voice.call.attempt() is .Some(_)
         projects: s.chosen.projects, sandboxes: s.chosen.sandboxes, plugins: s.chosen.plugins
-        preferences: s.chosen.preferences, device: s.chosen.device, keymap: s.commands.keymap, commands: s.chosen.groups
+        preferences: s.chosen.preferences, device: s.chosen.device
+        keymap: s.commands.keymap, commands: s.commands.menu_bar.groups
         machines: s.known.machines, harnesses: s.chosen.harnesses, skills: s.chosen.skills
         updates: client.settings.pages.Updates {
             overview: s.chosen.updates.overview(), clock: s.chosen.updates.clock()
