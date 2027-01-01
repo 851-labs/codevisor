@@ -5,6 +5,7 @@ import { connectFor, isoNow, SANDBOX_OWNER_TAG, type ManagerDeps } from "./manag
 import { destroyMachines } from "./move.js"
 import {
   discardSnapshots,
+  hasLostItsMachine,
   startForCleanup,
   snapshotsOf,
   startSandbox,
@@ -90,6 +91,10 @@ export const destroySandbox = async (
       hasSavedChats: !!sandbox.workspaceId,
       hasSavedWork: false
     })
+    return
+  }
+  if (await hasLostItsMachine(deps, sandbox)) {
+    await finishLost(deps, sandbox)
     return
   }
   if ((await recipientsFor(deps, sandbox)).length === 0) {
@@ -302,9 +307,13 @@ export const recoverForCleanup = async (
   const recovered = await startForCleanup(deps, sandbox)
   if (recovered !== undefined) return recovered
 
+  await finishLost(deps, sandbox)
+  return undefined
+}
+
+const finishLost = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   const kept = (await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined
   await finishDestroy(deps, sandbox, { hasSavedChats: kept, hasSavedWork: kept })
-  return undefined
 }
 
 export const resumeDestroy = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {

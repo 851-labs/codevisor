@@ -107,10 +107,21 @@ describe("cloud sandbox power management", { timeout: 30_000 }, () => {
     const { pausedSnapshot: _lost, ...broken } = await world.deps.records.existing(sandbox.id)
     await world.deps.records.put(broken)
 
+    const { wake } = world.provider.pausing!
+    Object.assign(world.provider.pausing!, {
+      wake: (...[paused, ...rest]: Parameters<typeof wake>) =>
+        paused.snapshot === undefined
+          ? Promise.reject(new Error("no snapshot to wake from"))
+          : wake(paused, ...rest)
+    })
+
     await world.manager.destroy(sandbox.id)
     await world.settled()
 
-    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ state: "archived" })
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: false
+    })
   })
 
   it("lets the chats continue when the provider refuses to pause", async () => {

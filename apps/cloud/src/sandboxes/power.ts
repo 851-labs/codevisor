@@ -2,6 +2,7 @@ import type { Sandbox } from "@codevisor/api"
 import {
   resolveSandboxRelease,
   sandboxLifecycle,
+  type ProviderMachineState,
   SandboxProviderError,
   startServerRequest,
   startRunnerRequest,
@@ -160,6 +161,25 @@ const restoreServer = async (
   }
 }
 
+const isBeyondWaking = (
+  provider: SandboxProvider,
+  sandbox: StoredSandbox,
+  state: ProviderMachineState
+): boolean => {
+  if (sandbox.pausedSnapshot !== undefined || sandbox.move !== undefined) return false
+  return state === "gone" || (state === "stopped" && provider.pausing?.discard !== undefined)
+}
+
+export const hasLostItsMachine = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox
+): Promise<boolean> => {
+  const id = sandbox.providerMachineId
+  if (sandbox.power === undefined || id === undefined) return false
+  const { provider } = await connectFor(deps, sandbox)
+  return isBeyondWaking(provider, sandbox, (await provider.status(id)).state)
+}
+
 export const startForCleanup = async (
   deps: ManagerDeps,
   sandbox: StoredSandbox
@@ -168,9 +188,7 @@ export const startForCleanup = async (
   if (id === undefined) return undefined
   const { provider } = await connectFor(deps, sandbox)
   const { state } = await provider.status(id)
-  const canComeBack = sandbox.pausedSnapshot !== undefined || sandbox.move !== undefined
-  const needsSnapshot = provider.pausing?.discard !== undefined
-  if (!canComeBack && (state === "gone" || (state === "stopped" && needsSnapshot))) return undefined
+  if (isBeyondWaking(provider, sandbox, state)) return undefined
   if (state === "starting") throw new Error(`${sandbox.name} is still starting`)
   if (state !== "running") return startSandbox(deps, { ...sandbox, power: "paused" }, "cleanup")
 
