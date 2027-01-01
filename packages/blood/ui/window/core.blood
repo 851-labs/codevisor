@@ -740,6 +740,17 @@ pub fn Window.clipboard_revision(sh: ui.Window) -> Option<u64> needs { ui.Window
     if version == 0 { .None } else { .Some(version) }
 }
 
+/// Only share a new, public copy while this window is active. Reject a change of
+/// ownership during the format query or the read, even if both copies have text.
+pub fn Window.shared_text(sh: ui.Window, revision: u64) -> Option<str> needs { ui.WindowHost } {
+    if !sh.panel_has_key_focus() || sh.clipboard_revision() != .Some(revision) { return .None }
+    if ui.WindowHost.clipboard_shareable(sh.core.host_handle()) == 0 { return .None }
+    if sh.clipboard_revision() != .Some(revision) { return .None }
+    let text = sh.clipboard_read() ?? return .None
+    if !sh.panel_has_key_focus() || sh.clipboard_revision() != .Some(revision) { return .None }
+    .Some(move text)
+}
+
 /// Reads UTF-8 text from the native system pasteboard when supported, non-empty, and at most
 /// 64 MiB (Linux shells currently cap clipboard payloads at 4 MiB). Makes up to three attempts if
 /// the reported byte length changes between the size probe and the copy.
