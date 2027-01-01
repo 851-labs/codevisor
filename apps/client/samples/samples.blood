@@ -272,9 +272,12 @@ priv struct FilingQueue {
     entries: Vec<api.SyncEntry> = []
     serial: u64 = 0
     events: Vec<client.workspaces.FilingEvent> = []
+    has_pulls: bool = true
 }
-pub layer Filing: client.workspaces.Filing {
+pub service SampleFiling { fn without_pulls() }
+pub layer Filing: client.workspaces.Filing, SampleFiling {
     let queue: std.sync.Mutex<FilingQueue> = std.sync.Mutex.new(FilingQueue {})
+    fn without_pulls() { queue.with { mut q => q.has_pulls = false } }
     fn now_ms() -> i64 { 0 }
     fn stamp() -> (str, i64) {
         queue.with { mut q => ("00000000-0000-4000-8000-20000000000${q.serial}", 1000) }
@@ -309,7 +312,7 @@ pub layer Filing: client.workspaces.Filing {
             }
             if request is .Git(key) {
                 let git = api.WorkspaceGit { branch: .Some(key.text.clone()) }
-                if key.text == "redesign-the-pricing-page" {
+                if q.has_pulls && key.text == "redesign-the-pricing-page" {
                     git.pull_request = .Some(.Some(api.GitPullRequest {
                         number: 31, title: "Refresh pricing", state: .Open, is_draft: false
                         url: "https://example.com/pull/31", checks: .Passing

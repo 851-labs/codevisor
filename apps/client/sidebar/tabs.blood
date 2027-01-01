@@ -31,10 +31,10 @@ fn State.append_workspace(
     s: State, mut rows: Vec<kit.navigation.Item>, w: client.workspaces.Workspace,
     move row: kit.navigation.Item
 ) {
-    let indentation = row.indentation + 8.0
+    let indentation = row.indentation + NESTING
     if s.family.working.contains(row.id) {
         row.symbol = .None
-        row.indentation += 25.0
+        row.leading_room = kit.navigation.SYMBOL_ROOM
     }
     let strip = try s.strips.get(w.id)
     let count = if strip is .Ok(data) { data.items.len() } else { w.tabs.len() }

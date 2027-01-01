@@ -157,7 +157,8 @@ fn State.apply_list(mut s: State, known: pages.Known, now: u64) {
 priv fn page_item(id: str, title: str, place: places.Place) -> kit.navigation.Item {
     let (symbol, color) = client.icons.tile_for_place(place)
     kit.navigation.Item {
-        tile: .Some(color), height: kit.navigation.SECTION_HEIGHT, ..kit.navigation.Item.new(id, title, move symbol)
+        tile: .Some(color), height: kit.navigation.SECTION_HEIGHT, space_below: 2.0
+        ..kit.navigation.Item.new(id, title, move symbol)
     }
 }
 priv const GROUP_GAP: f32 = 12.0

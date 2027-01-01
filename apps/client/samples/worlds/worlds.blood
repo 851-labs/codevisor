@@ -1,0 +1,29 @@
+/// The same people, machines and work as in the pictures of the Swift app, so that only what is drawn can differ.
+namespace client.samples
+
+/// What a picture is about. `snapshot` has a little of all at once, which no picture of the Swift app has.
+@derive(Copy, Eq) pub enum World {
+    Ordinary
+    /// The server hasn't answered.
+    Offline
+    /// One chat was forked from another, and an agent started a third.
+    Family
+}
+pub fn World.named(name: str) -> Option<World> {
+    match name { "ordinary" => .Some(.Ordinary), "offline" => .Some(.Offline), "family" => .Some(.Family), _ => .None }
+}
+pub fn World.snapshot(world: World) -> client.workspaces.Snapshot {
+    let out = snapshot()
+    if world != .Offline {
+        for m in mut out.machines { if m.reach is .Offline { .. } { m.reach = .Online(.Relay) } }
+    }
+    for w in mut out.workspaces {
+        w.git.pull = .None
+        if world == .Family { continue }
+        for t in mut w.tabs {
+            t.parent = .Root
+            t.children.clear()
+        }
+    }
+    out
+}

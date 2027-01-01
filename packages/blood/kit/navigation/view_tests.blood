@@ -240,6 +240,7 @@ test "a row's buttons can stand beside its detail, also for the keyboard" {
     d.draw_frames(2)
     assert !acts(d, "0") && acts(d, "1")
     d.send_input(.Focus { id: list_id(d) })
+    d.key(.Up)
     d.draw_frames(2)
     assert acts(d, "0") && acts(d, "1")
     d.page.list.shows_actions_beside_detail = false
@@ -541,11 +542,14 @@ priv fn strength(d: kit.testing.TestWindow<Model, Msg>, words: str) -> f32 {
     assert false
     0.0
 }
-test "the selected row has the accent while the list has the keyboard, and what is on it stays legible" {
+test "the selected row has the accent once a key was used in the list, and what is on it stays legible" {
     let d = desk(listed([Item { detail: "2m", ..Item.new("a", "Here", .Doc) }, Item.new("b", "There", .Doc)], "a"))
     let p = kit.standard_palette(true)
     assert strength(d, "2m") == p.secondary.alpha()
     d.send_input(.Focus { id: list_id(d) })
+    d.draw_frames(1)
+    assert strength(d, "2m") == p.secondary.alpha()
+    d.key(.Up)
     d.draw_frames(1)
     assert strength(d, "2m") == p.selected_color(true, p.secondary).alpha() && strength(d, "2m") >= 0.69
     // A field in it has the keyboard for itself.

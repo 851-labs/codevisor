@@ -15,6 +15,7 @@ const gapColor = [128, 128, 128]
 const visibleDifference = 12
 const markedColor = [255, 0, 80]
 const fadedShare = 0.25
+const worlds = { "sidebar-offline": "offline", "inspector-family": "family" }
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const steps = JSON.parse(await readFile(join(root, "apps/client/reference.json"), "utf8"))
@@ -109,9 +110,10 @@ function drawn(name, look, { width, height }) {
   const client = `compare-${process.pid}`
   const file = join(output, `${name}-${look}-client.png`)
   const pane = name.startsWith("simulator-") ? ["--simulator"] : []
+  pane.push("--world", worlds[name] ?? "ordinary")
   if (["settings-machines", "settings-machine-edit"].includes(name)) pane.push("--all-online")
-  if (name === "sidebar-feed" || name.startsWith("feed"))
-    pane.push("--open", "feed", "--all-online")
+  if (name === "sidebar-feed") pane.push("--feed")
+  if (name.startsWith("feed")) pane.push("--open", "feed")
   if (["feed-empty", "feed-compose", "feed-mentions"].includes(name)) pane.push("--no-posts")
   drive(
     "start",

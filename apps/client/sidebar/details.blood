@@ -54,7 +54,6 @@ fn State.decorate(
         if m.reach is .Offline { reason, .. } {
             row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
             row.tooltip = reason.clone()
-            append(mut parts, row.title, "Disconnected")
         }
     }
     if (try s.git.requests.get(w.id)) is .Ok(.Failed(reason)) && row.tooltip.is_empty() {
