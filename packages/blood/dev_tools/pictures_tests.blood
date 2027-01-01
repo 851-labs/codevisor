@@ -84,9 +84,15 @@ test "a change fails until it is approved, and a new picture is only listed" {
         // The page is gone, and its picture with the next approval.
         let gone = PictureCheck.new("x", .Every, false)
         assert gone.finish(["two"]) == dev_tools.pictures.DIFFERENT_STATUS
+        assert std.sys.Fs.exists("build/pictures/x/one-light.gone")?
         let removed = PictureCheck.new("x", .Every, true)
         assert removed.finish(["two"]) == 0
         assert !std.sys.Fs.exists("${approve.approved_folder()}/one-light.png")?
+
+        // A page that is there again isn't gone.
+        let back = PictureCheck.new("x", .Every, false)
+        back.compare("one-light", flat(9, 9, 0))
+        assert !std.sys.Fs.exists("build/pictures/x/one-light.gone")?
     }
 }
 

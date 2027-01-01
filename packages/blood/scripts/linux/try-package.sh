@@ -90,5 +90,8 @@ first=
 ln -s "$repo/apps" apps
 . "$repo/packages/blood/scripts/linux/fonts.sh"
 fonts_from "$packages/fonts"
-"$app" --pictures
+# A picture that differs is told at the end, so that the servers have their turn.
+pictures=0
+"$app" --pictures || pictures=$?
 sh "$repo/packages/blood/scripts/linux/try-servers.sh"
+exit $pictures
