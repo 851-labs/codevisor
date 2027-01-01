@@ -39,6 +39,8 @@ The four samples pause on the same names and stages as Swift. Run the client wit
 
 Two scratch servers exercised slow and unavailable local startup. While the local server was paused, setup blocked typing and the Settings shortcut. Continue Anyway selected the other machine with no project. The late local response did not replace the remote workspace. With the local data folder empty, the remote chat still opened and the folder stayed empty. Restoring the local server let Try Again proceed. A fresh server on relaunch still offered setup.
 
+Linux uses the compiled mark on a blue gradient tile in place of the Mac system icon. The card uses a lower glass lift than a floating menu. The stronger shadow extended beyond Swift’s card. The light and dark comparisons for loading models and ready each differed by 1.1% across the full window, including platform controls and text rendering.
+
 The progress card uses Swift’s 440-point maximum width and 18-point indicators. Harnesses and recent projects use the longest list that fits, then a short list with the remaining count or just the total. The model check uses the live catalog and reports status without listing model names. The compiled mark keeps the icon visible when the app starts outside its source directory.
 
 ## Setup sheets
@@ -51,7 +53,6 @@ Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise th
 
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Open the app with a fast or delayed server and see one startup screen until my workspace is ready. Keep typing and shortcuts out of covered windows and keep focus when setup closes. (waits for app-life)
-- [ ] (S) See the same app icon finish and card shadows as Swift in both themes.
 - [ ] (M) See which projects need the same folder, allow access or choose Not Now, wait for the Mac prompt and keep the answer after restart, including denial. (waits for client-mac)
 - [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)
 - [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.

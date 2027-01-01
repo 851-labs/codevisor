@@ -29,7 +29,6 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 ## Left
 
-- [ ] (M) See the banner disappear immediately when I archive an agent without a tab, even if nothing else happens. The Blood server fix needs a live check. The original server still delays this update.
 - [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry. (waits for client-windows)
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test. (waits for client-windows)
@@ -53,7 +52,7 @@ Two real chats on the scratch server shared a split. With the window minimized, 
 
 With a scratch server, a simulated harness and the Linux desktop service, a child completing out of view was silent. Opening its transcript hid the parent immediately. Read receipts now wait until the child text is loaded, including the list of visible chats sent to machines. Finishing while focused stayed silent, and finishing while minimized delivered one banner. Clicking restored that transcript. A different chat’s banner left the reader and opened that chat without reading the child. The reader now supplies its own machine and chat because the selected tab behind it is hidden.
 
-Pausing the client across a completion and workspace archive produced no alert on resume or restore. Tests cover both delivery orders. A later agent archive withdraws an existing error banner when the update arrives. For a child without a tab the scratch server returned success and showed the archive in navigation, but its event socket only delivered the change on the next write.
+Pausing the client across a completion and workspace archive produced no alert on resume or restore. Tests cover both delivery orders. A later agent archive withdraws an existing error banner when the update arrives. With both the TypeScript and Blood servers, archiving a child without its own tab removed just its Action required banner. In both appearances, the first check 250 ms after the archive response showed the parent’s completion banner alone. No further write or chat switch was needed. The earlier delayed update came from a build predating the navigation fix.
 
 With a real server and an isolated file chooser returning generated sounds, importing Chime twice through the two pickers selected Chime and Chime 2 and played the correct tone once each. Reopening kept both choices. Removing the first reset only its picker to Glass. Read-only storage surfaced both save and removal errors, kept the old selection, and allowed retry. Empty, undecodable and overlong files did not replace either choice.
 

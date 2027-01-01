@@ -47,7 +47,7 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
             match s.gate {
                 .Setup(progress, ask) => {
                     let panel = ui.Box { w: .Fixed(w), h: .Fixed(118.0) }
-                    let glass = ui.GlassLook { lift: 0.6, ..p.glass(p.clamped_radius(22.0)) }
+                    let glass = ui.GlassLook { lift: 0.3, ..p.glass(p.clamped_radius(22.0)) }
                     v.glass_box("progress", glass, panel) { mut v =>
                         let pad = ui.Insets.xy(20.0, 16.0)
                         v.col("steps", ui.Box { h: .Fill, gap: 10.0, pad }) { mut v =>
