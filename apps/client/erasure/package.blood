@@ -1,0 +1,18 @@
+/// Adapter: deletes everything that this app keeps on this computer. The settings begin it, and the next start does it
+/// before it opens anything, because nothing is in use then. What a server keeps, such as projects and chats, stays.
+///
+/// The Swift app looks for the same file, so whichever of the two starts next does it.
+Package {
+    name: "client.erasure"
+    caps: [.Fs]
+    ffi: Ffi {
+        symbols: ["cv_erasure_*"]
+        linux: Link { c_sources: ["mac/absent.c"], c_flags: ["-std=c23"] }
+        macos: Link {
+            c_sources: ["mac/erasure.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Werror"]
+            frameworks: ["Foundation", "Security"]
+        }
+        windows: Link { c_sources: ["mac/absent.c"], c_flags: ["-std=c23"] }
+    }
+}

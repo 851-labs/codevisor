@@ -1,0 +1,89 @@
+namespace client.erasure
+
+/// What of this app is on this computer.
+pub struct Scope {
+    /// The folder of the app itself. The file that asks for the deletion is in it.
+    pub own: str
+    /// What is in these goes too.
+    pub others: Vec<str> = []
+    /// They stay, with the folders that lead to them: another copy of the app looks there whether this one runs.
+    pub kept: Vec<str> = []
+}
+@derive(Copy, Eq, Show) pub enum Problem {
+    /// The folder belongs to the installed app, and this program isn't that.
+    NotOurs
+    Unwritable
+}
+/// What the system knows of the app beside its files.
+pub shareable service System {
+    fn is_installed() -> bool
+    /// Settings and passwords. False when something is left.
+    fn forget() -> bool
+}
+pub shareable extern service Native {
+    fn is_installed() -> i64 = "cv_erasure_is_installed"
+    fn forget() -> i64 = "cv_erasure_forget"
+}
+/// `main` provides both.
+pub layer ThisSystem: System needs { Native } {
+    fn is_installed() -> bool { Native.is_installed() == 1 }
+    fn forget() -> bool { Native.forget() == 1 }
+}
+
+/// The name that the Swift app gave it.
+priv const MARKER: str = ".device-data-deletion-pending"
+fn marker(own: str) -> str { "$own/$MARKER" }
+
+/// A program that a developer runs on the data of their real server has the folder of the installed app.
+priv fn is_ours(own: str) -> bool needs { System } {
+    System.is_installed() || !own.contains("/Library/Application Support/")
+}
+/// A folder that can be meant. Nothing else may ever be emptied, whatever an option of the command line says.
+priv fn is_plausible(folder: str, home: str) -> bool {
+    let parts = std.text.split(folder.replace("\\", "/"), "/")
+    parts.retain { p => !p.is_empty() }
+    parts.len() >= 2 && !parts.any({ p => p == ".." }) && !home.starts_with(folder)
+}
+
+/// From now on the next start deletes everything.
+pub fn begin(own: str) needs { System, std.sys.Fs } fails { Problem } {
+    if own.is_empty() || !is_ours(own) { fail Problem.NotOurs }
+    std.sys.Fs.make_dir_all(own) catch { _ => fail Problem.Unwritable }
+    std.sys.Fs.write(marker(own), []) catch { _ => fail Problem.Unwritable }
+}
+/// Deletes everything if the last run asked for that. Call it before anything of the person is open. Returns what is
+/// still there.
+pub fn finish(s: Scope, home: str) -> Vec<str> needs { System, std.sys.Fs } {
+    s.sweep(home) { path => (try std.sys.Fs.remove_tree(path)) is .Ok(_) }
+}
+/// `remove` says whether it is gone.
+fn Scope.sweep(s: Scope, home: str, remove: str -> bool) -> Vec<str> needs { System, std.sys.Fs } {
+    if !is_plausible(s.own, home) || !is_ours(s.own) { return [] }
+    let asked = marker(s.own)
+    // Where nobody can look, nothing was asked for either.
+    let is_asked = std.sys.Fs.exists(asked) ?? return []
+    if !is_asked { return [] }
+    // One that stays would delete everything again at every start. So it has to show first that it can go.
+    std.sys.Fs.remove(asked) catch { _ => return [asked] }
+    std.sys.Fs.write(asked, []) catch { _ => return [asked] }
+    let left: Vec<str> = []
+    let kept = s.kept.clone()
+    kept.push(asked.clone())
+    for folder in s.others { if folder != s.own { empty(folder, kept, home, mut left, remove) } }
+    empty(s.own, kept, home, mut left, remove)
+    if !System.forget() { left.push("Keychain") }
+    // It goes last: if the computer stops before this, the next start goes on.
+    std.sys.Fs.remove(asked) catch { _ => left.push(asked) }
+    left
+}
+priv fn empty(folder: str, kept: [str], home: str, mut left: Vec<str>, remove: str -> bool) needs { std.sys.Fs } {
+    if !is_plausible(folder, home) { return }
+    // A folder that isn't there has nothing in it.
+    let all = std.sys.Fs.list(folder) ?? return
+    for one in all {
+        let path = "$folder/${one.name}"
+        if kept.any({ k => k == path }) { continue }
+        if kept.any({ k => k.starts_with("$path/") }) { empty(path, kept, home, mut left, remove) }
+        else if !remove(path) { left.push(move path) }
+    }
+}

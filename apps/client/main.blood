@@ -23,7 +23,7 @@ pub fn main() -> u8 {
     provide {
         errors.live.Symbols, errors.live.Native, errors.live.Live
         webview.Platform
-        installed.Native, installed.ThisComputer
+        installed.Native, installed.ThisComputer, erasure.Native, erasure.ThisSystem
         sqlite.Native, profile.Defaults, cloud.vault.Native, https.Native, https.Live
         playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost
         mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
@@ -39,13 +39,16 @@ pub fn main() -> u8 {
             args = ["--server-data", one.data(), "--cache", one.cache()]
         }
         webview.Native.prepare()
-        let mode = cloud_mode(args, app is .Some(_))
+        let is_installed = app is .Some(_)
+        let mode = cloud_mode(args, is_installed)
         let own = installed.Launch.begin(move app) ?? return 1
         defer installed.Launch.close(move own)
         let this_app = own.app()
+        let left = finish_erasure(args, if is_installed { .Some(this_app.belongings()) } else { .None })
         let a = App.from_args(args) catch { ArgumentError { reason } =>
             return dev_tools.start.print_start_error("client", reason)
         }
+        if !left.is_empty() { a.first.push(.Learned(.LeftBehind(move left))) }
         // The viewers of desktops and simulators have a process of their own beside the app.
         if a.source is .Machines(folders) && a.window.controls_workspace()
             && profile.starts_in_menu_bar(folders.profile) { a.window.start_in_menu_bar() }

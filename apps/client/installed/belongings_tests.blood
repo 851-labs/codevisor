@@ -1,0 +1,42 @@
+namespace client.installed
+
+priv layer RealApp: client.erasure.System {
+    fn is_installed() -> bool { true }
+    fn forget() -> bool { true }
+}
+priv fn put(path: str) needs { std.sys.Fs } {
+    let folder = path[..std.text.rfind(path, "/") ?? 0].clone()
+    std.sys.Fs.make_dir_all(folder) catch { _ => assert false }
+    std.sys.Fs.write(path, std.bytes.of_str("x")) catch { _ => assert false }
+}
+/// What the server, the updater and other programs have. The Swift app keeps all of it too.
+priv const OF_OTHERS: [str; 9] = [
+    ".codevisor/data/codevisor.sqlite", ".codevisor/data/attachments/one.png", ".codevisor/worktrees/lamp/README.md"
+    ".codevisor/update/update.json", "code/lamp/.git/HEAD", ".claude/projects/lamp/one.jsonl"
+    "Library/Application Support/Other/file", "Library/Caches/Other/file", ".cache/other/file"
+]
+
+test "deleting the app's data takes what is the app's, and no project, worktree or chat of a server" {
+    provide { std.sys.MemFs, std.sys.Env.Test, RealApp } {
+        std.sys.Env.Test.set("HOME", "/Users/me")
+        std.sys.Env.Test.set("TMPDIR", "/var/folders/a/b/T/")
+        let app = App { build: 5, home: "/Users/me", places: Places.of("/Users/me") }
+        let its: Vec<str> = ["${app.own_data()}", "${app.places.own}/sounds/Bell.caf", "${app.cache()}/chats/one.json"]
+        if std.os.target_os() == MAC_OS {
+            for path in [
+                "/Users/me/Library/WebKit/$IDENTITY/one", "/Users/me/Library/HTTPStorages/$IDENTITY/one"
+                "/Users/me/Library/Caches/transcripts/one", "/var/folders/a/b/T/$IDENTITY/one"
+                "/var/folders/a/b/C/$IDENTITY/one"
+            ] { its.push(path.clone()) }
+        }
+        let kept: Vec<str> = ["/Users/me/$path" for path in OF_OTHERS]
+        kept.push("${app.places.runtime}/$LOCK")
+        kept.push("/var/folders/a/b/T/other")
+        for path in its { put(path) }
+        for path in kept { put(path) }
+        assert (try client.erasure.begin(app.places.own)) is .Ok(_)
+        assert client.erasure.finish(app.belongings(), "/Users/me").is_empty()
+        for path in its { assert (path.clone(), std.sys.Fs.exists(path) ?? true) == (path.clone(), false) }
+        for path in kept { assert (path.clone(), std.sys.Fs.exists(path) ?? false) == (path.clone(), true) }
+    }
+}

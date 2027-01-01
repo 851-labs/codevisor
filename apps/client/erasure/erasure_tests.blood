@@ -1,0 +1,82 @@
+namespace client.erasure
+
+priv layer Installed: System {
+    fn is_installed() -> bool { true }
+    fn forget() -> bool { true }
+}
+priv layer BuiltByHand: System {
+    fn is_installed() -> bool { false }
+    fn forget() -> bool { true }
+}
+priv const HOME: str = "/Users/me"
+priv const OWN: str = "/Users/me/Library/Application Support/Codevisor"
+priv const CACHE: str = "/Users/me/Library/Caches/Codevisor"
+
+priv fn its_data() -> Scope { Scope { own: OWN, others: [CACHE.clone()], kept: ["$OWN/Runtime/app.lock"] } }
+priv fn fill() needs { std.sys.Fs } {
+    for path in [
+        "$OWN/client.sqlite", "$OWN/sounds/Bell.caf", "$OWN/Runtime/app.lock", "$OWN/Runtime/old", "$CACHE/chats/a.json"
+        "$HOME/.codevisor/data/codevisor.sqlite"
+    ] { put(path) }
+}
+priv fn put(path: str) needs { std.sys.Fs } {
+    let folder = path[..std.text.rfind(path, "/") ?? 0].clone()
+    std.sys.Fs.make_dir_all(folder) catch { _ => assert false }
+    std.sys.Fs.write(path, std.bytes.of_str("x")) catch { _ => assert false }
+}
+priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+test "only a folder that can be meant is ever emptied" {
+    for folder in ["", "/", "/Users", "/Users/one", "C:\\", "/Users/one/.."] {
+        assert (folder.clone(), is_plausible(folder, "/Users/one")) == (folder.clone(), false)
+    }
+    assert is_plausible("/Users/one/Library/Application Support/Codevisor", "/Users/one")
+    assert is_plausible("/tmp/trial", "/Users/one") && is_plausible("C:\\Users\\one\\client", "C:\\Users\\one")
+}
+test "nothing is deleted before somebody asks for it, and then once" {
+    provide { std.sys.MemFs, Installed } {
+        fill()
+        assert finish(its_data(), HOME).is_empty() && has("$OWN/client.sqlite")
+        assert (try begin(OWN)) is .Ok(_) && finish(its_data(), HOME).is_empty()
+        for path in ["$OWN/client.sqlite", "$OWN/sounds", "$OWN/Runtime/old", "$CACHE/chats", marker(OWN)] {
+            assert (path.clone(), has(path)) == (path.clone(), false)
+        }
+        assert has("$OWN/Runtime/app.lock") && has("$HOME/.codevisor/data/codevisor.sqlite")
+        fill()
+        assert finish(its_data(), HOME).is_empty() && has("$OWN/client.sqlite")
+    }
+}
+test "a file that can't be deleted is named, the rest goes, and the next start deletes nothing more" {
+    provide { std.sys.MemFs, Installed } {
+        fill()
+        assert (try begin(OWN)) is .Ok(_)
+        let left = its_data().sweep(HOME) { path =>
+            path != "$OWN/client.sqlite" && (try std.sys.Fs.remove_tree(path)) is .Ok(_)
+        }
+        assert left == ["$OWN/client.sqlite"] && !has("$OWN/sounds") && !has("$CACHE/chats") && !has(marker(OWN))
+        put("$OWN/new")
+        assert finish(its_data(), HOME).is_empty() && has("$OWN/new")
+    }
+}
+test "when the computer stops halfway, the next start goes on" {
+    provide { std.sys.MemFs, Installed } {
+        fill()
+        assert (try begin(OWN)) is .Ok(_)
+        // Whatever is deleted last, the file that asks for it is still there then.
+        let _ = its_data().sweep(HOME) { path =>
+            assert has(marker(OWN))
+            path.starts_with(CACHE) && (try std.sys.Fs.remove_tree(path)) is .Ok(_)
+        }
+        assert !has("$CACHE/chats") && has("$OWN/client.sqlite")
+        assert (try begin(OWN)) is .Ok(_) && finish(its_data(), HOME).is_empty()
+        assert !has("$OWN/client.sqlite") && !has(marker(OWN)) && has("$HOME/.codevisor/data/codevisor.sqlite")
+    }
+}
+test "a program that isn't installed never touches the installed app's data" {
+    provide { std.sys.MemFs, BuiltByHand } {
+        fill()
+        assert (try begin(OWN)) is .Err(.NotOurs) && !has(marker(OWN))
+        put(marker(OWN))
+        assert finish(its_data(), HOME).is_empty() && has("$OWN/client.sqlite")
+    }
+}

@@ -172,6 +172,8 @@ pub enum Learned {
     Plugin(client.settings.pages.PluginUpdate), Skill(client.settings.pages.SkillUpdate)
     Preference(client.preferences.Update), Device(client.device.Update), Harness(client.harnesses.Update)
     Updates(client.updates.News)
+    /// What couldn't be deleted before this start, although the person asked for it.
+    LeftBehind(Vec<str>)
     Account(client.account.Update), Roster(client.machines.Update), RefreshMachines
 }
 fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
@@ -215,6 +217,10 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
         }
         .Skill(update) => s.chosen.skills.learn(move update)
         .ClearTest(id) => s.chosen.device.clear_test(id)
+        .LeftBehind(paths) => s.tell(kit.Toast {
+            id: "left-behind", kind: .Error, is_persistent: true, text: "Some data couldn’t be deleted"
+            detail: "It is still at ${std.text.join(paths, ", ")}."
+        }, mut cmds)
         .Updates(news) => {
             let had = s.chosen.updates.overview().notice
             s.chosen.updates.learn(move news)

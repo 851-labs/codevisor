@@ -97,6 +97,19 @@ test "menu bar mode asks first, because notifications end with it" {
     d.answer_alert("Turn On")
     assert d.page.state.chosen.preferences.is_on(.MenuBarMode)
 }
+test "app data is deleted only after the question, and Cancel leaves everything" {
+    let d = open_settings()
+    d.send_msg(.OpenSettings(client.settings.places.Link.to(.General, "delete-app-data")))
+    d.advance_ms(400)
+    d.click("Delete…")
+    assert d.alert() is .Some(_)
+    d.answer_alert("Cancel")
+    assert d.page.state.chosen.device.progress(.DeleteAppData) is .None
+    d.click("Delete…")
+    assert d.page.state.chosen.device.progress(.DeleteAppData) is .None
+    d.answer_alert("Delete and Restart")
+    assert d.page.state.chosen.device.progress(.DeleteAppData) == .Some(.Pending)
+}
 test "the arrow keys go from the list to the page and back" {
     let d = open_settings()
     for _ in 0..4 { d.key(.Down) }
