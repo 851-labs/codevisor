@@ -28,6 +28,8 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy.
 
+**Attachments.** A thumbnail loads only when its frame enters view. If the transfer fails, keep the same frame and focus target. A short error chip would move the next message and could put a different action under the pointer. The original can still open when only its preview is missing.
+
 **Thinking and recovery.** A reported thought adds a live Thinking line under the work clock. The text of a thought never enters a message. The server drops thought chunks from saved history, so a reopened chat needs another live signal to show that line. A stopped turn keeps the partial answer. Unfinished calls stop with it, including calls inside a child agent.
 
 Failure notices wrap the explanation in place so the cause stays readable without hovering. Retry sends the original complete prompt and its files under a new message ID. Only the last eligible answer offers it, and the click checks the turn ID again. An archive, a waiting message, a shortened prompt or an unanswered request prevents another send. Retrying a refused outgoing message remains a separate operation.
@@ -62,7 +64,7 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
 - [ ] (M) See who sent a message and its quoted text, and whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
-- [ ] (M) Open file references and tell an offline preview from a missing file.
+- [ ] (M) Open file references and recognize a machine that went offline before a preview loaded. The offline preview check waits for a Swift reference.
 - [ ] (M) Open earlier steps and implementation independently of the turn, and see the elapsed time where I expect it.
 - [ ] (L) Inspect nested calls, full input and output, pending edits and blocked or cancelled steps without losing my place.
 - [ ] (S) Read a file edit with a compact filename header and aligned changes, even for long paths.
