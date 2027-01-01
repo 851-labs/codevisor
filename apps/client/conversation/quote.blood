@@ -153,15 +153,23 @@ fn State.show_tool(mut s: State, id: str) {
     s.transcript.highlight = .None
     s.transcript.clear_selection()
     let loading = false
+    let folded: Option<str> = .None
     for item in s.known.items {
         let .Turn(turn) = item else { continue }
         if turn.details is .Loading(_) || turn.progress is .Running(_) && turn.details is .OnServer { loading = true }
+        if turn.details is .OnServer && !(turn.progress is .Running(_)) { folded = .Some(turn.id.clone()) }
         if !has_tool(turn.parts, id) { continue }
         let step = row_id(turn.id, "tool $id")
         if s.transcript.show_step(step, kit.SPACE_L) {
             s.original = .Idle
             return
         }
+    }
+    // Search loaded steps first, then ask for one folded turn at a time, newest first.
+    if !loading && s.stage is .Open && folded is .Some(item) {
+        if !s.asks.any({ ask => ask is .Details(key) && key == item }) { s.asks.push(.Details(item.clone())) }
+        s.original = .Tool(id.clone())
+        return
     }
     s.original = if s.stage is .Failed { .. } { .ToolMissing }
         else if loading || !(s.stage is .Open) { .Tool(id.clone()) }

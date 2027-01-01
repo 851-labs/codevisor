@@ -9,15 +9,14 @@ Items checked only with sample data stay here until they work against a real ser
 - [ ] (S) See the same glass rim and symbol shapes on selected tabs as in Swift. waits for client-look
 - [ ] (S) Retry a failed usage or context request without losing the other card. waits for a scratch provider that fails one request
 - [ ] (M) See how a missing graphics reading differs from zero load. waits for a scratch machine without a graphics reading
-- [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
 - [ ] (S) Browse photos from a server that predates video support. waits for an older scratch server
 - [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
 - [ ] (S) Retry a failed page without losing the items above it. waits for a scratch server that rejects a page
-- [ ] (M) Open or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
+- [ ] (M) Open the setup terminal or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
 - [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request. waits for a second scratch machine
 - [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails. waits for a second scratch machine
 - [ ] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary. waits for client-sandboxes
-- [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on.
+- [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on. waits for client-bots to expose a bot workspace to the inspector
 - [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end. waits for the phone client
 - [ ] (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag. waits for the phone client
 - [ ] (L) On a phone, use row actions, vertical scrolling and the folder or chat back gesture without accidentally switching pages. Stop a coasting list before swiping to another tab. waits for the phone client
@@ -40,7 +39,7 @@ Items checked only with sample data stay here until they work against a real ser
 - ⌘⌥B Show/Hide Inspector while a workspace is open. Select Info, Harness, Machine, Media, Links or Files. Keep selection visible when tab titles overflow, with fades and left/right controls. Expand sections independently. Update with workspace and session. Hide inapplicable cards.
 - One pill marks the selected tab. It slides and stretches from tab to tab on a spring without bounce, about 0.3 seconds. The titles do not move: the part of a title under the pill is semibold and primary, the rest regular and secondary, split exactly at the pill's edge. Clicking again while it moves goes on from where it is. With Reduce Motion it does not slide.
 - Info shows project, branch, worktree, size, pull request, machine, parent and children. Open PR, agent, desktop or full transcript. Show child agents, navigate to a child or archive with failure alert. Keep unavailable history distinct from no children.
-- Collect main-chat and remote background tasks. Open details, follow output, Show in Chat, jump to tool or terminal, Stop with pending and failure feedback. Distinguish a finished task from an absent one. Handle long output and delayed remote status.
+- Collect main-chat and remote background tasks. Open details, follow output, Show in Chat, jump to the exact tool, Stop with pending and failure feedback. Distinguish a finished task from an absent one. Handle long output and delayed remote status.
 - Show event subscriptions and automation schedule, trigger, event, instructions and next time. Confirm Remove Automation stops future wakes. Surface failures. Mirrors list location and sync state, including load failure, up to date and sync failure. Copy Path or Remove Files.
 - Harness shows account, plan, credits, reset and pace including unlimited, exhaustion and on-pace states. Show context used/free, compaction buffer, messages, input/cache/output/reasoning, tools, system prompt, memory, agents, skills and instructions. Machine shows CPU, GPU, memory, disk, connection, measuring/latency and uptime. Keep missing measurements distinct from zero.
 - Page media from messages and tools, distinguish images and video duration, open previews. Page links, Copy Link, Open in Default Browser or inside workspace. Show No Media, No Links and Try Again. Treat disconnected results as stale. Disable live task operations without a host.
@@ -93,3 +92,7 @@ Related Swift tests include [PageMotion](../../../packages/swift/CodevisorUI/Tes
 ### Selection, activity and link icons
 
 Selecting a compact tab scrolls the whole pill clear of the arrow and its 40-point fade. Paging by arrow still lets you look beyond the selection. Working relatives share the sidebar’s dot sequence and respect reduced motion. Links request site icons by origin and appearance through the machine’s media service. On Linux a scratch browser handler received the selected URL through the system launcher.
+
+### Finding a task in the transcript
+
+Show in Chat returns to the main chat and checks available steps before asking for the folded turns, newest first. It reads one turn at a time so finding a tool near the end of a long chat does not fetch the whole history. Load Earlier Messages continues the same search across a page boundary. In Swift the terminal destination is for Machine desktop setup. Task actions use the tool call ID.
