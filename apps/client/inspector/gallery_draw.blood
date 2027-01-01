@@ -26,7 +26,8 @@ priv fn Page.footer<T>(
 fn Gallery.draw(g: Gallery, section: Section, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let online = of.machine is .Some(host) && host.reach is .Online
     if !online {
-        let saved = if section is .Links { g.links.items().is_some() } else { g.media.items().is_some() }
+        let saved = if section is .Links { g.links.items() is .Some(items) && !items.is_empty() }
+            else { g.media.items() is .Some(items) && !items.is_empty() }
         let status = if saved { "Offline · Last known" } else { "Offline" }
         let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
         v.text_box("offline", status, .Fixed(w), .Hug, ink)

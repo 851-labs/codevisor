@@ -8,7 +8,7 @@ namespace client
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed
-    Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
+    Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
     SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
     Skills, Developer
@@ -32,7 +32,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
         .Photos => "inspector-media", .URLs => "inspector-links"
-        .Activity => "inspector-activity"
+        .Activity => "inspector-activity", .OfflineInspector => "inspector-offline"
         .Harness => "inspector-harness", .Machine => "inspector-machine"
         .Editor => "editor", .Files => "files", .Review => "review"
         .ProjectSettings => "settings-projects"
@@ -151,6 +151,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
         .Find => [open, .Run("chat.find")]
         .Photos => [open, window.Msg.gallery_media()], .URLs => [open, window.Msg.gallery_links()]
+        .OfflineInspector => [window.Msg.open(workspaces.WorkspaceId { text: "add-rate-limiting-to-the-api" })]
         .Activity => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Harness => [open, window.Msg.harness()]
         .Machine => [open, window.Msg.machine_stats()]

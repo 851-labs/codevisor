@@ -189,3 +189,43 @@ test "a late subscription failure cannot offer removal in another chat" {
     a.leave_chat()
     assert a.operation is .Confirm(.RemoveFiles(_, _))
 }
+
+test "paused automations never promise a next wake and a refused removal restores the section" {
+    let sub = api.PluginEventSubscription {
+        id: "digest", session_id: "main", plugin: "clock", plugin_name: "Clock", event: "timer"
+        explained: "Every weekday", once: false, created_by: .User, arguments: std.Map.new(), created_at: ""
+    }
+    assert trigger(sub) is .Listening
+    sub.fires_at = .Some("2027-01-02T09:00:00Z")
+    assert trigger(sub) is .Scheduled(_)
+    sub.paused_reason = .Some("Calendar unavailable")
+    assert trigger(sub) is .Paused(reason) && reason == "Calendar unavailable"
+    let a = Activity {}
+    let id = core.RequestId.new(5)
+    a.subscriptions = .Ready(id, api.PluginEventSubscriptionsResponse { subscriptions: [move sub] })
+    a.operation = .Sending(id, .RemoveSubscription("digest"))
+    assert !a.visible_schedules()
+    a.changed(id, .Err(.Refused { status: 403, message: "Unavailable" }))
+    assert a.visible_schedules()
+}
+
+test "no section without a row while waiting, after failure or with empty last known lists" {
+    let a = Activity {}
+    let space = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "one" }, title: "Test", project: "emojis"
+        machine: client.workspaces.MachineId { text: "host" }, main_chat: .Some(client.workspaces.ChatId { text: "main" })
+    }
+    let id = core.RequestId.new(1)
+    assert !a.visible_tasks(space) && !a.visible_mirrors("one") && !a.visible_schedules()
+    a.local = .Loading(id)
+    a.remote = .Failed(id, "Unavailable")
+    a.mirrors = .Failed(id, "Unavailable")
+    a.subscriptions = .Loading(id)
+    assert !a.visible_tasks(space) && !a.visible_mirrors("one") && !a.visible_schedules()
+    a.remote = .Ready(id, client.inspections.RemoteTasks { items: [] })
+    a.local = .Stale(id, client.inspections.SessionTasks {}, "Unavailable")
+    a.mirrors = .Stale(id, client.inspections.Mirrors { items: [] }, "Unavailable")
+    a.subscriptions = .Stale(id, api.PluginEventSubscriptionsResponse { subscriptions: [] }, "Unavailable")
+    assert !a.visible_tasks(space) && !a.visible_mirrors("one") && !a.visible_schedules()
+    assert a.mirrors.caption(false).is_empty() && a.subscriptions.caption(false).is_empty()
+}

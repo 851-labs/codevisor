@@ -61,10 +61,11 @@ priv fn Activity.schedule_panel(
             ]
             if !sub.explained.is_empty() { rows.push(row("Schedule", sub.explained.clone())) }
             if sub.note is .Some(note) { rows.push(row("Instructions", note.clone())) }
-            if sub.fires_at is .Some(at) && (try std.time.parse_rfc3339(at)) is .Ok(t) {
-                rows.push(row("Next", clock.written(t.ns / 1_000_000)))
+            match move trigger(sub) {
+                .Paused(reason) => rows.push(row("Paused", move reason))
+                .Scheduled(at) => rows.push(row("Next", clock.written(at)))
+                .Listening => {}
             }
-            if sub.paused_reason is .Some(reason) { rows.push(row("Paused", reason.clone())) }
             facts(mut v, "Automation", rows, w, p)
             work_button(mut v, "remove", "Remove Automation", enabled, p, .Propose(.RemoveSubscription(id.clone())))
             return
@@ -145,6 +146,6 @@ priv fn output_area(
         }
     }
     let status = data.status(online)
-    if !status.is_empty() { message(mut v, "output-state", status, p) }
+    if online && !status.is_empty() { message(mut v, "output-state", status, p) }
     if data.problem() { work_button(mut v, "retry", "Try Again", online, p, .RetryOutput) }
 }

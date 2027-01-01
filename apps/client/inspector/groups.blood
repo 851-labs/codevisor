@@ -59,7 +59,7 @@ priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, 
     else if fraction >= 0.75 { palette.accent = p.orange }
     kit.progress(mut v, name, name, .Some(fraction), kit.Progress { w }, palette)
 }
-fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if r.stats.data() is .Some(stats) {
         let cpu = row("CPU", load_text(stats.cpu.used_percent))
         metrics(mut v, "Processor", [cpu], w, p)
@@ -91,7 +91,7 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
             stat_rule(mut v, "disk-rule", p)
         }
     }
-    let rows = r.machine(of, online)
+    let rows = r.machine(online)
     v.col("Connection", ui.Box { w: .Fixed(w) }) { mut v =>
         v.describe_role(.List)
         v.describe_name("Connection")
