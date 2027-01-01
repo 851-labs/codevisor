@@ -1,6 +1,6 @@
 namespace client.computer.host
 
-enum Use { Recording, Control }
+enum Use { Recording, Control(View) }
 struct Activity {
     peer: u64, session: str, agent: str, ticket: u64, pid: u64, name: str, color: u64, use: Use
 }
@@ -65,7 +65,8 @@ fn Host.control_ended(mut h: Host, ticket: u64, terminated: bool) {
                     if h.recordings.entries[j].ticket == ticket { h.stop(j, .User); return }
                 }
             }
-            .Control => {
+            .Control(_) => {
+                h.publish()
                 if !terminated { h.stopped.push(Revoked { session: entry.session.clone(), pid: entry.pid }) }
             }
         }

@@ -1,0 +1,98 @@
+namespace client.computer.host
+
+priv fn checking() -> Host {
+    let h = Host { folder: "demo", now: 1 }
+    let json = r#"{"type":"tool","sessionId":"chat","agentLabel":"Sketch","tool":"get_app_state","arguments":{"app":"Paint","window_id":2}}"#
+    h.handle(.Request { peer: 3, ticket: 8, json })
+    assert h.effects[0] is .Device(110, 8, _)
+    h.effects = []
+    move h
+}
+
+fn found() -> Host {
+    let h = checking()
+    let text = r#"{"apps":[{"pid":13,"id":"drawing","name":"Paint","path":"Demo","base":"Paint"}]}"#
+    h.update(Callback { ticket: 8, kind: "candidates", value: api.Json { text } })
+    assert h.effects[0] is .Device(111, 8, _)
+    h.effects = []
+    move h
+}
+
+fn sample_window() -> Callback {
+    let text = r#"{"pid":13,"window":2,"title":"Sketch","text":"Canvas","image":"AAAA","width":120,"height":80}"#
+    Callback { ticket: 8, kind: "window", value: api.Json { text } }
+}
+
+test "screen access refusal keeps the setup code" {
+    let h = checking()
+    h.update(Callback { ticket: 8, kind: "denied", value: api.Json { text: "{}" } })
+    assert h.effects[0] is .Answer(8, .Failure { code: "accessibilityRequired", .. })
+    assert h.active.is_empty()
+}
+
+test "a late screenshot cannot reopen a closed chat" {
+    let h = found()
+    h.handle(.Request { peer: 3, ticket: 9, json: r#"{"type":"closeSession","sessionId":"chat"}"# })
+    h.effects = []
+    h.update(sample_window())
+    assert h.effects.is_empty() && h.active.is_empty()
+}
+
+test "one active app publishes its exact window and Stop clears the target" {
+    let h = found()
+    h.update(sample_window())
+    assert h.active.len() == 1
+    assert h.effects[1] is .Publish(items) && items.len() == 1 && items[0].window == 2 && items[0].pid == 13
+    h.effects = []
+    h.control_ended(8, false)
+    assert h.effects[1] is .Publish(items) && items.is_empty()
+    assert !h.allowed("chat", 13)
+}
+
+test "the same name on two processes requires an exact identifier" {
+    let list = Apps { apps: [
+        App { id: "demo.a", name: "Paint", base: "Paint", path: "A", pid: 3 }
+        App { id: "demo.b", name: "Paint", base: "Paint", path: "B", pid: 4 }
+    ] }
+    assert (try list.choose("Paint")) is .Err(_)
+    assert (try list.choose("demo.b")) is .Ok(app) && app.pid == 4
+    assert (try list.choose("missing")) is .Err(_)
+}
+
+test "a replacement window cannot satisfy a pending read" {
+    let h = found()
+    let text = r#"{"pid":13,"window":3,"title":"Sketch","text":"Canvas"}"#
+    h.update(Callback { ticket: 8, kind: "window", value: api.Json { text } })
+    assert h.active.is_empty() && h.effects[0] is .Answer(8, .Failure { .. })
+}
+
+test "Stop while reading discards a late window and picture" {
+    let h = found()
+    h.stopped.push(Revoked { session: "chat", pid: 13 })
+    h.update(sample_window())
+    assert h.active.is_empty() && h.effects[0] is .Answer(8, .Failure { .. })
+}
+
+test "replacing a pending read does not publish an older screenshot" {
+    let h = found()
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"get_app_state","arguments":{"app":"Meter"}}"#
+    h.handle(.Request { peer: 3, ticket: 9, json })
+    assert h.effects[0] is .Answer(8, .Failure { .. })
+    h.effects = []
+    h.update(sample_window())
+    assert h.effects.is_empty() && h.active.is_empty()
+}
+
+test "inactive controls retire from the menu and preview together" {
+    let h = found()
+    h.update(sample_window())
+    h.effects = []
+    h.now = 60000
+    h.tick()
+    assert h.active.len() == 1
+    h.now = 60001
+    h.tick()
+    assert h.active.is_empty()
+    assert h.effects[0] is .Device(108, 0, "[]")
+    assert h.effects[1] is .Publish(items) && items.is_empty()
+}

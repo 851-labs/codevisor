@@ -1,6 +1,6 @@
 namespace client.computer.host
 
-enum Effect { Device(u64, u64, str), Answer(u64, client.mac_host.Reply) }
+enum Effect { Publish(Vec<client.mac_host.PreviewWindow>), Device(u64, u64, str), Answer(u64, client.mac_host.Reply) }
 struct Host {
     folder: str
     now: u64 = 0
@@ -12,9 +12,11 @@ struct Host {
     effects: Vec<Effect> = []
 }
 
-pub fn run(folder: str) needs { client.mac_host.Native, std.tasks.Tasks, std.sys.Clock } {
+pub fn run(folder: str)
+    needs { client.mac_host.Native, client.mac_host.Previews, std.tasks.Tasks, std.sys.Clock } {
     let host = Host { folder: folder.clone() }
     defer clear()
+    defer client.mac_host.Previews.publish([])
     loop {
         host.now = worker.now_ms()
         let request = client.mac_host.take(.ComputerUse)
@@ -28,6 +30,7 @@ pub fn run(folder: str) needs { client.mac_host.Native, std.tasks.Tasks, std.sys
         let effects = std.mem.take(mut host.effects)
         for effect in effects {
             match effect {
+                .Publish(windows) => client.mac_host.Previews.publish(windows.clone())
                 .Device(op, ticket, body) => {
                     let bytes: Vec<u8> = []
                     if client.mac_host.Native.call(op, ticket, std.bytes.of_str(body), mut bytes) == 0 {

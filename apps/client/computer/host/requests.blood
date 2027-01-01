@@ -1,6 +1,6 @@
 namespace client.computer.host
 
-enum Await { Targets, Start, Stop(u64) }
+enum Await { Targets, Start, Stop(u64), Apps, Candidates(Inspection), Window(Inspection, App) }
 struct Pending { peer: u64, ticket: u64, until: u64, reply: Await }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Message {
     type: str
@@ -19,6 +19,7 @@ fn Host.handle(mut h: Host, event: client.mac_host.Event) {
             let p = h.pending.remove(i) catch { std.NotFound => break }
             if p.reply is .Targets { h.effects.push(.Device(105, p.ticket, "")) }
         }
+        h.end_controls(.Peer(peer))
         for i in 0..h.recordings.entries.len() {
             if h.recordings.entries[i].peer == peer { h.stop(i, .SessionClosed) }
         }
@@ -28,6 +29,7 @@ fn Host.handle(mut h: Host, event: client.mac_host.Event) {
     let .Ok(m) = try std.json.decode<Message>(json) else { h.reject(ticket, "Invalid request."); return }
     match m.type {
         "closeSession" => {
+            h.end_controls(.Session(m.session_id.clone()))
             for i in 0..h.recordings.entries.len() {
                 if h.recordings.entries[i].session == m.session_id { h.stop(i, .SessionClosed) }
             }
@@ -44,6 +46,11 @@ fn Host.handle(mut h: Host, event: client.mac_host.Event) {
 priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { client.computer.Refusal } {
     let session = m.session_id
     match m.tool {
+        "list_apps" => {
+            h.wait(peer, ticket, .Apps)
+            h.effects.push(.Device(109, ticket, ""))
+        }
+        "get_app_state" => h.inspect(peer, ticket, session, m.agent_label, m.arguments)?
         "list_recording_targets" => {
             h.wait(peer, ticket, .Targets)
             h.effects.push(.Device(101, ticket, ""))
@@ -84,6 +91,6 @@ priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { cl
     }
 }
 
-priv fn Host.wait(mut h: Host, peer: u64, ticket: u64, move reply: Await) {
+fn Host.wait(mut h: Host, peer: u64, ticket: u64, move reply: Await) {
     h.pending.push(Pending { peer, ticket, until: h.now + 10000, reply: move reply })
 }

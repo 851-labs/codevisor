@@ -1,0 +1,95 @@
+namespace client.computer.host
+
+@derive(std.Json) struct App { id: str, pid: u64, name: str, path: str, base: str }
+@derive(std.Json) struct Apps { apps: Vec<App> }
+// Independent: any window can be read with or without a screenshot.
+@derive(std.Json) struct Read { app: str, screenshot: bool = true, window_id: Option<u64> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct NamedWindow { window_id: Option<u64> = .None }
+// Independent: screenshot selection does not determine which window to read.
+@derive(std.Json) struct Query { pid: u64, path: str, window: Option<u64>, screenshot: bool }
+struct Inspection { session: str, agent: str, options: Read }
+@derive(std.Json) struct Window {
+    pid: u64, window: u64, title: str, text: str, image: Option<str> = .None
+    width: u64 = 0, height: u64 = 0
+}
+
+fn Apps.choose(list: Apps, name: str) -> App fails { client.computer.Refusal } {
+    let query = std.text.lower(std.text.trim(name))
+    if query == "" { fail client.computer.Refusal { message: "app is required" } }
+    let exact: Vec<u64> = []
+    let partial: Vec<u64> = []
+    for i in 0..list.apps.len() {
+        let app = list.apps[i]
+        if std.text.lower(app.id) == query || std.text.lower(app.name) == query ||
+            std.text.lower(app.path) == query || std.text.lower(app.base) == query {
+            exact.push(i)
+        } else if std.text.contains(std.text.lower(app.name), query) { partial.push(i) }
+    }
+    let found = if exact.is_empty() { move partial } else { move exact }
+    if found.is_empty() { fail client.computer.Refusal { message: "The application is not running." } }
+    if found.len() != 1 { fail client.computer.Refusal { message: "Multiple apps match. Choose an exact app ID." } }
+    list.apps[found[0]].clone()
+}
+
+fn Host.inspect(mut h: Host, peer: u64, ticket: u64, session: str, agent: str, args: api.Json)
+    fails { client.computer.Refusal } {
+    let bad = client.computer.Refusal { message: "Invalid app or window ID." }
+    let options = args.read<Read>() ?? fail bad.clone()
+    let named = args.read<NamedWindow>() ?? fail bad.clone()
+    if options.window_id is .Some(id) && named.window_id is .Some(other) && id != other { fail bad.clone() }
+    if named.window_id is .Some(id) { options.window_id = .Some(id) }
+    if session == "" || std.text.trim(options.app) == "" { fail bad.clone() }
+    h.cancel_reads(session)
+    let request = Inspection { session: session.clone(), agent: agent.clone(), options: move options }
+    h.wait(peer, ticket, .Candidates(move request))
+    h.effects.push(.Device(110, ticket, ""))
+}
+
+fn Host.observed(mut h: Host, c: Callback) {
+    for i in 0..h.pending.len() {
+        if h.pending[i].ticket != c.ticket { continue }
+        let p = h.pending.remove(i) catch { std.NotFound => return }
+        if c.kind == "denied" {
+            let message = "Enable Codevisor in System Settings → Privacy & Security → Accessibility"
+            h.effects.push(.Answer(c.ticket, .Failure { message, code: "accessibilityRequired" }))
+            return
+        }
+        let result = try h.complete(p, c)
+        if result is .Err(reason) { h.reject(c.ticket, reason.message) }
+        return
+    }
+}
+
+@derive(std.Json) priv struct Catalog { apps: api.Json }
+priv fn Host.complete(mut h: Host, p: Pending, c: Callback) fails { client.computer.Refusal } {
+    let bad = client.computer.Refusal { message: "Invalid response from the Mac." }
+    let stopped = client.computer.Refusal { message: "Computer Use for this app was stopped from the Codevisor menu bar." }
+    match p.reply {
+        .Apps => {
+            if c.kind != "apps" { fail bad.clone() }
+            let catalog = c.value.read<Catalog>() ?? fail bad.clone()
+            h.text(p.ticket, catalog.apps.text)
+        }
+        .Candidates(request) => {
+            if c.kind != "candidates" { fail bad.clone() }
+            let apps = c.value.read<Apps>() ?? fail bad.clone()
+            let app = apps.choose(request.options.app)?
+            if !h.allowed(request.session, app.pid) { fail stopped.clone() }
+            let query = Query {
+                pid: app.pid, path: app.path.clone(), window: request.options.window_id
+                screenshot: request.options.screenshot
+            }
+            h.wait(p.peer, p.ticket, .Window(request.clone(), move app))
+            h.effects.push(.Device(111, p.ticket, std.json.encode(query)))
+        }
+        .Window(request, app) => {
+            if c.kind != "window" { fail bad.clone() }
+            let w = c.value.read<Window>() ?? fail bad.clone()
+            if !h.allowed(request.session, app.pid) { fail stopped.clone() }
+            if app.pid != w.pid || w.window == 0 { fail bad.clone() }
+            if request.options.window_id is .Some(id) && w.window != id { fail bad.clone() }
+            h.observation(p.peer, p.ticket, request, app, w)
+        }
+        .Targets | .Stop(_) | .Start => fail bad.clone()
+    }
+}
