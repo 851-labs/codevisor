@@ -10,7 +10,6 @@ Package {
         Dep { name: "client.questions", allow_ffi: true }
         Dep { name: "client.answers" }
         Dep { name: "client.uploads" }
-        Dep { name: "kit.reorder" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.composer", allow_ffi: true }, Dep { name: "transcript", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
