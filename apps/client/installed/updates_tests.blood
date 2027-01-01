@@ -13,16 +13,17 @@ priv layer OwnerOf(computer: Owner): Computer {
     fn agent_answer() -> AgentAnswer { .Pending }
     fn runs_in(_unit: str) -> bool { computer.has_unit }
     fn look_at_data(_path: str) -> Data { .Whole }
+    fn lacks_mark(_path: str) -> bool { false }
     fn has_window() -> bool { true }
     fn crash_quietly(_path: str) {}
     fn crash_as_usual() {}
     fn quit_without_asking() {}
 }
-priv fn app_in(home: str) -> App {
+fn app_in(home: str) -> App {
     let places = Places { data: "$home/.codevisor/data", own: "$home/own", cache: "", runtime: "" }
     App { build: 5, home: home.clone(), places: move places }
 }
-priv fn setup_in(home: str) -> Setup {
+fn setup_in(home: str) -> Setup {
     Setup {
         system: "macos-arm64-app", key: "the key", program: "$home/updater", fetched: "$home/fetched", kept: "$home/old"
         place: .Folder { path: "$home/Codevisor.app" }, runs: .App { agent: "the.server" }

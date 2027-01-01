@@ -103,7 +103,7 @@ For everyone building the client. `apps/client/installed` does steps 1, 2, 4, 7,
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
 2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data`, for at most 30 seconds. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
    Until `healthy`, catch a crash yourself: write its stack to `crash.txt` beside the report and end at once. Otherwise macOS puts "quit unexpectedly" in front of the old app, which is back by then. Error reports may put their own handler in place only after that, and can send `crash.txt` later.
-3. **Check the data's age.** Every Swift version that has the guard in it writes its build number into `client_metadata` in `client.sqlite`, as `update_guard.opened_by_build`. If the file exists without it, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats.
+3. **Check the data's age.** Every Swift version that has the guard in it writes its build number into `client_metadata` in `client.sqlite`, as `update_guard.opened_by_build`. If the file exists without it, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats. [How](#when-somebody-skipped-the-last-swift-version) is below. The Blood app leaves the same mark in a file that it makes itself.
 4. **Open `client.sqlite`.** Don't change its tables. Read all of it once with `quick_check` and say `checking` meanwhile. If it is damaged and the kept copy isn't, report `damaged_data`. If it can't be read for another reason, report `failed`. Touch nothing in both cases.
 5. **Read preferences and the Keychain** in the main program, without showing a prompt. A refused item means "sign in again" for that item only. Never delete it.
 6. **Start as before**: menu bar mode without a window if it was on, otherwise the main window at its old place with its tabs, selection and drafts.
@@ -118,17 +118,26 @@ While the way back is open: no server migrations, no new formats, no removed fil
 
 **The notice “App Background Activity”** doesn't come from the update. macOS shows it once, when an app registers its server agent for the first time, and keeps “notified” with the identity of the app. The Blood version has the same identity and the same agent, so macOS finds the old entry. The notice in the first pictures of the rehearsal was from the Swift app, and stood there because nobody had closed it. Once it was closed, it came back neither with the Swift app nor after the update.
 
+### When somebody skipped the last Swift version
+
+Homebrew, a disk image and `install.sh` can put the Blood app in the place of any older one. `App.between` in `apps/client/installed` notices it by the missing mark, before anything opens the data. A small window shows each step, with the page of an update. Then, without a click:
+
+1. The updater fetches the last Swift version. Its feed file is `blood/last-swift.json`, signed like the others. `publish-update-artifacts.sh` writes it together with the first Blood feed for the Mac, for the build that `BLOOD_CROSSES_FROM` names.
+2. `codevisor-update hand-over` waits until the app has ended, leaves `app-update-request.json` in the data folder, exchanges the two apps and opens the Swift one. There is no guard and no way back: the data wasn't touched, and the Swift version is the older one.
+3. The Swift version brings the data up to date at its first start, finds the request and updates itself, with its guard as for everybody else.
+
+If the download fails, the window says why and offers to try again. A power cut leaves one of the two apps in place, and each goes on from there.
+
 ### What the client doesn't do yet
 
 The rehearsal shows that these things survive, because nothing touches them. The client has to read them before people can cross:
 
-| Missing                                                      | Where it stands                                                                                                         | Step | Who builds it, in [the areas](features/README.md) |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
-| Taking the last Swift version first when its mark is missing | Not built                                                                                                               | 3    | Updates                                           |
-| How long archived chats are kept, and “Connect over LAN”     | The other settings come across, each from the place where today's app has it. The client opens the same `client.sqlite` | 5    | Settings                                          |
-| Sign-in, this device's key and the list of machines          | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                     | 5    | Cloud account                                     |
-| The open tabs                                                | Splits come across. Taking over the tabs is next, now that the client writes the same storage                           | 6    | Layout                                            |
-| Drafts                                                       | The draft of a new chat comes across. Those of other chats are tried in tests only                                      | 6    | Composer                                          |
+| Missing                                                  | Where it stands                                                                                                         | Step | Who builds it, in [the areas](features/README.md) |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
+| How long archived chats are kept, and “Connect over LAN” | The other settings come across, each from the place where today's app has it. The client opens the same `client.sqlite` | 5    | Settings                                          |
+| Sign-in, this device's key and the list of machines      | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                     | 5    | Cloud account                                     |
+| The open tabs                                            | Splits come across. Taking over the tabs is next, now that the client writes the same storage                           | 6    | Layout                                            |
+| Drafts                                                   | The draft of a new chat comes across. Those of other chats are tried in tests only                                      | 6    | Composer                                          |
 
 ## The way back
 

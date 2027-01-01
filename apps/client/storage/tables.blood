@@ -26,6 +26,7 @@ priv fn make_ready(file: sqlite.Database) -> i64 needs { sqlite.Native } fails {
     if newest_version(file)? == 0 {
         file.run_script(MIGRATIONS)?
         file.run_script(TABLES)?
+        file.run_script(MARK)?
         file.run(
             """
             INSERT INTO client_schema_migrations (id, name, checksum, applied_at)
@@ -51,6 +52,8 @@ CREATE TABLE IF NOT EXISTS client_schema_migrations (
     applied_at TEXT NOT NULL
 );
 """
+/// `client.installed` takes data without it for that of an old Swift version, which has to be brought up to date first.
+priv const MARK: str = "INSERT INTO client_metadata (key, value) VALUES ('update_guard.opened_by_build', 'blood')"
 /// Never change a letter: the Swift app makes its checksum of them.
 const TABLES: str = """
 CREATE TABLE client_values (

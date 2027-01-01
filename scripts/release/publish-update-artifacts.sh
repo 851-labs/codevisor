@@ -168,7 +168,8 @@ blood_packages=()
 for system in ${BLOOD_SYSTEMS:-}; do
   case "$system" in
     macos-arm64-app) name=Codevisor-macOS-arm64.zip ;;
-    linux-x64-app|linux-arm64-app) name="Codevisor-Linux-${system:6:-4}.tar.gz" ;;
+    linux-x64-app) name=Codevisor-Linux-x64.tar.gz ;;
+    linux-arm64-app) name=Codevisor-Linux-arm64.tar.gz ;;
     windows-x64-app) name=Codevisor-Windows-x64.tar.gz ;;
     *-server) name="codevisor-server-${system%-server}.tar.gz" ;;
     *) echo "BLOOD_SYSTEMS names an unknown system: $system" >&2; exit 1 ;;
@@ -179,6 +180,21 @@ if [[ "${#blood_packages[@]}" -gt 0 ]]; then
   node scripts/release/blood-app/update-feed.mjs --output "$work_dir/blood-$channel.json" \
     --version "$version" --build "$build_number" --public-key "$sparkle_public_key" "${blood_packages[@]}"
   aws s3 cp "$work_dir/blood-$channel.json" "s3://$bucket/blood/$channel.json" \
+    --endpoint-url "$R2_S3_API_ENDPOINT" \
+    --content-type application/json \
+    --cache-control "public, max-age=60"
+fi
+
+if [[ -n "${BLOOD_CROSSES_FROM:-}" && "${#blood_packages[@]}" -gt 0 ]]; then
+  last_swift="$work_dir/last-swift.zip"
+  read -r last_swift_version last_swift_url < <(
+    node scripts/release/appcast-item.mjs "$work_dir/appcast-arm64.xml" "$BLOOD_CROSSES_FROM"
+  )
+  curl --fail --silent --show-error "$last_swift_url" --output "$last_swift"
+  node scripts/release/blood-app/update-feed.mjs --output "$work_dir/last-swift.json" \
+    --version "$last_swift_version" --build "$BLOOD_CROSSES_FROM" --public-key "$sparkle_public_key" \
+    --package "macos-arm64-app=$last_swift=$last_swift_url"
+  aws s3 cp "$work_dir/last-swift.json" "s3://$bucket/blood/last-swift.json" \
     --endpoint-url "$R2_S3_API_ENDPOINT" \
     --content-type application/json \
     --cache-control "public, max-age=60"

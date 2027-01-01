@@ -1,7 +1,7 @@
 /// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
 namespace updater
 
-priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source>"
+priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source> | hand-over <wish>"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
@@ -16,9 +16,23 @@ pub fn main() -> u8 {
             ("status", 2) => status(args[1])
             ("check", 2) => provide { updater.live.NativeDownloads(updater.live.given_certificates()) } { check(args[1]) }
             ("fetch", 2) => provide { updater.live.NativeDownloads(updater.live.given_certificates()) } { fetch(args[1]) }
+            ("hand-over", 2) => hand_over(args[1])
+            ("take-place", 2) => take_place(args[1])
             _ => refuse(USAGE, 64)
         }
     }
+}
+
+/// Gives the place of the app that asks to another version for good. What it leaves behind does `take-place` once the
+/// app has ended. See `updater.HandOver`.
+priv fn hand_over(wish: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let .Some(h) = updater.HandOver.read(wish) else { return refuse("$wish is no wish", 1) }
+    if !h.can_begin() { return refuse("The other version is not whole", 1) }
+    if leave_guard("take-place", wish, h.runs) { 0 } else { refuse("The guard could not be started", 1) }
+}
+priv fn take_place(wish: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let .Some(h) = updater.HandOver.read(wish) else { return refuse("$wish is no wish", 1) }
+    if h.run() { 0 } else { refuse("The version stays as it was", 1) }
 }
 
 fn refuse(why: str, code: u8) -> u8 needs { std.sys.Stdio } {

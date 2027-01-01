@@ -118,6 +118,32 @@ test("what the old version wrote while it ended comes back with the data", async
   writeFileSync(data, "precious")
 })
 
+test("an app gives its place to another version for good", { skip: hasPointer }, async () => {
+  const wish = join(root, "update/hand-over.json")
+  const request = join(root, "update/request.json")
+  rmSync(record, { force: true })
+  const old = startOld()
+  const handOver = async (build, folder) => {
+    const staged = makeVersion(join(root, folder), build, "works")
+    const { place, runs } = planFor(build, staged, old)
+    writeFileSync(wish, JSON.stringify({ build, place, staged, runs, process: old.pid, request }))
+    assert.equal((await run("hand-over", wish)).status, 0)
+    return staged
+  }
+  const staged = await handOver(7, "the version between")
+  assert.equal(currentBuild(), 1)
+  assert.ok(!existsSync(request))
+  await end(old)
+  await disappears(staged)
+  assert.equal(currentBuild(), 7)
+  assert.equal(readFileSync(request, "utf8"), "{}")
+  assert.ok(!existsSync(record))
+
+  assert.equal((await run("hand-over", wish)).status, 1)
+  await disappears(await handOver(1, "the first version again"))
+  assert.equal(currentBuild(), 1)
+})
+
 test("a change that was cut off goes on when the next version starts", async () => {
   const plan = planFor(5, makeVersion(join(root, "staged at last"), 5, "works"), undefined)
   const since = Date.now()

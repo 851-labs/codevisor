@@ -28,6 +28,8 @@ script and the stand-in itself refuse to start anywhere else. Only the test for 
 - `scripts/case.sh <case> <results>`: goes back to that point, asks the app to update, writes a timeline, and compares
   everything before and after.
 - `scripts/go-back.sh <results>`: goes back by choice from a version that works.
+- `scripts/skip-last-swift.sh <results> <signed Blood app>`: puts the Blood app in the place of an older Swift version by
+  hand, as Homebrew does, and waits until the last Swift version has come and gone by itself.
 - `scripts/spoil.sh <case>`: the real client has no behavior to choose, so this spoils its first launch from outside.
   `case.sh` starts it when `REAL_CLIENT` is set. It knows `crashes` and `hangs`, which begin after the first report,
   `crashes-at-once` and `hangs-at-once`, and the three kinds of damage to the server's database. `damages-own-first-page`

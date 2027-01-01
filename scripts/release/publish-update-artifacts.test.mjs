@@ -39,7 +39,12 @@ const publishFixture = (t, { legacyArm = false, managed = false } = {}) => {
       .digest("hex")
     writeFileSync(path(name + ".sha256"), sum + "\n")
   }
-  for (const name of ["macOS-arm64.zip", "Linux-x64.tar.gz", "Linux-arm64.tar.gz"]) {
+  for (const name of [
+    "macOS-arm64.zip",
+    "Linux-x64.tar.gz",
+    "Linux-arm64.tar.gz",
+    "Windows-x64.tar.gz"
+  ]) {
     writeFileSync(path(`Codevisor-${name}`), "test build")
   }
   writeFileSync(path("notes.md"), "Test notes")
@@ -166,6 +171,27 @@ test("the last TypeScript server stays in the feed for the servers from before i
   }
   assert.throws(() => publish("stable", "2.0.2", false, { build: "45", crossesFrom: "41" }))
   assert.equal(feed("stable").next.buildNumber, 44)
+})
+
+test("an app that finds older data can get the last Swift version, as it was published", (t) => {
+  const { publish, uploaded } = publishFixture(t)
+  publish("stable", "1.2.3", false)
+  publish("stable", "2.0.0", false, { build: "43", crossesFrom: "42" })
+  assert.equal(existsSync(uploaded("blood")), false)
+
+  publish("stable", "2.0.1", false, {
+    build: "44",
+    crossesFrom: "42",
+    systems: "macos-arm64-app"
+  })
+  const { payload } = JSON.parse(readFileSync(uploaded("blood", "last-swift.json"), "utf8"))
+  const { build, version, packages } = JSON.parse(Buffer.from(payload, "base64").toString())
+  assert.deepEqual([build, version], [42, "1.2.3"])
+  assert.equal(
+    packages[0].url,
+    "https://updates.codevisor.dev/updates/v1.2.3/Codevisor-macOS-arm64.zip"
+  )
+  assert.equal(packages[0].system, "macos-arm64-app")
 })
 
 test("promoting an older runner keeps clients on the server if either architecture lacks native startup", (t) => {

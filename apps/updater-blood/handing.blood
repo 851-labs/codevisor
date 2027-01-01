@@ -1,0 +1,45 @@
+/// A version that gives its place to another one for good, without a watch and without a way back. The Blood app does it
+/// when it finds data that only the last Swift version can bring up to date. That one does so, and then updates itself.
+namespace updater
+
+/// What the app asks for. Its own folder is exchanged with `staged`.
+@derive(std.Json, std.Eq, std.Show)
+pub struct HandOver {
+    pub build: u64
+    pub place: Place
+    pub staged: str
+    pub runs: Runs
+    /// The app that has to end first.
+    pub process: u64
+    /// The other version updates itself as soon as it finds this file.
+    pub request: str
+}
+pub fn HandOver.read(path: str) -> Option<HandOver> needs { std.sys.Fs } {
+    (try std.json.decode<HandOver>((try std.sys.Fs.read_text(path)).ok()?)).ok()
+}
+/// Whether the other version is whole and ours.
+pub fn HandOver.can_begin(h: HandOver) -> bool needs { Machine } {
+    h.place is .Folder { .. } && Machine.build_in(h.staged) == .Some(h.build) && Machine.is_genuine(h.staged)
+}
+/// Whether the other version has the place now. If it hasn't, the app is opened again as it was. The place changes in
+/// one step, so a power cut leaves one of the two, and each of them goes on from there.
+pub fn HandOver.run(
+    h: HandOver, patience: Patience = Patience {}
+) -> bool needs { Machine, std.sys.Clock, std.sys.Fs } {
+    let .Folder { path } = h.place else { return false }
+    for _ in 0..patience.exit_ms / patience.poll_ms {
+        if !Machine.is_running(h.process) { break }
+        std.time.sleep(std.time.millis(patience.poll_ms))
+    }
+    // It is still there, so nothing has to be opened.
+    if Machine.is_running(h.process) { return false }
+    let is_done = (try Machine.stop(path, h.runs)) is .Ok(_) && h.leave_request()
+        && (try Machine.exchange(path, h.staged)) is .Ok(_)
+    Machine.settle()
+    let _ = try Machine.start(path, h.runs)
+    if is_done { Machine.remove(h.staged) }
+    is_done
+}
+priv fn HandOver.leave_request(h: HandOver) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.write_atomic(h.request, std.bytes.of_str("{}"))) is .Ok(_)
+}
