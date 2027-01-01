@@ -4,7 +4,7 @@
 
 Everything that works so far was tried with made-up posts. A line goes when it works with a real server and matches its picture.
 
-- [ ] (S) Turn the feed on in Settings and find it on after a restart.
+- [ ] (S) Turn the feed on in Settings and find it on after a restart. Built, but not tried in the real app.
 - [ ] (M) Read one timeline of the posts on all my machines, see new ones arrive, open threads, scroll back through old ones, and still see the rest when a machine is off or comes back. Built, but not tried with a real server.
 - [ ] (S) Like a post, take a like back, copy its text, select part of it, and delete it with its replies on every machine. Hear why when that fails. Built, but not tried with a real server.
 - [ ] (S) See who wrote a post at a glance: the agent’s app, the bot’s mascot or me, each under its current name. So far there are initials.

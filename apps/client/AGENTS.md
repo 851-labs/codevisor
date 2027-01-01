@@ -42,6 +42,7 @@ An area is done when `./b compare` shows that it matches its picture of the Swif
 | `settings`                                   | The settings: the list, the search and the way back. `rows` is what a page is made of |
 | `settings/pages`                             | What is on each page of them, and what its controls do                                |
 | `preferences`, `device`                      | What a person chose and where it is stored, and what this computer allows             |
+| `drafts`                                     | What somebody wrote and hasn’t sent, for every place where they can write             |
 | `icons`                                      | Every icon, by what it means                                                          |
 | `installed`                                  | The client as the installed app: its server, and its first start after an update      |
 | `feed`                                       | The feed. `timeline` merges the machines, `column` scrolls, `post` draws one          |

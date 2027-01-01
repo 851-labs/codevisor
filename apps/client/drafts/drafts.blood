@@ -1,0 +1,51 @@
+/// A feature gives `Drafts.save` what is being written each time that it changes, and gets all of it back after the
+/// next start. It is private: these types have no `Show`, so that no message and no log can have them by mistake.
+namespace client.drafts
+
+/// Where something is written, such as `feed`, `feed/<post>` or `chat/<chat>`. There is one draft for each place.
+@derive(Eq, Hash, std.Json) pub struct DraftPlace { pub text: str }
+
+@derive(Eq, std.Json) pub struct Draft {
+    pub place: DraftPlace
+    pub text: str = ""
+    /// The byte where the caret was.
+    pub caret: u64 = 0
+    /// Where the files are that go with it, on this computer. Their bytes aren't kept here.
+    pub files: Vec<str> = []
+    /// What the feature has to know besides, in its own words, such as its own JSON.
+    pub extra: str = ""
+}
+/// There is nothing to keep of it.
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.is_empty() && d.files.is_empty() && d.extra.is_empty() }
+
+pub service Drafts {
+    /// Keeps it instead of the one from the same place. An empty one leaves nothing there. It never waits, so it can be
+    /// called with every key. What was kept before is there before the first frame.
+    fn save(draft: Draft)
+}
+/// Keeps nothing, for made-up screens.
+pub layer Nowhere: Drafts { fn save(draft: Draft) { let _ = draft } }
+
+/// The draft of a place, out of all that were kept.
+pub fn find(all: Vec<Draft>, place: DraftPlace) -> Option<Draft> {
+    for d in all { if d.place == place { return .Some(d.clone()) } }
+    .None
+}
+
+/// Puts `draft` in the place of the one from there.
+pub fn put(mut all: Vec<Draft>, draft: Draft) {
+    all.retain { d => d.place != draft.place }
+    if !draft.is_empty() { all.push(draft.clone()) }
+}
+
+test "there is one draft for each place, and an empty one leaves nothing" {
+    let (feed, reply) = (DraftPlace { text: "feed" }, DraftPlace { text: "feed/a" })
+    let all: Vec<Draft> = []
+    put(mut all, Draft { place: feed.clone(), text: "One", caret: 3 })
+    put(mut all, Draft { place: reply.clone(), files: ["a.png"] })
+    put(mut all, Draft { place: feed.clone(), text: "Two" })
+    assert all.len() == 2 && all[0].files == ["a.png"]
+    assert find(all, feed) is .Some(kept) && kept.text == "Two"
+    put(mut all, Draft { place: reply.clone() })
+    assert all.len() == 1 && find(all, reply) is .None
+}
