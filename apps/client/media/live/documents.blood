@@ -51,7 +51,8 @@ priv fn render(path: str, dir: str, index: u64) -> Option<(str, u64)> needs {
     let id = std.Uuid.v4() ?? return .None
     let base = "$dir/${std.Uuid.text(id)}"
     let png = "$base.png"
-    if std.os.target_os() == 1 {
+    // Linux has no reader of its own.
+    if std.os.target() != .Linux {
         let total = client.saving.Image.pdf(std.bytes.of_str(path), index, std.bytes.of_str(png))
         if total < index { return .None }
         return .Some((png, total))

@@ -98,8 +98,8 @@ test "a short read is accepted only at the end of the original" {
     assert extent("bytes 100-199/800", wanted, 99) is .None
 }
 
-@tag("live") test "Mac renders one rotated and cropped PDF page without a command line reader" {
-    if std.os.target_os() != 1 { return }
+@tag("live") test "Mac and Windows render one rotated and cropped PDF page without a command line reader" {
+    if std.os.target() == .Linux { return }
     provide { std.sys.Host, client.saving.Image } {
         let folder = std.test.TempDir.with_prefix("pages")?
         defer std.test.TempDir.close_quiet(move folder)
