@@ -11,13 +11,8 @@
 
 enum {
     LARGEST_16 = 16384 * 16, SMALLEST_16 = 10 * 16, LONGEST_WAIT_MS = 2000,
-    // ../look.blood.
-    LOOK_DARK = 1, LOOK_CONTRAST = 2, LOOK_REDUCE_MOTION = 4, LOOK_REDUCE_TRANSPARENCY = 8, LOOK_OVERLAY_SCROLLERS = 16,
-    LOOK_KEY = 64, LOOK_ACTIVE = 128, LOOK_KEYBOARD_NAVIGATION = 256, LOOK_DIFFERENTIATE = 512, LOOK_NO_BUTTONS = 1024,
-    LOOK_STANDARD_COLORS = 2048, LOOK_FLOATS = 128,
 };
 #define LOOK_READ (1uLL << 31)
-#define DOUBLE_CLICK_MS 500uLL
 #define CONTENT_LIGHT 0xFFFFFFFFu
 #define CONTENT_DARK 0x1E1E1EFFu
 #define CAPABILITIES (UI_CAP_TRIS | UI_CAP_ICONS | UI_CAP_GLASS | UI_CAP_EXTERNAL_TEX | UI_CAP_UI_SCALE | UI_CAP_PANEL_ORIGIN \
@@ -176,7 +171,7 @@ void blood_ui_wait(uint64_t wait_ms) {
 // ---- A window
 
 static UiExtent extent_of(const Window *w) {
-    const float scale = w->scale * w->ui_scale;
+    const float scale = w->scale * window_zoom(w);
     return (UiExtent){
         .width_px = (uint32_t)fmaxf(1.0f, roundf((float)w->w_16 * scale / 16.0f)), .height_px = (uint32_t)fmaxf(1.0f, roundf((float)w->h_16 * scale / 16.0f)),
         .scale = scale, .margin_px = (uint32_t)lroundf(frame_margin(w) * w->scale),
@@ -344,20 +339,24 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     return 1;
 }
 
+// The window stays as large as it is, and holds fewer or more points.
+void window_rezoom(Window *w, float before) {
+    const float by = before / window_zoom(w);
+    if (by == 1.0f) return;
+    (void)window_take_size(w, (int32_t)lroundf((float)w->w_16 * by), (int32_t)lroundf((float)w->h_16 * by));
+    w->free_w_16 = (int32_t)lroundf((float)w->free_w_16 * by);
+    w->free_h_16 = (int32_t)lroundf((float)w->free_h_16 * by);
+    w->desktop->limit(w);
+    window_repaint(w);
+}
 uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t milli) {
     BORROW(w, host);
     if (!w || !milli) return 0;
     const uint64_t most = w->role == WINDOW_PANEL || w->role == WINDOW_OVERLAY ? 1600u : 2000u;
-    const float before = w->ui_scale;
+    const float before = window_zoom(w);
     w->ui_scale = (float)(milli < 750u ? 750u : milli > most ? most : milli) / 1000.0f;
     if (!w->desktop) { (void)ui_canvas_resize(w->canvas, extent_of(w)); return 1; }
-    if (before == w->ui_scale) return 1;
-    // The window stays as large as it is, and holds fewer or more points.
-    (void)window_take_size(w, (int32_t)lroundf((float)w->w_16 * before / w->ui_scale), (int32_t)lroundf((float)w->h_16 * before / w->ui_scale));
-    w->free_w_16 = (int32_t)lroundf((float)w->free_w_16 * before / w->ui_scale);
-    w->free_h_16 = (int32_t)lroundf((float)w->free_h_16 * before / w->ui_scale);
-    w->desktop->limit(w);
-    window_repaint(w);
+    window_rezoom(w, before);
     return 1;
 }
 float blood_ui_ui_scale(uint64_t host) {
@@ -415,52 +414,6 @@ uint64_t blood_ui_register_hotkey(uint64_t host, uint64_t id, uint64_t key, uint
 uint64_t blood_ui_unregister_hotkey(uint64_t host, uint64_t id) {
     BORROW(w, host);
     return w && id <= UINT32_MAX;
-}
-
-// ---- Look
-
-static bool look_forced(const char *word) {
-    const char *all = getenv("MISO_LOOK");
-    const size_t len = strlen(word);
-    for (const char *at = all; at && (at = strstr(at, word)); at += len) {
-        if ((at == all || strchr(", ", at[-1])) && (!at[len] || strchr(", ", at[len]))) return true;
-    }
-    return false;
-}
-
-uint64_t blood_ui_look(uint64_t host, float *colors, uint64_t count) {
-    BORROW(w, host);
-    if (!w || !colors || count < LOOK_FLOATS) return 0;
-    memset(colors, 0, LOOK_FLOATS * sizeof *colors); // The app has them itself: LOOK_STANDARD_COLORS.
-    w->backdrop = BACKDROP_CONTENT;
-    uint64_t flags = LOOK_READ | LOOK_STANDARD_COLORS | LOOK_KEYBOARD_NAVIGATION | DOUBLE_CLICK_MS << 32;
-    if (!w->light) flags |= LOOK_DARK;
-    if (w->focus == WINDOW_FOCUSED && !look_forced("inactive")) flags |= LOOK_KEY | LOOK_ACTIVE;
-    if (!look_forced("legacy-scrollers")) flags |= LOOK_OVERLAY_SCROLLERS;
-    static const struct { const char *word; uint32_t flag; } forced[] = {
-        { "contrast", LOOK_CONTRAST }, { "reduce-motion", LOOK_REDUCE_MOTION }, { "reduce-transparency", LOOK_REDUCE_TRANSPARENCY },
-        { "differentiate", LOOK_DIFFERENTIATE }, { "full-screen", LOOK_NO_BUTTONS },
-    };
-    for (size_t i = 0; i < sizeof forced / sizeof *forced; i++) if (look_forced(forced[i].word)) flags |= forced[i].flag;
-    if (w->desktop) {
-        const uint64_t buttons = frame_look(w);
-        flags |= buttons ? buttons : LOOK_NO_BUTTONS;
-    }
-    return flags;
-}
-uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
-    BORROW(w, host);
-    if (!w || light > 1u) return 0;
-    w->light = light != 0u;
-    return 1;
-}
-uint64_t blood_ui_set_appearance(uint64_t host, uint64_t mode) {
-    BORROW(w, host);
-    if (!w || mode > APPEARANCE_DARK) return 0;
-    w->appearance = (WindowAppearance)mode;
-    if (w->appearance != APPEARANCE_SYSTEM) w->light = w->appearance == APPEARANCE_LIGHT;
-    window_push(w, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
-    return 1;
 }
 
 // ---- Frames

@@ -17,7 +17,7 @@
 typedef struct { float x, y, w, h; } Box;
 static bool has(Box b, float x, float y) { return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; }
 
-// Which buttons there are on each side, from the outside in. See desktop_settings().
+// Which buttons there are on each side, from the outside in. See settings.c.
 static struct { FramePart left[3], right[3]; } sides = { .right = { PART_CLOSE, PART_MAXIMIZE, PART_MINIMIZE } };
 
 // As GNOME writes it: "close,minimize:maximize" has two on the left. True when something changed.

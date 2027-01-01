@@ -9,8 +9,7 @@ enum {
     LOOK_ACTIVE = 128,
     LOOK_NAV = 256,
     LOOK_DIFFERENTIATE = 512,
-    LOOK_NO_BUTTONS = 1024,
-    LOOK_STANDARD_COLORS = 2048
+    LOOK_NO_BUTTONS = 1024
 };
 #define LOOK_READ (1ull << 31)
 
@@ -69,7 +68,7 @@ uint64_t blood_ui_look(uint64_t host, float *out, uint64_t count) {
     if (!s || !out || count < 128)
         return 0;
     memset(out, 0, 128 * sizeof(float));
-    uint64_t flags = LOOK_READ | LOOK_STANDARD_COLORS | LOOK_NAV | LOOK_OVERLAY;
+    uint64_t flags = LOOK_READ | LOOK_NAV | LOOK_OVERLAY;
     if (!s->theme_light)
         flags |= LOOK_DARK;
     // No native caption is drawn into an offscreen frame.

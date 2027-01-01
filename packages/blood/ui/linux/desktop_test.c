@@ -1,0 +1,281 @@
+// The host against a desktop of our own: this program answers on a private bus as the portals and the notices do, and
+// looks at what arrives there and at what the app hears. Run it with test.sh. It needs no screen: its windows are on a
+// Desktop that only takes notes.
+#define _GNU_SOURCE
+#include "bus.h"
+#include "portal.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#define PORTAL "org.freedesktop.portal.Desktop"
+#define PORTAL_PATH "/org/freedesktop/portal/desktop"
+#define WAIT_NS 5000000000uLL
+
+// ---- The other side, on a thread of its own
+
+static struct {
+    pthread_mutex_t mu;
+    pthread_cond_t ready;
+    DBusConnection *bus;
+    bool up;
+    enum { CHOOSES_TWO, CHOOSES_NOTHING, REFUSES } person;
+    char heard[4096]; // The last call, as text.
+} desk = { .mu = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER };
+
+static void write_down(DBusMessageIter *at, char *out, size_t cap) {
+    for (int type; (type = dbus_message_iter_get_arg_type(at)) != DBUS_TYPE_INVALID; dbus_message_iter_next(at)) {
+        const size_t n = strlen(out);
+        DBusBasicValue v = { 0 };
+        if (dbus_type_is_container(type)) {
+            DBusMessageIter in;
+            dbus_message_iter_recurse(at, &in);
+            write_down(&in, out, cap);
+            continue;
+        }
+        dbus_message_iter_get_basic(at, &v);
+        if (type == DBUS_TYPE_STRING || type == DBUS_TYPE_OBJECT_PATH) (void)snprintf(out + n, cap - n, "%s|", v.str);
+        else if (type == DBUS_TYPE_BYTE) (void)snprintf(out + n, cap - n, "%c", v.byt ? v.byt : '|');
+        else (void)snprintf(out + n, cap - n, "%u|", v.u32);
+    }
+}
+static void add_setting(DBusMessageIter *groups, const char *group, const char *key, int type, const void *value) {
+    DBusMessageIter one, pairs;
+    (void)dbus_message_iter_open_container(groups, DBUS_TYPE_DICT_ENTRY, NULL, &one);
+    (void)dbus_message_iter_append_basic(&one, DBUS_TYPE_STRING, &group);
+    (void)dbus_message_iter_open_container(&one, DBUS_TYPE_ARRAY, "{sv}", &pairs);
+    bus_option(&pairs, key, type, value);
+    (void)dbus_message_iter_close_container(&one, &pairs);
+    (void)dbus_message_iter_close_container(groups, &one);
+}
+static void send_settings(DBusMessage *call) {
+    DBusMessage *answer = dbus_message_new_method_return(call);
+    DBusMessageIter at, groups;
+    const dbus_uint32_t dark = 1u;
+    const dbus_int32_t twice = 350;
+    const char *buttons = "close:minimize";
+    dbus_message_iter_init_append(answer, &at);
+    (void)dbus_message_iter_open_container(&at, DBUS_TYPE_ARRAY, "{sa{sv}}", &groups);
+    add_setting(&groups, "org.freedesktop.appearance", "color-scheme", DBUS_TYPE_UINT32, &dark);
+    add_setting(&groups, "org.gnome.desktop.wm.preferences", "button-layout", DBUS_TYPE_STRING, &buttons);
+    add_setting(&groups, "org.gnome.desktop.peripherals.mouse", "double-click", DBUS_TYPE_INT32, &twice);
+    (void)dbus_message_iter_close_container(&at, &groups);
+    (void)dbus_connection_send(desk.bus, answer, NULL);
+    dbus_message_unref(answer);
+}
+static void send_change(void) {
+    DBusMessage *signal = dbus_message_new_signal(PORTAL_PATH, "org.freedesktop.portal.Settings", "SettingChanged");
+    DBusMessageIter at, box, rgb;
+    const char *group = "org.freedesktop.appearance", *key = "accent-color";
+    const double red = 1.0, none = 0.0;
+    dbus_message_iter_init_append(signal, &at);
+    (void)dbus_message_iter_append_basic(&at, DBUS_TYPE_STRING, &group);
+    (void)dbus_message_iter_append_basic(&at, DBUS_TYPE_STRING, &key);
+    (void)dbus_message_iter_open_container(&at, DBUS_TYPE_VARIANT, "(ddd)", &box);
+    (void)dbus_message_iter_open_container(&box, DBUS_TYPE_STRUCT, NULL, &rgb);
+    (void)dbus_message_iter_append_basic(&rgb, DBUS_TYPE_DOUBLE, &red);
+    (void)dbus_message_iter_append_basic(&rgb, DBUS_TYPE_DOUBLE, &none);
+    (void)dbus_message_iter_append_basic(&rgb, DBUS_TYPE_DOUBLE, &none);
+    (void)dbus_message_iter_close_container(&box, &rgb);
+    (void)dbus_message_iter_close_container(&at, &box);
+    (void)dbus_connection_send(desk.bus, signal, NULL);
+    dbus_message_unref(signal);
+}
+static void send_choice(DBusMessage *call, dbus_uint32_t how) {
+    // As the portal names it: from the caller and its token.
+    const char *token = strstr(desk.heard, "handle_token|");
+    char name[64] = "", sender[64], path[256];
+    (void)sscanf(token ? token : "", "handle_token|%63[^|]", name);
+    (void)snprintf(sender, sizeof sender, "%s", dbus_message_get_sender(call) + 1);
+    for (char *c = sender; *c; c++) if (*c == '.') *c = '_';
+    (void)snprintf(path, sizeof path, PORTAL_PATH "/request/%s/%s", sender, name);
+    const char *handle = path, *key = "uris", *uris[] = { "file:///tmp/a%20b/%C3%BC.png", "https://example.com/no", "file://here/c%25" };
+    DBusMessage *signal = dbus_message_new_signal(path, "org.freedesktop.portal.Request", "Response"), *answer = dbus_message_new_method_return(call);
+    DBusMessageIter at, all, pair, box, list;
+    dbus_message_iter_init_append(signal, &at);
+    (void)dbus_message_iter_append_basic(&at, DBUS_TYPE_UINT32, &how);
+    (void)dbus_message_iter_open_container(&at, DBUS_TYPE_ARRAY, "{sv}", &all);
+    (void)dbus_message_iter_open_container(&all, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
+    (void)dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &key);
+    (void)dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, "as", &box);
+    (void)dbus_message_iter_open_container(&box, DBUS_TYPE_ARRAY, "s", &list);
+    for (uint32_t i = 0; i < 3u; i++) (void)dbus_message_iter_append_basic(&list, DBUS_TYPE_STRING, &uris[i]);
+    (void)dbus_message_iter_close_container(&box, &list);
+    (void)dbus_message_iter_close_container(&pair, &box);
+    (void)dbus_message_iter_close_container(&all, &pair);
+    (void)dbus_message_iter_close_container(&at, &all);
+    (void)dbus_message_append_args(answer, DBUS_TYPE_OBJECT_PATH, &handle, DBUS_TYPE_INVALID);
+    // Before the answer, which the portal doesn't promise not to do.
+    (void)dbus_connection_send(desk.bus, signal, NULL);
+    (void)dbus_connection_send(desk.bus, answer, NULL);
+    dbus_message_unref(signal);
+    dbus_message_unref(answer);
+}
+static void send_click(DBusMessage *call) {
+    const dbus_uint32_t number = 7u;
+    const char *token = "token-of-the-click", *action = "default";
+    DBusMessage *answer = dbus_message_new_method_return(call);
+    (void)dbus_message_append_args(answer, DBUS_TYPE_UINT32, &number, DBUS_TYPE_INVALID);
+    (void)dbus_connection_send(desk.bus, answer, NULL);
+    dbus_message_unref(answer);
+    for (uint32_t i = 0; i < 2u; i++) {
+        DBusMessage *signal = dbus_message_new_signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", i ? "ActionInvoked" : "ActivationToken");
+        (void)dbus_message_append_args(signal, DBUS_TYPE_UINT32, &number, DBUS_TYPE_STRING, i ? &action : &token, DBUS_TYPE_INVALID);
+        (void)dbus_connection_send(desk.bus, signal, NULL);
+        dbus_message_unref(signal);
+    }
+}
+static DBusHandlerResult serve(DBusConnection *bus, DBusMessage *call, void *context) {
+    (void)context;
+    if (dbus_message_get_type(call) != DBUS_MESSAGE_TYPE_METHOD_CALL) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    const char *member = dbus_message_get_member(call);
+    DBusMessageIter at;
+    pthread_mutex_lock(&desk.mu);
+    (void)snprintf(desk.heard, sizeof desk.heard, "%s|", member);
+    if (dbus_message_iter_init(call, &at)) write_down(&at, desk.heard, sizeof desk.heard);
+    if (!strcmp(member, "ReadAll")) { send_settings(call); send_change(); }
+    else if (!strcmp(member, "Notify")) send_click(call);
+    else if (desk.person == REFUSES) {
+        DBusMessage *no = dbus_message_new_error(call, DBUS_ERROR_UNKNOWN_INTERFACE, "No such interface");
+        (void)dbus_connection_send(bus, no, NULL);
+        dbus_message_unref(no);
+    } else send_choice(call, desk.person == CHOOSES_NOTHING);
+    pthread_mutex_unlock(&desk.mu);
+    return DBUS_HANDLER_RESULT_HANDLED;
+}
+static void *other_side(void *context) {
+    (void)context;
+    DBusConnection *bus = dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
+    assert(bus);
+    dbus_connection_set_exit_on_disconnect(bus, FALSE);
+    (void)dbus_connection_add_filter(bus, serve, NULL, NULL);
+    assert(dbus_bus_request_name(bus, PORTAL, 0u, NULL) == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER);
+    assert(dbus_bus_request_name(bus, "org.freedesktop.Notifications", 0u, NULL) == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER);
+    pthread_mutex_lock(&desk.mu);
+    desk.bus = bus;
+    desk.up = true;
+    pthread_cond_signal(&desk.ready);
+    pthread_mutex_unlock(&desk.mu);
+    while (dbus_connection_read_write_dispatch(bus, -1)) {}
+    return NULL;
+}
+
+// ---- This side
+
+static char raised[128];
+static void note_raise(Window *w, const char *token) { (void)w; (void)snprintf(raised, sizeof raised, "%s", token); }
+static const char *note_foreign(Window *w) { (void)w; return "x11:2a"; }
+static void nothing(Window *w) { (void)w; }
+static const Desktop notes = { .raise = note_raise, .foreign = note_foreign, .close = nothing, .limit = nothing };
+
+static HostEvent last_of(uint64_t host, uint32_t kind) {
+    HostEvent all[64], found = { 0 };
+    const uint64_t n = blood_ui_drain(host, all, 64u);
+    for (uint64_t i = 0; i < n; i++) if (all[i].kind == kind) found = all[i];
+    return found;
+}
+static uint64_t waiting_host;
+static HostEvent came;
+static bool dialog_answered(void) { came = last_of(waiting_host, UI_INBOX_EV_MENU); return came.kind != 0u; }
+static bool was_raised(void) { return raised[0] != 0; }
+static bool has_accent(void) { return settings()->accent[3] > 0.0f; }
+
+static void put(uint8_t *out, size_t *at, const char *text) {
+    const uint32_t n = (uint32_t)strlen(text);
+    for (uint32_t i = 0; i < 4u; i++) out[(*at)++] = (uint8_t)(n >> 8u * i);
+    memcpy(out + *at, text, n);
+    *at += n;
+}
+// Asks for files and gives what the app hears.
+static HostEvent ask(uint64_t host, uint8_t how, uint32_t token, typeof(desk.person) person) {
+    uint8_t wire[256] = { how };
+    size_t n = 1u;
+    put(wire, &n, "Add pictures");
+    put(wire, &n, "Add");
+    put(wire, &n, "/tmp/a b");
+    put(wire, &n, "new.png");
+    put(wire, &n, "png");
+    pthread_mutex_lock(&desk.mu);
+    desk.person = person;
+    pthread_mutex_unlock(&desk.mu);
+    assert(blood_ui_ask(host, 3u, token, wire, n));
+    waiting_host = host;
+    bus_wait(bus_session(), dialog_answered, blood_ui_probe_clock() + WAIT_NS);
+    return came;
+}
+static bool heard(const char *what) {
+    pthread_mutex_lock(&desk.mu);
+    const bool is = strstr(desk.heard, what) != NULL;
+    if (!is) (void)fprintf(stderr, "not in: %s\n", desk.heard);
+    pthread_mutex_unlock(&desk.mu);
+    return is;
+}
+
+static void test_settings(uint64_t host) {
+    float colors[128];
+    BORROW(w, host);
+    const uint64_t flags = blood_ui_look(host, colors, 128u);
+    assert(flags & LOOK_DARK && (flags >> 32 & 0xFFFFu) == 350u && !w->light);
+    assert((flags >> 48 & 15u) == 1u && (flags >> 52 & 15u) == 1u);
+    bus_wait(bus_session(), has_accent, blood_ui_probe_clock() + WAIT_NS);
+    assert(last_of(host, UI_EV_LOOK).kind);
+    (void)blood_ui_look(host, colors, 128u);
+    // White words must be readable on it.
+    assert(colors[19 * 4] > 0.9f && colors[19 * 4 + 1] == 0.0f && colors[19 * 4 + 3] == 1.0f && colors[4 * 4 + 3] == 0.0f);
+    assert(blood_ui_set_appearance(host, APPEARANCE_LIGHT) && !(blood_ui_look(host, colors, 128u) & LOOK_DARK));
+    assert(blood_ui_set_appearance(host, APPEARANCE_SYSTEM) && blood_ui_look(host, colors, 128u) & LOOK_DARK);
+}
+static void test_files(uint64_t host) {
+    HostEvent e = ask(host, 2u | 8u, 41u, CHOOSES_TWO);
+    assert(e.mods == 3u && e.a == 1 && e.b == 41);
+    assert(heard("OpenFile|x11:2a|Add pictures|") && heard("accept_label|Add|") && heard("multiple|1|directory|0|") && heard("current_folder|/tmp/a b|") && heard("filters|*.png|0|*.[pP][nN][gG]|"));
+    uint8_t paths[256];
+    const uint64_t n = blood_ui_answers(host, 41u, NULL, 0u);
+    assert(n == 4u + strlen("/tmp/a b/\xC3\xBC.png") + 4u + strlen("/c%") && blood_ui_answers(host, 41u, paths, sizeof paths) == n);
+    assert(!memcmp(paths + 4, "/tmp/a b/\xC3\xBC.png", 15u) && !memcmp(paths + n - 3u, "/c%", 3u) && !blood_ui_answers(host, 41u, NULL, 0u));
+    e = ask(host, 1u, 42u, CHOOSES_NOTHING);
+    assert(e.a == 0 && e.b == 42 && heard("SaveFile|") && heard("current_name|new.png|") && !blood_ui_answers(host, 42u, NULL, 0u));
+    e = ask(host, 4u, 43u, REFUSES);
+    assert(e.a == 0 && e.b == 43 && heard("directory|1|"));
+}
+static void test_notices(uint64_t host) {
+    BORROW(w, host);
+    w->focus = WINDOW_FOCUSED;
+    assert(!blood_ui_ask(host, 8u, 0u, (const uint8_t *)"Done", 4u));
+    w->focus = WINDOW_BLURRED;
+    assert(blood_ui_ask(host, 8u, 0u, (const uint8_t *)"Done", 4u));
+    bus_wait(bus_session(), was_raised, blood_ui_probe_clock() + WAIT_NS);
+    assert(!strcmp(raised, "token-of-the-click") && heard("|Done|") && heard("desktop-entry|" APP_ID "|"));
+}
+static void test_uris(void) {
+    char out[16];
+    assert(path_of_uri("file:///a", 9u, out, sizeof out) == 2u && !strcmp(out, "/a"));
+    assert(!path_of_uri("file:///a%0", 11u, out, sizeof out) && !path_of_uri("file:///a%00", 12u, out, sizeof out) && !path_of_uri("http://a/b", 10u, out, sizeof out));
+    assert(!path_of_uri("file:///far-too-long-for-it", 27u, out, sizeof out) && !path_of_uri("file://", 7u, out, sizeof out));
+}
+
+int main(void) {
+    pthread_t thread;
+    (void)dbus_threads_init_default();
+    assert(pthread_create(&thread, NULL, other_side, NULL) == 0);
+    pthread_mutex_lock(&desk.mu);
+    while (!desk.up) pthread_cond_wait(&desk.ready, &desk.mu);
+    pthread_mutex_unlock(&desk.mu);
+    const uint64_t host = blood_ui_open(300u, 200u, (const uint8_t *)"Test", 4u, UI_WINDOW_HEADLESS_DAEMON);
+    assert(host);
+    {
+        BORROW(w, host);
+        w->desktop = &notes;
+    }
+    test_settings(host);
+    test_files(host);
+    test_notices(host);
+    test_uris();
+    {
+        BORROW(w, host);
+        w->desktop = NULL;
+    }
+    (void)blood_ui_close(host);
+    (void)puts("desktop: ok");
+    return 0;
+}

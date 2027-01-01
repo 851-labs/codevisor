@@ -3,13 +3,10 @@
 #include <math.h>
 
 #define DRAG_START 4.0f // Points until a press on the toolbar moves the window.
-#define DOUBLE_CLICK_NS 500000000uLL
 #define GLIDE_STEP_NS 4000000uLL
 #define GLIDE_EASE 0.325f // Seconds until about a third of the speed is left, as on the Mac.
 #define GLIDE_LEAST 20.0f // Points in a second, where it stops.
 #define LIFT_NS 60000000uLL // Fingers that rested this long before they left let nothing glide.
-
-float window_zoom(const Window *w) { return w->ui_scale; }
 
 static void tell(Window *w, uint32_t kind, uint32_t mods, float x, float y) {
     window_push(w, (HostEvent){ .kind = kind, .mods = mods, .a = (int32_t)lroundf(x * 16.0f), .b = (int32_t)lroundf(y * 16.0f), .t_ns = host_now() });
@@ -46,7 +43,7 @@ void input_move(Window *w, float x, float y) {
             return;
         case PRESS_TITLE_DONE:
             return;
-        case PRESS_NONE: case PRESS_APP: case PRESS_APP_TWICE: case PRESS_TWICE_OVER:
+        case PRESS_NONE: case PRESS_APP: case PRESS_APP_TWICE: case PRESS_TWICE_OVER: case PRESS_ASIDE:
             break;
     }
     // What the app holds stays with it, wherever the pointer goes.
@@ -77,6 +74,7 @@ void input_button(Window *w, uint32_t button, bool down) {
             window_repaint(w);
             return;
         }
+        if (press.state == PRESS_ASIDE && press.button == (int)button) w->press.state = PRESS_NONE;
         if (button == UI_BUTTON_LEFT && press.state == PRESS_TITLE_DONE) return;
         tell(w, UI_INBOX_EV_UP, mods, w->at_x, w->at_y);
         return;
@@ -96,12 +94,24 @@ void input_button(Window *w, uint32_t button, bool down) {
     if (button == UI_BUTTON_LEFT) {
         // A second press on the toolbar, soon and close to the first, fills the screen with the window.
         const uint64_t now = blood_ui_probe_clock();
-        const bool again = w->press.ns && now - w->press.ns < DOUBLE_CLICK_NS && hypotf(w->at_x - w->press.x, w->at_y - w->press.y) < DRAG_START;
+        const bool again = w->press.ns && now - w->press.ns < settings()->double_click_ms * 1000000uLL && hypotf(w->at_x - w->press.x, w->at_y - w->press.y) < DRAG_START;
         w->press = (WindowPress){ .state = again ? PRESS_APP_TWICE : PRESS_APP, .x = w->at_x, .y = w->at_y, .ns = again ? 0u : now };
-    }
+    } else if (w->press.state == PRESS_NONE) w->press = (WindowPress){ .state = PRESS_ASIDE, .button = (int)button, .x = w->at_x, .y = w->at_y };
     tell(w, UI_INBOX_EV_DOWN, mods, w->at_x, w->at_y);
 }
 
+static void act(Window *w, TitleAction action) {
+    switch (action) {
+        case TITLE_NOTHING: return;
+        case TITLE_MAXIMIZE: w->desktop->fill(w, w->fill == FILLS_WORKSPACE ? FILLS_NOTHING : FILLS_WORKSPACE); return;
+        case TITLE_MINIMIZE: w->desktop->minimize(w); return;
+        case TITLE_MENU:
+            // The system has the pointer now, and says nothing of the release.
+            w->held = 0u;
+            w->desktop->menu(w, w->at_x, w->at_y);
+            return;
+    }
+}
 // The app says that the press it just heard of was on nothing, in its toolbar.
 uint64_t blood_ui_move_window(uint64_t host) {
     BORROW(w, host);
@@ -112,7 +122,11 @@ uint64_t blood_ui_move_window(uint64_t host) {
             return 1;
         case PRESS_APP_TWICE: case PRESS_TWICE_OVER:
             w->press.state = w->press.state == PRESS_APP_TWICE ? PRESS_TITLE_DONE : PRESS_NONE;
-            w->desktop->fill(w, w->fill == FILLS_WORKSPACE ? FILLS_NOTHING : FILLS_WORKSPACE);
+            act(w, settings()->twice);
+            return 1;
+        case PRESS_ASIDE:
+            w->press.state = PRESS_NONE;
+            act(w, w->press.button == UI_BUTTON_RIGHT ? settings()->right : settings()->middle);
             return 1;
         case PRESS_NONE: case PRESS_BUTTON: case PRESS_TITLE: case PRESS_TITLE_DONE:
             return 0;

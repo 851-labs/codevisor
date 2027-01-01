@@ -1,0 +1,43 @@
+// The message buses of the desktop. Its settings, file dialogs and notices come over them, and so do input methods on
+// X11 and screen readers. Everything here runs on the thread that polls, and nothing waits for an answer, except where
+// it says so.
+#pragma once
+#include <dbus/dbus.h>
+#include <poll.h>
+#include <stdint.h>
+
+typedef enum { BUS_SESSION, BUS_COUNT } BusName;
+
+// The line to a bus, made by the first call. NULL when there is none, and then nobody asks again.
+DBusConnection *bus_session(void);
+
+// Sends `call`, which is then gone, and has `answer` told. It gets NULL when there was no answer, or an error.
+typedef void (*BusAnswer)(void *context, DBusMessage *answer);
+void bus_ask(DBusConnection *to, DBusMessage *call, BusAnswer answer, void *context);
+// Sends a call or a signal that nobody answers.
+void bus_say(DBusConnection *to, DBusMessage *message);
+// Hears the signals of an interface. Call it once for each.
+typedef void (*BusNews)(DBusMessage *signal);
+void bus_hear(DBusConnection *to, const char *interface, const char *rule, BusNews news);
+// Waits until `done` says so, or until `until` on the clock of the probe. For what the first frame needs.
+void bus_wait(DBusConnection *to, bool (*done)(void), uint64_t until);
+
+// What to poll for, one for each bus. Afterwards bus_read() handles what came.
+void bus_sleeps(struct pollfd out[BUS_COUNT]);
+void bus_read(void);
+// What came before, and wasn't handled. Call it before a sleep.
+void bus_handle(void);
+
+// ---- Reading messages
+
+// Goes into variants until there is something else. False at the end of a message.
+bool bus_enter(DBusMessageIter *at);
+bool bus_text(DBusMessageIter at, const char **out);
+bool bus_number(DBusMessageIter at, int64_t *out); // Any whole number, and a bool.
+bool bus_fraction(DBusMessageIter at, double *out);
+
+// ---- Writing options, a{sv}
+
+void bus_option(DBusMessageIter *all, const char *name, int type, const void *value);
+// A path, which D-Bus sends as bytes that end with a zero.
+void bus_option_path(DBusMessageIter *all, const char *name, const char *path);

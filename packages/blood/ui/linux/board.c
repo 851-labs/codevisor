@@ -1,5 +1,5 @@
 // The clipboard, what other apps drag here or get from us, and menus and dialogs of the system.
-#include "desktop.h"
+#include "portal.h"
 #include <string.h>
 
 // For tests: a board of the app alone, so that they never touch the person's clipboard.
@@ -64,10 +64,13 @@ uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, floa
 }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { (void)host; (void)id; return 0; }
 uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *wire, uint64_t len) {
-    (void)host; (void)kind; (void)token; (void)wire; (void)len;
-    return 0;
+    enum { ASK_FILES = 3, ASK_NOTICE = 8 }; // ../menu_host.blood and ../window/desktop.blood.
+    BORROW(w, host);
+    if (!w || !w->desktop || (len && !wire)) return 0;
+    if (kind == ASK_FILES) return portal_files(w, (uint32_t)token, wire, len);
+    return kind == ASK_NOTICE && portal_notice(w, wire, len);
 }
-uint64_t blood_ui_answers(uint64_t host, uint64_t token, uint8_t *out, uint64_t cap) { (void)host; (void)token; (void)out; (void)cap; return 0; }
+uint64_t blood_ui_answers(uint64_t host, uint64_t token, uint8_t *out, uint64_t cap) { return portal_chosen(host, (uint32_t)token, out, cap); }
 
 uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out, uint64_t cap) { (void)host; (void)from; (void)out; (void)cap; return 0; }
 uint64_t blood_ui_look_at(const uint8_t *paths, uint64_t len, uint8_t *out, uint64_t cap) { (void)paths; (void)len; (void)out; (void)cap; return 0; }

@@ -15,6 +15,12 @@ typedef enum { APPEARANCE_SYSTEM, APPEARANCE_LIGHT, APPEARANCE_DARK } WindowAppe
 // The content color lies behind the first frame only once the app has asked for the look.
 typedef enum { BACKDROP_CLEAR, BACKDROP_CONTENT } WindowBackdrop;
 
+// The flags of blood_ui_look(), as in ../look.blood.
+enum {
+    LOOK_DARK = 1, LOOK_CONTRAST = 2, LOOK_REDUCE_MOTION = 4, LOOK_REDUCE_TRANSPARENCY = 8, LOOK_OVERLAY_SCROLLERS = 16,
+    LOOK_KEY = 64, LOOK_ACTIVE = 128, LOOK_KEYBOARD_NAVIGATION = 256, LOOK_DIFFERENTIATE = 512, LOOK_NO_BUTTONS = 1024,
+};
+
 // Events that wait for the app, the oldest first. It grows, so none is lost.
 typedef struct {
     HostEvent *events;
@@ -50,8 +56,9 @@ typedef struct {
         PRESS_BUTTON, // On a button of the frame.
         PRESS_TITLE,  // On what moves the window. It does once the pointer has gone a little way.
         PRESS_TITLE_DONE, // The system took it, or a double click did something.
+        PRESS_ASIDE,  // On the app, with another button than the left one.
     } state;
-    int button; // PRESS_BUTTON: a FramePart.
+    int button; // PRESS_BUTTON: a FramePart. PRESS_ASIDE: a UI_BUTTON_*.
     float x, y; // Where the left button went down last, and when.
     uint64_t ns;
 } WindowPress;

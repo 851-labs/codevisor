@@ -8,6 +8,7 @@
 #include "protocols/viewporter.h"
 #include "protocols/xdg-activation-v1.h"
 #include "protocols/xdg-decoration-unstable-v1.h"
+#include "protocols/xdg-foreign-unstable-v2.h"
 #include "protocols/xdg-shell.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -40,6 +41,8 @@ typedef struct {
     struct xdg_surface *shell;
     struct xdg_toplevel *top;
     struct zxdg_toplevel_decoration_v1 *decoration;
+    struct zxdg_exported_v2 *exported;
+    char foreign[160]; // By what name others know the window, once `exported` is there.
     enum { CONFIGURE_NONE, CONFIGURE_ONCE, CONFIGURE_ACKED } configure;
     struct { int32_t width, height; WindowFill fill; } next; // What the next configure brings.
     const Output *output; // Where it was last.
@@ -73,11 +76,13 @@ static struct {
     struct zwp_pointer_gestures_v1 *gestures;
     struct zwp_pointer_gesture_pinch_v1 *pinch;
     struct xdg_activation_v1 *activation;
+    struct zxdg_exporter_v2 *exporter;
     Output *outputs;
     Window *keyed, *pointed; // The windows with the keyboard and the pointer.
     uint32_t serial, pointer_serial, press_serial; // Of the last thing the person did, of the pointer's arrival, and of a press.
     struct wl_cursor_theme *theme;
-    int32_t theme_scale;
+    char theme_name[64];
+    int theme_size; // In pixels.
     struct wl_surface *cursor;
     struct { float dx, dy; bool moved, stopped, stepped; ScrollSource source; } axis; // What one frame of the pointer brings.
     double pinched; // How far the pinch is, as a factor.
@@ -197,6 +202,9 @@ static void hide(Window *w) {
     n->seen = NULL;
     if (n->decoration) zxdg_toplevel_decoration_v1_destroy(n->decoration);
     n->decoration = NULL;
+    if (n->exported) zxdg_exported_v2_destroy(n->exported);
+    n->exported = NULL;
+    n->foreign[0] = 0;
     if (n->top) xdg_toplevel_destroy(n->top);
     xdg_surface_destroy(n->shell);
     n->top = NULL;
@@ -205,6 +213,35 @@ static void hide(Window *w) {
     wl_surface_attach(n->surface, NULL, 0, 0);
     wl_surface_commit(n->surface);
 }
+static void wayland_raise(Window *w, const char *token) {
+    if (wl.activation && *token) xdg_activation_v1_activate(wl.activation, token, native_of(w)->surface);
+}
+
+// The name by which a dialog of another app lies over the window.
+static void exported_handle(void *window, struct zxdg_exported_v2 *exported, const char *handle) {
+    (void)exported;
+    Native *n = native_of(window);
+    (void)snprintf(n->foreign, sizeof n->foreign, "wayland:%s", handle);
+}
+static const struct zxdg_exported_v2_listener exported_listener = { .handle = exported_handle };
+static const char *wayland_foreign(Window *w) {
+    Native *n = native_of(w);
+    if (n->exported || !wl.exporter || !n->top) return n->foreign;
+    // The answer comes on a queue of its own, so that nothing else happens meanwhile.
+    struct wl_event_queue *queue = wl_display_create_queue(wl.display);
+    struct zxdg_exporter_v2 *from = queue ? wl_proxy_create_wrapper(wl.exporter) : NULL;
+    if (from) {
+        wl_proxy_set_queue((struct wl_proxy *)from, queue);
+        n->exported = zxdg_exporter_v2_export_toplevel(from, n->surface);
+        zxdg_exported_v2_add_listener(n->exported, &exported_listener, w);
+        wl_proxy_wrapper_destroy(from);
+        (void)wl_display_roundtrip_queue(wl.display, queue);
+        wl_proxy_set_queue((struct wl_proxy *)n->exported, NULL);
+    }
+    if (queue) wl_event_queue_destroy(queue);
+    return n->foreign;
+}
+
 static void wayland_show(Window *w) {
     Native *n = native_of(w);
     if (w->shown == WINDOW_HIDDEN) { hide(w); return; }
@@ -226,7 +263,7 @@ static void wayland_show(Window *w) {
     while (n->configure == CONFIGURE_NONE) if (wl_display_roundtrip(wl.display) < 0) { desktop_lost(&wayland_desktop); return; }
     // Whoever started the app passed on the right to come to the front.
     const char *token = getenv("XDG_ACTIVATION_TOKEN");
-    if (token && wl.activation) xdg_activation_v1_activate(wl.activation, token, n->surface);
+    if (token) wayland_raise(w, token);
     unsetenv("XDG_ACTIVATION_TOKEN");
 }
 static void wayland_close(Window *w) {
@@ -318,12 +355,15 @@ static bool theme_cursor(const Window *w, uint32_t cursor) {
     };
     if (!wl.shm) return false;
     const int32_t scale = (int32_t)ceilf(w->scale);
-    if (!wl.theme || wl.theme_scale != scale) {
+    // What the desktop passed on counts, and then what it says now.
+    const char *wanted = getenv("XCURSOR_SIZE"), *given = getenv("XCURSOR_THEME");
+    const int asked = wanted ? atoi(wanted) : (int)settings()->cursor_size, size = (asked < 8 || asked > 256 ? 24 : asked) * scale;
+    const char *name = given ? given : settings()->cursors;
+    if (!wl.theme || wl.theme_size != size || strcmp(wl.theme_name, name) != 0) {
         if (wl.theme) wl_cursor_theme_destroy(wl.theme);
-        const char *wanted = getenv("XCURSOR_SIZE");
-        const int size = wanted ? atoi(wanted) : 24;
-        wl.theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), (size < 8 || size > 256 ? 24 : size) * scale, wl.shm);
-        wl.theme_scale = scale;
+        wl.theme = wl_cursor_theme_load(*name ? name : NULL, size, wl.shm);
+        wl.theme_size = size;
+        (void)snprintf(wl.theme_name, sizeof wl.theme_name, "%s", name);
         if (!wl.theme) return false;
     }
     struct wl_cursor *found = NULL;
@@ -772,6 +812,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
     BIND(texts, zwp_text_input_manager_v3, 1u)
     BIND(gestures, zwp_pointer_gestures_v1, 1u)
     BIND(activation, xdg_activation_v1, 1u)
+    BIND(exporter, zxdg_exporter_v2, 1u)
 #undef BIND
     if (!strcmp(interface, wl_output_interface.name)) add_output(name, version);
 }
@@ -829,6 +870,6 @@ static void wayland_slept(short happened) {
 
 const Desktop wayland_desktop = {
     .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .point = wayland_point,
-    .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .frame = wayland_frame, .no_frame = wayland_no_frame,
+    .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .raise = wayland_raise, .foreign = wayland_foreign, .frame = wayland_frame, .no_frame = wayland_no_frame,
     .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, .read = wayland_read, .write = wayland_write, .sleeps = wayland_sleeps, .slept = wayland_slept,
 };

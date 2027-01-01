@@ -1,6 +1,7 @@
 // Windows on a screen: which system shows them, what it tells them, and when the next frame of each is due.
 #define _GNU_SOURCE
-#include "desktop.h"
+#include "bus.h"
+#include "portal.h"
 #include <errno.h>
 #include <math.h>
 #include <stdatomic.h>
@@ -37,10 +38,12 @@ bool desktop_open(Window *w, UiSurface *surface) {
     w->free_w_16 = w->w_16;
     w->free_h_16 = w->h_16;
     w->kind = w->desktop == &wayland_desktop ? UI_WAYLAND : UI_X11;
+    settings_ask();
     return shared_wake >= 0 && w->desktop->open(w, surface);
 }
 void desktop_close(Window *w) {
     input_forget(w);
+    portal_forget(w->handle);
     if (w->native) w->desktop->close(w);
     free(w->title);
     w->wake = -1; // It belongs to all of them.
@@ -160,6 +163,7 @@ bool desktop_withholds(const Window *w) { return w->desktop && w->pace.state == 
 void desktop_sleep(uint64_t ms) {
     const uint64_t end = blood_ui_probe_clock() + ms * 1000000uLL;
     for (;;) {
+        bus_handle();
         const bool glass = windows_take_glass();
         input_run(blood_ui_probe_clock());
         Round r = { .now = blood_ui_probe_clock(), .due = end };
@@ -170,12 +174,16 @@ void desktop_sleep(uint64_t ms) {
         // What a worker has is for every window, and one that waits for its frame couldn't show it.
         const bool ends = r.news || (!r.waits && atomic_exchange(&nudged, false)) || r.now >= end;
         const uint64_t left = ends || r.due <= r.now ? 0u : r.due - r.now;
-        struct pollfd on[2] = { { .fd = shared_wake, .events = POLLIN }, { .fd = -1 } };
+        struct pollfd on[2 + BUS_COUNT] = { { .fd = shared_wake, .events = POLLIN }, { .fd = -1 } };
+        bus_sleeps(on + 2);
         if (connection == CONNECTION_GOOD) on[1] = shared->sleeps();
         // Reading may have told a window something already, and that wrote to `shared_wake`.
         const struct timespec nap = { (time_t)(left / 1000000000uLL), (long)(left % 1000000000uLL) };
-        const int n = ppoll(on, 2u, &nap, NULL);
+        const int n = ppoll(on, 2u + BUS_COUNT, &nap, NULL);
         if (on[1].fd >= 0) shared->slept(n > 0 ? on[1].revents : 0);
+        bool said = false;
+        for (uint32_t i = 2u; n > 0 && i < 2u + BUS_COUNT; i++) said = said || on[i].revents;
+        if (said) bus_read();
         eventfd_t seen;
         if (n > 0 && on[0].revents) (void)eventfd_read(shared_wake, &seen);
         if (ends) return;

@@ -148,6 +148,19 @@ pub fn Look.standard(dark: bool) -> ui.Look {
 }
 
 priv fn nth(c: [f32], i: u64) -> ui.Color { ui.Color { r: c[i * 4], g: c[i * 4 + 1], b: c[i * 4 + 2], a: c[i * 4 + 3] } }
+/// The color that the host gave, or `own` where it has none: Linux and Windows may know no more than an accent.
+priv fn given(c: [f32], i: u64, own: ui.Color) -> ui.Color { if c[i * 4 + 3] > 0.0 { nth(c, i) } else { own } }
+
+/// The standard colors for a person who asked for more contrast: words and lines are stronger.
+priv fn SystemColors.with_contrast(c: ui.SystemColors) -> ui.SystemColors {
+    ui.SystemColors {
+        label: c.label.with_alpha(1.0), secondary_label: c.label.with_alpha(0.8), tertiary_label: c.label.with_alpha(0.65), quaternary_label: c.label.with_alpha(0.5)
+        placeholder_text: c.label.with_alpha(0.7), disabled_control_text: c.label.with_alpha(0.5), separator: c.label.with_alpha(0.55)
+        system_fill: c.label.with_alpha(0.2), secondary_system_fill: c.label.with_alpha(0.16), tertiary_system_fill: c.label.with_alpha(0.12)
+        quaternary_system_fill: c.label.with_alpha(0.08), quinary_system_fill: c.label.with_alpha(0.04)
+        keyboard_focus_indicator: c.keyboard_focus_indicator.with_alpha(1.0), ..c
+    }
+}
 
 /// The bits that `Look.from_host` reads.
 priv const LOOK_DARK: u64 = 1
@@ -161,14 +174,14 @@ priv const LOOK_ACTIVE: u64 = 128
 priv const LOOK_KEYBOARD_NAVIGATION: u64 = 256
 priv const LOOK_DIFFERENTIATE: u64 = 512
 priv const LOOK_NO_BUTTONS: u64 = 1024
-/// Only the accent and focus ring are supplied unless the system has a high contrast palette.
-priv const LOOK_STANDARD_COLORS: u64 = 2048
 
 /// The look a host reported: `flags` as `blood_ui_look` returned them, with the double-click time in
-/// milliseconds and the window's buttons above them, and its colors in order.
+/// milliseconds and the window's buttons above them, and its colors in order. Those without alpha are the standard ones.
 fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
-    let look = ui.Look {
-        dark: (flags & LOOK_DARK) != 0, contrast: (flags & LOOK_CONTRAST) != 0
+    let (dark, contrast) = ((flags & LOOK_DARK) != 0, (flags & LOOK_CONTRAST) != 0)
+    let own = if contrast { ui.Look.standard(dark).colors.with_contrast() } else { ui.Look.standard(dark).colors }
+    ui.Look {
+        dark, contrast
         reduce_motion: (flags & LOOK_REDUCE_MOTION) != 0, reduce_transparency: (flags & LOOK_REDUCE_TRANSPARENCY) != 0
         overlay_scrollers: (flags & LOOK_OVERLAY_SCROLLERS) != 0, scroller_jumps: (flags & LOOK_SCROLLER_JUMPS) != 0
         key: (flags & LOOK_KEY) != 0, active: (flags & LOOK_ACTIVE) != 0
@@ -176,32 +189,24 @@ fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
         window_buttons: (flags & LOOK_NO_BUTTONS) == 0, double_click_ns: (flags >> 32 & 0xFFFF) * 1_000_000
         buttons_left: (flags >> 48 & 0xF).to_u32(), buttons_right: (flags >> 52 & 0xF).to_u32()
         colors: ui.SystemColors {
-            label: nth(c, 0), secondary_label: nth(c, 1), tertiary_label: nth(c, 2), quaternary_label: nth(c, 3), text: nth(c, 4), placeholder_text: nth(c, 5)
-            disabled_control_text: nth(c, 6), link: nth(c, 7), separator: nth(c, 8), window_background: nth(c, 9), text_background: nth(c, 10)
-            under_page_background: nth(c, 11), control_background: nth(c, 12), control: nth(c, 13), system_fill: nth(c, 14), secondary_system_fill: nth(c, 15)
-            tertiary_system_fill: nth(c, 16), quaternary_system_fill: nth(c, 17), quinary_system_fill: nth(c, 18), accent: nth(c, 19)
-            selected_content_background: nth(c, 20), unemphasized_selected_content_background: nth(c, 21), alternate_selected_control_text: nth(c, 22)
-            selected_text_background: nth(c, 23), unemphasized_selected_text_background: nth(c, 24), keyboard_focus_indicator: nth(c, 25)
-            find_highlight: nth(c, 26), red: nth(c, 27), orange: nth(c, 28), yellow: nth(c, 29), green: nth(c, 30), blue: nth(c, 31)
+            label: given(c, 0, own.label), secondary_label: given(c, 1, own.secondary_label), tertiary_label: given(c, 2, own.tertiary_label)
+            quaternary_label: given(c, 3, own.quaternary_label), text: given(c, 4, own.text), placeholder_text: given(c, 5, own.placeholder_text)
+            disabled_control_text: given(c, 6, own.disabled_control_text), link: given(c, 7, own.link), separator: given(c, 8, own.separator)
+            window_background: given(c, 9, own.window_background), text_background: given(c, 10, own.text_background)
+            under_page_background: given(c, 11, own.under_page_background), control_background: given(c, 12, own.control_background)
+            control: given(c, 13, own.control), system_fill: given(c, 14, own.system_fill)
+            secondary_system_fill: given(c, 15, own.secondary_system_fill), tertiary_system_fill: given(c, 16, own.tertiary_system_fill)
+            quaternary_system_fill: given(c, 17, own.quaternary_system_fill), quinary_system_fill: given(c, 18, own.quinary_system_fill)
+            accent: given(c, 19, own.accent), selected_content_background: given(c, 20, own.selected_content_background)
+            unemphasized_selected_content_background: given(c, 21, own.unemphasized_selected_content_background)
+            alternate_selected_control_text: given(c, 22, own.alternate_selected_control_text)
+            selected_text_background: given(c, 23, own.selected_text_background)
+            unemphasized_selected_text_background: given(c, 24, own.unemphasized_selected_text_background)
+            keyboard_focus_indicator: given(c, 25, own.keyboard_focus_indicator), find_highlight: given(c, 26, own.find_highlight)
+            red: given(c, 27, own.red), orange: given(c, 28, own.orange), yellow: given(c, 29, own.yellow), green: given(c, 30, own.green)
+            blue: given(c, 31, own.blue)
         }
     }
-    if (flags & LOOK_STANDARD_COLORS) != 0 {
-        let standard = ui.Look.standard(look.dark).colors
-        if look.contrast {
-            look.colors.red = standard.red
-            look.colors.orange = standard.orange
-            look.colors.yellow = standard.yellow
-            look.colors.green = standard.green
-            look.colors.blue = standard.blue
-        } else {
-            look.colors = standard
-            if c[79] > 0.0 {
-                look.colors.accent = nth(c, 19)
-                look.colors.keyboard_focus_indicator = nth(c, 25)
-            }
-        }
-    }
-    look
 }
 
 /// How the Mac looks right now, asked from the host. In `draw`, use `View.look`.

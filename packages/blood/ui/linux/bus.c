@@ -1,0 +1,191 @@
+// See bus.h.
+#define _GNU_SOURCE
+#include "bus.h"
+#include "host.h"
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef struct { BusAnswer answer; void *context; } Waiting;
+typedef struct Hearer {
+    struct Hearer *next;
+    const char *interface;
+    BusNews news;
+} Hearer;
+
+static struct {
+    enum { LINE_UNTRIED, LINE_GOOD, LINE_NONE } state;
+    DBusConnection *to; // LINE_GOOD
+    Hearer *hearers;
+} lines[BUS_COUNT];
+
+static DBusHandlerResult heard(DBusConnection *from, DBusMessage *message, void *line) {
+    (void)from;
+    if (dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_SIGNAL) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+    const char *interface = dbus_message_get_interface(message);
+    for (const Hearer *h = ((typeof(&lines[0]))line)->hearers; interface && h; h = h->next) if (!strcmp(h->interface, interface)) h->news(message);
+    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+}
+
+static DBusConnection *connect_to(BusName name, const char *address) {
+    typeof(&lines[0]) line = &lines[name];
+    line->state = LINE_NONE;
+    DBusConnection *to = dbus_connection_open_private(address, NULL);
+    if (!to) return NULL;
+    // Otherwise the app would end with the bus.
+    dbus_connection_set_exit_on_disconnect(to, FALSE);
+    if (!dbus_bus_register(to, NULL) || !dbus_connection_add_filter(to, heard, line, NULL)) {
+        dbus_connection_close(to);
+        dbus_connection_unref(to);
+        return NULL;
+    }
+    line->to = to;
+    line->state = LINE_GOOD;
+    return to;
+}
+
+DBusConnection *bus_session(void) {
+    if (lines[BUS_SESSION].state != LINE_UNTRIED) return lines[BUS_SESSION].to;
+    // Not what libdbus does without an address: it would start a bus of its own, where nobody is.
+    const char *address = getenv("DBUS_SESSION_BUS_ADDRESS"), *folder = getenv("XDG_RUNTIME_DIR");
+    char usual[512];
+    if (!address || !*address) {
+        const int n = folder && *folder == '/' ? snprintf(usual, sizeof usual, "unix:path=%s/bus", folder) : 0;
+        address = n > 0 && (size_t)n < sizeof usual && access(usual + strlen("unix:path="), W_OK) == 0 ? usual : NULL;
+    }
+    if (address) return connect_to(BUS_SESSION, address);
+    lines[BUS_SESSION].state = LINE_NONE;
+    return NULL;
+}
+
+static void answered(DBusPendingCall *call, void *context) {
+    const Waiting *w = context;
+    DBusMessage *answer = dbus_pending_call_steal_reply(call);
+    const bool good = answer && dbus_message_get_type(answer) == DBUS_MESSAGE_TYPE_METHOD_RETURN;
+    w->answer(w->context, good ? answer : NULL);
+    if (answer) dbus_message_unref(answer);
+}
+void bus_ask(DBusConnection *to, DBusMessage *call, BusAnswer answer, void *context) {
+    DBusPendingCall *pending = NULL;
+    Waiting *w = malloc(sizeof *w);
+    if (w) *w = (Waiting){ .answer = answer, .context = context };
+    // The bus itself says when the other side is gone, so there is no time limit. A person may take an hour to choose.
+    const bool sent = w && to && call && dbus_connection_send_with_reply(to, call, &pending, DBUS_TIMEOUT_INFINITE) && pending;
+    if (!sent || !dbus_pending_call_set_notify(pending, answered, w, free)) {
+        if (pending) dbus_pending_call_cancel(pending);
+        free(w);
+        answer(context, NULL);
+    }
+    if (pending) dbus_pending_call_unref(pending);
+    if (call) dbus_message_unref(call);
+}
+void bus_say(DBusConnection *to, DBusMessage *message) {
+    if (!message) return;
+    dbus_message_set_no_reply(message, TRUE);
+    if (to) (void)dbus_connection_send(to, message, NULL);
+    dbus_message_unref(message);
+}
+void bus_hear(DBusConnection *to, const char *interface, const char *rule, BusNews news) {
+    Hearer *h = to ? malloc(sizeof *h) : NULL;
+    for (uint32_t i = 0; h && i < BUS_COUNT; i++) {
+        if (lines[i].to != to) continue;
+        *h = (Hearer){ .next = lines[i].hearers, .interface = interface, .news = news };
+        lines[i].hearers = h;
+        dbus_bus_add_match(to, rule, NULL);
+        return;
+    }
+    free(h);
+}
+
+static void handle(DBusConnection *to) { while (dbus_connection_dispatch(to) == DBUS_DISPATCH_DATA_REMAINS) {} }
+// The lost ones stay closed. What they were for isn't there any more, and the app goes on without it.
+static void check(typeof(&lines[0]) line) {
+    if (line->state != LINE_GOOD || dbus_connection_get_is_connected(line->to)) return;
+    dbus_connection_close(line->to);
+    dbus_connection_unref(line->to);
+    line->to = NULL;
+    line->state = LINE_NONE;
+}
+void bus_handle(void) {
+    for (uint32_t i = 0; i < BUS_COUNT; i++) {
+        if (lines[i].state == LINE_GOOD) handle(lines[i].to);
+        check(&lines[i]);
+    }
+}
+void bus_sleeps(struct pollfd out[BUS_COUNT]) {
+    for (uint32_t i = 0; i < BUS_COUNT; i++) {
+        out[i] = (struct pollfd){ .fd = -1 };
+        if (lines[i].state != LINE_GOOD || !dbus_connection_get_unix_fd(lines[i].to, &out[i].fd)) continue;
+        out[i].events = (short)(POLLIN | (dbus_connection_has_messages_to_send(lines[i].to) ? POLLOUT : 0));
+    }
+}
+void bus_read(void) {
+    for (uint32_t i = 0; i < BUS_COUNT; i++) if (lines[i].state == LINE_GOOD) (void)dbus_connection_read_write(lines[i].to, 0);
+    bus_handle();
+}
+void bus_wait(DBusConnection *to, bool (*done)(void), uint64_t until) {
+    for (handle(to); !done(); handle(to)) {
+        const uint64_t now = blood_ui_probe_clock();
+        if (now >= until || !dbus_connection_read_write(to, (int)((until - now) / 1000000uLL) + 1)) return;
+    }
+}
+
+bool bus_enter(DBusMessageIter *at) {
+    while (dbus_message_iter_get_arg_type(at) == DBUS_TYPE_VARIANT) {
+        DBusMessageIter in;
+        dbus_message_iter_recurse(at, &in);
+        *at = in;
+    }
+    return dbus_message_iter_get_arg_type(at) != DBUS_TYPE_INVALID;
+}
+bool bus_text(DBusMessageIter at, const char **out) {
+    if (!bus_enter(&at)) return false;
+    const int type = dbus_message_iter_get_arg_type(&at);
+    if (type != DBUS_TYPE_STRING && type != DBUS_TYPE_OBJECT_PATH) return false;
+    dbus_message_iter_get_basic(&at, out);
+    return true;
+}
+bool bus_number(DBusMessageIter at, int64_t *out) {
+    if (!bus_enter(&at)) return false;
+    DBusBasicValue v = { 0 };
+    const int type = dbus_message_iter_get_arg_type(&at);
+    if (!dbus_type_is_basic(type) || type == DBUS_TYPE_UNIX_FD) return false;
+    dbus_message_iter_get_basic(&at, &v);
+    switch (type) {
+        case DBUS_TYPE_BYTE: *out = v.byt; return true;
+        case DBUS_TYPE_BOOLEAN: *out = v.bool_val != FALSE; return true;
+        case DBUS_TYPE_INT16: *out = v.i16; return true;
+        case DBUS_TYPE_UINT16: *out = v.u16; return true;
+        case DBUS_TYPE_INT32: *out = v.i32; return true;
+        case DBUS_TYPE_UINT32: *out = v.u32; return true;
+        case DBUS_TYPE_INT64: *out = v.i64; return true;
+        default: return false;
+    }
+}
+bool bus_fraction(DBusMessageIter at, double *out) {
+    if (!bus_enter(&at) || dbus_message_iter_get_arg_type(&at) != DBUS_TYPE_DOUBLE) return false;
+    dbus_message_iter_get_basic(&at, out);
+    return true;
+}
+
+void bus_option(DBusMessageIter *all, const char *name, int type, const void *value) {
+    DBusMessageIter pair, box;
+    const char of[2] = { (char)type, 0 };
+    (void)dbus_message_iter_open_container(all, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
+    (void)dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &name);
+    (void)dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, of, &box);
+    (void)dbus_message_iter_append_basic(&box, type, value);
+    (void)dbus_message_iter_close_container(&pair, &box);
+    (void)dbus_message_iter_close_container(all, &pair);
+}
+void bus_option_path(DBusMessageIter *all, const char *name, const char *path) {
+    DBusMessageIter pair, box, bytes;
+    (void)dbus_message_iter_open_container(all, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
+    (void)dbus_message_iter_append_basic(&pair, DBUS_TYPE_STRING, &name);
+    (void)dbus_message_iter_open_container(&pair, DBUS_TYPE_VARIANT, "ay", &box);
+    (void)dbus_message_iter_open_container(&box, DBUS_TYPE_ARRAY, "y", &bytes);
+    (void)dbus_message_iter_append_fixed_array(&bytes, DBUS_TYPE_BYTE, &path, (int)strlen(path) + 1);
+    (void)dbus_message_iter_close_container(&box, &bytes);
+    (void)dbus_message_iter_close_container(&pair, &box);
+    (void)dbus_message_iter_close_container(all, &pair);
+}
