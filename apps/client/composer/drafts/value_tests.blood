@@ -1,0 +1,56 @@
+namespace client.composer
+
+test "reopening a draft keeps text and remote ids and starts only unfinished transfers again" {
+    let a = client.chats.Attachment {
+        file_id: "uploaded", name: "notes.txt", mime_type: "text/plain", size_bytes: 3, kind: .File
+    }
+    let at = client.workspaces.MachineId { text: "demo" }
+    let s = State.new()
+    s.editor.reset("Before\nand after 🐚")
+    s.files = [
+        File { id: 8, name: a.name.clone(), source: "file:notes.txt", image: .None, stage: .Ready(at.clone(), a.clone()) }
+        File {
+            id: 9, name: "other.txt", source: "file:other.txt", image: .None
+            stage: .Sending(at.clone(), core.RequestId.new(14))
+        }
+    ]
+    let json = std.json.encode(s.snapshot())
+    let other = State.from_draft(std.json.decode<SavedDraft>(json)?)
+    assert other.text() == s.text()
+    assert other.files[0].stage is .Ready(m, old) && m == at && old == a
+    assert other.files[1].stage is .Local
+    assert !other.files_ready()
+}
+
+test "a saved goal edit brings back the old message after Back" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    s.editor.reset("Keep this draft")
+    s.edit_goal()
+    s.editor.reset("First goal")
+    let encoded = std.json.encode(s.snapshot())
+    let other = State.from_draft(std.json.decode<SavedDraft>(encoded)?)
+    assert other.editing_goal() && other.text() == "First goal"
+    other.goal_msg(.Back, .Ready, mut c)
+    assert !other.editing_goal() && other.text() == "Keep this draft"
+}
+
+test "reopening a selection while loading keeps the model and scopes the account to its machine" {
+    let s = State.new()
+    let target = Target { machine: client.workspaces.MachineId { text: "one" } }
+    s.picker = .Draft(Draft { target, catalog: .Ready { all: [example("left")], selected: 0 } })
+    s.pick_draft(.Account("left", "second"))
+    s.choose(.Config("model"), "b")
+    let json = std.json.encode(s.snapshot())
+    for name in ["one", "two"] {
+        let other = State.from_draft(std.json.decode<SavedDraft>(json)?)
+        let id = core.RequestId.new(1)
+        other.start_draft(Target { machine: client.workspaces.MachineId { text: name.clone() } }, id)
+        assert other.snapshot().selection is .Some(saved) && saved.machine == name
+        other.hear(client.models.Event { id, answer: .Catalog(.Ok([example("right"), example("left")])) })
+        let .Some(choice) = other.selection() else { assert false; return }
+        assert choice.harness_id == "left" && choice.config_selections.get("model")? == "b"
+        let account = if name == "one" { "second" } else { "first" }
+        assert choice.harness_account_id == .Some(account)
+    }
+}
