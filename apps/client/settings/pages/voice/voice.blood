@@ -31,6 +31,7 @@ fn voice(k: Known) -> client.settings.rows.Page<Msg> {
     let choices = [client.settings.rows.Choice.new(v.id, "${v.title} (${v.detail})") for v in value.voices]
     let picker = row("voice-choice", "Voice", .Choice {
         options: move choices, selected: value.voice.clone(), msg: .Voice(.Select("")), more: []
+        picker: .PopUp
     })
     picker.detail = "How a bot sounds on a call. Press play to hear it. A change applies from the next call."
     let button: client.settings.rows.Button<Msg> = if options.preview is .Loading(_) | .Playing(_) {
