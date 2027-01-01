@@ -1,5 +1,35 @@
 # Sandboxes, profiles, backups and restore
 
+## Left
+
+Orchard is a simulation. These items stay open until the connected app works and its light and dark pictures match Swift.
+
+- [ ] (M) Pick a saved size in New Chat, see when it is full, unavailable or has no eligible host, and keep my draft and attachments when I switch.
+- [ ] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch.
+- [ ] (L) Follow startup through creation, bootstrap, sync and cloning, pick a harness, join my account, verify the device and open the right workspace.
+- [ ] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped.
+- [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh.
+- [ ] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice.
+- [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there.
+- [ ] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
+- [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action.
+- [ ] (M) Find my providers, other profiles and chat backups in long lists and keep changes across restarts on my host or in Cloud.
+- [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes.
+- [ ] (M) Add my first provider from empty settings, pick a vendor, sign in and choose an eligible Mac or see why none is available.
+- [ ] (L) Follow each provider’s setup steps, including required and advanced fields, generated values and host limits.
+- [ ] (M) Add and edit reusable profiles, see the running price including GPU and recover my previous settings after a failed save.
+- [ ] (M) Choose a custom image, copy the Codevisor installation instructions and rebuild it before starting.
+- [ ] (M) Load or retry integrations, turn them on or off, choose a project and repository and add or replace a GitHub token.
+- [ ] (L) Connect a bundled plugin or HTTPS MCP server with a label, account and bearer token or OAuth sign-in. Tell me when a plugin is missing.
+- [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes.
+- [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
+- [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure.
+- [ ] (L) Check my backup before archiving, see which changes I will lose and keep the saved chat on authorized devices.
+- [ ] (L) Restore a saved chat on a new machine, reconnect its workspace and catch up on messages.
+- [ ] (M) Open an older backup and share a checkpoint with another account device. Tell me which device must open it first.
+- [ ] (M) See affected workspaces before deleting a provider and its profiles, archive them together and block removal of a size still in use.
+- [ ] (M) Confirm removing a running machine separately from deleting a saved chat and recover if either operation fails.
+
 ## Configure
 
 - Settings → Sandboxes. Show consent for cloud-held keys and sign-ins, enabling, no providers, vendor chooser, eligible Mac selection or none available. Separate provider account from reusable profiles and running instances. Load vendor-defined steps, required and advanced fields, generated values and host maximums. Show cost including GPU while running, image preinstall instructions and copy. Save, edit, confirm deletion of profile or provider with profiles. Handle in-use constraints and failed changes.
