@@ -4,6 +4,8 @@ Package {
     caps: []
     ffi: Ffi {
         symbols: ["cv_mac_host_call"]
-        common: Link { c_sources: ["loader.c"] }
+        macos: Link { c_sources: ["mac/loader.c"] }
+        linux: Link { c_sources: ["linux/none.c"] }
+        windows: Link { c_sources: ["windows/none.c"] }
     }
 }
