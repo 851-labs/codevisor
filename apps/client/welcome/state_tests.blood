@@ -121,3 +121,16 @@ test "failure actions are scoped to the current problem" {
     let _ = s.on(.Help(.Report))
     assert s.help == .Queued(.Report)
 }
+
+test "long lists in first launch keep the names that fit and count the rest" {
+    let projects = Stage.Projects
+    let names: Vec<str> = ["Notes", "Plan", "Journal"]
+    assert projects.summary(names, { text => text.len() <= 32 }) == "Notes, Plan, and Journal"
+    assert projects.summary(names, { text => text.len() <= 15 }) == "Notes, Plan +1"
+    assert projects.summary(names, { text => text.len() <= 10 }) == "Notes +2"
+    assert projects.summary(names, { _ => false }) == "3 projects"
+    assert Stage.Harnesses.summary(["Codex"], { _ => false }) == "1 harness"
+    assert Stage.Harnesses.summary(["A", "B"], { _ => true }) == "A and B"
+    assert Stage.Models.summary(["A", "B"], { _ => true }) == ""
+    assert projects.summary([], { _ => true }) == ""
+}

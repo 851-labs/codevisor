@@ -13,7 +13,7 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
         .Server(_, .Slow) => "Starting is taking longer than usual"
         .Server(_, .Starting) => "Starting Codevisor"
         .Checking | .Asking(_) => "Getting things set up"
-        .Setup(progress, _) => if progress.finished() { "You’re all set" } else { "Getting things set up" }
+        .Setup(progress, _) => if progress.finished() { "You're all set" } else { "Getting things set up" }
         .Saving | .Writing => "Saving your settings"
         .Problem(.LocalData(_)) => "Codevisor couldn’t open your data"
         .Problem(.Upgrade(_)) => "Codevisor couldn’t update your data"
@@ -21,7 +21,7 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
         .Problem(.Save(_)) => "Codevisor couldn’t save your settings"
     }
     let h = v.height()
-    let w = std.num.min(440.0, v.width() - 64.0)
+    let w = std.num.clamp(v.width() - 64.0, 0.0, 440.0)
     let bg = v.style(ui.Style { bg: .Some(p.window_background) })
     let top = std.num.min(h * 0.24, std.num.max(16.0, h - 400.0))
     let pad = ui.Insets { top, bottom: 32.0 }
@@ -29,8 +29,13 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
         v.col("setup", ui.Box { h: .Hug, gap: 22.0, align: .Center }) { mut v =>
             v.describe_dialog()
             v.describe_name(title)
-            v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0) }) { mut v =>
-                kit.images.paint(mut v, "file:apps/cloud/assets/icons/codevisor-128.png", 58.0, 58.0)
+            let logo = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0x161616, 1.0)), radius: 15.0
+                border: .Some(kit.white(0.16)), border_w: 0.75
+                shadow_blur: 4.0, shadow_dy: 1.0, shadow_alpha: p.shadow(0.12)
+            })
+            v.stack("logo", ui.Box { w: .Fixed(58.0), h: .Fixed(58.0), style: logo }) { mut v =>
+                v.system_symbol("mark", client.icons.MARK, 58.0, 36.0, ui.SYMBOL_REGULAR, .Color { color: kit.white(1.0) })
             }
             let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
             v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
@@ -44,9 +49,9 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
                     })
                     let inset = ui.Insets { top: 16.0, left: 20.0, bottom: 16.0, right: 20.0 }
                     v.col("progress", ui.Box { w: .Fixed(w), h: .Hug, gap: 10.0, pad: inset, style: panel }) { mut v =>
-                        row("Finding your harnesses", progress.harnesses, p, mut v)
-                        row("Adding recent projects", progress.projects, p, mut v)
-                        row("Loading models", progress.models, p, mut v)
+                        row(.Harnesses, progress.harnesses, w, p, mut v)
+                        row(.Projects, progress.projects, w, p, mut v)
+                        row(.Models, progress.models, w, p, mut v)
                     }
                     question(ask, progress.finished(), p, mut v)
                 }
@@ -76,23 +81,60 @@ priv fn note(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     let style = ui.Style { font: p.font(.Body), color: .Some(p.secondary), text_align: .Some(.Center) }
     v.text_box(text, text, .Fixed(std.num.min(440.0, v.width() - 64.0)), .Hug, v.style(style))
 }
-priv fn row(title: str, step: client.launch.Step, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+enum Stage { Harnesses, Projects, Models }
+
+priv fn Stage.title(stage: Stage) -> str {
+    match stage {
+        .Harnesses => "Finding your harnesses"
+        .Projects => "Adding recent projects"
+        .Models => "Loading models"
+    }
+}
+
+fn Stage.summary(stage: Stage, names: Vec<str>, fits: (str) -> bool) -> str {
+    if names.is_empty() || stage is .Models { return "" }
+    let count = names.len()
+    let unit = match stage {
+        .Harnesses => if count == 1 { "harness" } else { "harnesses" }
+        .Projects => if count == 1 { "project" } else { "projects" }
+        .Models => return ""
+    }
+    let best = "$count $unit"
+    let prefix = ""
+    for i in 0..count {
+        let last = i + 1 == count
+        let sep = if i == 0 { "" } else if !last { ", " } else if count == 2 { " and " } else { ", and " }
+        prefix = "$prefix$sep${names[i]}"
+        if !fits(prefix) { break }
+        let candidate = if last { prefix.clone() } else { "$prefix +${count - i - 1}" }
+        if fits(candidate) { best = move candidate }
+    }
+    best
+}
+
+priv fn row(stage: Stage, step: client.launch.Step, w: f32, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let title = stage.title()
+    let available = w - 40.0 - 28.0 - 32.0 - v.measure_text(title, p.font(.Body))
+    let width = std.num.clamp(available, 0.0, 200.0)
     let detail = match step {
-        .Done(items) | .Running(items) => std.text.join(items, ", ")
-        .Skipped => "Skipped"
+        .Done(items) | .Running(items) => stage.summary(items, { text => v.measure_text(text, p.font(.Callout)) <= width })
         .Failed(reason) => reason.clone()
-        .Pending => ""
+        .Pending | .Skipped => ""
     }
     v.row(title, ui.Box { h: .Fixed(22.0), align: .Center, gap: 10.0 }) { mut v =>
-        v.stack("indicator", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+        v.stack("indicator", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
             if step is .Running(_) { kit.spinner(mut v, "busy", title, 16.0, p) }
-            else if step is .Done(_) | .Failed(_) {
-                let icon = if step is .Done(_) { client.icons.Icon.Done } else { client.icons.Icon.Warning }
-                let color = if step is .Done(_) { p.green } else { p.orange }
-                kit.draw_icon(mut v, "mark", icon.symbol(), kit.IconStyle { x: 8.0, pt: 14.0, color }, p)
+            else {
+                let (symbol, ink): (kit.Symbol, ui.Color) = match step {
+                    .Done(_) => (client.icons.Icon.Done.symbol(), p.green)
+                    .Failed(_) => (client.icons.Icon.Warning.symbol(), p.orange)
+                    .Skipped => (.MinusCircle, p.tertiary)
+                    .Pending | .Running(_) => (.Clock, p.tertiary)
+                }
+                kit.draw_icon(mut v, "mark", symbol, kit.IconStyle { x: 9.0, pt: 15.0, color: ink }, p)
             }
         }
-        let color = if step is .Pending | .Skipped { p.secondary } else { p.label }
+        let color = if step is .Pending { p.secondary } else { p.label }
         v.text("name", title, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
         let ink = ui.Style { color: .Some(p.secondary), font: p.font(.Callout), text_align: .Some(.Right) }
         v.text_box("detail", detail, .Fill, .Fixed(22.0), v.style(ink))
