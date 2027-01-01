@@ -40,7 +40,7 @@ before(async () => {
   cpSync(OLD_SERVER, installed, { recursive: true, verbatimSymlinks: true })
   port = await freePort()
   startOld()
-  await answersAs("1.0.0")
+  await answersAs(7)
   await ask("/v1/projects", { name: "Garden", folderPath: root })
 })
 
@@ -61,7 +61,7 @@ test(
     publish(NEW_SERVER)
     const asked = Date.now()
     await ask("/v1/update/apply?channel=stable", {})
-    await answersAs("2.0.0")
+    await answersAs(8)
     await becomes((state) => state === "healthy")
     console.log(`Healthy after ${Date.now() - asked} ms`)
     assert.equal(await hasProject(), true)
@@ -75,7 +75,7 @@ test("somebody goes back, and keeps what the Blood server wrote", { skip }, asyn
   const asked = Date.now()
   const env = { ...process.env, ...serverEnvironment() }
   execFileSync(join(update, "codevisor-update"), ["restore", record], { env, stdio: "ignore" })
-  await answersAs("1.0.0")
+  await answersAs(7)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
   assert.equal(buildIn(installed), 7)
@@ -86,7 +86,7 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
   await becomes((state) => state.restored?.why === "crashed")
-  await answersAs("1.0.0")
+  await answersAs(7)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
 
@@ -97,9 +97,9 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
 })
 
 test("the next version still gets in, and the old one goes after a week", { skip }, async () => {
-  publish(serverLike("4.0.0", 10))
+  publish(serverLike(10))
   await ask("/v1/update/apply?channel=stable", {})
-  await answersAs("4.0.0")
+  await answersAs(10)
   await becomes((state) => state === "healthy")
   assert.equal(await hasProject("Orchard"), true)
   assert.equal(buildIn(`${installed}.previous`), 7)
@@ -110,7 +110,7 @@ test("the next version still gets in, and the old one goes after a week", { skip
   assert.ok(!existsSync(record), "The record is still there")
   assert.ok(!existsSync(`${installed}.previous`), "The old version is still there")
   assert.ok(!existsSync(join(update, "codevisor-server.sqlite")), "The copy is still there")
-  assert.equal((await health()).version, "4.0.0")
+  assert.equal((await health()).buildNumber, 10)
 })
 
 function publish(folder) {
@@ -125,15 +125,15 @@ function publish(folder) {
   writeFileSync(join(FEED_FOLDER, "server.json"), JSON.stringify(manifest))
 }
 
-function serverLike(version, buildNumber) {
-  const folder = join(root, version)
+function serverLike(buildNumber) {
+  const folder = join(root, `build-${buildNumber}`)
   cpSync(NEW_SERVER, folder, { recursive: true, verbatimSymlinks: true })
-  writeFileSync(join(folder, "BUILD.json"), JSON.stringify({ version, buildNumber }))
+  writeFileSync(join(folder, "BUILD.json"), JSON.stringify({ version: "2.0.0", buildNumber }))
   return folder
 }
 
 function brokenServer() {
-  const folder = serverLike("3.0.0", 9)
+  const folder = serverLike(9)
   const program = join(folder, "bin/codevisor-server")
   rmSync(program)
   writeFileSync(program, "#!/bin/sh\nexit 1\n")
@@ -213,14 +213,14 @@ function buildIn(folder) {
   return JSON.parse(readFileSync(join(folder, "BUILD.json"), "utf8")).buildNumber
 }
 
-async function answersAs(version) {
+async function answersAs(build) {
   let last = {}
   for (let left = 900; left > 0; left--) {
     last = await health()
-    if (last.version === version && last.database === "ready") return
+    if (last.buildNumber === build && last.database === "ready") return
     await wait(100)
   }
-  assert.fail(`It answers ${JSON.stringify(last)}, not as ${version}. ${recordText()}`)
+  assert.fail(`It answers ${JSON.stringify(last)}, not as build ${build}. ${recordText()}`)
 }
 
 async function becomes(isIt) {
