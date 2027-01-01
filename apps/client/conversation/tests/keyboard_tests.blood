@@ -1,0 +1,17 @@
+namespace client.conversation
+
+test "typing during the mouse press reaches the chat before another frame" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        assert d.scene.focused().is_none()
+        let r = d.rect_of("Message")
+        let x = r.x + r.w / 2.0
+        let y = r.y + r.h / 2.0
+        d.scene.input(mut d.page, .Move { x, y })
+        d.scene.input(mut d.page, .Down { x, y })
+        d.scene.input(mut d.page, .Commit { text: "D" })
+        d.scene.input(mut d.page, .Up { x, y })
+        d.type_text("oes search find them?")
+        assert d.page.state.composer.text() == "Does search find them?"
+    }
+}
