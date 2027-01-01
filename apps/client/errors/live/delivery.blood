@@ -1,0 +1,19 @@
+namespace client.errors.live
+
+/// Trials have only a loopback port. A missing choice never opens a socket.
+enum Sharing { Off, Trial(u16) }
+fn deliver(path: str, sharing: Sharing, build: Build, symbol: u32 -> Option<str>) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let .Trial(port) = sharing else { discard(path); return }
+    let text = std.sys.Fs.read_text(path) ?? return
+    let record = std.json.decode<Record>(text) ?? { discard(path); return }
+    let body = envelope(record, build, symbol) ?? { discard(path); return }
+    let c = http_client.Connection.open("http://127.0.0.1:$port", 3000) ?? return
+    defer c.close()
+    let response = c.ask(http_client.Question {
+        method: "POST", path: "/api/1/envelope/", body
+    }, 3000) ?? return
+    if response.status >= 200 && response.status < 300 { discard(path) }
+}
+fn discard(path: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(path) }

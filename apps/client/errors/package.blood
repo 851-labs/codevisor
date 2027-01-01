@@ -1,0 +1,2 @@
+/// Words: the steps and faults that can appear in an error report.
+Package { name: "client.errors", caps: [] }
