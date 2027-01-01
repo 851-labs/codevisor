@@ -56,7 +56,10 @@ pub fn State.new() -> State {
     let options = kit.navigation.Options {
         top: LIST_TOP, focuses_headings: true, can_drag_rows: true
     }
-    State { list: kit.navigation.State.new("Workspaces", options), details: Property.values() }
+    let list = kit.navigation.State.new("Workspaces", options)
+    list.subtitle_style = .CaptionStrong
+    list.title_face = ui.FACE_MEDIUM
+    State { list, details: Property.values() }
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {

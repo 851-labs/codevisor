@@ -23,6 +23,9 @@ pub struct State {
     /// What VoiceOver calls the list.
     pub name: str = ""
     pub style: Style = .Sidebar
+    /// The small second line may use a caption when the list is dense.
+    pub subtitle_style: kit.TextStyle = .Subheadline
+    pub title_face: u8 = ui.FACE_REGULAR
     /// Rows start below something this tall, such as a toolbar, and scroll under it.
     pub top: f32 = 0.0
     /// Rows can be dragged to another place.
