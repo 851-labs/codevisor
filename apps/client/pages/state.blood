@@ -86,6 +86,8 @@ pub struct State {
     priv strip: Vec<kit.tab_bar.Tab> = []
     // Rebuilt with the rows so a browser turn skips all the unrelated tabs.
     priv browser_tabs: Vec<u64> = []
+    priv leaving: Vec<ClosingPage> = []
+    priv accepted: Vec<Confirmation> = []
     priv grants: Vec<client.web.Channel> = []
     priv browser_serial: u64 = 0
     /// The two most recently selected tabs, so the active one can move beside its predecessor.

@@ -78,7 +78,12 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ComputerSetup(m) => s.setup_computer(move m, mut cmds)
         // Refresh the sidebar after a page event without moving the keyboard out of the address field.
-        .BrowserChanged => {}
+        .BrowserChanged => {
+            for i in 0..s.pages.len() {
+                let id = s.pages[i].id().to_owned()
+                for m in move s.pages[i].take_closes() { s.handle(.Page(id.clone(), move m), mut cmds) }
+            }
+        }
         .Start => s.go_to(.Page, mut cmds)
         .Disk(m) => cmds.scope({ (move action: client.welcome.DiskMsg) -> Msg => .Disk(move action) }) { mut c =>
             s.launch.disk.on(m, mut s.chosen.device, mut c)

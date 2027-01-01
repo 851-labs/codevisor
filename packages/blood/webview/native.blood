@@ -89,6 +89,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     }
     fn command(page: Page, command: Command) {
         match command {
+            .RequestClose => Native.action(page.slot, 28, "")
             .Fetch(request) => Native.action(page.slot, 27, std.json.encode(request))
             .Resize(size) => Native.action(page.slot, 26, std.json.encode(size))
             .DevTools => Native.action(page.slot, 22, "")

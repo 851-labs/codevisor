@@ -1,0 +1,27 @@
+namespace client.pages
+
+struct ClosingPage { page: webview.Page, tab: str, pane: kit.dock.PaneId, answer: Confirmation }
+
+/// Ask one browser at a time. Resume the original close only for that same child in the same pane.
+fn State.ask_to_leave(mut s: State, i: u64, target: Close, confirmed: Vec<client.workspaces.ChatId>) -> bool {
+    let tab = s.tabs[i].id.text.clone()
+    for leaf in mut s.tabs[i].leaves {
+        if target is .Pane(_, pane) && pane != leaf.pane { continue }
+        if !(leaf.content is .Browser(_)) { continue }
+        let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+        let request = part.request_close()
+        leaf.content = .Browser(move part)
+        let .Some(page) = request else { continue }
+        s.leaving.retain { r => r.page != page && (r.tab != tab || r.pane != leaf.pane) }
+        let answer = Confirmation { target: target.clone(), chats: confirmed.clone() }
+        s.leaving.push(ClosingPage { page, tab: tab.clone(), pane: leaf.pane, answer })
+        return true
+    }
+    false
+}
+
+pub fn State.take_closes(mut s: State) -> Vec<Msg> {
+    let actions: Vec<Msg> = []
+    for answer in move std.mem.take(mut s.accepted) { actions.push(.Confirm(move answer)) }
+    move actions
+}

@@ -11,7 +11,10 @@ fn State.close(
     let tab = s.tabs[i]
     if target is .Pane(_, pane) && !tab.leaves.any({ l => l.pane == pane }) { return .None }
     let whole = target is .Tab(_) || tab.leaves.len() == 1
-    if whole && s.tabs.len() == 1 { return .Some(.ClosedLast) }
+    if whole && s.tabs.len() == 1 {
+        if s.ask_to_leave(i, target, confirmed) { return .None }
+        return .Some(.ClosedLast)
+    }
     let working: Vec<client.workspaces.ChatId> = []
     for leaf in tab.leaves {
         if target is .Pane(_, pane) && pane != leaf.pane { continue }
@@ -28,6 +31,7 @@ fn State.close(
     if working.any({ id => !confirmed.contains(id) }) {
         return .Some(.Working(Confirmation { target: target.clone(), chats: move working }))
     }
+    if s.ask_to_leave(i, target, confirmed) { return .None }
     if whole { let _ = s.close_tab(i) } else if target is .Pane(_, pane) {
         let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return .None
         if !s.tabs[i].panes.change(cmds.now(), { mut tree => tree.close(pane) }) { return .None }

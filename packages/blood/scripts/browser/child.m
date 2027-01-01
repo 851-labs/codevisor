@@ -120,11 +120,10 @@ static BOOL load(NSView *container, uint32_t slot, double start) {
     return NO;
 }
 
-static BOOL releaseHidden(NSView *container) {
+static BOOL releaseHidden(void) {
     @autoreleasepool {
-        for (int i = 2; i <= 5; ++i) web_action(i, 7, NULL, 0);
-        NSArray *views = container.subviews;
-        for (NSUInteger i = 1; i < views.count; ++i) [views[i] removeFromSuperview];
+        for (int i = 2; i <= 5; ++i) web_action(i, 28, NULL, 0);
+        // The workspace keeps all children attached until Chromium accepts the close.
     }
     NSMutableIndexSet *waiting = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(2, 4)];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
@@ -161,7 +160,7 @@ int main(void) {
                 if (!load(window.contentView, i, start)) { valid = NO; break; }
                 if (i == 1 || i == 5) measure(i);
             }
-            if (valid) valid = releaseHidden(window.contentView);
+            if (valid) valid = releaseHidden();
             window.contentView = nil;
         }
         web_stop();
