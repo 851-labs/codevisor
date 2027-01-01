@@ -1,0 +1,32 @@
+namespace client.settings.pages
+
+pub struct BranchSource {
+    priv machine: client.workspaces.MachineId
+    priv listing: BranchListing
+}
+enum BranchListing { Waiting(core.RequestId), Listed(Vec<api.ProjectGitBranch>), Failed }
+
+/// A slow primary checkout still decides which branch is marked as the default.
+fn merge_branches(move sources: Vec<BranchSource>) -> Branches {
+    if sources.any({ src => src.listing is .Waiting(_) }) { return .Loading(move sources) }
+    let merged: Vec<api.ProjectGitBranch> = []
+    let seen: Set<str> = Set.new()
+    for src in sources {
+        let .Listed(branches) = src.listing else { continue }
+        let first = merged.is_empty()
+        for b in branches {
+            let key = "${b.remote.len()}:${b.remote}${b.branch}"
+            if !seen.insert(move key) { continue }
+            merged.push(api.ProjectGitBranch { is_default: first && b.is_default, ..b.clone() })
+        }
+    }
+    if merged.is_empty() && sources.any({ src => src.listing is .Failed }) {
+        return .Failed("Can’t list remote branches. Check Git access and reload.")
+    }
+    .Ready(move merged)
+}
+
+fn branch_ids(projects: Vec<api.Project>, group: str) -> Vec<str> {
+    [p.id.clone() for p in projects if !(p.is_bot ?? false) && !(p.is_scratch ?? false)
+        && project_git(p) && project_group(p) == group]
+}

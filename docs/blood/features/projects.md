@@ -54,3 +54,5 @@ Return on a recent folder shows the full path before the final Add. This makes t
 Changing a destination or a project default queues a local write immediately. The client can show the choice optimistically, but it waits for the latest durable write before sending preference changes. A failed write offers Try Again. A restart checks the project ID and repository key on a fresh machine listing before replaying a pending change.
 
 After building the server, client and drive tool, run `node packages/blood/scripts/project-recovery.mjs` on Linux or macOS. It pauses a disposable server, kills the client without shutdown, restarts both and checks the recovered choice. It also forces a disk error and checks that retry releases the remote change.
+
+The project list opens a group from the entire row. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup.

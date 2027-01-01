@@ -48,13 +48,12 @@ fn projects(k: Known) -> client.settings.rows.Page<Msg> {
                 for p in h.items() {
                     let group = project_group(p)
                     if list.any({ r => r.id == group }) { continue }
-                    let hosts = [one.name.clone() for one in s.hosts
-                        if one.items().any({ item => project_group(item) == group })]
                     let source = p.repo_key.clone() ?? location(p)
-                    let detail = "$source · ${std.text.join(hosts, ", ")}"
-                    list.push(project_row(group, p.name, [action("Details", .Open(group.clone()))]).about(detail))
+                    let link = client.settings.rows.Row.open(group, p.name, .Quiet, Msg.Project(.Open(group.clone())))
+                    list.push(link.about(source).with_icon(.Project))
                 }
             }
+            list.sort_by { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)).then(a.id.cmp(b.id)) }
             if list.is_empty() {
                 let pending = k.machines.any { m =>
                     m.reach is .Online && !s.hosts.any({ h =>
@@ -127,7 +126,7 @@ fn projects(k: Known) -> client.settings.rows.Page<Msg> {
                     sections.push(move settings)
                     break
                 }
-                sections.push(section("Locations", move copies))
+                sections.push(section(if copies.len() > 1 { "Machines" } else { "Location" }, move copies))
             }
         }
     }
