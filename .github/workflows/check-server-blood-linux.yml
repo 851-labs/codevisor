@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: check-server-blood-linux-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     strategy:
