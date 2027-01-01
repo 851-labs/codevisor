@@ -192,9 +192,14 @@ test "Only the focused running screen owns shortcuts and cancelling Save writes 
     d.send_msg(.Screen(.Attach(target.clone(), id)))
     assert d.page.pane.commands() is .None
     d.send_msg(.Screen(.Picture(id, frame)))
-    let .Showing(a, image) = move std.mem.replace(mut d.page.pane.screen, .Detached) else { return assert false }
-    a.responder = .Screen
-    d.page.pane.screen = .Showing(move a, image)
+    for focused in [true, false, true] {
+        let event = ui.InputEvent {
+            kind: if focused { .Focus } else { .Blur }, x: 0.0, y: 0.0
+            rect: ui.Rect.new(0.0, 0.0, 402.0, 874.0), mods: ui.Mods {}, time_ns: 1
+        }
+        d.send_msg(.Screen(.Input(id, move event)))
+        assert d.page.pane.commands().is_some() == focused
+    }
     let commands = d.page.pane.commands() ?? return assert false
     assert commands.keyboard && !commands.tv && commands.save && !commands.rotate
     let menu = ui.Menu.new<Msg>()

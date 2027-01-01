@@ -216,8 +216,8 @@ final class SimulatorDeviceControl {
     switch orientation {
     case .portrait: 1
     case .portraitUpsideDown: 2
-    case .landscapeRight: 3
-    case .landscapeLeft: 4
+    case .landscapeLeft: 3
+    case .landscapeRight: 4
     }
   }
 

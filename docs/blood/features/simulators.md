@@ -2,24 +2,29 @@
 
 ## Verified on Mac
 
+- [x] Run Blood with its own Mac host and server. A live iPhone opened Safari and accepted typing with the Swift app closed.
 - [x] Stream a live iPhone simulator, type, tap and rotate with the frame. Five taps took 53–61 ms from dispatch to the first changed picture upload on the same Mac, with a median of 55 ms.
 - [x] Save a live simulator screenshot at its native 1206 × 2622 resolution and verify the PNG.
 - [x] Open Simulator from New Tab and Split Right on a Mac with Xcode. Searching for “sim” opened the device list in either pane.
 - [x] Find a running iPhone by its name and model, filter by watchOS and see phones, watches and TVs in Swift’s order. Escape kept the checked phone. Choosing a stopped phone showed Start.
 - [x] Open Manage Simulators from the device menu. Adding, renaming and deleting another iPad left the selected iPhone unchanged.
 - [x] Create and rename a disposable iPad Air. Cancelling deletion kept it. Confirming removed its CoreSimulator data directory and returned to the updated picker.
+- [x] Reopen the workspace on the same iPhone. Safari still showed the previous search.
+- [x] Turn Safari left and right with ⌘← and ⌘→. Both pages stayed upright, taps landed and swiping from the bottom opened Home.
+- [x] Toggle the keyboard with ⌘K and go Home with ⇧⌘H. In New Chat, ⌘K opened the command palette again.
+- [x] Open the same save panel with the camera and ⌘S. Cancelling each left no screenshot in Documents.
+
+![Safari and the keyboard after a right turn](screens/simulator-keyboard.png)
 
 ![The running iPhone stays checked while choosing another simulator](screens/simulator-switch.png)
 
 ## Left
 
-A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Run `./b compare simulator-device simulator-picker simulator-settings` once they are published. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. With Blood alone the running device is listed but its stream still fails on retry. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
+A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The new tab checks the Mac’s advertised simulator support. Compared `simulator-device`, `simulator-picker` and `simulator-settings` in light and dark. The Blood sample has a larger, rounder display and a searchable picker. Swift shows a smaller display with a shadow and a native menu. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
 
-- [ ] (S) Reopen a workspace on the same device, or return to the picker if it was removed. Keep my previous choice if the server refuses a switch. waits for client-mac-2
+- [ ] (S) Return to the picker if the saved device was removed. Keep my previous choice if the server refuses a switch. waits for client-mac-2
 - [ ] (M) Drag, swipe from an edge and pinch with Option on iPhone. Check tapping, typing, dragging and pinching on iPad. waits for client-mac-2
-- [ ] (M) Use both rotation shortcuts and check that edge swipes and taps still land correctly after a turn on an idle screen. waits for client-mac-2
-- [ ] (S) Use ⇧⌘H for Home and ⌘K for the software keyboard only while a running simulator has focus. Get my editor, command palette and Save shortcuts back when I leave. waits for client-mac-2
-- [ ] (S) Check both the camera and ⌘S, then cancel the save panel without creating a file. waits for client-mac-2
+- [ ] (S) Return to an editor after using the simulator and save an edit with ⌘S. waits for client-mac-2
 - [ ] (M) Start, shut down or restart a device, see progress and get a fresh picture when it is ready. Notice power changes made elsewhere. waits for client-mac-2
 - [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac-2
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
@@ -35,7 +40,6 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (S) Drive Apple TV with Back, TV, ⇧⌘H and Play/Pause, without phone keyboard or rotation commands. waits for client-mac-2
 - [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-desktops to handle crown input in the native host, then client-mac-2
 - [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. waits for client-mac-2 to capture a folding simulator and its display changes
-- [ ] (L) View a simulator on a Mac running Blood without needing the Swift app open. waits for client-desktops
 
 ## Manage and drive
 
@@ -54,9 +58,9 @@ Blood currently draws the measured outline and controls. The Swift artwork path 
 
 ## Testing a real stream
 
-Use a disposable simulator on a development Mac with Xcode. Start the Swift Codevisor app with an isolated development server and its own data directory. Its `ComputerUseBridge.start()` enables `NativeScreenSharingBridge`, which creates a `SimulatorStreamHost` for the first simulator target. A standalone server can list devices without that bridge. The Blood host currently answers simulator streams with “Screen Sharing host is stopped.” A workspace pane drops held input when its machine goes offline and checks the saved device again on reconnect.
+Use a disposable simulator on a development Mac with Xcode. Start `./b server --fake-agent` and set `DATA` to the path printed by `./b server --fake-agent --folder`. The Blood client starts the native Mac host. A workspace pane drops held input when its machine goes offline and checks the saved device again on reconnect.
 
-Set `DATA` to that server’s data directory and run `./b client --server-data "$DATA" --cache build/sim-cache --simulator`. Choose the booted device. The client passes the bare device UUID to `run_simulator`. It opens `simulator:<UUID>` and carries state and input on channel 8.
+Open a workspace simulator tab or run `./b client --server-data "$DATA" --cache build/sim-cache --simulator`. Choose the booted device. The client passes the bare device UUID to `run_simulator`. It opens `simulator:<UUID>` and carries state and input on channel 8.
 
 Rotate both ways and tap a distinct control near each edge. The display turns by the held orientation plus the display mounting. Touch points and edge names stay relative to the visible screen. The Swift host already reverses the turn in `SimulatorLiveDevice.framebufferPoint` and `edgeCode`. Applying it again in the client would move taps onto the wrong controls.
 

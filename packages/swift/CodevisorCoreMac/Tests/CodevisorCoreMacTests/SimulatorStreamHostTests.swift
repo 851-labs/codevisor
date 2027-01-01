@@ -65,7 +65,7 @@ struct SimulatorStreamHostTests {
       ScreenSharingSimulatorOrientation.allCases.map(SimulatorDeviceControl.motionName) == [
         "portrait", "landscape-left", "pud", "landscape-right",
       ])
-    #expect(ScreenSharingSimulatorOrientation.allCases.map(SimulatorDeviceControl.gsEventValue) == [1, 4, 2, 3])
+    #expect(ScreenSharingSimulatorOrientation.allCases.map(SimulatorDeviceControl.gsEventValue) == [1, 3, 2, 4])
   }
 
   @Test("Device state is IOKit's compact serialization, small enough for the guest's relay")

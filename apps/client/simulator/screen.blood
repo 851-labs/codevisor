@@ -3,7 +3,7 @@ namespace client.simulator
 pub enum ScreenEvent {
     Hardware(client.simulators.StreamId, str)
     Hold(client.simulators.StreamId, str, bool)
-    Focused(client.simulators.StreamId, ui.Id, Responder)
+    Surface(client.simulators.StreamId, ui.Id)
     Attach(client.simulators.Target, client.simulators.StreamId)
     Picture(client.simulators.StreamId, kit.video.Surface)
     Geometry(client.simulators.StreamId, client.simulators.DeviceState)
@@ -81,7 +81,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
                 messages = [.Hardware(name.clone(), true), .Hardware(name.clone(), false)]
             }
         }
-        .Focused(id, surface, responder) if id == a.id => { a.surface = surface; a.responder = responder }
+        .Surface(id, surface) if id == a.id => a.surface = surface
         .Lost(id, reason) if a.id == id => {
             s.screen = .Failed(reason.clone())
             return deliveries(a.id, a.contacts.release())
@@ -91,6 +91,8 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         }
         .Geometry(id, geometry) if a.id == id => a.geometry = .Some(geometry.clone())
         .Input(id, e) if a.id == id && frame is .Some(_) => {
+            if e.kind is .Focus { a.responder = .Screen }
+            if e.kind is .Blur { a.responder = .Away }
             if !(e.kind is .Wheel { .. }) || family == "Apple Watch" { messages = a.contacts.input(e) }
         }
         .Press(id, button) if a.id == id && frame is .Some(_) && a.allows(family, button) => {
@@ -103,7 +105,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
             if a.geometry is .Some(g) && g.postures.contains(name) { messages.push(.Posture(name.clone())) }
         }
         .Hold(_, _, _) | .Hardware(_, _)
-        | .Focused(_, _, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _)
+        | .Surface(_, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _)
         | .Lost(_, _) | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
     }
     let id = a.id
@@ -149,8 +151,7 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
             v.describe_role(.Embed)
             v.always_tab()
             let surface = v.last_id()
-            let focus: Responder = if v.is_focused(surface) { .Screen } else { .Away }
-            if focus != a.responder || surface != a.surface { v.tell(.Screen(.Focused(a.id, surface, focus))) }
+            if surface != a.surface { v.tell_first(.Screen(.Surface(a.id, surface))) }
             let cmd = ui.Mods { cmd: true }
             if !shot.busy() { v.on_key(.Char('s'), cmd, .Screenshot(a.id)) }
             v.on_key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Screen(.Press(a.id, .Home)))
