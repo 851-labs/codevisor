@@ -154,7 +154,7 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
         && g.s.clock is .Ready(clock) && clock.id == r.row.id { v.tell(.WorkInView(clock.id)) }
     let inset: f32 = if line.is_in_group { SYMBOL_SLOT } else if line.placement is .Entry { 2.0 } else { 0.0 }
     let w = g.plan.page_size.column - inset
-    let has = !(line.placement is .Header) && (line.opens_message || line.children_end > spot.line + 1)
+    let has = line.opens_message || line.children_end > spot.line + 1
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
     let group = line.placement is .Entry && line.children_end > spot.line + 1
         && r.row.lines[spot.line + 1].is_in_group && !r.row.lines[spot.line + 1].is_text()
@@ -252,7 +252,7 @@ fn file_name(path: str) -> view str {
 
 /// Makes the head just drawn a button, if the line has something to open.
 priv fn add_toggle(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout) {
-    if line.placement is .Header || !line.opens_message && line.children_end <= spot.line + 1 {
+    if !line.opens_message && line.children_end <= spot.line + 1 {
         v.describe(0, line.title)
         return
     }
@@ -275,7 +275,7 @@ priv fn draw_line_with_leading_arrow(
     let head = v.open_stack("head", ui.Box { w: .Fixed(wide + 22.0), h: .Fixed(spot.h), style })
     let ink = g.p.mixed_ink(if g.p.dark { 0.8 } else { 0.75 })
     kit.paint_text(mut v, title, x, g.row_baseline(spot.h) + 0.5, wide, font, ink)
-    let has = !(line.placement is .Header) && (line.opens_message || line.children_end > spot.line + 1)
+    let has = line.opens_message || line.children_end > spot.line + 1
     if has {
         Chevron.Leading.draw(
             mut v, spot.open_progress, kit.markdown.TextColor.Secondary.color(g.p), spot.open_progress

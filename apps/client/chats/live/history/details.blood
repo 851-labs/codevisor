@@ -115,6 +115,12 @@ priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bo
     }
     for said in entries {
         match said.session_update ?? "" {
+            "plan_document" => if turn.proposal is .Some(plan) && said.state_revision is .Some(n) && n > 0 {
+                if plan.boundary is .Revision(old) && old > n { continue }
+                let next = plan.clone()
+                next.boundary = .Revision(n)
+                turn.proposal = .Some(move next)
+            }
             "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
             "agent_message_patch" | "agent_message_chunk" => {
                 if said.parent_tool_call_id is .Some(_) { continue }

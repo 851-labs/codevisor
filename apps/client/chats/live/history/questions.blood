@@ -118,6 +118,14 @@ fn Record.receive_question(mut r: Record, event: api.EventEnvelope, said: Said,
     } else { r.turn_index(said) ?? return }
     let .Turn(turn) = r.items[i] else { return }
     let next = turn.clone()
+    if update == "question_resolved" && turn.proposal is .Some(plan) && plan.timing is .Proposed(planning) {
+        let offset = seconds_between(r.began, milliseconds(event.created_at))
+        if offset >= planning {
+            let resumed = plan.clone()
+            resumed.timing = .Resumed { planning, offset }
+            next.proposal = .Some(move resumed)
+        }
+    }
     if next.progress is .Running(_) {
         if r.question is .Some(_) { next.progress = .Running(.WaitingForAnswer) }
         else if next.progress is .Running(.WaitingForAnswer) { next.progress = .Running(.Thinking) }

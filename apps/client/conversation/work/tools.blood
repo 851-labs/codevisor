@@ -21,9 +21,10 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
             if reason.is_empty() { text } else { "$text — $reason" }
         }
     }
-    let summary = preview(step, "rawInput", step.summary)
-    let output = preview(step, "rawOutput", step.output)
-    let detail = if step.kind is .Command { shell_text(summary, output, step.stage) }
+    let summary = preview(step, "rawInput", step.summary, bodies)
+    let output = preview(step, "rawOutput", step.output, bodies)
+    let detail = if step.kind is .Command && summary.is_empty() && output.is_empty() && !step.bodies.is_empty() { "" }
+        else if step.kind is .Command { shell_text(summary, output, step.stage) }
         else { tool_text(step, summary, output, status) }
     let title = match step.stage {
         .Failed { .. } | .Blocked(_) | .Cancelled => "${step.title} · $status"
@@ -37,8 +38,7 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     }
     let children: Vec<transcript.WorkStep> = []
     for source in step.bodies {
-        let start = match source.field { "rawInput" => summary, "rawOutput" => output, _ => "" }
-        children.push(body_step(source, bodies, start, step.kind))
+        children.push(body_step(source, bodies, step.kind))
     }
     for child in step.children { children.push(tool_step(turn, child, bodies)) }
     let output_style: transcript.OutputStyle = if step.kind is .Command { .Terminal(summary.len().to_u32()) }
@@ -51,8 +51,10 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
 }
 
 /// Keep the disclosure in reach, even when the server preview is many short lines.
-priv fn preview(step: client.chats.Step, field: str, words: str) -> str {
-    if !step.bodies.any({ source => source.field == field }) { return words.clone() }
+priv fn preview(step: client.chats.Step, field: str, words: str, bodies: Vec<Reading>) -> str {
+    let i = step.bodies.find_index({ source => source.field == field }) ?? return words.clone()
+    let id = body_id(step.bodies[i])
+    if bodies.any({ b => b.line == id && b.progress is .Here(_) }) { return "" }
     let at: u64 = 0
     for _ in 0..4 {
         let next = words[at..].find("\n") ?? return words.clone()

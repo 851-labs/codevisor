@@ -94,7 +94,9 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
         initial_age(milliseconds(i.started_at ?? i.created_at), milliseconds(i.updated_at), wall_ms)
     } else { 0 }
     let proposal: Option<client.chats.Proposal> = if i.plan_document is .Some(doc) && !doc.is_empty() {
-        .Some(client.chats.Proposal { markdown: doc.clone(), more: remaining_text(doc, i.plan_resource) })
+        .Some(client.chats.Proposal {
+            markdown: doc.clone(), more: remaining_text(doc, i.plan_resource), timing: plan_timing(i)
+        })
     } else { .None }
     .Turn(client.chats.Turn { id: i.id.clone(), parts, proposal, progress, elapsed: .Live(elapsed)
         details: if i.has_details { .OnServer } else { .Here }
@@ -102,7 +104,7 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
 }
 /// A message of an agent that gives no ids has that of its turn, until an event names it.
 priv fn message_id(i: api.TranscriptItem) -> str { (i.message_id ?? i.id).clone() }
-priv fn milliseconds(time: str) -> i64 {
+fn milliseconds(time: str) -> i64 {
     // A time that can't be read only leaves out how long the turn took.
     (std.time.parse_rfc3339(time) catch { _ => return 0 }).ns / 1_000_000
 }
@@ -111,7 +113,7 @@ priv fn milliseconds(time: str) -> i64 {
 fn initial_age(start: i64, updated: i64, wall_ms: i64, offset_ms: i64 = 0) -> u64 {
     seconds_between(start, std.num.max(updated, wall_ms + offset_ms))
 }
-priv fn seconds_between(from: i64, to: i64) -> u64 {
+fn seconds_between(from: i64, to: i64) -> u64 {
     if from == 0 || to <= from { 0 } else { ((to - from) / 1000).to_u64() }
 }
 /// How a turn ended.
@@ -200,7 +202,7 @@ fn Record.take(
             return
         }
         if said.session_update is .Some("plan_document") && said.markdown is .Some(text) {
-            r.save_proposal(said, text, mut changes)
+            r.save_proposal(said, text, milliseconds(event.created_at), mut changes)
             let previous = r.request()
             r.plan = if r.plan is .Pending(_) { .Pending(text.clone()) } else { .Proposed(text.clone()) }
             if previous != r.request() { changes.push(.Request(r.request())) }

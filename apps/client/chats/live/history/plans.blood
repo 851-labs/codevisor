@@ -14,13 +14,27 @@ fn tasks(entries: Vec<api.SessionPlanEntry>) -> Vec<client.chats.Task> {
     move todo
 }
 
-fn Record.save_proposal(mut r: Record, said: Said, markdown: str, mut changes: Vec<client.chats.Change>) {
+fn plan_timing(i: api.TranscriptItem) -> client.chats.PlanTiming {
+    let start = milliseconds(i.started_at ?? i.created_at)
+    let proposed = milliseconds(i.plan_proposed_at ?? return .Unknown)
+    if start == 0 || proposed < start { return .Unknown }
+    let planning = seconds_between(start, proposed)
+    if i.plan_resumed_at is .Some(time) {
+        let resumed = milliseconds(time)
+        if resumed >= proposed { return .Resumed { planning, offset: seconds_between(start, resumed) } }
+    }
+    .Proposed(planning)
+}
+
+fn Record.save_proposal(mut r: Record, said: Said, markdown: str, at: i64, mut changes: Vec<client.chats.Change>) {
     if markdown.is_empty() { return }
     let i = r.turn_index(said) ?? return
     let .Turn(turn) = r.items[i] else { return }
     let next = turn.clone()
     next.proposal = .Some(client.chats.Proposal {
         markdown: markdown.clone(), more: remaining_text(markdown, said.detail_resource)
+        boundary: if said.state_revision is .Some(n) && n > 0 { .Revision(n) } else { .After(turn.parts.len()) }
+        timing: if r.began > 0 && at >= r.began { .Proposed(seconds_between(r.began, at)) } else { .Unknown }
     })
     r.items[i] = .Turn(move next)
     changes.push(.Item(r.items[i].clone()))

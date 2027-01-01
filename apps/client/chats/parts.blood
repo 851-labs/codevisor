@@ -2,7 +2,16 @@
 namespace client.chats
 
 /// The proposal belongs to the turn even after the decision leaves the composer.
-@derive(Eq, Show) pub struct Proposal { pub markdown: str, pub more: Option<Body> = .None }
+@derive(Eq, Show) pub struct Proposal {
+    pub markdown: str, pub more: Option<Body> = .None
+    pub boundary: PlanBoundary = .Unknown
+    pub timing: PlanTiming = .Unknown
+}
+/// Positions stay stable when a page of older work arrives.
+@derive(Copy, Eq, Show) pub enum PlanBoundary { Unknown, Revision(i64), After(u64) }
+@derive(Copy, Eq, Show) pub enum PlanTiming {
+    Unknown, Proposed(u64), Resumed { planning: u64, offset: u64 }
+}
 @derive(Eq, Show) pub struct Task { pub text: str, pub stage: TaskStage }
 @derive(Copy, Eq, Show) pub enum TaskStage { Pending, Active, Done }
 

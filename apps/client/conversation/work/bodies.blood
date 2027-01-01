@@ -18,7 +18,7 @@ fn body_id(source: client.chats.Body) -> transcript.RowId {
     row_id(source.item, "body ${source.key} ${source.field} ${source.revision} ${source.bytes}")
 }
 fn body_step(
-    source: client.chats.Body, bodies: Vec<Reading>, start: str, kind: client.chats.StepKind
+    source: client.chats.Body, bodies: Vec<Reading>, kind: client.chats.StepKind
 ) -> transcript.WorkStep {
     let id = body_id(source)
     let name = match source.field {
@@ -36,10 +36,9 @@ fn body_step(
                 step.patch = .Some(patch.clone())
             }
             .Here(text) => {
-                step.title = "Show less"
-                step.detail = if text.is_empty() { "No output" }
-                    else if !start.is_empty() && text.starts_with("$start\n") { text[start.len() + 1..].clone() }
-                    else { text.clone() }
+                step.title = "Show less $name"
+                step.detail = if text.is_empty() { "No $name" } else { text.clone() }
+                if kind is .Command { step.output_style = .Terminal(0) }
             }
             .Failed(reason) => step.detail = "$reason\nReopen to try again."
         }
