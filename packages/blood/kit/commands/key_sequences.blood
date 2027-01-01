@@ -40,8 +40,8 @@ pub fn KeySequenceState.cancel(mut s: KeySequenceState) {
 }
 
 /// Binds the keys that count in the places `now`. Call it in every draw at the root of the window. Keys with Command
-/// come after what has the keyboard, so a field keeps those for text. The others come before it, as do sequences and
-/// keys that a person chose.
+/// come after what has the keyboard, so a field keeps those for text. The others come before it, as do sequences, keys
+/// that a person chose and those of `Command.keys_first_in`.
 pub fn KeySequenceState.bind<Msg>(
     s: KeySequenceState, mut v: ui.View<Msg>, map: Keymap, now: [str], send: KeySequenceMsg -> Msg
 ) {
@@ -50,7 +50,7 @@ pub fn KeySequenceState.bind<Msg>(
     for r in map.all() {
         if !r.could_continue(typed, now) { continue }
         let chord = r.keys.chords()[typed.len]
-        let early = waits || r.is_custom || r.keys.is_sequence() || !chord.mods.cmd
+        let early = waits || r.is_custom || r.turn is .First || r.keys.is_sequence() || !chord.mods.cmd
         for (key, mods) in chord.equivalent_presses() {
             if early { v.key_first(key, mods, send(.Press(chord))) } else { v.key(key, mods, send(.Press(chord))) }
         }

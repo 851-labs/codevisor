@@ -1,0 +1,74 @@
+/// What a key is for while a terminal has the keyboard.
+namespace kit.terminal
+
+@derive(Copy, Eq, Show) pub enum KeyUse {
+    /// The program gets it, with these modifiers.
+    Program(terminal.KeyMods)
+    Copy, SelectAll, Clear
+    /// Nothing for the terminal. The app may have a command for it.
+    Other
+}
+
+/// On a PC the program gets Control, as in every terminal there, and the terminal's own keys have Shift beside it.
+/// Pasting is not here, since the editor hears it as `Paste` (`View.text_terminal`).
+pub fn key_use(key: ui.KeyIn, mods: ui.Mods, has_selection: bool) -> KeyUse {
+    key_use_with(ui.key_style(), key, mods, has_selection)
+}
+fn key_use_with(style: ui.KeyStyle, key: ui.KeyIn, mods: ui.Mods, has_selection: bool) -> KeyUse {
+    if key_of(key) is .None { return .Other }
+    if ui.terminal_clipboard_key(key, mods, style) is .Copy { return .Copy }
+    // The key with the logo is the desktop's.
+    if mods.ctrl && !(style is .Mac) { return .Other }
+    if !mods.cmd { return .Program(program_mods_with(style, mods)) }
+    let letter: u32 = match key { .Char { ch } => if ch >= 'A' && ch <= 'Z' { ch - 'A' + 'a' } else { ch }, _ => 0 }
+    let own: KeyUse = match letter { 'a' => .SelectAll, 'k' => .Clear, _ => .Other }
+    if style is .Mac { return if mods.opt || mods.ctrl || mods.shift { .Other } else { own } }
+    if mods.shift && !mods.opt && letter != 0 { return own }
+    // Windows copies without Shift too, and stops the program only when nothing is selected.
+    if style is .Windows && letter == 'c' && has_selection && !mods.opt { return .Copy }
+    .Program(program_mods_with(style, mods))
+}
+
+/// The modifiers as a program in a terminal knows them.
+pub fn program_mods(m: ui.Mods) -> terminal.KeyMods { program_mods_with(ui.key_style(), m) }
+fn program_mods_with(style: ui.KeyStyle, m: ui.Mods) -> terminal.KeyMods {
+    terminal.KeyMods { shift: m.shift, alt: m.opt, ctrl: if style is .Mac { m.ctrl } else { m.cmd } }
+}
+
+pub fn key_of(key: ui.KeyIn) -> Option<terminal.Key> {
+    let k: terminal.Key = match key {
+        .Up => .Up, .Down => .Down, .Left => .Left, .Right => .Right
+        .Home => .Home, .End => .End, .PageUp => .PageUp, .PageDown => .PageDown
+        .Insert => .Insert, .Delete => .Delete, .Backspace => .Backspace
+        .Tab => .Tab, .Enter => .Enter, .Escape => .Escape, .Space => .Space
+        .F { n } => .F(n), .Char { ch } => .Letter(ch)
+        .Hotkey { .. } | .Command { .. } => return .None
+    }
+    .Some(k)
+}
+
+/// While something is selected.
+priv fn letter_on(style: ui.KeyStyle, ch: u32, mods: ui.Mods) -> KeyUse { key_use_with(style, .Char { ch }, mods, true) }
+
+test "on a Mac the program gets Control, and Command is for the terminal and the app" {
+    let (cmd, ctrl) = (ui.Mods { cmd: true }, ui.Mods { ctrl: true })
+    assert letter_on(.Mac, 'c', ctrl) == .Program(terminal.KeyMods { ctrl: true })
+    assert letter_on(.Mac, 'c', cmd) == .Copy && letter_on(.Mac, 'a', cmd) == .SelectAll
+    assert letter_on(.Mac, 'k', cmd) == .Clear && letter_on(.Mac, 'f', cmd) == .Other
+    assert letter_on(.Mac, 'k', ui.Mods { cmd: true, shift: true }) == .Other
+}
+test "on a PC the program gets Control, and with Shift it is for the terminal and the app" {
+    let (ctrl, shifted) = (ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true })
+    for style in [ui.KeyStyle.Linux, .Windows] {
+        let letters: [u32; 6] = ['a', 'd', 'k', 'w', 'z', '\\']
+        for ch in letters { assert letter_on(style, ch, ctrl) == .Program(terminal.KeyMods { ctrl: true }) }
+        assert key_use_with(style, .Char { ch: 'c' }, ctrl, false) == .Program(terminal.KeyMods { ctrl: true })
+        assert key_use_with(style, .Left, shifted, false) == .Program(terminal.KeyMods { ctrl: true, shift: true })
+        assert letter_on(style, 'C', shifted) == .Copy && letter_on(style, 'a', shifted) == .SelectAll
+        assert letter_on(style, 'K', shifted) == .Clear && letter_on(style, 'f', shifted) == .Other
+        assert key_use_with(style, .Insert, ctrl, true) == .Copy
+        assert letter_on(style, 'e', ui.Mods { ctrl: true }) == .Other
+    }
+    assert letter_on(.Linux, 'c', ctrl) == .Program(terminal.KeyMods { ctrl: true })
+    assert letter_on(.Windows, 'c', ctrl) == .Copy
+}

@@ -59,15 +59,29 @@ fn menu_clear_button<Msg>(mut v: ui.View<Msg>, p: Palette, move msg: Msg) {
     }
 }
 
+/// A way through the rows of a menu.
+@derive(Copy, Eq) enum MenuStep { Up, Down }
+/// The letters that go through a menu with Control, as people of Emacs and Vim have them in their fingers.
+fn menu_letter(key: ui.KeyIn, mods: ui.Mods) -> Option<MenuStep> {
+    if mods != ui.control_key() { return .None }
+    match key {
+        .Char { ch: 'p' | 'k' } => .Some(.Up), .Char { ch: 'n' | 'j' } => .Some(.Down), _ => .None
+    }
+}
+
 /// The field's name for VoiceOver, and the keys for the list below it: the arrow keys, Return and Escape, and those
-/// that Vim's people use where letters are typed: Control-P and Control-K for up, Control-N and Control-J for down.
+/// of `menu_letter`, where letters are typed.
 fn menu_key_bindings<Msg: std.Clone>(
     mut v: ui.View<Msg>, name: str, move up: Msg, move down: Msg, move choose: Msg, move leave: Msg
 ) {
     v.describe_role(.SearchField)
     v.describe_name(name)
-    for key in [ui.KeyIn.Char { ch: 'p' }, .Char { ch: 'k' }] { v.on_key(key, ui.Mods { ctrl: true }, up.clone()) }
-    for key in [ui.KeyIn.Char { ch: 'n' }, .Char { ch: 'j' }] { v.on_key(key, ui.Mods { ctrl: true }, down.clone()) }
+    let mods = ui.control_key()
+    let letters: [u32; 4] = ['p', 'k', 'n', 'j']
+    for ch in letters {
+        let step = menu_letter(.Char { ch }, mods) ?? continue
+        v.on_key(.Char { ch }, mods, if step is .Up { up.clone() } else { down.clone() })
+    }
     v.on_key(.Up, ui.Mods {}, move up)
     v.on_key(.Down, ui.Mods {}, move down)
     v.on_key(.Enter, ui.Mods {}, move choose)

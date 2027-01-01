@@ -94,6 +94,7 @@ Blood, in `packages/blood/ui`:
 | `slab/fold.blood` | rows that open and close on one spring with the rows around them |
 | `slab/lift.blood` | boxes that rise above their neighbours, with a shadow, on the way to a new place |
 | `text/commands.blood` | the text commands that a person can put on a key: select a word, a line or a paragraph, change the case |
+| `text/key_style.blood` | whose habits the keys follow: a Mac’s, Linux’ or Windows’ |
 | `text/flow.blood` | wrapped text for editors: every line's start and every letter's place |
 | `text/rich.blood` | paragraphs that mix fonts |
 | `window/probe.blood` | times every frame, for the HUD, benches and replays |
@@ -197,6 +198,7 @@ What macOS does decides. We keep our side of a conflict in these places.
 - The click that brings a window forward presses nothing, except a scroller or the edge of a pane (`routing/first_press.blood`). With Command held it leaves the window behind, on glass too.
 - Keys go through the person's own key bindings, and an input method is offered every key without Command while an editor has the caret, and hears the modifier keys (`mac/keys_mac.inc`). The menu bar is offered shortcuts without Command too, and Cmd+` stays with macOS. The shell tells an input method when the caret moved, and where each letter is, marked ones too (`View.text_spot`), so its candidates stay beside them.
 - Declaring a field of one line measures it with the host, through the cache that `View.text_flow` uses. Upstream leaves that to the app, with `TextField.layout`, and otherwise gives every letter the same width.
+- Control on a PC is `ui.Mods.cmd`, so `cmd+n` is ⌘N on a Mac and Ctrl+N there, and the key with the logo is `ui.Mods.ctrl`, which the desktop keeps. Both shells say what is held and nothing else. What needs Control itself asks `ui.control_key`, and what has other keys there asks `ui.key_style` (`text/key_style.blood`): an editor for Home, End and Ctrl with an arrow (`keys_of_mac`), and a terminal for its clipboard, since its program gets Ctrl+C (`View.text_terminal`, `terminal_clipboard_key`).
 - `View.key_first` hears a key before what has the keyboard, and `View.any_key` every key, for sequences such as Ctrl-B then %. While there is an `any_key`, keys skip the menu bar and input methods (`IME_HOLDS_KEYS`).
 - An editor whose letters are commands says so with `View.text_commands` (`IME_COMMANDS`). Keys then skip input methods but not the menu bar, Option types the letter of the layout, and an accent doesn’t wait for a letter.
 - What is a word, for a double-click and for Option with an arrow, follows TextKit 1 (`EditClass` in `text/edit_core.blood`). Upstream has only words, spaces and symbols. Here the scripts of Japanese and Korean are apart, a sign such as `×` or `™` is a word by itself, and a double-click takes one symbol and not a row of them. Of upstream we have that punctuation of every script ends a word, and the signs that stand before digits.

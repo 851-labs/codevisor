@@ -4401,7 +4401,8 @@ priv fn own_key<Msg: std.Clone>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mo
     let edit = ui.edit_key(key, mods)
     if !(edit is .Pass) { return own_edit(mut w, edit) }
     // Control-Tab leaves an editor that types tabs.
-    if mods.cmd || (mods.ctrl && !(key is ui.KeyIn.Tab)) || mods.opt { return (ui.engine.FrameKind.Idle, .Done) }
+    let leaves = key is .Tab && ui.Mods { shift: false, ..mods } == ui.control_key()
+    if !leaves && (mods.cmd || mods.ctrl || mods.opt) { return (ui.engine.FrameKind.Idle, .Done) }
     match key {
         ui.KeyIn.Tab => {
             clear_pending_focus(mut w)

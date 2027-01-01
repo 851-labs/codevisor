@@ -37,21 +37,34 @@ pub struct Command {
 pub struct Binding {
     pub keys: kit.Shortcut
     pub context: str = ""
-    /// The control with the keyboard, or macOS, answers these itself. They are only shown.
-    pub is_display_only: bool = false
+    pub turn: BindingTurn = .Usual
+}
+/// When a command hears its keys.
+@derive(Copy, Eq) pub enum BindingTurn {
+    /// Those with Command after what has the keyboard, and the others before it.
+    Usual
+    /// Before what has the keyboard, such as a terminal that gives every key to its program.
+    First
+    /// Never, because the control with the keyboard or macOS answers them. They are only shown.
+    ShownOnly
 }
 
 /// One without keys. Add them with `keys` or `keys_in`, and set the other fields after it.
 pub fn Command.new(id: str, title: str) -> Command { Command { id: id.clone(), title: title.clone() } }
 
-/// With usual keys such as "cmd+k cmd+s", for the whole app. The first are the ones it shows.
+/// With usual keys such as "cmd+k cmd+s", or "cmd+y or cmd+shift+z", for the whole app. The first are the ones it shows.
 pub fn Command.keys(move c: Command, text: str) -> Command { c.keys_in("", text) }
 /// The same for some places only.
-pub fn Command.keys_in(move c: Command, place: str, text: str) -> Command {
-    let read = kit.Shortcut.parse(text)
-    // What an app says of its own commands is right or a mistake in it.
-    assert read is .Some(_)
-    if move read is .Some(keys) { c.default_bindings.push(Binding { keys: move keys, context: place.clone() }) }
+pub fn Command.keys_in(move c: Command, place: str, text: str) -> Command { c.bind(place, text, .Usual) }
+/// The same, before what has the keyboard there.
+pub fn Command.keys_first_in(move c: Command, place: str, text: str) -> Command { c.bind(place, text, .First) }
+priv fn Command.bind(move c: Command, place: str, text: str, turn: BindingTurn) -> Command {
+    for one in text.split(" or ") {
+        let read = kit.Shortcut.parse(one)
+        // What an app says of its own commands is right or a mistake in it.
+        assert read is .Some(_)
+        if move read is .Some(keys) { c.default_bindings.push(Binding { keys: move keys, context: place.clone(), turn }) }
+    }
     c
 }
 
@@ -68,12 +81,13 @@ pub fn Command.add_to_menu<Msg>(c: Command, mut m: ui.Menu<Msg>, map: Keymap, mo
     m.checked(c.is_checked)
 }
 
-/// Those that can be done now, for the palette. A command without keys shows its group.
-pub fn palette_items(all: [Command], map: Keymap) -> Vec<kit.CommandPaletteItem> {
+/// Those that can be done now, for the palette, with their keys in the places `now`. A command without keys shows its
+/// group.
+pub fn palette_items(all: [Command], map: Keymap, now: [str]) -> Vec<kit.CommandPaletteItem> {
     let out: Vec<kit.CommandPaletteItem> = []
     for c in all {
         if !c.is_available { continue }
-        let keys = map.label(c.id)
+        let keys = map.label_in(c.id, now)
         out.push(kit.CommandPaletteItem {
             id: c.id.clone(), title: c.title.clone(), symbol: c.symbol.clone()
             hint: if keys.is_empty() { c.group.clone() } else { keys }

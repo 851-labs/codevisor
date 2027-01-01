@@ -1,21 +1,7 @@
 namespace client.shell
 
-priv fn key(k: ui.KeyIn) -> Option<terminal.Key> {
-    match k {
-        .Char { ch } => .Some(.Letter(ch)), .F { n } => .Some(.F(n))
-        .Enter => .Some(.Enter), .Escape => .Some(.Escape), .Space => .Some(.Space), .Tab => .Some(.Tab)
-        .Backspace => .Some(.Backspace), .Delete => .Some(.Delete), .Insert => .Some(.Insert)
-        .Left => .Some(.Left), .Right => .Some(.Right), .Up => .Some(.Up), .Down => .Some(.Down)
-        .PageUp => .Some(.PageUp), .PageDown => .Some(.PageDown), .Home => .Some(.Home), .End => .Some(.End)
-        .Command { .. } | .Hotkey { .. } => .None
-    }
-}
-priv fn modifiers(m: ui.Mods) -> terminal.KeyMods {
-    terminal.KeyMods { shift: m.shift, ctrl: m.ctrl, alt: m.opt }
-}
 fn State.keystroke(mut s: State, k: ui.KeyIn, mods: ui.Mods, phase: terminal.KeyPhase) {
-    if mods.cmd { return }
-    let a = key(k) ?? return
+    let a = kit.terminal.key_of(k) ?? return
     if mods.shift && k is .PageUp | .PageDown | .Home | .End {
         if phase is .Release { return }
         let row = s.first()
@@ -40,7 +26,7 @@ fn State.keystroke(mut s: State, k: ui.KeyIn, mods: ui.Mods, phase: terminal.Key
         s.reveal(head.line)
         return
     }
-    let data = s.screen.key_event(a, modifiers(mods), phase, "")
+    let data = s.screen.key_event(a, kit.terminal.program_mods(mods), phase, "")
     if !data.is_empty() { s.send(move data) }
 }
 fn State.scroll(mut s: State, row: u64) {
@@ -59,7 +45,7 @@ fn State.selected(s: State) -> Option<terminal.Range> {
 }
 fn State.pointer(mut s: State, kind: terminal.MouseKind, at: terminal.Place, mods: ui.Mods) {
     if !mods.shift && !(s.screen.modes().mouse is .None) {
-        let data = s.screen.mouse(kind, at.col, at.line.saturating_sub(s.screen.top()), modifiers(mods))
+        let data = s.screen.mouse(kind, at.col, at.line.saturating_sub(s.screen.top()), kit.terminal.program_mods(mods))
         if !data.is_empty() { s.send(move data) }
         return
     }

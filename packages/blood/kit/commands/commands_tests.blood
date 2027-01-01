@@ -44,6 +44,24 @@ priv fn found(m: Keymap, command: str, text: str) -> str {
     std.text.join(["${c.title} ${c.kind}" for c in m.conflicts(command, keys(text))], ", ")
 }
 
+test "what is shown for a command are the keys that run it where the person is" {
+    let all = [
+        Command.new("close", "Close").keys("cmd+w").keys_first_in("terminal", "cmd+shift+w or f9")
+        Command.new("window", "Close Window").keys("cmd+shift+w"), Command.new("list", "List").keys_in("editor", "cmd+l")
+    ]
+    let m = Keymap.new(all)
+    assert m.label_in("close", []) == kit.key_symbols("cmd+w") && m.label("close") == kit.key_symbols("cmd+w")
+    assert m.label_in("close", ["terminal"]) == kit.key_symbols("cmd+shift+w")
+    // Those close only the terminal there.
+    assert m.label_in("window", ["terminal"]) == "" && m.label_in("window", []) == kit.key_symbols("cmd+shift+w")
+    assert m.label_in("list", []) == "" && m.label_in("list", ["editor"]) == kit.key_symbols("cmd+l")
+    // The app means it so, and only what a person chose can be in the way.
+    assert found(m, "close", "cmd+shift+w") == "" && found(m, "window", "cmd+shift+w") == ""
+    m.set("list", [keys("cmd+shift+w")])
+    assert found(m, "list", "cmd+shift+w").contains("Close Window ConflictKind.Same")
+    assert found(m, "window", "cmd+shift+w") == "List ConflictKind.Same"
+}
+
 test "chosen keys hold everywhere the usual ones did, and get in the way there" {
     let all = sample()
     all.push(Command.new("both", "Both").keys_in("terminal", "ctrl+b x").keys_in("editor", "cmd+d"))
@@ -125,7 +143,7 @@ test "menus and the palette say the same as the keymap" {
     }
     let hint = kit.key_symbols("cmd+k cmd+s")
     assert said == "Save true true true|Find in Files false false true|Find true false true|Show Keys  $hint true false false|"
-    let actions = palette_items(all, m)
+    let actions = palette_items(all, m, [])
     assert actions.len() == 7 && actions[2].id == "keys" && actions[2].hint == kit.key_symbols("cmd+k cmd+s")
 }
 

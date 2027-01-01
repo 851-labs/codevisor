@@ -60,6 +60,7 @@ pub fn State.draw(
     let c = t.cursor()
     let at = ui.Rect.new(grid.left(c.at.col), s.y_of(f, c.at.line), grid.cell_width, grid.line_height)
     v.text_input(at, 0, 0, s.selected_text(), s.input_epoch)
+    v.text_terminal()
     v.always_tab()
     // A program that takes the mouse has buttons of its own.
     if t.modes().mouse != .None { v.cursor(.Default) }
@@ -367,15 +368,12 @@ priv fn State.reply(s: State, move e: ui.InputEvent, f: Frame) -> ui.Reply<Msg> 
 }
 
 priv fn State.key(s: State, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
-    if mods.cmd {
-        let ui.KeyIn.Char { ch } = key else { return .Pass }
-        if mods.opt || mods.ctrl || mods.shift { return .Pass }
-        return match ch {
-            'c' => if s.selection_drag.has_text() { .Send(.Copy) } else { .Pass }
-            'a' => .Send(.SelectAll)
-            'k' => if s.clears_on_command_k { .Send(.Clear) } else { .Pass }
-            _ => .Pass
-        }
+    match key_use(key, mods, s.selection_drag.has_text()) {
+        .Copy => return if s.selection_drag.has_text() { .Send(.Copy) } else { .Pass }
+        .SelectAll => return .Send(.SelectAll)
+        .Clear => return if s.clears_on_command_k { .Send(.Clear) } else { .Pass }
+        .Other => return .Pass
+        .Program(_) => {}
     }
     // Shift turns the pages of what is above the screen, as in Terminal.
     if mods.shift && !s.screen().is_alternate() {
@@ -389,6 +387,6 @@ priv fn State.key(s: State, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
         }
     }
     // The window goes through its tabs with it.
-    if key is .Tab && mods.ctrl || key_of(key) is .None { return .Pass }
+    if key is .Tab && program_mods(mods).ctrl { return .Pass }
     .Send(.Key(key, mods))
 }

@@ -79,13 +79,20 @@ pub fn State.has_tab_bar(s: State) -> bool { s.tabs.len() > 1 }
 priv fn Leaf.tab_title(l: Leaf) -> str {
     if l.content.has_edits() { "•  ${l.title}" } else { l.title.clone() }
 }
-pub fn State.allows(s: State, a: Action) -> bool {
+/// What the pane with the keyboard is, for the keys that count there.
+@derive(Copy, Eq, Show) pub enum Place { Shell, Editor, Review, Other }
+pub fn State.place(s: State) -> Place {
     let t = s.tabs[s.selected]
-    let part = t.leaves[t.focused_leaf()].content
+    match t.leaves[t.focused_leaf()].content {
+        .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review, .NewTab(_) | .Placeholder(_) => .Other
+    }
+}
+pub fn State.allows(s: State, a: Action) -> bool {
+    let place = s.place()
     match a {
-        .ShowFind => part is .Shell(_) | .Editor(_)
-        .Save | .Jump | .Undo | .Redo => part is .Editor(_)
-        .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => part is .Review(_)
+        .ShowFind => place is .Shell | .Editor
+        .Save | .Jump | .Undo | .Redo => place is .Editor
+        .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => place is .Review
         .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .SplitRight | .SplitDown => true
     }
 }

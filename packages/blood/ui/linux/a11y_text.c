@@ -169,7 +169,8 @@ static void replace(Window *w, const Script *s, Run r, const char *text, size_t 
     if (len) window_types(w, (const uint8_t *)text, len);
     else if (r.from < r.to) window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .a = UI_KEY_BACKSPACE, .t_ns = host_now() });
 }
-static void press_with_control(Window *w, char key) { window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = UI_MOD_CMD, .a = key, .t_ns = host_now() }); }
+// Insert and Delete, because in a terminal Control with a letter is for the program.
+static void press(Window *w, uint32_t mods, int32_t key) { window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = mods, .a = key, .t_ns = host_now() }); }
 
 static bool edit(Window *w, const Script *s, const char *name, DBusMessageIter *in, bool edits, bool *done) {
     const char *text;
@@ -193,16 +194,16 @@ static bool edit(Window *w, const Script *s, const char *name, DBusMessageIter *
         if (!bus_takes(in, DBUS_TYPE_INT32, &r.from)) return false;
         r.from = r.to = r.from < 0 || r.from > s->count ? s->count : r.from;
         if (edits) select_run(w, s, r);
-        if (edits) press_with_control(w, 'v');
+        if (edits) press(w, UI_MOD_SHIFT, UI_KEY_INSERT);
         return true;
     }
-    const char key = !strcmp(name, "CopyText") ? 'c' : !strcmp(name, "CutText") ? 'x' : 0;
-    if ((!key && strcmp(name, "DeleteText")) || !takes_run(s, in, &r)) return false;
+    const bool copies = !strcmp(name, "CopyText"), cuts = !strcmp(name, "CutText");
+    if ((!copies && !cuts && strcmp(name, "DeleteText")) || !takes_run(s, in, &r)) return false;
     *done = edits && r.from < r.to;
     if (!*done) return true;
-    if (!key) { replace(w, s, r, "", 0u); return true; }
+    if (!copies && !cuts) { replace(w, s, r, "", 0u); return true; }
     select_run(w, s, r);
-    press_with_control(w, key);
+    press(w, copies ? UI_MOD_CMD : UI_MOD_SHIFT, copies ? UI_KEY_INSERT : UI_KEY_DELETE);
     return true;
 }
 bool a11y_edit_call(Window *w, const TreeNode *n, const char *name, DBusMessageIter *in, DBusMessageIter *out) {

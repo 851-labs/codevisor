@@ -63,8 +63,8 @@ priv fn over(mut d: kit.testing.TestWindow<Page, Msg>, name: str) {
 
 test "Control with J and K moves in a menu, as the arrow keys do" {
     let d = page()
-    for _ in 0..4 { d.key(.Char { ch: 'j' }, ui.Mods { ctrl: true }) }
-    d.key(.Char { ch: 'k' }, ui.Mods { ctrl: true })
+    for _ in 0..4 { d.key(.Char { ch: 'j' }, ui.control_key()) }
+    d.key(.Char { ch: 'k' }, ui.control_key())
     d.key(.Enter)
     d.draw_frames(3)
     let arrows = page()

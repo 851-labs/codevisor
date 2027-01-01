@@ -1,5 +1,5 @@
 // The keyboard, as xkbcommon reads it. Ctrl stands for the Command of a Mac: an app hears of Ctrl+N what it hears of ⌘N
-// there.
+// there. What needs Control itself, such as a terminal, asks ui.key_style(), since only it knows what a key is for.
 #define _GNU_SOURCE
 #include "ibus.h"
 #include <locale.h>
@@ -143,18 +143,6 @@ static xkb_keysym_t chord_sym(uint32_t code, xkb_keysym_t sym) {
     return place != XKB_KEY_NoSymbol ? place : sym;
 }
 
-// Some keys mean Control itself. Ctrl+Tab goes through tabs, as on the Mac. In a terminal, or an editor whose letters are
-// commands, Ctrl with a key belongs to what runs there, and with Shift added it is Command: Ctrl+Shift+C copies.
-static uint32_t own_control(const Window *w, uint32_t mods, xkb_keysym_t sym) {
-    if (!(mods & UI_MOD_CMD)) return mods;
-    const uint32_t control = (mods & ~UI_MOD_CMD) | UI_MOD_CTRL;
-    if (named(sym) == UI_KEY_TAB) return control;
-    if (!(w->caret.active & CARET_TAKES_COMMANDS) || (mods & UI_MOD_CTRL)) return mods;
-    if (named(sym)) return control;
-    if (is_letter(sym) && (mods & UI_MOD_SHIFT)) return mods & ~UI_MOD_SHIFT;
-    return is_letter(sym) || (sym >= XKB_KEY_bracketleft && sym <= XKB_KEY_underscore) ? control : mods;
-}
-
 Letters keys_letters(const Window *w) {
     const uint32_t a = w->caret.active;
     if (!(a & CARET_IN_TEXT) || a & (CARET_READS | CARET_HOLDS_KEYS | CARET_TAKES_COMMANDS)) return LETTERS_ARE_KEYS;
@@ -194,13 +182,11 @@ void keys_enter(Window *w, Key key) {
     const bool repeats = key.how == KEY_REPEATS;
     if (composed(w, key.sym, key.mods, repeats)) return;
     const xkb_keysym_t sym = key.mods & (UI_MOD_CMD | UI_MOD_CTRL) ? key.chord : key.sym;
-    const uint32_t mods = own_control(w, key.mods, sym), all = mods | (repeats ? UI_MOD_REPEAT : 0u);
+    const uint32_t mods = key.mods, all = mods | (repeats ? UI_MOD_REPEAT : 0u);
     const int32_t name = named(sym);
     const bool ours = !(w->caret.active & CARET_HOLDS_KEYS);
     if (ours && name == UI_KEY_F11 && !mods) {
         if (!repeats) (void)blood_ui_toggle_fullscreen(w->handle);
-    } else if (ours && mods == UI_MOD_CMD && (sym | 32u) == 'q') {
-        window_push(w, (HostEvent){ .kind = UI_INBOX_EV_QUIT, .mods = UI_QUIT_APP, .t_ns = host_now() });
     } else if (name) {
         window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = name, .t_ns = host_now() });
     } else if (mods & (UI_MOD_CMD | UI_MOD_CTRL)) {

@@ -89,6 +89,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.describe_role(.TextArea)
         v.on_input { move e => s.input(move e, width) }
         v.text_input(caret, 0, 0, s.marked, s.epoch.to_u32())
+        v.text_copies()
+        v.text_terminal()
     }
 }
 priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg> {
@@ -103,16 +105,14 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
         .Focus => .Send(.Presence(.Focused)), .Blur => .Send(.Presence(.Visible))
         .Key { key, repeat } => {
             if key is .F { n: 6 } | .Hotkey { .. } | .Command { .. } { return .Pass }
-            if mods.cmd {
-                if key is .Char { ch: 'f' } { return .Send(.Find) }
-                if key is .Char { ch: 'c' } { return .Send(.Copy) }
-                if key is .Char { ch: 'a' } { return .Send(.All) }
-                if key is .Char { ch: 'k' } { return .Send(.Clear) }
-                return .Pass
+            match kit.terminal.key_use(key, mods, s.selected() is .Some(_)) {
+                .Program(_) => .Send(.Key(key, mods, if repeat { .Repeat } else { .Press }))
+                .Copy => .Send(.Copy), .SelectAll => .Send(.All), .Clear => .Send(.Clear), .Other => .Pass
             }
-            .Send(.Key(key, mods, if repeat { .Repeat } else { .Press }))
         }
-        .KeyUp { key } => .Send(.Key(key, mods, .Release))
+        .KeyUp { key } => if kit.terminal.key_use(key, mods, false) is .Program(_) {
+            .Send(.Key(key, mods, .Release))
+        } else { .Pass }
         .Down { button: .Right, .. } => .Menu(.Menu)
         .Down { button: .Left, .. } => .Send(.Pointer(.Press(.Left), at, mods))
         .Up { button: .Left } => .Send(.Pointer(.Release(.Left), at, mods))

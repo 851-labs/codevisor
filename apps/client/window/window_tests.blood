@@ -18,6 +18,11 @@ fn open_workspace(mut d: kit.testing.TestWindow<Page, Msg>, title: str) {
     assert "$title ${names.len()}" == "$title 1"
     d.click(names[0])
 }
+/// Presses the keys of a command that count now.
+fn press(mut d: kit.testing.TestWindow<Page, Msg>, c: Command) {
+    let keys = d.page.state.commands.keymap.keys_in(c.id(), d.page.state.places()) ?? return assert false
+    for one in keys.chords() { d.key(one.key, one.mods) }
+}
 fn rest(mut d: kit.testing.TestWindow<Page, Msg>) { d.advance_ms(1500) }
 priv fn tabs(d: kit.testing.TestWindow<Page, Msg>) -> Vec<str> {
     let i = d.page.state.page_index() ?? return []
@@ -53,7 +58,12 @@ test "a pane splits, becomes something, and closes before its tab does" {
     d.click("Terminal")
     rest(mut d)
     assert d.page.state.title() == "Terminal" && !d.shows("Open in This Tab")
-    d.key(.Char('w'), ui.Mods { cmd: true })
+    // The program in the terminal has these.
+    let letters: [u32; 5] = ['c', 'd', 'w', 'k', 'z']
+    for ch in letters { d.key(.Char(ch), ui.control_key()) }
+    rest(mut d)
+    assert d.page.state.title() == "Terminal" && !d.shows("Open in This Tab")
+    press(mut d, .Close)
     rest(mut d)
     assert tabs(d) == ["Chart token spend per model"]
 }
@@ -110,6 +120,34 @@ test "each command has a name and a key of its own" {
     for c in Command.values() {
         assert ids.insert(c.id()) && command_named(c.id()) == .Some(c)
         assert keys.insert(keymap.tooltip(c.id(), ""))
+    }
+}
+
+test "on every system a key does one thing in each place, and leaves alone what the desktop needs" {
+    for style in ui.KeyStyle.values() {
+        let all = [c.for_kit_with(style) for c in Command.values()]
+        let keymap = kit.commands.Keymap.new(all)
+        for place in ["", "shell", "editor", "review"] {
+            let now: Vec<str> = if place.is_empty() { [] } else { [place.clone()] }
+            let taken: Set<str> = Set.new()
+            for c in Command.values() {
+                let name = "$style $place $c"
+                let label = keymap.label_in(c.id(), now)
+                let counts = c.place().is_empty() || c.place() == place || c is .ShowFind && place == "shell"
+                assert (name.clone(), !label.is_empty()) == (name.clone(), counts)
+                assert (name.clone(), label.is_empty() || taken.insert(label)) == (name, true)
+            }
+        }
+        for c in all {
+            for b in c.default_bindings { for one in b.keys.chords() {
+                // The key with the logo.
+                assert ("$style ${c.id}", style is .Mac || !one.mods.ctrl) == ("$style ${c.id}", true)
+                // Control with a letter is for the program in a shell.
+                let is_program = one.key is .Char { ch } && ch >= 'a' && ch <= 'z' && !one.mods.shift && !one.mods.opt
+                let is_usual = style is .Mac || b.context != "shell" || !is_program
+                assert ("$style ${c.id}", is_usual) == ("$style ${c.id}", true)
+            } }
+        }
     }
 }
 
@@ -194,7 +232,7 @@ test "a terminal attaches without flashing progress and find takes keyboard focu
             assert !d.shows("Connecting to terminal")
         }
         assert d.page.state.title() == "picker"
-        d.key(.Char('f'), ui.Mods { cmd: true })
+        press(mut d, .ShowFind)
         d.draw_frames(3)
         assert d.shows("Find in terminal")
     }

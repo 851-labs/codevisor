@@ -2,7 +2,7 @@
 /// font is 7.8 points a letter, so a line of 80 points holds ten.
 namespace ui.area_tests
 
-struct S { a: ui.TextArea, sent: u64 = 0u64, h: f32 = 64.0, read_only: bool = false, command: bool = false }
+struct S { a: ui.TextArea, sent: u64 = 0u64, h: f32 = 64.0, read_only: bool = false, command: bool = false, keys: ui.KeyStyle = .Mac }
 
 fn look() -> ui.AreaLook {
     let c = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
@@ -11,7 +11,7 @@ fn look() -> ui.AreaLook {
 
 fn draw(s: S, mut v: ui.View<ui.AreaMsg>) {
     let flow = s.a.flow(look(), 80.0, mut v)
-    s.a.draw("t", flow, ui.AreaLook { read_only: s.read_only, sends_with_command: s.command, ..look() }, s.h, s.h, mut v)
+    s.a.draw("t", flow, ui.AreaLook { read_only: s.read_only, sends_with_command: s.command, keys: s.keys, ..look() }, s.h, s.h, mut v)
 }
 
 fn on(mut s: S, move m: ui.AreaMsg, move c: ui.Cmds<ui.AreaMsg>) -> ui.Cmds<ui.AreaMsg> {
@@ -52,8 +52,11 @@ const CMD_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
 const TEXT: str = "hello big world\ntwo words"
 
 /// One key from `at` leaves the caret at `want`, and with Shift selects from `at` to it.
-fn moves(key: ui.KeyIn, mods: ui.Mods, at: u64, want: u64) {
+fn moves(key: ui.KeyIn, mods: ui.Mods, at: u64, want: u64) { moves_with(.Mac, key, mods, at, want) }
+fn moves_on_pc(key: ui.KeyIn, mods: ui.Mods, at: u64, want: u64) { moves_with(.Linux, key, mods, at, want) }
+fn moves_with(keys: ui.KeyStyle, key: ui.KeyIn, mods: ui.Mods, at: u64, want: u64) {
     let r = rig(TEXT)
+    r.s.keys = keys
     r.at(at, at)
     r.key(key, mods)
     assert r.now() == (want, want)
@@ -62,8 +65,10 @@ fn moves(key: ui.KeyIn, mods: ui.Mods, at: u64, want: u64) {
     assert r.now() == (at, want)
 }
 
-fn erases(key: ui.KeyIn, mods: ui.Mods, at: u64, want: str) {
+fn erases(key: ui.KeyIn, mods: ui.Mods, at: u64, want: str) { erases_with(.Mac, key, mods, at, want) }
+fn erases_with(keys: ui.KeyStyle, key: ui.KeyIn, mods: ui.Mods, at: u64, want: str) {
     let r = rig(TEXT)
+    r.s.keys = keys
     r.at(at, at)
     r.key(key, mods)
     assert r.s.a.text == want
@@ -1122,4 +1127,69 @@ test "Command-Return submits where Return alone breaks the line" {
     // This one is left for the app.
     r.key(.Enter, ui.Mods { cmd: true, shift: true })
     assert r.s.sent == 1 && r.s.a.text == "one\n\n"
+}
+
+test "on a PC Control moves by word and paragraph, and Home and End by line" {
+    moves_on_pc(.Left, NO, 5, 4)
+    moves_on_pc(.Down, NO, 3, 13)
+    moves_on_pc(.Left, CMD, 8, 6)
+    moves_on_pc(.Right, CMD, 6, 9)
+    moves_on_pc(.Up, CMD, 13, 0)
+    moves_on_pc(.Down, CMD, 3, 15)
+    moves_on_pc(.Home, NO, 13, 10)
+    moves_on_pc(.End, NO, 11, 15)
+    moves_on_pc(.Home, CMD, 13, 0)
+    moves_on_pc(.End, CMD, 3, 25)
+    moves_on_pc(.PageDown, NO, 3, 19)
+    moves_on_pc(.PageUp, NO, 19, 3)
+}
+
+test "on a PC Control deletes by word, and with Shift to the end of the line" {
+    erases_with(.Linux, .Backspace, CMD, 8, "hello g world\ntwo words")
+    erases_with(.Linux, .Delete, CMD, 5, "hello world\ntwo words")
+    erases_with(.Linux, .Backspace, SHIFT, 5, "hell big world\ntwo words")
+    erases_with(.Linux, .Backspace, CMD_SHIFT, 13, "hello big ld\ntwo words")
+    erases_with(.Linux, .Delete, CMD_SHIFT, 11, "hello big w\ntwo words")
+}
+
+test "on a PC a selection goes on from its caret" {
+    let r = rig(TEXT)
+    r.s.keys = .Linux
+    // Backwards: the caret is in front. A Mac would keep the old end too.
+    r.at(13, 11)
+    r.key(.End, SHIFT)
+    assert r.now() == (13, 15)
+    r.at(2, 13)
+    r.key(.Left, CMD)
+    assert r.now() == (10, 10)
+    r.at(2, 13)
+    r.key(.Left, NO)
+    assert r.now() == (2, 2)
+}
+
+test "on a PC Control-Y redoes, and keys of the app and the desktop go on" {
+    let r = rig("")
+    r.s.keys = .Linux
+    r.kind("ab")
+    r.ch('z', CMD)
+    assert r.s.a.text == ""
+    r.ch('y', CMD)
+    assert r.s.a.text == "ab"
+    for (key, mods) in [
+        (ui.KeyIn.PageDown, CMD), (ui.KeyIn.Left, OPT), (ui.KeyIn.Left, CTRL), (ui.KeyIn.Up, ui.Mods { cmd: true, opt: true })
+        (ui.KeyIn.Char { ch: 'e' }, CTRL), (ui.KeyIn.Space, OPT)
+    ] {
+        r.key(key, mods)
+        assert r.now() == (2, 2) && r.s.a.text == "ab"
+    }
+}
+
+test "on a PC Shift-Delete cuts, also where nothing is selected" {
+    let r = rig(TEXT)
+    r.s.keys = .Linux
+    r.at(0, 6)
+    r.key(.Delete, SHIFT)
+    assert r.s.a.text == "big world\ntwo words"
+    r.key(.Delete, SHIFT)
+    assert r.s.a.text == "big world\ntwo words"
 }

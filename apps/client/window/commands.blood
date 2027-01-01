@@ -22,39 +22,70 @@ fn Commands.new() -> Commands {
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     Settings, Quit
 }
-fn Command.for_kit(c: Command) -> kit.commands.Command {
-    let (id, title, keys) = match c {
-        .NewChat => ("chat.new", "New Chat", "cmd+n"), .NewTab => ("tab.new", "New Tab", "cmd+t")
-        .Close => ("pane.close", "Close", "cmd+w"), .CloseWindow => ("window.close", "Close Window", "shift+cmd+w")
-        .ShowCommands => ("commands", "Search…", "cmd+k")
-        .ToggleSidebar => ("sidebar", "Toggle Sidebar", "cmd+b")
-        .ToggleInspector => ("inspector", "Toggle Inspector", "opt+cmd+b")
-        .SplitRight => ("pane.split-right", "Split Right", "cmd+d")
-        .SplitDown => ("pane.split-down", "Split Down", "shift+cmd+d")
-        .NextPane => ("pane.next", "Next Split", "opt+cmd+]")
-        .PreviousPane => ("pane.previous", "Previous Split", "opt+cmd+[")
-        .NextTab => ("tab.next", "Next Tab", "shift+cmd+]")
-        .PreviousTab => ("tab.previous", "Previous Tab", "shift+cmd+[")
-        .NextWorkspace => ("workspace.next", "Next Workspace", "opt+cmd+down")
-        .PreviousWorkspace => ("workspace.previous", "Previous Workspace", "opt+cmd+up")
-        .Save => ("editor.save", "Save", "cmd+s")
-        .ShowFind => ("editor.showfind", "Find…", "cmd+f")
-        .Jump => ("editor.jump", "Go to Line…", "ctrl+g")
-        .Undo => ("editor.undo", "Undo", "cmd+z")
-        .Redo => ("editor.redo", "Redo", "shift+cmd+z")
-        .Scope => ("review.scope", "Comparison", "shift+cmd+m")
-        .Files => ("review.files", "Changed Files", "shift+cmd+f")
-        .Switch => ("review.switch", "Toggle Side by Side", "shift+cmd+u")
-        .Previous => ("review.previous", "Previous Change", "ctrl+up")
-        .Next => ("review.next", "Next Change", "ctrl+down")
-        .Viewed => ("review.viewed", "Toggle Viewed", "shift+cmd+v")
-        .Comment => ("review.comment", "Line Comment", "shift+cmd+l")
-        .Settings => ("settings", "Settings…", "cmd+,"), .Quit => ("quit", "Quit Codevisor", "cmd+q")
+fn Command.for_kit(c: Command) -> kit.commands.Command { c.for_kit_with(ui.key_style()) }
+fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command {
+    let (id, title) = match c {
+        .NewChat => ("chat.new", "New Chat"), .NewTab => ("tab.new", "New Tab")
+        .Close => ("pane.close", "Close"), .CloseWindow => ("window.close", "Close Window")
+        .ShowCommands => ("commands", "Search…")
+        .ToggleSidebar => ("sidebar", "Toggle Sidebar"), .ToggleInspector => ("inspector", "Toggle Inspector")
+        .SplitRight => ("pane.split-right", "Split Right"), .SplitDown => ("pane.split-down", "Split Down")
+        .NextPane => ("pane.next", "Next Split"), .PreviousPane => ("pane.previous", "Previous Split")
+        .NextTab => ("tab.next", "Next Tab"), .PreviousTab => ("tab.previous", "Previous Tab")
+        .NextWorkspace => ("workspace.next", "Next Workspace")
+        .PreviousWorkspace => ("workspace.previous", "Previous Workspace")
+        .Save => ("editor.save", "Save"), .ShowFind => ("editor.showfind", "Find…")
+        .Jump => ("editor.jump", "Go to Line…"), .Undo => ("editor.undo", "Undo"), .Redo => ("editor.redo", "Redo")
+        .Scope => ("review.scope", "Comparison"), .Files => ("review.files", "Changed Files")
+        .Switch => ("review.switch", "Toggle Side by Side"), .Previous => ("review.previous", "Previous Change")
+        .Next => ("review.next", "Next Change"), .Viewed => ("review.viewed", "Toggle Viewed")
+        .Comment => ("review.comment", "Line Comment")
+        .Settings => ("settings", "Settings…"), .Quit => ("quit", "Quit Codevisor")
     }
-    kit.commands.Command.new(id, title).keys_in(c.place(), keys)
+    let (usual, in_shell) = if style is .Mac { c.mac_keys() } else { c.pc_keys() }
+    // A page that is no shell may share keys with it, so each says where it counts.
+    let command = kit.commands.Command.new(id, title).keys_in(c.place(), usual)
+    if in_shell.is_empty() { command } else { command.keys_first_in("shell", in_shell) }
 }
-/// Where its keys count, or nothing for the whole window.
-priv fn Command.place(c: Command) -> str {
+/// Its keys, and others in a shell.
+priv fn Command.mac_keys(c: Command) -> (str, str) {
+    let usual = match c {
+        .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
+        .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
+        .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
+        .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "shift+cmd+]", .PreviousTab => "shift+cmd+["
+        .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"
+        .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
+        .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
+        .Previous => "ctrl+up", .Next => "ctrl+down", .Viewed => "shift+cmd+v", .Comment => "shift+cmd+l"
+        .Settings => "cmd+,", .Quit => "cmd+q"
+    }
+    (usual, if c is .ShowFind { "cmd+f" } else { "" })
+}
+/// Command is Control on a PC (`ui.Mods`), which a shell gives to its program. So most have Shift beside it there. The
+/// key with the logo belongs to the desktop, and so do Control and Option with the arrows.
+priv fn Command.pc_keys(c: Command) -> (str, str) {
+    match c {
+        .NewChat => ("cmd+n", "shift+cmd+n"), .NewTab => ("cmd+t", "shift+cmd+t")
+        // Not Control-Shift-W for the window, which closes only the shell in one.
+        .Close => ("cmd+w", "shift+cmd+w"), .CloseWindow => ("opt+f4", "opt+f4")
+        .ShowCommands => ("cmd+k or shift+cmd+p", "shift+cmd+p")
+        .ToggleSidebar => ("cmd+b", "shift+cmd+b"), .ToggleInspector => ("opt+cmd+b", "opt+cmd+b")
+        .SplitRight => ("cmd+d", "shift+cmd+e"), .SplitDown => ("shift+cmd+d", "shift+cmd+d")
+        .NextPane => ("shift+cmd+]", "shift+cmd+]"), .PreviousPane => ("shift+cmd+[", "shift+cmd+[")
+        .NextTab => ("cmd+tab or cmd+pagedown", "cmd+tab or cmd+pagedown")
+        .PreviousTab => ("shift+cmd+tab or cmd+pageup", "shift+cmd+tab or cmd+pageup")
+        .NextWorkspace => ("opt+down", "shift+cmd+down"), .PreviousWorkspace => ("opt+up", "shift+cmd+up")
+        .Save => ("cmd+s", ""), .ShowFind => ("cmd+f", "shift+cmd+f"), .Jump => ("cmd+g", "")
+        .Undo => ("cmd+z", ""), .Redo => ("shift+cmd+z or cmd+y", "")
+        .Scope => ("shift+cmd+m", ""), .Files => ("shift+cmd+f", ""), .Switch => ("shift+cmd+u", "")
+        .Previous => ("cmd+up", ""), .Next => ("cmd+down", ""), .Viewed => ("shift+cmd+v", "")
+        .Comment => ("shift+cmd+l", "")
+        .Settings => ("cmd+,", "cmd+,"), .Quit => ("cmd+q", "shift+cmd+q")
+    }
+}
+/// Where its usual keys count, or nothing for the whole window.
+fn Command.place(c: Command) -> str {
     match c {
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
@@ -135,7 +166,7 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .NewChat => s.show(.NewChat, now)
         .ShowCommands => {
             let all = [c.for_kit() for c in Command.values() if s.can_run(c) && c != .ShowCommands]
-            s.commands.items = kit.commands.palette_items(all, s.commands.keymap)
+            s.commands.items = kit.commands.palette_items(all, s.commands.keymap, s.places())
             s.commands.palette.open("")
         }
         .ToggleSidebar => s.panes.toggle(.Sidebar, now)
@@ -212,10 +243,9 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
     m
 }
 
+/// Where the keyboard is, in the words of `Command.place`.
 fn State.places(s: State) -> Vec<str> {
     if s.settings is .Some(_) { return [] }
     let i = s.page_index() ?? return []
-    if s.pages[i].allows(.Save) { return ["editor"] }
-    if s.pages[i].allows(.Next) { return ["review"] }
-    []
+    match s.pages[i].place() { .Shell => ["shell"], .Editor => ["editor"], .Review => ["review"], .Other => [] }
 }
