@@ -17,21 +17,26 @@ pub enum Msg {
     Edited(client.pane_sync.Sent)
     Written(client.pane_sync.Answer), RetryPane(str)
     ClosedAnswer(client.contents.PaneEvent)
-    ReturnWindow(ui.Id), FloatFocused
+    ReturnWindow(ui.Id), FloatFocused, Neighbor(ui.Id)
     PaneMenu(str, kit.dock.PaneId), SplitPane(str, kit.dock.PaneId, kit.dock.Side)
     Unread(client.workspaces.ChatId)
     Card(str, kit.dock.PaneId, CardAction)
     Drop(kit.dock.DropPosition)
     TabMenu(str), Reopen, Split(str, kit.dock.Side)
-    Tab(TabAction), ClosePane(str, kit.dock.PaneId), Confirm(Close), Stopped
+    Tab(TabAction), ClosePane(str, kit.dock.PaneId), Confirm(Confirmation), Stopped
     MoveTabIntoSplit(str, kit.dock.Side)
     Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
     Content { tab: str, pane: kit.dock.PaneId, msg: client.contents.Msg }
 }
 /// A delayed answer belongs to this tab or split even if selection changes.
 @derive(Eq, Show) pub enum Close { Tab(str), Pane(str, kit.dock.PaneId) }
+/// Only the chats covered by the question can be stopped by its answer.
+@derive(Eq, Show) pub struct Confirmation {
+    priv target: Close
+    priv chats: Vec<client.workspaces.ChatId>
+}
 @derive(Eq, Show) pub enum Out {
-    ClosedLast, Working(Close), Unread(client.workspaces.WorkspaceChange)
+    ClosedLast, Working(Confirmation), Unread(client.workspaces.WorkspaceChange)
     Preview(Vec<client.chats.Attachment>, i64, ui.Id)
 }
 
@@ -60,7 +65,7 @@ struct Tab {
     id: client.workspaces.TabId, panes: kit.dock.State, leaves: Vec<Leaf>, lifetime: Lifetime = .Permanent
 }
 
-enum EntryFocus { Idle, AwaitingSurface(str, kit.dock.PaneId) }
+enum EntryFocus { Idle, Removed(ui.Id), AwaitingSurface(str, kit.dock.PaneId) }
 
 pub struct State {
     priv entry: EntryFocus = .Idle

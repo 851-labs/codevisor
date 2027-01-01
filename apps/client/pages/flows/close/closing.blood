@@ -4,7 +4,9 @@ fn Leaf.is_main(l: Leaf, main: Option<client.workspaces.ChatId>) -> bool {
     main is .Some(chat) && l.descriptor is .Chat { id, .. } && chat == id
 }
 
-fn State.close(mut s: State, target: Close, confirmed: bool, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+fn State.close(
+    mut s: State, target: Close, confirmed: Vec<client.workspaces.ChatId>, mut cmds: ui.Cmds<Msg>
+) -> Option<Out> {
     let i = match target { .Tab(id) | .Pane(id, _) => s.index_of(id) ?? return .None }
     let tab = s.tabs[i]
     if target is .Pane(_, pane) && !tab.leaves.any({ l => l.pane == pane }) { return .None }
@@ -17,10 +19,15 @@ fn State.close(mut s: State, target: Close, confirmed: bool, mut cmds: ui.Cmds<M
             cmds.announce("The main chat must stay open in this workspace.")
             return .None
         }
-        if leaf.descriptor is .Chat { id, attention: .Working } { working.push(id.clone()) }
+        if leaf.descriptor is .Chat { id, attention: .Working } {
+            // An agent owns the lifetime of a child it created. A fork is independent.
+            if s.parent_of(id) is .Created { .. } { continue }
+            working.push(id.clone())
+        }
     }
-    if !confirmed && !working.is_empty() { return .Some(.Working(target.clone())) }
-    s.stopping.append_move(move working)
+    if working.any({ id => !confirmed.contains(id) }) {
+        return .Some(.Working(Confirmation { target: target.clone(), chats: move working }))
+    }
     let active = i == s.selected
     if whole {
         let _ = s.close_tab(i)
@@ -34,6 +41,7 @@ fn State.close(mut s: State, target: Close, confirmed: bool, mut cmds: ui.Cmds<M
         s.record(i, from, move leaf)
         if active && focused { s.enter(mut cmds) }
     }
+    s.stopping.append_move(move working)
     .None
 }
 

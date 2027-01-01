@@ -3,6 +3,10 @@ namespace client.pages
 
 /// The page, in the open container of this size.
 pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.entry is .Removed(_) {
+        let focus = v.focused_id()
+        v.tell_first(.Neighbor(focus))
+    }
     let tab = s.tabs[s.selected]
     let several = tab.panes.tree.docked_count() > 1
     let look = kit.dock.DockStyle { w: size.w, h: size.h, takes_keys: true, has_focus_ring: false }

@@ -141,13 +141,15 @@ fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.P
         let tab = s.tabs[i]
         let leaf = tab.leaves[tab.leaves.find_index({ l => l.pane == c.pane }) ?? continue]
         let r = clamp_frame(c.frame.rect(size), size)
+        let radius = p.clamped_radius(12.0)
         let style = ui.Style {
-            bg: .Some(p.window_background), radius: p.clamped_radius(12.0), clip_children: true
-            shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.25
+            bg: .Some(p.window_background), radius, squircle: true, clip_children: true
         }
         let name = "floating-${c.tab}-${c.pane.n}"
-        kit.place_styled(mut v, name, r, style) { mut v =>
-            v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        kit.place(mut v, name, r) { mut v =>
+            // The opaque pane clips its contents. The glass behind it draws its rim outside that clip.
+            v.glass("frame", p.glass(radius), .Fill, .Fill)
+            v.col("body", ui.Box { w: .Fill, h: .Fill, style: v.style(style) }) { mut v =>
                 kit.dock.header(mut v, p) { mut v =>
                     let look = ui.Style { font: p.font(.Body), color: .Some(p.label) }
                     v.text_box("title", leaf.title, .Fill, .Fixed(p.line_height(.Body)), v.style(look))
@@ -180,6 +182,12 @@ fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.P
                 if e.kind is .Down { button: .Left, .. } { return .Send(.Card(c.tab.clone(), c.pane, .Raise)) }
                 .Pass
             }
+            // The one-point inner stroke stays above edge-to-edge editor and terminal backgrounds.
+            let line = ui.Style {
+                border: .Some(p.separator), border_w: 1.0, radius, squircle: true, blocks_input: false
+            }
+            v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(line) })
+            v.decorative()
             c.handles(r, size, mut v)
         }
     }
