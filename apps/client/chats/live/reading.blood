@@ -57,7 +57,8 @@ priv fn end_of(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds
     .Failed { reason: match why {
         .UsageLimit => "The usage limit is reached.", .AuthRequired => "The agent has to be signed in again."
         .Forbidden => "The account can’t do this.", .Interrupted => "The turn was interrupted."
-        .PausedForUpdate => "It goes on after the update.", .HarnessFailed | .Unrecognized(_) => STOPPED_WITH_ERROR.clone()
+        .PausedForUpdate => "It goes on after the update.", .NotInstalled => "The agent isn’t installed on this machine."
+        .HarnessFailed | .Unrecognized(_) => STOPPED_WITH_ERROR.clone()
     } }
 }
 priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
