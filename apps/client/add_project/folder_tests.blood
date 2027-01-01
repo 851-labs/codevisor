@@ -44,3 +44,38 @@ test "setup reads only environment files the person selected on the source machi
     assert request is .Read(_, paths) && paths == [".env"]
     assert selected.host_for(to, request) == from
 }
+
+test "reconnecting to a clone keeps the job and never quotes Git diagnostics" {
+    let task = client.projects.Git.Check("pending")
+    let failed = client.projects.GitAnswer.Clone(.Err(.Interrupted { reason: "Connection lost" }))
+    assert interrupted(task, failed) == .Some("pending")
+    let refusal = api.Failure.Refused { status: 409, message: "Folder exists with private text" }
+    assert interrupted(task, .Clone(.Err(refusal.clone()))) is .None
+    assert clone_problem(refusal).contains("existing folder")
+    assert !clone_problem(refusal).contains("private text")
+    assert access_problem(.Some(.DiskFull)).contains("Free up")
+}
+
+test "a background clone follows its own machine and resumes after missed events" {
+    let host = client.workspaces.MachineId { text: "destination" }
+    let s = State.Open(host.clone(), .Git(.Copying(Repository {}, "job", .None)))
+    s.dismiss()
+    assert !s.modal()
+    s.observe(.Missed { machine: client.workspaces.MachineId { text: "elsewhere" } })
+    assert s is .Background(_, .Copying(_, _, _))
+    s.observe(.Missed { machine: host.clone() })
+    s.show()
+    assert s is .Open(machine, .Git(.Queued(_, .Check(id)))) && machine == host && id == "job"
+}
+test "a source with a remote and no environment files goes straight to the access check" {
+    let machine = client.workspaces.MachineId { text: "source" }
+    let url = "https://example.invalid/team/garden.git"
+    let p = api.Project {
+        id: "garden", name: "garden", repo_url: .Some(url.clone()), origin: .Codevisor, created_at: "", locations: []
+    }
+    let r = Repository { url: url.clone(), source: .Inspect(machine, p) }
+    let source = api.ProjectSetupSource {
+        project_id: "garden", folder_path: "/sample/garden", needs_initial_commit: false, env_files: []
+    }
+    assert r.review(source) is .Queued(_, .Access(link)) && link == url
+}

@@ -1,0 +1,35 @@
+namespace client.add_project
+
+pub fn State.modal(s: State) -> bool { s is .Choosing | .Open(_, _) }
+fn State.cloning(s: State) -> bool {
+    s is .Open(_, .Git(.Copying(_, _, _) | .Queued(_, .Clone(_) | .Check(_)) | .Waiting(_, .Clone(_) | .Check(_), _)))
+}
+fn State.hide(mut s: State) {
+    if move std.mem.replace(mut s, .Closed) is .Open(machine, .Git(clone)) {
+        s = .Background(move machine, move clone)
+    }
+}
+pub fn State.dismiss(mut s: State) {
+    if s.cloning() { s.hide() } else { s = .Closed }
+}
+pub fn State.show(mut s: State) {
+    if s is .Background(machine, clone) { s = .Open(machine.clone(), .Git(clone.clone())) }
+    else { s = .Choosing }
+}
+fn State.badge(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let title = if s is .Finished(done) { "Open ${done.project.name}" }
+        else if s is .Background(_, .Failed(_, _) | .Interrupted(_, _)) { "Check clone" }
+        else if s is .Background(_, .Copying(_, _, .Some(progress))) && progress.percent is .Some(n) {
+            "Cloning · $n%"
+        } else { "Cloning repository…" }
+    let box = ui.Box {
+        h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 20.0, bottom: 20.0 }
+        style: v.style(ui.Style { overlay: true, blocks_input: false })
+    }
+    v.col("clone status", box) { mut v =>
+        v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
+            kit.button(mut v, "show", title, kit.Button {}, p, .Resume)
+            if s is .Finished(_) { kit.button(mut v, "dismiss", "Dismiss", kit.Button {}, p, .Cancel) }
+        }
+    }
+}

@@ -215,9 +215,9 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 }
 priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
-    if !(s.adding is .Closed) {
+    if s.adding.modal() {
         if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
-        if c is .Quit | .CloseWindow | .NewChat { s.adding = .Closed } else { return }
+        if c is .Quit | .CloseWindow | .NewChat { s.adding.dismiss() } else { return }
     }
     if s.preview.is_open() {
         if c is .Close { return s.on_preview(.Close, mut cmds) }
@@ -260,7 +260,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.bots.show(s.known, now)
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }
-        .NewProject => s.adding = .Choosing
+        .NewProject => s.adding.show()
         .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
         .ShowCommands => {
             let all = [c.for_kit() for c in Command.values() if s.can_run(c) && c != .ShowCommands]

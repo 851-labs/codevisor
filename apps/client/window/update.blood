@@ -75,10 +75,11 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenAlert(target) => s.open_alert(target, mut cmds)
         .Import(m) => s.imports.on(move m)
         .AddProject(m) => {
+            let dismissed = m is .Cancel
             let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
                 s.adding.on(move m, mut c)
             }
-            if s.adding is .Closed && s.side is .Code && s.shown is .NewChat { s.draft.focus(mut cmds) }
+            if !s.adding.modal() && dismissed && s.side is .Code && s.shown is .NewChat { s.draft.focus(mut cmds) }
             if move added is .Some(a) {
                 s.chosen.projects.refresh()
                 s.imports.discover(a)

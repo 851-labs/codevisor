@@ -18,6 +18,10 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                     return
                 }
                 note(mut v, "Remote · ${host(r.url) ?? "Unsupported host"}", p)
+                if host(r.url) is .None {
+                    note(mut v, "Set an HTTPS or SSH remote on the source machine, then retry setup.", p)
+                    return
+                }
             } else {
                 r.url_field(w, p, mut v)
                 let name = kit.TextField { w, prompt: "Folder name (optional)" }
@@ -47,10 +51,23 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 note(mut v, "Cloning · ${current.stage.text()}$percent", p)
             } else { note(mut v, "Cloning repository…", p) }
         }
-        .Failed(_, reason) => {
+        .Interrupted(_, _) => {
+            note(mut v, "The clone may still be running. Reconnect to check its progress.", p)
+            v.key(.Enter, ui.Mods {}, .Git(.Start))
+            primary(mut v, "Check Progress", true, p, .Git(.Start))
+        }
+        .Failed(r, reason) => {
             note(mut v, reason, p)
-            primary(mut v, "Try Again", true, p, .Git(.Start))
-            kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
+            if r.source is .Copy(_, project, _, _) && project.repo_url is .None {
+                v.key(.Enter, ui.Mods {}, .Git(.Edit))
+                primary(mut v, "Review Remote", true, p, .Git(.Edit))
+            } else {
+                v.key(.Enter, ui.Mods {}, .Git(.Start))
+                primary(mut v, "Try Again", true, p, .Git(.Start))
+                if !(r.source is .Inspect(_, _)) {
+                    kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
+                }
+            }
             kit.button(mut v, "existing", "Choose Existing Folder…", kit.Button {}, p, .Browse)
         }
     }

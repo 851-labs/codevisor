@@ -2,6 +2,8 @@ namespace client.add_project
 
 pub enum State {
     Closed
+    Background(client.workspaces.MachineId, Clone)
+    Finished(Added)
     Choosing
     Open(client.workspaces.MachineId, Page)
 }
@@ -31,7 +33,7 @@ pub enum Task {
     Add(str)
 }
 pub enum Msg {
-    Clone, Git(CloneMsg)
+    Resume, Clone, Git(CloneMsg)
     Open, Cancel, Host(client.workspaces.MachineId), Recent, Browse, Parent, Home, Hidden
     Pick(kit.ComboPanelMsg), Choose, Go, New, Type(str), Submit, Retry, Back
     Focus(ui.Id), Asked(core.RequestId), Event(client.projects.Event)
@@ -42,6 +44,9 @@ pub fn State.ask(s: State) -> Option<Msg> needs { client.projects.Projects } {
     if s is .Open(machine, .Git(.Authorizing(_, login))) && login.poll is .Due {
         let id = client.projects.Projects.ask(machine, .Git(.Attempt(login.flow.id.clone())))
         return .Some(.Git(.Polling(id)))
+    }
+    if s is .Background(machine, .Queued(_, request)) {
+        return .Some(.Asked(client.projects.Projects.ask(machine, .Git(request.clone()))))
     }
     if s is .Open(machine, .Git(.Queued(repo, request))) {
         return .Some(.Asked(client.projects.Projects.ask(repo.host_for(machine, request), .Git(request.clone()))))
