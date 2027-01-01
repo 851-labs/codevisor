@@ -1,12 +1,10 @@
 namespace server.pi
 
 pub linear struct State {
-    pub key: str,
-    pub is_attached: bool,
+    attachment: Attachment,
     pub client: server.harness.Client,
     pub emitter: server.harness.Emitter,
     pub choices: Choices,
-    pub skills: Option<server.values.Value>,
     pub turn: Option<Turn>,
     pub is_cancelled: bool,
     pub steering: u64,
@@ -14,16 +12,24 @@ pub linear struct State {
     pub mapper: Mapper,
 }
 
+enum Attachment { Preparing, Ready { key: str, skills: Option<server.values.Value> } }
+
+fn Attachment.metadata(attachment: Attachment, move options: server.values.Value) -> server.values.Value {
+    let details = server.values.object().with("configOptions", options)
+    match attachment {
+        .Preparing => details.with_text("sessionId", ""),
+        .Ready { key, skills } => details.with_text("sessionId", key).with_some("skills", skills.clone()),
+    }
+}
+
 pub linear struct Turn { pub id: str, pub initiated_by: str, pub finished: Option<std.sync.Sink<str>> }
 
 pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter) -> State {
     State {
-        key: "",
-        is_attached: false,
+        attachment: .Preparing,
         client: client.share(),
         emitter: emitter.share(),
         choices: Choices {},
-        skills: .None,
         turn: .None,
         is_cancelled: false,
         steering: 0,
@@ -33,7 +39,7 @@ pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter)
 }
 
 pub fn State.release(move state: State) {
-    let State { key, is_attached, client, emitter, choices, skills, turn, is_cancelled, steering, questions, mapper } = move state
+    let State { attachment, client, emitter, choices, turn, is_cancelled, steering, questions, mapper } = move state
     server.harness.Client.release(move client)
     server.harness.Emitter.release(move emitter)
     release_turn(move turn)
@@ -68,4 +74,11 @@ pub fn release_turn(move turn: Option<Turn>) {
     let .Some(known) = move turn else { return }
     let Turn { id, initiated_by, finished } = move known
     if move finished is .Some(sink) { std.sync.Sink.release(move sink) }
+}
+
+test "an attached Pi session can lack an optional command listing" {
+    let ready = Attachment.Ready { key: "sample", skills: .None }
+    let metadata = ready.metadata(server.values.object())
+    assert metadata.is_text("sessionId", "sample")
+    assert !metadata.has("skills")
 }
