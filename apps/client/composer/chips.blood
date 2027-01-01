@@ -120,3 +120,21 @@ test "the source chip follows undo and redo and restores the wire form on copy a
     let _ = other.on(.Edit(ui.AreaMsg { act: .Paste { text: wire.clone() } }), .Ready, mut c)
     assert other.text() == wire && other.quotes.shown.len() == 1
 }
+
+test "copying two equal quotes keeps each source through paste and reopening the draft" {
+    let source = State.new()
+    let c = ui.Cmds.new<Msg>()
+    for id in ["first", "second"] {
+        let q = Quote { item_id: id.clone(), text: "The same words" }
+        let _ = source.on(.AddQuote(move q), .Ready, mut c)
+    }
+    source.editor.anchor = source.editor.text.len
+    source.editor.head = 0
+    let clipboard = source.copy_selection() ?? return assert false
+    let pasted = State.new()
+    let _ = pasted.on(.Edit(ui.AreaMsg { act: .Paste { text: clipboard.clone() } }), .Ready, mut c)
+    let opened = State.from_draft(std.json.decode<SavedDraft>(std.json.encode(pasted.snapshot()))?)
+    assert opened.text() == clipboard && opened.quotes.shown.len() == 2
+    assert opened.on(.Reveal(1), .Ready, mut c) is .Some(.RevealQuote { item_id: "second", text: "The same words" })
+    assert opened.on(.Reveal(0), .Ready, mut c) is .Some(.RevealQuote { item_id: "first", text: "The same words" })
+}
