@@ -28,6 +28,7 @@ void     ui_gpu_set_theme(UiGpu *g, bool light);
 bool     ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale);
 uint32_t ui_gpu_glass(UiGpu *g, UiGlassTurn *turns, uint32_t capacity);
 void ui_gpu_wait(UiGpu *g);
+void ui_gpu_prepare_overlay(UiGpu *g);
 uint64_t ui_gpu_pending_fence(UiGpu *g, uint64_t token);
 // Renders one full frame (quads, vibrancy, tris, images, strokes, text) and returns encode+submit us.
 uint64_t ui_gpu_render(

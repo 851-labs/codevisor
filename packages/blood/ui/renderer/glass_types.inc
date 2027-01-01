@@ -36,7 +36,7 @@ typedef struct {
     uint32_t        places;
     Box             place[GLASS_PLACES];
     uint64_t        key[GLASS_PLACES];
-    uint64_t        watched;
+    uint64_t        watched, page_key;
     FilmSheet       bars, materials;
 } GlassCut;
 

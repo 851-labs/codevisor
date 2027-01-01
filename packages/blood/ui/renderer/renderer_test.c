@@ -315,6 +315,42 @@ static void wait_for(UiRenderer *r) {
     CHECK(!ui_renderer_pending(r, 0), "the GPU never finished");
 }
 
+// The first menu can arrive before or after the window goes idle. Both
+// paths must paint the same pixels, including a field on top of the menu.
+static void test_overlay(UiRenderer *r) {
+    QuadInst q[] = {
+        quad(0, 0, W, H, 0.1f, 0.4f, 0.5f, 0),
+        quad(100, 0, 100, H, 1, 0, 0, 1),
+        glass(6, 4, 48, 24, 0),
+        glass(34, 50, 252, 162, 1),
+        glass(55, 65, 210, 28, 2),
+    };
+    for (size_t i = 2; i < 5; ++i) q[i].flags |= OVERLAY;
+    UiRenderer *fresh = open();
+    CHECK(fresh, "could not open the menu comparison window");
+    if (!fresh) return;
+    draw_quads(r, q, 3);
+    ui_renderer_wait(r);
+    ui_renderer_prepare_overlay(r);
+    draw_quads(r, q, 5);
+    memcpy(other, pixels, sizeof(pixels));
+    UiFrameCost warm, cold;
+    ui_renderer_cost(r, &warm);
+    draw_quads(fresh, q, 5);
+    ui_renderer_cost(fresh, &cold);
+    UiGpuInfo info;
+    ui_renderer_info(r, &info);
+    if (info.kind == UI_GPU_SOFTWARE) CHECK(warm.draws < cold.draws, "the overlay redrew the page");
+    CHECK(memcmp(other, pixels, sizeof(pixels)) == 0, "an idle window changed the glass over the page");
+    q[1].fill = half(0, 1, 0, 1);
+    draw_quads(r, q, 5);
+    CHECK(memcmp(other, pixels, sizeof(pixels)) != 0, "a changed page was lost under the menu");
+    memcpy(other, pixels, sizeof(pixels));
+    draw_quads(fresh, q, 5);
+    CHECK(memcmp(other, pixels, sizeof(pixels)) == 0, "old pixels survived under the menu");
+    ui_renderer_destroy(fresh);
+}
+
 static void test_watched(UiRenderer *r) {
     QuadInst quads[3] = { quad(0, 0, W, H, 0, 0, 0, 0), glass(40, 40, 160, 60, 1), glass(40, 140, 160, 60, 1) };
     quads[1].shadow = half(0, WATCHED(3), 0, 0);
@@ -437,7 +473,7 @@ int main(int count, char **args) {
         show_all(r, args[1]);
     } else {
         void (*const tests[])(UiRenderer *) = {
-            test_quads, test_clips, test_shapes, test_images, test_glyphs, test_glass, test_glass_over_glass, test_watched, test_too_much_glass,
+            test_quads, test_clips, test_shapes, test_images, test_glyphs, test_glass, test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
             test_window, test_cost, test_two_windows,
         };
         for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) tests[i](r);
