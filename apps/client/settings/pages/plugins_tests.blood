@@ -86,7 +86,7 @@ test "an older server returning the same account ID with a new identity asks bef
     assert p.task is .Queued(.Accounts(_)) && p.screen is .Server(_)
 }
 
-priv fn custom_server() -> api.McpServer {
+fn custom_server() -> api.McpServer {
     api.McpServer {
         id: "scratch", name: "Scratch", kind: .Managed, can_edit: true, can_remove: true
         transport: .Http, url: .Some("https://example.invalid/mcp"), args: [], header_names: .Some(["A", "B"])

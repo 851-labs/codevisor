@@ -144,3 +144,139 @@ pub fn Plugins.keeps_field(p: Plugins, key: str) -> bool {
         _ => false
     }
 }
+
+/// Each machine has its own ID for a server. Resolve that ID there before reading or changing its override.
+pub struct Peer {
+    priv machine: client.workspaces.MachineId
+    priv name: str
+    priv state: Availability
+}
+enum Availability {
+    Listing(core.RequestId), Found(str), Reading(core.RequestId, str)
+    Absent, Unavailable, Known(api.MachineMcpState)
+    Change(api.MachineMcpState, bool), Saving(core.RequestId, api.MachineMcpState, bool)
+    Refused(api.MachineMcpState, bool)
+}
+fn Plugins.read_peers(
+    p: Plugins, current: client.workspaces.MachineId, machines: Vec<client.workspaces.Machine>,
+    mut out: Vec<PluginUpdate>
+) needs { client.workspaces.Plugins } {
+    let name = p.current_name() ?? return
+    for m in machines {
+        if m.id == current || !(m.reach is .Online) { continue }
+        let state: Availability = if p.peers.find({ r => r.machine == m.id && r.name == name }) is .Some(peer) {
+            match peer.state {
+                .Found(server) => {
+                    let id = client.workspaces.Plugins.ask(m.id, .Status(server.clone()), [])
+                    .Reading(id, server.clone())
+                }
+                .Change(old, on) => {
+                    let q = client.workspaces.PluginRequest.Enable(old.server.id.clone(), on)
+                    .Saving(client.workspaces.Plugins.ask(m.id, q, []), old.clone(), on)
+                }
+                .Listing(_) | .Reading(_, _) | .Absent | .Unavailable | .Known(_) | .Saving(_, _, _)
+                | .Refused(_, _) => continue
+            }
+        } else { .Listing(client.workspaces.Plugins.ask(m.id, .Servers, [])) }
+        out.push(.Peer(Peer { machine: m.id.clone(), name: name.clone(), state }))
+    }
+}
+priv fn Plugins.current_name(p: Plugins) -> Option<str> {
+    let id = match p.screen {
+        .Server(key) | .Chrome(key, _) => key.clone()
+        .Account(_) | .SignIn(_, _, _, _) | .Installed | .Catalog(_, _) | .Entry(_, _) | .Tools(_, _)
+        | .Accounts(_, _, _) | .Events(_) | .Add(_) => return .None
+    }
+    for server in p.servers { if server.id == id { return .Some(server.name.clone()) } }
+    .None
+}
+fn Plugins.started_peer(mut p: Plugins, move peer: Peer) {
+    if p.current_name() != .Some(peer.name.clone()) { return }
+    p.peers.retain { r => r.machine != peer.machine }
+    p.peers.push(move peer)
+}
+fn Plugins.peer_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    for r in mut p.peers {
+        let state: Availability = match r.state {
+            .Listing(id) => {
+                if id != e.id { continue }
+                if e.answer is .Ok(.Servers(servers)) {
+                    if servers.find({ s => s.name == r.name }) is .Some(s) { .Found(s.id.clone()) } else { .Absent }
+                } else { .Unavailable }
+            }
+            .Reading(id, server) => {
+                if id != e.id { continue }
+                if e.answer is .Ok(.Enabled(value)) &&
+                    value.server.id == server && value.server.name == r.name {
+                    .Known(value.clone())
+                } else { .Unavailable }
+            }
+            .Saving(id, old, on) => {
+                if id != e.id { continue }
+                if e.answer is .Ok(.Enabled(value)) && value.machine_id == old.machine_id &&
+                    value.server.id == old.server.id && value.enabled == on {
+                    .Known(value.clone())
+                } else { .Refused(old.clone(), on) }
+            }
+            .Found(_) | .Absent | .Unavailable | .Known(_) | .Change(_, _) | .Refused(_, _) => continue
+        }
+        r.state = state
+        return true
+    }
+    false
+}
+fn Plugins.reset_peers(mut p: Plugins, update: client.workspaces.MachineUpdate) {
+    match update {
+        .Machines(all) => p.peers.retain { r =>
+            all.any({ m => m.id == r.machine && m.reach is .Online }) &&
+                (r.state is .Change(_, _) | .Saving(_, _, _))
+        }
+        .Missed { machine } => p.invalidate(machine)
+        .Event { machine, event } => if event.kind is .SyncChanged | .McpUpdated | .ServerFeaturesUpdated {
+            p.invalidate(machine)
+        }
+        .Workspaces { .. } | .BotSessions { .. } => {}
+    }
+}
+priv fn Plugins.invalidate(mut p: Plugins, machine: client.workspaces.MachineId) {
+    p.peers.retain { r => r.machine != machine || (r.state is .Change(_, _) | .Saving(_, _, _)) }
+}
+fn Plugins.change_peer(mut p: Plugins, machine: client.workspaces.MachineId, on: bool) {
+    for r in mut p.peers {
+        if r.machine != machine { continue }
+        if r.state is .Known(old) | .Refused(old, _) { r.state = .Change(old.clone(), on) }
+    }
+}
+fn Plugins.peer_row(
+    p: Plugins, m: client.workspaces.Machine, name: str
+) -> client.settings.rows.Row<Msg> {
+    let key = "peer-${m.id.text}"
+    let busy = row(key, m.name, .Buttons { status: .Busy("Checking…"), buttons: [] })
+    match m.reach {
+        .Offline { reason } => return client.settings.rows.Row.value<Msg>(key, m.name, "Offline").about(reason)
+        .Connecting | .CatchingUp => return busy
+        .Online => {}
+    }
+    let peer = p.peers.find({ r => r.machine == m.id && r.name == name }) ?? return busy
+    let on = match peer.state {
+        .Listing(_) | .Found(_) | .Reading(_, _) => return busy
+        .Absent => return client.settings.rows.Row.value<Msg>(key, m.name, "Not installed")
+        .Unavailable => return client.settings.rows.Row.button(key, m.name, plug_button("Try Again",
+            .ReloadPeer(m.id.clone()))).about("Couldn’t check this machine.")
+        .Known(value) | .Refused(value, _) => value.enabled
+        .Change(_, wanted) | .Saving(_, _, wanted) => wanted
+    }
+    let item = client.settings.rows.Row.switch(key, m.name, on, Msg.Plugin(.Peer(m.id.clone(), on)))
+    match peer.state {
+        .Change(_, _) | .Saving(_, _, _) => item.state = .Saving
+        .Refused(_, wanted) => item.state = .Failed {
+            reason: "Couldn’t change this machine.", again: .Some(.Plugin(.RepeatPeer(m.id.clone(), wanted)))
+        }
+        .Known(value) => if value.enabled {
+            if value.server.connection_state is .NeedsAuthorization | .Expired { item.detail = "Sign in required" }
+            if value.server.connection_state is .Error | .Unavailable { item.detail = "Unavailable" }
+        }
+        .Absent | .Unavailable | .Listing(_) | .Reading(_, _) | .Found(_) => {}
+    }
+    item
+}
