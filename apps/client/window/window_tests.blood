@@ -453,6 +453,8 @@ test "a thread stays open for its bot and can return to the conversation" {
         deliver_bots(mut d)
         d.click("Thread with Orbit")
         deliver_bots(mut d)
+        press(mut d, .Code)
+        press(mut d, .Back)
         assert d.shows("Back to Conversation")
         press(mut d, .NextTab)
         deliver_bots(mut d)
@@ -472,6 +474,8 @@ test "hosted work stays open when stepping to a different bot and back" {
         d.click("Orbit, Needs your answer")
         deliver_bots(mut d)
         d.click("Inspect Check keyboard navigation")
+        press(mut d, .Code)
+        press(mut d, .Back)
         assert d.shows("Client · codex")
         press(mut d, .NextTab)
         assert !d.shows("Client · codex")
@@ -491,6 +495,8 @@ test "the shared bot composer sends with Return and keeps drafts separate from t
         deliver_bots(mut d)
         d.click("Message")
         d.type_text("Check the draft")
+        press(mut d, .Code)
+        press(mut d, .Back)
         assert d.shows("Send")
         d.click("Full Transcript")
         deliver_bots(mut d)
@@ -622,4 +628,23 @@ test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
     rest(mut d)
     press(mut d, .NextRow)
     assert d.page.state.title() == "Terminal"
+}
+
+test "the sidebar opens and closes one nested tab on its own page" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    let key = "workspace:${client.samples.WITH_TABS}"
+    d.send_msg(.Sidebar(.List(.Toggle(key.clone()))))
+    rest(mut d)
+    d.click("Terminal, nested tab")
+    rest(mut d)
+    assert d.page.state.title() == "Terminal"
+    press(mut d, .NextRow)
+    rest(mut d)
+    assert d.page.state.title() == "localhost:3000"
+    press(mut d, .Close)
+    rest(mut d)
+    assert !d.shows("localhost:3000, nested tab")
+    d.send_msg(.Sidebar(.List(.Toggle(key.clone()))))
+    rest(mut d)
+    assert !d.shows("Terminal, nested tab")
 }

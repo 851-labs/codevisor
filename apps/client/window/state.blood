@@ -89,12 +89,8 @@ fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     s.panes.show_page(s.shown is .Workspace(_))
     s.sidebar.select(s.known, s.shown, now)
 }
-fn State.step_sidebar(mut s: State, back: bool, workspaces: bool, now: u64) {
-    match move s.sidebar.step(s.shown, back, workspaces) {
-        .Some(.NewChat) => s.show(.NewChat, now)
-        .Some(.Workspace(id)) => s.open(id, now)
-        .None => {}
-    }
+fn State.step_sidebar(mut s: State, back: bool, workspaces: bool, mut cmds: ui.Cmds<Msg>) {
+    if move s.sidebar.step(s.shown, back, workspaces) is .Some(target) { s.visit(move target, mut cmds) }
 }
 
 pub fn Msg.files() -> Msg { .Inspector(.Show(.Files)) }

@@ -3,6 +3,10 @@ namespace client.window
 
 pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     s.handle(move m, mut cmds)
+    if s.page_index() is .Some(i) {
+        let page = s.pages[i]
+        s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), cmds.now())
+    }
     s.refresh_menu_bar(mut cmds)
 }
 priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -22,18 +26,21 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if ran is .Some(id) && command_named(id) is .Some(c) { s.run(c, mut cmds) }
         }
         .Sidebar(m) => {
+            let enter = m is .List(.Press(_)) | .List(.Key(.Enter)) | .List(.Key(.Space))
+            let browse = !enter && m is .List(.Key(_))
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
                 s.sidebar.on(move m, s.known, s.shown, mut c)
             }
             let old = s.destination()
-            match move out {
-                .Some(.Updates) => {
-                    s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
-                    return
-                }
-                .Some(.NewChat) => s.show(.NewChat, now)
-                .Some(.Open(id)) => s.open(id, now), .None => return
+            let .Some(target) = move out else { return }
+            let focus = enter && target is .Open(_)
+            s.visit(move target, mut cmds)
+            if focus && s.page_index() is .Some(i) {
+                let id = s.pages[i].id().to_owned()
+                let tab = s.pages[i].selected_id().to_owned()
+                s.handle(.Page(move id, .Tab(.Select(move tab))), mut cmds)
             }
+            if browse { cmds.focus(s.sidebar.focus_id()) }
             s.record(old)
             // What was chosen in a drawer shows under it.
             if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
@@ -108,5 +115,29 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
             cmds.alert(move alert)
         }
         .None => {}
+    }
+}
+
+fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<Msg>) {
+    let now = cmds.now()
+    match move target {
+        .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
+        .NewChat => s.show(.NewChat, now)
+        .Open(id) => s.open(id, now)
+        .NewTab(id) => {
+            s.open(id, now)
+            if s.shown == .Workspace(id.clone()) && s.page_index() is .Some(i) { s.run_in_page(i, .NewTab, mut cmds) }
+        }
+        .Tab(tab, action) => {
+            s.open(tab.workspace, now)
+            if s.shown != .Workspace(tab.workspace.clone()) { return }
+            if action is .Open { s.sidebar.select_tab(tab, now) }
+            let change: client.pages.TabAction = match move action {
+                .Open => .Select(tab.id.clone()), .Close => .Close(tab.id.clone())
+                .Rename(title) => .Rename { id: tab.id.clone(), title: move title }
+                .Move(to) => .Move { id: tab.id.clone(), to }
+            }
+            s.handle(.Page(tab.workspace.clone(), .Tab(move change)), mut cmds)
+        }
     }
 }
