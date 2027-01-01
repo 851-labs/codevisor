@@ -3,14 +3,18 @@ namespace client.desktop
 priv const BAR: f32 = 52.0
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let separate = s.transport is .Native(_) && s.connection is .Live { .. } && size.w < 840.0
-    let bars = if separate { BAR * 2.0 } else { BAR }
+    let live = s.connection is .Live { .. }
+    let narrow = if s.transport is .Vnc { size.w < 810.0 } else { size.w < 600.0 }
+    let mac_row = s.transport is .Native(_) && live && size.w < 960.0
+    let action_row = narrow && live && (s.connection.accepts_input() || s.clipboard is .Some(_))
+    let bars = BAR + (if mac_row { BAR } else { 0.0 }) + (if action_row { BAR } else { 0.0 })
     let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - bars) }
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
         let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
-        v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_M }) { mut v =>
+        let gap = if s.transport is .Native(_) { kit.SPACE_S } else { kit.SPACE_M }
+        v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap }) { mut v =>
             v.text("title", "Desktop", label)
             let button = kit.Button { size: .Small }
             match s.connection {
@@ -48,26 +52,23 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                     let modes = kit.title_segments(["View Only", "Control"])
                     let active = if control is .ViewOnly { 0u64 } else { 1u64 }
                     let how = kit.Segmented {}
-                    if s.transport is .Vnc {
-                        kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
-                    } else {
-                        v.text("mode", "View Only", label)
-                        if !separate { s.draw_mac(p, mut v) }
-                    }
+                    kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
                     if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
-                    if control is .Granted && size.w > 660.0 {
-                        kit.button(mut v, "fit", "Fit Display", button, p, .Fit(room.w.to_u16(), room.h.to_u16()))
-                        kit.button(mut v, "send", "Send Clipboard", button, p, .Send)
-                    }
-                    if s.clipboard is .Some(_) { kit.button(mut v, "get", "Get Clipboard", button, p, .Get) }
+                    if s.transport is .Native(_) && !mac_row { s.draw_mac(p, mut v) }
+                    if !action_row { s.actions(room, p, mut v) }
                     kit.button(mut v, "details", "Connection Details", button, p, .Details)
                     kit.button(mut v, "close", "Disconnect", button, p, .Stop)
                 }
             }
         }
-        if separate {
+        if mac_row {
             v.row("native", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_S }) { mut v =>
                 s.draw_mac(p, mut v)
+            }
+        }
+        if action_row {
+            v.row("actions", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_S }) { mut v =>
+                s.actions(room, p, mut v)
             }
         }
         v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -105,4 +106,13 @@ priv fn State.draw_mac(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     v.scope("mac", { (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut v =>
         s.controls.draw(p, mut v)
     }
+}
+
+priv fn State.actions(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let button = kit.Button { size: .Small }
+    if s.connection.accepts_input() {
+        kit.button(mut v, "fit", "Fit Display", button, p, .Fit(room.w.to_u16(), room.h.to_u16()))
+        if s.transport is .Vnc { kit.button(mut v, "send", "Send Clipboard", button, p, .Send) }
+    }
+    if s.clipboard is .Some(_) { kit.button(mut v, "get", "Get Clipboard", button, p, .Get) }
 }

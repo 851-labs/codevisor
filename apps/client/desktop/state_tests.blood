@@ -63,3 +63,26 @@ test "only native sessions forward display choice and sound, keeping the confirm
     send(mut s, .Connect)
     assert s.transport is .Native(id) && id == "second"
 }
+
+test "Control Option Escape releases a held key and drag without typing Escape on the remote computer" {
+    let s = State.new()
+    let _ = s.take_requests()
+    let image = ui.ImageId.external(ui.ExternalSlot { raw: 1 })
+    send(mut s, .Picture(kit.video.Surface { image, width: 800, height: 600 }, 1))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    click(mut s, 300.0, 150.0)
+    let room = ui.Size { w: 600.0, h: 300.0 }
+    let e = ui.InputEvent {
+        kind: .Key { key: .Up, repeat: false }, x: 0.0, y: 0.0
+        mods: ui.Mods { ctrl: true, opt: true }, rect: ui.Rect.zero(), time_ns: 0
+    }
+    send(mut s, .Input(e.clone(), room))
+    let _ = s.take_requests()
+    e.kind = .Key { key: .Escape, repeat: false }
+    send(mut s, .Input(move e, room))
+    let out = s.take_requests()
+    assert out.len() == 4 && out[0] is .Key(0xff52, false)
+    assert out[1] is .Key(0xffe3, false) && out[2] is .Key(0xffe9, false)
+    assert out[3] is .Pointer(0, 400, 300)
+    assert s.connection.accepts_input()
+}
