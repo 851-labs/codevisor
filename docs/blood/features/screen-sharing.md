@@ -25,7 +25,7 @@
 - [ ] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. waits for client-mac
 - [ ] (M) Check that reopening a Mac remembers Receive Copies and requests fresh control only when I chose Control. waits for client-mac
 - [ ] (S) Check remembered display and volume choices after reopening a real Mac session. waits for client-mac
-- [ ] (M) Copy text both ways automatically when I enable Shared Clipboard. Today Receive Copies only listens for Mac changes. Keep private items out and stop on loss of control.
+- [ ] (M) Share new text automatically with a Mac in both directions. Receive Copies currently listens only. Check private items, focus and control changes. Live check waits for client-mac
 - [ ] (M) Send and get text between separate machines, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
 - [ ] (L) Copy images and formatted content as well as text up to 32 MiB, without copying local file references. Check a large transfer with a Mac. waits for client-mac
 - [ ] (M) Explain why resizing a Mac display is unavailable or refused. waits for client-mac
@@ -114,6 +114,10 @@ The test measures key send to the first changed decoded picture. The viewer meas
 Use a private VNC socket and two viewers with separate profiles. Break the socket twice during a control session. The reconnect view shows progress and the attempt number, then returns to View Only after a fresh frame. Request control on both viewers in turn. The displaced viewer offers View Here. Stop sharing on the host while the other viewer is connected. It offers Connect and stays stopped until asked. No previous picture, cursor or clipboard text should survive these transitions.
 
 The status pane follows Swift’s 24-point inset, 12-point spacing and 380-point text width. It keeps Cancel while waiting and Desktop Setup on Linux errors so a user can back out or repair the host without closing the window.
+
+On Linux, choose Control and turn on Shared Clipboard to exchange new plain text copies up to 64 KiB with the focused desktop. Sharing starts with the next copy so opening a machine never sends what was already on the clipboard. The choice is saved separately from Receive Copies on a Mac. Returning to the window takes a new baseline. Hiding the tab, losing control or reconnecting cancels the subscription. Explicit Send and Get still work separately.
+
+On two isolated X11 displays with TigerVNC we checked both directions, release, loss and return of focus, and reopening the client. A concealed selection exposed only its list of formats to the viewer. Neither the text nor a request for it crossed to the remote machine. The Linux native tests also reject transient, automatically generated, password manager and file markers. Automatic sharing stays off without a reliable clipboard change signal.
 
 For manual clipboard checks, run the viewer and the remote X11 desktop on separate disposable displays. With Control granted, copy text on the viewer and choose Send Clipboard. Read the remote CLIPBOARD selection with `xclip -selection clipboard -out`. Change it on the remote display, choose Get Clipboard and check the local selection for the new value. Use the windowed client so the test reads both real selections.
 
