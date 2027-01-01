@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { decodeRelayEnvelopes, encodeRelayEnvelopes } from "@codevisor/api"
@@ -7,6 +7,7 @@ import { jsonRequest, makeServices, startWithApp } from "@codevisor/server/src/t
 import { expect, test, vi } from "vitest"
 import { WebSocket } from "ws"
 
+import { expectPrivateFile } from "./private-file.js"
 import { parsed, shaped } from "./reading.js"
 import {
   newApp,
@@ -87,7 +88,7 @@ test("joins an account, says hello and leaves it again", async () => {
       managedBy: "app"
     })
   }, PATIENCE)
-  expect(statSync(join(data, "cloud.json")).mode & 0o777).toBe(0o600)
+  expectPrivateFile(join(data, "cloud.json"))
 
   const left = await jsonRequest(server, "/v1/cloud/disconnect", { method: "POST" })
   expect(left.status).toBe(200)

@@ -157,6 +157,13 @@ Tests must never touch the accounts, keychain or browser of the person who runs 
 | `BLOOD_SERVER_MOUNT_TABLE` | A file that stands in for the machine's list of disks        |
 | `BLOOD_SERVER_…`           | Switched on by tests that need a part that is off by default |
 
+### Windows conformance
+
+| Windows behavior                                                                                                                                                                                 | Covered in `app` by                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `POST /v1/exec` runs a command longer than 40,000 characters via a private PowerShell script, preserves Unicode output and exit status, cleans up on exit and timeout, and sends no Sentry event | `serve.test.ts` and `windows-exec.ts`                                  |
+| Cloud and provider sign-ins and edited Claude settings keep owner-only Windows access lists                                                                                                      | `cloud.test.ts`, `provider-sign-ins.test.ts` and `native-mcps.test.ts` |
+
 ### Windows agent tests
 
 Build the TypeScript process helper with `node scripts/build-windows-helpers.mjs` before running the runner kit. The TypeScript runner needs an overlapped pipe on descriptor 3, as in its normal launcher. The Blood runner uses standard input and output.

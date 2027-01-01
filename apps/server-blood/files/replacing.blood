@@ -8,13 +8,14 @@ pub fn text_unless_missing(path: str) -> Option<str> needs { std.sys.Fs } fails 
     if exists(path) { .Some(text_of(path)?) } else { .None }
 }
 
-pub fn replace_text(path: str, content: str, expected: Option<str>) -> Replacement needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { server.thrown.Thrown } {
+pub fn replace_text(path: str, content: str, expected: Option<str>) -> Replacement needs { Access, std.sys.Fs, std.sys.Random, std.os.Libc } fails { server.thrown.Thrown } {
     let known: Option<str> = try real_path(path)
     let place = known ?? path.clone()
     let temporary = join(folder_of(place), ".${unique_name()}.tmp")
     create_folders(folder_of(place))?
     defer remove_quietly(temporary)
-    write_copy(temporary, content, mode_of(place))?
+    if std.os.target() == .Windows { write_windows_staging(temporary, place, content)? }
+    else { write_copy(temporary, content, mode_of(place))? }
     if (text_unless_missing(place)?) != expected { return .ChangedMeanwhile }
     rename(temporary, place)?
     .Done
