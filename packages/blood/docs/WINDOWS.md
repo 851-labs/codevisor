@@ -1,5 +1,39 @@
 # Ten minutes on Windows 11
 
+## Hardware checklist
+
+- [ ] **Bare desktop, still open on x64 and Arm64.** Run the installed build on a fresh Windows 11
+  standard account before installing developer tools. The managed Windows Server rehearsal had a
+  management server and its own Node runtime. It cannot establish the bare desktop result.
+- [ ] Run the interactive checks below on real graphics hardware on both processors.
+
+### Clean installation
+
+Start without Codevisor, Node, the Visual C++ redistributable or separately installed Inter and
+JetBrains Mono. Keep Windows components and system fallback fonts. Use only disposable data.
+Stop and record the step if Windows asks for elevation.
+
+1. Use a fresh PowerShell session with `$env:Path = "$env:SystemRoot\System32;$env:SystemRoot"`.
+   Install per user and launch the Start shortcut from that session. Check the sidebar connects
+   without a sign-in. Open `codevisor://` and a workspace link and check the client PID stays the same.
+2. Check the running client and server executables and loaded modules. Every non-Windows dependency
+   must come from the installation. Check the full path of each Visual C++ runtime DLL, even when a
+   system copy exists. DirectWrite is a Windows DLL. Inter, Inter Italic and JetBrains Mono are
+   [embedded font bytes](../ui/linux/faces.c) that [DirectWrite opens in memory](../ui/windows/text_win.c).
+   Compare all three with the installed client image and check proportional and monospace text.
+3. Match the PID in the app's own `server-port.json` to the installed server. Check that its loopback
+   port serves `/v1/health` and that the live workspace cache appears under the app's data folder.
+   Close the app and verify its server exits. Uninstall and check that programs, generated browser
+   helpers, Start shortcut, URL handler and uninstall entry are gone and user data remains.
+
+On a managed desktop, give the app a private home, data, cache, logs, temporary directory and port.
+Pass only the environment it needs. Never use copied sign-ins or the management server's service or
+folders. Check file, registry and service activity for the app's process tree with an available trace.
+Module paths and the port check alone cannot establish that no other files or services were accessed.
+Record any missing trace as unverified.
+
+### Interactive checks
+
 Use a current x64 or Arm64 build with the matching processor. Start with `./b client --samples` in a developer shell. Leave `UI_GPU` unset. Use made-up text and an empty local folder. Have Japanese Microsoft IME and US-International ready, and two displays at different scales if available.
 
 | Minutes | Try | What to check |
