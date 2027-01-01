@@ -3,6 +3,8 @@
   import CodevisorCore
 
   final class FeedEditorView: NSTextView {
+    private static let caretMargin: CGFloat = 12
+
     weak var editor: FeedEditor?
     private var hasTakenFocus = false
 
@@ -12,14 +14,13 @@
       view.importsGraphics = false
       view.allowsUndo = true
       view.drawsBackground = false
-      view.font = .preferredFont(forTextStyle: .body)
+      view.font = FeedEditorFont.native
       view.textColor = .labelColor
       view.inlinePredictionType = .no
       view.textContainerInset = .zero
       view.textContainer?.lineFragmentPadding = 0
       view.textContainer?.widthTracksTextView = true
-      view.isVerticallyResizable = true
-      view.autoresizingMask = [.width]
+      view.isVerticallyResizable = false
       view.followTypingPreferences()
       view.editor = editor
       editor.view = view
@@ -28,7 +29,9 @@
 
     var typedText: String { string }
 
-    var caret: Int { NSMaxRange(selectedRange()) }
+    var selection: NSRange { selectedRange() }
+
+    var caret: Int { NSMaxRange(selection) }
 
     func show(_ text: String) {
       if hasMarkedText() { inputContext?.discardMarkedText() }
@@ -112,9 +115,17 @@
     }
 
     override func cancelOperation(_ sender: Any?) {
-      guard let event = NSApp.currentEvent, event.type == .keyDown else { return }
+      editor?.cancel()
+    }
 
-      _ = window?.performKeyEquivalent(with: event)
+    override func scrollToVisible(_ rect: NSRect) -> Bool {
+      super.scrollToVisible(rect.insetBy(dx: 0, dy: -Self.caretMargin))
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+      let grows = size.height > frame.height
+      super.setFrameSize(size)
+      if grows, editor?.isFocused == true { scrollRangeToVisible(selection) }
     }
 
     override func insertTab(_ sender: Any?) {
@@ -126,7 +137,7 @@
     }
 
     private func resized() {
-      enclosingScrollView?.invalidateIntrinsicContentSize()
+      invalidateIntrinsicContentSize()
     }
 
     private func followTypingPreferences() {

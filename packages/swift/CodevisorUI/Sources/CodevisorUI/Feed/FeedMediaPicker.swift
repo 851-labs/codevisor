@@ -19,8 +19,6 @@ struct FeedMediaPicker: View {
   @ViewBuilder private var picker: some View {
     #if os(macOS)
       Button("Add Photo or Video", systemImage: "photo") { isPresented = true }
-        .labelStyle(.iconOnly)
-        .buttonBorderShape(.circle)
         .help("Add Photo or Video")
         .fileImporter(
           isPresented: $isPresented, allowedContentTypes: [.image, .movie], allowsMultipleSelection: true
@@ -30,11 +28,7 @@ struct FeedMediaPicker: View {
     #else
       PhotosPicker(selection: $picked, maxSelectionCount: draft.mediaLeft, matching: .any(of: [.images, .videos])) {
         Label("Add Photo or Video", systemImage: "photo")
-          .labelStyle(.iconOnly)
       }
-      .buttonStyle(.glass)
-      .buttonBorderShape(.circle)
-      .controlSize(.large)
       .onChange(of: picked) { _, items in
         picked = []
         for item in items { attach(item) }

@@ -7,15 +7,14 @@ struct FeedAnsweredPost: View {
   let post: ServerFeedPost
 
   var body: some View {
-    HStack(alignment: .top, spacing: FeedLayout.gutter) {
+    HStack(alignment: .top, spacing: FeedLayout.composeGutter) {
       VStack(spacing: 4) {
-        FeedAvatar(person: post.author, size: FeedLayout.avatarSize)
+        FeedAvatar(person: post.author, size: FeedLayout.composeAvatarSize)
         FeedThreadLine()
       }
       VStack(alignment: .leading, spacing: 2) {
         FeedPostHeader(post: post)
         Text(summary)
-          .foregroundStyle(.secondary)
           .lineLimit(Self.shownLines)
       }
       .padding(.bottom, 14)

@@ -47,7 +47,7 @@ public struct FeedTimelineView: View {
       FeedComposeButton(
         title: "New Post", systemImage: "square.and.pencil", isShown: !threads.isEmpty, compose: startPost)
     )
-    .sheet(item: $composing) { FeedComposeSheet(draft: $0, posted: posted) }
+    .feedComposer($composing, posted: posted)
     .refreshable { await feed.refresh() }
     .task { await feed.activate() }
     .onChange(of: FeedReading(unreadCount: feed.unreadCount, isCurrent: isCurrent), initial: true) { before, now in

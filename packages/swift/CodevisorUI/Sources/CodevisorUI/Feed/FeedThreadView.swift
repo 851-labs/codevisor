@@ -34,7 +34,7 @@ public struct FeedThreadView: View {
         if let thread { reply(to: thread.root) }
       }
     )
-    .sheet(item: $composing) { FeedComposeSheet(draft: $0, posted: showLatest) }
+    .feedComposer($composing, posted: showLatest)
     .task(id: target) { await feed.reloadThread(target.rootId) }
     .onChange(of: isEnabled ? thread?.newsAt : nil, initial: true) {
       if isEnabled, let thread { feed.markSeen(thread) }

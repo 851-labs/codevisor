@@ -12,6 +12,7 @@
   final class FeedComposerFixture {
     let environment: AppEnvironment
     let draft: FeedDraft
+    let feedEditor: FeedEditor
     private let window = FeedComposerWindow(
       contentRect: NSRect(x: 0, y: 0, width: 520, height: 300), styleMask: .titled, backing: .buffered, defer: false)
 
@@ -28,9 +29,10 @@
       await environment.feed.loadPeople()
       draft = environment.feed.draft()
       draft.text = text
+      feedEditor = FeedEditor(draft: draft)
       window.isReleasedWhenClosed = false
       window.contentView = NSHostingView(
-        rootView: FeedComposer(draft: draft, prompt: "Post an update", post: {}).environment(environment))
+        rootView: FeedComposer(editor: feedEditor, prompt: "Post an update").environment(environment))
       update()
       await window.waitForEditor()
       update()
@@ -45,6 +47,8 @@
     }
 
     func pressTab() throws { try press("\t", keyCode: 48) }
+
+    func pressEscape() throws { try press("\u{1B}", keyCode: 53) }
 
     func update() { window.contentView?.layoutSubtreeIfNeeded() }
 
