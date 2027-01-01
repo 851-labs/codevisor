@@ -52,6 +52,49 @@ describe("loadAgentSession", () => {
     expect(closed).toEqual(["first"])
   })
 
+  it("keeps the chosen mode when an exited harness process is replaced", async () => {
+    const modes = {
+      availableModes: [
+        { id: "read-only", name: "Read-only" },
+        { id: "full-access", name: "Full access" }
+      ],
+      currentModeId: "full-access"
+    }
+    const applied: Array<string> = []
+    const processes = [handleThatExits([], "first"), handleThatExits([], "second")]
+    let loads = 0
+    const provider: AgentProvider = {
+      id: "claude",
+      readiness: () => ({ state: "ready" }),
+      createSession: () => Effect.die("unused"),
+      loadSession: (_definition, sessionId, _cwd, emit) =>
+        Effect.sync(() => {
+          const number = ++loads
+          const setMode = (modeId: string) =>
+            Effect.promise(async () => {
+              applied.push(`${number} ${modeId}`)
+              await emit({ kind: "session.updated", payload: { modeId }, subjectId: sessionId })
+            })
+          return {
+            handle: { ...processes[number - 1]!.handle, setMode },
+            sessionId,
+            metadata: { configOptions: [], sessionId, modes }
+          }
+        })
+    }
+    const runtime = makeAgentRuntime({ env: { PATH: "/bin" }, providers: { claude: provider } })
+    const load = () =>
+      Effect.runPromise(runtime.loadAgentSession("claude-code", "agent-1", "/tmp/modes", () => {}))
+
+    await load()
+    await Effect.runPromise(runtime.setMode("agent-1", "read-only"))
+    processes[0]!.exit()
+    const replaced = await load()
+
+    expect(applied).toEqual(["1 read-only", "2 read-only"])
+    expect(replaced.modes?.currentModeId).toBe("read-only")
+  })
+
   it("runs a loaded session on one account, names it on usage-limit stops, and moves it when the account changes", async () => {
     const closed: Array<string> = []
     const emits: Array<RuntimeEmit> = []

@@ -298,12 +298,14 @@ describe("CodexProvider", () => {
     expect(client.closed).toBe(true)
   })
 
-  it("cancels the pending prompt and reports the error when the app-server exits", async () => {
+  it("cancels the pending prompt, reports the error and asks for a new process when the app-server exits", async () => {
     const { client, created, events } = await setup()
     const turnRequested = client.nextRequest("turn/start")
     const prompt = run(created!.handle.prompt("hello"))
     await turnRequested
+    expect(created!.handle.exited?.()).toBe(false)
     client.exit(new Error("codex app-server exited with code 1"))
+    expect(created!.handle.exited?.()).toBe(true)
     await expect(prompt).resolves.toMatchObject({ stopReason: "cancelled" })
     expect(events.at(-1)).toEqual({
       kind: "session.error",
