@@ -155,3 +155,29 @@ test "find opens a matching message past the preview and highlights the full tex
         assert d.page.state.transcript.highlight is .Match(h) && h.lo > 5 && h.hi == h.lo + 6
     }
 }
+
+test "find reaches an older page with no local matches and keeps its count through wrap" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let first = client.chats.Prompt { id: "latest", text: std.text.repeat("A newer message.\n", 120) }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(first)], has_earlier: true }))
+        d.advance_ms(1000)
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("without its tone")
+        let machine = client.workspaces.MachineId { text: "laptop" }
+        let .Some(m) = d.page.state.ask_find(.Some(machine)) else { return assert false }
+        d.send_msg(m)
+        for a in move client.find.Search.take_events() { d.send_msg(.Found(move a)) }
+        assert d.page.state.search is .Open(r) && r.phase is .Paging(_, 0, _) && r.history.count() == 16
+        turn(mut d)
+        answers(mut d)
+        assert d.page.state.known.items.len() == 17
+        assert d.page.state.search is .Open(r) && r.hits.len() == 16
+        assert d.page.state.search is .Open(r) && r.phase is .Ready
+        assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 16, count: 16 }
+        d.key(.Enter)
+        assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 1, count: 16 }
+        assert d.page.state.transcript.highlight is .Match(h) && h.id == message_row_id("older 0", "0")
+    }
+}

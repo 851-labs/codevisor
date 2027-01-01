@@ -76,7 +76,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
         }
         .ReachedFirst { height } => if s.known.has_earlier {
-            if s.earlier == .Resting && !(s.original is .Loading(_, _)) { s.asks.push(.LoadEarlier) }
+            if !(s.search is .Open(r) && r.phase is .Paging(_, _, _)) { s.request_earlier() }
             s.earlier = .Asked { height }
         }
         .LeftFirst => s.earlier = .Resting
@@ -230,4 +230,11 @@ priv fn State.advance_plan(mut s: State) {
 priv fn bot_question(request: Option<client.chats.Request>) -> Option<client.chats.Request> {
     if request is .Some(.Question(q)) { return .Some(.Question(q.clone())) }
     .None
+}
+
+/// Reaching the first row and finding a match can both request the same page in one frame.
+fn State.request_earlier(mut s: State) {
+    if s.earlier == .Resting && !(s.original is .Loading(_, _)) && !s.asks.any({ a => a is .LoadEarlier }) {
+        s.asks.push(.LoadEarlier)
+    }
 }

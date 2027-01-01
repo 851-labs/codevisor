@@ -1,9 +1,6 @@
 /// A chat in each made-up workspace. What is sent gets an answer, which comes a few words at a time.
 namespace client.samples
 
-/// One older page shared by the chat and Find mocks.
-const EARLIER_ITEMS: u64 = 16
-
 pub layer Chats: client.chats.Chats, SandboxPrompts {
     let desk: std.sync.Mutex<ChatDesk> = std.sync.Mutex.new(ChatDesk {})
     fn seed(chat: str, text: str) {
@@ -129,7 +126,7 @@ priv fn Answer.words(a: Answer) -> client.chats.Turn {
 fn prompt(id: str, text: str) -> client.chats.Item {
     .Prompt(client.chats.Prompt { id: id.clone(), text: text.clone() })
 }
-priv fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> client.chats.Item {
+fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> client.chats.Item {
     let all: Vec<client.chats.Part> = []
     for i in 0..messages.len() {
         all.push(.Said(client.chats.Message { id: "$i", text: messages[i].clone() }))
@@ -198,41 +195,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     }
     move chat
 }
-/// More than most chats ever get.
-priv const LONG_CHAT_TURNS: u64 = 200
-/// A chat after a long day, for ./b speed.
-pub fn long_chat(turns: u64) -> client.chats.Chat {
-    let items: Vec<client.chats.Item> = []
-    for i in 0..turns {
-        items.push(prompt("ask $i", "Step $i: does search find the variants too?"))
-        items.push(turn("turn $i", [if i % 2 == 0 { TONES.clone() } else { SEARCH.clone() }], .Ended { seconds: 30 + i }))
-    }
-    client.chats.Chat { items: move items, has_earlier: true }
-}
 
-priv const TONES: str = """
-Every hand and face now has its five tones. Press and hold an emoji to choose one, and the picker uses it from then on.
-
-- `tones.ts` has the modifiers, and knows which emoji take one.
-- The choice is kept in `settings.json`, for each person.
-
-```ts
-export function withTone(emoji: string, tone: Tone): string {
-  if (tone === "none" || !takesTone(emoji)) return emoji
-  return emoji + MODIFIERS[tone]
-}
-```
-
-Couples with two tones aren’t in yet, because they need a second choice.
-"""
-const SEARCH: str = """
-Yes. Search looks at the emoji without its tone, so **wave** finds 👋 and all of its variants as one result.
-
-| Search | Finds |
-| --- | --- |
-| wave | 👋 in your tone |
-| dark wave | 👋🏿 |
-"""
 priv const ANSWER: str = """
 Good idea. I looked at what is there, and this is the shortest way:
 
