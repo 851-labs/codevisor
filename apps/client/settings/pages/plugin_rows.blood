@@ -189,24 +189,29 @@ priv fn server_page(
     page_of(move sections)
 }
 
-priv fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> client.settings.rows.Page<Msg> {
-    let group = plug_section("Browse Plugins", [
-        client.settings.rows.Row.field("query", "Search", query, Msg.Plugin(.Field(.Search)))
-    ])
+fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> client.settings.rows.Page<Msg> {
+    let group = client.settings.rows.Section.new<Msg>("", [])
+    group.layout = .Catalog(query.clone())
     let needle = std.text.lower(std.text.trim(query))
     for item in items {
         let words = std.text.lower("${item.name} ${item.publisher} ${item.description}")
         if !std.text.contains(words, needle) { continue }
-        let status: client.settings.rows.Status = if p.servers.any({ s => s.catalog_id == .Some(item.id.clone()) }) {
-            .Done("Installed")
-        } else { .Quiet }
+        let action: PluginAction = if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
+            .Open(server.id.clone())
+        } else { .Inspect(item.id.clone()) }
+        let label = if action is .Open(_) { "Open" } else { "Add" }
         group.rows.push(client.settings.rows.Row.open(
-            "entry-${item.id}", item.name, status, Msg.Plugin(.Inspect(item.id.clone()))
-        ).about(item.description))
+            "entry-${item.id}", item.name, .Words(label), Msg.Plugin(move action)
+        ))
     }
-    if group.rows.len() == 1 {
-        let title = if items.is_empty() { "No plugins available" } else { "No matching plugins" }
-        group.rows.push(client.settings.rows.Row.value<Msg>("empty", title, ""))
+    if group.rows.is_empty() {
+        if items.is_empty() {
+            group.title = "No plugins available"
+            group.buttons = [plug_button("Try Again", .Ask(.Catalog))]
+        } else {
+            group.title = "No matching plugins"
+            group.buttons = [plug_button("Clear Search", .Set(.Search, ""))]
+        }
     }
     page_of([group])
 }

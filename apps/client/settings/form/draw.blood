@@ -7,7 +7,7 @@ pub fn State.draw<M: std.Clone + std.Storable>(
     group_gap: f32 = kit.FORM_GAP
 ) {
     let root = v.scope_id().child("page")
-    s.follow_keyboard(page, root, mut v)
+    s.follow_keyboard(page, root, size.w, mut v)
     s.tell_arrival(page, root, mut v)
     v.col("page", ui.Box {}) { mut v =>
         // One comes or goes when somebody uses a control under it, which mustn’t jump away then.
@@ -110,7 +110,9 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
     if !section.title.is_empty() { v.describe_name(section.title) }
     draw_section_title(section, p, mut v)
     let is_off = !section.off_reason.is_empty()
-    if !section.rows.is_empty() {
+    if section.layout is .Catalog(_) && !section.rows.is_empty() {
+        draw_catalog(section, w, p, mut v)
+    } else if !section.rows.is_empty() {
         kit.form_group(mut v, "group", "", section.note, w, p) { mut v =>
             for i in 0..section.rows.len() {
                 let place = RowPlace { is_first: i == 0, is_enabled: !is_off && !section.rows[i].is_off(), w }
@@ -147,4 +149,59 @@ priv fn draw_section_title<M, Msg>(section: client.settings.rows.Section<M>, p: 
     if section.off_reason.is_empty() { return }
     let ink = ui.Style { font: p.font(.Body), color: .Some(p.secondary), pad: ui.Insets { bottom: kit.SPACE_S, ..pad } }
     v.text_box("off", section.off_reason, .Fill, .Hug, v.style(ink))
+}
+
+priv const TILE_GAP: f32 = 24.0
+fn catalog_columns(w: f32) -> u64 {
+    std.num.max(1, ((w + TILE_GAP) / (240.0 + TILE_GAP)).floor().to_u64())
+}
+priv fn draw_catalog<M: std.Clone + std.Storable>(
+    section: client.settings.rows.Section<M>, w: f32, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let columns = catalog_columns(w)
+    let width = (w + TILE_GAP) / columns.to_f32() - TILE_GAP
+    let count = section.rows.len()
+    v.col("grid", ui.Box {}) { mut v =>
+        for i in 0..((count + columns - 1) / columns) {
+            v.row("line $i", ui.Box { gap: TILE_GAP }) { mut v =>
+                for j in (i * columns)..std.num.min(count, (i + 1) * columns) {
+                    let r = section.rows[j]
+                    let .Open { status: .Words(action), msg } = r.control else { continue }
+                    let state = kit.ControlState { is_enabled: section.off_reason.is_empty() && !r.is_off() }
+                    let box = ui.Box { w: .Fixed(width), h: .Fixed(48.0), gap: 12.0, align: .Center }
+                    v.row(r.id, box) { mut v =>
+                        let id = kit.hit_id(v.scope_id().child("name"))
+                        let look = ui.Style { radius: p.metrics.radii.group, focus_for: id }
+                        if state.is_enabled && v.is_hovered(id) {
+                            look.bg = .Some(p.ink(if v.is_pressed(id) { 0.1 } else { 0.04 }))
+                        }
+                        v.stack("name", ui.Box { h: .Fill, style: v.style(look) }) { mut v =>
+                            v.row("content", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                                let icon = ui.Style { bg: .Some(p.ink(0.07)), radius: p.metrics.radii.group }
+                                v.col("icon", ui.Box {
+                                    w: .Fixed(36.0), h: .Fixed(36.0), justify: .Center, style: v.style(icon)
+                                }) { mut v =>
+                                    let ink = ui.Style { font: p.centered(.Title3), color: .Some(p.secondary) }
+                                    v.text_box("letters", kit.initials(r.title), .Fill, .Hug, v.style(ink))
+                                }
+                                let ink = ui.Style { font: p.font(.Body), color: .Some(p.label) }
+                                v.text_box("title", r.title, .Fill, .Hug, v.style(ink))
+                            }
+                            v.decorative()
+                            kit.hit_area(mut v, r.title, state, Msg.Send(msg.clone(), .Press))
+                            v.describe_help(r.title, action)
+                        }
+                        let button = kit.Button { state, accessibility_label: "$action ${r.title}" }
+                        kit.button(mut v, "action", action, button, p, Msg.Send(msg.clone(), .Press))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "catalog columns reserve the full gap at the two tile boundary" {
+    assert catalog_columns(503.0) == 1
+    assert catalog_columns(504.0) == 2
+    assert catalog_columns(675.0) == 2
 }

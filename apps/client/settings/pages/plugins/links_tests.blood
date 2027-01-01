@@ -54,3 +54,25 @@ test "account setup after install snapshots restored accounts before direct OAut
     p.learn(.Answer(client.workspaces.PluginEvent { id: next, answer: .Ok(.Accounts(list)) }))
     assert p.task is .Queued(.SignIn("scratch", .Add(before, _))) && before == ["restored"]
 }
+
+test "the catalog opens installed servers directly and clears an empty search without refetching" {
+    let item = api.PluginCatalogEntry {
+        id: "notes", name: "Notes", description: "Write a page", publisher: "Library", version: "1"
+        source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
+        capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
+    }
+    let p = Plugins.new()
+    let list: Vec<api.PluginCatalogEntry> = [item]
+    let page = catalog(p, " LIBrary ", list)
+    assert page.row("entry-notes") is .Some(r) && r.control is .Open { msg: .Plugin(.Inspect("notes")), .. }
+    let server = custom_server()
+    server.catalog_id = .Some("notes")
+    p.servers = [server]
+    let installed = catalog(p, "page", list)
+    assert installed.row("entry-notes") is .Some(r) && r.control is .Open { msg: .Plugin(.Open("scratch")), .. }
+    let empty = catalog(p, "missing", list)
+    assert empty.body is .Sections(all) && all[0].rows.is_empty() && all[0].buttons[0].title == "Clear Search"
+    p.screen = .Catalog("missing", list)
+    p.on(.Set(.Search, ""))
+    assert p.screen is .Catalog("", entries) && entries.len() == 1
+}

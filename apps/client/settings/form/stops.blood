@@ -15,11 +15,11 @@ enum StopTakes {
 
 /// The keys of the page, while one of its controls has the keyboard. What was typed is saved once it left the field.
 fn State.follow_keyboard<M>(
-    s: State, page: client.settings.rows.Page<M>, root: ui.Id, mut v: ui.View<Msg<M>>
+    s: State, page: client.settings.rows.Page<M>, root: ui.Id, w: f32, mut v: ui.View<Msg<M>>
 ) {
     let has_keys = v.focus_within(root)
     if !has_keys && !s.is_typing() { return }
-    let all = s.stops(page, root)
+    let all = s.stops(page, root, w)
     let focus = v.focused_id()
     for d in s.drafts {
         if !(d.stage is .Typing) { continue }
@@ -55,7 +55,7 @@ fn row_id(sections: ui.Id, section: u64, row: str) -> ui.Id {
     sections.child("section $section").child("group").child("rows").child(row)
 }
 /// Every control of the page that can have the keyboard, from top to bottom.
-priv fn State.stops<M>(s: State, page: client.settings.rows.Page<M>, root: ui.Id) -> Vec<Stop> {
+priv fn State.stops<M>(s: State, page: client.settings.rows.Page<M>, root: ui.Id, w: f32) -> Vec<Stop> {
     let out: Vec<Stop> = []
     let line: u64 = 0
     let notices = notices_id(page, root)
@@ -67,7 +67,21 @@ priv fn State.stops<M>(s: State, page: client.settings.rows.Page<M>, root: ui.Id
     let sections = root.child("sections")
     for i in 0..all.len() {
         if !all[i].off_reason.is_empty() { continue }
-        for r in all[i].rows { s.add_row_stops(r, row_id(sections, i, r.id), mut line, mut out) }
+        if all[i].layout is .Catalog(_) {
+            let columns = catalog_columns(w)
+            let group = sections.child("section $i").child("grid")
+            for j in 0..all[i].rows.len() {
+                if j % columns == 0 { line += 1 }
+                let r = all[i].rows[j]
+                let at = group.child("line ${j / columns}").child(r.id)
+                if !r.is_off() {
+                    out.push(Stop { id: kit.hit_id(at.child("name")), line })
+                    out.push(Stop { id: kit.hit_id(at.child("action")), line })
+                }
+            }
+        } else {
+            for r in all[i].rows { s.add_row_stops(r, row_id(sections, i, r.id), mut line, mut out) }
+        }
         line += 1
         for k in 0..all[i].buttons.len() {
             if !all[i].buttons[k].is_enabled { continue }

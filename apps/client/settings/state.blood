@@ -113,7 +113,14 @@ priv fn State.find_again(mut s: State, known: pages.Known) {
 }
 pub fn State.is_at(s: State, place: places.Place) -> bool { !(s.search is .Found { .. }) && s.place == place }
 /// Whether there is a page before this one, with -1, or after it, with 1.
+fn State.catalog_query(s: State) -> Option<view str> {
+    if s.place is .Plugins && s.page.body is .Sections(all) && !all.is_empty() {
+        if all[0].layout is .Catalog(query) { return .Some(query) }
+    }
+    .None
+}
 pub fn State.can_go(s: State, step: i32) -> bool {
+    if s.catalog_query() is .Some(_) { return step < 0 }
     if step < 0 { !s.history.back.is_empty() || s.place.parent() is .Some(_) } else { !s.history.forward.is_empty() }
 }
 pub fn State.title(s: State) -> str { s.title.clone() }
