@@ -175,7 +175,8 @@ priv fn State.on_content(
         .Some(.Becomes { title, content }) => {
             s.tabs[i].lifetime = .Permanent
             if content is .File { path } && !path.ends_with("/") && s.reuse_editor(i, j, path) {
-                return .Some(.WentIn)
+                s.go_to_pane(s.selected, s.tabs[s.selected].panes.focused(), mut cmds)
+                return .None
             }
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
