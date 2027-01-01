@@ -1,0 +1,63 @@
+namespace server.managed
+
+enum Watch { Idle, Unserved { listeners: u64 }, Watching { listeners: u64 }, Retiring }
+
+fn Watch.join(mut watch: Watch) -> bool {
+    match watch {
+        .Idle => watch = .Watching { listeners: 1 },
+        .Unserved { listeners } => watch = .Watching { listeners: listeners + 1 },
+        .Watching { listeners } => {
+            watch = .Watching { listeners: listeners + 1 }
+            return false
+        },
+        .Retiring => {
+            watch = .Watching { listeners: 1 }
+            return false
+        },
+    }
+    true
+}
+
+fn Watch.leave(mut watch: Watch) {
+    watch = match watch {
+        .Idle => .Idle,
+        .Retiring => .Retiring,
+        .Unserved { listeners } => if listeners <= 1 { .Idle } else { .Unserved { listeners: listeners - 1 } },
+        .Watching { listeners } => if listeners <= 1 { .Retiring } else { .Watching { listeners: listeners - 1 } },
+    }
+}
+
+fn Watch.check(mut watch: Watch) -> bool {
+    if watch is .Retiring { watch = .Idle }
+    watch is .Watching { .. }
+}
+
+fn Watch.refused(mut watch: Watch) {
+    match watch {
+        .Watching { listeners } => watch = .Unserved { listeners },
+        .Retiring => watch = .Idle,
+        .Idle | .Unserved { .. } => {},
+    }
+}
+
+test "a rejected navigator can be retried without losing earlier subscribers" {
+    let watch: Watch = .Idle
+    assert watch.join()
+    assert !watch.join()
+    watch.refused()
+    watch.leave()
+    assert watch.join()
+    watch.leave()
+    assert watch.check()
+    watch.leave()
+    assert !watch.check()
+    assert watch.join()
+}
+
+test "a navigator that has not exited can be reused by the next listener" {
+    let watch: Watch = .Idle
+    assert watch.join()
+    watch.leave()
+    assert !watch.join()
+    assert watch.check()
+}

@@ -60,3 +60,19 @@ Shutdown stops waiting. Command draining and lost-turn settlement are separate f
 | Holding  | Pause fails          | Open. Return deferred commands for resubmission in order |
 | Open     | Resume               | Return an empty batch                                    |
 | Holding  | Repeated hold        | Preserve the queue                                       |
+
+## Navigation listeners
+
+| From                 | Event                  | To and effect                                      |
+| -------------------- | ---------------------- | -------------------------------------------------- |
+| Idle or Unserved     | Join                   | Watching. Count listener and request one navigator |
+| Watching             | Join                   | Watching. Increment subscribers                    |
+| Watching or Unserved | Nonfinal leave         | Same state with one fewer subscriber               |
+| Watching             | Last leave             | Retiring. Existing worker still owns the claim     |
+| Retiring             | Join before next check | Watching. Reuse the worker                         |
+| Retiring             | Worker checks          | Idle. Exit                                         |
+| Watching             | Worker checks          | Continue                                           |
+| Watching             | Launch refused         | Unserved with all current listeners                |
+| Unserved             | Last leave             | Idle                                               |
+| Retiring             | Launch refused         | Idle                                               |
+| Idle or Retiring     | Extra leave            | No change                                          |

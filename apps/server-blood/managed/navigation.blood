@@ -4,7 +4,7 @@ pub linear struct Navigation { priv state: std.sync.Shared<std.sync.Mutex<Shown>
 
 pub struct Look { pub snapshot: Option<server.values.Value>, pub rounds: u64, pub failures: u64 }
 
-priv struct Shown { look: Look, text: str, read_ns: u64, is_dirty: bool, is_kept: bool, listeners: u64 }
+priv struct Shown { look: Look, text: str, read_ns: u64, is_dirty: bool, watch: Watch }
 
 priv linear struct Navigator { app: server.app.App }
 
@@ -16,7 +16,7 @@ priv const CHANGED_MS: u64 = 750
 priv const NS_PER_MS: u64 = 1000000
 priv const WATCH_MS: i64 = 25
 
-pub fn Navigation.new() -> Navigation { Navigation { state: std.sync.Shared.new_mutex(Shown { look: Look { snapshot: .None, rounds: 0, failures: 0 }, text: "", read_ns: 0, is_dirty: false, is_kept: false, listeners: 0 }) } }
+pub fn Navigation.new() -> Navigation { Navigation { state: std.sync.Shared.new_mutex(Shown { look: Look { snapshot: .None, rounds: 0, failures: 0 }, text: "", read_ns: 0, is_dirty: false, watch: .Idle }) } }
 
 pub fn Navigation.share(navigation: Navigation) -> Navigation { Navigation { state: navigation.state.share() } }
 
@@ -51,19 +51,17 @@ pub fn listen_to_navigation(app: server.app.App) needs { server.app.AppHost } {
     app.crew.keep(std.sys.Thread.spawn<Navigator, ()>(move navigator, std.sys.Thread.Options {}, |move navigator| {
         navigator.run()
         Navigator.end(move navigator)
-    }), { move refused => Navigator.end(move refused) })
-}
-
-pub fn Navigation.stop_listening(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.listeners = shown.listeners.saturating_sub(1) }) }
-
-priv fn Navigation.add_listener(navigation: Navigation) -> bool {
-    navigation.state.with_mutex({ mut shown =>
-        shown.listeners += 1
-        let needs_navigator = !shown.is_kept
-        shown.is_kept = true
-        needs_navigator
+    }), { move refused =>
+        refused.app.managed.navigation.lost_worker()
+        Navigator.end(move refused)
     })
 }
+
+pub fn Navigation.stop_listening(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.watch.leave() }) }
+
+priv fn Navigation.add_listener(navigation: Navigation) -> bool { navigation.state.with_mutex({ mut shown => shown.watch.join() }) }
+
+priv fn Navigation.lost_worker(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.watch.refused() }) }
 
 priv fn Navigation.read_since(navigation: Navigation, joined: u64) -> Option<server.values.Value> {
     navigation.state.with_mutex({ mut shown => if !shown.is_dirty && shown.read_ns >= joined { shown.look.snapshot.clone() } else { Option<server.values.Value>.None } })
@@ -107,13 +105,7 @@ priv fn Navigator.run(navigator: Navigator) needs { server.app.AppHost } {
     }
 }
 
-priv fn Navigation.goes_on(navigation: Navigation) -> bool {
-    navigation.state.with_mutex({ mut shown =>
-        if shown.listeners > 0 { return true }
-        shown.is_kept = false
-        false
-    })
-}
+priv fn Navigation.goes_on(navigation: Navigation) -> bool { navigation.state.with_mutex({ mut shown => shown.watch.check() }) }
 
 priv fn Navigation.pause_ms(navigation: Navigation) -> u64 {
     navigation.state.with_mutex({ mut shown =>
