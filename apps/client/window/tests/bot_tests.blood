@@ -263,3 +263,35 @@ test "bot alerts focus the requested conversation and agent across sidebar chang
         }
     }
 }
+
+test "reduce motion keeps a visible working bot still without hiding its activity" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.scene.prefer(.Reduced)
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.click("Scout, Unread All checks passed.")
+        deliver_bots(mut d)
+        assert d.shows("Pixel, Working…")
+        assert !d.scene.wants_frame_now()
+    }
+}
+
+test "a renamed bot keeps its split and its title follows the bot" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.click("Message")
+        press(mut d, .SplitRight)
+        deliver_bots(mut d)
+        assert d.shows("Pane header, Pixel") && d.shows("Terminal")
+        d.send_msg(.Bots(.Editor(.Begin(.Edit))))
+        deliver_bots(mut d)
+        d.send_msg(.Bots(.Editor(.Name("Beacon"))))
+        d.click("Save")
+        deliver_bots(mut d)
+        assert d.shows("Pane header, Beacon") && !d.shows("Pane header, Pixel")
+        assert d.shows("Terminal")
+    }
+}

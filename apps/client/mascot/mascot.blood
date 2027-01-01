@@ -2,9 +2,9 @@
 namespace client.mascot
 
 /// Positions in a 100 point square, scaled before the engine tessellates the strokes.
-@derive(Copy) priv struct Pose { scale: f32, rise: f32, glance: f32 }
+@derive(Copy) priv struct Pose { x: f32, y: f32, scale: f32, rise: f32, glance: f32 }
 priv fn Pose.at(a: Pose, x: f32, y: f32) -> ui.canvas.Pt {
-    ui.canvas.Pt.new(x * a.scale, (y - a.rise) * a.scale)
+    ui.canvas.Pt.new(a.x + x * a.scale, a.y + (y - a.rise) * a.scale)
 }
 priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f32, width: f32, ink: ui.Color) {
     c.line(a.at(x, y), a.at(ex, ey), ui.canvas.StrokeStyle { width: width * a.scale, ink, caps: ui.CAP_ROUND })
@@ -16,14 +16,22 @@ priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f3
     /// The same, for somebody who wants nothing to move.
     StillWorking
 }
+@derive(Copy) pub enum Framing { Body, Portrait }
 /// In a square of `side`.
-pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity = .Idle) {
+pub fn draw<Msg>(
+    mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity = .Idle, framing: Framing = .Body
+) {
     let moving = activity is .Working
     let asleep = activity is .Asleep
     if moving { v.keep_moving() }
     v.canvas("mascot", ui.Size { w: side, h: side }) { mut c, t =>
         let wave = if moving { std.f32.sin(t.cycle_ms(1600) * 6.283185) } else { 0.0 }
-        let a = Pose { scale: side / 100.0, rise: wave * 2.0, glance: wave * 3.0 }
+        // BotMascotAvatar centers a 1.32x drawing and drops it by 12% of the viewport.
+        let (x, y, size) = match framing {
+            .Body => (0.0f32, 0.0f32, side)
+            .Portrait => (-side * 0.16, -side * 0.04, side * 1.32)
+        }
+        let a = Pose { x, y, scale: size / 100.0, rise: wave * 2.0, glance: wave * 3.0 }
         let (color, border) = palette(b.color)
         let ink = ui.Color.from_rgb(border, 1.0)
         let base = ui.Color.from_rgb(bottom(b.color), 1.0)

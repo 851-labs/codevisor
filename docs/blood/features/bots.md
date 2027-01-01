@@ -27,7 +27,6 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) See a request for input, an approval or a failure as it arrives, and a still working face with reduced motion.
 - [ ] (M) Retry a failed turn without sending the same request twice.
 - [ ] (S) See the bot’s face and name in the toolbar when the sidebar is hidden, with the same spacing and shadow as on Mac.
 - [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
@@ -35,8 +34,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 - [ ] (M) Rename my bot even when its harness is offline and keep my edits if saving fails.
 - [ ] (M) Choose whether to move my agents when I fork a bot.
 - [ ] (S) See what deleting a bot loses, including unpushed work, and recover if deletion fails.
-- [ ] (M) Split, move and resize my bot chat and get my layout back after opening a thread or agent.
-- [ ] (M) Inspect a hosted agent while its project loads and return safely if the agent disappears or is archived.
+- [ ] (M) Inspect a hosted agent while its project loads and return to the same split when it closes, disappears or is archived.
 - [ ] (M) Open Full Transcript in a separate window and see when history is unavailable.
 - [ ] (M) Attach an existing Git project, create or clone one and remove the last project. Explain blocked removals and incompatible folders.
 - [ ] (L) Use bots on another machine, keep cached bots while offline and catch up on changes when it reconnects.
@@ -47,7 +45,9 @@ On Linux a scratch server exercised creating a bot without projects, saving mode
 
 Dragging a bot between groups persisted after restart. The server returned the selected face, hat, glasses and colors after a save, and the accessories were gone after choosing None. Cancel restored the earlier selections. A reply with a picture loaded a thumbnail and opened the window’s Preview. A refresh after 52 messages caught up across a missing page while keeping the older cached rows. Refused moves and retrying failed saves still need fault testing.
 
-Swift comparisons cover the list, conversation, thread, New Bot, Edit Bot and Edit Mascot in both appearances. The sample model catalog differs by harness. The shared chat controls, accessory shapes and sheet spacing still differ. The 2× Linux pictures check the body against light and dark backgrounds. A working bot moves only while visible and with motion enabled.
+On a scratch server, requests for input and approval and a failed turn each changed the sidebar as the events arrived. With reduced motion, two captures of a working face were identical. Resizing a split, entering a thread and returning preserved the divider position. Moving the second pane kept the chat open. Renaming the bot updated its pane title without losing the draft or the neighboring tab. The hosted agent case has only run in tests.
+
+Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot and Edit Mascot in both appearances. The plain name field keeps a keyboard ring so Tab always shows which control is active. The sample model catalog differs by harness. The shared chat controls, accessory shapes and sheet spacing still differ. The 2× Linux pictures check the body against light and dark backgrounds. A working bot moves only while visible and with motion enabled.
 
 ## Swift references
 

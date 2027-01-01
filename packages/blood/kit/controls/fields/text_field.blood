@@ -70,7 +70,7 @@ pub fn text_field<Msg>(
     v.stack(
         key,
         ui.Box {
-            w: .Fixed(o.w), h: .Fixed(h), style: o.ring(mut v, id, p)
+            w: .Fixed(o.w), h: .Fixed(h), style: field_ring(mut v, id, p)
         }
     ) { mut v =>
         o.box(mut v, f, h, p)
@@ -110,7 +110,7 @@ pub fn text_field_with_state<Msg>(
     let id = field_id(v.scope_id().child(key))
     let f = interaction(mut v, id, o.state, p)
     let h = o.height(p)
-    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: o.ring(mut v, id, p) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: field_ring(mut v, id, p) }) { mut v =>
         o.box(mut v, f, h, p)
         let st = o.text_style(mut v, field.value.is_empty(), p)
         v.text_field("field", o.prompt, field, ui.FieldSpec { w: o.reach(), h: .Fill, style: st }) { move c =>
@@ -139,9 +139,8 @@ fn TextField.insets(o: TextField, p: Palette) -> ui.Insets {
 @budget(max_heap_allocs: 0)
 priv fn TextField.alignment(o: TextField) -> Option<ui.TextAlign> { if o.is_plain { .Some(.Right) } else { .None } }
 
-/// The ring of the keyboard. A plain field shows its caret, and nothing around it.
-fn TextField.ring<Msg>(o: TextField, mut v: ui.View<Msg>, id: ui.Id, p: Palette) -> ui.StyleId {
-    if o.is_plain { return v.style(ui.Style {}) }
+/// Plain fields omit the box but keep the same keyboard focus indicator.
+fn field_ring<Msg>(mut v: ui.View<Msg>, id: ui.Id, p: Palette) -> ui.StyleId {
     v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
 }
 fn TextField.box<Msg>(o: TextField, mut v: ui.View<Msg>, f: Interaction, h: f32, p: Palette) {

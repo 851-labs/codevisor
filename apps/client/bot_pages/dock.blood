@@ -6,10 +6,15 @@ enum Deck { Cached, Mounted(client.workspaces.Workspace, client.pages.State) }
 fn State.mount(mut s: State, b: api.Bot) {
     if b.workspace_id.is_empty() || b.is_archived { s.deck = .Cached; return }
     let id = client.workspaces.WorkspaceId { text: std.text.lower(b.workspace_id) }
-    if s.deck is .Mounted(old, _) && old.id == id { return }
+    if s.deck is .Mounted(old, _) && old.id == id && old.title == b.name { return }
     let w = client.workspaces.Workspace {
         id, machine: s.machine.clone(), title: b.name.clone(), project_id: b.project_id.clone()
         root: if b.root_path.is_empty() { .None } else { .Some(b.root_path.clone()) }
+    }
+    if move std.mem.replace(mut s.deck, .Cached) is .Mounted(old, page) && old.id == w.id {
+        page.rename_host(b.name)
+        s.deck = .Mounted(move w, move page)
+        return
     }
     let chat = client.workspaces.ChatId { text: std.text.lower(s.session) }
     let page = client.pages.State.hosted(w, b.name, chat)

@@ -323,6 +323,15 @@
   "bots": ["press Bots"],
   "bots-new": ["press Bots", "press New Bot"],
   "bots-thread": ["press Bots", "press Pixel", "press Thread with Orbit", "move 620 110"],
+  "bots-split": [
+    "press Bots",
+    "press Pixel",
+    "key cmd+d",
+    "press File",
+    "press README.md",
+    "click 446 65",
+    "move 620 110"
+  ],
   "bots-conversation": ["press Bots", "press Pixel"],
   "new-folder": [
     "press Project",
