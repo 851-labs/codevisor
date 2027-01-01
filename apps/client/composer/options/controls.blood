@@ -67,9 +67,10 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
     metrics.type.body = metrics.type.callout
     let secondary = p.ghost_colors(true)
     secondary.metrics = metrics
+    if !p.has_increased_contrast { secondary.label = p.secondary.scale_alpha(0.8) }
     let label = kit.GhostLabel {
-        icon_width: if selected { 17.5 } else { 0.0 }, leading: 6.0, trailing: 5.0
-        tint: .Some(.Color { color: p.secondary }), metrics
+        icon_width: if selected { 17.5 } else { 0.0 }, leading: 7.0, trailing: 7.0
+        tint: .Some(.Color { color: secondary.label }), metrics
     }
     let extra = kit.GhostLabel { icon_width: 0.0, leading: 5.0, trailing: 5.0, metrics }
     let width = if level.is_empty() { 0.0 } else { extra.width(mut v, level) }
