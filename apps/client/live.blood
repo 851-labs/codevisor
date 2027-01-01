@@ -6,6 +6,9 @@ enum Source { Samples, Machines(Folders) }
 /// `server_data` is where the server of this machine keeps its things, and `cache` where the window keeps what it saw
 /// last. Without a cache it starts empty each time.
 struct Folders { server_data: str, cache: str, profile: str }
+fn Folders.project_folder(f: Folders) -> str {
+    if f.cache.is_empty() { f.profile.clone() } else { f.cache.clone() }
+}
 fn Folders.servers(f: Folders) -> Vec<connection.Server> {
     [connection.Server {
         id: workspaces.MachineId { text: "local" }, name: "This computer", kind: .Laptop, place: .Folder(
@@ -24,6 +27,8 @@ struct Workers {
     local: worker.ClientEnd<profile.Job, launch.Change>
     downloads: worker.ClientEnd<media.live.Job, media.Event>
     priv downloads_end: std.sync.Channel<worker.WorkerEnd<media.live.Job, media.Event>>
+    records: worker.ClientEnd<projects.storage.Job, projects.Receipt>
+    priv records_end: std.sync.Channel<worker.WorkerEnd<projects.storage.Job, projects.Receipt>>
     saves: worker.ClientEnd<saving.Job, media.Saved>
     priv audio_end: std.sync.Channel<worker.WorkerEnd<sounds.Job, device.Update>>
     shots: worker.ClientEnd<simulators.capture.Job, simulators.Saved>
@@ -93,6 +98,7 @@ fn Workers.open() -> Workers {
     let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
     let (downloads, downloads_end) = worker.open<media.live.Job, media.Event>()
+    let (records, records_end) = worker.open<projects.storage.Job, projects.Receipt>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
     let (shots, shots_end) = worker.open<simulators.capture.Job, simulators.Saved>()
     let (machines, machines_end) = connection.open()
@@ -127,6 +133,7 @@ fn Workers.open() -> Workers {
         audio: move audio, audio_end: move audio_end
         local: move local, local_end: move local_end
         downloads: move downloads, downloads_end: move downloads_end
+        records: move records, records_end: move records_end
         saves: move saves, saves_end: move saves_end
         shots: move shots, shots_end: move shots_end
         previews: move previews, preview_end: move preview_end
@@ -167,7 +174,7 @@ fn Workers.run_while(
     installed.Computer, std.sys.Stdio
     screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, sounds.Audio
-    profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
+    projects.storage.Disk, profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
     worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
@@ -183,11 +190,13 @@ fn Workers.run_while(
         let opening = fork { profile.run(k.local_end, folders.profile) }
         let downloading = fork { media.live.run(k.downloads_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
+        let recording = fork { projects.storage.run(k.records_end, folders.project_folder()) }
         let exporting = fork { saving.run(k.saves_end) }
         defer std.tasks.Task.cancel(move listening)
         let captures = fork { simulators.capture.run(k.shots_end) }
         defer std.tasks.Task.cancel(move captures)
         defer std.tasks.Task.cancel(move opening)
+        defer std.tasks.Task.cancel(move recording)
         defer std.tasks.Task.cancel(move exporting)
         let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
         defer std.tasks.Task.cancel(move connecting)
@@ -258,6 +267,7 @@ fn Workers.run_while(
         let _ = k.chats.flush(deadline, { id => .Flush(id) })
         let _ = k.audio.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.local.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
+        let _ = k.records.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.saves.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.shots.flush(deadline, { id => .Flush(id) })
         let _ = k.terminals.flush(deadline, { id => .Flush(id) })
@@ -283,6 +293,7 @@ fn Workers.run_while(
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
         downloads, downloads_end,
+        records, records_end,
         previews, preview_end, control_line, control_end,
         audio, audio_end,
         mac, mac_end,
@@ -323,6 +334,7 @@ fn Workers.close(move k: Workers) {
     audio.close(move audio_end)
     local.close(move local_end)
     downloads.close(move downloads_end)
+    records.close(move records_end)
     saves.close(move saves_end)
     shots.close(move shots_end)
     previews.close(move preview_end)

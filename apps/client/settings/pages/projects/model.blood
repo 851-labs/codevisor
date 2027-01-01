@@ -67,13 +67,15 @@ fn ProjectHost.busy(h: ProjectHost) -> bool { h.change is .Queued(_, _) | .Savin
 fn Projects.host(s: Projects, id: client.workspaces.MachineId) -> Option<u64> {
     s.hosts.find_index({ h => h.machine == id })
 }
-pub fn Projects.news(s: Projects, open: bool, machines: Vec<client.workspaces.Machine>) -> Vec<ProjectUpdate>
+pub fn Projects.news(s: Projects, open: bool, stored: bool,
+    machines: Vec<client.workspaces.Machine>) -> Vec<ProjectUpdate>
     needs { client.projects.Projects } {
     let events: Vec<ProjectUpdate> = []
     for m in machines {
         if !(m.reach is .Online) { continue }
         let i = s.host(m.id)
         if i is .Some(n) && s.hosts[n].change is .Queued(op, _) {
+            if !stored && op is .Update(_, _) { continue }
             events.push(.Saving(m.id.clone(), client.projects.Projects.ask(m.id, .Manage(op.clone()))))
         } else if open && i is .None || i is .Some(j) && s.hosts[j].catalog is .Initial(_)
             && (open || !s.hosts[j].pending.is_empty()) {

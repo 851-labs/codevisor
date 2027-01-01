@@ -166,3 +166,5 @@ pub fn State.keep_defaults(s: State, mut copies: Vec<client.projects.Inventory>)
         })
     }
 }
+
+pub fn State.using_worktree(s: State) -> bool { s.target is .Project { location: .Worktree, .. } }

@@ -17,3 +17,14 @@ pub struct DefaultChange {
     pub project: str
     pub location: api.ProjectRunLocation
 }
+
+/// The last target and the pending mutations must refer to the same generation of the inventory.
+@derive(std.Json) pub struct Checkpoint {
+    pub target: Option<LastTarget>
+    pub copies: Vec<Inventory>
+}
+pub enum Receipt { Stored(u64), Failed(u64) }
+pub service ProjectStore {
+    fn put(serial: u64, move snapshot: Checkpoint)
+    fn receipts() -> Vec<Receipt>
+}

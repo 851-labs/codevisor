@@ -3,7 +3,7 @@ namespace client.samples
 
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
-    Search, Browser, Projects, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
+    Search, Browser, Projects, ProjectStore, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
     simulators.Host
     simulators.Screens, simulators.Screenshots
     Sandboxes, Terminals, Chats, SandboxBots,
@@ -373,4 +373,12 @@ pub layer Startup: client.launch.Setup {
 pub layer Local: client.launch.Local {
     fn send(_action: client.launch.Action) {}
     fn take_events() -> Vec<client.launch.Change> { [] }
+}
+
+pub layer ProjectStore: client.projects.ProjectStore {
+    let saved: std.sync.Mutex<Vec<client.projects.Receipt>> = std.sync.Mutex.new([])
+    fn put(serial: u64, move snapshot: client.projects.Checkpoint) {
+        saved.with { mut events => events.push(.Stored(serial)) }
+    }
+    fn receipts() -> Vec<client.projects.Receipt> { saved.with { mut events => std.mem.take(mut events) } }
 }

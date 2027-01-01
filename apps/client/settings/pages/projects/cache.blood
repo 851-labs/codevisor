@@ -80,6 +80,11 @@ pub fn Projects.share(mut s: Projects, choice: client.projects.DefaultChange) {
     let i = s.host(choice.machine) ?? return
     let p = s.hosts[i].items().find({ p => p.id == choice.project }) ?? return
     let group = project_group(p)
+    let items = s.hosts[i].items().to_owned()
+    for item in mut items {
+        if item.id == choice.project { item.default_run_location = .Some(choice.location.clone()) }
+    }
+    s.hosts[i].catalog = .Ready(move items)
     let change = api.UpdateProjectRequest { default_run_location: .Some(.Some(choice.location.clone())) }
     for h in mut s.hosts {
         if h.machine == choice.machine { continue }
@@ -88,4 +93,16 @@ pub fn Projects.share(mut s: Projects, choice: client.projects.DefaultChange) {
         h.resume()
     }
     s.refresh()
+}
+
+/// Newly added folders can be selected before the machine next publishes its project list.
+pub fn Projects.added(mut s: Projects, host: client.workspaces.Machine, p: api.Project) {
+    if s.host(host.id) is .Some(i) {
+        let items = s.hosts[i].items().to_owned()
+        items.retain { one => one.id != p.id }
+        items.push(p.clone())
+        s.hosts[i].catalog = .Initial(move items)
+    } else {
+        s.hosts.push(ProjectHost { machine: host.id.clone(), name: host.name.clone(), catalog: .Initial([p.clone()]) })
+    }
 }

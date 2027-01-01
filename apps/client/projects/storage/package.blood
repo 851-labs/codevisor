@@ -1,0 +1,12 @@
+/// Adapter: durable project preferences on a worker.
+Package {
+    name: "client.projects.storage"
+    caps: [.Clock, .Fs]
+    deps: [Dep { name: "client.projects" }, Dep { name: "worker", caps: [.Clock] }]
+    ffi: Ffi {
+        symbols: ["cv_project_store"]
+        macos: Link { c_sources: ["linux/store.c"], c_flags: ["-std=c23"] }
+        linux: Link { c_sources: ["linux/store.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["windows/store.c"], c_flags: ["-std=c23"] }
+    }
+}

@@ -50,3 +50,7 @@ Adding a project starts a background check for earlier chats from ready harnesse
 ## Recovery in the Blood client
 
 Return on a recent folder shows the full path before the final Add. This makes the keyboard choice explicit when several folders have the same name. An interrupted progress check keeps its clone ID so Check Progress can reconnect without requesting a second copy. Continue in Background leaves a status button in the window. Opening the finished project is explicit so it cannot change the destination of a different draft.
+
+Changing a destination or a project default queues a local write immediately. The client can show the choice optimistically, but it waits for the latest durable write before sending preference changes. A failed write offers Try Again. A restart checks the project ID and repository key on a fresh machine listing before replaying a pending change.
+
+After building the server, client and drive tool, run `node packages/blood/scripts/project-recovery.mjs` on Linux or macOS. It pauses a disposable server, kills the client without shutdown, restarts both and checks the recovered choice. It also forces a disk error and checks that retry releases the remote change.

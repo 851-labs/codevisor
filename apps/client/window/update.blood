@@ -29,6 +29,8 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
+        .Recorded(receipt) => s.chosen.project_disk.receive(receipt)
+        .RetryProjectSave => s.chosen.project_disk.changed()
         .Computer(m) => s.computer.on(move m)
         .ChromeSetup(m) => {
             let target = s.computer_target()
@@ -59,7 +61,11 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.receipt = .Answer(move key, s.arrange(id, move action, focus, mut cmds))
         }
         .Destination(id, target) => s.select_destination(id, target, mut cmds)
-        .Target(machine, project) => { s.draft.target_host(move machine, move project); s.run(.NewChat, mut cmds) }
+        .Target(machine, project) => {
+            s.draft.target_host(move machine, move project)
+            s.chosen.project_disk.changed()
+            s.run(.NewChat, mut cmds)
+        }
         .Viewer(id, action) => s.viewer_action(id, move action, mut cmds)
         .Simulator(m) => if move std.mem.take(mut s.simulator) is .Some(part) {
             cmds.scope({ (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut c =>
@@ -110,22 +116,15 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if !s.adding.modal() && dismissed && s.side is .Code && s.shown is .NewChat { s.draft.focus(mut cmds) }
             if move added is .Some(a) {
                 s.chosen.projects.refresh()
+                if s.known.machine(a.machine) is .Some(host) { s.chosen.projects.added(host, a.project) }
+                s.chosen.project_disk.changed()
                 s.imports.discover(a)
                 s.draft.added(move a.machine, move a.project)
                 s.run(.NewChat, mut cmds)
             }
         }
         .Draft(m) => {
-            if m is .Event(e) {
-                if e.answer is .Listed(.Ok(all)) && s.draft.listing(e.id) is .Some(id)
-                    && s.known.machine(id) is .Some(host) { s.chosen.projects.listed(host, all) }
-                if e.answer is .Saved(.Ok(_)) && s.draft.saving(e.id) is .Some(choice) {
-                    s.chosen.projects.share(choice)
-                }
-            }
-            let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
-                s.draft.on(move m, s.known, mut c)
-            }
+            let out = s.on_draft(move m, mut cmds)
             if s.side is .Code && s.shown is .NewChat {
                 match move out {
                     .Some(.Open(space, chat, choice)) => {

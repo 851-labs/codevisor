@@ -116,3 +116,23 @@ test "disconnecting before the request restores the removed row and discards the
     assert s.hosts[0].change is .Failed(_, _)
     assert s.copies()[0].pending.is_empty()
 }
+
+test "the local copy keeps an acknowledged choice and a pending base until its own confirmation" {
+    let s = project_page()
+    let machine = project_machine()
+    s.share(client.projects.DefaultChange {
+        machine: machine.id.clone(), project: "local", location: .NewWorktree
+    })
+    let base = api.ProjectWorktreeBase { remote: "origin", branch: "release" }
+    s.on(.Base(.Some(base.clone())), [machine.clone()])
+    let id = core.RequestId.new(10)
+    s.learn(.Saving(machine.id.clone(), id))
+    let copy = s.copies()
+    assert copy[0].projects[0].default_run_location is .Some(.NewWorktree)
+    assert copy[0].projects[0].worktree_base is .None
+    assert copy[0].pending[0].change.worktree_base == .Some(.Some(base.clone()))
+    s.learn(.Answer(id, .Updated(.Ok(()))))
+    let done = s.copies()
+    assert done[0].pending.is_empty()
+    assert done[0].projects[0].worktree_base == .Some(base.clone())
+}

@@ -1,0 +1,82 @@
+namespace client.window
+
+/// A newer click invalidates the previous worker receipt, even if it is an undo.
+enum ProjectDisk { Saved(u64), Changed(u64), Writing(u64), Failed(u64) }
+
+fn ProjectDisk.changed(mut d: ProjectDisk) {
+    let n = match d { .Saved(n) | .Changed(n) | .Writing(n) | .Failed(n) => n }
+    d = .Changed(n + 1)
+}
+fn ProjectDisk.receive(mut d: ProjectDisk, result: client.projects.Receipt) {
+    let .Writing(active) = d else { return }
+    match result {
+        .Stored(n) => if active == n { d = .Saved(n) }
+        .Failed(n) => if active == n { d = .Failed(n) }
+    }
+}
+
+pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore } {
+    let .Changed(serial) = s.chosen.project_disk else { return }
+    let record = client.projects.Checkpoint { target: s.last_target(), copies: s.project_copies() }
+    client.projects.ProjectStore.put(serial, move record)
+    s.chosen.project_disk = .Writing(serial)
+}
+
+fn State.project_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if !(s.chosen.project_disk is .Failed(_)) { return }
+    let box = ui.Box {
+        h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 20.0 }
+        style: v.style(ui.Style { overlay: true, blocks_input: false })
+    }
+    v.col("project storage", box) { mut v =>
+        kit.button(mut v, "retry", "Project preferences weren’t saved. Try Again", kit.Button {}, p, .RetryProjectSave)
+    }
+}
+test "only a receipt for the latest edit releases project writes" {
+    let d = ProjectDisk.Writing(2)
+    d.changed()
+    d.receive(.Stored(2))
+    assert d is .Changed(3)
+    d = .Writing(3)
+    d.receive(.Failed(2))
+    assert d is .Writing(3)
+    d.receive(.Failed(3))
+    assert d is .Failed(3)
+    d.changed()
+    assert d is .Changed(4)
+}
+
+fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
+    let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
+    let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
+    let worktree = s.draft.using_worktree()
+    if m is .Event(e) {
+        if e.answer is .Listed(.Ok(all)) && s.draft.listing(e.id) is .Some(id)
+            && s.known.machine(id) is .Some(host) {
+            s.chosen.projects.listed(host, all)
+            s.chosen.project_disk.changed()
+        }
+        if e.answer is .Saved(_) { s.chosen.project_disk.changed() }
+        if e.answer is .Saved(.Ok(_)) && s.draft.saving(e.id) is .Some(choice) {
+            s.chosen.projects.share(choice)
+        }
+    }
+    let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
+        s.draft.on(move m, s.known, mut c)
+    }
+    if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
+        s.chosen.project_disk.changed()
+    }
+    move out
+}
+fn State.project_news(mut s: State, mut out: Vec<Msg>)
+    needs { client.projects.ProjectStore, client.projects.Projects } {
+    s.record_projects()
+    for r in move client.projects.ProjectStore.receipts() { out.push(.Recorded(move r)) }
+    let stored = s.chosen.project_disk is .Saved(_)
+    if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
+    let projects = s.settings is .Some(page) && page.place() is .Projects
+    for u in move s.chosen.projects.news(projects, stored, s.known.machines) {
+        out.push(.Learned(.Project(move u)))
+    }
+}

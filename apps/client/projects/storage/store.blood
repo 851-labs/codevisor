@@ -1,0 +1,35 @@
+namespace client.projects.storage
+
+pub shareable extern service Disk {
+    fn replace(folder: [u8], name: [u8], data: [u8]) -> u64 = "cv_project_store"
+}
+priv const FILE: str = "project-preferences-v2.json"
+pub fn read(folder: str) -> Option<client.projects.Checkpoint> needs { std.sys.Fs } {
+    // Clients predating this record read the two legacy files at startup instead.
+    let text = std.sys.Fs.read_text("$folder/$FILE") ?? return .None
+    // A broken record must never issue an unverified mutation.
+    .Some(std.json.decode<client.projects.Checkpoint>(text) ?? return .None)
+}
+pub enum Job { Write(u64, client.projects.Checkpoint), Flush(u64) }
+pub layer Live(line: view worker.ClientEnd<Job, client.projects.Receipt>): client.projects.ProjectStore {
+    fn put(serial: u64, move snapshot: client.projects.Checkpoint) {
+        line.send_latest(.Write(serial, move snapshot), { old => old is .Write(_, _) })
+    }
+    fn receipts() -> Vec<client.projects.Receipt> { line.take_events() }
+}
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.projects.Receipt>>, folder: str)
+    needs { Disk, worker.Wake, std.sys.Fs } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while line.next() is .Some(job) {
+        match job {
+            .Flush(id) => line.mark_flushed(id)
+            .Write(serial, snapshot) => {
+                let text = std.json.encode(snapshot)
+                let ok = !folder.is_empty() && (try std.sys.Fs.make_dir_all(folder)) is .Ok(_)
+                    && Disk.replace(std.bytes.of_str(folder), std.bytes.of_str(FILE), std.bytes.of_str(text)) == 1
+                line.post(if ok { client.projects.Receipt.Stored(serial) } else { .Failed(serial) })
+            }
+        }
+    }
+}

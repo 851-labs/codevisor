@@ -153,6 +153,7 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
         mut v, "palette", s.commands.palette, s.commands.items, look, size, p
     ) { move m => .Palette(move m) }
     kit.native_layer(mut v, s.natives, p) { move m => .Native(move m) }
+    s.project_notice(p, mut v)
     if !(s.adding is .Closed) {
         v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
             s.adding.draw(s.known, size, p, mut v)
