@@ -12,6 +12,7 @@ pub struct State {
 }
 @derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
 pub enum Msg {
+    DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(client.models.OptionId, str)
     Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
 }
@@ -24,6 +25,11 @@ pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .DraftStarted(target, id) => {
+            s.start_draft(move target, id)
+            s.picker_title = s.picker.title()
+        }
+        .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }
         .Model(e) => { s.hear(move e); s.picker_title = s.picker.title() }
         .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }

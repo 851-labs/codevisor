@@ -168,7 +168,12 @@ pub layer Models: client.models.Models {
                     harness_id: "codex", usage: .Some(api.SessionUsage { used: .Some(17000), size: .Some(100000) })
                 }))
                 .Catalog { .. } => .Catalog(.Ok([client.models.Harness {
-                    id: "codex", title: "Codex", options: [
+                    id: "codex", title: "Codex", account: .Some("default")
+                    accounts: [
+                        client.models.Account { id: "default", name: "Default", available: true }
+                        client.models.Account { id: "work", name: "Work", available: true }
+                    ]
+                    options: [
                         client.models.Parameter {
                             id: .Config("model"), title: "Model", current: "standard", choices: [
                                 client.models.Choice { value: "standard", title: "GPT-5.5" }
@@ -179,6 +184,15 @@ pub layer Models: client.models.Models {
                             id: .Config("effort"), title: "Effort", current: "high", choices: [
                                 client.models.Choice { value: "medium", title: "Medium" }
                                 client.models.Choice { value: "high", title: "High" }
+                            ]
+                        }
+                    ]
+                }, client.models.Harness {
+                    id: "local", title: "Local", options: [
+                        client.models.Parameter {
+                            id: .Config("model"), title: "Model", current: "small", choices: [
+                                client.models.Choice { value: "small", title: "Small" }
+                                client.models.Choice { value: "large", title: "Large" }
                             ]
                         }
                     ]
