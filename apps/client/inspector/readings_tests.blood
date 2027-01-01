@@ -14,7 +14,7 @@ test "a late reply cannot replace a newer measurement or a different workspace" 
     r.refresh()
     r.begin(a)
     r.finish(a, .Err(.Unreachable { reason: "Away" }))
-    assert r is .Stale(0, _)
+    assert r is .Stale(_, 0, _)
     r.refresh()
     r.begin(b)
     r.finish(b, .Ok(4))
@@ -25,7 +25,7 @@ test "a first error has no invented data" {
     let a = core.RequestId.new(1)
     r.begin(a)
     r.finish(a, .Err(.Unreachable { reason: "Away" }))
-    assert r is .Failed(_)
+    assert r is .Failed(_, _)
     assert r.data().is_none()
 }
 test "missing measurements differ from zero" {
@@ -58,7 +58,7 @@ test "response timing only accepts the current sample and keeps the previous rea
 }
 
 test "usage fallback keeps zero counts, avoids double counting categories and bounds free space" {
-    let rows: Vec<kit.Description> = [row("Output", "35", true)]
+    let rows: Vec<kit.Description> = [row("Output", "35")]
     let usage = api.SessionUsage {
         used: .Some(120), size: .Some(100), output_tokens: .Some(35), cached_input_tokens: .Some(0)
     }
@@ -143,7 +143,7 @@ test "the first Harness snapshot waits for both replies and remains visible on r
     s.readings.context = .Ready(core.RequestId.new(2), .None)
     s.publish_harness()
     assert s.focus is .Awaiting(_, _)
-    s.readings.limits = .Failed("Unavailable")
+    s.readings.limits = .Failed(core.RequestId.new(1), "Unavailable")
     s.publish_harness()
     assert s.focus is .Chat(id) && id == chat
     s.readings.refresh()
@@ -166,4 +166,48 @@ test "a slow reply can only reveal progress for its own chat" {
     assert s.focus is .Awaiting(_, .Delaying(_))
     s.focus.show_progress(core.RequestId.new(2))
     assert s.focus is .Awaiting(_, .Slow)
+}
+
+test "Info offers only known details and every tab and detail has a symbol" {
+    let machine = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "host" }, name: "This Mac", kind: .Laptop, reach: .Online
+    }
+    let space = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "one" }, title: "Test", project: "emojis", machine: machine.id.clone()
+    }
+    let of = Subject { workspace: space, machine: .Some(machine) }
+    let id = core.RequestId.new(1)
+    let r = Readings {}
+    r.git = .Ready(id, api.WorkspaceGit { branch: .Some("") })
+    r.size = .Ready(id, api.WorkspaceSize { bytes: .None })
+    let rows = r.info(of)
+    assert rows.len() == 2 && rows[0].value == "emojis" && rows[1].value == "This Mac"
+    r.size = .Ready(id, api.WorkspaceSize { bytes: .Some(0) })
+    let all = r.info(of)
+    assert all.len() == 3 && all[1].value == "0 B"
+    for item in all { assert !(item.icon is .None) }
+    for tab in Section.values() { assert !(tab.segment("").symbol is .None) }
+}
+test "a checkout timer updates a current measurement without erasing it or replacing a newer request" {
+    let a = core.RequestId.new(1)
+    let b = core.RequestId.new(2)
+    let r = Readings {}
+    r.size = .Ready(a, api.WorkspaceSize { bytes: .Some(100) })
+    r.git = .Loading(b)
+    r.check_details(b)
+    assert r.size is .Ready(_, _)
+    r.check_details(a)
+    assert r.size is .Due(value) && value.bytes == .Some(100) && r.git is .Loading(_)
+    r.size.begin(b)
+    r.size.finish(b, .Err(.Unreachable { reason: "Away" }))
+    assert r.size.completed(b) && !r.size.completed(a)
+    r.check_details(b)
+    assert r.size is .Due(previous) && previous.bytes == .Some(100)
+}
+test "session token counts use compact units" {
+    assert token_label(17000) == "17K tokens"
+    let rows: Vec<kit.Description> = []
+    let usage = api.SessionUsage { used: .Some(17000), size: .Some(20000), output_tokens: .Some(12500) }
+    add_totals(usage, false, mut rows)
+    assert rows[0].value == "17K tokens" && rows[1].value == "3K tokens" && rows[2].value == "12.5K"
 }

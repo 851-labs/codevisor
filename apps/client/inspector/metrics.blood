@@ -15,14 +15,14 @@ fn State.usage(s: State) -> Option<api.SessionUsage> {
 }
 fn add_totals(u: api.SessionUsage, has_context: bool, mut rows: Vec<kit.Description>) {
     if !has_context && u.used is .Some(used) && u.size is .Some(size) && size > 0 {
-        rows.push(row("Used", "$used tokens", true))
-        rows.push(row("Free", "${std.num.max(0, size - used)} tokens", true))
+        rows.push(row("Used", token_label(used)))
+        rows.push(row("Free", token_label(std.num.max(0, size - used))))
     }
     let totals: Vec<kit.Description> = []
-    if u.input_tokens is .Some(input) { totals.push(row("Input", "$input", true)) }
-    if u.cached_input_tokens is .Some(cache) { totals.push(row("Cached input", "$cache", true)) }
-    if u.output_tokens is .Some(output) { totals.push(row("Output", "$output", true)) }
-    if u.reasoning_output_tokens is .Some(reasoning) { totals.push(row("Reasoning", "$reasoning", true)) }
+    if u.input_tokens is .Some(input) { totals.push(row("Input", token_count(input))) }
+    if u.cached_input_tokens is .Some(cache) { totals.push(row("Cached input", token_count(cache))) }
+    if u.output_tokens is .Some(output) { totals.push(row("Output", token_count(output))) }
+    if u.reasoning_output_tokens is .Some(reasoning) { totals.push(row("Reasoning", token_count(reasoning))) }
     for total in move totals {
         if !rows.any({ r => r.term == total.term }) { rows.push(move total) }
     }

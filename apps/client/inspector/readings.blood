@@ -6,13 +6,13 @@ enum Reading<T> {
     Ready(core.RequestId, T)
     Due(T)
     Refreshing(core.RequestId, T)
-    Stale(T, str)
-    Failed(str)
+    Stale(core.RequestId, T, str)
+    Failed(core.RequestId, str)
 }
 fn Reading.refresh<T: std.Storable>(mut r: Reading<T>) {
     r = match move std.mem.replace(mut r, .Needed) {
-        .Ready(_, value) | .Stale(value, _) | .Due(value) | .Refreshing(_, value) => .Due(move value)
-        .Needed | .Loading(_) | .Failed(_) => .Needed
+        .Ready(_, value) | .Stale(_, value, _) | .Due(value) | .Refreshing(_, value) => .Due(move value)
+        .Needed | .Loading(_) | .Failed(_, _) => .Needed
     }
 }
 fn Reading.begin<T: std.Storable>(mut r: Reading<T>, id: core.RequestId) {
@@ -22,21 +22,22 @@ fn Reading.begin<T: std.Storable>(mut r: Reading<T>, id: core.RequestId) {
         .Loading(old) => .Loading(old)
         .Ready(old, v) => .Ready(old, move v)
         .Refreshing(old, v) => .Refreshing(old, move v)
-        .Failed(reason) => .Failed(move reason)
-        .Stale(v, reason) => .Stale(move v, move reason)
+        .Failed(old, reason) => .Failed(old, move reason)
+        .Stale(old, v, reason) => .Stale(old, move v, move reason)
     }
 }
 fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move result: Result<T, api.Failure>) {
     let current = match r {
         .Loading(wanted) | .Refreshing(wanted, _) => wanted == id
-        .Ready(_, _) | .Due(_) | .Needed | .Failed(_) | .Stale(_, _) => false
+        .Ready(_, _) | .Due(_) | .Needed | .Failed(_, _) | .Stale(_, _, _) => false
     }
     if !current { return }
     r = match move result {
         .Ok(value) => .Ready(id, move value)
         .Err(reason) => match move std.mem.replace(mut r, .Needed) {
-            .Refreshing(_, value) => .Stale(move value, reason.message())
-            .Loading(_) | .Ready(_, _) | .Due(_) | .Needed | .Failed(_) | .Stale(_, _) => .Failed(reason.message())
+            .Refreshing(_, value) => .Stale(id, move value, reason.message())
+            .Loading(_) | .Ready(_, _) | .Due(_) | .Needed | .Failed(_, _) | .Stale(_, _, _) =>
+                .Failed(id, reason.message())
         }
     }
 }
@@ -80,7 +81,7 @@ fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
 }
 fn Reading.busy<T>(r: Reading<T>) -> bool { r is .Loading(_) | .Refreshing(_, _) }
 fn Readings.resample(mut r: Readings, id: core.RequestId) {
-    if r.stats is .Ready(previous, _) && previous == id { r.stats.refresh() }
+    if r.stats.completed(id) { r.stats.refresh() }
 }
 pub enum Query { Git, Size, Stats, Limits, Context, Media, Links }
 pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
@@ -113,4 +114,17 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
         out.push(.Started(.Stats, client.inspections.Inspections.ask(space.machine, .Stats)))
     }
     out
+}
+
+/// A scheduled refresh belongs only to the reply that scheduled it, including failed attempts.
+fn Reading.completed<T>(r: Reading<T>, id: core.RequestId) -> bool {
+    match r {
+        .Ready(old, _) | .Failed(old, _) | .Stale(old, _, _) => old == id
+        .Due(_) | .Needed | .Loading(_) | .Refreshing(_, _) => false
+    }
+}
+fn Readings.check_details(mut r: Readings, id: core.RequestId) {
+    if !r.size.completed(id) { return }
+    r.size.refresh()
+    if !r.git.busy() { r.git.refresh() }
 }

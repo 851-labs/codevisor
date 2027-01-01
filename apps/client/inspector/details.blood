@@ -2,8 +2,8 @@ namespace client.inspector
 
 fn Reading.data<T>(r: Reading<T>) -> Option<view T> {
     match r {
-        .Ready(_, x) | .Due(x) | .Refreshing(_, x) | .Stale(x, _) => .Some(x)
-        .Needed | .Loading(_) | .Failed(_) => .None
+        .Ready(_, x) | .Due(x) | .Refreshing(_, x) | .Stale(_, x, _) => .Some(x)
+        .Needed | .Loading(_) | .Failed(_, _) => .None
     }
 }
 fn Reading.status<T>(r: Reading<T>, online: bool) -> str {
@@ -11,8 +11,8 @@ fn Reading.status<T>(r: Reading<T>, online: bool) -> str {
     match r {
         .Needed | .Loading(_) => "Loading…"
         .Due(_) | .Refreshing(_, _) => ""
-        .Failed(reason) => reason.clone()
-        .Stale(_, reason) => "Last known · $reason"
+        .Failed(_, reason) => reason.clone()
+        .Stale(_, _, reason) => "Last known · $reason"
         .Ready(_, _) => ""
     }
 }
@@ -48,31 +48,58 @@ fn moment(seconds: f64) -> str {
     if t >= 60 { return quantity((t + 30) / 60, "minute") }
     quantity(std.num.max(1, t), "second")
 }
-fn row(term: str, move value: str, numeric: bool = false) -> kit.Description {
-    kit.Description { term: term.clone(), value: move value, is_mono: numeric }
+fn row(term: str, move value: str) -> kit.Description {
+    kit.Description { term: term.clone(), value: move value }
 }
-priv fn Readings.info(r: Readings, of: Subject, online: bool) -> Vec<kit.Description> {
-    let rows: Vec<kit.Description> = []
-    if !of.workspace.project.is_empty() { rows.push(row("Project", of.workspace.project.clone())) }
-    if r.git.data() is .Some(git) {
-        if git.branch is .Some(branch) { rows.push(row("Branch", branch.clone())) }
-        else if git.detached_head is .Some(head) { rows.push(row("Detached", head.clone())) }
-        if git.pull_request is .Some(.Some(pr)) { rows.push(row("Pull Request", "#${pr.number} ${pr.title}")) }
+/// A detail has one visible value. Its title also identifies the icon to a screen reader.
+struct InfoRow { title: str, icon: kit.Symbol, value: str }
+priv fn fact(title: str, move icon: kit.Symbol, move value: str) -> InfoRow {
+    InfoRow { title: title.clone(), icon: move icon, value: move value }
+}
+fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
+    let rows: Vec<InfoRow> = []
+    let space = of.workspace
+    if !space.project.is_empty() {
+        rows.push(fact("Project", client.icons.Icon.Project.symbol(), space.project.clone()))
     }
-    let git_status = r.git.status(online)
-    if !git_status.is_empty() { rows.push(row("Git", move git_status)) }
-    if of.workspace.worktree is .Some(name) && !name.is_empty() { rows.push(row("Worktree", name.clone())) }
-    if r.size.data() is .Some(size) && size.bytes is .Some(n) { rows.push(row("Size", bytes(n), true)) }
-    let status = r.size.status(online)
-    if !status.is_empty() { rows.push(row("Size status", move status)) }
-    if of.machine is .Some(m) { rows.push(row("Machine", m.name.clone())) }
+    if r.git.data() is .Some(git) {
+        if git.branch is .Some(branch) && !branch.is_empty() {
+            rows.push(fact("Branch", .ArrowTriangleBranch, branch.clone()))
+        } else if git.detached_head is .Some(head) && !head.is_empty() {
+            rows.push(fact("Detached", .ArrowTriangleBranch, head.clone()))
+        }
+        if git.pull_request is .Some(.Some(pr)) {
+            rows.push(fact("Pull Request", .Link, "#${pr.number} ${pr.title}"))
+        }
+    }
+    if space.worktree is .Some(name) && !name.is_empty() {
+        rows.push(fact("Worktree", client.icons.Icon.Workspace.symbol(), name.clone()))
+    }
+    if r.size.data() is .Some(size) && size.bytes is .Some(n) {
+        rows.push(fact("Size", client.icons.Icon.CheckoutSize.symbol(), bytes(n)))
+    }
+    if of.machine is .Some(m) && !m.name.is_empty() {
+        rows.push(fact("Machine", client.icons.for_machine(m.kind).symbol(), m.name.clone()))
+    }
     rows
+}
+priv fn Readings.info_status(r: Readings, online: bool, empty: bool) -> str {
+    if !online { return if empty { "Offline" } else { "Offline · Last known" } }
+    let status = r.git.status(online)
+    let size = r.size.status(online)
+    if status == size {
+        if empty && status.is_empty() { return "No details" }
+        return status
+    }
+    if status.is_empty() { return "Size · $size" }
+    if size.is_empty() { return "Git · $status" }
+    "Git · $status\nSize · $size"
 }
 fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<kit.Description> {
     let rows: Vec<kit.Description> = []
     if !online && of.machine is .Some(m) { rows.push(row("Connection", reach_text(m.reach))) }
-    if online || r.stats.data().is_some() { rows.push(row("Response", r.latency.label(), true)) }
-    if r.stats.data() is .Some(stats) { rows.push(row("Uptime", uptime(stats.uptime_seconds), true)) }
+    if online || r.stats.data().is_some() { rows.push(row("Response", r.latency.label())) }
+    if r.stats.data() is .Some(stats) { rows.push(row("Uptime", uptime(stats.uptime_seconds))) }
     let status = r.stats.status(online)
     if !status.is_empty() { rows.push(row("Stats", move status)) }
     rows
@@ -92,14 +119,19 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
         if s.heading(card, w, p, mut v) {
             let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
             let inner = w - 20.0
-            kit.group(mut v, "data", "", "", b, p) { mut v =>
-                if s.section is .Info {
-                    detail_rows(mut v, s.readings.info(of, online), of, inner, p)
+            if s.section is .Info {
+                let rows = s.readings.info(of)
+                let status = s.readings.info_status(online, rows.is_empty())
+                kit.group(mut v, "data", "", status, b, p) { mut v =>
+                    detail_rows(mut v, rows, inner, p)
                     if s.readings.git.data() is .Some(git) && git.pull_request is .Some(.Some(pr)) {
                         s.readings.gallery.open_pull(pr.url, p, mut v)
                     }
                 }
-                else { s.readings.draw_stats(of, online, inner, p, mut v) }
+            } else {
+                kit.group(mut v, "data", "", "", b, p) { mut v =>
+                    s.readings.draw_stats(of, online, inner, p, mut v)
+                }
             }
         }
         if s.section is .Machine && s.heading(.Desktop, w, p, mut v) {
@@ -114,16 +146,11 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
             || a.detail is .Output(_, _, data) && data.problem()
     } else if s.section is .Harness { s.readings.limits.problem() || s.readings.context.problem() }
         else { s.readings.stats.problem() }
+    if !retry { return }
     let busy = if s.section is .Info { s.readings.git.busy() || s.readings.size.busy() }
         else if s.section is .Harness { s.readings.limits.busy() || s.readings.context.busy() }
         else { s.readings.stats.busy() }
     let control = kit.ControlState { is_enabled: online && !busy }
-    let id = v.scope_id()
-    let shown = retry || v.hover_within(id) || v.focus_within(id)
-    let style = v.style(ui.Style { opacity: if shown { 1.0 } else { 0.0 } })
-    v.row("actions", ui.Box { style }) { mut v =>
-        let label = if retry { "Try Again" } else { "Refresh" }
-        kit.button(mut v, "refresh", label, kit.Button { size: .Small, state: control }, p, .Refresh)
-    }
+    kit.button(mut v, "retry", "Try Again", kit.Button { size: .Small, state: control }, p, .Retry)
 }
-priv fn Reading.problem<T>(r: Reading<T>) -> bool { r is .Failed(_) | .Stale(_, _) }
+priv fn Reading.problem<T>(r: Reading<T>) -> bool { r is .Failed(_, _) | .Stale(_, _, _) }

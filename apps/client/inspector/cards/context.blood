@@ -58,7 +58,7 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
     if total > 0 {
         v.spacer("start", .Fixed(1.0), .Fixed(4.0))
         let percent = load_text(.Some(100.0 * used.to_f64() / total.to_f64()))
-        metric(mut v, "usage", row("$percent used", "${tokens(used)} / ${tokens(total)}", true), w, p)
+        metric(mut v, "usage", row("$percent used", "${tokens(used)} / ${tokens(total)}"), w, p)
         v.stack("breakdown", ui.Box { w: .Fixed(w), h: .Fixed(8.0) }) { mut v =>
             v.describe_role(.Progress)
             v.describe_name("Context, $used tokens used of $total")
@@ -76,7 +76,7 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
             segment(mut v, x, end, p.blue)
         }
         v.spacer("end", .Fixed(1.0), .Fixed(15.0))
-    } else { metric(mut v, "used", row("Used", "$used tokens", true), w, p) }
+    } else { metric(mut v, "used", row("Used", token_label(used)), w, p) }
     for i in 0..rows.len() {
         let c = rows[i]
         let deferred = allocation(c) is .Deferred
@@ -96,7 +96,7 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
             }
             let ink = if deferred { p.secondary } else { p.label }
             let title = p.font_with_face(.Body, ui.FACE_MEDIUM)
-            let font = ui.Font.aligned(p.size(.Body), ui.FACE_TABULAR_MONO, .Right)
+            let font = ui.Font.aligned(p.size(.Body), ui.FACE_REGULAR, .Right)
             v.text_box("name", c.name, .Fill, .Hug, v.style(ui.Style { font: title, color: .Some(ink) }))
             v.text_box("value", value, .Fixed(44.0), .Hug, v.style(ui.Style { font, color: .Some(p.secondary) }))
             v.text_box("percent", percent, .Fixed(44.0), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
