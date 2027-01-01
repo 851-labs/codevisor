@@ -6,6 +6,8 @@
   standard account before installing developer tools. The managed Windows Server rehearsal had a
   management server and its own Node runtime. It cannot establish the bare desktop result.
 - [ ] Run the interactive checks below on real graphics hardware on both processors.
+- [ ] Leave a chat and a terminal open. Sleep and wake the computer, check the reply and
+  terminal, then minimize and reopen Codevisor from the tray. Quit and start it again.
 - [ ] With a microphone and speakers, try Win+H with disposable text. Check Japanese conversion,
   Pinyin, AltGr, dead keys and Win+period in the composer, search and terminal. Cancel a composition
   before submitting. The cancelled text must never reach the server.
@@ -61,16 +63,25 @@ and Settings search. Win+H opened. There was no microphone or playback endpoint.
 With Narrator running, UI Automation reported the Workspaces list, the “Add skin tones to the
 picker” radio button, “Nothing has been said here yet.” as text, the Search settings edit and
 the Open at login, Menu bar mode and Ask before quitting checkboxes. Speech recap did not open.
-These are provider labels and roles. Spoken output, the composer and reply delivery remain open.
+These are provider labels and roles. Spoken output and the announcement of a new reply remain open.
+
+In the live window with a scratch server and simulated agent, Japanese and Chinese input
+committed in the composer and terminal. Enter committed Japanese in Find without sending a
+message. UI Automation exposed Message as an edit, Copy answer and Send as buttons and
+the disabled state of Send. In Night sky, move focus to Search settings and check that
+the selected page stays readable. Restore the previous theme after the check.
+
+With a reply on screen, let the window settle and check that its main thread sleeps between
+events. Send again to check that it wakes. Quit with Ctrl+Q while the chat is visible and
+confirm that the process exits. A quiet preview socket must stop polling on cancellation.
 
 ## Comparing the pictures
 
-On Windows, `./b pictures` defaults to WARP and compares with `apps/client/pictures/windows`. Leave
-`UI_GPU` unset when approving. Compare the results at 100% with the Mac originals one directory up,
-then use `./b pictures --approve` on Windows. Review the PNG diff before committing. The Windows
-client job runs the comparison after the renderer test. Changed or removed pictures fail the check.
-It then keeps them as the artifact `client-pictures-windows`, so you can look at them without a PC.
-The shared picture tool lists new scenes for review.
+The Windows check keeps `client-pictures-windows` for seven days. Picture differences are
+reported for review. Keep approvals out of feature pull requests. Follow
+[the Swift comparison guide](../../../apps/client/docs/REFERENCE.md) in both themes.
+Match the scene and window size first. The Windows `chat` picture shows a question awaiting
+input. Use `./b compare chat-done --light` and `--dark` for the completed conversation.
 
 The approved set uses the Windows 11 generation of Segoe UI Emoji, also on the Server 2025
 runner. Server 2022 has older glyphs with black outlines and different advances. A single
