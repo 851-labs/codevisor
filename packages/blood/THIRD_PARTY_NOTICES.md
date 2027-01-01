@@ -372,11 +372,21 @@ Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/
 
 It has the same license as Inter, the SIL Open Font License 1.1 above.
 
-## Logos of the harnesses
+## Logos of harnesses and sandboxes
 
-`packages/blood/harness_logos` has the logos of the harnesses, from the symbols of the Swift app: one shape in one color, on the grid of our icons. They are marks of those who make the harnesses. We show them to say which harness is meant, and claim nothing else about them.
+`packages/blood/brand_logos` has the logos of harnesses and of those who run sandboxes, from the symbols of the Swift app: one shape in one color, on the grid of our icons. They are marks of their owners. We show them to say which harness or provider is meant, and claim nothing else about them.
 
-These are from the makers, or from the registry of the Agent Client Protocol:
+Those of the sandboxes are from their makers:
+
+- **Tart**, https://github.com/cirruslabs/tart/tree/main/Resources/UPW%20Tart.icon. Traced from the crust and the apple slices of the icon of its app. Orchard has no logo and uses this one.
+- **E2B**, https://e2b.dev/brand/e2b-symbol-black-s.svg.
+- **Modal**, https://modal.com/assets/favicon.svg. Gradients filled with one color.
+- **Vercel**, https://vercel.com/geist/brands/assets/vercel-symbol-black.svg.
+- **Daytona**, https://github.com/daytonaio/docs/blob/main/src/assets/icons/logo-icon.svg.
+- **Runpod**, https://brand.runpod.io/assets/Runpod-black-icon.svg.
+- **InstaBox**, https://instabox.sh/assets/d6db640d76e08001/favicon.svg. Without its background.
+
+These harnesses are from the makers, or from the registry of the Agent Client Protocol:
 
 - **Auggie CLI**, https://www.augmentcode.com/favicon.svg. Vendor website. Removed theme CSS; added the original 512 × 512 viewBox; template color.
 - **Factory Droid**, https://github.com/agentclientprotocol/registry/blob/408ececf2b8bde9451ef96f0c8c4d5e7e910825f/factory-droid/icon.svg. ACP registry, Apache-2.0. Registry mark matches the official factory.ai favicon; removed fixed dimensions.

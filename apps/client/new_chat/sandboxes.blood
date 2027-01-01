@@ -5,7 +5,7 @@ enum Profiles { Initial, Loading(core.RequestId), Checking(core.RequestId, Vec<a
     Ready(Vec<ProfileChoice>), Failed(str) }
 
 enum Capacity { Checking, Available, Blocked(client.sandboxes.Problem), Server }
-struct ProfileChoice { id: str, name: str, capacity: Capacity }
+struct ProfileChoice { id: str, name: str, provider: str, capacity: Capacity }
 
 fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.sandboxes.Startup)>) {
     let .Checking(request, profiles) = s.profiles else { return }
@@ -22,7 +22,7 @@ fn State.checked(mut s: State, id: core.RequestId, answers: Vec<(str, client.san
                 .Refuse(_) | .Interrupt(_) | .Paused | .Prepare => .Available
             }
         }
-        all.push(ProfileChoice { id: p.id.clone(), name: p.name.clone(), capacity })
+        all.push(ProfileChoice { id: p.id.clone(), name: p.name.clone(), provider: p.provider.text(), capacity })
     }
     s.profiles = .Ready(move all)
 }
@@ -99,7 +99,7 @@ fn State.add_profiles(s: State, mut menu: kit.ComboMenu) {
     if s.profiles is .Ready(all) {
         for item in all {
             menu.options.push(kit.ComboOption {
-                id: item.id.clone(), title: item.name.clone(), symbol: client.icons.Icon.Sandbox.symbol()
+                id: item.id.clone(), title: item.name.clone(), symbol: client.icons.for_sandbox(item.provider)
                 section: "Sandboxes"
                 detail: match item.capacity {
                     .Checking => "Checking…", .Blocked(.Full) => "Full", .Blocked(.NoHost) => "No eligible host"

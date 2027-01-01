@@ -7,7 +7,9 @@ import { GRID, MIDDLE_OF_CAPITALS, UNITS_PER_POINT_SIZE } from "../source/render
 import { tableOf } from "./table.ts"
 import { everyElement, readXml } from "./xml.ts"
 
+export type Kind = "harness" | "sandbox"
 export interface Logo {
+  readonly kind: Kind
   readonly id: string
   readonly commands: ReadonlyArray<Command>
 }
@@ -17,13 +19,25 @@ const CATALOG = join(
   "../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Resources/Symbols.xcassets"
 )
 
-export const readHarnesses = async (): Promise<Logo[]> => {
-  const names = (await readdir(CATALOG)).filter((name) => /^harness-.*\.symbolset$/.test(name))
+const PREFIXES: ReadonlyArray<readonly [Kind, string]> = [
+  ["harness", "harness-"],
+  ["sandbox", "sandbox-vendor-"]
+]
+
+export const readBrands = async (): Promise<Logo[]> => {
+  const names = (await readdir(CATALOG))
+    .filter((folder) => folder.endsWith(".symbolset"))
+    .map((folder) => folder.replace(".symbolset", ""))
+    .toSorted()
+  const found = PREFIXES.flatMap(([kind, prefix]) =>
+    names
+      .filter((name) => name.startsWith(prefix))
+      .map((name) => ({ kind, name, id: name.slice(prefix.length) }))
+  )
   return Promise.all(
-    names.toSorted().map(async (folder) => {
-      const name = folder.replace(".symbolset", "")
-      const source = await readFile(join(CATALOG, folder, `${name}.svg`), "utf8")
-      return { id: name.replace("harness-", ""), commands: readSymbol(source) }
+    found.map(async ({ kind, name, id }) => {
+      const source = await readFile(join(CATALOG, `${name}.symbolset`, `${name}.svg`), "utf8")
+      return { kind, id, commands: readSymbol(source) }
     })
   )
 }
@@ -61,27 +75,37 @@ const readPoints = (source: string): Point[] =>
 
 const isKnown = (letter: string): letter is Command["letter"] => "MLCZ".includes(letter)
 
-export const harnessTable = (logos: ReadonlyArray<Logo>): string =>
+const nameOf = ({ kind, id }: Logo): string => `${kind}.${id}`
+
+export const brandTable = (logos: ReadonlyArray<Logo>): string =>
   tableOf(
-    "harness_logos",
-    "The logos of the harnesses",
-    logos.map(({ id, commands }) => ({ name: `harness.${id}`, side: GRID, layers: [commands] })),
+    "brand_logos",
+    "The logos of harnesses and of those who run sandboxes",
+    logos.map((logo) => ({ name: nameOf(logo), side: GRID, layers: [logo.commands] })),
     TABLE_UNIT
   )
 
-export const harnessCatalog = (logos: ReadonlyArray<Logo>): string =>
-  [
-    "/// The logo of each harness. Made by design/icons. Don't edit it.",
-    "namespace harness_logos",
-    "",
-    "/// The name that `View.system_symbol` and `kit.Symbol.Custom` take, for the id of a harness. None for one without a",
-    "/// logo of its own.",
+export const brandCatalog = (logos: ReadonlyArray<Logo>): string => {
+  const finder = (kind: Kind): string[] => [
     "@budget(max_heap_allocs: 0)",
-    "pub fn symbol_name(id: str) -> Option<str> {",
+    `pub fn ${kind}(id: str) -> Option<str> {`,
     "    match id {",
-    ...logos.map(({ id }) => `        "${id}" => .Some("harness.${id}")`),
+    ...logos
+      .filter((logo) => logo.kind === kind)
+      .map((logo) => `        "${logo.id}" => .Some("${nameOf(logo)}")`),
     "        _ => .None",
     "    }",
-    "}",
+    "}"
+  ]
+  return [
+    "/// The name that `View.system_symbol` and `kit.Symbol.Custom` take for each logo. Made by design/icons. Don't edit",
+    "/// it.",
+    "namespace brand_logos",
+    "",
+    "/// For the id of a harness. None for one without a logo of its own.",
+    ...finder("harness"),
+    "/// For the id of who runs a sandbox, as the server calls them. None for one without a logo of its own.",
+    ...finder("sandbox"),
     ""
   ].join("\n")
+}

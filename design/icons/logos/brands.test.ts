@@ -3,16 +3,16 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { harnessCatalog, harnessTable, readHarnesses, readSymbol } from "./harnesses.ts"
+import { brandCatalog, brandTable, readBrands, readSymbol } from "./brands.ts"
 
-const BLOOD = join(import.meta.dirname, "../../../packages/blood/harness_logos/generated")
-const logos = await readHarnesses()
+const BLOOD = join(import.meta.dirname, "../../../packages/blood/brand_logos/generated")
+const logos = await readBrands()
 
 test("the Blood package has the logos of today", async () => {
   const [table, catalog] = await Promise.all(
-    ["harness_logos.c", "catalog.blood"].map((name) => readFile(join(BLOOD, name), "utf8"))
+    ["brand_logos.c", "catalog.blood"].map((name) => readFile(join(BLOOD, name), "utf8"))
   )
-  assert.ok(table === harnessTable(logos) && catalog === harnessCatalog(logos), "run build.ts")
+  assert.ok(table === brandTable(logos) && catalog === brandCatalog(logos), "run build.ts")
 })
 
 test("every logo lies on the grid that our own icons have", () => {
