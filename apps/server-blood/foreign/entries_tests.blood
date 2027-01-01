@@ -1,0 +1,21 @@
+namespace server.foreign
+
+test "a URL wins over a command and only carries header fields" {
+    let headers = server.values.object().with_text("Sample", "value")
+    let raw = server.values.object().with_text("url", "https://example.invalid").with_text("command", "sample").with("http_headers", headers)
+    let .Some(entry) = entry_of("codex", raw) else { assert false; return }
+    assert entry.transport is .Http { .. }
+    assert entry.transport.fields().has("Sample")
+    assert !entry.transport.shown().has("command")
+    assert !entry.transport.shown().has("headers")
+}
+
+test "an OpenCode command keeps its arguments separate from the program" {
+    let raw = server.values.object().with("command", server.values.texts(["sample", "one"]))
+    let .Some(entry) = entry_of("opencode", raw) else { assert false; return }
+    let shown = entry.transport.shown()
+    assert shown.is_text("command", "sample")
+    assert shown.texts_of("args") == ["one"]
+    assert !shown.has("url")
+    assert entry_of("opencode", server.values.object()) is .None
+}
