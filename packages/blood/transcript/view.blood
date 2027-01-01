@@ -244,7 +244,6 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
 /// What a screen reader calls a row, before what it says.
 fn Row.accessibility_name(r: Row) -> str {
     if r.reply_style is .Proposal { return "Proposed Plan" }
-    if r.card is .Some(c) && c.style is .Inline(_) { return "Plugin" }
     if r.card is .Some(c) && !c.has_actions() { return "Notice" }
     match r.shape {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"

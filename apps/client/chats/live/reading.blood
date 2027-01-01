@@ -139,10 +139,6 @@ fn Record.take(
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
     if event.kind is .SessionOutput && said.parent_tool_call_id is .None {
-        if said.session_update is .Some("plugin_setup") {
-            r.receive_plugin(event.payload, said, mut changes)
-            return
-        }
         if said.session_update is .Some("plan") {
             let plan = event.payload.read<api.SessionPlan>() ?? return
             let next = tasks(plan.entries)
@@ -201,7 +197,6 @@ priv fn Record.end_turn(
     let finished = turn.clone()
     for j in 0..finished.parts.len() {
         if finished.parts[j] is .Asked(a) && a.outcome is .Waiting {
-            if a.plugin() is .Some(_) { continue }
             if r.question is .Some(q) && q.id == a.request.id {
                 r.question = .None
                 changes.push(.Request(r.request()))

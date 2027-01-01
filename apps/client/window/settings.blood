@@ -206,6 +206,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
                 s.tell(came_back(), mut cmds)
             }
             if s.chosen.updates.overview().app is .MustEnd { s.on_quitting(.Begin, mut cmds) }
+            s.tell_sidebar(cmds.now())
         }
         .Device(u) => {
             if s.chosen.device.completed_test(u) is .Some(id) {
@@ -255,6 +256,14 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     if next is .Some(link) && s.settings is .Some(settings) && settings.is_at(link.place) {
         s.tell_settings(.Go(link.clone()))
     }
+}
+/// The foot of the sidebar counts what the Updates page would offer.
+priv fn State.tell_sidebar(mut s: State, now: u64) {
+    let overview = s.chosen.updates.overview()
+    let count = overview.count()
+    let news: client.workspaces.Updates =
+        if overview.all is .Running { .Running } else if count > 0 { .Available(count) } else { .None }
+    if std.mem.replace(mut s.known.updates, news) != news { s.sidebar.show(s.known, s.shown, now) }
 }
 /// The guard of an update brought the previous version back.
 priv fn came_back() -> kit.Toast {

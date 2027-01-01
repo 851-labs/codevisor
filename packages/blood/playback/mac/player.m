@@ -158,17 +158,6 @@ void cv_movie_seek(uint64_t handle, double seconds) {
         dispatch_async(v->queue, ^{ [v seekNext]; });
     }
 }
-bool cv_movie_step(uint64_t handle, bool forward) {
-    @autoreleasepool {
-        CVPlayback *v = cv_movie_at(handle);
-        dispatch_async(v->queue, ^{
-            if (v->is_closed) return;
-            [v->item stepByCount:forward ? 1 : -1];
-            [v look];
-        });
-        return true;
-    }
-}
 uint64_t cv_movie_status(uint64_t handle, double *out, uint64_t room) {
     @autoreleasepool {
         CVPlayback *v = cv_movie_at(handle);

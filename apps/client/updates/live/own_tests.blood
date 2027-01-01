@@ -10,6 +10,7 @@ struct Script {
 }
 layer Scripted(script: std.sync.Shared<std.sync.Mutex<Script>>): client.updates.OwnUpdates {
     fn is_possible() -> bool { script.with_mutex { s => s.is_possible } }
+    fn follow(channel: str) { script.with_mutex { mut s => s.calls.push("follow $channel") } }
     fn look(channel: str) -> client.updates.Found {
         script.with_mutex { mut s => s.calls.push("look $channel"); s.found.clone() }
     }
@@ -118,7 +119,7 @@ test "a failure stays until the person looks again or something newer is out" {
             assert script.with_mutex({ s => s.said.clone() }).starts_with("1.2 Codevisor didn’t close")
             std.tasks.Task.cancel(move work)
             assert api.testing.Server.asked().contains("DELETE /v1/restart/drain")
-            assert script.with_mutex({ s => s.calls.clone() }) == ["look stable", "fetch stable", "prepare 2"]
+            assert script.with_mutex({ s => s.calls.clone() }) == ["follow stable", "look stable", "fetch stable", "prepare 2"]
         }
     }
     std.sync.Shared.release_mutex(move script)

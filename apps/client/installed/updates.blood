@@ -12,6 +12,8 @@ priv const PLAN: str = "plan.json"
 /// The server writes the one when another device asks for the update, and reads the other one.
 priv const REQUEST: str = "app-update-request.json"
 priv const STATUS: str = "app-update-status.json"
+/// The server looks for newer versions of the app in this channel.
+priv const CHANNEL: str = "app-update-channel"
 /// The number of the version whose return the person knows of.
 priv const ANNOUNCED: str = "announced-return"
 priv const NO_UPDATER: str = "Codevisor’s updater is missing. Download Codevisor again."
@@ -21,6 +23,11 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
 } {
     let setup: Option<Setup> = setup_of(app)
     fn is_possible() -> bool { setup is .Some(_) }
+    fn follow(channel: str) {
+        if setup is .None { return }
+        // Without it the server offers what is stable, as to somebody who never chose.
+        let _ = try std.sys.Fs.write_atomic("${app.data()}/$CHANNEL", std.bytes.of_str("$channel\n"))
+    }
     fn look(channel: str) -> client.updates.Found {
         let .Some(s) = setup else { return .Nothing }
         let .Some(path) = app.write(SOURCE, std.json.encode(app.source(s, channel))) else {

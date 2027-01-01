@@ -41,7 +41,6 @@ pub enum Msg {
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn
-    PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }

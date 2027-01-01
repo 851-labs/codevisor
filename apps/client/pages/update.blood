@@ -170,7 +170,6 @@ priv fn State.on_content(
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Progress(chat, panel)) => return .Some(.Progress(move chat, panel))
-        .Some(.PluginSettings(link)) => return .Some(.PluginSettings(move link))
         .Some(.AccountSettings(chat, issue)) => return .Some(.AccountSettings(move chat, issue))
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.NewTab) => {

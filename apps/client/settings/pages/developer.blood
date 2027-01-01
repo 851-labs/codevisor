@@ -24,8 +24,12 @@ fn developer(k: Known) -> client.settings.rows.Page<Msg> {
         client.settings.rows.Choice.new(client.preferences.ALPHA, "Alpha")
             .about("The newest version, every 30 minutes. Some things may not work.")
     ]
+    let channel = k.choice("update-channel", "Updates", move channels, .UpdateChannel)
+        .found_by("channel beta alpha stable release")
+    // A look that goes on is no reason, because it starts over for the new channel.
+    if k.updates.overview.is_busy() { channel.state = .Off { reason: "Wait until the update is done." } }
     let versions: Vec<client.settings.rows.Row<Msg>> = [
-        k.choice("update-channel", "Updates", move channels, .UpdateChannel).found_by("channel beta alpha stable release"),
+        move channel,
         .value("version", "Version", k.device.facts.version)
     ]
     let experiments: Vec<client.settings.rows.Row<Msg>> = [

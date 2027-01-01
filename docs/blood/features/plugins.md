@@ -49,12 +49,6 @@ While Plugins is open, the client checks for completion every two seconds for th
 
 After sign-in starts from a form, Review and Try Again returns to the public answers with the credentials cleared. An unchanged account that was already signed in cannot confirm a new attempt. The current account list cannot distinguish a credential-only refresh from an unfinished sign-in when all public fields stay the same. A future server response could acknowledge completion by attempt ID.
 
-## In an answer
-
-A plugin request stays on the turn that asked for it. Connect opens the existing plugin review or account page for that workspace. Swift presents its sheets over the answer. Reusing Settings gives the connection one place to return to after switching chats or leaving the browser. The server reports Connected and notifies the agent. A setup request does not require a question response and survives the end of the turn.
-
-Reinstalling a plugin can restore a local off switch. Read it before offering account setup so the server can check the account. The user chooses when to enable the plugin.
-
 ## Left
 
 - [ ] (M) Browse and search the catalog in cards, open installed plugins and recover from an empty search, a missing plugin or a failed load.
@@ -66,7 +60,7 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 - [ ] (M) Add an HTTP or command-line MCP server in a sheet with arguments, auth detection, optional sign-in and a connected or unavailable tool list.
 - [ ] (M) Change OAuth scopes and client details, bearer tokens, headers or environment variables and keep, replace or remove saved values.
 - [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
-- [ ] (M) Sign in on this computer when a plugin card was sent from another machine and see how to recover if that machine disconnects.
+- [ ] (M) Start setup from a chat card, sign in on this computer and recover when it cannot complete a request from another computer. waits for client-composer
 - [ ] (M) Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.
 - [ ] (M) Sign out, reconnect or remove an account with active subscriptions and see what to do if removal is refused.
 - [ ] (S) Confirm global removal and see the plugin disappear on every machine.

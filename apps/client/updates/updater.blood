@@ -41,7 +41,10 @@ namespace client.updates
 pub shareable service OwnUpdates {
     /// False for a program that isn't installed, or that something else updates.
     fn is_possible() -> bool
-    /// Whether there is a newer version in this channel: "stable" or "alpha".
+    /// The person chose this channel, "stable" or "alpha". The server of this computer has to know it, because other
+    /// devices ask that one for news.
+    fn follow(channel: str)
+    /// Whether there is a newer version in this channel.
     fn look(channel: str) -> Found
     fn fetch(channel: str) -> Found
     /// Keeps this version and leaves the guard behind, which puts the new one in place as soon as the app has ended. If

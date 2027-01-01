@@ -7,8 +7,7 @@ pub struct Line {
     /// Alternating x and y coordinates in the source unit square.
     pub points: Vec<f32>
 }
-pub enum Destination { Picked(str), Downloads(str), Reveal }
-pub struct Export { pub source: str, pub content: Representation, pub to: Destination }
+pub struct Export { pub source: str, pub content: Representation, pub to: str }
 pub enum ResultOfSave { Saved(str), Failed(str) }
 pub struct Saved { pub id: core.RequestId, pub result: ResultOfSave }
 pub service Exports {

@@ -23,7 +23,9 @@ fn changes(
                 out.push(.Put { table: .Preferences, key: key.clone(), json: data.clone() })
             }
             .SystemDefault(key) => out.push(.Put { table: .Preferences, key: key.clone(), json: json.clone() })
-            .DataFile(_) => fail client.storage.Problem { reason: NOT_HERE }
+            .SettingsSwitch { field, on, .. } => {
+                out.push(field_of_settings(field, std.json.encode(value == .Text(on.clone()))))
+            }
             // Until the shared list comes, what is kept here too counts at least here.
             .Synced { .. } => if out.is_empty() { fail client.storage.Problem { reason: NOT_SHARED } }
         }
@@ -62,7 +64,11 @@ fn kept(
                     .Some(json) => .Some(.Text(move json)), .None => .None
                 }
                 .SystemDefault(key) => .Some(.On(is_in_menu_bar(database.value(.Preferences, key)?)))
-                .DataFile(_) | .Synced { .. } => .None
+                .SettingsSwitch { field, former, on } => {
+                    let .Bool { value: is_on } = fields.get(field) ?? fields.get(former) ?? .Null else { continue }
+                    .Some(if is_on { .Text(on.clone()) } else { setting.default_value() })
+                }
+                .Synced { .. } => .None
             }
             if move found is .Some(value) {
                 out.settings.push((setting, move value))

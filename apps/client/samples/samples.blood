@@ -49,7 +49,7 @@ pub const WITH_TABS: str = "add-skin-tones-to-the-picker"
 pub fn snapshot() -> client.workspaces.Snapshot {
     let out = client.workspaces.Snapshot {
         sessions: sessions()
-        updates: 3
+        updates: .Available(3)
         machines: [
             machine("laptop", "This Mac", .Laptop, .Online(.ThisComputer))
             machine("studio", "Mac Studio", .MacStudio, .Online(.Relay))
