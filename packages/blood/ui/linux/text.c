@@ -58,7 +58,7 @@ _Static_assert(SHAPE_CACHE_MAX_GLYPHS <= SHAPE_INIT_CAP, "SHAPE_CACHE_MAX_GLYPHS
 typedef struct {
     enum { NO_FACE, FILE_FACE, OWN_FACE } from;
     union {
-        struct { char path[FONT_PATH]; int index; } file;
+        struct { char path[FONT_PATH]; int index; bool colored; } file; // `colored`: it is here for its emoji.
         struct { UiOwnFace face; int weight; } own;
     };
 } FaceSource;
@@ -74,6 +74,8 @@ typedef struct {
     float      cap_px;
     // Added after each letter: Inter runs a little wider than the font that the layout is made for.
     float      tracking;
+    // The bullet of Inter, which is drawn smaller, or 0.
+    uint32_t   bullet;
     // Above 0 for a face of colored bitmaps: how much its one size shrinks to this one.
     float      color_scale;
     uint64_t   last_use;
@@ -337,7 +339,10 @@ static bool same_source(const FaceSource *a, const FaceSource *b) {
 // The spare slot that holds `source`, a new one when none does.
 static uint16_t spare_slot(UiText *t, const FaceSource *source) {
     for (uint32_t i = 0; i < t->spares; i++) {
-        if (same_source(&t->faces[SPARE_SLOT + i], source)) return (uint16_t)(SPARE_SLOT + i);
+        FaceSource *face = &t->faces[SPARE_SLOT + i];
+        if (!same_source(face, source)) continue;
+        face->file.colored = face->file.colored || source->file.colored;
+        return (uint16_t)(SPARE_SLOT + i);
     }
     if (t->spares == SPARE_FACES) return NO_SPARE;
     t->faces[SPARE_SLOT + t->spares] = *source;
@@ -355,7 +360,7 @@ static uint16_t spare_for(UiText *t, uint32_t letter, bool colored) {
         if (!at->used) e = at;
     }
     if (!e) e = &t->spare_of[home];
-    FaceSource found = { .from = FILE_FACE };
+    FaceSource found = { .from = FILE_FACE, .file.colored = colored };
     bool is_there = ui_fc_find_letter(colored ? "Noto Color Emoji" : "sans-serif", letter, colored, found.file.path, FONT_PATH, &found.file.index);
     *e = (SpareEntry){ .letter = key, .slot = is_there ? spare_slot(t, &found) : NO_SPARE, .used = true };
     return e->slot;
@@ -436,6 +441,8 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
     f->ft = face;
     f->hb = hb;
     f->color_scale = 0.0f;
+    const FaceSource *source = &t->faces[slot];
+    f->bullet = source->from == OWN_FACE && source->own.face != UI_OWN_MONO ? FT_Get_Char_Index(face, 0x2022u) : 0u;
     f->tracking = (t->faces[slot].from == OWN_FACE ? own_tracking(t->faces[slot].own.face, t->faces[slot].own.weight, pt) : 0.0f) * pt * t->scale / 1000.0f;
     // Ascent, descent and what is left of a line are whole points each, as on the Mac.
     float em = pt * t->scale / (float)(face->units_per_EM ? face->units_per_EM : 1000u);
@@ -501,6 +508,19 @@ static const GlyphEntry *raster_colored(UiText *t, SizedFont *f, uint32_t gid, u
     return e;
 }
 
+// The bullet of San Francisco has two thirds of the diameter of Inter's, and a narrower place.
+#define BULLET_SIZE 0.663f
+#define BULLET_PLACE 0.842f
+static void shrink_bullet(FT_Outline *bullet, FT_Pos advance) {
+    FT_BBox box;
+    FT_Outline_Get_CBox(bullet, &box);
+    const FT_Pos x = (box.xMin + box.xMax) / 2, y = (box.yMin + box.yMax) / 2;
+    const FT_Fixed size = (FT_Fixed)(BULLET_SIZE * 65536.0f);
+    FT_Outline_Translate(bullet, -x, -y);
+    FT_Outline_Transform(bullet, &(FT_Matrix){ .xx = size, .yy = size });
+    FT_Outline_Translate(bullet, x - (FT_Pos)((float)advance * (1.0f - BULLET_PLACE) / 2.0f), y);
+}
+
 static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t subbin, uint32_t ink) {
     // slot and size 25 bits | ink 2 | glyph 24 | subpixel bin 2.
     uint64_t key = ((uint64_t)f->key << 28) | ((uint64_t)(ink & 3u) << 26) | ((uint64_t)(gid & 0xFFFFFFu) << 2) | (uint64_t)(subbin & 3u);
@@ -520,6 +540,7 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
     FT_Set_Transform(f->ft, NULL, &delta);
     FT_Error err = FT_Load_Glyph(f->ft, gid, LOAD);
     if (!err && f->ft->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+        if (gid && gid == f->bullet) shrink_bullet(&f->ft->glyph->outline, f->ft->glyph->advance.x);
         const FT_Pos more = (FT_Pos)lroundf(inks[ink].more_px * 64.0f);
         FT_Outline_Embolden(&f->ft->glyph->outline, more);
         FT_Outline_Translate(&f->ft->glyph->outline, -more / 2, -more / 2);
@@ -674,6 +695,7 @@ static uint32_t shape_part(UiText *t, SizedFont *f, uint16_t slot, const uint8_t
             .adv = (float)pos[i].x_advance / 64.0f + (pos[i].x_advance > 0 ? f->tracking : 0.0f),
             .dx = (float)pos[i].x_offset / 64.0f, .dy = (float)pos[i].y_offset / 64.0f,
         };
+        if (g.gid && g.gid == f->bullet) g.adv *= BULLET_PLACE;
         uint8_t ch = g.cluster < to ? s[g.cluster] : 0u;
         if (ch == '\t' || ch == '\r' || ch == '\n') {
             // Render tabs as a single blank space and suppress CR/LF so they never draw .notdef.
@@ -686,6 +708,16 @@ static uint32_t shape_part(UiText *t, SizedFont *f, uint16_t slot, const uint8_t
         *w += g.adv;
     }
     return n;
+}
+
+// The font that draws a part of a text in `f`. The Mac draws small emoji a fifth larger than the letters beside them, and
+// large ones less so. Between letters of one width they stay as they are, or they wouldn't fit their columns.
+static SizedFont *part_font(UiText *t, SizedFont *f, uint16_t slot, uint16_t size_milli) {
+    if (slot == f->key >> 16) return f;
+    const FaceSource *source = &t->faces[slot];
+    if (source->from != FILE_FACE || !source->file.colored || FT_IS_FIXED_WIDTH(f->ft)) return get_font(t, slot, size_milli);
+    const float pt = (float)size_milli / 64.0f, large = fminf(fmaxf((pt - 13.0f) / 11.0f, 0.0f), 1.0f);
+    return get_font(t, slot, (uint16_t)fminf((float)size_milli * (1.2f - 0.2f * large), 65535.0f));
 }
 
 // Shapes 'len' bytes; letters that 'f' lacks come from the spare faces. Answers the glyph count
@@ -734,13 +766,13 @@ static uint32_t shape(UiText *t, SizedFont *f, uint16_t size_milli, const uint8_
         }
         if (want == now) continue;
         if (at > from) {
-            SizedFont *part = now == slot ? f : get_font(t, now, size_milli);
+            SizedFont *part = part_font(t, f, now, size_milli);
             if (part) n = shape_part(t, part, now, s, from, at, n, &w);
         }
         from = at;
         now = want;
     }
-    SizedFont *last = now == slot ? f : get_font(t, now, size_milli);
+    SizedFont *last = part_font(t, f, now, size_milli);
     if (last) n = shape_part(t, last, now, s, from, len, n, &w);
     *width_px = w;
     *out_glyphs = t->shaped;
@@ -810,7 +842,7 @@ static void emit_range(UiText *t, Emit *em, SizedFont *f, const Shaped *shaped, 
     float pen = x_px;
     for (uint32_t i = i0; i < i1; i++) {
         const Shaped *g = &shaped[i];
-        SizedFont *from = g->slot == f->key >> 16 ? f : get_font(t, g->slot, em->size_milli);
+        SizedFont *from = part_font(t, f, g->slot, em->size_milli);
         if (!g->blank && from) emit_glyph(t, em, from, g->gid, pen + g->dx, base_px, g->dy);
         pen += g->adv;
     }
