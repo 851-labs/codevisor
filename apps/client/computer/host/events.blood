@@ -7,6 +7,7 @@ namespace client.computer.host
 @derive(std.Json) priv struct Movie { path: str, bytes: u64, seconds: f64 }
 
 fn Host.update(mut h: Host, c: Callback) {
+    if c.kind == "pointer" { h.point(c); return }
     if c.kind == "delivered" { h.delivered(c.ticket); return }
     if c.kind == "apps" || c.kind == "candidates" || c.kind == "window" || c.kind == "denied" {
         h.observed(c)

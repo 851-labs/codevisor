@@ -88,3 +88,9 @@ The shared preview service gets the exact window ID, process ID and dimensions. 
 Input belongs to the connection, session, process, window and most recent observation. When present, both spellings of a window or snapshot ID must match. A stale operation fails without retrying. Pointer coordinates require a screenshot. Delivery checks window bounds, focus and sheets again. An input acknowledgement means the event was sent. Read the resulting state before inferring an effect.
 
 Stop cancels outstanding input. If a button or key is already down the host still releases it. Foreground requests require an explanation and the target to be frontmost. This keeps focus with the person when they have moved to another app.
+
+### The agent pointer
+
+Pointer positions come from matching native input events. The worker stores a position relative to the selected window and removes it when a turn ends, the session ends or the target changes. The Mac panel follows the original window across moves. It ignores mouse events and hides if the window disappears from the visible desktop.
+
+The local preview samples a 64-pixel crop of that same pointer with its tip at the center. It maps the position into the latest decoded frame before the shared video surface fits the frame into the pane. Remote viewers never look up a cursor from the local Mac.

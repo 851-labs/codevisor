@@ -7,7 +7,7 @@ pub layer Live(line: view worker.ClientEnd<client.computer.Request, client.compu
 
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.computer.Request, client.computer.Event>>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
-    screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
@@ -44,7 +44,7 @@ fn is_computer(text: str) -> bool {
 fn Subscription.listen(s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>)
     -> Option<client.computer.Request> needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
-    screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
 } {
     let id = std.text.lower(s.target.chat.text)
     if !valid_id(id) { return line.next() }
@@ -74,22 +74,25 @@ fn Subscription.listen(s: Subscription, line: worker.WorkerEnd<client.computer.R
 fn Subscription.view(s: Subscription, line: worker.WorkerEnd<client.computer.Request, client.computer.Event>, id: str)
     -> Option<client.computer.Request> needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.sys.Random, std.sys.Clock
-    screen_media.channel.Native, screen_media.decode.Native
+    client.mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
 } {
     loop {
         let view = client.mac_viewer.live.Preview.open(s.target.machine, id)
         defer client.mac_viewer.live.Preview.close(move view)
         s.post(line, .Starting(view.title()))
+        let pointer = Pointer {}
         loop {
             if move view.next() is .Some(event) {
                 if event is .Connection(.Failed(.NothingToView(_))) {
                     s.post(line, .Waiting)
                     break
                 }
+                pointer.frame(event)
                 let done = event is .Connection(.Failed(_)) | .Connection(.Off)
                 s.post(line, .Desktop(move event))
                 if done { return .Some(.Leave) }
             }
+            if move pointer.sample(s) is .Some(update) { s.post(line, move update) }
             match move line.next_within(1) {
                 .Closed => return .None
                 .Job(request) => return .Some(move request)

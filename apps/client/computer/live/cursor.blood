@@ -1,0 +1,55 @@
+namespace client.computer.live
+
+enum Location { Away, Shown(u64) }
+@derive(Copy, Eq) struct FrameSize { width: u64, height: u64 }
+struct Pointer {
+    size: Option<FrameSize> = .None
+    location: Location = .Away
+    next: u64 = 0
+    pixels: Vec<u8> = []
+}
+
+fn Pointer.frame(mut p: Pointer, event: client.desktops.Event) {
+    if event is .Picture { frame, .. } {
+        let next = FrameSize { width: frame.width.to_u64(), height: frame.height.to_u64() }
+        if p.size != .Some(next) {
+            p.size = .Some(next)
+            p.location = .Away
+            p.next = 0
+        }
+    }
+}
+
+fn Pointer.sample(mut p: Pointer, s: Subscription)
+    -> Option<client.computer.Update> needs { client.mac_host.Native, std.sys.Clock } {
+    if s.target.machine.text != "local" { return .None }
+    let frame = p.size ?? return .None
+    let now = worker.now_ms()
+    if now < p.next { return .None }
+    p.next = now + 33
+    let size = 64u64 * 64 * 4
+    if p.pixels.is_empty() { p.pixels.resize_u8(size, 0) }
+    let code = client.mac_host.Native.call(115, s.generation, std.bytes.of_str(s.target.chat.text),
+        mut p.pixels)
+    if code == 0 { return .None }
+    if code == 1 {
+        if p.location is .Away { return .None }
+        p.location = .Away
+        return .Some(.HidePointer)
+    }
+    if p.location is .Shown(last) && last == code { return .None }
+    p.location = .Shown(code)
+    let rgba = p.pixels.clone()
+    let point = coordinates(code - 2, frame.width, frame.height)
+    .Some(.Pointer { shape: rfb.Bitmap { width: 64, height: 64, rgba }, x: point.0, y: point.1, hot: 32 })
+}
+
+priv fn coordinates(packed: u64, width: u64, height: u64) -> (u64, u64) {
+    ((packed / 65536) * width / 65535, (packed % 65536) * height / 65535)
+}
+
+test "cursor coordinates are relative to the viewed frame" {
+    assert coordinates(0, 800, 450) == (0, 0)
+    assert coordinates(32768 * 65536 + 16384, 800, 400) == (400, 100)
+    assert coordinates(65535 * 65536 + 65535, 1600, 900) == (1600, 900)
+}
