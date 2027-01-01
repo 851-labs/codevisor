@@ -11,7 +11,7 @@ import {
 import { codexInput } from "./attachments.js"
 import { emitGoalCleared, emitGoalSnapshot, sessionGoalFrom } from "./goals.js"
 import { isRecord } from "./internal.js"
-import { CODEX_MODES, configOptionsFor, currentCodexModelFor } from "./models.js"
+import { applyCodexChoice, CODEX_MODES, configOptionsFor } from "./models.js"
 import { cancelPendingQuestions } from "./questions.js"
 import type { CodexSession } from "./session.js"
 import { endTurnCommands } from "./turn-commands.js"
@@ -89,23 +89,7 @@ export const handleFor = (session: CodexSession): AgentSessionHandle => ({
     }),
   setConfigOption: (configId, value) =>
     adapterPromise("setConfigOption", async () => {
-      if (configId === "model") {
-        session.currentModel = value
-        const model = currentCodexModelFor(session)
-        if (
-          model !== undefined &&
-          (session.currentEffort === undefined || !model.efforts.includes(session.currentEffort))
-        ) {
-          session.currentEffort = model.defaultEffort
-        }
-        session.currentSpeed = undefined
-      } else if (configId === "effort") {
-        session.currentEffort = value
-      } else if (configId === "speed") {
-        session.currentSpeed = value === "fast" ? "fast" : "standard"
-      } else {
-        throw new Error(`Unknown config option: ${configId}`)
-      }
+      applyCodexChoice(session, configId, value)
       const configOptions = configOptionsFor(session)
       await session.emit({
         kind: "session.updated",

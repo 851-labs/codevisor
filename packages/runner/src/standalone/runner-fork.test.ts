@@ -107,7 +107,7 @@ it("forks the bound Codex thread with the new chat's tools, sink and settings, t
   const emit = create.mock.calls[0]![2]
   await emit({ kind: "session.updated", subjectId: "agent-1", payload: { title: "Investigation" } })
   expect(events).toEqual([targetId])
-  expect(calls).toContain("config agent-1 effort high")
+  expect(calls).not.toContain("config agent-1 effort high")
   const saved = openChatBindings(cwd)
   expect(saved.get(sourceId)).toEqual(source)
   expect(saved.get(targetId)).toMatchObject({ agentSessionId: "agent-1", assignmentId: "new" })

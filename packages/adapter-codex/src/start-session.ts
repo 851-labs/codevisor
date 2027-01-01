@@ -15,7 +15,12 @@ import { codexInput } from "./attachments.js"
 import type { CodexClient } from "./client.js"
 import { isRecord } from "./internal.js"
 import { codexModelsFrom } from "./model-list.js"
-import { currentCodexModelFor, DEFAULT_CODEX_MODE, CODEX_MODES } from "./models.js"
+import {
+  currentCodexModelFor,
+  DEFAULT_CODEX_MODE,
+  CODEX_MODES,
+  restoreCodexChoices
+} from "./models.js"
 import { handleNotification } from "./notifications.js"
 import { cancelPendingQuestions, serverRequestResponse } from "./questions.js"
 import type { CodexSession } from "./session.js"
@@ -120,6 +125,8 @@ const openSession = async (
     if (sessionOptions?.inspectionSteps !== undefined) throw cause
     session.models = []
   }
+  if (sessionOptions?.configSelections)
+    restoreCodexChoices(session, sessionOptions.configSelections)
   steps.enter("skills/list")
   await refreshCodexSkills(session, false)
 

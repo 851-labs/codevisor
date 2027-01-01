@@ -99,6 +99,22 @@ const turnStarts = (fixture: Awaited<ReturnType<typeof setup>>) =>
   fixture.client.requests.filter(({ method }) => method === "turn/start")
 
 describe("resuming a Codex turn a restart interrupted", () => {
+  it("applies saved choices before continuing without emitting config edits", async () => {
+    const fixture = await setup({
+      resume: "thread-paused",
+      startModel: "gpt-5.5",
+      configSelections: { speed: "fast", effort: "low", model: "gpt-5.2-codex" },
+      resumeInterruptedTurn: { notice, stoppedTasks: [] }
+    })
+
+    expect(turnStarts(fixture)).toMatchObject([
+      { params: { model: "gpt-5.2-codex", effort: "low", serviceTier: "priority" } }
+    ])
+    expect(fixture.events.some((event) => payloadField(event, "configId") !== undefined)).toBe(
+      false
+    )
+  })
+
   it("starts a turn with no new input once the thread is resumed", async () => {
     const fixture = await setup({
       resume: "thread-paused",

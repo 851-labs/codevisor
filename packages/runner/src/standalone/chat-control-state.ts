@@ -57,13 +57,6 @@ export const restoreSettings = async (
   id: string,
   clearingGoal: boolean
 ) => {
-  if (binding.harnessId === "codex") {
-    for (const key of ["model", "effort", "speed"]) {
-      const value = binding.configSelections?.[key]
-      if (value) await Effect.runPromise(runtime.setConfigOption(id, key, value))
-    }
-  }
-
   if (binding.modeId) await Effect.runPromise(runtime.setMode(id, binding.modeId))
   const goal = binding.goal
   if (clearingGoal || !goal || goal.status === "complete") return

@@ -268,6 +268,7 @@ export const setup = async (
     failResume?: boolean
     resume?: string
     startModel?: string
+    configSelections?: Readonly<Record<string, string>>
     listedSkills?: Array<Record<string, unknown>>
     toolGateway?: ToolGatewayConfig
     codexConfigToml?: string | null
@@ -308,6 +309,7 @@ export const setup = async (
     new Promise((resolve) => waiters.push({ matches, resolve }))
   const fixture = { client, events, nextEvent, provider, spawns }
   const sessionOptions = {
+    ...(options.configSelections && { configSelections: options.configSelections }),
     ...(options.bot === undefined ? {} : { bot: options.bot }),
     ...(options.forkFrom === undefined ? {} : { forkFrom: options.forkFrom }),
     ...(options.resumeInterruptedTurn === undefined

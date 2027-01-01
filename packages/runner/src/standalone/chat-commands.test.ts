@@ -8,7 +8,7 @@ import {
   type RuntimeEventSink
 } from "@codevisor/agent-runtime"
 import { Effect } from "effect"
-import { describe, expect, it, onTestFinished } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
 import { openChatBindings } from "./chat-bindings.js"
@@ -42,25 +42,23 @@ describe("chat commands", () => {
     const dir = dataDir()
     const { runtime, calls } = recordingRuntime()
     const configSelections = { speed: "fast", effort: "high", model: "gpt-5.5" }
+    const create = vi.spyOn(runtime, "createAgentSession")
     const first = commandsFor(dir, runtime, async () => ({
       start: { ...start, harnessId: "codex", configSelections },
       recap: ""
     }))
     const prompt = { type: "prompt", promptId: "first", text: "start" } as const
     await first.commands.run("chat", prompt)
-    expect(calls).toEqual([
-      "create codex /work",
-      "config agent-1 model gpt-5.5",
-      "config agent-1 effort high",
-      "config agent-1 speed fast",
-      "prompt agent-1 start"
-    ])
+    expect(create.mock.calls[0]?.[5]).toEqual({ configSelections })
+    expect(calls).toEqual(["create codex /work", "prompt agent-1 start"])
     const updated = { ...configSelections, effort: "low" }
     await first.commands.configure("chat", "effort", async () => updated)
     expect(calls.at(-1)).toBe("config agent-1 effort low")
     const next = recordingRuntime()
+    const load = vi.spyOn(next.runtime, "loadAgentSession")
     await commandsFor(dir, next.runtime).commands.run("chat", { ...prompt, promptId: "second" })
-    expect(next.calls).toContain("config agent-1 effort low")
+    expect(load.mock.calls[0]?.[6]).toEqual({ configSelections: updated })
+    expect(next.calls).toEqual(["load agent-1", "prompt agent-1 start"])
   })
 
   it("recovers a chat on an empty disk once and continues in its new session", async () => {
