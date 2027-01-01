@@ -7,14 +7,14 @@ namespace client.workspaces
 }
 @derive(Copy, Eq) pub struct Grid { pub cols: u64, pub rows: u64 }
 @derive(Copy, Eq) pub enum Presence { Hidden, Visible, Focused }
-pub enum Attach { Open, Resume { session: str, after: u64 }, Replace(str) }
+pub enum Attach { Open, Resume { session: str, after: u64, client: str, next: u64 }, Replace(str) }
 pub enum TerminalRequest {
     Attach(Attach, Grid), Write(str, u64, str), Reply(str, str), Resize(str, Grid)
     Presence(str, Presence), Ping(str), Clear(str), Detach(str), Close(str)
 }
 pub enum TerminalUpdate {
     Batch(u64, str), Reset(u64, str), Replay(u64, str), Disconnected
-    Attached { session: str, acknowledged: u64, sequence: u64, replay: str }
+    Attached { client: str, session: str, acknowledged: u64, sequence: u64, replay: str }
     Output { sequence: u64, data: str, acknowledged: u64 }, Ack(u64), Pong, Ready, Exit(i32), Archived
 }
 pub enum TerminalEvent {
@@ -25,4 +25,10 @@ pub enum TerminalEvent {
 pub service Terminals {
     fn ask(target: Target, request: TerminalRequest) -> core.RequestId
     fn take_events() -> Vec<TerminalEvent>
+}
+
+/// Only the machine can restore a process and its output. The device remembers where it was reading.
+@derive(Eq, std.Json) pub struct TerminalBookmark {
+    pub session: str
+    pub row: Option<u64> = .None
 }

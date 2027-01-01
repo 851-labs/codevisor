@@ -3,6 +3,7 @@ namespace client.shell
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let is_reset = msg is .Reset
     match move msg {
+        .Enter(surface) => cmds.focus(surface)
         .Mount(surface, field, grid) => {
             s.surface = surface
             s.field = field
@@ -15,6 +16,11 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Presence(value) => {
             if s.presence == value { return }
+            // Hide removes this client's size from the machine. Register it again before claiming focus.
+            if s.presence is .Hidden {
+                let grid = s.grid
+                s.control { id => .Resize(id.clone(), grid) }
+            }
             s.presence = value
             s.control { id => .Presence(id.clone(), value) }
             let reply = s.screen.focus(value is .Focused)
@@ -22,7 +28,30 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Started(id) => s.started(id, mut cmds)
         .Slow(id) => s.slow(id)
-        .Event(event) => s.receive(move event, mut cmds)
+        .Event(event) => {
+            if !s.accepts(event) { return }
+            let attached = event is .Answer(_, .Ok(.Attached { .. }))
+            let pong = event is .Stream { update: .Pong, .. } | .Answer(_, .Ok(.Pong))
+            s.receive(move event, mut cmds)
+            if s.connection is .Disconnected(_) {
+                s.epoch += 1
+                s.watch = .Reconnecting(s.epoch)
+                cmds.after(std.time.millis(2000), .Check(s.epoch))
+            } else if attached && s.connection is .Live(_) {
+                s.watch = .Watching(s.epoch)
+                cmds.after(std.time.millis(5000), .Check(s.epoch))
+            } else if pong && s.watch is .Awaiting(ticket) { s.watch = .Watching(ticket) }
+        }
+        .Check(ticket) => {
+            if s.watch is .Watching(key) && ticket == key && s.connection is .Live(_) {
+                s.control { id => .Ping(id.clone()) }
+                s.watch = .Awaiting(ticket)
+                cmds.after(std.time.millis(5000), .Check(ticket))
+            } else if s.watch is .Awaiting(key) | .Reconnecting(key) && ticket == key {
+                s.watch = .Idle
+                s.recover(.Missed)
+            }
+        }
         .Flush(ticket) => if s.display is .Held(id) && id == ticket { s.display = .Current; s.refresh() }
         .Restart => {
             let intent: client.workspaces.Attach = match s.connection {
@@ -69,6 +98,16 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 terminal.Place { line: s.screen.end() - 1, col: s.grid.cols }
             )
             cmds.select_text { => s.selected_text() }
+        }
+        .Drop(items) => {
+            for item in items {
+                if !(item.kind is .Words) && item.source.starts_with("held:") { cmds.release_parcel(item.source) }
+            }
+            if s.access is .ReadOnly || !(s.prompt is .None) { return }
+            if move dropped(items) is .Some(text) {
+                s.paste(move text)
+                cmds.focus(s.surface)
+            } else { s.prompt = .Error("Drop text or files from disk") }
         }
         .AskPaste => cmds.read_clipboard(.Pasted)
         .Pasted => s.paste(cmds.clipboard_text())

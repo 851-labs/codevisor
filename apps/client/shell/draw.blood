@@ -1,12 +1,15 @@
 namespace client.shell
 
-priv const PAD: f32 = 12.0
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+/// Keep measurement and painting on the same fractional advance. Rounding each
+/// cell independently clips long runs, including the last letters of a command.
+priv const FACE: kit.cells.CodeFont = kit.cells.CodeFont { size: 11.5 }
+priv const ROW: f32 = 15.0
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, selected: bool = false) {
     v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let width = kit.cells.CodeFont {}.char_width(mut v)
-        let h = kit.cells.CODE_LINE_HEIGHT
-        let cols = (std.num.max(2.0, (size.w - PAD * 2.0) / width)).to_u64()
-        let room = size.h - PAD * 2.0
+        let width = std.num.max(1.0, FACE.char_width(mut v))
+        let h = ROW
+        let cols = (std.num.max(2.0, size.w / width)).to_u64()
+        let room = size.h
         if s.search is .Open(_, _, _) { room -= p.height(.Large) + kit.SPACE_S * 2.0 }
         if s.access is .ReadOnly { room -= p.height(.Small) }
         if !(s.prompt is .None) { room -= p.height(.Small) }
@@ -16,7 +19,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let surface = v.scope_id().child("surface")
         let field = kit.field_id(v.scope_id().child("find").child("query"))
         if s.surface != surface || s.grid != grid { v.tell_first(.Mount(surface, field, grid)) }
+        if selected && s.presence is .Hidden && v.focused_id().is_none() { v.tell_first(.Enter(surface)) }
         let focused = v.is_focused(surface) && p.is_active
+        let presence: client.workspaces.Presence = if focused { .Focused } else { .Visible }
+        if s.presence != presence { v.tell_first(.Presence(presence)) }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         let small = kit.Button { size: .Small }
         match s.connection {
@@ -33,11 +39,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             }
             .Ended(_, .Gone) => kit.button(mut v, "restart", "Terminal no longer available · Restart", small, p, .Restart)
             .Ended(_, .Exited(code)) => kit.button(mut v, "restart", "Exited $code · Restart", small, p, .Restart)
-            .Archived => v.text("archive", "Archived terminal", style)
+            .Archived => v.text("archive", "Terminal Ended", style)
         }
         if s.access is .ReadOnly { kit.button(mut v, "access", "Read-only · Enable Input", small, p, .ReadOnly) }
         if s.search is .Open(query, hits, index) {
-            let pad = ui.Insets { top: kit.SPACE_S, left: PAD, bottom: kit.SPACE_S, right: PAD }
+            let pad = ui.Insets { top: kit.SPACE_S, left: kit.SPACE_M, bottom: kit.SPACE_S, right: kit.SPACE_M }
             v.row("find", ui.Box { gap: kit.SPACE_S, align: .Center, pad }) { mut v =>
                 let look = kit.SearchField { prompt: "Find in terminal", w: std.num.clamp(size.w - 186.0, 60.0, 300.0) }
                 kit.search_field(mut v, "query", query, look, p, { move t => .Query(move t) })
@@ -66,15 +72,15 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let clip = v.style(ui.Style { clip_children: true })
         let group = v.open_stack("surface", ui.Box { w: .Fill, h: .Fill, style: clip })
         let first = s.first()
-        let cells = kit.terminal.CellGrid { cell_width: width, line_height: h, x: PAD, y: PAD }
+        let cells = kit.terminal.CellGrid { cell_width: width, line_height: h, x: 0.0, y: 0.0, size: FACE.size }
         for i in 0..s.visible.len() {
             let marks = s.marks(first + i)
-            cells.strip(mut v, p, s.screen.pool(), s.visible[i].strip, PAD + i.to_f32() * h, marks, focused)
+            cells.strip(mut v, p, s.screen.pool(), s.visible[i].strip, i.to_f32() * h, marks, focused)
         }
-        let caret = ui.Rect.new(PAD, PAD, width, h)
+        let caret = ui.Rect.new(0.0, 0.0, width, h)
         if s.cursor is .Some(c) && c.shown && c.at.line >= first && c.at.line < first + s.visible.len() {
-            let x = PAD + c.at.col.to_f32() * width
-            let y = PAD + (c.at.line - first).to_f32() * h
+            let x = c.at.col.to_f32() * width
+            let y = (c.at.line - first).to_f32() * h
             let w = c.cols.to_f32() * width
             caret = ui.Rect.new(x, y, w, h)
             if s.marked.is_empty() {
@@ -82,14 +88,19 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 cells.cursor(mut v, p, c, caret, s.visible[c.at.line - first].strip, look)
             } else {
                 let at = ui.Rect.new(x, y, size.w - x, h)
-                let _ = v.paint_text(s.marked, ui.PaintText { at, color: p.label, font: kit.cells.font() })
+                let _ = v.paint_text(s.marked, ui.PaintText { at, color: p.label, font: FACE.font() })
             }
         }
         v.end(move group)
-        v.describe_name("Terminal")
+        v.describe_help("Terminal", s.title)
         v.describe_role(.TextArea)
         v.main_stop()
         v.on_input { move e => s.input(move e, width) }
+        v.on_drop { move event =>
+            if s.access is .ReadOnly || !(s.prompt is .None) || !(s.connection is .Live(_)) { return .Pass }
+            if event.phase is .Land { return .Send(.Drop(move event.items)) }
+            .Take
+        }
         v.text_input(caret, 0, 0, s.marked, s.epoch.to_u32())
         v.text_copies()
         v.text_terminal()
@@ -97,11 +108,12 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
 }
 priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg> {
     let mods = e.mods
-    let col = std.num.min(s.grid.cols, (std.num.max(0.0, e.x - PAD) / width).to_u64())
-    let row = (std.num.max(0.0, e.y - PAD) / kit.cells.CODE_LINE_HEIGHT).to_u64()
+    let col = std.num.min(s.grid.cols, (std.num.max(0.0, e.x) / width).to_u64())
+    let row = (std.num.max(0.0, e.y) / ROW).to_u64()
     let at = terminal.Place { line: std.num.min(s.screen.end() - 1, s.first() + row), col }
     match move e.kind {
         .Text { text } => .Send(.Input(text.clone(), mods))
+        .PasteItems { items } => .Send(.Drop(items.clone()))
         .Paste { text } => .Send(.Paste(text.clone()))
         .Composing { text, .. } => .Send(.Marked(text.clone()))
         .Focus => .Send(.Presence(.Focused)), .Blur => .Send(.Presence(.Visible))

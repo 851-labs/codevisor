@@ -5,6 +5,7 @@ enum Prompt { None, Paste(str), Clipboard(str), Link(str), Error(str) }
 enum Position { Bottom, At(u64) }
 enum Selection { None, Drag(terminal.Place, terminal.Place), Selected(terminal.Place, terminal.Place) }
 enum Search { Closed, Open(str, Vec<terminal.Range>, u64) }
+enum Watch { Idle, Watching(u64), Awaiting(u64), Reconnecting(u64) }
 enum Display { Current, Held(u64) }
 struct Row { line: u64, revision: u64, strip: terminal.StyledLine }
 pub struct State {
@@ -26,18 +27,20 @@ pub struct State {
     priv display: Display = .Current
     priv visible: Vec<Row> = []
     priv cursor: Option<terminal.Cursor> = .None
+    priv watch: Watch = .Idle
     priv epoch: u64 = 0
 }
 pub enum Msg {
-    Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
+    Enter(ui.Id), Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.TerminalEvent)
-    Restart, Retry, Flush(u64)
+    Restart, Retry, Flush(u64), Check(u64)
     Input(str, ui.Mods), Key(ui.KeyIn, ui.Mods, terminal.KeyPhase), Marked(str)
-    Paste(str), AskPaste, Pasted, Copy, All, Clear, Reset, ReadOnly, Menu, Allow, Cancel
+    Drop(Vec<ui.Parcel>), Paste(str), AskPaste, Pasted, Copy, All, Clear, Reset, ReadOnly, Menu, Allow, Cancel
     Find, Query(str), Step(bool), Done
     Pointer(terminal.MouseKind, terminal.Place, ui.Mods), Wheel(f32, terminal.Place, ui.Mods)
 }
 pub fn State.new() -> State { State { screen: terminal.Terminal.new(80, 24) } }
+pub fn State.showing(s: State) -> bool { !(s.presence is .Hidden) }
 pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.accepts(s: State, event: client.workspaces.TerminalEvent) -> bool {
     match event {
@@ -53,7 +56,7 @@ pub fn State.ask(s: State, target: client.workspaces.Target) -> Option<Msg> need
     if s.surface.is_none() { return .None }
     let request: client.workspaces.TerminalRequest = match s.connection {
         .Opening(intent) => .Attach(intent.clone(), s.grid)
-        .Resuming(v) => .Attach(.Resume { session: v.id.clone(), after: v.sequence }, s.grid)
+        .Resuming(v) => .Attach(.Resume { session: v.id.clone(), after: v.sequence, client: v.client.clone(), next: v.next }, s.grid)
         .Live(session) => session.request() ?? return .None
         .Attaching(_, _) | .Restoring(_, _) | .Offline(_) | .Disconnected(_) | .Failed(_)
         | .Ended(_, _) | .Archived => return .None
@@ -101,8 +104,14 @@ fn State.send(mut s: State, move data: str) {
         }
         .Opening(x) => .Opening(move x)
         .Attaching(w, x) => .Attaching(w, move x)
-        .Resuming(x) => .Resuming(move x)
-        .Restoring(w, x) => .Restoring(w, move x)
+        .Resuming(session) => {
+            if !session.enqueue(move data) { s.prompt = .Error("Input queue full") }
+            .Resuming(move session)
+        }
+        .Restoring(w, session) => {
+            if !session.enqueue(move data) { s.prompt = .Error("Input queue full") }
+            .Restoring(w, move session)
+        }
         .Offline(x) => .Offline(move x)
         .Failed(x) => .Failed(move x)
         .Ended(x, code) => .Ended(move x, code)
@@ -110,4 +119,22 @@ fn State.send(mut s: State, move data: str) {
     }
     s.position = .Bottom
     s.selection = .None
+}
+
+pub fn State.bookmark(s: State) -> Option<client.workspaces.TerminalBookmark> {
+    let id = match s.connection {
+        .Live(v) | .Resuming(v) | .Restoring(_, v) | .Disconnected(v) => v.id.clone()
+        .Ended(id, _) => id.clone()
+        .Archived | .Opening(_) | .Attaching(_, _) | .Offline(_) | .Failed(_) => return .None
+    }
+    let row: Option<u64> = match s.position {
+        .Bottom => .None
+        .At(n) => .Some(n.saturating_sub(s.screen.first()))
+    }
+    .Some(client.workspaces.TerminalBookmark { session: move id, row })
+}
+pub fn State.restore(mut s: State, saved: client.workspaces.TerminalBookmark) {
+    if saved.session.is_empty() || !(s.connection is .Opening(.Open)) { return }
+    s.connection = .Resuming(Session { id: saved.session.clone(), sequence: 0, next: 1 })
+    if saved.row is .Some(row) { s.position = .At(row) }
 }

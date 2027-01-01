@@ -33,7 +33,7 @@ fn Tab.draw_leaf(
                 tab: t.id.text.clone(), pane, msg: move m
             } }) { mut v =>
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
-                leaf.content.draw(leaf.title, keys, size, p, mut v, bar, placement)
+                leaf.content.draw(leaf.title, keys, size, p, mut v, bar, placement, one.is_focused)
             }
             if several && !one.is_focused {
                 let tint = ui.Style { bg: .Some(p.window_background.with_alpha(0.3)), blocks_input: false }

@@ -53,7 +53,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     let update = match move event {
         .Answer(_, .Ok(value)) => { session.flight = .Ready; move value }
         .OpenFailed(_, e) | .Answer(_, .Err(e)) => {
-            s.uncertain(mut session)
+            session.flight = .Ready
             s.connection = if e is .Unreachable { .. } | .Interrupted { .. } {
                 if session.id.is_empty() { .Offline(e.message()) } else { .Disconnected(move session) }
             } else if !session.id.is_empty() && e is .Refused { message, .. }
@@ -69,14 +69,17 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     if update is .Output { acknowledged, .. } { session.confirm(acknowledged) }
     let batched = update is .Batch(_, _)
     match move update {
-        .Attached { session: id, acknowledged, sequence, replay } => {
+        .Attached { client, session: id, acknowledged, sequence, replay } => {
             if replay.len() > OUTPUT_BYTES { s.connection = .Failed("Replay exceeds 4 MiB"); return }
             if !session.id.is_empty() && session.id != id { s.connection = .Failed("Session changed"); return }
-            s.title = "Terminal"
+            if sequence == 0 || !replay.is_empty() {
+                s.title = "Terminal"
+                s.replay(replay)
+            }
+            session.client = move client
             session.id = id
             session.sequence = sequence
             session.resume(acknowledged)
-            s.replay(replay)
             session.commands.push(.Resize(session.id.clone(), s.grid))
             session.commands.push(.Presence(session.id.clone(), s.presence))
             s.connection = .Live(move session)
@@ -84,7 +87,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             return
         }
         .Disconnected => {
-            s.uncertain(mut session)
+            session.flight = .Ready
             s.connection = .Disconnected(move session)
             return
         }
@@ -167,21 +170,12 @@ fn State.control(mut s: State, make: str -> client.workspaces.TerminalRequest) {
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     if why is .Missed && s.connection is .Live(_) {
         let .Live(session) = std.mem.replace(mut s.connection, .Archived) else { return }
-        s.uncertain(mut session)
+        session.flight = .Ready
         s.connection = .Resuming(move session)
     } else if s.connection is .Disconnected(_) {
         let .Disconnected(session) = std.mem.replace(mut s.connection, .Archived) else { return }
         s.connection = .Resuming(move session)
     } else if s.connection is .Offline(_) { s.connection = .Opening(.Open) }
-}
-
-/// A replacement connection gets a different client ID. The server cannot deduplicate an earlier command on it.
-priv fn State.uncertain(mut s: State, mut session: Session) {
-    session.flight = .Ready
-    if !session.sent.is_empty() {
-        session.sent.clear()
-        s.prompt = .Error("Input unconfirmed · check the terminal before repeating it")
-    }
 }
 
 /// Replayed rows start at zero again. Keep the reader at the same row of retained history
@@ -231,4 +225,17 @@ test "an expired server session keeps the screen until an explicit restart" {
     assert s.visible[0].strip.text.starts_with("retained")
     s.on(.Restart, mut cmds)
     assert s.connection is .Opening(.Open)
+}
+
+test "returning to a hidden split registers its grid before focus even without a resize" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.connection = .Live(Session { id: "original", sequence: 0, next: 1 })
+    s.on(.Presence(.Focused), mut c)
+    s.on(.Presence(.Hidden), mut c)
+    s.on(.Presence(.Focused), mut c)
+    let .Live(session) = s.connection else { assert false; return }
+    assert session.commands.len() == 2
+    assert session.commands[0] is .Resize(id, grid) && id == "original" && grid == s.grid
+    assert session.commands[1] is .Presence(_, .Focused)
 }
