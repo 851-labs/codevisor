@@ -79,6 +79,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if s.adding is .Closed && s.side is .Code && s.shown is .NewChat { s.draft.focus(mut cmds) }
             if move added is .Some(a) {
+                s.chosen.projects.refresh()
                 s.imports.discover(a)
                 s.draft.added(move a.machine, move a.project)
                 s.run(.NewChat, mut cmds)

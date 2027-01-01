@@ -1,0 +1,45 @@
+namespace client.settings.pages
+
+fn branch_settings(p: api.Project, branches: Branches, query: str, online: bool) -> client.settings.rows.Section<Msg> {
+    let list: Vec<client.settings.rows.Row<Msg>> = []
+    let base = if p.worktree_base is .Some(b) { "${b.remote}/${b.branch}" } else { "Default" }
+    list.push(client.settings.rows.Row.value("base", "Base branch", base))
+    let worktree = p.default_run_location is .Some(.NewWorktree)
+    let target: api.ProjectRunLocation = if worktree { .ProjectDirectory } else { .NewWorktree }
+    let toggle = row("run", "New worktree by default", .Switch { is_on: worktree, msg: .Project(.Run(target)) })
+    list.push(move toggle)
+    let choices = section("Worktrees", move list)
+    if !online {
+        choices.off_reason = "Connect a machine with this project to change its worktree settings."
+        return choices
+    }
+    choices.note = "New worktrees start from the latest commit on the base branch."
+    match branches {
+        .Initial | .Loading(_, _) => choices.rows.push(client.settings.rows.Row.value("loading", "Branches", "Loading…"))
+        .Failed(reason) => choices.rows.push(project_row("problem", reason, []))
+        .Ready(all) => {
+            if all.is_empty() { choices.rows.push(project_row("empty", "No remote branches", [])) }
+            else {
+                choices.rows.push(client.settings.rows.Row.field("query", "Search branches", query, Msg.Project(.Search)))
+                let count = choices.rows.len()
+                for b in all {
+                    let name = "${b.remote}/${b.branch}"
+                    if !std.text.lower(name).contains(std.text.lower(query)) { continue }
+                    let value = api.ProjectWorktreeBase { remote: b.remote.clone(), branch: b.branch.clone() }
+                    let label = if b.is_default { "$name · Default" } else { name.clone() }
+                    let button = action("Use Branch", .Base(.Some(value.clone())))
+                    if p.worktree_base == .Some(value.clone()) {
+                        choices.rows.push(client.settings.rows.Row.value("branch-$name", label, "Selected"))
+                    } else { choices.rows.push(project_row("branch-$name", label, [move button])) }
+                }
+                if choices.rows.len() == count { choices.rows.push(project_row("no-results", "No matching branches", [])) }
+            }
+            if p.worktree_base is .Some(b) && !all.any({ one => one.remote == b.remote && one.branch == b.branch }) {
+                choices.rows.push(project_row("unavailable", "The saved branch is unavailable", []))
+            }
+        }
+    }
+    if p.worktree_base is .Some(_) { choices.buttons.push(action("Use Default", .Base(.None))) }
+    if !(branches is .Loading(_, _)) { choices.buttons.push(action("Reload Branches", .Reload)) }
+    choices
+}

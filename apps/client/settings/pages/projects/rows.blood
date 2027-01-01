@@ -1,0 +1,120 @@
+namespace client.settings.pages
+
+priv fn action(title: str, move msg: ProjectAction) -> client.settings.rows.Button<Msg> {
+    client.settings.rows.Button.new(title, Msg.Project(move msg))
+}
+priv fn project_row(id: str, title: str, move buttons: Vec<client.settings.rows.Button<Msg>>)
+    -> client.settings.rows.Row<Msg> {
+    row(id, title, .Buttons { status: .Quiet, buttons })
+}
+priv fn removal(scope: client.projects.Removal) -> str {
+    if scope is .Files { "Delete Project and Files" } else { "Delete Project" }
+}
+priv fn location(p: api.Project) -> str {
+    if p.locations.is_empty() { "Folder unavailable" } else { p.locations[0].folder_path.clone() }
+}
+priv fn repository(p: api.Project) -> str {
+    if p.repo_key is .Some(key) && !key.is_empty() { return key.clone() }
+    let url = p.repo_url.clone() ?? return "Local project"
+    if url.contains("?") || url.contains("#") || url.contains("@") { return "Git repository" }
+    url
+}
+fn projects(k: Known) -> client.settings.rows.Page<Msg> {
+    let s = k.projects
+    let list: Vec<client.settings.rows.Row<Msg>> = []
+    let notices: Vec<client.settings.rows.Row<Msg>> = []
+    for m in k.machines {
+        if !(m.reach is .Online) {
+            notices.push(client.settings.rows.Row.value("offline-${m.id.text}", m.name, "Offline"))
+        }
+    }
+    for h in s.hosts {
+        let id = h.machine.text
+        if h.catalog is .Failed(why, _) {
+            notices.push(project_row("retry-$id", h.name, [action("Try Again", .Refresh)]).about(why))
+        }
+        if h.change is .Failed(_, why) {
+            notices.push(project_row("failed-$id", h.name, [action("Try Again", .Retry(h.machine.clone()))]).about(why))
+        }
+        if h.busy() { notices.push(client.settings.rows.Row.value("saving-$id", h.name, "Saving…")) }
+    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    match s.screen {
+        .List => {
+            for h in s.hosts {
+                for p in h.items() {
+                    let group = project_group(p)
+                    if list.any({ r => r.id == group }) { continue }
+                    let hosts = [one.name.clone() for one in s.hosts
+                        if one.items().any({ item => project_group(item) == group })]
+                    let detail = std.text.join(hosts, ", ")
+                    list.push(project_row(group, p.name, [action("Details", .Open(group.clone()))]).about(detail))
+                }
+            }
+            if list.is_empty() {
+                let pending = s.hosts.is_empty() && k.machines.any({ m => m.reach is .Online })
+                    || s.hosts.any({ h => h.catalog is .Initial(_) | .Loading(_, _) })
+                let text = if pending { "Loading projects…" } else { "No projects" }
+                list.push(project_row("empty", text, []))
+            }
+            let group = section("Projects", move list)
+            group.buttons = [action("Reload Projects", .Refresh)]
+            sections.push(move group)
+        }
+        .Confirm(_, machine, project, scope) => {
+            let name = if s.host(machine) is .Some(i) { s.hosts[i].name.clone() } else { "Unavailable" }
+            let group = section("Delete “${project.name}”?", [
+                client.settings.rows.Row.value("folder", name, location(project))
+            ])
+            let files = if scope is .Files { "The folder and all files in it will also be deleted." }
+                else { "The project folder will stay on disk." }
+            group.note = "This removes the project, chats and worktrees from $name. $files"
+            let button = action(removal(scope), .Confirm)
+            button.kind = .Destructive
+            button.is_enabled = project_online(k.machines, machine)
+            group.buttons = [action("Cancel", .Cancel), move button]
+            sections.push(move group)
+        }
+        .Detail(group, branches, query) => {
+            let copies: Vec<client.settings.rows.Row<Msg>> = []
+            let info = section("Project", [project_row("back", "Projects", [action("Back to Projects", .Back)])])
+            for h in s.hosts {
+                for p in h.items() {
+                    if project_group(p) != group { continue }
+                    if copies.is_empty() {
+                        info.title = p.name.clone()
+                        info.rows.push(client.settings.rows.Row.value("repository", "Repository", repository(p)))
+                    }
+                    let online = project_online(k.machines, h.machine)
+                    let buttons: Vec<client.settings.rows.Button<Msg>> = []
+                    if online && !h.busy() {
+                        for scope in [client.projects.Removal.Project, .Files] {
+                            let b = action(removal(scope), .Ask(h.machine.clone(), p.id.clone(), scope))
+                            b.kind = .Destructive
+                            buttons.push(move b)
+                        }
+                    }
+                    let path = location(p)
+                    let detail = if online { path.clone() } else { "Offline · $path" }
+                    copies.push(project_row("${h.machine.text}-${p.id}", h.name, move buttons).about(detail))
+                }
+            }
+            if copies.is_empty() { info.note = "This project is no longer available." }
+            sections.push(move info)
+            if !copies.is_empty() {
+                for h in s.hosts {
+                    let p = h.items().find({ p => project_group(p) == group && project_git(p) }) ?? continue
+                    let online = s.hosts.any({ host => project_online(k.machines, host.machine)
+                        && host.items().any({ item => project_group(item) == group && project_git(item) }) })
+                    let settings = branch_settings(p, branches, query, online)
+                    if s.hosts.any({ host => host.busy() }) { settings.off_reason = "Saving changes…" }
+                    sections.push(move settings)
+                    break
+                }
+                sections.push(section("Locations", move copies))
+            }
+        }
+    }
+    if !notices.is_empty() { sections.push(section("Machines", move notices)) }
+    page_of(move sections)
+}

@@ -1,0 +1,22 @@
+namespace client.projects.live
+
+fn manage_request(task: client.projects.Manage) -> api.Request {
+    match task {
+        .List => api.get_projects()
+        .Branches(id) => api.get_project_git_branches(id)
+        .Update(id, change) => api.patch_project(id, change.clone())
+        .Remove(id, scope) => {
+            let r = api.delete_project(id)
+            if scope is .Files { r.add_query("deleteFiles", "true") }
+            r
+        }
+    }
+}
+fn managed(task: client.projects.Manage, reply: api.Reply) -> client.projects.Managed {
+    match task {
+        .List => .Listed(reply.read())
+        .Branches(_) => .Branches(reply.read())
+        .Update(_, _) => .Updated(reply.done())
+        .Remove(_, _) => .Removed(reply.done())
+    }
+}

@@ -135,6 +135,15 @@ pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
                 .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: Catalog.profiles() }))
+                .Manage(task) => .Managed(match task {
+                    .List => .Listed(.Ok([project("orchard", machine.text), project("ledger", machine.text)]))
+                    .Branches(_) => .Branches(.Ok([
+                        api.ProjectGitBranch { remote: "origin", branch: "main", is_default: true }
+                        api.ProjectGitBranch { remote: "origin", branch: "release", is_default: false }
+                    ]))
+                    .Update(_, _) => .Updated(.Ok(()))
+                    .Remove(_, _) => .Removed(.Ok(()))
+                })
                 .History(task) => .History(match task {
                     .Harnesses => .Harnesses(.Ok(["demo"]))
                     .Sessions(_) => .Sessions(.Ok([api.AgentSessionSummary {

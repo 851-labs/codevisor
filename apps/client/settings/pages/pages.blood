@@ -4,6 +4,7 @@ namespace client.settings.pages
 
 /// What the pages show. The window owns all of it.
 pub struct Known {
+    pub projects: view Projects
     pub sandboxes: view Sandboxes
     pub plugins: view Plugins
     pub skills: view Skills
@@ -18,6 +19,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 
 /// What the controls do.
 @derive(Eq) pub enum Msg {
+    Project(ProjectAction)
     Plugin(PluginAction), Skill(SkillAction), Sandbox(SandboxAction)
     /// Changes a setting to what the control gave.
     Choose(client.preferences.Setting)
@@ -34,6 +36,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 @derive(Copy, Eq) pub enum Question { TurnMenuBarModeOn, TurnMenuBarModeOff, DeleteAppData, ResetAllKeys }
 /// For the window.
 @derive(Eq) pub enum Out {
+    Project(ProjectAction)
     Plugin(PluginAction), Skill(SkillAction), Sandbox(SandboxAction)
     Choose(client.preferences.Setting, client.preferences.Value)
     Retry(client.preferences.Setting)
@@ -47,6 +50,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
     match place {
         .General => general(known), .Appearance => appearance(known), .Notifications => notifications(known)
+        .Projects => projects(known)
         .Sandboxes => sandboxes(known)
         .Plugins => plugins(known), .Skills => skills(known)
         .Shortcuts => shortcuts(known), .Developer => developer(known)
@@ -55,6 +59,10 @@ pub fn page(place: client.settings.places.Place, known: Known) -> client.setting
 
 pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match move m {
+        .Project(action) => {
+            if action is .Search { return [.Project(.Filter(given.text()))] }
+            return [.Project(move action)]
+        }
         .Sandbox(action) => {
             if action is .CopyImage { cmds.copy_text("RUN apt-get update && apt-get install -y git"); return [] }
             if action is .Field(field) { return [.Sandbox(.Input(field, given.text()))] }

@@ -3,6 +3,7 @@ namespace client.window
 
 /// Everything the settings are about. The window owns it, because other parts of it read it too.
 struct Chosen {
+    projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     sandboxes: client.settings.pages.Sandboxes = client.settings.pages.Sandboxes.new()
     plugins: client.settings.pages.Plugins = client.settings.pages.Plugins.new()
     skills: client.settings.pages.Skills = client.settings.pages.Skills.new()
@@ -19,6 +20,7 @@ fn Chosen.new() -> Chosen {
 }
 priv fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
+        projects: s.chosen.projects
         sandboxes: s.chosen.sandboxes
         plugins: s.chosen.plugins, skills: s.chosen.skills, machines: s.known.machines
         preferences: s.chosen.preferences, device: s.chosen.device, keymap: s.commands.keymap, commands: s.chosen.groups
@@ -57,6 +59,7 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
                     s.settings = .Some(move open)
                 }
             }
+            .Page(.Project(action)) => s.chosen.projects.on(move action, s.known.machines)
             .Page(.Sandbox(action)) => s.chosen.sandboxes.on(move action)
             .Page(.Skill(action)) => s.chosen.skills.on(move action)
             .Page(.Begin(task)) => s.chosen.device.begin(move task)
@@ -101,6 +104,7 @@ fn State.refresh_settings(mut s: State, now: u64) {
 
 /// Something about the settings came from outside: the store, or this computer.
 pub enum Learned {
+    Project(client.settings.pages.ProjectUpdate)
     Sandbox(client.settings.pages.SandboxUpdate)
     Plugin(client.settings.pages.PluginUpdate), Skill(client.settings.pages.SkillUpdate)
     Preference(client.preferences.Update), Device(client.device.Update)
@@ -108,6 +112,10 @@ pub enum Learned {
 fn State.learn(mut s: State, move what: Learned, now: u64) {
     match move what {
         .Plugin(update) => s.chosen.plugins.learn(move update)
+        .Project(update) => {
+            if update is .Answer(_, .Updated(.Ok(_)) | .Removed(.Ok(_))) { s.draft.reload_projects() }
+            s.chosen.projects.learn(move update)
+        }
         .Sandbox(update) => {
             if update is .Answer(a) && a.reply is .Snapshot(_) { s.draft.reload_sandboxes() }
             s.chosen.sandboxes.learn(move update)
