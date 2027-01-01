@@ -1,0 +1,51 @@
+/// One worker owns each request. Never follow a redirect with caller-supplied credentials.
+namespace https
+
+pub shareable extern service Native {
+    fn open(limit: u64) -> u64 = "codevisor_https_open"
+    fn header(handle: u64, line: [u8]) -> i32 = "codevisor_https_header"
+    fn send(handle: u64, url: [u8], method: [u8], body: [u8], timeout_ms: u64) -> i32 = "codevisor_https_send"
+    fn status(handle: u64) -> u64 = "codevisor_https_status"
+    fn body_length(handle: u64) -> u64 = "codevisor_https_body_length"
+    fn body(handle: u64, mut out: [u8]) -> u64 = "codevisor_https_body"
+    fn stay_local(handle: u64) = "codevisor_https_stay_local"
+    fn stay_put(handle: u64) = "codevisor_https_stay_put"
+    fn close(handle: u64) = "codevisor_https_close"
+}
+pub struct Request {
+    pub url: str
+    pub method: str = "GET"
+    pub headers: Vec<str> = []
+    pub body: str = ""
+    pub timeout_ms: u64 = 10000
+    pub limit: u64 = 8388608
+}
+pub struct Response { pub status: u64, pub body: str }
+
+pub fn Request.send(r: Request) -> Option<Response> needs { Native } {
+    let local = r.url.starts_with("http://127.0.0.1:") || r.url.starts_with("http://localhost:")
+    if !local && !r.url.starts_with("https://") { return .None }
+    if r.url.contains("@") || r.url.contains("\\") { return .None }
+    let h = Native.open(r.limit)
+    if h == 0 { return .None }
+    defer Native.close(h)
+    Native.stay_put(h)
+    if local { Native.stay_local(h) }
+    for line in r.headers {
+        if std.bytes.of_str(line).any({ b => b < 32 || b == 127 }) { return .None }
+        if Native.header(h, std.bytes.of_str(line)) != 0 { return .None }
+    }
+    let code = Native.send(
+        h, std.bytes.of_str(r.url), std.bytes.of_str(r.method), std.bytes.of_str(r.body), r.timeout_ms
+    )
+    if code != 0 { return .None }
+    let n = Native.body_length(h)
+    let bytes = Vec.filled(n, 0u8)
+    if Native.body(h, mut bytes) != n { return .None }
+    .Some(Response { status: Native.status(h), body: std.text.from_utf8(bytes) ?? return .None })
+}
+
+pub shareable service Client { fn send(request: Request) -> Option<Response> }
+pub layer Live: Client needs { Native } {
+    fn send(request: Request) -> Option<Response> { request.send() }
+}

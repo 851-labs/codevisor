@@ -1,0 +1,23 @@
+namespace https
+
+@tag("live") test "a local worker sees rejection, a size limit and an interrupted request separately" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks, Native } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let origin = http_client.testing.url(listener)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/session", .Refusal(401, "{}")), ("/large", .Json("12345")), ("/gone", .Silence)
+        ]))
+        scope {
+            let work = fork { http_client.testing.serve(listener, script) }
+            defer std.tasks.Task.cancel(move work)
+            let session = Request { url: "$origin/session", headers: ["Authorization: Bearer sample"] }
+            assert session.send() is .Some(answer) && answer.status == 401 && answer.body == "{}"
+            assert Request { url: "$origin/large", limit: 4 }.send() is .None
+            assert Request { url: "$origin/gone" }.send() is .None
+            assert Request { url: "$origin/other", headers: ["X-Test: one\ntwo"] }.send() is .None
+        }
+        assert std.sync.Mutex.into_inner(move script).asked.len() == 3
+    }
+}

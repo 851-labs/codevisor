@@ -1,0 +1,22 @@
+namespace client.cloud.live
+
+/// The worker supplies the origin, never the cached roster or a callback.
+layer Remote(origin: str): Web needs { https.Client } {
+    fn get(path: str, token: str) -> Option<Answer> {
+        let request = https.Request { url: "$origin$path", headers: ["Authorization: Bearer $token"] }
+        let response = https.Client.send(request) ?? return .None
+        .Some(Answer { status: response.status, body: response.body })
+    }
+}
+
+/// A confirmed session needs a device identity before it can establish channels.
+pub fn connect(
+    scope: client.cloud.vault.Scope, origin: str
+) -> client.cloud.Account needs { https.Client, client.cloud.vault.Items, std.sys.Random }
+    fails { client.cloud.vault.Problem } {
+    provide { Remote(origin.clone()) } {
+        let account = refresh(scope, origin)?
+        if account.session is .SignedIn(_) { let _ = scope.ensure_identity()? }
+        account
+    }
+}

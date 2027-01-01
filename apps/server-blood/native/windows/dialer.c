@@ -4,8 +4,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../authorities.h"
-#include "curl_once.h"
+#include "authorities.h"
+#include "windows/curl_once.h"
 
 enum { HELD_BYTES = 65536, KEEPALIVE_S = 30, FOREVER = -1 };
 
