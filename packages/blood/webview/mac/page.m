@@ -187,7 +187,22 @@ static int authenticate(cef_request_handler_t *self, cef_browser_t *b, const cef
     });
     return 1;
 }
-static cef_request_handler_t auth = {.base = BASE(cef_request_handler_t), .get_auth_credentials = authenticate};
+static NSMutableDictionary *update(cef_browser_t *browser);
+static void openLink(cef_browser_t *b, const cef_string_t *url, cef_window_open_disposition_t disposition) {
+    NSMutableDictionary *change = update(b);
+    if (!change[@"links"]) change[@"links"] = [NSMutableArray new];
+    [change[@"links"] addObject:@{@"url":text(url), @"background":@(disposition == CEF_WOD_NEW_BACKGROUND_TAB)}];
+}
+static int openTab(cef_request_handler_t *self, cef_browser_t *b, cef_frame_t *frame, const cef_string_t *url,
+                   cef_window_open_disposition_t disposition, int gesture) {
+    int opens = disposition == CEF_WOD_NEW_FOREGROUND_TAB || disposition == CEF_WOD_NEW_BACKGROUND_TAB;
+    if (opens && gesture) openLink(b, url, disposition);
+    RELEASE(frame);
+    RELEASE(b);
+    return opens;
+}
+static cef_request_handler_t auth = {.base = BASE(cef_request_handler_t), .get_auth_credentials = authenticate,
+    .on_open_urlfrom_tab = openTab};
 static cef_request_handler_t *get_request(cef_client_t *self) { return &auth; }
 
 static BOOL preference(cef_request_context_t *context, NSString *key, NSString *json) {
@@ -415,14 +430,46 @@ static void address(cef_display_handler_t *self, cef_browser_t *b, cef_frame_t *
     RELEASE(f);
     RELEASE(b);
 }
+static void matches(cef_find_handler_t *self, cef_browser_t *b, int id, int count,
+                    const cef_rect_t *rect, int active, int final) {
+    if (count >= 0) update(b)[@"matches"] = @(count);
+    if (active >= 0) update(b)[@"matchIndex"] = @(active);
+    RELEASE(b);
+}
+static cef_find_handler_t findHandler = {.base = BASE(cef_find_handler_t), .on_find_result = matches};
+static cef_find_handler_t *get_find(cef_client_t *self) { return &findHandler; }
+static void publishZoom(cef_browser_t *b) {
+    cef_browser_host_t *host = b->get_host(b);
+    update(b)[@"zoom"] = @(lround(100 * pow(1.2, host->get_zoom_level(host))));
+    RELEASE(host);
+}
+static void pageCommand(cef_browser_t *b, int action, const uint8_t *bytes, size_t length) {
+    cef_browser_host_t *host = b->get_host(b);
+    if (action == 10) host->stop_finding(host, 1);
+    else if (action <= 13) {
+        NSString *query = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+        cef_string_t value = string(query);
+        host->find(host, &value, action != 13, 0, action != 11);
+        free(value.str);
+    } else {
+        cef_zoom_command_t command = action == 14 ? CEF_ZOOM_COMMAND_IN :
+            action == 15 ? CEF_ZOOM_COMMAND_OUT : CEF_ZOOM_COMMAND_RESET;
+        host->zoom(host, command);
+        for (NSValue *browser in browsers.allValues) publishZoom(browser.pointerValue);
+    }
+    RELEASE(host);
+}
 static void loading(cef_load_handler_t *self, cef_browser_t *b, int busy, int back, int forward) {
     NSMutableDictionary *change = update(b);
     if (busy) {
         NSNumber *slot = slots[@(b->get_identifier(b))];
         if (slot) { [requests removeObjectForKey:slot]; [icons removeObjectForKey:slot]; }
+        NSArray *links = change[@"links"], *files = change[@"downloads"];
         [change removeAllObjects];
+        if (links) change[@"links"] = links;
+        if (files) change[@"downloads"] = files;
         change[@"started"] = @YES;
-    } else change[@"finished"] = @YES;
+    } else { change[@"finished"] = @YES; publishZoom(b); }
     change[@"back"] = @(back);
     change[@"forward"] = @(forward);
     RELEASE(b);
@@ -445,10 +492,173 @@ static int detach(cef_life_span_handler_t *self, cef_browser_t *b) {
     RELEASE(b);
     return 1;
 }
+// CEF owns the page. Retain the callback only while Blood presents its question.
+static NSMutableDictionary<NSNumber *, NSValue *> *dialogs;
+static NSMutableDictionary<NSNumber *, NSNumber *> *tokens;
+static void clearDialog(NSNumber *slot) {
+    if (!slot) return;
+    cef_jsdialog_callback_t *callback = dialogs[slot].pointerValue;
+    [dialogs removeObjectForKey:slot];
+    [tokens removeObjectForKey:slot];
+    if (callback) RELEASE(callback);
+}
+static int ask(cef_browser_t *b, int kind, NSString *origin, NSString *message, NSString *answer,
+               cef_jsdialog_callback_t *callback) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    if (!slot) {
+        cef_string_t empty = {};
+        callback->cont(callback, 0, &empty);
+        RELEASE(callback);
+    } else {
+        clearDialog(slot);
+        dialogs[slot] = [NSValue valueWithPointer:callback];
+        tokens[slot] = @(++sequence);
+        update(b)[@"dialog"] = @{@"id":tokens[slot], @"kind":@(kind), @"origin":origin,
+            @"message":message, @"answer":answer};
+    }
+    RELEASE(b);
+    return 1;
+}
+static int askJS(cef_jsdialog_handler_t *self, cef_browser_t *b, const cef_string_t *origin,
+                 cef_jsdialog_type_t type, const cef_string_t *message, const cef_string_t *answer,
+                 cef_jsdialog_callback_t *callback, int *suppress) {
+    return ask(b, type, text(origin), text(message), text(answer), callback);
+}
+static int askLeave(cef_jsdialog_handler_t *self, cef_browser_t *b, const cef_string_t *message,
+                    int reload, cef_jsdialog_callback_t *callback) {
+    return ask(b, reload ? 4 : 3, @"", text(message), @"", callback);
+}
+static void resetDialog(cef_jsdialog_handler_t *self, cef_browser_t *b) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    if (slot && dialogs[slot]) {
+        update(b)[@"dismissed"] = tokens[slot];
+        clearDialog(slot);
+    }
+    RELEASE(b);
+}
+static void answerDialog(NSNumber *slot, const uint8_t *bytes, size_t size) {
+    NSData *data = [NSData dataWithBytes:bytes length:size];
+    NSDictionary *reply = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![tokens[slot] isEqual:reply[@"id"]]) return;
+    cef_jsdialog_callback_t *callback = dialogs[slot].pointerValue;
+    [dialogs removeObjectForKey:slot];
+    [tokens removeObjectForKey:slot];
+    cef_string_t answer = string(reply[@"text"]);
+    callback->cont(callback, [reply[@"accept"] boolValue], &answer);
+    free(answer.str);
+    RELEASE(callback);
+}
+static cef_jsdialog_handler_t dialogHandler = {.base = BASE(cef_jsdialog_handler_t), .on_jsdialog = askJS,
+    .on_before_unload_dialog = askLeave, .on_reset_dialog_state = resetDialog};
+static cef_jsdialog_handler_t *get_dialog(cef_client_t *self) { return &dialogHandler; }
+
+// CEF supplies the suggested leaf name. Reserve it across simultaneous transfers until completion.
+@interface WebTransfer : NSObject
+@property(nonatomic, copy) NSString *path;
+@property(nonatomic) cef_download_item_callback_t *callback;
+@end
+@implementation WebTransfer
+- (void)dealloc { if (_callback) RELEASE(_callback); }
+@end
+static NSMutableDictionary<NSNumber *, NSMutableDictionary<NSNumber *, WebTransfer *> *> *transfers;
+static NSMutableSet<NSString *> *reserved;
+
+static NSString *destination(NSString *suggestion) {
+    NSString *name = [suggestion.lastPathComponent stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+    if (!name.length || [name hasPrefix:@"."]) name = [@"download" stringByAppendingString:name];
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *folder = [files URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject.path;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--headless"]) folder = temporaryRoot;
+    if (!folder) return nil;
+    for (int n = 0; n < 10000; ++n) {
+        NSString *leaf = name;
+        if (n) {
+            leaf = [NSString stringWithFormat:@"%@ (%d)", name.stringByDeletingPathExtension, n];
+            if (name.pathExtension.length) leaf = [leaf stringByAppendingPathExtension:name.pathExtension];
+        }
+        NSString *path = [folder stringByAppendingPathComponent:leaf];
+        if (![reserved containsObject:path] && ![files fileExistsAtPath:path]) return path;
+    }
+    return nil;
+}
+static int canDownload(cef_download_handler_t *self, cef_browser_t *b, const cef_string_t *url,
+                       const cef_string_t *method) {
+    BOOL live = slots[@(b->get_identifier(b))] != nil;
+    RELEASE(b);
+    return live;
+}
+static int startDownload(cef_download_handler_t *self, cef_browser_t *b, cef_download_item_t *item,
+                         const cef_string_t *name, cef_before_download_callback_t *callback) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    NSString *path = slot ? destination(text(name)) : nil;
+    if (path) {
+        if (!transfers[slot]) transfers[slot] = [NSMutableDictionary new];
+        WebTransfer *transfer = [WebTransfer new];
+        transfer.path = path;
+        transfers[slot][@(item->get_id(item))] = transfer;
+        [reserved addObject:path];
+        cef_string_t file = string(path);
+        callback->cont(callback, &file, 0);
+        free(file.str);
+    }
+    RELEASE(callback);
+    RELEASE(item);
+    RELEASE(b);
+    return 1;
+}
+static void progress(cef_download_handler_t *self, cef_browser_t *b, cef_download_item_t *item,
+                     cef_download_item_callback_t *callback) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    NSNumber *key = @(item->get_id(item));
+    WebTransfer *transfer = slot ? transfers[slot][key] : nil;
+    if (transfer) {
+        int state = item->is_complete(item) ? 1 : item->is_canceled(item) ? 2 : item->is_interrupted(item) ? 3 : 0;
+        cef_download_item_callback_t *previous = transfer.callback;
+        transfer.callback = state ? NULL : callback;
+        if (previous) RELEASE(previous);
+        if (state) [reserved removeObject:transfer.path];
+        else callback = NULL;
+        NSMutableDictionary *change = update(b);
+        if (!change[@"downloads"]) change[@"downloads"] = [NSMutableArray new];
+        NSMutableArray *rows = change[@"downloads"];
+        NSDictionary *row = @{@"id":key, @"name":transfer.path.lastPathComponent, @"state":@(state),
+            @"received":@(MAX(0, item->get_received_bytes(item))), @"total":@(MAX(0, item->get_total_bytes(item)))};
+        for (NSInteger i = rows.count - 1; i >= 0; --i) {
+            if ([rows[i][@"id"] isEqual:key]) { [rows removeObjectAtIndex:i]; break; }
+        }
+        [rows addObject:row];
+    }
+    if (callback) RELEASE(callback);
+    RELEASE(item);
+    RELEASE(b);
+}
+static void downloadAction(NSNumber *slot, int action, const uint8_t *bytes, size_t length) {
+    NSString *value = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    NSNumber *key = @(value.longLongValue);
+    WebTransfer *transfer = transfers[slot][key];
+    if (!transfer) return;
+    if (transfer.callback) {
+        if (action == 18) transfer.callback->cancel(transfer.callback);
+        return;
+    }
+    NSURL *file = [NSURL fileURLWithPath:transfer.path];
+    if (action == 19) [NSWorkspace.sharedWorkspace openURL:file];
+    if (action == 20) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[file]];
+    if (action == 21) [transfers[slot] removeObjectForKey:key];
+}
+static cef_download_handler_t downloads = {.base = BASE(cef_download_handler_t),
+    .can_download = canDownload, .on_before_download = startDownload, .on_download_updated = progress};
+static cef_download_handler_t *get_download(cef_client_t *self) { return &downloads; }
+
 static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
     NSNumber *key = @(b->get_identifier(b));
     NSNumber *slot = slots[key];
     if (slot) {
+        clearDialog(slot);
+        for (WebTransfer *transfer in transfers[slot].allValues) {
+            if (transfer.callback) [reserved removeObject:transfer.path];
+        }
+        [transfers removeObjectForKey:slot];
         update(b)[@"closed"] = @YES;
         cef_registration_t *r = registrations[slot].pointerValue;
         if (r) RELEASE(r);
@@ -470,6 +680,7 @@ static int popup(cef_life_span_handler_t *self, cef_browser_t *b, cef_frame_t *f
                  const cef_string_t *url, const cef_string_t *name, cef_window_open_disposition_t disposition,
                  int gesture, const cef_popup_features_t *features, cef_window_info_t *info, cef_client_t **client,
                  cef_browser_settings_t *settings, cef_dictionary_value_t **extra, int *noScript) {
+    if (gesture) openLink(b, url, disposition);
     RELEASE(frame);
     RELEASE(b);
     return 1;
@@ -487,7 +698,8 @@ static cef_display_handler_t *get_display(cef_client_t *self) { return &display;
 static cef_load_handler_t *get_load(cef_client_t *self) { return &load; }
 static cef_life_span_handler_t *get_life(cef_client_t *self) { return &life; }
 static cef_client_t client = {.base = BASE(cef_client_t), .get_display_handler = get_display,
-    .get_request_handler = get_request, .get_load_handler = get_load, .get_life_span_handler = get_life};
+    .get_download_handler = get_download,
+    .get_jsdialog_handler = get_dialog, .get_find_handler = get_find, .get_request_handler = get_request, .get_load_handler = get_load, .get_life_span_handler = get_life};
 
 static BOOL createPage(WebContainer *view, NSString *value, cef_request_context_t *context) {
     uint32_t slot = view.slot;
@@ -575,6 +787,10 @@ static BOOL startPage(WebContainer *view, NSString *value, const uint8_t *bytes,
 
 uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size) {
     if (!registrations) {
+        transfers = [NSMutableDictionary new];
+        reserved = [NSMutableSet new];
+        dialogs = [NSMutableDictionary new];
+        tokens = [NSMutableDictionary new];
         icons = [NSMutableDictionary new];
         registrations = [NSMutableDictionary new];
         pictures = [NSMutableDictionary new];
@@ -599,6 +815,9 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         [updates removeObjectForKey:@(slot)];
     }
     if (!b) return;
+    if (action >= 18 && action <= 21) { downloadAction(@(slot), action, url, length); return; }
+    if (action == 17) { answerDialog(@(slot), url, length); return; }
+    if (action >= 10 && action <= 16) { pageCommand(b, action, url, length); return; }
     switch (action) {
         case 0: {
             cef_frame_t *frame = b->get_main_frame(b);

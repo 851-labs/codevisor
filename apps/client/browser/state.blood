@@ -20,11 +20,25 @@ pub struct State {
     priv load: Load = .Unopened
     priv history: webview.History = .Neither
     priv next: Option<webview.Navigation> = .None
+    priv visit: Option<client.web.Visit> = .None
+    priv suggestions: Suggestions = .Hidden
+    priv anchor: ui.Id = ui.Id.none()
+    priv downloads: Vec<Transfer> = []
+    priv question: Option<Question> = .None
+    priv links: Vec<webview.Link> = []
+    priv commands: Vec<webview.Command> = []
+    priv percent: u64 = 100
+    priv find: Find = .Closed
+    priv query: kit.FindState = kit.FindState.new()
     priv field: Field = .Current
     priv generation: u64 = 0
     priv snapshot: kit.web.Snapshot = .Waiting
 }
 pub enum Msg {
+    Downloads, File(u64, webview.FileAction)
+    Answer(u64, str), Reply(u64, kit.DialogMsg)
+    ShowFind(ui.Id), Find(kit.FindMsg), Zoom(webview.Zoom)
+    Anchor(ui.Id), Highlight(bool), Choose(str)
     Edit(str), Submit, Cancel, Focus(ui.Id), Navigate(webview.Navigation), Update(webview.Event)
 }
 
@@ -33,6 +47,8 @@ pub fn State.new(saved: str) -> State {
     let display = display_address(address)
     State { address, display }
 }
+
+pub fn State.take_links(mut s: State) -> Vec<webview.Link> { std.mem.take(mut s.links) }
 
 pub fn State.enqueue(mut s: State, move action: webview.Navigation) {
     s.next = .Some(move action)
@@ -80,12 +96,15 @@ pub fn State.turn(
         webview.Pages.navigate(page, action)
         if action is .Visit(_) { webview.Pages.focus(page) }
     }
+    for command in move std.mem.take(mut s.commands) { webview.Pages.command(page, command) }
     for event in move webview.Pages.take(page, s.generation, s.address) {
         if event.change is .Icon(icon) && event.generation == s.generation {
             s.icon = window.icon(page, icon)
         }
         if event.change is .Finished && s.load is .Loading(_) | .Painting(_) { webview.Pages.capture(page) }
-        if event.change is .Changed && visible && s.load is .Ready(_) { webview.Pages.capture(page) }
+        if event.change is .Changed | .Percent(_) | .Index(_) && visible && s.load is .Ready(_) {
+            webview.Pages.capture(page)
+        }
         if event.change is .Painted {
             let .Some(picture) = window.picture(page) else {
                 s.receive(webview.Event { page, generation: event.generation, change: .CaptureFailed })
@@ -114,11 +133,34 @@ fn State.text(s: State) -> view str from { s } {
 
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<webview.Navigation> {
     match m {
+        .Downloads => s.download_menu(mut cmds)
+        .File(id, action) => s.file(id, action)
+        .Reply(id, m) => s.reply(id, m, mut cmds)
+        .Answer(id, text) => if s.question is .Some(q) && q.request.id == id {
+            s.question = .Some(Question { answer: text.clone(), ..q.clone() })
+        }
+        .ShowFind(id) => {
+            s.query.start("", false)
+            s.find = .Open(.None)
+            cmds.focus(id)
+        }
+        .Find(m) => s.find_command(m.clone(), mut cmds)
+        .Zoom(direction) => s.commands.push(.Zoom(direction))
         .Focus(id) => cmds.focus(id)
-        .Edit(text) => s.field = .Editing(text.clone())
-        .Cancel => { s.field = .Current; cmds.focus(ui.Id.none()) }
+        .Anchor(id) => s.anchor = id
+        .Highlight(up) => s.highlight(up)
+        .Choose(url) => {
+            s.suggestions = .Hidden
+            s.field = .Current
+            cmds.focus(ui.Id.none())
+            return .Some(.Visit(url.clone()))
+        }
+        .Edit(text) => { s.field = .Editing(text.clone()); s.suggestions = .Requested }
+        .Cancel => { s.suggestions = .Hidden; s.field = .Current; cmds.focus(ui.Id.none()) }
         .Submit => {
-            match move location(s.text()).destination() {
+            let address = s.suggested() ?? s.text().to_owned()
+            s.suggestions = .Hidden
+            match move location(address).destination() {
                 .Err(reason) => s.field = .Invalid(s.text().to_owned(), reason.message())
                 .Ok(url) => {
                     s.field = .Current
@@ -140,7 +182,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
     if s.load is .Closed || s.load.page() != .Some(e.page) || e.generation < s.generation { return }
     // Chromium can load an internal error document after a failed request.
     // Keep the failure until the user navigates again.
-    if s.load is .Failed(_, _) {
+    if s.load is .Failed(_, _) && !(e.change is .Download(_)) {
         if e.change is .History(history) { s.history = history }
         if !(e.change is .Closed) { return }
     }
@@ -148,6 +190,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
     if e.generation > s.generation && !begins { return }
     match move e.change {
         .Started(address) => {
+            s.question = .None
             s.generation = e.generation
             s.display = display_address(address)
             s.address = move address
@@ -157,6 +200,19 @@ fn State.receive(mut s: State, move e: webview.Event) {
         }
         .Address(address) => { s.display = display_address(address); s.address = move address }
         .Title(title) => s.title = move title
+        .Link(link) => s.links.push(move link)
+        .Download(row) => s.progress(move row)
+        .Question(q) => s.question = .Some(Question.new(move q))
+        .Dismissed(id) => if s.question is .Some(q) && q.request.id == id { s.question = .None }
+        .Percent(n) => s.percent = n
+        .Matches(n) => if s.find is .Open(old) {
+            let at = if old is .Matches { index, .. } { index } else { 0 }
+            s.find = .Open(.Matches { index: at, count: n })
+        }
+        .Index(n) => if s.find is .Open(old) {
+            let total = if old is .Matches { count, .. } { count } else { 0 }
+            s.find = .Open(.Matches { index: n, count: total })
+        }
         .Icon(_) | .Changed => {}
         .CaptureFailed => if s.load is .WaitingForPaint(_) { s.load = .Failed(e.page, -2) }
         .History(history) => s.history = history
@@ -165,10 +221,13 @@ fn State.receive(mut s: State, move e: webview.Event) {
             else if s.load is .WaitingForPaint(_) { s.load = .Ready(e.page) }
         }
         .Finished => {
+            if s.load is .Loading(_) | .Painting(_) {
+                s.visit = .Some(client.web.Visit { address: s.address.clone(), title: s.title.clone() })
+            }
             if s.load is .Loading(_) { s.load = .WaitingForPaint(e.page) }
             else if s.load is .Painting(_) { s.load = .Ready(e.page) }
         }
         .Failed(code) => if code != -3 { s.load = .Failed(e.page, code) }
-        .Closed => { s.load = .Closed; s.snapshot = .Waiting }
+        .Closed => { s.load = .Closed; s.snapshot = .Waiting; s.links.clear(); s.question = .None }
     }
 }

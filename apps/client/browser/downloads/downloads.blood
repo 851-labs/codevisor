@@ -1,0 +1,54 @@
+namespace client.browser
+
+enum Progress { Active(u64, u64), Complete, Canceled, Failed }
+struct Transfer { id: u64, name: str, progress: Progress }
+
+fn State.progress(mut s: State, move row: webview.Download) {
+    let progress: Progress = match row.state {
+        0 => Progress.Active(row.received, row.total)
+        1 => .Complete
+        2 => .Canceled
+        _ => .Failed
+    }
+    let transfer = Transfer { id: row.id, name: move row.name, progress }
+    if s.downloads.find_index({ d => d.id == row.id }) is .Some(i) { s.downloads[i] = move transfer }
+    else { s.downloads.push(move transfer) }
+}
+
+fn State.file(mut s: State, id: u64, action: webview.FileAction) {
+    let i = s.downloads.find_index({ d => d.id == id }) ?? return
+    match action {
+        .Cancel => if !(s.downloads[i].progress is .Active(_, _)) { return }
+        .Open | .Reveal => if !(s.downloads[i].progress is .Complete) { return }
+        .Clear => {
+            if s.downloads[i].progress is .Active(_, _) { return }
+            let _ = s.downloads.try_remove(i)
+        }
+    }
+    s.commands.push(.File(id, action))
+}
+
+fn State.download_menu(s: State, mut cmds: ui.Cmds<Msg>) {
+    let menu = ui.Menu.new<Msg>()
+    for i in 0..s.downloads.len() {
+        let d = s.downloads[s.downloads.len() - 1 - i]
+        if i > 0 { menu.line() }
+        let status = match d.progress {
+            .Active(n, total) => if total > 0 { "$n of $total bytes" } else { "$n bytes" }
+            .Complete => "Complete"
+            .Canceled => "Canceled"
+            .Failed => "Failed"
+        }
+        menu.header("${d.name}   $status")
+        if d.progress is .Active(_, _) {
+            menu.item("Cancel", .File(d.id, .Cancel))
+        } else {
+            if d.progress is .Complete {
+                menu.item("Open", .File(d.id, .Open))
+                menu.item("Show in Finder", .File(d.id, .Reveal))
+            }
+            menu.item("Clear", .File(d.id, .Clear))
+        }
+    }
+    cmds.pop_up(move menu)
+}

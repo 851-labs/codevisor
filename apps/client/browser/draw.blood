@@ -4,6 +4,7 @@ pub fn State.draw(
     s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, controls: bool = true, active: bool = true
 ) {
     v.col("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        s.find_bar(size.w, active, p, mut v)
         if controls { s.toolbar(size.w, p, mut v, active) }
         if s.field is .Invalid(_, reason) { kit.field_error(mut v, "problem", reason, size.w, p) }
         match s.load {
@@ -33,13 +34,19 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
         kit.toolbar_history(mut v, "history", "Navigation", history, p) { direction =>
             if direction < 0 { .Navigate(.Back) } else { .Navigate(.Forward) }
         }
-        let w = std.num.clamp(width - kit.HISTORY_WIDTH - kit.SPACE_S, 80.0, 600.0)
+        let extra = if s.downloads.is_empty() { 0.0 } else { 32.0 + kit.SPACE_S }
+        let w = std.num.clamp(width - kit.HISTORY_WIDTH - kit.SPACE_S - extra, 80.0, 600.0)
         let box = ui.Box { w: .Fixed(w), h: .Fixed(32.0) }
         v.glass_box("location", p.glass(p.clamped_radius(16.0)), box) { mut v =>
             v.row("controls", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
                 if s.busy() { kit.spinner(mut v, "loading", "Loading page", 14.0, p) }
-                let room = w - if s.busy() { 46.0 } else { 32.0 }
+                let reset = s.percent != 100 && w > 180.0
+                let room = w - (if s.busy() { 46.0 } else { 32.0 }) - (if reset { 62.0 } else { 0.0 })
                 s.editor(room, p, mut v, active)
+                if reset {
+                    let small = kit.Button { size: .Small }
+                    kit.button(mut v, "zoom", "${s.percent}%", small, p, .Zoom(.Reset))
+                }
                 let button = kit.IconButton { role: .Ghost, side: 32.0 }
                 if s.busy() {
                     kit.icon_button(mut v, "stop", "Stop", client.icons.Icon.Dismiss.symbol(), button, p,
@@ -49,6 +56,10 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
                         .Navigate(.Reload))
                 }
             }
+        }
+        if !s.downloads.is_empty() {
+            let button = kit.IconButton { role: .Ghost, side: 32.0 }
+            kit.icon_button(mut v, "downloads", "Downloads", client.icons.Icon.Download.symbol(), button, p, .Downloads)
         }
     }
 }
@@ -74,6 +85,11 @@ priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
         }
     }
     if focused {
+        if s.anchor != id { v.tell_first(.Anchor(id)) }
+        if s.suggestions is .Results(_, _) {
+            v.key_first(.Up, ui.Mods {}, .Highlight(true))
+            v.key_first(.Down, ui.Mods {}, .Highlight(false))
+        }
         v.key(.Enter, ui.Mods {}, .Submit)
         v.key(.Escape, ui.Mods {}, .Cancel)
     }

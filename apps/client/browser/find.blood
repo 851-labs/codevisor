@@ -1,0 +1,42 @@
+namespace client.browser
+
+enum Find { Closed, Open(kit.FindResult) }
+
+fn State.find_command(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>) {
+    let action = s.query.on(move m)
+    if action is .Close {
+        s.find = .Closed
+        cmds.focus(ui.Id.none())
+        s.commands.push(.EndFind)
+        return
+    }
+    if action is .Nothing | .Replace | .ReplaceAll { return }
+    let text = s.query.to_query().text
+    s.find = .Open(.None)
+    if text.is_empty() { s.commands.push(.EndFind); return }
+    let direction = if action is .Search { webview.Step.Start }
+        else if action is .Previous { webview.Step.Backward } else { webview.Step.Forward }
+    s.commands.push(.Find(text.clone(), direction))
+}
+
+fn State.find_bar(s: State, width: f32, active: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let field = kit.find_field_id(v.scope_id().child("search").child("bar"))
+    if active {
+        v.key_first(.Char('f'), ui.Mods { cmd: true }, .ShowFind(field))
+        v.key_first(.Char('g'), ui.Mods { cmd: true }, .Find(.Next))
+        v.key_first(.Char('g'), ui.Mods { cmd: true, shift: true }, .Find(.Previous))
+        let zoom: Vec<u32> = ['+', '=']
+        for ch in zoom {
+            v.key_first(.Char(ch), ui.Mods { cmd: true }, .Zoom(.In))
+        }
+        v.key_first(.Char('-'), ui.Mods { cmd: true }, .Zoom(.Out))
+        v.key_first(.Char('0'), ui.Mods { cmd: true }, .Zoom(.Reset))
+    }
+    if s.find is .Open(result) {
+        let opts = kit.FindBar { w: std.num.min(width, 420.0), can_replace: false, has_options: false
+            result: result.clone() }
+        v.scope("search", { (move m: kit.FindMsg) -> Msg => .Find(move m) }) { mut v =>
+            kit.find_bar(mut v, "bar", s.query, opts, p)
+        }
+    }
+}

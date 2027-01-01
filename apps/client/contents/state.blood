@@ -42,7 +42,7 @@ pub enum Out {
     /// The pane shows something else from now on.
     Becomes { title: str, content: client.workspaces.TabContent }
     /// A file of the workspace, in a tab of its own.
-    OpenFile(str), NewTab
+    OpenFile(str), OpenBrowser(str), NewTab
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
     TurnSetup(client.chats.SetupChoice)
     PluginSettings(client.workspaces.PluginLink)
@@ -143,7 +143,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             let out = cmds.scope({ (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut c =>
                 part.on(move m, mut c)
             }
+            let link = part.take_link()
             s = .Chat(move part)
+            if move link is .Some(url) { return .Some(.OpenBrowser(move url)) }
             match out {
                 .Some(.Progress(chat, panel)) => .Some(.Progress(move chat, panel))
                 .Some(.TurnSetup(choice)) => .Some(.TurnSetup(move choice))

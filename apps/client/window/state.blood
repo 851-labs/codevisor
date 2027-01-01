@@ -55,7 +55,7 @@ pub enum Msg {
     Voice(client.voice.line.Msg)
     MoveCall(ui.DragEvent, ui.Rect, ui.Size)
     /// The window is there.
-    Start
+    Start, BrowserChanged
     /// Something is different on the machines.
     Machines(Vec<client.workspaces.MachineUpdate>)
     OpenAlert(client.notifications.Target)

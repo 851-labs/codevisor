@@ -6,6 +6,8 @@ pub fn State.restore_layouts(mut s: State, move rows: Vec<(str, str)>, move swif
     s.history.kept.layouts = client.pages.Layouts.read(rows, swift)
 }
 
+pub fn State.restore_visits(mut s: State, rows: Vec<(str, str)>) { s.history.visits.restore(rows) }
+
 pub fn State.finish_layout_drags(mut s: State) {
     for page in mut s.pages { page.finish_layout_drags() }
     s.bots.docks { _, mut page => page.finish_layout_drags() }
@@ -14,6 +16,9 @@ pub fn State.finish_layout_drags(mut s: State) {
 pub fn State.pending_layouts(mut s: State) -> (core.RequestId, Vec<client.pages.LayoutWrite>) {
     let batch = s.history.kept.layouts.next_batch()
     let writes: Vec<client.pages.LayoutWrite> = []
+    for (key, json) in move s.history.visits.writes() {
+        writes.push(client.pages.LayoutWrite { key: move key, json: move json })
+    }
     if move s.navigation_write(batch) is .Some(write) { writes.push(move write) }
     for page in mut s.pages {
         if move page.take_layout_write(batch) is .Some(write) { writes.push(move write) }

@@ -1,0 +1,27 @@
+namespace client.web
+
+test "history is recent first, unique, bounded and isolated by machine" {
+    let h = History {}
+    for i in 0..201 { h.record("a", "https://example.org/$i", "Page $i") }
+    h.record("a", "https://example.org/200", "Renamed")
+    h.record("a", "https://example.org/callback?code=private", "Sign in")
+    assert h.matches("b", "").is_empty()
+    assert h.matches("a", "org/0").is_empty()
+    assert h.matches("a", "sign in").is_empty()
+    assert h.matches("a", "RENAMED")[0].address == "https://example.org/200"
+    let rows = h.matches("a", "example")
+    assert rows.len() == 5 && rows[1].title == "Page 199"
+}
+
+test "device history writes each changed profile once and does not write on startup" {
+    let h = History.new()
+    h.record("a", "https://example.org/", "First")
+    h.record("a", "https://example.org/next", "Next")
+    h.record("b", "https://example.org/callback?code=private", "Secret")
+    let writes = h.writes()
+    assert writes.len() == 1 && writes[0].0 == "browserHistory.a" && h.writes().is_empty()
+    let back = History.new()
+    back.restore(writes)
+    assert back.matches("a", "")[0].title == "Next"
+    assert back.matches("b", "").is_empty() && back.writes().is_empty()
+}

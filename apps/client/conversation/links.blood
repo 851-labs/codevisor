@@ -30,3 +30,13 @@ fn State.draw_browser(s: State, x: f32, y: f32, width: f32, p: kit.Palette, mut 
         }
     }
 }
+
+/// The enclosing workspace can handle a request before the standalone browser service sees it.
+pub fn State.take_link(mut s: State) -> Option<str> {
+    if s.browser is .Requested(url) {
+        let address = url.clone()
+        s.browser = .Idle
+        return .Some(move address)
+    }
+    .None
+}

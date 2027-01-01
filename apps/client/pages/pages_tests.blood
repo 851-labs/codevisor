@@ -630,3 +630,18 @@ test "the hosted layout restores focus and shares without starting a second conv
     assert after.tabs[0].active_leaf_id == before.tabs[0].active_leaf_id
     assert restored.tabs[0].leaves[0].content is .Placeholder(.Chat { .. }) && restored.next_write is .Idle
 }
+
+test "background browser links follow the source and a closed opener cannot insert a tab" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let first = s.selected_id().to_owned()
+    let _ = s.run(.NewTab, mut cmds)
+    let current = s.selected_id().to_owned()
+    assert s.browser_link(first, "https://example.org", true)
+    assert s.selected_id() == current && s.tabs[1].leaves[0].content is .Browser(_)
+    assert !s.browser_link(first, "file:///example", false)
+    assert s.browser_link(first, "https://example.org/?code=private", false)
+    assert s.selected == 1 && s.tabs[1].leaves[0].descriptor is .Browser { address: "" }
+    let _ = s.on(.Tab(.Close(first.clone())), mut cmds)
+    assert !s.browser_link(first, "https://example.org", true)
+}

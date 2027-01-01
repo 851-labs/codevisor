@@ -13,6 +13,13 @@ pub extern service Native {
 }
 
 @derive(std.Json) struct Update {
+    downloads: Option<Vec<Download>> = .None
+    dialog: Option<Question> = .None
+    dismissed: Option<u64> = .None
+    links: Option<Vec<Link>> = .None
+    matches: Option<u64> = .None
+    matchIndex: Option<u64> = .None
+    zoom: Option<u64> = .None
     icon: Option<Icon> = .None
     changed: Option<bool> = .None
     picture: Option<bool> = .None
@@ -76,6 +83,24 @@ pub layer Live: Pages needs { Native, ui.MacViewHost, ui.WindowHost } {
         if old.is_none() { Native.action(page.slot, 9, "") }
         .Some(Picture { image: ui.ImageId { raw: raw.to_u32() }, size, background })
     }
+    fn command(page: Page, command: Command) {
+        match command {
+            .File(id, operation) => {
+                let action: i32 = match operation { .Cancel => 18, .Open => 19, .Reveal => 20, .Clear => 21 }
+                Native.action(page.slot, action, "$id")
+            }
+            .Answer(reply) => Native.action(page.slot, 17, std.json.encode(reply))
+            .EndFind => Native.action(page.slot, 10, "")
+            .Find(text, step) => {
+                let action: i32 = match step { .Start => 11, .Forward => 12, .Backward => 13 }
+                Native.action(page.slot, action, text)
+            }
+            .Zoom(direction) => {
+                let action: i32 = match direction { .In => 14, .Out => 15, .Reset => 16 }
+                Native.action(page.slot, action, "")
+            }
+        }
+    }
     fn focus(page: Page) { Native.action(page.slot, 6, "") }
     fn navigate(page: Page, action: Navigation) {
         match action {
@@ -113,6 +138,19 @@ pub layer Live: Pages needs { Native, ui.MacViewHost, ui.WindowHost } {
         if update.back is .Some(back) {
             events.push(Event { page, generation: current, change: .History(history(back, update.forward ?? 0)) })
         }
+        if update.downloads is .Some(rows) {
+            for row in rows { events.push(Event { page, generation: current, change: .Download(row.clone()) }) }
+        }
+        if update.dialog is .Some(q) {
+            events.push(Event { page, generation: current, change: .Question(q.clone()) })
+        }
+        if update.dismissed is .Some(id) { events.push(Event { page, generation: current, change: .Dismissed(id) }) }
+        if update.links is .Some(links) {
+            for link in links { events.push(Event { page, generation: current, change: .Link(link.clone()) }) }
+        }
+        if update.matches is .Some(n) { events.push(Event { page, generation: current, change: .Matches(n) }) }
+        if update.matchIndex is .Some(n) { events.push(Event { page, generation: current, change: .Index(n) }) }
+        if update.zoom is .Some(n) { events.push(Event { page, generation: current, change: .Percent(n) }) }
         if update.error is .Some(code) { events.push(Event { page, generation: current, change: .Failed(code) }) }
         if update.finished == .Some(true) {
             events.push(Event { page, generation: current, change: .Finished })

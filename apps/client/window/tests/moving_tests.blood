@@ -78,7 +78,7 @@ test "a pinned workspace moves to a named section and keeps its open page when f
     }
 }
 
-test "chat links reach the browser service and the workspace editor" {
+test "chat links open in a browser tab and relative files open in the workspace editor" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
     provide { client.samples.Everything } {
@@ -86,8 +86,9 @@ test "chat links reach the browser service and the workspace editor" {
         rest(mut d)
         d.click("report")
         for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("Couldn’t open link")
-        d.click("Dismiss")
+        assert tabs(d) == ["Chart token spend per model", "Browser"]
+        press(mut d, .Close)
+        rest(mut d)
         d.click("README")
         for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         rest(mut d)

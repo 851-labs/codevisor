@@ -1,0 +1,43 @@
+namespace client.browser
+
+struct Question {
+    request: webview.Question
+    sheet: kit.DialogState
+    answer: str
+}
+
+fn Question.new(move request: webview.Question) -> Question {
+    let sheet = kit.DialogState.new()
+    sheet.open()
+    let answer = request.answer.clone()
+    Question { request: move request, sheet, answer }
+}
+
+fn State.reply(mut s: State, id: u64, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) {
+    let .Some(q) = move std.mem.take(mut s.question) else { return }
+    if id == q.request.id && q.sheet.on(m, mut cmds) is .Some(choice) {
+        let reply = webview.Reply { id, accept: choice == .Confirm, text: q.answer.clone() }
+        s.commands.push(.Answer(move reply))
+    } else { s.question = .Some(move q) }
+}
+
+pub fn State.dialog(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(q) = s.question else { s.suggestion_list(p, mut v); return }
+    let id = q.request.id
+    let kind = q.request.kind
+    let site = display_address(if kind >= 3 { s.address } else { q.request.origin })
+    let opts = kit.Dialog {
+        title: if kind >= 3 { "Leave $site?" } else { site.clone() }
+        text: if kind >= 3 { "Changes you made may not be saved." } else { q.request.message.clone() }
+        cancel_title: if kind == 0 { "" } else if kind >= 3 { "Stay" } else { "Cancel" }
+        confirm_title: if kind == 4 { "Reload" } else if kind == 3 { "Leave" } else { "OK" }
+        is_destructive: kind >= 3, focus: if kind == 2 { ["answer", "field"] } else { [] }
+    }
+    kit.dialog(mut v, "question", q.sheet, opts, p, { m => .Reply(id, m) }) { mut v, w =>
+        if kind == 2 {
+            kit.text_field(mut v, "answer", "Answer", q.answer, kit.TextField { w }, p) { move text =>
+                .Answer(id, move text)
+            }
+        }
+    }
+}

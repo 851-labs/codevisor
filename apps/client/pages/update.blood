@@ -196,6 +196,10 @@ priv fn State.on_content(
             s.open_tab()
             return .Some(.WentIn)
         }
+        .Some(.OpenBrowser(url)) => {
+            if s.browser_link(tab, url, false) { return .Some(.WentIn) }
+            return .None
+        }
         .Some(.OpenFile(path)) => {
             s.open_link(path)
             s.refresh_strip()

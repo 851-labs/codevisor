@@ -327,3 +327,17 @@ test "replaying a tab move and rename compares each field separately and keeps t
     back.reconcile(w, 2)
     assert !back.edits.has_fields() && back.selected_id() == "a"
 }
+
+test "restart keeps the last browser address on this device and skips sign-in callbacks" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .Browser { address: "https://example.org/" }
+    let s = Layouts.read([], .None).open(w)
+    let next = client.workspaces.TabContent.Browser { address: "https://example.org/next" }
+    s.tabs[0].leaves[0].content = client.contents.State.new(next)
+    let saved = s.device_layout() ?? return assert false
+    let back = State.from_layout(w, saved)
+    assert back.tabs[0].leaves[0].descriptor == next
+    s.tabs[0].leaves[0].content = client.contents.State.new(.Browser { address: "https://example.org/?code=secret" })
+    let private = s.device_layout() ?? return assert false
+    assert !private.contains("secret")
+}
