@@ -109,6 +109,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) {
         if m is .Connected(_) { s.chosen.sandboxes.published() }
+        if m is .Backups { out.push(.OpenSettings(client.settings.places.Link { place: .Sandboxes })) }
         out.push(.Draft(move m))
     }
     if move s.draft.models(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }

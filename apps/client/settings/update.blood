@@ -30,7 +30,9 @@ pub fn State.on(
         }
         .Form(m) => {
             // A click can submit the page before the focused field sends its blur message.
-            if m is .Send(.Skill(.Save), _) | .Send(.Plugin(.Submit), _) { out = s.leave_page(mut cmds) }
+            if m is .Send(.Skill(.Save), _) | .Send(.Plugin(.Submit), _) | .Send(.Sandbox(.Save), _) {
+                out = s.leave_page(mut cmds)
+            }
             let done = cmds.scope(
                 { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }
             ) { mut c => s.form.on(move m, s.page, mut c) }

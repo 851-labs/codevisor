@@ -9,7 +9,9 @@ pub enum Request {
 @derive(Eq) pub enum Version {
     Current(str), Partial(str), Missing, Available(str, str, str)
 }
+@derive(Eq) pub enum BackupFormat { Checkpoint, Earlier(str) }
 @derive(Eq) pub struct Backup {
+    pub format: BackupFormat = .Checkpoint
     pub id: str
     pub workspace: str
     pub recipients: Vec<str>
@@ -19,6 +21,7 @@ pub enum Change {
 }
 pub struct Event { pub id: core.RequestId, pub change: Change }
 pub service Sandboxes {
+    fn startup(profile: str) -> Startup
     fn ask(request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }

@@ -81,7 +81,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
     }
 }
 priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let tree = s.place is .Host && s.project() is .Some(one)
+    let tree = s.can_choose_checkout(known) && s.project() is .Some(one)
         && one.locations.any({ l => l.is_git_repository ?? false })
     let missing = s.machine is .Some(id) && known.machine(id) is .None
     let host = known.machines.len() > 1 || missing || (s.profiles is .Ready(all) && !all.is_empty())

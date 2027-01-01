@@ -14,7 +14,12 @@ test "restore waits for catch up and publishes just one new machine with the sav
         assert finished.len() == 1 && answers.len() == 1 && answers[0].id == id
         let .Snapshot(account) = answers[0].reply else { return assert false }
         assert account.instances.any({ m => m.id == finished[0] && m.workspace == "Adjust the palette" })
-        assert account.backups.len() == 2
+        assert account.backups.len() == 2 && account.backups[0].format is .Checkpoint
+        let chat = client.workspaces.ChatId { text: "chat-${finished[0]}" }
+        client.chats.Chats.open(client.workspaces.MachineId { text: finished[0].clone() }, chat)
+        let events = client.chats.Chats.take_events()
+        let .Whole(all) = events[0].changes[0] else { return assert false }
+        assert all.items[0] is .Prompt(p) && p.text == "Increase the contrast of the toolbar icons."
     }
 }
 test "a rejected restore keeps the checkpoint and releases the failed allocation" {
@@ -22,6 +27,7 @@ test "a rejected restore keeps the checkpoint and releases the failed allocation
     assert store.change(.Restore("saved", "clone")) is .Failed(_)
     assert store.change(.Restore("legacy", "small")) is .Failed(_)
     assert store.change(.Delete("legacy")) is .Failed(_)
+    assert store.account.backups[0].format is .Earlier(_)
     assert store.machines.is_empty() && store.events.is_empty()
     assert store.account.backups.len() == 2 && store.account.instances.len() == 1
 }
@@ -99,5 +105,39 @@ test "the bot gets its own host and an unrelated prewarm still completes" {
             }
         }
         assert prepared.len() == 1 && prepared[0] != box
+    }
+}
+
+test "check again fills a partial report before an update can be applied" {
+    let store = Orchard {}
+    store.account.instances[0].version = .Missing
+    assert store.change(.Apply("demo")) is .Failed(_)
+    assert store.change(.Check("demo")) is .Snapshot(_)
+    assert store.account.instances[0].version is .Partial(_)
+    assert store.change(.Check("demo")) is .Snapshot(_)
+    assert store.account.instances[0].version is .Available(_, _, _)
+    assert store.change(.Apply("demo")) is .Snapshot(_)
+    assert store.account.instances[0].version is .Current(_)
+}
+test "a missing bundled plugin leaves saved sign-ins untouched" {
+    let store = Orchard {}
+    store.account.environment.git = .Saved
+    let edit = store.account.clone()
+    edit.environment.plugins.push(client.sandboxes.Integration {
+        label: "Dates", account: "Demo", plugin: .Bundled("Calendar")
+    })
+    assert store.change(.Save(edit)) is .Failed(_)
+    assert store.account.environment.plugins.is_empty() && store.account.environment.git is .Saved
+}
+
+test "sharing an older backup converts it once and keeps the original recipient" {
+    provide { Everything } {
+        for _ in 0..2 {
+            let _ = client.sandboxes.SandboxSettings.request(.Share("saved", "studio"))
+            let replies = client.sandboxes.SandboxSettings.answers()
+            let .Snapshot(a) = replies[0].reply else { return assert false }
+            assert a.backups[0].format is .Checkpoint && a.backups[0].recipients.len() == 2
+            assert a.backups[0].recipients.contains("studio") && a.backups[0].recipients.contains("laptop")
+        }
     }
 }

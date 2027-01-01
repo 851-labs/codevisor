@@ -4,7 +4,9 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
     -> Option<Out> {
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
-    let refresh = m is .Asked(_, _) | .Event(_) | .Retry | .SandboxChanged | .Connected(_)
+    let was_connecting = s.progress is .Remote(_, _, _)
+    let refresh = m is .ConnectionLimit(_, _) | .Reconnect
+        | .Asked(_, _) | .Event(_) | .Retry | .SandboxChanged | .Connected(_)
     match move m {
         .Typed(at) => s.typed = .Some(at)
         .Transcript(m) => {
@@ -26,6 +28,12 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             s.progress = .Sandbox(text.clone(), action)
         }
         .Logs => s.disclosure = if s.disclosure is .Closed { s.sync_log(); .Open } else { .Closed }
+        .ConnectionLimit(space, chat) => if s.progress is .Remote(text, w, id) && space == w && chat == id {
+            s.progress = .Unlinked(text.clone(), move space, move chat)
+        }
+        .Reconnect => if s.progress is .Unlinked(text, space, chat) {
+            s.progress = .Remote(text.clone(), space.clone(), chat.clone())
+        }
         .Connected(space) => if s.progress is .Sandbox(text, _) {
             s.progress = .Remote(text.clone(), client.workspaces.WorkspaceId { text: move space.workspace },
                 client.workspaces.ChatId { text: move space.chat })
@@ -100,7 +108,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         }
         .Retry => if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
         .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
-        .Edit => {
+        .Edit | .Backups => {
             if s.progress is .Sandbox(_, _) { s.place = .Host; s.setup = client.sandbox_setup.State.new() }
             s.progress = .Editing
             s.focus(mut c)
@@ -118,6 +126,9 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             s.composer = client.composer.State.new()
             return .Some(.Open(move id, move chat, move choice))
         }
+    }
+    if !was_connecting && s.progress is .Remote(_, w, chat) {
+        c.after(std.time.millis(30000), .ConnectionLimit(w.clone(), chat.clone()))
     }
     if refresh { s.refresh(c.now()) }
     .None

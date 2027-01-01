@@ -5,9 +5,13 @@ pub service Catalog {
     fn profiles() -> Vec<api.SandboxProfile>
     fn bot(profile: str, title: str) -> client.sandboxes.Reservation
 }
-pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings, Catalog
+pub layer Sandboxes:
+    client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings, Catalog
     needs { SampleWorld, SandboxPrompts } {
     let store: std.sync.Mutex<Orchard> = std.sync.Mutex.new(Orchard {})
+    fn startup(profile: str) -> client.sandboxes.Startup {
+        store.with { mut s => s.startup(profile) }
+    }
     fn profiles() -> Vec<api.SandboxProfile> {
         store.with { mut s =>
             let out: Vec<api.SandboxProfile> = []
@@ -29,15 +33,29 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
         result
     }
     fn request(operation: client.sandboxes.Operation) -> core.RequestId {
+        let initial: Option<client.sandboxes.Account> = if operation is .Load {
+            SampleWorld.first_visit()
+        } else { .None }
         let updates: Vec<client.workspaces.MachineUpdate> = []
         let removed: Vec<str> = []
+        let converted: Vec<(str, str)> = []
         let id = store.with { mut s =>
             s.serial += 1
             let id = core.RequestId.new(s.serial)
+            if initial is .Some(account) { s.account = account.clone() }
             let reply = s.change(operation)
             if operation is .Pause(_) | .Wake(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Delete(key) && reply is .Snapshot(_) { removed.push(key.clone()) }
-            if operation is .Restore(_, _) && reply is .Snapshot(_) { return id }
+            if operation is .Restore(key, _) | .Share(key, _) && reply is .Snapshot(_) {
+                for b in mut s.account.backups {
+                    if b.id == key && b.format is .Earlier(first) {
+                        converted.push((key.clone(), first.clone()))
+                        b.format = .Checkpoint
+                    }
+                }
+                if operation is .Restore(_, _) { return id }
+                reply = .Snapshot(s.account.clone())
+            }
             if operation is .Destroy(box) | .Archive(box) && reply is .Snapshot(_) {
                 s.machines.retain { m => m.id != box }
                 updates.push(s.roster())
@@ -45,6 +63,7 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
             s.answers.push(client.sandboxes.Answer { id, reply })
             id
         }
+        for (key, first) in converted { SandboxPrompts.seed(key, first) }
         for key in removed { SandboxPrompts.forget(key) }
         if !updates.is_empty() {
             if operation is .Pause(box) { SandboxPrompts.pause(box) }
@@ -148,12 +167,8 @@ priv fn Orchard.ask(mut s: Orchard, id: core.RequestId, r: client.sandboxes.Requ
 }
 fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes.Target, move use: Purpose) {
     let box = "orchard-${id.number}"
-    let problem: Option<client.sandboxes.Problem> = match target.profile {
-        "full" => .Some(.Full), "offline" => .Some(.Unavailable), "host" => .Some(.NoHost)
-        "rejected" => .Some(.Rejected)
-        _ => .None
-    }
-    if problem is .Some(why) { s.emit(id, .Failed(box, why)); return }
+    let startup = s.startup(target.profile)
+    if startup is .Refuse(why) { s.emit(id, .Failed(box, why)); return }
     s.machines.push(Instance { id: box.clone(), request: id, target: target.clone(), use: use.clone() })
     let stages = [
         (client.sandboxes.Stage.Create, "Allocated a Linux machine on Orchard")
@@ -161,14 +176,16 @@ fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes
         (.Sync, "Synced project settings"), (.Clone, "Cloning the project repository")
     ]
     for (stage, line) in stages { s.emit(id, .Progress(box.clone(), stage, line.clone())) }
-    let failure: Option<client.sandboxes.Problem> = match target.profile {
-        "clone" => .Some(.Clone), "stopped" => .Some(.Stopped), "folder" => .Some(.MissingFolder)
-        "link" => .Some(.Link), "timeout" => .Some(.Timeout), "lost" => .Some(.LostReply)
-        "disconnected" => .Some(.NoConnection)
-        _ => .None
+    if startup is .Interrupt(why) {
+        if why is .Link { s.emit(id, .Progress(box.clone(), .Join, "Linking the device")) }
+        if why is .NoConnection | .Timeout | .UnknownMachine {
+            s.emit(id, .Progress(box.clone(), .Connect, "Waiting for the machine to connect"))
+        }
+        if why is .Destroying | .Archived { s.machines.retain { m => m.id != box } }
+        s.emit(id, .Failed(box, why))
+        return
     }
-    if failure is .Some(why) { s.emit(id, .Failed(box, why)); return }
-    if target.profile == "paused" { s.emit(id, .Paused(box)); return }
+    if startup is .Paused { s.emit(id, .Paused(box)); return }
     s.finish(id, box, move use)
 }
 priv fn Orchard.finish(mut s: Orchard, id: core.RequestId, box: str, move use: Purpose) {
@@ -187,7 +204,7 @@ pub fn orchard_profiles() -> Vec<api.SandboxProfile> {
         ("small", "Linux"), ("full", "GPU · At capacity"), ("clone", "Linux · Private repository")
         ("stopped", "Linux · Interrupted setup"), ("disconnected", "Linux · Offline")
         ("lost", "Linux · Unconfirmed start"), ("paused", "Linux · Paused")
-        ("host", "Desktop · No eligible host")
+        ("host", "Desktop · No eligible host"), ("timeout", "Linux · Setup timeout")
     ]
     [api.SandboxProfile {
         id: id.clone(), name: name.clone(), provider: .Unrecognized("Orchard"), values: Map.new(), created_at: ""
@@ -203,9 +220,10 @@ fn Orchard.publish(
             .Chat(text) | .Bot(text) | .Restore(_, text) => text.clone(), .Prepare => return
         }
         let owner = s.account.providers.find({ p => p.profiles.any({ f => f.id == target.profile }) }) ?? return
+        let profile = owner.profiles.find({ f => f.id == target.profile }) ?? return
         s.account.instances.push(client.sandboxes.Instance {
             id: box.clone(), workspace: title, provider: owner.id.clone(), profile: target.profile.clone()
-            version: .Current("1.3"), power: .Running
+            version: profile.release.report(), power: .Running
         })
     }
     s.machines[i].visibility = .Published
