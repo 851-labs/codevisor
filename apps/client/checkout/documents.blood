@@ -3,13 +3,15 @@ namespace client.checkout
 // Independent: the server can send readable text with or without permission to save.
 @derive(std.Json) struct Disk { content: Option<str>, version: str, size: u64, writable: bool }
 @derive(std.Json) pub struct Save { priv content: str, priv version: str }
-pub enum DocumentQuestion { Read(str), Write(str, Save) }
+@derive(std.Json) struct SameVersion { unchanged: bool }
+pub enum DocumentQuestion { Read(str, Option<str>), Write(str, Save) }
 impl client.calls.Question<client.workspaces.DocumentEvent> for DocumentQuestion {
     fn request(q: Self) -> api.Request {
         match q {
-            .Read(path) => {
+            .Read(path, version) => {
                 let r = api.Request.new(.Get, "/v1/fs/document")
                 r.add_query("path", path)
+                if version is .Some(token) { r.add_query("version", token) }
                 move r
             }
             .Write(path, save) => {
@@ -22,14 +24,20 @@ impl client.calls.Question<client.workspaces.DocumentEvent> for DocumentQuestion
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.DocumentEvent {
         match q {
-            .Read(path) => .Read(id, read(path, reply))
+            .Read(path, version) => .Read(id, read(path, version, reply))
             .Write(_, _) => .Written(id, written(reply))
         }
     }
 }
-priv fn read(path: str, reply: api.Reply) -> Result<client.workspaces.Read, api.Failure> {
+priv fn read(path: str, version: Option<str>, reply: api.Reply) -> Result<client.workspaces.Read, api.Failure> {
     if reply is .Failed(.Refused { status: 404, .. }) { return .Ok(.Missing) }
-    let disk = match move reply.read<Disk>() { .Ok(d) => move d, .Err(e) => return .Err(move e) }
+    let disk = match move reply.read<Disk>() {
+        .Ok(d) => move d
+        .Err(e) => {
+            if version.is_some() && reply.read<SameVersion>() is .Ok(same) && same.unchanged { return .Ok(.Unchanged) }
+            return .Err(move e)
+        }
+    }
     let Disk { content, version, writable, size } = move disk
     let .Some(value) = move content else {
         if size > 4 * 1024 * 1024 { return .Ok(.TooLarge) }
@@ -45,10 +53,15 @@ priv fn written(reply: api.Reply) -> Result<client.workspaces.Write, api.Failure
     .Ok(.Saved(disk.version))
 }
 
+test "only conditional reads can answer without sending file contents" {
+    let reply = api.Reply.Answered(api.Json { text: r#"{"unchanged":true}"# })
+    assert read("test.ts", .Some("known"), reply) is .Ok(.Unchanged)
+    assert read("test.ts", .None, reply) is .Err(_)
+}
 test "a live document carries its permission and the version for the next save" {
     let text = r#"{"content":"file","version":"one","size":4,"writable":false}"#
     let reply = api.Reply.Answered(api.Json { text })
-    assert read("test.ts", reply) is .Ok(.Open(d)) && !d.writable && d.content == "file"
+    assert read("test.ts", .None, reply) is .Ok(.Open(d)) && !d.writable && d.content == "file"
     assert written(reply) is .Ok(.Saved("one"))
     assert written(.Failed(.Refused { status: 409, message: "changed" })) is .Ok(.Changed)
 }
@@ -65,9 +78,11 @@ pub layer LiveDocuments(
     line: view std.sync.Mutex<client.calls.Line<DocumentQuestion, client.workspaces.DocumentEvent>>
 ): client.workspaces.Documents {
     let refused: std.sync.Mutex<Vec<client.workspaces.DocumentEvent>> = std.sync.Mutex.new([])
-    fn read(machine: client.workspaces.MachineId, root: Option<str>, path: str) -> core.RequestId {
+    fn read(
+        machine: client.workspaces.MachineId, root: Option<str>, path: str, version: Option<str>
+    ) -> core.RequestId {
         if move document_path(root, path) is .Some(file) {
-            return line.with { mut l => l.ask(machine, .Read(move file)) }
+            return line.with { mut l => l.ask(machine, .Read(move file, version.clone())) }
         }
         let id = line.with { mut l => l.next_id() }
         refused.with { mut events => events.push(.Read(id, .Ok(.Missing))) }

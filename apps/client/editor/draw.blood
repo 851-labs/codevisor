@@ -242,6 +242,8 @@ fn key_reply(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
     if mods.cmd && (mods.ctrl || mods.opt) { return .Pass }
     if mods.ctrl && key is .Char { ch: 'g' } { return .Send(.Jump) }
     if mods.cmd && key is .Char { ch: 's' } { return .Send(.Save) }
+    if mods.cmd && (std.os.macos() && mods.opt && key is .Char { ch: 'f' }
+        || !std.os.macos() && key is .Char { ch: 'h' }) { return .Send(.ShowReplace) }
     if mods.cmd && key is .Char { ch: 'f' } { return .Send(.ShowFind) }
     if key is .Home | .End | .Up | .Down { return .Send(.Move(key, mods)) }
     match ui.edit_key(key, mods) {

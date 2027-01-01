@@ -1,0 +1,33 @@
+namespace client.editor
+
+/// Follow the version of the visible file. Hidden editors wait for their next appearance.
+fn State.follow_disk(s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.sync is .Current { cmds.after(std.time.millis(3000), .Poll(s.epoch)) }
+}
+
+fn State.followed(mut s: State, move answer: Result<client.workspaces.Read, api.Failure>, mut cmds: ui.Cmds<Msg>) {
+    s.sync = .Current
+    match move answer {
+        .Ok(.Open(doc)) => {
+            let old = s.scroll.target()
+            let caret = s.carets[0]
+            let panel = std.mem.replace(mut s.panel, .Closed)
+            s.adopt(doc)
+            s.panel = match move panel {
+                .Preview(_) => .Preview(kit.markdown.State.new(doc.content))
+                .Find(_) => .Find(s.buffer.find(s.find.to_query().query(), 0, 1001))
+                .Closed => .Closed, .Line(n) => .Line(move n), .Reference(lines) => .Reference(lines)
+            }
+            let head = s.buffer.floor(std.num.min(caret.head, s.buffer.len()))
+            let anchor = s.buffer.floor(std.num.min(caret.anchor, s.buffer.len()))
+            s.carets = [text.Caret { anchor, head }]
+            s.scroll.content_len = s.buffer.line_count().to_f32() * LINE_HEIGHT
+            s.scroll.jump_to(old)
+        }
+        .Ok(.Binary) => s.sync = .Unavailable("Binary file")
+        .Ok(.TooLarge) => s.sync = .Unavailable("Too large to edit")
+        // Files can disappear briefly during a replace. A missed poll must not hide the open buffer.
+        .Ok(.Missing) | .Ok(.Unchanged) | .Err(_) => {}
+    }
+    s.follow_disk(mut cmds)
+}

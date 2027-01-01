@@ -1,18 +1,19 @@
 namespace client.samples
 
 priv enum DocumentsQuestion {
-    Read(core.RequestId, str)
+    Read(core.RequestId, str), Same(core.RequestId)
     Written(core.RequestId, str, str)
 }
 priv struct DocumentsQueue { serial: u64 = 0, pending: Vec<DocumentsQuestion> = [] }
 pub layer Documents: client.workspaces.Documents {
     let queue: std.sync.Mutex<DocumentsQueue> = std.sync.Mutex.new(DocumentsQueue {})
     fn read(machine: client.workspaces.MachineId, root: Option<str>,
-        path: str) -> core.RequestId {
+        path: str, version: Option<str>) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
             let request = core.RequestId.new(q.serial)
-            q.pending.push(.Read(request, path.clone()))
+            if version.is_some() { q.pending.push(.Same(request)) }
+            else { q.pending.push(.Read(request, path.clone())) }
             request
         }
     }
@@ -30,6 +31,7 @@ pub layer Documents: client.workspaces.Documents {
         let out: Vec<client.workspaces.DocumentEvent> = []
         for question in move pending {
             match move question {
+                .Same(id) => out.push(.Read(id, .Ok(.Unchanged)))
                 .Read(id, path) => out.push(.Read(id, .Ok(sample_read(path))))
                 .Written(id, path, version) => out.push(.Written(id, .Ok(sample_write(path, version))))
             }

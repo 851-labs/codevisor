@@ -52,3 +52,41 @@ test "word movement uses the host chord and overlapping deletions undo with both
     s.on(.Undo, mut c)
     assert s.carets.len() == 2 && s.buffer.to_str() == "blue green"
 }
+
+test "refresh preserves the selection, loses to typing and never accepts an old read after a write" {
+    let s = source("blue green")
+    let c = ui.Cmds.new<Msg>()
+    let a = core.RequestId.new(2)
+    let b = core.RequestId.new(3)
+    s.on(.Press(1, 2, ui.Mods {}), mut c)
+    s.on(.Release, mut c)
+    s.on(.Poll(s.epoch), mut c)
+    s.on(.Started(a), mut c)
+    s.on(.Event(.Read(a, .Ok(.Unchanged))), mut c)
+    assert s.selected_text() == "blue" && !s.has_edits()
+    s.on(.Poll(s.epoch), mut c)
+    s.on(.Started(b), mut c)
+    s.on(.Insert("red"), mut c)
+    assert s.sync is .Draft && !s.accepts(b)
+    let disk = client.workspaces.Document { content: "another", language: "text", version: "2" }
+    s.on(.Event(.Read(b, .Ok(.Open(move disk)))), mut c)
+    assert s.buffer.to_str() == "red green"
+    s.on(.Undo, mut c)
+    assert !s.has_edits()
+}
+
+test "Show Replace starts from the selection and a clean external edit refreshes the file" {
+    let s = source("blue blue")
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Press(2, 2, ui.Mods {}), mut c)
+    s.on(.Release, mut c)
+    s.on(.ShowReplace, mut c)
+    assert s.panel is .Find(hits) && hits.len() == 2
+    let id = core.RequestId.new(2)
+    s.on(.Poll(s.epoch), mut c)
+    s.on(.Started(id), mut c)
+    let disk = client.workspaces.Document { content: "blue gold", language: "text", version: "2" }
+    s.on(.Event(.Read(id, .Ok(.Open(move disk)))), mut c)
+    assert s.panel is .Find(hits) && hits.len() == 1
+    assert s.version == "2" && !s.has_edits()
+}
