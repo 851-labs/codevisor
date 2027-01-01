@@ -1,13 +1,22 @@
 namespace client.harnesses.live
 
-pub enum Operation { List, Install(str), Account(AccountCall), Rescan, Update(str) }
+pub enum Operation {
+    List, Choose(api.SyncEntry), Install(str, str), Account(AccountCall), Rescan, Update(str), CheckUpdates(str)
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Check { harness_ids: Vec<str> }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Method { method_id: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Started { accepted: bool, terminal_id: str }
 
 impl client.calls.Question<client.harnesses.Event> for Operation {
     fn request(q: Self) -> api.Request {
         match q {
+            .Choose(entry) => api.put_sync("harnesses", api.PutSyncRequest { entries: [entry.clone()] })
             .Account(a) => a.request()
             .Rescan => api.post_harnesses_rescan()
+            .CheckUpdates(harness) => api.Request {
+                method: .Post, path: "/v1/harnesses/check-updates"
+                body: std.json.encode(Check { harness_ids: [harness.clone()] })
+            }
             .Update(harness) => api.Request {
                 method: .Post, path: "/v1/harnesses/${api.segment(harness)}/update", body: "{}"
             }
@@ -16,20 +25,22 @@ impl client.calls.Question<client.harnesses.Event> for Operation {
                 r.add_query("include", "lifecycle")
                 move r
             }
-            .Install(id) => api.Request {
-                method: .Post, path: "/v1/harnesses/${api.segment(id)}/install", body: "{}"
+            .Install(id, method) => api.Request {
+                method: .Post, path: "/v1/harnesses/${api.segment(id)}/install"
+                body: std.json.encode(Method { method_id: method.clone() })
             }
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.harnesses.Event {
         match q {
+            .Choose(entry) => .Done(id, accepted(entry, reply))
             .Account(a) => a.event(id, reply)
-            .Rescan | .Update(_) => .Done(id, reply.done())
+            .Rescan | .Update(_) | .CheckUpdates(_) => .Done(id, reply.done())
             .List => .Listed(id, match reply.read<Vec<api.Harness>>() {
                 .Ok(all) => .Ok([agent(h) for h in all])
                 .Err(why) => .Err(why)
             })
-            .Install(_) => .Done(id, match reply.read<Started>() {
+            .Install(_, _) => .Done(id, match reply.read<Started>() {
                 .Ok(started) => if started.accepted && !started.terminal_id.is_empty() { .Ok(()) } else {
                     .Err(.Unreadable { reason: "The installer didn’t start." })
                 }
@@ -42,7 +53,7 @@ impl client.calls.Question<client.harnesses.Event> for Operation {
 priv fn agent(h: api.Harness) -> client.harnesses.Harness {
     let a = client.harnesses.Harness {
         id: h.id.clone(), name: h.name.clone(), program: program(h)
-        wanted: if h.desired_enabled ?? h.enabled { .On } else if h.readiness.state is .Ready { .Off } else { .No }
+        wanted: wanted(h), symbol: h.symbol_name.clone(), origin: origin(h)
     }
     if h.auth is .Some(auth) {
         a.sign_in = status(auth.state, auth.detail)
@@ -70,6 +81,12 @@ priv fn program(h: api.Harness) -> client.harnesses.Program {
             .Installing => return .Working(.Installing)
             .Updating => return .Working(.Updating)
             .Uninstalling => return .Working(.Uninstalling)
+            .Failed if work.failed_phase is .Some(.Updating) => return .Failed {
+                work: .Updating, reason: (work.error ?? "Check for updates and try again.").clone(), again: .Update
+            }
+            .Failed if work.failed_phase is .Some(.Uninstalling) => return .Failed {
+                work: .Uninstalling, reason: (work.error ?? "Check this machine again.").clone(), again: .Check
+            }
             .Idle | .Failed | .Unrecognized(_) => {}
         }
     }
@@ -79,19 +96,41 @@ priv fn program(h: api.Harness) -> client.harnesses.Program {
         if h.update_info is .Some(info) && info.update_available { update = info.latest_version.clone() }
         return .Installed { version, update }
     }
+    if h.readiness.path is .Some(path) && !path.is_empty() {
+        return .Broken { reason: (h.readiness.detail ?? "Check the installation and try again.").clone() }
+    }
     let ways: Vec<client.harnesses.Way> = []
     if h.install_methods is .Some(methods) {
-        for method in methods {
-            ways.push(client.harnesses.Way {
-                id: method.id.clone(), name: method.label.clone(), command: method.command.clone()
-            })
+        for rank in 0..3 {
+            for method in methods {
+                let order = if !method.available { 2u64 } else if method.recommended { 0u64 } else { 1u64 }
+                if rank == order {
+                    ways.push(client.harnesses.Way {
+                        id: method.id.clone(), name: method.label.clone(), command: method.command.clone()
+                        available: method.available
+                    })
+                }
+            }
         }
     }
     if h.lifecycle is .Some(work) && work.phase is .Failed && work.failed_phase is .Some(.Installing)
-        && !ways.is_empty() {
+        && !ways.is_empty() && ways[0].available {
         return .Failed {
             work: .Installing, reason: (work.error ?? "Installation failed.").clone(), again: .Install(ways[0].id.clone())
         }
     }
     .Missing { ways: move ways }
+}
+
+priv fn origin(h: api.Harness) -> str {
+    if h.update_info is .Some(info) && info.install_origin is .Some(kind) {
+        match kind {
+            "appBundle" => return "Desktop app"
+            "brew" => return "Homebrew"
+            "npm" | "uv" => return kind.clone()
+            "standalone" | "curl" => return "Standalone file"
+            _ => {}
+        }
+    }
+    ""
 }

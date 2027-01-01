@@ -107,7 +107,14 @@ pub layer Harnesses: client.harnesses.HarnessService {
             id
         }
     }
-    fn choose(harness: str, name: str, wanted: client.harnesses.Wanted) -> core.RequestId {
+    fn rescan(_machine: client.workspaces.MachineId) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            w.at(ANSWER_TURNS, .Tell(.Done(id, .Ok(()))))
+            id
+        }
+    }
+    fn choose(harness: str, name: str, _symbol: str, wanted: client.harnesses.Wanted) -> core.RequestId {
         world.with { mut w =>
             let id = w.ask()
             for machine in ["laptop", "studio"] {
@@ -130,7 +137,7 @@ pub layer Harnesses: client.harnesses.HarnessService {
             let id = w.ask()
             w.change(machine, harness) { mut h => match deed {
                 .Install(_) => h.program = .Working(.Installing), .Update => h.program = .Working(.Updating)
-                .Check => {}
+                .Check | .CheckUpdates => {}
                 .Rename(account, name) => for a in mut h.accounts { if a.id == account { a.name = name.clone() } }
                 .Use(account) => for a in mut h.accounts { a.is_used = a.id == account }
                 .SignOut(account) => for a in mut h.accounts { if a.id == account { a.sign_in = .SignedOut } }

@@ -12,6 +12,7 @@ pub struct Harnesses {
     priv notices: Vec<Notice> = []
 }
 @derive(Eq) pub enum Target {
+    Scan(client.workspaces.MachineId)
     /// On all machines.
     Want { harness: str, name: str, wanted: Wanted }
     Do { machine: client.workspaces.MachineId, harness: str, deed: Deed }
@@ -28,6 +29,7 @@ pub enum Question {
 @derive(Eq) pub struct Turn { pub harness: str, pub page: Option<str> }
 /// What the person does.
 @derive(Eq) pub enum Act {
+    Rescan
     Begin(Target)
     SignIn { machine: client.workspaces.MachineId, harness: str, account: Option<str> }
     ChooseMethod { machine: client.workspaces.MachineId, harness: str, method: Method }
@@ -66,10 +68,15 @@ pub fn Harnesses.any_of(h: Harnesses, id: str) -> Option<view Harness> {
     for m in h.machines.each() { if h.on_machine(m.id, id) is .Some(one) { return .Some(one) } }
     .None
 }
-/// What the person chose last, also while that is on its way or couldn't be saved.
+/// What the person chose last, including a pending choice until a machine refuses it.
 pub fn Harnesses.wanted(h: Harnesses, id: str) -> Wanted {
-    for t in h.deeds.all() { if t is .Want { harness, wanted, .. } && harness == id { return wanted } }
-    if h.any_of(id) is .Some(one) { one.wanted } else { .No }
+    if !(h.choice_progress(id) is .Failed(_)) {
+        for t in h.deeds.all() { if t is .Want { harness, wanted, .. } && harness == id { return wanted } }
+    }
+    for m in h.machines.each() {
+        if h.on_machine(m.id, id) is .Some(one) && !(one.wanted is .No) { return one.wanted }
+    }
+    .No
 }
 /// How far the last choice about it is.
 pub fn Harnesses.choice_progress(h: Harnesses, id: str) -> client.remote.Ask {
@@ -85,6 +92,10 @@ pub fn Harnesses.deed_on(
 
 pub fn Harnesses.run(mut h: Harnesses, move act: Act) {
     match move act {
+        .Rescan => {
+            let ids = [m.id.clone() for m in h.machines.each() if m.load.problem() is .None]
+            for machine in ids { h.begin(.Scan(machine.clone())) }
+        }
         .Begin(target) => h.begin(move target)
         .SignIn { machine, harness, account } => h.sign_in(machine, harness, account)
         .ChooseMethod { machine, harness, method } => h.choose_method(machine, harness, method)
@@ -97,6 +108,7 @@ pub fn Harnesses.run(mut h: Harnesses, move act: Act) {
 priv fn Harnesses.begin(mut h: Harnesses, move target: Target) {
     // The last choice counts, and of one harness on a machine one thing is done at a time.
     match target {
+        .Scan(machine) => h.deeds.drop_where({ t => t is .Scan(m) && m == machine })
         .Want { harness, .. } => h.deeds.drop_where({ t => t is .Want { harness: other, .. } && other == harness })
         .Do { machine, harness, .. } => h.deeds.drop_where(
             { t => t is .Do { machine: m, harness: other, .. } && m == machine && other == harness }
@@ -111,7 +123,11 @@ pub fn Harnesses.take_updates(h: Harnesses) -> Vec<Update> needs { HarnessServic
     for id in h.machines.wanted() { out.push(.Sent(.List(id.clone()), HarnessService.list(id))) }
     for t in h.deeds.wanted() {
         let id = match t {
-            .Want { harness, name, wanted } => HarnessService.choose(harness, name, wanted)
+            .Scan(machine) => HarnessService.rescan(machine)
+            .Want { harness, name, wanted } => {
+                let symbol = if h.any_of(harness) is .Some(a) { a.symbol.clone() } else { "" }
+                HarnessService.choose(harness, name, symbol, wanted)
+            }
             .Do { machine, harness, deed } => HarnessService.act(machine, harness, deed)
         }
         out.push(.Sent(.Deed(t.clone()), id))
@@ -138,7 +154,7 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
         }
         .Event(.Done(id, answer)) => match h.deeds.take(id, answer) {
             .Some(.Want { harness, wanted, .. }) => h.apply_choice(harness, wanted)
-            .Some(.Do { machine, .. }) => h.machines.want(.Some(machine))
+            .Some(.Scan(machine)) | .Some(.Do { machine, .. }) => h.machines.want(.Some(machine))
             .None => {}
         }
         .Event(.Created(id, account)) => h.created(id, account)
@@ -153,4 +169,12 @@ pub fn Harnesses.take_notices(mut h: Harnesses) -> Vec<Notice> { std.mem.take(mu
 priv fn Harnesses.apply_choice(mut h: Harnesses, id: str, wanted: Wanted) {
     h.machines.change { mut all => for one in mut all { if one.id == id { one.wanted = wanted } } }
     h.machines.want(.None)
+}
+
+pub fn Harnesses.last_choice(h: Harnesses, id: str) -> Wanted {
+    for t in h.deeds.all() { if t is .Want { harness, wanted, .. } && harness == id { return wanted } }
+    h.wanted(id)
+}
+pub fn Harnesses.scan_progress(h: Harnesses, id: client.workspaces.MachineId) -> client.remote.Ask {
+    h.deeds.progress({ t => t is .Scan(machine) && machine == id })
 }

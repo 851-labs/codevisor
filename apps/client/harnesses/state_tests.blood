@@ -24,14 +24,14 @@ priv fn known() -> Harnesses {
     h
 }
 
-test "what the person chose counts at once, and stays there when it couldn't be saved" {
+test "what the person chose counts at once, and rolls back when it couldn't be saved" {
     let h = known()
     let off = Target.Want { harness: "codex", name: "Codex", wanted: .Off }
     h.run(.Begin(off.clone()))
     assert h.wanted("codex") is .Off && h.choice_progress("codex") == .Wanted
     let _ = h.on(.Sent(.Deed(off.clone()), id(3)))
     let _ = h.on(.Event(.Done(id(3), .Err(GONE))))
-    assert h.wanted("codex") is .Off && h.choice_progress("codex") is .Failed(_)
+    assert h.wanted("codex") is .On && h.choice_progress("codex") is .Failed(_)
     h.run(.Begin(off.clone()))
     let _ = h.on(.Sent(.Deed(off), id(4)))
     let _ = h.on(.Event(.Done(id(4), .Ok(()))))
