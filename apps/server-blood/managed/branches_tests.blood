@@ -1,0 +1,42 @@
+namespace server.managed
+
+test "quiet during a save guarantees a final check even if activity resumes" {
+    let work = BranchWork {}
+    work.on(.ActivityChanged { activity: .Busy }, 0)
+    work.on(.ActivityChanged { activity: .Quiet }, 1)
+    work.on(.ActivityChanged { activity: .Busy }, 2)
+    work.on(.Check, 500000000)
+    assert work.schedule is .Scheduled { .. }
+    work.on(.Check, 500000001)
+    assert work.schedule is .Saving { activity: .Busy }
+    work.on(.ActivityChanged { activity: .Quiet }, 500000002)
+    work.on(.ActivityChanged { activity: .Busy }, 500000003)
+    work.on(.Settled { result: .Failed }, 500000004)
+    assert work.schedule is .Scheduled { activity: .Busy, due: 1000000004 }
+}
+
+test "three idle retries then sleep until busy again" {
+    let work = BranchWork {}
+    work.on(.ActivityChanged { activity: .Busy }, 0)
+    work.on(.ActivityChanged { activity: .Quiet }, 0)
+    let now: u64 = 500000000
+    let delays: [u64; 3] = [10000000000, 20000000000, 40000000000]
+    for delay in delays {
+        work.on(.Check, now)
+        work.on(.Settled { result: .Failed }, now)
+        now += delay
+        let .Scheduled { due, .. } = work.schedule else { assert false; return }
+        assert due == now
+    }
+    work.on(.Check, now)
+    work.on(.Settled { result: .Failed }, now)
+    assert work.schedule is .Idle
+    work.on(.ActivityChanged { activity: .Busy }, now)
+    now += 10000000000
+    work.on(.Check, now)
+    work.on(.Settled { result: .Failed }, now)
+    work.on(.Check, now + 60000000000)
+    work.on(.Settled { result: .Checked { saved: .Some("example") } }, now + 60000000000)
+    assert work.failures == 0
+    assert work.saved == .Some("example")
+}
