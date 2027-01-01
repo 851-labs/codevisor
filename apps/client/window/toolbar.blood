@@ -58,7 +58,18 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     let room = std.num.min(end - kit.SPACE_M, w - f.right - kit.SPACE_L) - x
     if room < MIN_TITLE_WIDTH { return }
     let menu = Msg.Page(s.pages[i].id().to_owned(), .TabMenu(s.pages[i].selected_id().to_owned()))
-    kit.toolbar_title(mut v, "title", s.pages[i].title().to_owned(), x, room, p, .Some(move menu))
+    let page = s.pages[i]
+    let placement = page.review_bar(w - f.left - f.right)
+    let title = if placement is .Window { 100.0 } else { room }
+    kit.toolbar_title(mut v, "title", page.title().to_owned(), x, title, p, .Some(move menu))
+    if placement is .Window {
+        let bounds = ui.Rect.new(x + title, y, room - title, side)
+        kit.place(mut v, "comparison", bounds) { mut v =>
+            v.scope("tools", { (move m: client.pages.Msg) -> Msg => .Page(page.id().to_owned(), move m) }) { mut v =>
+                page.review_controls(s.commands.keymap, ui.Size { w: bounds.w, h: side }, p, mut v)
+            }
+        }
+    }
 }
 priv fn State.draw_area_switch(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.place(mut v, "side", at) { mut v =>
