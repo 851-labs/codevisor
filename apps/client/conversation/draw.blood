@@ -61,7 +61,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         }
         if ask > 0.0 {
             kit.place(mut v, "questions", ui.Rect.new(x, y - above, column, ask)) { mut v =>
-                v.scope("request", { (move m: client.questions.Msg) -> Msg => .Questions(move m) }) { mut v =>
+                let revision = s.questions.revision()
+                v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>
                     let permits = owns_keys && s.composer.allows_answer_keys() && s.search is .Closed
                     s.questions.draw(column, p, permits, mut v)
                 }

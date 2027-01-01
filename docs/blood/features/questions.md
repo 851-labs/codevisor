@@ -14,6 +14,8 @@ Outstanding requests and goal belong to server session. Selection in progress is
 
 **Reconsider** Dismissing, declining and losing an obsolete question have different consequences. Show which occurred even if a card collapsed.
 
+While the agent waits for an answer, the transcript keeps a static line above the card. The animated progress row announces “Working” to screen readers and keeps redrawing while someone reads a question.
+
 ## Parity check
 
 Single choice advances after 250 ms unless Other, multi-select or last page. Preserve declared option order, append typed Other, discard its text on deselection and send plan feedback as a note. Plan and goal exclude each other. Bot chat offers neither. Restore goal draft after failed startup.

@@ -48,3 +48,25 @@ test "a rejected answer restores both pages and a different request ignores an o
     s.observe(.None)
     assert !s.showing()
 }
+
+test "focus after a refusal keeps the reason and a delayed echo cannot reopen a submitted question" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(10)
+    s.observe(.Some(.Question(example("choice"))))
+    s.on(.Dismiss, mut c)
+    s.on(.Sent(id), mut c)
+    let e = client.answers.Event { id, result: .Err(.Refused { status: 409, message: "Busy" }) }
+    s.on(.Finished(move e), mut c)
+    s.on(.Field(ui.Id.none()), mut c)
+    assert s.state is .Failed(_, "Busy")
+    s.on(.Dismiss, mut c)
+    let retry = core.RequestId.new(11)
+    s.on(.Sent(retry), mut c)
+    s.on(.Finished(client.answers.Event { id: retry, result: .Ok(.Sent) }), mut c)
+    s.observe(.None)
+    s.observe(.Some(.Question(example("choice"))))
+    assert !s.showing()
+    s.observe(.Some(.Question(example("new"))))
+    assert s.showing()
+}

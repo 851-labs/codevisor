@@ -6,6 +6,7 @@ priv const SLOW_AFTER: std.time.Duration = std.time.millis(400)
 
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
+    if m is .CardInput(revision, _) && revision != s.questions.revision() { return .None }
     match move m {
         .Installation(state) => if s.installation() is .Some(_) {
             s.install = move state
@@ -64,8 +65,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .OlderPrompt => s.browse(true)
         .NewerPrompt => s.browse(false)
         .Passed => { let _ = s.asks.try_remove(0) }
-        .Questions(m) => {
-            cmds.scope({ (move m: client.questions.Msg) -> Msg => .Questions(move m) }) { mut c =>
+        .Questions(m) | .CardInput(_, m) => {
+            let revision = s.questions.revision()
+            cmds.scope({ (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut c =>
                 s.questions.on(move m, mut c)
             }
             s.advance_plan()

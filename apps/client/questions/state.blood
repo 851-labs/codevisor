@@ -1,7 +1,12 @@
 /// The reply is taken off the screen immediately. A failure brings back exactly the form that was sent.
 namespace client.questions
 
-pub struct State { priv state: Stage = .Idle }
+pub struct State {
+    priv state: Stage = .Idle
+    /// Invalidates queued input when the visible form, page or submission changes.
+    priv revision: u64 = 0
+}
+pub fn State.revision(s: State) -> u64 { s.revision }
 pub fn State.new() -> State { State {} }
 enum Stage {
     Idle
@@ -34,13 +39,14 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
                 }
             .Idle | .Answered(_) => {}
         }
+        s.revision += 1
         s.state = .Editing(Form.plan(document))
         return
     }
     let .Some(.Question(q)) = request else {
         // The socket may report the cleared plan before the DELETE returns.
         if s.state is .Waiting(f, _) && f.purpose is .Plan(_) { return }
-        if s.state is .Continue(_) { return }
+        if s.state is .Continue(_) | .Answered(_) { return }
         s.state = .Idle
         return
     }
@@ -51,6 +57,7 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
             if f.purpose is .Question && f.request.id == q.id { return }
         .Answered(id) => if id == q.id { return }
     }
+    s.revision += 1
     s.state = .Editing(Form.of(q))
 }
 pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) -> Option<Msg>
@@ -70,6 +77,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
     if m is .Finished(e) {
         if s.state is .Waiting(f, id) && e.id == id {
+            s.revision += 1
             s.state = match e.result {
                 .Ok(_) => if f.purpose is .Plan(doc) {
                     if f.next_step() is .Some(_) { .Continue(f.clone()) } else { .PlanCleared(doc.clone()) }
@@ -80,6 +88,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     if !s.showing() { return }
+    if m is .Field(id) { c.focus(id); return }
     if m is .Advance(id, page, row) {
         if s.state is .Editing(form) && form.request.id == id && form.page == page
             && form.pages[page].picked.contains(row) { m = .Next }
@@ -120,7 +129,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
         }
         .Toggle => { let row = f.pages[i].highlight; f.pages[i].choose(row) }
-        .Field(id) => c.focus(id)
+        .Field(_) => return
         .Enter => {
             let row = f.pages[i].highlight
             if !f.pages[i].spec.multiple && !f.pages[i].picked.contains(row) { f.pages[i].choose(row) }
@@ -136,5 +145,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Sent(_) | .Finished(_) => {}
     }
+    if f.page != i { s.revision += 1 }
     s.state = .Editing(move f)
 }

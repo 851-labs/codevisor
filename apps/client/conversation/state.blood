@@ -49,7 +49,7 @@ enum Ask {
 pub enum Msg {
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str)
-    Questions(client.questions.Msg)
+    Questions(client.questions.Msg), CardInput(u64, client.questions.Msg)
     AddToChat
     Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)
     RetryFiles(str), DiscardFiles(str)
