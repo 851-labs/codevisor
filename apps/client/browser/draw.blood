@@ -1,0 +1,74 @@
+namespace client.browser
+
+pub fn State.controls(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let show = size.w >= 260.0
+    let width = std.num.clamp(size.w - (if show { 90.0 } else { 16.0 }), 70.0, 720.0)
+    let pad = ui.Insets { left: 8.0, right: 8.0 }
+    let box = ui.Box { w: .Fill, h: .Fixed(size.h), pad, gap: 6.0, align: .Center, justify: .Center }
+    v.row("bar", box) { mut v =>
+        if show {
+            let back = kit.ToolbarAction {
+                label: "Back", symbol: client.icons.Icon.PreviousItem.symbol()
+                is_enabled: s.life is .Open(_, page) && page.back
+            }
+            let forward = kit.ToolbarAction {
+                label: "Forward", symbol: client.icons.Icon.NextItem.symbol()
+                is_enabled: s.life is .Open(_, page) && page.forward
+            }
+            let group = kit.ToolbarGroup { w: 68.0, h: 32.0, has_dividers: true }
+            kit.toolbar_group(mut v, "navigation", "Navigation", [back, forward], group, p) { i =>
+                if i == 0 { .Command(.Back) } else { .Command(.Forward) }
+            }
+        }
+        let capsule = ui.Box { w: .Fixed(width), h: .Fixed(32.0) }
+        v.glass_box("location", p.glass(16.0), capsule) { mut v =>
+            v.row("row", ui.Box { align: .Center }) { mut v =>
+                let field = kit.field_id(v.scope_id().child("address"))
+                if s.field != field { v.tell_first(.Mounted(field)) }
+                let text = match s.location {
+                    .Display => if client.web.navigation(s.address) is .Some(url) {
+                        client.web.display(url)
+                    } else { "" }
+                    .Editing(t) | .Invalid(t, _) => t.clone()
+                }
+                let error = if s.location is .Invalid(_, reason) { reason.clone() } else { "" }
+                let look = kit.TextField {
+                    w: width - 34.0, h: 32.0, is_plain: true, padding: 14.0, prompt: "Search or enter website", error
+                }
+                kit.text_field(mut v, "address", "Address", text, look, p) { move t => .Type(move t) }
+                if v.is_focused(field) {
+                    if s.location is .Display { v.tell_first(.Edit) }
+                    v.key_first(.Enter, ui.Mods {}, .Submit)
+                    v.key_first(.Escape, ui.Mods {}, .Cancel)
+                }
+                let busy = s.life is .Open(_, page) && page.activity is .Loading
+                let name = if busy { "Stop" } else { "Reload" }
+                let icon = if busy { client.icons.Icon.Dismiss } else { client.icons.Icon.Again }
+                let button = kit.IconButton { role: .Ghost, side: 32.0 }
+                let action: Msg = if busy { .Command(.Stop) } else if s.life is .Open(_, _) { .Command(.Reload) }
+                    else { .Retry }
+                kit.icon_button(mut v, "refresh", name, icon.symbol(), button, p, move action)
+            }
+        }
+    }
+}
+
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, bar: client.workspaces.PaneBar) {
+    v.col("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if bar is .Pane { s.controls(ui.Size { w: size.w, h: 44.0 }, p, mut v) }
+        if s.location is .Invalid(_, why) {
+            v.text("problem", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.red) }))
+        }
+        match s.life {
+            .Open(id, _) => kit.web.surface(mut v, "page", id.number.to_u32(), .Waiting, p.content_background)
+            .Start | .Opening(.Quiet(_)) => {}
+            .Opening(.Visible(_)) => v.text("progress", "Opening…", v.style(ui.Style { font: p.font(.Body) }))
+            .Failed(why) | .Offline(why) => {
+                v.col("failure", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_S }) { mut v =>
+                    v.text("message", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+                    kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
+                }
+            }
+        }
+    }
+}

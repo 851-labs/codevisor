@@ -1,0 +1,10 @@
+/// Part: a browser tab in a workspace.
+Package {
+    name: "client.browser"
+    caps: []
+    deps: [
+        Dep { name: "client.web" }, Dep { name: "core" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+}

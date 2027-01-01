@@ -2,4 +2,5 @@
 Package {
     name: "client.web"
     caps: []
+    deps: [Dep { name: "core" }, Dep { name: "client.workspaces" }]
 }

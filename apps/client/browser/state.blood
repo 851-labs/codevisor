@@ -1,0 +1,86 @@
+namespace client.browser
+
+enum Location { Display, Editing(str), Invalid(str, str) }
+enum Life {
+    Start, Opening(client.workspaces.Wait), Open(core.RequestId, client.web.Page)
+    Offline(str), Failed(str)
+}
+pub struct State {
+    priv address: str
+    priv life: Life = .Start
+    priv location: Location = .Display
+    priv field: ui.Id = ui.Id.none()
+    priv pending: Vec<client.web.Command> = []
+}
+pub enum Msg {
+    Started(core.RequestId), Slow(core.RequestId), Event(client.web.Event), Sent
+    Mounted(ui.Id), Edit, Type(str), Submit, Cancel, Command(client.web.Command), Retry
+}
+
+pub fn State.new(address: str) -> State {
+    let start = if address.is_empty() { "https://www.google.com/" } else { client.web.shared(address) ?? "" }
+    if start.is_empty() { return State { address: "", life: .Failed("Invalid address") } }
+    State { address: start }
+}
+pub fn State.accepts(s: State, id: core.RequestId) -> bool {
+    match s.life {
+        .Opening(wait) => wait.id() == id
+        .Open(current, _) => current == id
+        .Start | .Offline(_) | .Failed(_) => false
+    }
+}
+pub fn State.ask(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs { client.web.Pages } {
+    if s.life is .Start { return .Some(.Started(client.web.Pages.open(machine, s.address))) }
+    if s.life is .Open(id, _) && !s.pending.is_empty() {
+        client.web.Pages.send(id, s.pending[0])
+        return .Some(.Sent)
+    }
+    .None
+}
+pub fn State.recover(mut s: State) {
+    if s.life is .Offline(_) { s.life = .Start }
+}
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Mounted(field) => {
+            s.field = field
+            if s.location is .Editing(_) | .Invalid(_, _) { cmds.focus(field) }
+        }
+        .Edit => { s.location = .Editing(s.address.clone()); cmds.focus(s.field) }
+        .Type(value) => s.location = .Editing(move value)
+        .Submit => {
+            let text = match s.location { .Display => return, .Editing(t) | .Invalid(t, _) => t.clone() }
+            match client.web.destination(text) {
+                .Empty => s.location = .Invalid(move text, "Enter a search or website name")
+                .Invalid => s.location = .Invalid(move text, "Enter a valid web address")
+                .Visit(url) | .Search(url) => {
+                    s.location = .Display; cmds.focus(ui.Id.none())
+                    s.address = url.clone()
+                    if s.life is .Open(_, _) { s.pending.push(.Visit(move url)) } else { s.life = .Start }
+                }
+            }
+        }
+        .Cancel => {
+            s.location = .Display; cmds.focus(ui.Id.none())
+            if s.life is .Open(_, _) { s.pending.push(.Focus) }
+        }
+        .Command(c) => if s.life is .Open(_, _) { s.pending.push(move c) }
+        .Sent => { let _ = s.pending.remove(0) catch { std.NotFound => return } }
+        .Started(id) => if s.life is .Start {
+            s.life = .Opening(.Quiet(id))
+            cmds.after(std.time.millis(100), .Slow(id))
+        }
+        .Slow(id) => if s.life is .Opening(wait) { s.life = .Opening(wait.reveal(id)) }
+        .Event(e) => if s.accepts(e.id) {
+            match move e.update {
+                .Changed(page) => {
+                    s.address = page.address.clone()
+                    s.life = .Open(e.id, move page)
+                }
+                .Offline(reason) => { s.pending = []; s.life = .Offline(move reason) }
+                .Failed(reason) => { s.pending = []; s.life = .Failed(move reason) }
+            }
+        }
+        .Retry => if s.address.is_empty() { s.location = .Editing(""); cmds.focus(s.field) } else { s.life = .Start }
+    }
+}
