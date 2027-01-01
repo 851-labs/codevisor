@@ -15,7 +15,7 @@
 - [ ] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.
 - [ ] (M) Move a live page into a separate browser window and back to the workspace. waits for client-layout
 - [ ] (M) Open Developer Tools with ⌘⌥I and switch between responsive, phone (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) views. Set width and height from 1 to 10,000, rotation, pixel ratio from 0.1 to 8, mobile and touch options, reset and see resize failures.
-- [ ] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app. waits for client-control
+- [ ] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app. waits for client-control to connect the chat to its pages through the existing browser host socket
 
 ## Browse
 

@@ -4,7 +4,7 @@ namespace kit.tree
 const ROW_HEIGHT: f32 = kit.LIST_ROW_HEIGHT
 /// The height of a row in the theme the tree was last drawn in.
 @budget(max_heap_allocs: 0)
-fn State.row_height(s: State) -> f32 { ROW_HEIGHT + s.rows.extra_height() }
+fn State.row_height(s: State) -> f32 { s.options.row_height + s.rows.extra_height() }
 /// How much further in each level starts.
 priv const INDENT: f32 = 14.0
 /// Before the arrow of the top level, and at the end of a row.
@@ -38,6 +38,9 @@ pub fn file_symbol(name: str) -> kit.Symbol {
 
 /// The icon for a name. A node that brings a symbol has that one.
 @derive(Copy) pub struct IconProvider {
+    pub size: f32 = kit.BODY_FONT_SIZE
+    pub inset: f32 = 0.0
+    pub tone_for: Option<fn(str, Kind) -> kit.Tone> = .None
     pub icon_for: fn(str, Kind) -> kit.Symbol
     /// The folder with this name between closed and open, for a set that can draw one: 0 is its closed folder and 1
     /// its open one. In the other sets it switches at once.
@@ -177,7 +180,7 @@ fn State.draw_row(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.Ro
 /// A row for a node, which may be on its way out.
 fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.RowView, l: TreeRow, name: str) {
     let p = f.p
-    let x = left_of(l.depth)
+    let x = left_of(l.depth) + f.icons.inset
     let e: view NodeEntry = s.nodes.entries[l.node]
     let n: view Node = e.node
     let flags = if !n.is_folder { 0 } else if e.is_open { ui.EXPANDED } else { ui.COLLAPSED }
@@ -210,7 +213,10 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     let turn = if n.is_folder {
         draw_arrow(mut v, r, p, x, s.nodes.ref(l.node), e.is_open, name, s.turned(l.node, f.now))
     } else { 0.0 }
-    let quiet = if n.status is .Ignored { r.color(p, p.tertiary) } else { r.symbol_color(p, p.secondary) }
+    let quiet = if n.status is .Ignored { r.color(p, p.tertiary) }
+    else if f.icons.tone_for is .Some(tone) {
+        r.symbol_color(p, tone(n.name.clone(), if n.is_folder { .Folder } else { .File }).color(p))
+    } else { r.symbol_color(p, p.secondary) }
     let symbol = f.icons.of_row(n, e.is_open, turn)
     let taken = f.is_dragged && r.is_selected
     let faint: f32 = if taken { 0.45 } else { 1.0 }
@@ -218,7 +224,7 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     let fade = if n.status is .Ignored && symbol.has_colors() { faint * 0.5 } else { faint }
     let look = kit.IconStyle {
         x: x + ARROW_WIDTH + ICON_WIDTH / 2.0 - 1.0, color: quiet, is_monochrome: r.is_selected && r.is_list_focused
-        opacity: fade
+        pt: f.icons.size, opacity: fade
     }
     if n.has_symbol { draw_symbol(mut v, r, symbol, look, p) }
     let from = x + if n.has_symbol { ARROW_WIDTH + ICON_WIDTH } else { kit.SPACE_XS }

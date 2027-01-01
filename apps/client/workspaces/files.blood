@@ -1,8 +1,7 @@
 namespace client.workspaces
 
-@derive(Copy, Eq) pub enum GitStatus { Clean, Added, Modified, Renamed, Deleted, Conflict, Ignored }
 pub struct Entry {
-    pub path: str, pub name: str, pub is_folder: bool = false, pub git: GitStatus = .Clean
+    pub path: str, pub name: str, pub is_folder: bool = false
 }
 @derive(Copy, Eq) pub enum Coverage { Complete, Partial, Limited, PartialLimited }
 @derive(Eq) pub enum Listing { Directory(Option<str>), Search(str) }
@@ -13,13 +12,15 @@ pub enum Operation {
     Download { path: str, to: str }, Upload { to: str, paths: Vec<str> }, Rename(str, str), Remove(Vec<str>)
 }
 pub enum FileEvent {
+    Changes(core.RequestId, Result<api.WorkspaceFileChanges, api.Failure>)
     Listed(core.RequestId, Result<Entries, api.Failure>)
     Transferred(core.RequestId, Result<str, api.Failure>)
 }
 pub fn FileEvent.id(e: FileEvent) -> core.RequestId {
-    match e { .Listed(id, _) | .Transferred(id, _) => id }
+    match e { .Changes(id, _) | .Listed(id, _) | .Transferred(id, _) => id }
 }
 pub service Files {
+    fn changes(machine: MachineId, workspace: WorkspaceId) -> core.RequestId
     fn list(machine: MachineId, root: Option<str>, what: Listing) -> core.RequestId
     fn transfer(machine: MachineId, root: Option<str>, operation: Operation) -> core.RequestId
     fn take_events() -> Vec<FileEvent>

@@ -59,6 +59,7 @@ fn State.sections(s: State) -> Vec<Section> {
 }
 fn State.select(mut s: State, section: Section) {
     if section != s.section {
+        if section is .Files { s.files.refresh_marks() }
         if s.section is .Media { s.stop_images() }
         s.readings.refresh()
         s.readings.clock.request()

@@ -1,0 +1,28 @@
+namespace client.files
+
+/// Paths are relative to the checkout. A directory listing and Git can finish in either order.
+enum Marks { Needed, Checking(core.RequestId), Known(api.WorkspaceFileChanges), Unavailable }
+enum Ink { Apply, Clear }
+
+pub fn State.refresh_marks(mut s: State) {
+    if s.marks is .Known(changes) {
+        paint(mut s.tree, changes, .Clear)
+        paint(mut s.matches, changes, .Clear)
+    }
+    s.marks = .Needed
+}
+
+fn paint(mut tree: kit.tree.State, changes: api.WorkspaceFileChanges, ink: Ink) {
+    for file in changes.files {
+        if !file.uncommitted { continue }
+        let mark: kit.tree.FileStatus = if ink is .Clear { .None } else {
+            match file.status {
+                .Some(.Added) => .Added, .Some(.Deleted) => .Deleted, _ => .Modified
+            }
+        }
+        tree.set_status(file.path, mark)
+        for i in 0..file.path.len() {
+            if file.path.byte(i) == '/' { tree.set_has_changes(file.path[0..i], ink is .Apply) }
+        }
+    }
+}
