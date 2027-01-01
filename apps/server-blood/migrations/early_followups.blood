@@ -11,6 +11,12 @@ priv const DETAIL_EVENTS: str = """
     """
 priv const ASSISTANT_ITEMS: str = "select id from chat_items where role = 'assistant'"
 priv const SET_HAS_DETAILS: str = "update chat_items set has_details = ?1, revision = revision + 1 where id = ?2 and has_details != ?1"
+priv const FIRST_PLAN_EVENT: str = """
+    select session_id, revision, payload from session_events
+    where (session_id, revision) >= ('', 0) and kind = 'session.output'
+      and json_valid(payload) and json_extract(payload, '$$.sessionUpdate') = 'plan'
+    order by session_id, revision limit 1
+    """
 priv const NEXT_PLAN_EVENT: str = """
     select session_id, revision, payload from session_events
     where (session_id, revision) > (?, ?) and kind = 'session.output'
@@ -113,15 +119,19 @@ priv fn derive_sidebar_states() -> str {
     """
 }
 
+priv enum PlanScan { First, After { session: str, revision: i64 } }
+
 priv fn keep_session_plans(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
-    let session = ""
-    let revision: i64 = -1
+    let scan: PlanScan = .First
     loop {
-        let .Some(event) = db.first<PlanEvent>(NEXT_PLAN_EVENT, [sql.text(session), .Int(revision)])? else { return }
-        session = event.session_id.clone()
-        revision = event.revision
+        let next = match scan {
+            .First => db.first<PlanEvent>(FIRST_PLAN_EVENT, [])?,
+            .After { session, revision } => db.first<PlanEvent>(NEXT_PLAN_EVENT, [sql.text(session), .Int(revision)])?,
+        }
+        let .Some(event) = next else { return }
+        scan = .After { session: event.session_id.clone(), revision: event.revision }
         let payload = server.values.parse_json_text(event.payload) ?? server.values.object()
-        if server.chats.session_plan_in(payload) is .Some(plan) { let _ = db.run(SET_PLAN, [sql.text(plan.to_json()), sql.text(session)])? }
+        if server.chats.session_plan_in(payload) is .Some(plan) { let _ = db.run(SET_PLAN, [sql.text(plan.to_json()), sql.text(event.session_id)])? }
     }
 }
 
