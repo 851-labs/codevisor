@@ -55,6 +55,7 @@
   struct ReferenceViewer: View {
     @State private var store: StoreOf<ScreenSharingViewer>
     @State private var diagnostics = ScreenSharingViewerDiagnostics()
+    @State private var showingDetails = false
     let details: Bool
 
     init(details: Bool) {
@@ -87,7 +88,13 @@
                 preferredDisplayId: "wide", lastConnected: nil, sound: nil)
             }, applySettings: { _ in })
         }
-        .task { updateMetrics() }
+        .task {
+          updateMetrics()
+          if details {
+            try? await Task.sleep(for: .seconds(1))
+            showingDetails = true
+          }
+        }
     }
 
     private var testCard: some View {
@@ -104,8 +111,12 @@
           }
         }
       }
-      .popover(isPresented: .constant(details), attachmentAnchor: .point(.topTrailing), arrowEdge: .top) {
-        ScreenSharingDiagnosticsCards(diagnostics: diagnostics).monospacedDigit().padding(10).frame(width: 300)
+      .overlay(alignment: .topTrailing) {
+        Color.clear.frame(width: 1, height: 1)
+          .popover(isPresented: $showingDetails, arrowEdge: .top) {
+            ScreenSharingDiagnosticsCards(diagnostics: diagnostics).monospacedDigit().padding(10).frame(width: 300)
+          }
+          .padding(.trailing, 168)
       }
     }
 

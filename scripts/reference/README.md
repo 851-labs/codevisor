@@ -45,7 +45,8 @@ The table includes planned captures. Run `./b compare --list` for available name
 | Bot editors                                  | `bots-new`, `bots-edit`, `bots-mascot`                                        | Bots                                   |
 | Terminal and browser                         | `pane-terminal`, `pane-browser`                                               | Terminal, browser                      |
 | Editor and changes                           | `pane-editor`, `pane-tree`, `pane-changes`                                    | Editor, files, review                  |
-| File previews                                | `pane-image`, `pane-video`                                                    | Files                                  |
+| Mixed media lightbox                         | `files-image`, `files-video`                                                  | Files, inspector                       |
+| Separate file panes                          | `pane-image`, `pane-video`                                                    | Files                                  |
 | Split headers                                | `pane-two`, `pane-three`                                                      | Panes                                  |
 | Screen sharing and diagnostics               | `sharing-viewer`, `sharing-details`                                           | Screen sharing                         |
 | Simulator and device picker                  | `simulator-device`, `simulator-picker`, `simulator-settings`                  | Simulators                             |

@@ -258,20 +258,20 @@
     "move 620 110"
   ],
   "bots-mascot": ["press Bots", "press More", "pick 3", "press Edit Mascot"],
-  "pane-image": [
+  "files-image": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",
-    "wheel -510 0 0.3",
-    "press Files",
-    "press logo.png",
+    "wheel -81 0 0.3",
+    "press Media",
+    "press Icon.png",
     "move 620 110"
   ],
-  "pane-video": [
+  "files-video": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",
-    "wheel -510 0 0.3",
-    "press Files",
-    "press Northern.mp4",
+    "wheel -81 0 0.3",
+    "press Media",
+    "press Northern.mp4 · Tool · Video 0:16",
     "move 620 110"
   ]
 }
