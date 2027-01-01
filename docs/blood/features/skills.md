@@ -41,10 +41,14 @@ The library uses the local machine, as in Swift. The description grows to three 
 
 A possible addition beyond Swift is a folder picker that imports ordinary directories containing SKILL.md. Today the server treats a local path as a Git source. Plain folders would need a separate local import path that preserves supporting files and skips links outside the chosen directory.
 
+When a sync arrives during a list read, the client discards that reply and reads once more. The last list stays usable while it refreshes. An editor takes priority and cancelling it lets the list catch up. A failed read offers Try Again for that skill.
+
+Linux checks used a 36-skill scratch library, an additional HTTP client adding and removing skills, a malformed file and a server restart. The editor stayed open across an external removal and retry reopened the requested file after reconnection.
+
 ## Left
 
-- [ ] (S) Browse a long library with the Swift book and action icons and retry after going offline.
+- [ ] (S) See the closed book and circled action icons from Swift in the library.
 - [ ] (M) Pick skills with the right invocation prefix in drafts and live chats, combining built-in, project, personal, plugin and shared skills without invalid entries or duplicate names. waits for client-composer
 - [ ] (M) See the library and chat picker refresh after changes to an agent or after adding or removing a skill on another machine.
-- [ ] (S) See a removal arrive on a second machine and spot malformed files in the list.
+- [ ] (S) See a removal arrive on a second machine.
 - [ ] (M) Keep the current chat’s skill choices on an older server or in a placeholder project. waits for client-composer
