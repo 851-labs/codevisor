@@ -259,3 +259,24 @@ test "paging closes playback but a download still saves the original that was se
     s.on(reply(3, .Ready(client.media.CopyOnDisk { path: "complete" })), mut c)
     assert s.save is .Submit(r) && r.source == "complete" && r.to is .Downloads(name) && name == "A.mp4"
 }
+
+test "document links resolve only against unambiguous gallery files, including after showing source" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    let items: Vec<client.media.Source> = [
+        sample("Brief.md"), sample("Palette.png"), sample("A B.pdf"), sample("x.png"), sample("x.png")
+    ]
+    s.on(.Open(items, 0, ui.Id.none()), mut c)
+    s.on(.Started(core.RequestId.new(1)), mut c)
+    let text = "![Picture](./Palette.png)\n\n![Other](../Other.png)\n\n[Brief](A%20B.pdf)"
+    s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "brief", document: .Text(text) })), mut c)
+    assert s.shown is .Some(g) && g.stage is .Reading(doc) && doc.pictures.len() == 1 && doc.pictures[0].at == 1
+    s.on(.Source, mut c)
+    s.on(.Source, mut c)
+    for name in ["x.png", "Other.png", "../Palette.png", "%2e%2e/Palette.png", "/Palette.png", "Brief.md"] {
+        s.on(.Rendered(.Action(.OpenLink { to: name.clone(), source_id: ui.Id.none() })), mut c)
+        assert s.shown is .Some(a) && a.at == 0 && a.stage is .Reading(_)
+    }
+    s.on(.Rendered(.Action(.OpenLink { to: "A%20B.pdf", source_id: ui.Id.none() })), mut c)
+    assert s.shown is .Some(b) && b.at == 2 && b.stage is .Request
+}

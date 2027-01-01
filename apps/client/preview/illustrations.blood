@@ -1,0 +1,60 @@
+namespace client.preview
+
+struct Illustration { link: str, at: u64, stage: Picture = .Requested }
+enum Picture { Requested, Loading(core.RequestId), Ready(kit.images.Image), Missing }
+
+/// The document can see only unambiguous names in the same selection, never a cache or a local directory.
+fn sibling(items: [client.media.Source], at: u64, name: str) -> Option<u64> {
+    let target: Option<u64> = .None
+    for i in 0..items.len() {
+        if items[i].name != name { continue }
+        if i == at || target is .Some(_) { return .None }
+        target = .Some(i)
+    }
+    target
+}
+fn article(text: str, items: [client.media.Source], at: u64) -> kit.markdown.State {
+    let assets = kit.markdown.Assets {}
+    let seen: Set<str> = Set.new()
+    for i in 0..items.len() {
+        let name = items[i].name
+        if !seen.insert(name.clone()) { let _ = assets.siblings.remove(name) }
+        else if i != at && !name.contains("/") { let _ = assets.siblings.insert(name.clone()) }
+    }
+    kit.markdown.State.with_assets(text, move assets)
+}
+
+fn Reading.pending(doc: Reading) -> Option<core.RequestId> {
+    for one in doc.pictures { if one.stage is .Loading(id) { return .Some(id) } }
+    .None
+}
+fn State.load_picture(mut s: State) needs { client.media.Library } {
+    if !(s.shown is .Some(g) && g.stage is .Reading(d) && d.format is .Markdown && d.pending() is .None
+        && d.pictures.any({ x => x.stage is .Requested })) { return }
+    let .Some(g) = std.mem.take(mut s.shown) else { return }
+    let .Reading(doc) = std.mem.replace(mut g.stage, .Request) else { return }
+    for i in 0..doc.pictures.len() {
+        if !(doc.pictures[i].stage is .Requested) { continue }
+        let at = doc.pictures[i].at
+        doc.pictures[i].stage = .Loading(client.media.Library.load(g.items[at], .Small))
+        break
+    }
+    g.stage = .Reading(move doc)
+    s.shown = .Some(move g)
+}
+fn Gallery.received_picture(mut g: Gallery, event: client.media.Event) {
+    let .Reading(doc) = std.mem.replace(mut g.stage, .Request) else { return }
+    for i in 0..doc.pictures.len() {
+        if !(doc.pictures[i].stage is .Loading(id) && id == event.id) { continue }
+        if event.state is .Ready(copy) && copy.width > 0 && copy.height > 0 {
+            let item = g.items[doc.pictures[i].at]
+            let image = kit.images.Image {
+                source: "file:${copy.path}", name: item.name.clone(), width: copy.width, height: copy.height
+            }
+            if doc.format is .Markdown { doc.page.supply_picture(doc.pictures[i].link, image) }
+            doc.pictures[i].stage = .Ready(move image)
+        } else if event.state is .Ready(_) | .Failed(_) { doc.pictures[i].stage = .Missing }
+        break
+    }
+    g.stage = .Reading(move doc)
+}
