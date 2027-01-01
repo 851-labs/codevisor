@@ -4,7 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }
-        Dep { name: "client.chats" }, Dep { name: "client.answers" }
+        Dep { name: "client.chats" }, Dep { name: "client.answers" }, Dep { name: "client.icons" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
     ]
 }
