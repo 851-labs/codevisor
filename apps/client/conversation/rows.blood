@@ -208,8 +208,11 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
     let n = c.items.len()
     if n == 0 { return .None }
     let .Turn(client.chats.Turn { progress: .Running(activity), .. }) = c.items[n - 1] else { return .None }
-    if activity is .Working(_) && c.items[n - 1] is .Turn(turn)
-        && turn.parts.any({ part => part is .Did(_) }) { return .None }
+    if c.items[n - 1] is .Turn(turn) {
+        // A reopened turn may still say Thinking when its calls arrive from the details page.
+        if activity is .Thinking && timeline_end(turn) > 0 { return .None }
+        if activity is .Working(_) && turn.parts.any({ part => part is .Did(_) }) { return .None }
+    }
     let text = match activity {
         .Thinking => "Thinking", .Working(title) => first_line(title)
         .WaitingForAnswer => return .Some(transcript.Row.note("Waiting for your answer").with_id(activity_row_id()))
