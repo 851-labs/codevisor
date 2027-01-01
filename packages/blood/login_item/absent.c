@@ -1,4 +1,4 @@
-// Not there yet: on Linux a file in ~/.config/autostart, on Windows the startup task of the installed app.
+// Not there yet on Windows: the startup task of the installed app.
 #include <stdbool.h>
 #include <stdint.h>
 

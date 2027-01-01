@@ -1,10 +1,11 @@
-/// Whether the system opens the app when the person logs in. macOS keeps that itself, for an app that is installed.
+/// Whether the system opens the app when the person logs in, for an app that is installed. macOS keeps that itself, and
+/// on Linux it is a file.
 Package {
     name: "login_item"
     caps: []
     ffi: Ffi {
         symbols: ["login_item_status", "login_item_set", "login_item_show_settings"]
-        linux: Link { c_sources: ["absent.c"], c_flags: ["-std=c23"] }
+        linux: Link { c_sources: ["linux/login_item.c"], c_flags: ["-std=c23"] }
         macos: Link {
             c_sources: ["mac/login_item.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]

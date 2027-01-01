@@ -11,6 +11,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] KDE Plasma 5.27 on Wayland: window frame, shadow, dark mode, maximize, tiling, 125 % and 150 %, KDE's file dialog, Korean with Fcitx5, and a notification with our name and icon whose click comes back.
 - [x] Typing with dead keys, and Korean and Chinese with ibus and Fcitx5. Return confirms marked text and doesn't send the message.
 - [x] Background mode: the app goes on without a window, with an icon and its menu in the tray of KDE, and of GNOME with the extension that Ubuntu brings. Without a tray another start brings the window. It takes 7 MB then and never wakes up.
+- [x] Open at login, on every desktop that starts programs then. Switched off in the desktop's settings, it is off in ours too.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
 - [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
 - [x] The app updates itself: it fetches a newer version, ends, and is back with everything in its place, or with the old version when the new one crashes. App and server change together, and a server that the person installed stays as it is. Tried with a made-up feed, as a release doesn't bring the key yet.
