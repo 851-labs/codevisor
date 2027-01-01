@@ -1,6 +1,7 @@
 namespace client.new_chat
 
-pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>)
+pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
+    copies: Vec<client.projects.Candidate>, mut c: ui.Cmds<Msg>)
     -> Option<Out> {
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
@@ -78,11 +79,15 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             }
         }
         .Project(m) => {
-            let menu = s.project_menu(true)
+            let menu = s.project_menu(true, copies)
             if s.projects.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
                 if pick.id == ":add" { return .Some(.AddProject) }
                 if pick.id == ":projects" { return .Some(.ManageProjects(.None)) }
-                s.choose(pick.id)
+                if copies.find_index({ item => item.key() == pick.id }) is .Some(i) {
+                    s.target = .Missing(Source {
+                        machine: copies[i].machine.clone(), project: copies[i].project.clone()
+                    })
+                } else { s.choose(pick.id) }
             }
         }
         .Location(m) => {

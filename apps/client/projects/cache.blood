@@ -33,3 +33,12 @@ pub fn group(p: api.Project) -> str {
     if p.repo_key is .Some(key) && !key.is_empty() { return "repo-$key" }
     "project-${p.id}"
 }
+
+pub struct Candidate {
+    pub machine: client.workspaces.MachineId
+    pub name: str
+    pub project: api.Project
+}
+pub fn Candidate.key(item: Candidate) -> str {
+    ":copy-${item.machine.text.len()}-${item.machine.text}${item.project.id}"
+}

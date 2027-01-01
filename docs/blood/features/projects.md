@@ -63,7 +63,7 @@ For the Swift Projects reference, use `./b drive start --samples --all-online --
 
 ## Left
 
-- [ ] (M) Pick a project from any of my machines in New Chat, see related copies once and set it up on the selected machine if needed.
+- [ ] (M) Check picking and setting up a project across two connected machines. Show cached projects when the other machine goes offline. waits for client-foundation
 - [ ] (S) Check that Manage Project from Run location shows the same checkout details as Swift. waits for Pictures of the Swift app to compare with
 - [ ] (M) See projects appear, change or disappear in an open picker after another window changes them or the connection drops. Never send a draft to a replacement folder.
 - [ ] (M) Remember my last project or No project separately on each machine, and carry my worktree choice to a linked checkout.

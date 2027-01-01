@@ -1,0 +1,28 @@
+namespace client.new_chat
+
+pub fn State.picking(s: State) -> Option<client.workspaces.MachineId> {
+    if !s.projects.is_open() || !(s.catalog is .Ready(_)) || !(s.progress is .Editing) { return .None }
+    s.machine.clone()
+}
+
+fn State.add_sources(s: State, copies: Vec<client.projects.Candidate>, mut menu: kit.ComboMenu) {
+    if copies.is_empty() { return }
+    let .Ready(all) = s.catalog else { return }
+    let seen: Set<str> = Set.new()
+    let ids: Set<str> = Set.new()
+    for p in all {
+        let _ = seen.insert(client.projects.group(p))
+        let _ = ids.insert(p.id.clone())
+    }
+    if s.target is .Missing(source) {
+        let _ = seen.insert(client.projects.group(source.project))
+        let _ = ids.insert(source.project.id.clone())
+    }
+    for item in copies {
+        if !ids.insert(item.project.id.clone()) || !seen.insert(client.projects.group(item.project)) { continue }
+        menu.options.push(kit.ComboOption {
+            id: item.key(), title: item.project.name.clone(), detail: item.name.clone()
+            section: "On Other Machines", symbol: client.icons.Icon.Project.symbol()
+        })
+    }
+}

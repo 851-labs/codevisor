@@ -86,7 +86,7 @@ fn State.project(s: State) -> Option<view api.Project> {
     .None
 }
 fn State.choose(mut s: State, id: str) {
-    s.target = .Scratch
+    if id.is_empty() { s.target = .Scratch; return }
     if s.catalog is .Ready(all) {
         for one in all {
             if one.id != id { continue }
