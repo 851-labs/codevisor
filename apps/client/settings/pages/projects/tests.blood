@@ -71,7 +71,8 @@ test "reopening the project cache checks the server before replaying a preferenc
     assert !text.contains("example.invalid")
     let next = Projects.new()
     // Cache decoding is part of the assertion. Any decoding error must fail the test.
-    next.restore(std.json.decode<Vec<client.projects.Inventory>>(text) ?? return assert false)
+    let copies = std.json.decode<Vec<client.projects.Inventory>>(text) ?? return assert false
+    next.restore(move copies)
     assert next.hosts[0].catalog is .Initial(_)
     assert !next.hosts[0].busy()
     next.listed(machine, [p.clone()])
