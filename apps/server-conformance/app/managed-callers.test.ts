@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { EOL } from "node:os"
 
 import { expect, it, vi } from "vitest"
 
@@ -64,7 +65,7 @@ it("lets a paired machine follow and steer the sandbox's chats", async () => {
       sent: await agents.message({ ...at, agentId, text: "Hurry" }),
       queue: await agents.debug.queue({ ...at, agentId }),
       deleted: await agents.debug.queue_delete({ ...at, agentId, queueId: "queue-1" }),
-      ran: (await (await machines.get("Box")).exec({ command: "echo from the box" })).output
+      ran: (await (await machines.get("Box")).exec({ command: "echo 'from the box'" })).output
     }
   }`)
   expect(result).toMatchObject({
@@ -76,7 +77,7 @@ it("lets a paired machine follow and steer the sandbox's chats", async () => {
     sent: { agentId: chat.id, status: "queued" },
     queue: { items: [{ queueId: "queue-1", agentId: chat.id }] },
     deleted: { ok: true },
-    ran: "from the box\n"
+    ran: `from the box${EOL}`
   })
   expect(chat.asked.find(({ action }) => action === "prompt")?.body).toEqual({
     text: "Hurry",
@@ -180,7 +181,7 @@ it("uses the other machines from a sandbox chat and hears back from their comman
   const { result } = await tools.result(`async () => ({
     names: (await machines.list()).items.map(({ name, isCurrent, online }) => [name, isCurrent, online]),
     projects: (await projects.list({ machine: "Laptop" })).items.map(({ projectId }) => projectId),
-    task: await (await machines.get("Laptop")).exec({ command: "echo done there", run_in_background: true })
+    task: await (await machines.get("Laptop")).exec({ command: "echo 'done there'", run_in_background: true })
   })`)
   expect(result).toMatchObject({
     names: [
