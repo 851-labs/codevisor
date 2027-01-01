@@ -3,6 +3,9 @@
   "simulator-picker": ["key enter", "press Choose Simulator"],
   "simulator-settings": ["key enter", "press Device Settings…"],
   "new-chat": [],
+  "sidebar-feed": ["press New Chat", "move 620 110"],
+  "feed": [],
+  "feed-thread": ["press Show 2 more replies", "move 620 110"],
   "command-palette": ["key cmd+k"],
   "open-file": [
     "press Add skin tones to the picker, unread",
@@ -225,6 +228,7 @@
   "new-sandbox-full": ["press Project", "press ledger", "press Machine", "press GPU · At capacity"],
   "new-sandbox-linux": ["press Project", "press ledger", "press Machine", "press Linux"],
   "pane-terminal": ["press Terminal, nested tab", "move 620 110"],
+  "pane-browser": ["press localhost:3000, nested tab", "move 620 110"],
   "pane-editor": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",

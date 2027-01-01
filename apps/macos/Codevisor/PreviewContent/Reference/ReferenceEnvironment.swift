@@ -65,6 +65,10 @@
       cloudMachines[index].online = false
     }
 
+    func loopbackBaseURL(for machine: CloudMachine) -> URL? {
+      addresses[machine.deviceId]
+    }
+
     func relayServerConfig(for machine: CloudMachine) -> CodevisorServerConfig? {
       relayServerConfig(forDeviceId: machine.deviceId)
     }

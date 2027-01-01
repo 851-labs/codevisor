@@ -78,6 +78,7 @@ async function takeTour(name, appearance) {
   const missing = join(scratch, "missing.log")
   const world = machines.map((machine) => ({
     ...machine,
+    appearance,
     fleet: tour.fleet,
     ...tour.machines?.[machine.deviceId]
   }))

@@ -105,3 +105,5 @@ The finished chat in `chat-draft` uses an undoable edit with 20 lines and no fin
 New Chat uses Run location to choose between the project directory and a new worktree. Swift puts the base branch picker under Projects. The clone and folder sheets target the made-up Mac Studio. The browser opens a page on the reference server’s own loopback port. The terminal replays the sample test output without running a shell.
 
 The device tours use the client sample color charts. The viewer uses the Swift toolbar and diagnostics cards with synthetic metrics. No live endpoint is attached, so controls that require a connection may be absent. The Computer Use sheet uses the app’s preview permission values. Never interact with system permission dialogs.
+
+The Swift browser loads the Emoji picker on an isolated loopback port. The client sample currently shows a localhost:3000 placeholder in that tab.
