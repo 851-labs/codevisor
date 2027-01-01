@@ -64,12 +64,36 @@ priv fn position_in(raw: Option<str>) -> server.chats.PageCursor fails { server.
     if forward { .After { position: position.to_i64() } } else { .Before { position: position.to_i64() } }
 }
 
+priv enum BodyCursor { First, From { position: i64 } }
+
+priv fn body_cursor(raw: Option<str>) -> BodyCursor fails { server.http.Refused } {
+    let .Some(given) = raw else { return .First }
+    let position = server.text.number_in(given) ?? fail server.http.bad_request("Invalid transcript body cursor")
+    if !is_whole(position) || position < 0.0 { fail server.http.bad_request("Invalid transcript body cursor") }
+    .From { position: position.to_i64() }
+}
+
+priv fn BodyCursor.offset(cursor: BodyCursor) -> i64 {
+    match cursor {
+        .First => 0,
+        .From { position } => position,
+    }
+}
+
+test "body cursors accept zero and the largest safe integer but reject malformed offsets" {
+    assert (try body_cursor(.None)) is .Ok(.First)
+    assert (try body_cursor(.Some("0"))) is .Ok(.From { position: 0 })
+    assert (try body_cursor(.Some("9007199254740991"))) is .Ok(.From { position: 9007199254740991 })
+    for bad in ["missing", "1.5", "-1", "9007199254740992"] {
+        assert (try body_cursor(.Some(bad.clone()))) is .Err(_)
+    }
+}
+
 priv fn body_page(app: server.app.App, chat: str, item: str, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let position = if request.asked("position") is .Some(given) { server.text.number_in(given) ?? -1.0 } else { 0.0 }
     let .Some(key) = request.asked("key") else { fail server.http.bad_request("Invalid transcript body cursor") }
     let .Some(field) = request.asked("field") else { fail server.http.bad_request("Invalid transcript body cursor") }
-    if !is_whole(position) || position < 0.0 { fail server.http.bad_request("Invalid transcript body cursor") }
-    app.with_store({ mut store => server.chats.read_body_page(mut store.db, chat, item, key, field, position.to_i64())? })? ?? fail server.http.not_found("Transcript body not found")
+    let cursor = body_cursor(request.asked("position"))?
+    app.with_store({ mut store => server.chats.read_body_page(mut store.db, chat, item, key, field, cursor.offset())? })? ?? fail server.http.not_found("Transcript body not found")
 }
 
 priv fn is_whole(number: f64) -> bool { number.is_finite() && number == number.floor() && number <= LARGEST_WHOLE && number >= -LARGEST_WHOLE }
