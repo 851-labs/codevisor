@@ -1193,6 +1193,20 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         [updates removeObjectForKey:@(slot)];
     }
     if (!b) return;
+    if (action >= 30 && action <= 32) {
+        NSData *data = [NSData dataWithBytes:url length:length];
+        cef_browser_host_t *host = b->get_host(b);
+        if (action == 30) {
+            NSDictionary *params = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if (params) sendMethod(host, ++sequence, @"Input.dispatchMouseEvent", params);
+        } else {
+            NSString *value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            if (action == 31) sendMethod(host, ++sequence, @"Input.insertText", @{@"text":value});
+            else sendMethod(host, ++sequence, [value stringByAppendingString:@".enable"], @{});
+        }
+        RELEASE(host);
+        return;
+    }
     if (action == 27) { fetchPage(b, slot, url, length); return; }
     if (action == 26) { resizePage(b, @(slot), url, length); return; }
     if (action >= 22 && action <= 25) { inspect(b, @(slot), action, url, length); return; }

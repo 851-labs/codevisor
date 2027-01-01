@@ -264,12 +264,14 @@ test "taking over a chat page drops queued actions and ends access before typing
         channel: "channel", connection: 1
     }
     let s = opened()
-    s.driver = .Attached(client.web.Target { owner: channel.clone(), id: "target" }, "attachment")
+    s.driver = .Attached(client.web.Target { owner: channel.clone(), id: "target" }, "attachment", [])
     assert s.control(channel, .Navigate("attachment", "https://example.org/"), 2) is .Done
+    assert s.control(channel, .Input("attachment", .Insert("Garden")), 2) is .Done
+    assert s.driver is .Attached(_, _, queue) && queue.len() == 2
     let d = kit.testing.TestWindow.open(720.0, 440.0, Pane { state: move s })
     assert d.shows("Chat controls this page · Take over")
     d.click("Chat controls this page · Take over")
-    assert d.page.state.driver is .Person && d.page.state.remote_visit.is_none()
+    assert d.page.state.driver is .Person
     assert d.page.state.control(channel, .Downloads("attachment"), 3) is .Refused(_)
 }
 

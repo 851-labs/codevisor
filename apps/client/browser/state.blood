@@ -18,8 +18,6 @@ enum Field { Current, Editing(str), Invalid(str, str) }
 pub struct State {
     priv exit: Exit = .Idle
     priv driver: Driver = .Person
-    priv remote_visit: Option<str> = .None
-    priv remote_size: Option<webview.Command> = .None
     pub address: str
     priv display: str
     pub title: str = "Browser"
@@ -155,10 +153,7 @@ pub fn State.turn(
         s.history = .Neither
         return true
     }
-    if s.driver is .Attached(_, _) {
-        if move std.mem.take(mut s.remote_visit) is .Some(url) { webview.Pages.navigate(page, .Visit(move url)) }
-        if move std.mem.take(mut s.remote_size) is .Some(command) { webview.Pages.command(page, command) }
-    }
+    s.send_page(page)
     if move std.mem.take(mut s.next) is .Some(action) {
         if s.load is .Failed(_, _) | .Diagnosing(_, _, _) { s.load = .Starting(page) }
         webview.Pages.navigate(page, action)

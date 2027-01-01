@@ -6,7 +6,7 @@ namespace client.browser_control
     width: u64, height: u64, device_scale_factor: f64, mobile: bool
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Info {
-    target_id: str, @std.Json(rename: "type") kind: str = "page"
+    target_id: str, title: str, url: str, @std.Json(rename: "type") kind: str = "page"
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Targets { target_infos: Vec<Info> }
 
@@ -14,6 +14,18 @@ pub fn Scope.owner(s: Scope) -> client.web.Channel {
     client.web.Channel {
         machine: s.machine.clone(), chat: s.chat.clone(), connection: s.serial, channel: s.channel.clone()
     }
+}
+
+@derive(std.Json) priv struct Expression { expression: str }
+@derive(std.Json) priv struct Page { title: str, url: str }
+@derive(std.Json) priv struct ObjectResult { @std.Json(rename: "type") kind: str = "object", value: Page }
+@derive(std.Json) priv struct Evaluation { result: ObjectResult }
+
+@derive(std.Json) priv struct Insert { text: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Mouse {
+    @std.Json(rename: "type") kind: str
+    x: f64, y: f64, button: str = "none", buttons: u64 = 0, modifiers: u64 = 0
+    click_count: u64 = 0, delta_x: f64 = 0.0, delta_y: f64 = 0.0
 }
 
 /// No protocol parameter can supply the owner. Only operations with a scoped page implementation reach the UI.
@@ -33,6 +45,41 @@ pub fn Call.action(q: Call) -> Option<client.web.Action> {
         "Target.detachFromTarget" => {
             let attachment = q.params.read<Connect>() ?? return .None
             .Some(.Detach(attachment.session_id.clone()))
+        }
+        "Page.enable" | "DOM.enable" | "Network.enable" | "Accessibility.enable" | "Runtime.enable" | "Log.enable" => {
+            let domain = match q.method {
+                "Page.enable" => "Page"
+                "DOM.enable" => "DOM"
+                "Network.enable" => "Network"
+                "Accessibility.enable" => "Accessibility"
+                "Runtime.enable" => "Runtime"
+                _ => "Log"
+            }
+            .Some(.Input(q.session.clone() ?? return .None, .Enable(domain)))
+        }
+        // The tools ask for the title and URL after an action. Read our own state without running script.
+        "Runtime.evaluate" => {
+            let e = q.params.read<Expression>() ?? return .None
+            if e.expression != "({ url: location.href, title: document.title })" { return .None }
+            .Some(.Info(q.session.clone() ?? return .None))
+        }
+        "Input.insertText" => {
+            let insert = q.params.read<Insert>() ?? return .None
+            if insert.text.len() > 65536 { return .None }
+            .Some(.Input(q.session.clone() ?? return .None, .Insert(insert.text.clone())))
+        }
+        "Input.dispatchMouseEvent" => {
+            let m = q.params.read<Mouse>() ?? return .None
+            match m.kind {
+                "mousePressed" | "mouseReleased" | "mouseMoved" | "mouseWheel" => {}
+                _ => return .None
+            }
+            match m.button {
+                "none" | "left" | "right" | "middle" => {}
+                _ => return .None
+            }
+            if m.buttons > 7 || m.modifiers > 15 || m.click_count > 3 { return .None }
+            .Some(.Input(q.session.clone() ?? return .None, .Mouse(std.json.encode(m))))
         }
         "Page.navigate" => {
             let uri = q.params.read<Url>() ?? return .None
@@ -57,8 +104,13 @@ pub fn Call.response(q: Call, move answer: client.web.Answer) -> Reply {
         .Refused(reason) => return .Error(q.scope.clone(), q.ticket, move reason)
         .Created(id) => api.Json.of(Target { target_id: move id })
         .Attached(id) => api.Json.of(Connect { session_id: move id })
+        .Info(page) => api.Json.of(Evaluation {
+            result: ObjectResult { value: Page { title: page.title.clone(), url: page.url.clone() } }
+        })
         .Targets(ids) => if q.method == "Target.setDiscoverTargets" { empty.clone() }
-            else { api.Json.of(Targets { target_infos: [Info { target_id: id.clone() } for id in ids] }) }
+            else { api.Json.of(Targets { target_infos: [Info {
+                target_id: page.id.clone(), title: page.title.clone(), url: page.url.clone()
+            } for page in ids] }) }
         .Downloads(_) => return .Error(q.scope.clone(), q.ticket, "Unexpected browser download response")
     }
     .Result(q.scope.clone(), q.ticket, move body)

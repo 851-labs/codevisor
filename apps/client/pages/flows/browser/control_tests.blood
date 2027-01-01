@@ -33,7 +33,7 @@ test "a connected chat can only list, activate and close its own pages" {
     assert s.browser_control(ch, .Close("target-1"), mut c) is .Refused(_)
     assert s.browser_control(ch, .Open("file:///local"), mut c) is .Refused(_)
     let .Created(id) = s.browser_control(ch, .Open("https://example.org/"), mut c) else { return assert false }
-    assert s.browser_control(ch, .List, mut c) is .Targets(ids) && ids == [id.clone()]
+    assert s.browser_control(ch, .List, mut c) is .Targets(ids) && ids.len() == 1 && ids[0].id == id
     let other = ch.clone()
     other.channel = "next"
     assert s.authorize_browser(other)
@@ -67,11 +67,15 @@ test "detachment, disconnection and replacing the socket invalidate browser sess
     assert s.browser_control(ch, .Navigate(key.clone(), "file:///local"), mut c) is .Refused(_)
     let next = ch.clone()
     next.connection += 1
+    let input = client.web.Action.Input(key.clone(), .Insert("Garden"))
+    assert s.browser_control(ch, input, mut c) is .Done
+    assert s.browser_control(next, input, mut c) is .Refused(_)
     assert s.browser_control(next, .Reset(key.clone()), mut c) is .Refused(_)
     assert s.browser_control(ch, .Detach(key.clone()), mut c) is .Done
     assert s.browser_control(ch, .Downloads(key.clone()), mut c) is .Refused(_)
     let .Attached(again) = s.browser_control(ch, .Attach(id.clone()), mut c) else { return assert false }
     assert again != key
+    assert s.browser_control(ch, input, mut c) is .Refused(_)
     s.disconnect_browser(ch)
     assert s.browser_control(ch, .Open("https://example.org/"), mut c) is .Refused(_)
     assert s.browser_control(ch, .Reset(again.clone()), mut c) is .Refused(_)
