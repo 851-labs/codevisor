@@ -25,4 +25,3 @@ switches apps/server-blood/upstream/site.blood Hearing
 switches apps/server-blood/vnc/seats.blood Seat
 switches packages/blood/tools/regex/parse.blood CharSet
 switches packages/blood/tools/regex/parse.blood Parser
-words apps/server-blood/shared/probing.blood Standing
