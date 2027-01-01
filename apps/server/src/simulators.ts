@@ -20,13 +20,14 @@ import { SimulatorCommandError, SimulatorRequestError } from "./simulator-errors
 import {
   chromeImageNames,
   decodeRawList,
+  numberField,
   parseDisplays,
   parseFeatures,
   parseSimulatorList,
   stringField,
   type RawList
 } from "./simulator-parsing.js"
-import { asRecord, field } from "./unknown-values.js"
+import { asRecord } from "./unknown-values.js"
 
 export interface SimulatorCommandResult {
   readonly stdout: Buffer
@@ -110,6 +111,34 @@ const unavailableTTL = 30_000
 
 export const chromeDirectories = ["/Library/Developer/DeviceKit/Chrome"]
 export const maskDirectories = ["/Library/Developer/DeviceKit/FramebufferMasks"]
+
+const deviceDisplays = (
+  profile: Readonly<Record<string, unknown>>,
+  capabilities: Readonly<Record<string, unknown>>,
+  family: string
+): ReadonlyArray<Record<string, unknown>> => {
+  const displays = capabilities["displays"]
+  if (Array.isArray(displays) && displays.length > 0) return displays
+  if (family !== "iPhone" && family !== "iPad") return []
+  const width = numberField(profile, "mainScreenWidth")
+  const height = numberField(profile, "mainScreenHeight")
+  if (width === undefined || height === undefined) return []
+  const radius = numberField(capabilities, "DeviceCornerRadius")
+  return [
+    {
+      displayType: "integrated",
+      hasDigitizer: true,
+      width,
+      height,
+      scale: profile["mainScreenScale"],
+      framebufferMaskIdentifier: profile["framebufferMask"],
+      cornerRadiusUL: radius,
+      cornerRadiusUR: radius,
+      cornerRadiusLL: radius,
+      cornerRadiusLR: radius
+    }
+  ]
+}
 
 const locationScenarios: Readonly<Record<SimulatorSettings["location"], string | undefined>> = {
   none: undefined,
@@ -253,24 +282,24 @@ export const makeSimulators = (
         throw new SimulatorRequestError(404, "Device type not found")
       const resources = join(type.bundlePath, "Contents/Resources")
       const profile = await plistJSON(join(resources, "profile.plist"))
-      let rawDisplays: unknown = []
-      try {
-        const capabilities = await plistJSON(join(resources, "capabilities.plist"))
-        rawDisplays = field(capabilities["capabilities"], "displays")
-      } catch {
-        rawDisplays = []
-      }
-      const maskIds = Array.isArray(rawDisplays)
-        ? rawDisplays.flatMap((entry: Record<string, unknown>) => {
-            const id = stringField(entry, "framebufferMaskIdentifier")
-            return id === undefined ? [] : [id]
-          })
-        : []
+      const capabilities = await plistJSON(join(resources, "capabilities.plist")).catch(
+        () => undefined
+      )
+      const productFamily = type.productFamily ?? "iPhone"
+      const rawDisplays = deviceDisplays(
+        profile,
+        asRecord(capabilities?.["capabilities"]),
+        productFamily
+      )
+      const maskIds = rawDisplays.flatMap((entry) => {
+        const id = stringField(entry, "framebufferMaskIdentifier")
+        return id === undefined ? [] : [id]
+      })
       const chromeIdentifier = stringField(profile, "chromeIdentifier")
       const detail: SimulatorDeviceTypeDetail = {
         identifier,
         name: type.name,
-        productFamily: type.productFamily ?? "iPhone",
+        productFamily,
         features: parseFeatures(profile),
         ...(chromeIdentifier === undefined ? {} : { chromeIdentifier }),
         displays: parseDisplays(rawDisplays, await readMasks(maskIds, type.bundlePath))

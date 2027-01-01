@@ -92,6 +92,8 @@ describe("simulator device types", () => {
       plists: {
         [`${phone}/profile.plist`]: {
           chromeIdentifier: "com.apple.dt.devicekit.chrome.phone12",
+          mainScreenWidth: 1206,
+          mainScreenHeight: 2622,
           supportedFeatures: { "com.apple.feature.posture": true }
         },
         [`${phone}/capabilities.plist`]: {
@@ -152,6 +154,34 @@ describe("simulator device types", () => {
     const commands = mac.commands.length
     expect(await simulators.deviceType("phone")).toBe(detail)
     expect(mac.commands.length).toBe(commands)
+  })
+
+  it("uses the phone profile for a single screen without a displays array", async () => {
+    const mac = fakeMac({
+      plists: {
+        [`${phone}/profile.plist`]: {
+          mainScreenWidth: 1206,
+          mainScreenHeight: 2622,
+          mainScreenScale: 3,
+          framebufferMask: "PhoneMask",
+          chromeIdentifier: "com.apple.dt.devicekit.chrome.phone11"
+        },
+        [`${phone}/capabilities.plist`]: { capabilities: { DeviceCornerRadius: 62 } }
+      },
+      files: { [`${phone}/PhoneMask.pdf`]: "mask" }
+    })
+    const detail = await makeSimulators(mac.environment).deviceType("phone")
+    expect(detail.displays).toEqual([
+      {
+        name: "primary",
+        width: 1206,
+        height: 2622,
+        scale: 3,
+        cornerRadii: [62, 62, 62, 62],
+        hasDigitizer: true,
+        mask: base64("mask")
+      }
+    ])
   })
 
   it("does without a capabilities plist or its screens", async () => {
