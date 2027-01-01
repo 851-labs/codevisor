@@ -50,6 +50,7 @@ import { gatewayLoopbackHandler } from "./cloud-proxy-handlers.js"
 import type { TicketBook } from "./fleet-tickets.js"
 
 export interface CloudBridgeOptions {
+  readonly onMachinesChanged?: () => void
   readonly credentialsPath: string
   readonly machineName: string
   readonly icon: Promise<string>
@@ -243,6 +244,7 @@ const makeBridge = async (
       connection?.ackInboxItems(itemIds, results)
     ),
     onDelay: (line) => log(`Cloud: ${line}`),
+    onMachinesChanged: () => options.onMachinesChanged?.(),
     onWelcome: ({ resumed, replayedFrames }) => {
       if (resumed) {
         log(`Cloud: resumed relay session (${replayedFrames} held frames replayed)`)

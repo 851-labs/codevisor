@@ -30,6 +30,7 @@ export interface FleetOutboxService {
     machineId: string,
     notBefore: string
   ) => Effect.Effect<FleetMessage | undefined, DatabaseError>
+  readonly deleteFleetDestination: (machineId: string) => Effect.Effect<void, DatabaseError>
   readonly deleteFleetMessage: (id: string) => Effect.Effect<void, DatabaseError>
   readonly expireFleetBefore: (createdAt: string) => Effect.Effect<void, DatabaseError>
   readonly acceptFleetPrompt: (prompt: FleetPrompt) => Effect.Effect<boolean, DatabaseError>
@@ -57,6 +58,10 @@ export const makeFleetOutboxService = (context: ServiceContext): FleetOutboxServ
     expireFleetBefore: (createdAt) =>
       attempt("expireFleetBefore", () => {
         sqlite.prepare(fleetSql.deleteBefore).run(createdAt)
+      }),
+    deleteFleetDestination: (machineId) =>
+      attempt("deleteFleetDestination", () => {
+        sqlite.prepare(fleetSql.deleteDestination).run(machineId)
       }),
     deleteFleetMessage: (id) =>
       attempt("deleteFleetMessage", () => {
@@ -135,6 +140,7 @@ const fleetSql = {
   destinations: "select distinct machine_id from fleet_outbox",
   nextFor: `select * from fleet_outbox where machine_id = ? and created_at >= ?
             order by rowid limit 1`,
+  deleteDestination: "delete from fleet_outbox where machine_id = ?",
   deleteBefore: "delete from fleet_outbox where created_at < ?",
   delete: "delete from fleet_outbox where id = ?",
   recordDelivery: `insert into fleet_deliveries (delivery_id, received_at) values (?, ?)

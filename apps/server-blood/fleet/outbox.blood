@@ -14,7 +14,13 @@ pub fn send_calls(app: server.app.App) needs { server.app.AppHost } {
         server.bots.called_machines(mut store.db)?
     })
     if app.cloud.member() is .None { return }
-    for machine in machines ?? [] { start_delivering(app, machine) }
+    for machine in machines ?? [] {
+        if peer_with(app, machine) is .Some(peer) {
+            if peer.presence.is_on("online") { start_delivering(app, machine) }
+        } else if is_gone(app, machine) {
+            let _ = try app.with_store({ mut store => server.bots.delete_destination(mut store.db, machine)? })
+        }
+    }
 }
 
 pub fn forget_old_deliveries(app: server.app.App) needs { server.app.AppHost } {

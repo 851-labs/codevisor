@@ -15,6 +15,7 @@ priv const NEXT_CALL_FOR: str = """
       order by rowid limit 1
     """
 priv const EXPIRE_CALLS: str = "delete from fleet_outbox where created_at < ?"
+priv const DELETE_DESTINATION: str = "delete from fleet_outbox where machine_id = ?"
 priv const DELETE_CALL: str = "delete from fleet_outbox where id = ?"
 priv const RECORD_DELIVERY: str = """
     insert into fleet_deliveries (delivery_id, received_at) values (?, ?)
@@ -60,6 +61,8 @@ pub fn queue_call(mut db: server.db.Database, call: server.values.Value) needs {
     ]
     let _ = db.run(QUEUE_CALL, values)?
 }
+
+pub fn delete_destination(mut db: server.db.Database, machine: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(DELETE_DESTINATION, [sql.text(machine)])? }
 
 pub fn delete_call(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(DELETE_CALL, [sql.text(id)])? }
 

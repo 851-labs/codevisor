@@ -270,7 +270,7 @@ priv fn Keeping.note_presence(keeping: Keeping, machine: server.values.Value, is
     let machines = [other.clone() for other in known if !other.is_text("deviceId", device)]
     if !is_removed { machines.push(machine.clone()) }
     keeping.app.cloud.know_machines(keeping.generation, .Some(machines))
-    if !machine.is_on("online") { return keeping.with_opener({ opener => opener.drop_machine(device) }) }
+    if !machine.is_on("online") { keeping.with_opener({ opener => opener.drop_machine(device) }) }
     keeping.app.later(.SendFleetCalls, server.values.object())
 }
 

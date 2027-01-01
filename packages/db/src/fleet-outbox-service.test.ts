@@ -29,6 +29,13 @@ const message = (id: string, machineId: string, createdAt = "2100-01-01T00:00:00
   createdAt
 })
 
+const archived = (id: string, agentIds: string[]) => ({
+  ...message(id, "b"),
+  path: "fleet.agents_archived",
+  args: { agentIds }
+})
+const bots = (id: string) => ({ ...message(id, "b"), path: "fleet.bots", args: { bots: [id] } })
+
 describe("fleet outbox storage", () => {
   it("keeps queued messages once each, in the order they were sent, until each is removed", async () => {
     const db = await openDatabase()
@@ -42,6 +49,24 @@ describe("fleet outbox storage", () => {
     expect(await run(db.listFleetMessages)).toEqual([
       message("z-first", "machine-b"),
       message("m-third", "machine-b")
+    ])
+  })
+
+  it("unions archived IDs and keeps the latest roster without replacing authored messages", async () => {
+    const db = await openDatabase()
+    const posts = ["one", "two"].map((id) => ({ ...message(id, "b"), path: "fleet.feed" }))
+    await queueAll(db, [
+      archived("a", ["1", "2"]),
+      bots("old"),
+      ...posts,
+      archived("b", ["2", "3"]),
+      bots("new")
+    ])
+    await run(db.deleteFleetMessage("a"))
+    expect(await run(db.listFleetMessages)).toEqual([
+      ...posts,
+      archived("b", ["1", "2", "3"]),
+      bots("new")
     ])
   })
 

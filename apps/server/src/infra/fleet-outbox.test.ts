@@ -300,6 +300,37 @@ describe("fleet outbox", () => {
     expect(await run(services.db.listFleetMessages)).toEqual([])
   })
 
+  it("skips paused peers, drops removed destinations and shares one delivery on return", async () => {
+    const { services } = await makeServices("outbox-return")
+    const { machines, attempts } = recordingLink(async () => null)
+    let online = false
+    const link = {
+      ...machines,
+      list: async () => [{ id: "away", name: "away", online, isCurrent: false, os: "linux" }],
+      isGone: (id: string) => id === "removed"
+    }
+    const flush = () => fleetLinkFor({ ...services, machines: link })!.outbox.flush()
+    for (const id of ["away", "removed"]) {
+      await run(
+        services.db.enqueueFleetMessage({
+          id,
+          machineId: id,
+          path: "fleet.thread_message",
+          origin,
+          args: { text: "keep me" },
+          createdAt: new Date().toISOString()
+        })
+      )
+    }
+    await flush()
+    expect(attempts).toEqual([])
+    expect(await run(services.db.listFleetDestinations)).toEqual(["away"])
+    online = true
+    await Promise.all(Array.from({ length: 24 }, flush))
+    expect(attempts.map((attempt) => attempt.machine)).toEqual(["away"])
+    expect(await run(services.db.listFleetDestinations)).toEqual([])
+  })
+
   it("links only servers that know their machines, and forgets old delivery ids", async () => {
     const { services } = await makeServices("outbox-link")
     const { machines } = recordingLink(async () => null)
