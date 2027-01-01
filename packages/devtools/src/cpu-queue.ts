@@ -1,6 +1,6 @@
 import { spawn, type SpawnOptions } from "node:child_process"
 import { homedir } from "node:os"
-import { basename, isAbsolute, join } from "node:path"
+import { basename, isAbsolute, join, resolve as resolvePath } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { joinLine, lookAtSlots, type RunningBuild, type Slot } from "./cpu-queue-line.ts"
@@ -40,12 +40,16 @@ const fewestCores = 2
 const shareOfTheMac = 0.8
 const mostBuilds = 6
 const buildsThatAlwaysRun = 2
+const mostShortCommands = 6
+const shortCommandsThatAlwaysRun = 2
 const longBuildMilliseconds = 10 * 60_000
 const warmUpMilliseconds = 10_000
 const pollMilliseconds = 250
 const buildMeasuringMilliseconds = 1000
 const shortMeasuringMilliseconds = 100
 const reminderMilliseconds = 30_000
+const bloodPackageOfManyGigabytes = join("packages", "blood", "ui")
+const lineOf: Readonly<Record<Pace, string>> = { short: "waiting-short", long: "waiting" }
 
 export function machineQueue(): CpuQueue {
   return { folder: join(homedir(), ".codevisor-development", "cpu-queue"), load: macLoad }
@@ -107,9 +111,12 @@ export function paceOf(command: string, args: ReadonlyArray<string>): Pace {
 export function bloodPace(words: ReadonlyArray<string>): Pace {
   const [command, ...rest] = words.filter((word) => word !== "--frozen")
   const isShort =
-    command === "check" || command === "lint" || (command === "test" && rest.length > 0)
+    command === "check" || command === "lint" || (command === "test" && isSmallTest(rest))
   return isShort ? "short" : "long"
 }
+
+const isSmallTest = (words: ReadonlyArray<string>): boolean =>
+  words.length > 0 && !words.some((word) => resolvePath(word).endsWith(bloodPackageOfManyGigabytes))
 
 const isTestFile = (word: string): boolean => /\.test\.[cm]?[jt]sx?$/.test(word)
 
@@ -123,17 +130,21 @@ export async function takeCores({
   const inherited = coresOfParent(environment)
   if (inherited !== undefined) return grantOf(Math.min(inherited, wanted))
   if (isUnqueued(environment)) return grantOf(wanted)
-  if (pace === "short") {
-    const quiet = quietCores(await queue.load(shortMeasuringMilliseconds), [])
-    return grantOf(Math.min(wanted, Math.max(fewestCores, quiet)))
-  }
+  const start = pace === "short" ? startShortCommand : startBuild
+  return waitForTurn(join(queue.folder, lineOf[pace]), () => start(queue, wanted), say)
+}
 
-  const place = joinLine(join(queue.folder, "waiting"))
+async function waitForTurn(
+  line: string,
+  start: () => Promise<CoreGrant | undefined>,
+  say: (message: string) => void
+): Promise<CoreGrant> {
+  const place = joinLine(line)
   const reminder = remindWhileWaiting(say)
   try {
     for (;;) {
       if (place.isFirst()) {
-        const grant = await startBuild(queue, wanted)
+        const grant = await start()
         if (grant !== undefined) return grant
       }
       reminder()
@@ -143,6 +154,23 @@ export async function takeCores({
     place.leave()
   }
 }
+
+async function startShortCommand(queue: CpuQueue, wanted: number): Promise<CoreGrant | undefined> {
+  const { free, running } = lookAtSlots(join(queue.folder, "running-short"), mostShortCommands)
+  if (free === undefined) return undefined
+
+  const load = await queue.load(shortMeasuringMilliseconds)
+  if (running.length >= mostShortCommandsOn(load)) {
+    free.close()
+    return undefined
+  }
+  return buildIn(free, Math.min(wanted, Math.max(fewestCores, quietCores(load, []))))
+}
+
+const mostShortCommandsOn = ({ usable, isShortOfMemory }: MacLoad): number =>
+  isShortOfMemory
+    ? shortCommandsThatAlwaysRun
+    : Math.max(shortCommandsThatAlwaysRun, Math.floor(usable / fewestCores))
 
 async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | undefined> {
   const { free, running } = lookAtSlots(join(queue.folder, "running"), mostBuilds)

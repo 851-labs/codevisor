@@ -155,7 +155,7 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
     assert.equal((await next).cores, 4)
   })
 
-  test("short commands never wait, and get fewer cores while the Mac is busy", async () => {
+  test("short commands don't wait for builds, and get fewer cores while the Mac is busy", async () => {
     const { load, take } = await queueOf()
     await take(4)
     await take(4)
@@ -171,6 +171,29 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
       whileBusy.map(({ cores }) => cores),
       [2, 2, 2, 2]
     )
+  })
+
+  test("short commands wait for each other once they would fill the Mac", async () => {
+    const { take } = await queueOf(6)
+    const running = await Promise.all([1, 2, 3].map(() => take(4, {}, "short")))
+    const next = take(4, {}, "short")
+    assert.equal(await stillWaiting(next), true)
+
+    running[0]?.release()
+
+    assert.equal((await next).cores, 4)
+  })
+
+  test("only two short commands run while the Mac is short of memory", async () => {
+    const { load, take } = await queueOf(10, { isShortOfMemory: true })
+    await take(4, {}, "short")
+    await take(4, {}, "short")
+    const next = take(4, {}, "short")
+    assert.equal(await stillWaiting(next), true)
+
+    load.isShortOfMemory = false
+
+    assert.equal((await next).cores, 4)
   })
 
   test("a busy Mac holds back the next build until it has room", async () => {
@@ -247,6 +270,9 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
 test.each([
   ["short", "blood --frozen check ."],
   ["short", "/store/blood test server.journal"],
+  ["short", "blood test packages/blood/ui/list_tests.blood -k ui."],
+  ["long", "blood test packages/blood/ui -k ui."],
+  ["long", "/store/blood test /work/packages/blood/ui"],
   ["long", "blood test"],
   ["long", "blood build server.app.main"],
   ["short", "turbo run typecheck --filter=@codevisor/cloud"],

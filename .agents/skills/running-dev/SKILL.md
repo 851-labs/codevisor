@@ -483,9 +483,12 @@ Many agents build on one Mac, so all heavy commands of ours share one queue.
 Blood, Xcode, Swift tests, `bun run build`, `typecheck` and `test`, and the
 Rust library ask it for cores by themselves. You don't need to do anything.
 
-- Short commands never wait: `check`, `lint` and a picked test of Blood, the
+- Short commands don't wait for builds: `check`, `lint` and a picked test of Blood, the
   typecheck of one package, and one Vitest file. They get fewer jobs while the
-  Mac is busy.
+  Mac is busy. They wait only
+  for each other: half as many as there are usable cores run at once. A test
+  of all of `packages/blood/ui` is a build, because it takes more than 10 GB.
+  Name the files you changed instead.
 - Long commands start in the order they came, as soon as the Mac has room. The
   queue measures what is really busy, up to 80% of the cores that macOS lets
   us use. A hot Mac switches cores off: 14 can become 6, and Activity Monitor
@@ -495,7 +498,8 @@ Rust library ask it for cores by themselves. You don't need to do anything.
   full for 10 seconds. At most 6 run at once, or half as many as
   there are usable cores. Two always may, and
   one that has run for 10 minutes no longer counts as one of these.
-- When macOS warns that memory is short, only one build runs. While the chip
+- When macOS warns that memory is short, only one build and two short
+  commands run. While the chip
   is above 85 °C, no long command starts. That needs the optional
   `~/.codevisor-development/bin/mac-sensors`; `mac-sensors TPDX` reads it.
 - A dev runner holds cores while it builds, not while the app runs.
