@@ -2,12 +2,12 @@
 namespace client.window
 
 struct Commands {
+    /// The one with the keyboard, or the one that had it before a layer.
+    keyboard: Region = .Page
     keymap: kit.commands.Keymap
     strokes: kit.commands.KeySequenceState = kit.commands.KeySequenceState.new()
     palette: Palette = Palette {}
-    /// What the menu bar says, to give it to the system only when that changes.
-    menu_bar: str = ""
-    simulator: Option<client.simulator.Commands> = .None
+    menu_bar: MenuBar = MenuBar {}
 }
 struct Palette {
     shown: kit.CommandPalette = kit.CommandPalette.new()
@@ -23,10 +23,11 @@ fn Commands.new() -> Commands {
     Back, Forward, NextRow, PreviousRow
     Bots, Code, Feed, NewBot, ArchiveBot, ArchiveWorkspace, NewProject, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
-    SplitLeft, SplitUp, CloseTab, Reopen, FocusLeft, FocusRight, FocusUp, FocusDown
+    SplitLeft, SplitUp, CloseTab, Reopen
     Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
     FindChat, FindNext, FindPrevious, AddToChat
+    NextRegion, PreviousRegion, FocusLeft, FocusRight, FocusUp, FocusDown
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     ShowWindow, Settings, Updates, Shortcuts, Quit
 }
@@ -60,6 +61,8 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .AddToChat => ("chat.quote", "Add to Chat")
         .FindChat => ("chat.find", "Find in Chat…"), .FindNext => ("chat.next", "Find Next")
         .FindPrevious => ("chat.previous", "Find Previous")
+        .NextRegion => ("focus.next", "Next Part of the Window")
+        .PreviousRegion => ("focus.previous", "Previous Part of the Window")
         .Save => ("editor.save", "Save"), .ShowFind => ("editor.showfind", "Find…")
         .Jump => ("editor.jump", "Go to Line…"), .Undo => ("editor.undo", "Undo"), .Redo => ("editor.redo", "Redo")
         .Scope => ("review.scope", "Comparison"), .Files => ("review.files", "Changed Files")
@@ -77,91 +80,9 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
     let command = kit.commands.Command.new(id, title).keys_in(place, usual)
     if in_shell.is_empty() { command } else { command.keys_first_in("shell", in_shell) }
 }
-/// Its keys, and others in a shell.
-priv fn Command.mac_keys(c: Command) -> (str, str) {
-    let usual = match c {
-        .Back => "cmd+[", .Forward => "cmd+]"
-        .PreviousRow => "shift+cmd+[", .NextRow => "shift+cmd+]"
-        .NewBot => "", .ArchiveBot | .ArchiveWorkspace => "shift+cmd+a"
-        .Bots => "opt+cmd+left", .Code => "opt+cmd+right", .Feed => "shift+cmd+h"
-        .NewProject => ""
-        .CloseTab => "", .Reopen => "shift+cmd+t"
-        .FocusLeft => "ctrl+cmd+left", .FocusRight => "ctrl+cmd+right"
-        .FocusUp => "ctrl+cmd+up", .FocusDown => "ctrl+cmd+down"
-        .Tab1 => "cmd+1", .Tab2 => "cmd+2"
-        .Tab3 => "cmd+3", .Tab4 => "cmd+4"
-        .Tab5 => "cmd+5", .Tab6 => "cmd+6"
-        .Tab7 => "cmd+7", .Tab8 => "cmd+8"
-        .Tab9 => "cmd+9"
-        .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
-        .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
-        .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
-        .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "ctrl+tab", .PreviousTab => "shift+ctrl+tab"
-        .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"
-        .AddToChat => "cmd+l"
-        .FindChat => "cmd+f", .FindNext => "cmd+g", .FindPrevious => "shift+cmd+g"
-        .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
-        .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
-        .Previous => "ctrl+up", .Next => "ctrl+down", .Viewed => "shift+cmd+v", .Comment => "shift+cmd+l"
-        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ""
-        .Settings => "cmd+,", .Quit => "cmd+q"
-    }
-    (usual, if c is .ShowFind { "cmd+f" } else { "" })
-}
-/// Command is Control on a PC (`ui.Mods`), which a shell gives to its program. So most have Shift beside it there. The
-/// key with the logo belongs to the desktop, and so do Control and Option with the arrows.
-priv fn Command.pc_keys(c: Command) -> (str, str) {
-    match c {
-        .Back => ("cmd+[", "cmd+["), .Forward => ("cmd+]", "cmd+]")
-        .PreviousRow => ("shift+cmd+[", "shift+cmd+["), .NextRow => ("shift+cmd+]", "shift+cmd+]")
-        .NewBot => ("", ""), .ArchiveBot | .ArchiveWorkspace => ("shift+cmd+a", "")
-        .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
-        .Feed => ("shift+cmd+h", "shift+cmd+h")
-        .NewProject => ("", "")
-        .CloseTab | .FocusLeft | .FocusRight | .FocusUp | .FocusDown => ("", "")
-        .Reopen => ("shift+cmd+r", "shift+cmd+r")
-        .Tab1 => ("cmd+1", "shift+cmd+1"), .Tab2 => ("cmd+2", "shift+cmd+2")
-        .Tab3 => ("cmd+3", "shift+cmd+3"), .Tab4 => ("cmd+4", "shift+cmd+4")
-        .Tab5 => ("cmd+5", "shift+cmd+5"), .Tab6 => ("cmd+6", "shift+cmd+6")
-        .Tab7 => ("cmd+7", "shift+cmd+7"), .Tab8 => ("cmd+8", "shift+cmd+8")
-        .Tab9 => ("cmd+9", "shift+cmd+9")
-        .NewChat => ("cmd+n", "shift+cmd+n"), .NewTab => ("cmd+t", "shift+cmd+t")
-        // Not Control-Shift-W for the window, which closes only the shell in one.
-        .Close => ("cmd+w", "shift+cmd+w"), .CloseWindow => ("opt+f4", "opt+f4")
-        .ShowCommands => ("cmd+k or shift+cmd+p", "shift+cmd+p")
-        .ToggleSidebar => ("cmd+b", "shift+cmd+b"), .ToggleInspector => ("opt+cmd+b", "opt+cmd+b")
-        .SplitRight => ("cmd+d", "shift+cmd+e"), .SplitDown => ("shift+cmd+d", "shift+cmd+d")
-        .NextPane => ("opt+pagedown", "opt+pagedown"), .PreviousPane => ("opt+pageup", "opt+pageup")
-        .NextTab => ("cmd+tab or cmd+pagedown", "cmd+tab or cmd+pagedown")
-        .PreviousTab => ("shift+cmd+tab or cmd+pageup", "shift+cmd+tab or cmd+pageup")
-        .NextWorkspace => ("opt+down", "shift+cmd+down"), .PreviousWorkspace => ("opt+up", "shift+cmd+up")
-        .AddToChat => ("cmd+l", "")
-        .FindChat => ("cmd+f", ""), .FindNext => ("cmd+g", ""), .FindPrevious => ("shift+cmd+g", "")
-        .Save => ("cmd+s", ""), .ShowFind => ("cmd+f", "shift+cmd+f"), .Jump => ("cmd+g", "")
-        .Undo => ("cmd+z", ""), .Redo => ("shift+cmd+z or cmd+y", "")
-        .Scope => ("shift+cmd+m", ""), .Files => ("shift+cmd+f", ""), .Switch => ("shift+cmd+u", "")
-        .Previous => ("cmd+up", ""), .Next => ("cmd+down", ""), .Viewed => ("shift+cmd+v", "")
-        .Comment => ("shift+cmd+l", "")
-        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ("", "")
-        .Settings => ("cmd+,", "cmd+,"), .Quit => ("cmd+q", "shift+cmd+q")
-    }
-}
-/// Where its usual keys count, or nothing for the whole window.
-fn Command.place(c: Command) -> str {
-    match c {
-        .AddToChat | .FindChat | .FindNext | .FindPrevious => "chat"
-        .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
-        .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
-        .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => "workspace"
-        .CloseTab | .Reopen | .FocusLeft | .FocusRight | .FocusUp | .FocusDown => ""
-        .Back | .Forward => "navigation"
-        .ArchiveBot => "bots", .ArchiveWorkspace => "workspace"
-        .NextRow | .PreviousRow | .NewProject | .NewBot
-        | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar
-        | .ToggleInspector | .SplitRight
-        | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
-        | .SplitLeft | .SplitUp | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => ""
-    }
+/// Whether it goes to another part of the window, or to another split.
+priv fn Command.moves_keyboard(c: Command) -> bool {
+    c is .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp | .FocusDown
 }
 fn Command.id(c: Command) -> str { c.for_kit().id }
 fn command_named(id: str) -> Option<Command> { Command.values().find({ c => c.id() == id }) }
@@ -184,15 +105,14 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .Comment => .Some(.Comment)
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => .None
         .CloseTab => .Some(.CloseTab), .Reopen => .Some(.Reopen)
-        .FocusLeft => .Some(.FocusLeft), .FocusRight => .Some(.FocusRight)
-        .FocusUp => .Some(.FocusUp), .FocusDown => .Some(.FocusDown)
         .SplitLeft => .Some(.SplitLeft), .SplitUp => .Some(.SplitUp)
         .NewTab => .Some(.NewTab), .Close => .Some(.Close), .SplitRight => .Some(.SplitRight)
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
         .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
         | .Bots | .Code | .Feed | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
-        | .NextWorkspace | .PreviousWorkspace | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => .None
+        | .NextWorkspace | .PreviousWorkspace | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp
+        | .FocusDown | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => .None
     }
 }
 /// Whether what it does shows in the window, so that the settings over it have to go first.
@@ -200,10 +120,11 @@ priv fn Command.closes_settings(c: Command) -> bool {
     match c {
         .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit | .CloseWindow | .ShowCommands => false
         // They are for what is behind the settings, so they don't run at all.
-        .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
+        .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .AddToChat
+        | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9
-        | .CloseTab | .Reopen | .FocusLeft | .FocusRight | .FocusUp | .FocusDown => true
+        | .CloseTab | .Reopen => true
         .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
         | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight
         | .SplitDown | .NextPane
@@ -234,7 +155,7 @@ fn State.can_run(s: State, c: Command) -> bool {
     if c is .ArchiveWorkspace { return s.side is .Code && s.shown is .Workspace(_) }
     if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
-    if s.settings is .Some(_) && !c.place().is_empty() { return false }
+    if s.settings is .Some(_) && (!c.place().is_empty() || c.moves_keyboard()) { return false }
     if c.tab_slot() is .Some(slot) {
         if !(s.side is .Code) { return false }
         let i = s.page_index() ?? return false
@@ -336,9 +257,16 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.bots.show(s.known, now)
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }
-        .Feed => { s.show_feed(now); s.feed_takes_keyboard(mut cmds) }
-        .NewProject => s.adding.show(s.known)
-        .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
+        .Feed => { s.show_feed(now); s.go_to(.Page, mut cmds) }
+        .NewProject => {
+            s.adding.show(s.known)
+            if s.adding.state.modal() { cmds.focus_in(client.add_project.region_id()) }
+        }
+        .NewChat => {
+            s.side = .Code
+            s.show(.NewChat, now)
+            s.go_to(.Page, mut cmds)
+        }
         .ShowCommands => {
             let all = [s.command_now(c) for c in Command.values() if c != .ShowCommands]
             s.commands.palette.items = kit.commands.palette_items(all, s.commands.keymap, s.places())
@@ -350,6 +278,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             if before != s.panes.prefers_sidebar() {
                 s.choose(.SidebarCollapsed, .On(!s.panes.prefers_sidebar()))
             }
+            if s.panes.placement(.Sidebar) is .Drawer { s.go_to(.Sidebar, mut cmds) }
         }
         .ToggleInspector => {
             let before = s.panes.prefers_inspector()
@@ -357,9 +286,13 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             if before != s.panes.prefers_inspector() {
                 s.choose(.InspectorPresented, .On(s.panes.prefers_inspector()))
             }
+            if s.panes.placement(.Inspector) is .Drawer { s.go_to(.Inspector, mut cmds) }
         }
         .NextWorkspace => s.step_sidebar(false, true, mut cmds)
         .PreviousWorkspace => s.step_sidebar(true, true, mut cmds)
+        .NextRegion => s.step_region(false, mut cmds), .PreviousRegion => s.step_region(true, mut cmds)
+        .FocusLeft => s.go_toward(.Left, mut cmds), .FocusRight => s.go_toward(.Right, mut cmds)
+        .FocusUp => s.go_toward(.Top, mut cmds), .FocusDown => s.go_toward(.Bottom, mut cmds)
         // Without a page there is only the window to close.
         .Close | .CloseWindow => s.windows.main = .Closed
         .ShowWindow => s.show_window()
@@ -374,7 +307,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}
         .NewTab | .SplitLeft | .SplitRight | .SplitUp | .SplitDown | .NextPane | .PreviousPane => {}
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9
-        | .CloseTab | .Reopen | .FocusLeft | .FocusRight | .FocusUp | .FocusDown => {}
+        | .CloseTab | .Reopen => {}
         .NextTab | .PreviousTab => s.bots.step(c is .PreviousTab, now)
     }
 }

@@ -45,3 +45,19 @@ Related Swift tests include [Catalog](../../../packages/swift/Autocomplete/Tests
 - `packages/swift/Autocomplete/Sources/Autocomplete/macOS` — [Autocomplete+KeyMonitor.swift](../../../packages/swift/Autocomplete/Sources/Autocomplete/macOS/Autocomplete+KeyMonitor.swift)
 
 [All areas](README.md)
+
+## Left
+
+What the Mac app does here and the new client doesn't yet, or what was only tried with made-up data. The first lines matter most.
+
+- [ ] (L) In ⌘K, find my workspaces, bots, chats, tabs, files and settings besides the commands, also with a typing mistake, and show first what I use a lot. Try it on a real server, and while one of my machines is away.
+- [ ] (M) Show ⌘K like the Mac app does: its size and place, the same groups in the same order, an icon for each row, the project and machine beside a workspace, and “No matching commands or workspaces”.
+- [ ] (S) Pin, rename and archive the workspace that is open from ⌘K, and go right to a section of the inspector from there.
+- [ ] (M) Put the browser’s keys in the menu bar, ⌘K and Settings: the address, reload with and without the cache, developer tools, zoom, and Find on Page. This waits for client-files.
+- [ ] (S) Settings → Shortcuts lists the same keys in the same groups as the Mac app, and says where each one counts.
+- [ ] (S) Offer once to turn on keyboard navigation of the Mac when I press Tab twice and it is off. “Not Now” holds for good.
+- [ ] (S) With Developer Mode on, show the frame rate, processor and memory from ⌘K.
+- [ ] (M) Change a shortcut in Settings. The Mac app can’t.
+- [ ] (S) On Windows and Linux, Ctrl+[ goes back also in a terminal, where programs need it as Escape.
+- [ ] (M) Try every shortcut on a German, a French and a Japanese keyboard. So far only tests do.
+- [ ] (M) Let VoiceOver, Narrator and Orca read the whole window to somebody. So far tests check that everything has a name and can be reached.

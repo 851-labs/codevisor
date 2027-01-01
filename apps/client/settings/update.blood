@@ -11,7 +11,7 @@ pub fn State.on(
             let event = cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
                 s.list.on(move m, mut c)
             }
-            if event is .Some(.Selected { id, keys }) { out = s.select(id, keys, known, mut cmds) }
+            if event is .Some(.Selected { id, by }) { out = s.select(id, !(by is .Click), known, mut cmds) }
         }
         .Search(query) => out = s.find(query, known, mut cmds)
         .StepMatch(by) => out = s.step_match(by, known, mut cmds)

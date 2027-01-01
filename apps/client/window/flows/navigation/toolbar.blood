@@ -78,7 +78,7 @@ priv fn State.draw_area_switch(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.
             kit.ToolbarAction { symbol: .None, label: "Bots", title: "Bots", is_selected: is_bots }
             kit.ToolbarAction { symbol: .None, label: "Code", title: "Code", is_selected: !is_bots }
         ]
-        kit.toolbar_group(mut v, "area", "Sidebar mode", areas, kit.ToolbarGroup { w: at.w }, p) { i =>
+        kit.toolbar_group(mut v, "area", "Sidebar mode", areas, kit.ToolbarGroup { w: at.w, selection_mode: .One }, p) { i =>
             .Run(if i == 0 { "bots" } else { "code" })
         }
     }

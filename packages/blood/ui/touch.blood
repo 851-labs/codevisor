@@ -7,6 +7,7 @@ pub struct Touch {
     press: ui.Id = ui.Id.none()
     since: u64 = 0
     focus: ui.Id = ui.Id.none()
+    moved_by: LastInput = .Pointer
     /// The control Space or Return just pressed. It looks pressed for a moment.
     tap: ui.Id = ui.Id.none()
     /// How far right of its start a drag is, and the farthest it has been from there.
@@ -20,7 +21,17 @@ const TAP_NS: u64 = 110_000_000
 @budget(max_heap_allocs: 0)
 fn Ephemera.touch(e: Ephemera) -> Touch {
     let (slide, strayed): (f32, f32) = if e.drag is .Some(d) { (e.pointer_x - d.start_x, d.strayed) } else { (0.0, 0.0) }
-    Touch { press: e.press, since: e.press_since, focus: e.focus, tap: e.tap, slide, strayed }
+    Touch { press: e.press, since: e.press_since, focus: e.focus, moved_by: e.moved_by, tap: e.tap, slide, strayed }
+}
+
+/// Sees what the person uses. A click takes the ring of a region away again.
+@budget(max_heap_allocs: 0)
+fn Ephemera.use_hand(mut e: Ephemera, ev: ui.Input) {
+    match ev {
+        .Key { .. } => e.hand = .Keys
+        .Down { .. } => { e.hand = .Pointer; e.moved_by = .Pointer }
+        _ => {}
+    }
 }
 
 /// Lets a key's press up again. True when there was one to let up.

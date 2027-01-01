@@ -191,7 +191,7 @@ fn State.on_find(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>) {
         s.search = .Closed
         s.transcript.top = s.pane_header
         s.transcript.highlight = .None
-        cmds.focus(s.surface_id())
+        cmds.focus(s.composer.surface_id())
     } else if action is .Search { s.start_find() }
     else if action is .Next | .Previous {
         let .Open(r) = move std.mem.replace(mut s.search, .Closed) else {

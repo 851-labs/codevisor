@@ -49,7 +49,7 @@ namespace kit.dock
     Opened(PaneId)
     /// A pane is gone, and what the owner keeps for it can go too. `is_focused()` says where the keyboard went.
     Closed(PaneId)
-    /// Somebody chose a pane. Give the keyboard to what is in it.
+    /// Somebody chose a pane, and what is in it gets the keyboard.
     Focused(PaneId)
     /// The last pane doesn't close by itself. An app may close its window, or empty the pane.
     CloseLast(PaneId)
@@ -106,8 +106,10 @@ pub fn State.change<R>(mut s: State, now: u64, work: (mut Tree) -> R) -> R {
         s.transition = PaneTransition {}
         return out
     }
+    // Only the ring moves when another pane gets the keyboard. Their order, which Tab follows, stays as it is.
+    let moves = [one.rect for one in was.panes] != [one.rect for one in to.panes] || !same
+    if moves { s.raised_pane = .Some(zoomed ?? s.tree.focused()) } else if !s.transition.is_animating(now) { s.raised_pane = .None }
     s.transition = s.transition.retarget(was, to, s.area, now)
-    s.raised_pane = .Some(zoomed ?? s.tree.focused())
     out
 }
 
@@ -150,13 +152,14 @@ pub fn State.on<Msg2>(mut s: State, m: Msg, mut cmds: ui.Cmds<Msg2>) -> Option<O
     .None
 }
 
-/// Tells the owner who has the keyboard, and moves it when the panes themselves take keys.
+/// Gives the keyboard to the pane, and tells the owner.
 fn State.focus_changed<Msg2>(s: State, mut cmds: ui.Cmds<Msg2>) -> Option<Out> {
     let id = s.focused()
-    if s.takes_keys { cmds.focus(s.pane_id(id)) }
+    cmds.focus_in(s.pane_id(id))
     .Some(.Focused(id))
 }
-/// The box of a pane, with everything in it: its children are what `body` draws.
+/// The box of a pane, with everything in it: its children are what `body` draws. It is a region of the keyboard, for
+/// `Cmds.focus_in`.
 pub fn State.pane_id(s: State, id: PaneId) -> ui.Id { s.dock_id.child(id.key()).child("box") }
 fn PaneId.key(id: PaneId) -> str { "pane-${id.n}" }
 fn DividerId.key(g: DividerId) -> str { "grip-${g.split}-${g.index}" }

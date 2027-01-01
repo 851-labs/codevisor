@@ -15,16 +15,10 @@ fn State.settle_feed(mut s: State, now: u64) {
     if s.sidebar.set_feed(new_posts) { s.sidebar.show(s.known, s.shown, now) }
     if s.bots.set_feed(new_posts) && s.side is .Bots { s.bots.show(s.known, now) }
 }
-fn State.feed_takes_keyboard(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.shows_feed() { return }
-    s.feed.open(cmds.now())
-    s.on_feed(.TakeKeyboard, mut cmds)
-}
-/// Its row was pressed, which also leads out of a thread.
-fn State.feed_row_pressed(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.shows_feed() { return }
-    s.on_feed(.Back, mut cmds)
-    s.feed_takes_keyboard(mut cmds)
+/// The keyboard goes from a list into the page. The row of the feed also leads out of a thread.
+fn State.go_in(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.shows_feed() { s.on_feed(.Back, mut cmds) }
+    s.go_to(.Page, mut cmds)
 }
 fn State.on_feed(mut s: State, move m: client.feed.Msg, mut cmds: ui.Cmds<Msg>) {
     let out = cmds.scope({ (move m: client.feed.Msg) -> Msg => .Feed(move m) }) { mut c => s.feed.on(move m, mut c) }

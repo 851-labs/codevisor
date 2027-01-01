@@ -37,7 +37,7 @@ impl ui.App<PageMsg> for Page {
         match msg.clone() {
             .Carry(m) => s.carry.on(m.clone(), mut c)
             .Strip(m) => match s.strip.on(mut s.carry, m.clone(), mut c) {
-                .Some(.Select(id)) => s.selected = id
+                .Some(.Select(id) | .Open(id)) => s.selected = id
                 .Some(.Close(id)) => {
                     let i = s.tabs.find_index({ t => t.id == id }) ?? 0
                     s.tabs.retain({ t => t.id != id })

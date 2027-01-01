@@ -108,6 +108,8 @@ priv fn tab_input<Msg: std.Clone>(
         let id = tabs[to].id
         v.on_key(key, ui.Mods {}, send(.MoveFocus { id: id.clone(), at: focus_id(row, id) }))
     }
+    v.on_key(.Space, ui.Mods {}, send(.MoveFocus { id: t.id.clone(), at: node }))
+    if s.is_selected { v.main_stop() }
     for (key, to) in [(ui.KeyIn.Left, s.i.saturating_sub(1)), (ui.KeyIn.Right, std.num.min(s.i + 1, last))] {
         let to = allowed_index(tabs, .Some(s.i), to)
         if to != s.i { v.on_key(key, ui.Mods { opt: true }, send(.MoveTab { id: t.id.clone(), to })) }

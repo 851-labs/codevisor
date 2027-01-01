@@ -1,5 +1,8 @@
 namespace client.add_project
 
+/// Who opens the sheet gives the keyboard to this region.
+pub fn region_id() -> ui.Id { ui.key("add project") }
+
 pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let (title, desired, pad): (str, f32, ui.Insets) = match s {
         .Background(_, _) | .Finished(_) => { s.badge(p, mut v); return }
@@ -60,17 +63,23 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
     }
     v.col("add project", ui.Box { h: .Hug, align: .Center, gap: kit.SPACE_M }) { mut v =>
         let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
+        v.focus_region(region_id())
         v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
         v.describe_heading(1)
         match s {
             .Closed | .Background(_, _) | .Finished(_) => return
             .Choosing => {
                 note(mut v, "Choose a machine", p)
+                let online = 0u64
                 for m in known.machines {
                     let b = kit.Button { w: 240.0, symbol: client.icons.for_machine(m.kind).symbol()
                         accessibility_label: "Add project on ${m.name}"
                         state: kit.ControlState { is_enabled: m.reach is .Online(_) } }
                     kit.button(mut v, m.id.text, m.name, b, p, .Host(m.id.clone()))
+                    if m.reach is .Online(_) {
+                        online += 1
+                        if online == 1 { v.main_stop() }
+                    }
                     if m.reach is .Offline { reason, .. } { note(mut v, reason, p) }
                 }
             }

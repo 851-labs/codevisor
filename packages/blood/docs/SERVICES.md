@@ -32,7 +32,7 @@ The platform is a service as well. What is different on macOS, Linux and Windows
 1. **Words:** the service, with a function for each thing to ask that returns a `core.RequestId`, `take_events`, and an enum with what comes back. An answer that can fail is a `Result<_, api.Failure>`, and `Failure.message` says it to the person.
 2. **Live:** an enum of questions with `client.calls.Question`: which call of `api` each one is, and which event its answer makes. That runs on the worker, so an answer is turned into the words of the app there, not in `on` or `draw`. A `client.calls.Line` sends them.
 3. **Mock:** a layer in `samples` that keeps its events in a list until `take_events`.
-4. **The window:** the service in `News` and a line in `State.take_news`, both in `apps/client/window/news.blood`, and the mock in `samples.Everything`, which is what `main.blood` and the tests provide.
+4. **The window:** the service in `News` and a line in `State.take_news`, both in `apps/client/window/flows/news.blood`, and the mock in `samples.Everything`, which is what `main.blood` and the tests provide.
 
 Which machines there are, what is on them and what happens there comes from `client.workspaces.MachineService`. A feature whose content changes by itself hears that as `MachineUpdate.Event` and asks again. It never asks on a timer.
 

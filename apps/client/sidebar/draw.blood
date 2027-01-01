@@ -21,6 +21,7 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
                     client.icons.working_dots(mut v, row.indentation + 6.0, h, frame, p)
                 }
             }
+            v.main_stop()
         }
         s.draw_footer(w, height, page, mut v)
         kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)

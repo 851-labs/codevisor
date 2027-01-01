@@ -1,6 +1,9 @@
 /// The menus of the app: the menu bar, and the menu of its item there in menu bar mode. Both come from the commands.
 namespace client.window
 
+/// What the menu bar says, to give it to the system only when that changes.
+struct MenuBar { says: str = "", simulator: Option<client.simulator.Commands> = .None }
+
 fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
     if s.preview.is_open() || s.settings.is_some() { return .None }
     if s.simulator is .Some(part) { return part.commands() }
@@ -15,10 +18,9 @@ fn State.refresh_menu_bar(mut s: State, mut cmds: ui.Cmds<Msg>) {
         if s.title_now(c) is .Some(title) { says.push(title) }
     }
     let device = s.simulator_commands()
-    if says == s.commands.menu_bar && s.commands.simulator == device { return }
-    s.commands.simulator = device
+    if says == s.commands.menu_bar.says && s.commands.menu_bar.simulator == device { return }
     cmds.menu_bar(s.menu_bar())
-    s.commands.menu_bar = move says
+    s.commands.menu_bar = MenuBar { says: move says, simulator: device }
 }
 priv fn State.add_items(s: State, mut m: ui.Menu<Msg>, all: [Command]) {
     for c in all { s.command_now(c).add_to_menu(mut m, s.commands.keymap, .Run(c.id())) }
@@ -64,6 +66,7 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
             s.add_items(mut p, [Command.SplitLeft, .SplitRight, .SplitUp, .SplitDown])
             p.line()
             s.add_items(mut p, [Command.NextPane, .PreviousPane])
+            p.line()
             s.add_items(mut p, [Command.FocusLeft, .FocusRight, .FocusUp, .FocusDown])
         }
         w.menu("Appearance") { mut a => kit.add_appearance_items(mut a, s.appearance) { look => .SetAppearance(look) } }
@@ -76,6 +79,8 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         s.add_items(mut g, [Command.NextWorkspace, .PreviousWorkspace])
         g.line()
         s.add_items(mut g, [Command.NextRow, .PreviousRow])
+        g.line()
+        s.add_items(mut g, [Command.NextRegion, .PreviousRegion])
     }
     m.menu("Changes") { mut r =>
         s.add_items(mut r, [Command.Scope, .Files, .Switch])
@@ -121,7 +126,9 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
             Command.NewChat, .NewTab, .Close, .CloseTab, .CloseWindow, .Reopen, .NextTab, .PreviousTab
         ])
         ("Select Tab", [Command.Tab1, .Tab2, .Tab3, .Tab4, .Tab5, .Tab6, .Tab7, .Tab8, .Tab9])
-        ("Focus Split", [Command.FocusLeft, .FocusRight, .FocusUp, .FocusDown])
+        ("Move the Keyboard", [
+            Command.FocusLeft, .FocusRight, .FocusUp, .FocusDown, .NextRegion, .PreviousRegion
+        ])
         ("Find in Chat", [Command.FindChat, .FindNext, .FindPrevious])
         ("Selection", [Command.AddToChat])
         ("Files", [Command.NewProject, .Save, .ShowFind, .Jump, .Undo, .Redo])

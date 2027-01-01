@@ -73,6 +73,8 @@ Blood, in `packages/blood/ui`:
 | `menu_drawn.blood` | the menus and alerts that the window draws by itself where the system has none: what it shows, and its answer |
 | `menu_kept.blood` | the menus, alerts, file panels and photo pickers of a window without a screen, for a tool to answer |
 | `picture.blood` | pictures by name, which the renderer paints and keeps |
+| `regions.blood` | regions of a window that the keyboard goes to as one. Each remembers its control, and none is lost when what has the keyboard goes away (`View.focus_region`, `View.main_stop`, `Cmds.focus_in`) |
+| `stops.blood` | where Tab and the arrow keys take the keyboard, also to what is scrolled away (`View.arrow_keys`) |
 | `touch.blood` | which control is pressed, held and for how long, dragged or focused, for `draw` |
 | `walk.blood` | a row of buttons that is one stop for Tab, with the arrow keys inside it |
 | `window/surface_cover.blood` | whether the window draws something over a native surface (`SurfacePlacement.covered`) |
@@ -211,10 +213,12 @@ What macOS does decides. We keep our side of a conflict in these places.
 - While a pane has the keyboard, the menu bar is Miso Blocks’ menu, one with the name of its app, the app's other menus and the rest of Miso Blocks’ (`mac/pane_menus_mac.inc`). Menus with the same title become one. Of two items with the same shortcut Miso Blocks’ keeps it, and Close Window of the app closes its pane.
 - Files and pictures come from the clipboard and from drags (`drop.blood`, `mac/drag_mac.inc`). Every text field takes dropped text and links, and selected text can be dragged to move or copy it. Over a pane its app takes the drag, and one that begins there is the window's, which macOS asks for (`mac/pane_drops_mac.inc`).
 - A field with a selection shows no caret, as on a Mac. A right click in a field of one line opens its menu, and selects the word under it first (`menu_in_field`).
+- A window can have regions (`regions.blood`). `Cmds.focus_in` gives one the keyboard, and it passes it on to what had it there last, or to its main control. When what has the keyboard goes away, the region keeps it. Upstream loses it then. A window without regions is as upstream's.
+- Of two containers that bind the same key, the one closest around the keyboard hears it (`nearness`). Upstream takes the first that is declared.
 - `Cmds.focus` waits up to half a second for a control that can't be seen yet (`FocusWait`), and selects the text of a field of one line. The last fields keep their selection for `Cmds.focus_back`.
 - A pointer that stays within 4 points still clicks a control that slid away from under it (`CLICK_SLOP`).
 - After `Cmds.revoke` a held press goes on without its control, and what lies under the pointer hears the button come up.
-- Tab scrolls to the control it reaches, and Control-Tab leaves an editor that types tabs. A control pressed by a key looks pressed for a moment (`TAP_NS`).
+- Tab also gets to controls that a scroll view has scrolled away, and scrolls to the one it reaches (`stops.blood`). Upstream goes around those in sight. Control-Tab leaves an editor that types tabs. A control pressed by a key looks pressed for a moment (`TAP_NS`).
 - A window can answer shortcuts itself that the menu bar has too (`Window.set_own_keys`). Each is one number, the key with its modifiers from bit 24 on, and not a record: the host compares it whole, and an app in a pane sends the same number to its window. Another form needs a new `PANE_VERSION`. Command-Option with Left or Right passes a field by. The Menu key of a PC keyboard arrives as Shift-F10.
 - A move of the mouse says when no button is down (`UI_MOVE_FREE`), because a menu or a drag can keep the release. The pointer hides while a person types, until it moves.
 - A full queue of events keeps menu choices and drops too (`ui_inbox.h`).
@@ -275,6 +279,7 @@ Small additions in upstream's files, which apps or our own files use:
 - A menu can have a row of symbols (`Menu.row`) and the icon of a file or an app (`Menu.icon_of`), and its labels keep emoji that are joined from several.
 - `View.describe_role`, `describe_name`, `describe_help`, `describe_place` and `describe_stop` tell a screen reader what a node is, and `View.describe_heading` how deep a heading is.
 - A field that nobody measured shows its text without a caret, and `Scene.step` fails for it in tests. It also fails for something that is painted too late to show (`lost_paints`). `Scene.show` steps like a window, and `Scene.spoken` reads what a screen reader finds.
+- Arrow keys go to the nearest control on that side in a container with `View.arrow_keys`, unless what has the keyboard uses them itself.
 - Tab passes a control by with `View.skip_tab`, and stops at one with `View.always_tab` also without Keyboard Navigation.
 - `View.vw` and `vh` can only be read in `packages/blood/ui`. An app asks with `View.width` and `View.height`, which have it drawn again when the window has another size. Upstream lets it read the fields, and a resize then only lays out again what was declared for the old size.
 - A draw can tell the app something that has to be answered before the frame shows (`View.tell_first`). The step then starts over, at most `MOST_FIRST` times a frame.

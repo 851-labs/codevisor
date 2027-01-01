@@ -13,15 +13,16 @@ pub enum Msg {
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
 }
 pub enum Out {
-    Archived(client.workspaces.WorkspaceId), ArchivedTab(Tab)
-    Saved(client.workspaces.WorkspaceChange)
+    Saved(client.workspaces.WorkspaceChange), Updates
     NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
-    Disclosures, Updates, NewChat, Feed, Open(client.workspaces.WorkspaceId)
+    Disclosures
     SplitTab(Tab, kit.dock.Side)
+    /// The keyboard stays in the list.
+    Show(Target)
+    /// With a click or Return: the keyboard goes along.
+    GoIn(Target)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
-
-pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 
 /// What is open in the window, which the list shows selected.
 @derive(Eq, Show) pub enum Selection {
@@ -214,8 +215,8 @@ pub fn State.on(
             s.cycle(known, back, cmds.now())
             return .None
         }
-        .Reveal(id) => return .Some(.Open(move id))
-        .SelectTab(tab) => return .Some(.Tab(move tab, .Open))
+        .Reveal(id) => return .Some(.GoIn(.Row(.Workspace(move id))))
+        .SelectTab(tab) => return .Some(.GoIn(.Tab(move tab)))
         .SplitTab(tab, side) => return .Some(.SplitTab(move tab, side))
         .CloseTab(tab) => return .Some(.Tab(move tab, .Close))
         .NewTab(id) => return .Some(.NewTab(move id))
@@ -302,7 +303,7 @@ pub fn State.on(
             s.groups.on(.Retry)
             s.show(known, selection, cmds.now())
         }
-        .Some(.Selected { id, .. }) => {
+        .Some(.Selected { id, by }) => {
             if id.starts_with("retry:") {
                 if s.saving.find_index({ one => one is .Refused(c, _) && id == "retry:${c.workspace.text}" }) is .Some(i) {
                     let change = s.saving[i].change().to_owned()
@@ -311,7 +312,9 @@ pub fn State.on(
                 }
                 return .None
             }
-            return s.target(id, selection)
+            return s.target(id, selection).map({ move to => match by {
+                .Move => Out.Show(move to), .Click | .Return => Out.GoIn(move to)
+            } })
         }
         .Some(.Renamed { id, title }) => if s.tab(id) is .Some(tab) {
             return .Some(.Tab(tab.clone(), .Rename(title.clone())))
@@ -346,54 +349,7 @@ pub fn State.on(
             s.show(known, selection, cmds.now())
             return .Some(.Disclosures)
         }
-        .Some(.Menu(key)) => {
-            let menu = ui.Menu.new<Msg>()
-            if key is .Some(row) && s.tab_under(row, true) is .Some(tab) {
-                if archived(known, tab.workspace) is .Some(w) && !s.busy(w.id) {
-                    menu.item("Restore Workspace", .Edit(edit(w, .Restore)))
-                    cmds.context_menu_at(s.list.menu_id(key), move menu)
-                }
-                return .None
-            }
-            if key is .Some(row) && Selection.of_row(row) is .Some(.Archived(id)) {
-                if archived(known, id) is .Some(w) && !s.busy(id) {
-                    menu.item("Restore", .Edit(edit(w, .Restore)))
-                    cmds.context_menu_at(s.list.menu_id(key), move menu)
-                }
-                return .None
-            }
-            if key is .Some(row) && s.tab(row) is .Some(tab) {
-                s.tab_menu(row, tab, mut menu)
-                cmds.context_menu_at(s.list.menu_id(key), move menu)
-                return .None
-            }
-            if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
-                menu.item("New Tab", .NewTab(id.clone()))
-                if known.workspace(id) is .Some(w) && !s.busy(id) {
-                    for t in w.tabs {
-                        if t.content is .Chat { id: chat, attention: .None }
-                            && (w.main_chat.is_none() || w.main_chat == .Some(chat.clone())) {
-                            menu.item("Mark as Unread", .Edit(edit(w, .Unread(chat.clone()))))
-                            break
-                        }
-                    }
-                    menu.item("Rename…", .RenameRow(row.clone()))
-                    if !s.family.quiet.contains(id) { s.move_menu(row, mut menu) }
-                    menu.item("Archive", .Edit(edit(w, .Archive)))
-                }
-            }
-            if key is .Some(row) && s.list.item(row) is .Some(h) && h.role is .Group && h.can_move {
-                if !h.actions.is_empty() { menu.item("New Chat", .StartIn(row.clone())) }
-                s.move_menu(row, mut menu)
-            }
-            s.filing_menu(key, mut menu)
-            s.properties(mut menu)
-            for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {
-                menu.item("Group by $title", .Group(mode))
-                menu.checked(s.choice == mode)
-            }
-            cmds.context_menu_at(s.list.menu_id(key), move menu)
-        }
+        .Some(.Menu(key)) => s.open_menu(key, known, mut cmds)
         _ => {}
     }
     .None

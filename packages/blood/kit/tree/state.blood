@@ -83,12 +83,21 @@ pub enum Msg {
     Load(NodeRef)
 }
 
+/// How a file is opened.
+@derive(Copy, Eq, Show) pub enum Opening {
+    /// With Space: in a tab that the next file can take over, and the keyboard stays here.
+    Peek
+    /// With a click or Return: in such a tab too, and the keyboard goes along.
+    Preview
+    /// With a double-click or ⌘↓: in a tab that stays.
+    Keep
+}
+
 /// What the owner should do or know. Nodes are named by their `id`, and the top level by `.None`.
 pub enum Out {
     /// See `State.selected_ids`.
     SelectionChanged
-    /// Open this file. One that is only looked at doesn't `is_permanent` its tab.
-    Opened { id: str, is_permanent: bool }
+    Opened { id: str, how: Opening }
     /// A folder was opened for the first time: answer with `State.set_children`.
     Load(str)
     /// The tree shows the new name already. If it can't be, `set_children` the folder with what there is.
@@ -393,11 +402,11 @@ priv fn State.load(mut s: State, node: u64, mut cmds: ui.Cmds<Msg>) -> Option<Ou
     cmds.after(std.time.millis(SPINNER_DELAY_MS), .ShowSpinner)
     .Some(.Load(s.nodes.entries[node].node.id.clone()))
 }
-priv fn State.open_row(mut s: State, row: u64, keep: bool, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+priv fn State.open_row(mut s: State, row: u64, how: Opening, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let node = s.nodes.rows[row].node
     if node == NEW_NODE { return .None }
     if s.nodes.entries[node].node.is_folder { return s.toggle(node, false, mut cmds) }
-    .Some(.Opened { id: s.nodes.entries[node].node.id.clone(), is_permanent: keep })
+    .Some(.Opened { id: s.nodes.entries[node].node.id.clone(), how })
 }
 
 /// Folds, scrolls and edits names by itself. Says what the owner has to load, open or change.
@@ -502,12 +511,14 @@ priv fn State.on_rows(mut s: State, move e: kit.list.RowsOut, mut cmds: ui.Cmds<
             .Some(.SelectionChanged)
         }
         .Clicked { row, deselected_others: late } => {
-            if clicks { return s.open_row(row, false, mut cmds) }
+            if clicks { return s.open_row(row, .Preview, mut cmds) }
             if late { .Some(.SelectionChanged) } else { .None }
         }
         .Opened { row, source: how } => {
             // Where a click opens, the second of two quick ones closes the folder again.
-            s.open_row(row, how is .Pointer, mut cmds)
+            s.open_row(row, match how {
+                .Pointer => .Keep, .Space => .Peek, .Keyboard | .PointerWithCommand => .Preview
+            }, mut cmds)
         }
         .Menu(row) => .Some(.Menu(match row { .Some(i) => s.id_of(s.nodes.rows[i].node), .None => .None }))
         .DragStarted { row, start: how } => {
@@ -588,7 +599,7 @@ priv fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<
             s.go_up(row, now)
         }
         .Up => if mods.cmd { s.go_up(row, now) } else { .Other }
-        .Down => if mods.cmd { .Mine(s.open_row(row, true, mut cmds)) } else { .Other }
+        .Down => if mods.cmd { .Mine(s.open_row(row, .Keep, mut cmds)) } else { .Other }
         .Enter | .F { n: 2 } => {
             if !s.options.can_rename { return .Other }
             let id = s.nodes.entries[node].node.id.clone()

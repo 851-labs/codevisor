@@ -1,0 +1,251 @@
+/// The window without a mouse: every control can be reached, says what it is, and the keyboard is never lost.
+namespace client.window
+
+priv const SHIFT: ui.Mods = ui.Mods { shift: true }
+
+/// What the window shows, and how somebody got there with keys alone.
+@derive(Copy, Eq, Show, std.Variants) priv enum Scenery {
+    NewChat, Tabs, Split, Files, Editor, Find, Review, Drawer, Palette, Settings, Bots, BotForm
+    AddProject, Feed
+}
+priv fn open_scenery(one: Scenery) -> kit.testing.TestWindow<Page, Msg> {
+    let w = if one is .Drawer { 600.0 } else { 1280.0 }
+    let d = open_window(w, client.samples.snapshot())
+    let workspace = match one {
+        .NewChat | .AddProject | .Bots | .BotForm | .Feed => ""
+        .Editor | .Find => "redesign-the-pricing-page", .Review => "fix-search-for-flag-emoji"
+        .Tabs | .Split | .Files | .Drawer | .Palette | .Settings => client.samples.WITH_TABS
+    }
+    if !workspace.is_empty() { d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: workspace.clone() })) }
+    match one {
+        .NewChat => {}
+        .AddProject => d.send_msg(.Run(Command.NewProject.id()))
+        .Bots => press(mut d, .Bots)
+        .Feed => d.send_msg(.Learned(.Preference(.Changed(.Feed, .On(true)))))
+        // It has no keys of its own, but the menu bar and the palette have it.
+        .BotForm => d.send_msg(.Run(Command.NewBot.id()))
+        .Tabs => press(mut d, .NewTab)
+        .Split => { press(mut d, .SplitRight); rest(mut d); press(mut d, .SplitDown) }
+        .Files => { press(mut d, .NewTab); d.send_msg(Msg.files()) }
+        .Editor | .Find | .Review => press(mut d, .NextTab)
+        .Drawer => { press(mut d, .NewTab); press(mut d, .ToggleSidebar) }
+        .Palette => { press(mut d, .NewTab); press(mut d, .ShowCommands) }
+        .Settings => { press(mut d, .NewTab); rest(mut d); press(mut d, .Settings) }
+    }
+    hear_answers(mut d)
+    match one {
+        .Find => press(mut d, .ShowFind)
+        .BotForm => hear_answers(mut d)
+        .Feed => { hear_answers(mut d); press(mut d, .Feed) }
+        _ => {}
+    }
+    rest(mut d)
+    d
+}
+/// The samples answer what the window asks its machines.
+fn hear_answers(mut d: kit.testing.TestWindow<Page, Msg>) {
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+}
+
+/// Whether a person does something with it, so that the keyboard has to get there. The rows of a list are reached with
+/// the arrows, and the list itself is the stop.
+priv fn is_control(f: ui.Found) -> bool {
+    if f.has(ui.DISABLED) || f.place.w <= 0.0 || f.place.h <= 0.0 { return false }
+    match f.role {
+        .Button | .TextField | .Switch | .CheckBox | .Slider | .PopUp | .Link | .TextArea | .SearchField | .SecretField
+            | .Disclosure => true
+        .Radio | .RadioGroup | .Group | .Grid | .ScrollView | .List | .ListItem | .Heading | .Label | .Dialog | .Embed
+            | .Progress | .Splitter | .Image => false
+    }
+}
+/// What the keyboard does in another way than by going to the control.
+priv fn has_other_way(name: str) -> bool {
+    // ⌘W, and Escape.
+    name.starts_with("Close")
+}
+
+/// Goes around the window with Tab and then back with ⇧Tab, and returns what had the keyboard on the way. What is far
+/// up in a long chat is only there on the way back.
+priv fn walk(one: Scenery, mut d: kit.testing.TestWindow<Page, Msg>, mut faults: str) -> Set<u64> {
+    let seen: Set<u64> = Set.new()
+    for mods in [ui.Mods {}, SHIFT] {
+        let round: Set<u64> = Set.new()
+        for _ in 0..200 {
+            let was = d.scene.focused()
+            d.key(.Tab, mods)
+            // An editor types it, and F6 leads on.
+            if d.scene.focused() == was { d.key(.F(6), mods) }
+            let id = d.scene.focused()
+            if id.is_none() {
+                let now = d.scene.outline()
+                let name = if now.find({ f => f.id == was.bits }) is .Some(f) { f.name.clone() } else { "nothing" }
+                faults.push("$one: Tab lost the keyboard after \"$name\"\n")
+                break
+            }
+            if !round.insert(id.bits) { break }
+            let _ = seen.insert(id.bits)
+            // The palette has nothing else for the keyboard, so the caret is enough.
+            if one is .Palette { continue }
+            // What was out of sight scrolls to its place first.
+            if kit.testing.focus_ring_error(d.scene) is .Some(_) { rest(mut d) }
+            if kit.testing.focus_ring_error(d.scene) is .Some(fault) { faults.push("$one: $fault\n") }
+        }
+    }
+    seen
+}
+
+test "Tab gets to every control, each says what it is and shows that it has the keyboard" {
+    let faults = ""
+    for one in Scenery.values() {
+        let d = open_scenery(one)
+        for fault in ui.access_faults(d.scene) { faults.push("$one: $fault\n") }
+        let seen = walk(one, mut d, mut faults)
+        // How deep the list is that the control is in.
+        let list: Option<u64> = .None
+        for f in d.scene.outline() {
+            if list is .Some(depth) && f.depth <= depth { list = .None }
+            if f.role is .List && list is .None { list = .Some(f.depth) }
+            // The arrows go through the rows of the palette, and fold and unfold a row elsewhere. What the buttons of a
+            // row do is in its menu, which has a key.
+            if list is .Some(_) && (f.role is .Disclosure | .Button || one is .Palette) { continue }
+            if is_control(f) && !has_other_way(f.name) && !seen.contains(f.id) {
+                faults.push("$one: nothing leads to ${f.role} \"${f.name}\" at ${f.place.x}, ${f.place.y}\n")
+            }
+        }
+    }
+    assert faults == ""
+}
+
+priv fn keyboard(d: kit.testing.TestWindow<Page, Msg>) -> Region { d.page.state.commands.keyboard }
+
+test "F6 goes around the regions, and each gives the keyboard to what had it" {
+    let d = open_scenery(.Tabs)
+    assert keyboard(d) == .Page
+    let start = d.focused_name()
+    d.key(.F(6))
+    assert keyboard(d) == .Inspector
+    d.key(.Right)
+    let inside = d.focused_name()
+    d.key(.F(6))
+    assert keyboard(d) == .Toolbar
+    d.key(.F(6))
+    assert keyboard(d) == .Sidebar
+    d.key(.F(6))
+    assert keyboard(d) == .Page && d.focused_name() == start
+    d.key(.F(6), SHIFT)
+    assert keyboard(d) == .Sidebar
+    for _ in 0..2 { d.key(.F(6), SHIFT) }
+    assert keyboard(d) == .Inspector && d.focused_name() == inside
+    d.key(.Escape)
+    assert keyboard(d) == .Page && d.focused_name() == start
+}
+test "arrows in the sidebar show a workspace, Return goes into it, and Escape leaves" {
+    let d = open_scenery(.Tabs)
+    d.key(.F(6), SHIFT)
+    let before = d.page.state.title()
+    d.key(.Down)
+    rest(mut d)
+    let after = d.page.state.title()
+    assert after != before && keyboard(d) == .Sidebar
+    d.key(.Enter)
+    assert keyboard(d) == .Page && d.page.state.title() == after
+    d.key(.F(6), SHIFT)
+    d.key(.Escape)
+    assert keyboard(d) == .Page
+}
+test "a click on a workspace goes into it" {
+    let d = open_scenery(.NewChat)
+    d.key(.F(6))
+    assert keyboard(d) != .Page
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    assert keyboard(d) == .Page
+}
+test "the feed gets the keyboard from its command, and from its row in both lists" {
+    let d = open_scenery(.Feed)
+    assert keyboard(d) == .Page && d.focused_name().starts_with("Posts")
+    for side in [Command.Code, Command.Bots] {
+        press(mut d, side)
+        d.key(.F(6), SHIFT)
+        rest(mut d)
+        assert keyboard(d) != .Page
+        d.click("Feed")
+        rest(mut d)
+        assert keyboard(d) == .Page && d.focused_name().starts_with("Posts")
+    }
+}
+test "a sidebar that hides gives the keyboard to the page" {
+    let d = open_scenery(.Tabs)
+    d.key(.F(6), SHIFT)
+    assert keyboard(d) == .Sidebar
+    press(mut d, .ToggleSidebar)
+    rest(mut d)
+    assert keyboard(d) == .Page && !d.scene.focused().is_none()
+}
+test "the tabs of a workspace are rows under it: arrows show one, and Return goes into it" {
+    let d = open_scenery(.Tabs)
+    d.key(.F(6), SHIFT)
+    assert keyboard(d) == .Sidebar
+    let before = d.page.state.title()
+    d.key(.Up)
+    rest(mut d)
+    let after = d.page.state.title()
+    assert after != before && keyboard(d) == .Sidebar && d.page.state.pages.len() == 1
+    d.key(.Enter)
+    rest(mut d)
+    assert keyboard(d) == .Page && d.page.state.title() == after
+}
+test "keys with a direction go to the split there, and then to the region" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    let right = d.focused_name()
+    press(mut d, .FocusLeft)
+    assert keyboard(d) == .Page && d.focused_name() != right
+    press(mut d, .FocusLeft)
+    assert keyboard(d) == .Sidebar
+    press(mut d, .FocusRight)
+    assert keyboard(d) == .Page && d.focused_name() != right
+    press(mut d, .FocusRight)
+    assert d.focused_name() == right
+    press(mut d, .FocusUp)
+    assert keyboard(d) == .Toolbar
+    press(mut d, .FocusDown)
+    assert keyboard(d) == .Page && d.focused_name() == right
+}
+test "a drawer, the palette and the settings give the keyboard back" {
+    for one in [Scenery.Drawer, Scenery.Palette, Scenery.Settings] {
+        let d = open_scenery(one)
+        let inside = d.scene.focused()
+        d.key(.Escape)
+        rest(mut d)
+        assert keyboard(d) == .Page && !d.scene.focused().is_none() && d.scene.focused() != inside
+    }
+}
+test "another tab or workspace comes back with the keyboard where it was" {
+    let d = open_scenery(.Tabs)
+    let first = d.scene.focused()
+    press(mut d, .NewTab)
+    rest(mut d)
+    d.key(.Down)
+    d.key(.Down)
+    let chosen = d.focused_name()
+    press(mut d, .PreviousTab)
+    rest(mut d)
+    assert d.scene.focused() == first
+    press(mut d, .NextTab)
+    rest(mut d)
+    assert d.focused_name() == chosen
+}
+test "a new bot is made with keys alone" {
+    let d = open_scenery(.BotForm)
+    assert keyboard(d) == .Page && d.focused_name() == "Bot name, text field"
+    d.type_text("Pebble")
+    d.key(.Enter)
+    hear_answers(mut d)
+    rest(mut d)
+    assert d.shows("Pebble, No messages yet") && !d.scene.focused().is_none()
+}

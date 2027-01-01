@@ -28,6 +28,8 @@ pub struct ToolbarAction {
     /// How much of the first of two actions is in sight, from 0 to 1, for one that comes and goes. At 0 the other one
     /// is alone, in a circle. Only without `w`.
     pub first_share: f32 = 1.0
+    /// With `One` a screen reader says that it is a choice, and which of them is chosen.
+    pub selection_mode: SelectionMode = .Momentary
 }
 
 /// The width of the back and forward buttons.
@@ -220,6 +222,7 @@ pub fn toolbar_group_with_menus<Msg>(
     let all = SegmentTrack { group: id, tab_stop: stop, xs, is_enabled: live, size, follows_pointer: false }
     let held = feels.any({ f => f.is_pressed })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        if g.selection_mode is .One { v.describe_role(.RadioGroup) }
         v.describe_name(label)
         let (turn, p) = adaptive_glass(mut v, p)
         glass_capsule(mut v, w, h, held, turn, p) { mut v =>
@@ -262,8 +265,12 @@ pub fn toolbar_group_with_menus<Msg>(
                         glass_highlight(mut v, lit, shape.whole(i), Interaction { is_hovered, ..feels[i] }, p)
                         hit_area(mut v, actions[i].label, ControlState { is_enabled: live[i], ..g.state }, send(i))
                         bind_segment_keys(mut v, all, i, send)
+                        match g.selection_mode {
+                            .One => v.describe_role(.Radio), .Any => v.describe_role(.CheckBox), .Momentary => {}
+                        }
                         if actions[i].is_selected {
-                            v.describe(ui.SELECTED | if live[i] { 0 } else { ui.DISABLED }, "")
+                            let chosen = if g.selection_mode is .One { ui.CHECKED } else { ui.SELECTED }
+                            v.describe(chosen | if live[i] { 0 } else { ui.DISABLED }, "")
                         }
                         if actions[i].opens_menu {
                             v.describe_role(.PopUp)

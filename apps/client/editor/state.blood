@@ -37,7 +37,6 @@ pub enum Msg {
     Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32)
 }
 pub fn State.new(path: str) -> State { State { path: path.clone(), carets: [text.Caret.at(0)] } }
-pub fn State.surface_id(s: State) -> ui.Id { s.source }
 pub fn State.path(s: State) -> view str { s.path }
 /// A closed tab no longer receives events. Never replay an unconfirmed write when reopening it.
 pub fn State.close(mut s: State) {

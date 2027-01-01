@@ -28,18 +28,12 @@ fn State.close(
     if working.any({ id => !confirmed.contains(id) }) {
         return .Some(.Working(Confirmation { target: target.clone(), chats: move working }))
     }
-    let active = i == s.selected
-    if whole {
-        let _ = s.close_tab(i)
-        if active { s.enter(mut cmds) }
-    } else if target is .Pane(_, pane) {
-        let focused = s.tabs[i].panes.focused() == pane
+    if whole { let _ = s.close_tab(i) } else if target is .Pane(_, pane) {
         let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return .None
         if !s.tabs[i].panes.change(cmds.now(), { mut tree => tree.close(pane) }) { return .None }
         let leaf = s.tabs[i].leaves.remove(j) catch { std.NotFound => return .None }
         let from = s.tabs[i].id.text.clone()
         s.record(i, from, move leaf)
-        if active && focused { s.enter(mut cmds) }
     }
     s.stopping.append_move(move working)
     .None

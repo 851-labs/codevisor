@@ -58,7 +58,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
         }
         .Press(id) => {
             s.is_drag_cancelled = false
-            return s.activate(id, false, now, mut cmds)
+            return s.activate(id, .Click, now, mut cmds)
         }
         .OpenBeside(id) => return .Some(.OpenedBeside(move id))
         .Toggle(id) => return s.toggle(id)
@@ -98,14 +98,16 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
 }
 
 /// Selects a row, as a click or Return does. A folder folds instead, and the keyboard stays where it is.
-priv fn State.activate(mut s: State, id: str, keys: bool, now: u64, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+priv fn State.activate(
+    mut s: State, id: str, by: SelectedBy, now: u64, mut cmds: ui.Cmds<Msg>
+) -> Option<Event> {
     let .Some(i) = s.layout.index.get_cloned(id) else { return .None }
     if !(s.layout.slots[i].item.role is .Item) { return s.toggle(id) }
     if s.style is .Sidebar { cmds.focus(s.focus_id()) }
     s.focus_group = .None
     s.selection = .Some(id.clone())
-    if keys { s.reveal(id, now) }
-    .Some(.Selected { id: id.clone(), keys })
+    if !(by is .Click) { s.reveal(id, now) }
+    .Some(.Selected { id: id.clone(), by })
 }
 priv fn State.toggle(s: State, id: str) -> Option<Event> {
     let .Some(i) = s.layout.index.get_cloned(id) else { return .None }
@@ -116,7 +118,7 @@ priv fn State.toggle(s: State, id: str) -> Option<Event> {
 /// Moves the keyboard to a row. A folder gets it without changing what is selected.
 priv fn State.move_to(mut s: State, i: u64, now: u64, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
     let id = s.items[i].id
-    if s.items[i].role is .Item { return s.activate(id, true, now, mut cmds) }
+    if s.items[i].role is .Item { return s.activate(id, .Move, now, mut cmds) }
     s.focus_group = .Some(id.clone())
     s.reveal(id, now)
     .None
@@ -146,7 +148,7 @@ pub fn State.key(mut s: State, key: ui.KeyIn, now: u64, mut cmds: ui.Cmds<Msg>) 
         }
         .Enter | .Space => if current is .Some(at) {
             let id = s.items[at].id
-            return s.activate(id, true, now, mut cmds)
+            return s.activate(id, if key is .Enter { .Return } else { .Move }, now, mut cmds)
         }
         _ => {}
     }

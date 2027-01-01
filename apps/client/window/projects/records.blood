@@ -116,7 +116,7 @@ fn State.manage_projects(mut s: State, move group: Option<str>, mut cmds: ui.Cmd
 }
 
 fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, mut cmds: ui.Cmds<Msg>) {
-    let dismissed = m is .Cancel
+    let (dismissed, was_open) = (m is .Cancel, s.adding.state.modal())
     let refresh = m is .Host(_) | .Recent || m is .Event(event) && event.answer is .Recent(_)
     let previous = s.adding.last_machine.clone()
     // A manually selected folder has no link to the pending prompt.
@@ -129,9 +129,6 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
     if s.draft.installing() {
         if dismissed { s.draft.cancel_setup() }
         else if s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }
-    }
-    if !s.adding.state.modal() && dismissed && s.settings is .None && s.side is .Code && s.shown is .NewChat {
-        s.draft.focus(mut cmds)
     }
     if move added is .Some(a) {
         s.chosen.projects.refresh()
@@ -149,7 +146,7 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
             s.draft.added(move a.machine, move a.project)
             s.run(.NewChat, mut cmds)
         }
-    }
+    } else if was_open && !s.adding.state.modal() { s.return_keyboard(mut cmds) }
 }
 
 fn State.project_headings(mut s: State, now: u64) {

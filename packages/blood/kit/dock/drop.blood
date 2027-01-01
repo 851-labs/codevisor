@@ -23,6 +23,8 @@ pub fn State.make_draggable<M: std.Clone>(
     v.describe_role(.Group)
     v.describe_name("Pane header")
     v.skip_tab()
+    // A press gives the keyboard to what is in the pane, never to the header.
+    v.keep_focus()
 }
 
 /// Where a dragged pane would be dropped: beside another, along a side of the dock, or in the middle of another, with

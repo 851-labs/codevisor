@@ -171,6 +171,7 @@ priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui
         if field != s.field { v.tell_first(.Mounted { field }) }
         v.scope("editor", { (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut v =>
             s.editor.draw("text", c.flow, c.look, text.h, c.text_rect(c.height()).h, mut v)
+            v.main_stop()
         }
     }
 }

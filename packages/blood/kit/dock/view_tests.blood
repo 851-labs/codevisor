@@ -154,6 +154,20 @@ test "a pane can be selected with the pointer and with keys, and covers the othe
     assert at(d, 1).w == 410.0
 }
 
+test "choosing a pane leaves Tab's order as it is, also while the ring moves" {
+    let d = desk()
+    d.send_msg(.Dock(.Command(.Split(.Right))))
+    d.draw_frames(60)
+    d.key(.Left, FOCUS)
+    assert d.page.dock.focused().n == 1
+    for _ in 0..30 {
+        let order = ""
+        for f in d.scene.outline() { if f.name.starts_with("Pane ") && f.name != "Pane header" { order.push("${f.name}, ") } }
+        assert order == "Pane 1, Pane 2, "
+        d.draw_frames(1)
+    }
+}
+
 test "a larger window moves the panes at once" {
     let d = desk()
     d.send_msg(.Dock(.Command(.Split(.Right))))

@@ -1,0 +1,72 @@
+/// Where the keyboard is in the window, and how it gets from one region to the next. docs/KEYBOARD.md says why.
+namespace client.window
+
+/// In the order of F6. The engine remembers what had the keyboard in each.
+@derive(Copy, Eq, Show, std.Variants) enum Region { Toolbar, Sidebar, Page, Inspector }
+@budget(max_heap_allocs: 0)
+fn Region.id(r: Region) -> ui.Id {
+    let all = ui.key("regions")
+    match r {
+        .Toolbar => all.child("toolbar"), .Sidebar => all.child("sidebar"), .Page => all.child("page")
+        .Inspector => all.child("inspector")
+    }
+}
+
+/// Tells when the keyboard went to another region. While a layer over the regions has it, they stay as they are.
+fn State.watch_region(s: State, mut v: ui.View<Msg>) {
+    for r in Region.values() {
+        if r != s.commands.keyboard && v.focus_within(r.id()) { return v.tell(.Went(r)) }
+    }
+}
+/// Whether the region shows, so that the keyboard can go there.
+fn State.has(s: State, r: Region) -> bool {
+    match r {
+        .Toolbar | .Page => true
+        .Sidebar => !(s.panes.placement(.Sidebar) is .Hidden)
+        .Inspector => !(s.panes.placement(.Inspector) is .Hidden)
+    }
+}
+/// Gives the keyboard to a region. A drawer that isn't it closes.
+fn State.go_to(mut s: State, r: Region, mut cmds: ui.Cmds<Msg>) {
+    let drawer: Option<Region> = if s.panes.placement(.Sidebar) is .Drawer { .Some(.Sidebar) } else if
+        s.panes.placement(.Inspector) is .Drawer { .Some(.Inspector) } else { .None }
+    if drawer is .Some(open) && open != r { s.panes.close_drawer() }
+    cmds.focus_in(r.id())
+}
+/// After a dialog: back to the settings when they are open, or else to the region that had it.
+fn State.return_keyboard(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.settings is .Some(_) { return cmds.focus_in(client.settings.region_id()) }
+    s.go_to(s.commands.keyboard, mut cmds)
+}
+fn State.step_region(mut s: State, back: bool, mut cmds: ui.Cmds<Msg>) {
+    let all = [r for r in Region.values() if s.has(r)]
+    let at = all.find_index({ r => r == s.commands.keyboard }) ?? 0
+    s.go_to(all[(at + if back { all.len() - 1 } else { 1 }) % all.len()], mut cmds)
+}
+/// Goes to the split on that side, or else to the region there.
+fn State.go_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) {
+    if s.commands.keyboard is .Page && s.side is .Bots {
+        let went = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
+            s.bots.focus_toward(side, mut c)
+        }
+        if went { return }
+    } else if s.commands.keyboard is .Page && s.page_index() is .Some(i) {
+        let id = s.pages[i].id().to_owned()
+        let went = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
+            s.pages[i].focus_toward(side, mut c)
+        }
+        if went { return }
+    }
+    let to: Region = match (s.commands.keyboard, side) {
+        (.Page | .Toolbar, .Left) => .Sidebar
+        (.Page | .Toolbar, .Right) => .Inspector
+        (.Sidebar, .Right) | (.Inspector, .Left) | (.Toolbar, .Bottom) => .Page
+        (.Sidebar | .Page | .Inspector, .Top) => .Toolbar
+        _ => return
+    }
+    if s.has(to) { s.go_to(to, mut cmds) }
+}
+/// After every message: a region that is gone gives the keyboard to the page.
+fn State.leave_hidden_region(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.has(s.commands.keyboard) { s.go_to(.Page, mut cmds) }
+}

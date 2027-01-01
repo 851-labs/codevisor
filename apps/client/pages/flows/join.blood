@@ -34,5 +34,5 @@ fn State.move_tab_into_split(mut s: State, id: str, side: kit.dock.Side, mut cmd
     let _ = s.tabs.remove(source) catch { std.NotFound => return }
     s.selected = if source < to { to - 1 } else { to }
     s.refresh_strip()
-    s.enter(mut cmds)
+    s.go_to_pane(s.selected, s.tabs[s.selected].panes.focused(), mut cmds)
 }

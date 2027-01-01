@@ -1,0 +1,371 @@
+/// Regions that remember their control, arrows between controls, and Tab in what is scrolled away.
+namespace ui.regions_tests
+
+const SIDEBAR: ui.Id = ui.key("sidebar")
+const PAGE: ui.Id = ui.key("page")
+const LEFT: ui.Id = ui.key("left")
+const RIGHT: ui.Id = ui.key("right")
+
+/// What the left pane shows: nothing yet, all of it, that without its last button, or only the first one.
+@derive(Copy, Eq)
+priv enum Pane { Loading, Ready, Short, Bare }
+
+priv enum Msg {
+    Pressed(str)
+    GoIn(ui.Id)
+    Show { sidebar: bool }
+    Fill(Pane)
+    Edited(ui.FieldChange)
+    Sheet { open: bool }, Busy
+    /// Closes the sheet and gives the keyboard back to a control, while the left pane changes.
+    CloseSheet { back: ui.Id, left: Pane }
+}
+
+priv fn edited(move change: ui.FieldChange) -> Msg { .Edited(move change) }
+
+/// A sidebar, and a page with two panes. The left one has a field as its main control.
+priv struct Two {
+    sidebar: bool = true
+    sheet: bool = false
+    is_busy: bool = false
+    hides_first: bool = false
+    left: Pane = .Ready
+    text: ui.TextField = ui.TextField { value: "words" }
+    pressed: str = ""
+}
+
+priv fn button(mut v: ui.View<Msg>, name: str) {
+    let look = v.style(ui.Style { focus_for: v.scope_id().child(name) })
+    v.button_box(name, name, .Fixed(60.0), .Fixed(20.0), look, .Pressed(name.clone()))
+}
+
+priv fn panes(s: Two, mut v: ui.View<Msg>) {
+    v.focus_region(PAGE)
+    v.col("a", ui.Box {}) { mut v =>
+        v.focus_region(LEFT)
+        if s.left is .Loading { return }
+        button(mut v, "title")
+        if s.left is .Bare { return }
+        v.text_field("text", "Text", s.text, ui.FieldSpec { w: .Fixed(80.0) }, edited)
+        v.main_stop()
+        if !(s.left is .Short) { button(mut v, "send") }
+    }
+    v.col("b", ui.Box {}) { mut v =>
+        v.focus_region(RIGHT)
+        v.main_stop()
+        v.stack("hover", ui.Box { style: v.style(ui.Style { opacity: if s.hides_first { 0.0 } else { 1.0 } }) }) { mut v =>
+            button(mut v, "close")
+        }
+        button(mut v, "open")
+    }
+}
+
+impl ui.App<Msg> for Two {
+    fn draw(s: Two, mut v: ui.View<Msg>) {
+        v.stack("window", ui.Box { w: .Fixed(400.0), h: .Fixed(200.0) }) { mut v =>
+            v.row("parts", ui.Box {}) { mut v =>
+                if s.sidebar {
+                    v.col("list", ui.Box {}) { mut v =>
+                        v.focus_region(SIDEBAR)
+                        button(mut v, "one")
+                        button(mut v, "two")
+                        v.main_stop()
+                    }
+                }
+                v.row("panes", ui.Box {}) { mut v => panes(s, mut v) }
+            }
+            if s.sheet {
+                v.col("sheet", ui.Box { w: .Fixed(400.0), h: .Fixed(200.0), style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+                    if !s.is_busy { button(mut v, "ok") }
+                }
+            }
+        }
+    }
+    fn on(mut s: Two, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Pressed(name) => s.pressed = name.clone()
+            .GoIn(id) => cmds.focus_in(id)
+            .Show { sidebar } => s.sidebar = sidebar
+            .Fill(pane) => s.left = pane
+            .Edited(change) => { let _ = s.text.apply_change(change) }
+            .Sheet { open } => s.sheet = open
+            .Busy => s.is_busy = true
+            .CloseSheet { back, left } => { s.sheet = false; s.left = left; cmds.focus_back(back) }
+        }
+    }
+}
+
+priv struct Opened { app: Two, w: ui.Scene<Msg>, shell: ui.FakeShell }
+
+priv fn open() -> Opened {
+    let t = Opened { app: Two {}, w: ui.Scene.new<Msg>(400.0, 200.0), shell: ui.FakeShell {} }
+    t.settle()
+    t
+}
+priv fn Opened.settle(mut t: Opened) {
+    for _ in 0..3 {
+        t.w.input(mut t.app, .Tick { now_ns: t.w.now_ns + 16_000_000 })
+        let _ = t.w.step(t.app, mut t.shell, ui.OutlineText {})
+    }
+}
+priv fn Opened.send(mut t: Opened, msg: Msg) {
+    ui.dispatch(mut t.w, mut t.app, msg)
+    t.settle()
+}
+priv fn Opened.key(mut t: Opened, key: ui.KeyIn) {
+    t.w.input(mut t.app, .Key { key })
+    t.settle()
+}
+/// The name of the control with the keyboard: the last part of its path.
+priv fn Opened.at(t: Opened) -> str {
+    let d = t.w.slab.v.decl
+    let names = ["one", "two", "title", "text", "send", "close", "open", "ok"]
+    let .Some(node) = d.find(t.w.focused()) else { return "" }
+    let parent = d.id[d.parent[node.to_u64()].to_u64()]
+    for name in names { if parent.child(name) == t.w.focused() { return name.clone() } }
+    "?"
+}
+priv fn Opened.click(mut t: Opened, name: str) {
+    for h in t.w.slab.out.hits {
+        let d = t.w.slab.v.decl
+        let parent = d.parent[h.node.to_u64()]
+        if parent == ui.NO_NODE || d.id[parent.to_u64()].child(name) != h.id { continue }
+        let (x, y) = (h.at.x + h.at.w / 2.0, h.at.y + h.at.h / 2.0)
+        t.w.input(mut t.app, .Down { x, y })
+        t.w.input(mut t.app, .Up { x, y })
+        t.settle()
+        return
+    }
+    assert "nothing is called $name" == ""
+}
+
+test "what stood in for the main control isn't remembered once there is one" {
+    let t = open()
+    t.send(.Fill(.Bare))
+    t.send(.GoIn(LEFT))
+    assert t.at() == "title"
+    t.send(.GoIn(SIDEBAR))
+    t.send(.GoIn(LEFT))
+    assert t.at() == "title"
+    t.send(.GoIn(SIDEBAR))
+    t.send(.Fill(.Ready))
+    t.send(.GoIn(LEFT))
+    assert t.at() == "text"
+}
+test "a region gives the keyboard to its main control first" {
+    let t = open()
+    t.send(.GoIn(SIDEBAR))
+    assert t.at() == "two"
+    t.send(.GoIn(LEFT))
+    assert t.at() == "text"
+    // Without a main control it is the first.
+    t.send(.GoIn(RIGHT))
+    assert t.at() == "close"
+}
+
+test "a region in a region can be the main one" {
+    let t = open()
+    t.send(.GoIn(PAGE))
+    assert t.at() == "close"
+}
+
+test "a region gives the keyboard back to the control that had it" {
+    let t = open()
+    t.send(.GoIn(LEFT))
+    t.key(.Tab)
+    assert t.at() == "send"
+    t.send(.GoIn(SIDEBAR))
+    t.send(.GoIn(PAGE))
+    assert t.at() == "send"
+    t.send(.GoIn(RIGHT))
+    t.send(.GoIn(LEFT))
+    assert t.at() == "send"
+}
+
+test "the keyboard stays in its region when its control goes away" {
+    let t = open()
+    t.send(.GoIn(LEFT))
+    t.key(.Tab)
+    assert t.at() == "send"
+    t.send(.Fill(.Short))
+    assert t.at() == "text"
+}
+
+test "a region that loads gets the keyboard when it is ready" {
+    let t = open()
+    t.send(.Fill(.Loading))
+    t.send(.GoIn(LEFT))
+    assert t.at() == ""
+    t.settle()
+    t.send(.Fill(.Ready))
+    assert t.at() == "text"
+}
+
+test "a region that loads doesn't take the keyboard from where the person went" {
+    let t = open()
+    t.send(.Fill(.Loading))
+    t.send(.GoIn(LEFT))
+    t.key(.Tab)
+    assert t.at() == "close"
+    t.send(.Fill(.Ready))
+    assert t.at() == "close"
+}
+
+test "when a region goes away, the keyboard goes back to where it was before" {
+    let t = open()
+    t.send(.GoIn(LEFT))
+    t.send(.GoIn(SIDEBAR))
+    t.send(.Show { sidebar: false })
+    assert t.at() == "text"
+}
+
+test "what was under a dialog has the keyboard again after it" {
+    let t = open()
+    t.send(.GoIn(SIDEBAR))
+    t.send(.Sheet { open: true })
+    t.key(.Tab)
+    assert t.at() == "ok"
+    t.send(.Sheet { open: false })
+    assert t.at() == "two"
+}
+
+test "a dialog gives the keyboard to the region of what is gone, also when that still loads" {
+    for (left, name) in [(Pane.Ready, "text"), (.Bare, "title"), (.Loading, "")] {
+        let t = open()
+        t.send(.GoIn(RIGHT))
+        t.send(.GoIn(LEFT))
+        let back = t.w.focused()
+        t.send(.Sheet { open: true })
+        t.key(.Tab)
+        assert t.at() == "ok"
+        t.send(.CloseSheet { back, left })
+        assert t.at() == name
+        t.send(.Fill(.Ready))
+        assert t.at() == if left is .Bare { "title" } else { "text" }
+    }
+}
+
+test "the keyboard isn't lost when what it waits for goes away under a dialog" {
+    let t = open()
+    t.send(.GoIn(LEFT))
+    let back = t.w.focused()
+    t.send(.Sheet { open: true })
+    t.key(.Tab)
+    // The dialog has nothing for the keyboard any more, and what is under it can't have it yet.
+    t.send(.Busy)
+    t.send(.Fill(.Loading))
+    t.send(.CloseSheet { back, left: .Ready })
+    assert t.at() == "text"
+}
+
+test "a control that only the pointer brings out doesn't get the keyboard from its region" {
+    let t = open()
+    t.app.hides_first = true
+    t.send(.Busy)
+    t.send(.GoIn(RIGHT))
+    assert t.at() == "open"
+    t.app.hides_first = false
+    t.send(.GoIn(SIDEBAR))
+    t.send(.GoIn(RIGHT))
+    assert t.at() == "open"
+}
+
+test "only a key shows where the keyboard went" {
+    let t = open()
+    t.click("close")
+    t.send(.GoIn(SIDEBAR))
+    assert t.at() == "two" && !t.w.focus_visible()
+    t.key(.F { n: 6 })
+    t.send(.GoIn(RIGHT))
+    assert t.at() == "close" && t.w.focus_visible()
+}
+
+test "arrows go to the nearest control, and the caret keeps left and right" {
+    let (app, w, shell) = (ArrowForm {}, ui.Scene.new<str>(300.0, 300.0), ui.FakeShell {})
+    let _ = w.step(app, mut shell, ui.OutlineText {})
+    w.input(mut app, .Key { key: .Tab })
+    for (key, name) in [
+        (ui.KeyIn.Right, "b"), (.Right, "c"), (.Right, "c"), (.Down, "e"), (.Left, "d"), (.Down, "wide"), (.Up, "d"), (.Up, "a"), (.Left, "a")
+    ] {
+        w.input(mut app, .Key { key })
+        let _ = w.step(app, mut shell, ui.OutlineText {})
+        assert (key, w.a11y.speak(w.focused())) == (key, "$name, button")
+    }
+}
+
+/// Two boxes with the same key, in a window that has it too.
+priv struct Twins { heard: str = "" }
+impl ui.App<str> for Twins {
+    fn draw(s: Twins, mut v: ui.View<str>) {
+        v.row("window", ui.Box {}) { mut v =>
+            for name in ["left", "right"] {
+                v.col(name, ui.Box {}) { mut v =>
+                    v.key(.Escape, ui.Mods {}, name.clone())
+                    plain(mut v, "in $name", 50.0)
+                }
+            }
+            plain(mut v, "beside", 50.0)
+            v.key(.Escape, ui.Mods {}, "window")
+        }
+    }
+    fn on(mut s: Twins, msg: str, mut _cmds: ui.Cmds<str>) { s.heard = msg.clone() }
+}
+
+test "a key is for the closest place around the keyboard that has it" {
+    let (app, w, shell) = (Twins {}, ui.Scene.new<str>(300.0, 100.0), ui.FakeShell {})
+    let _ = w.step(app, mut shell, ui.OutlineText {})
+    for place in ["left", "right", "window"] {
+        w.input(mut app, .Key { key: .Tab })
+        let _ = w.step(app, mut shell, ui.OutlineText {})
+        w.input(mut app, .Key { key: .Escape })
+        let _ = w.step(app, mut shell, ui.OutlineText {})
+        assert app.heard == place
+    }
+}
+
+/// Three buttons, two under them, and a wide one.
+priv struct ArrowForm {}
+impl ui.App<str> for ArrowForm {
+    fn draw(s: ArrowForm, mut v: ui.View<str>) {
+        v.col("form", ui.Box { gap: 8.0 }) { mut v =>
+            v.arrow_keys()
+            v.row("top", ui.Box { gap: 8.0 }) { mut v => for name in ["a", "b", "c"] { plain(mut v, name, 50.0) } }
+            v.row("middle", ui.Box { gap: 8.0 }) { mut v => for name in ["d", "e"] { plain(mut v, name, 70.0) } }
+            plain(mut v, "wide", 200.0)
+        }
+    }
+    fn on(mut s: ArrowForm, msg: str, mut _cmds: ui.Cmds<str>) {}
+}
+priv fn plain(mut v: ui.View<str>, name: str, w: f32) {
+    v.button_box(name, name, .Fixed(w), .Fixed(20.0), ui.StyleId.none(), name.clone())
+}
+
+/// A page that is longer than the window, and a part of it that is folded up.
+priv struct LongPage {}
+impl ui.App<str> for LongPage {
+    fn draw(s: LongPage, mut v: ui.View<str>) {
+        v.scroll("page", ui.Box { w: .Fixed(200.0), h: .Fixed(100.0) }) { mut v =>
+            for i in 0..3 { plain(mut v, "b$i", 100.0); v.spacer("s$i", .Fixed(100.0), .Fixed(40.0)) }
+            v.col("folded", ui.Box { h: .Fixed(0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => plain(mut v, "hidden", 100.0) }
+            for i in 3..6 { plain(mut v, "b$i", 100.0); v.spacer("s$i", .Fixed(100.0), .Fixed(40.0)) }
+        }
+    }
+    fn on(mut s: LongPage, msg: str, mut _cmds: ui.Cmds<str>) {}
+}
+
+test "Tab goes on to what is scrolled away, and shows it" {
+    let (app, w, shell) = (LongPage {}, ui.Scene.new<str>(200.0, 100.0), ui.FakeShell {})
+    let _ = w.step(app, mut shell, ui.OutlineText {})
+    for back in [false, true] {
+        for k in 0..6 {
+            w.input(mut app, .Key { key: .Tab, mods: ui.Mods { shift: back } })
+            for _ in 0..40 {
+                w.input(mut app, .Tick { now_ns: w.now_ns + 16_000_000 })
+                let _ = w.step(app, mut shell, ui.OutlineText {})
+            }
+            let i = if back { (10 - k) % 6 } else { k }
+            assert w.a11y.speak(w.focused()) == "b$i, button"
+            assert (i, w.control(w.focused()) is .Some(_)) == (i, true)
+        }
+    }
+}

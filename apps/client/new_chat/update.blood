@@ -1,5 +1,10 @@
 namespace client.new_chat
 
+/// What is written is for the person again.
+priv fn State.focus<M>(s: State, mut c: ui.Cmds<M>) {
+    let id = s.composer.surface_id()
+    if !id.is_none() { c.focus(id) }
+}
 pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     copies: Vec<client.projects.Candidate>, mut c: ui.Cmds<Msg>)
     -> Option<Out> {
@@ -83,7 +88,6 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             || s.progress is .Preparing(_) && m is .Model(_) | .DraftStarted(_, _) {
             if m is .DraftStarted(_, _) { s.lookup = .Pending }
             if m is .Model(e) && s.accepts(e) { s.lookup = .Answered }
-            if m is .Mounted { field } { c.focus(field) }
             let available = s.availability(known)
             let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
                 s.composer.on(move m, available, mut cmds)

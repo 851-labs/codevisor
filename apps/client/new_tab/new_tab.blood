@@ -27,8 +27,7 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
 }
 
 pub enum Msg {
-    Mounted(ui.Id), MountedQuietly(ui.Id), Search(str), Step(bool, ui.Id, ui.Id)
-    Choose(Choice)
+    Mounted(ui.Id), Search(str), Step(bool, ui.Id, ui.Id), Choose(Choice)
     Options(client.workspaces.TabOptions)
 }
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
@@ -39,7 +38,6 @@ pub struct State {
     priv field: ui.Id = ui.Id.none()
 }
 pub fn State.new() -> State { State {} }
-pub fn State.surface_id(s: State) -> ui.Id { s.field }
 
 priv fn State.offers(s: State, choice: Choice) -> bool {
     match choice {
@@ -63,11 +61,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.options = options
             if s.selected >= s.matches(s.query).len() { s.selected = 0 }
         }
-        .MountedQuietly(id) => s.field = id
-        .Mounted(id) => {
-            if s.field.is_none() { cmds.focus(id) }
-            s.field = id
-        }
+        .Mounted(id) => s.field = id
         .Search(text) => {
             cmds.scroll(s.field, .Reveal, false)
             s.query = text.clone()
@@ -111,6 +105,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                     w: inner, prompt: "Open in This Tab", accessibility_label: "Search new tab options"
                 }
                 kit.search_field(mut v, "search", s.query, field, p) { move text => .Search(text) }
+                v.main_stop()
                 let choices = s.matches(s.query)
                 if choices.is_empty() {
                     let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }

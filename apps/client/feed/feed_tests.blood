@@ -30,8 +30,8 @@ priv fn open_feed() -> kit.testing.TestWindow<Reader, Msg> needs { News } {
     d.page.state.set_machines([machine("laptop", .Online(.Relay)), machine("studio", .Online(.Relay))], 0)
     d.page.state.open(0)
     hear(mut d)
-    d.send_msg(.TakeKeyboard)
     d.advance_ms(300)
+    assert d.tab_to("Posts")
     d
 }
 /// An agent posts, `minutes` after the newest post of the samples.

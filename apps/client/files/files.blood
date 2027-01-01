@@ -26,7 +26,7 @@ pub enum Msg {
     Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
-pub enum Out { Open(str, bool) }
+pub enum Out { Open(str, kit.tree.Opening) }
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
@@ -109,9 +109,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                     s.load = .Waiting(.Directory(.Some(path)))
                 }
                 .Some(.Menu(_)) => s.menu(mut cmds)
-                .Some(.Opened { id, is_permanent }) => {
+                .Some(.Opened { id, how }) => {
                     s.tree.mark_current(id)
-                    return .Some(.Open(id, is_permanent))
+                    return .Some(.Open(id, how))
                 }
                 _ => {}
             }
@@ -246,6 +246,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
             v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
                 s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
+                v.main_stop()
             }
         } else { v.spacer("space", .Fill, .Fixed(room)) }
         v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
@@ -258,6 +259,9 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
         let command = ui.Mods { cmd: true }
         v.key_first(.Char('o'), command, .Tree(.Rows(.Key { key: .Down, mods: command })))
     }
+    v.describe_name("File Browser")
+    // Its list is what Tab goes to.
+    v.skip_tab()
     v.on_menu(.Menu)
     v.on_drop { move event =>
         if event.items.any({ item => item.kind is .Words }) { return .Pass }

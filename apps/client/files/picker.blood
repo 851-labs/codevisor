@@ -41,7 +41,6 @@ pub fn Picker.new(path: str) -> Picker {
     let options = kit.list.Options { allows_multiple: false, open_on: .SingleClick }
     Picker { load: .Waiting(location(query)), query, rows: kit.list.State.new("Files", options) }
 }
-pub fn Picker.surface_id(s: Picker) -> ui.Id { s.field }
 pub fn Picker.ask(s: Picker, space: client.workspaces.Workspace) -> Option<Pick> needs { client.workspaces.Files } {
     let .Waiting(request) = s.load else { return .None }
     if space.root is .Some(root) && inside(root, s.query) is .Some(short) {
@@ -85,10 +84,7 @@ fn Picker.show(mut s: Picker, move entries: Vec<client.workspaces.Entry>, covera
 }
 pub fn Picker.on(mut s: Picker, move m: Pick, mut cmds: ui.Cmds<Pick>) -> Option<str> {
     match move m {
-        .Mounted(id) => {
-            if s.field.is_none() { cmds.focus(id) }
-            s.field = id
-        }
+        .Mounted(id) => s.field = id
         .Search(query) => {
             s.query = query.clone()
             let request = location(query)
@@ -162,6 +158,7 @@ pub fn Picker.draw(s: Picker, size: ui.Size, p: kit.Palette, mut v: ui.View<Pick
                     w: inner, prompt: "Search files", accessibility_label: "Search workspace files"
                 }
                 kit.search_field(mut v, "search", s.query, field, p, { move q => .Search(move q) })
+                v.main_stop()
                 if v.is_focused(id) || v.is_focused(s.rows.focus_id()) {
                     v.key_first(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
                 }

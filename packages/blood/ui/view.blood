@@ -3480,6 +3480,10 @@ pub struct Mark {
     moves_window: bool = false
     /// The row it is in, from `View.walk_in`.
     walks: Option<ui.Id> = Option.None
+    /// The region it begins, from `View.focus_region`.
+    area: Option<ui.Id> = Option.None
+    main_stop: bool = false
+    arrow_keys: bool = false
     drag_from: Option<f32> = Option.None
     flags: u8
     value_at: u32

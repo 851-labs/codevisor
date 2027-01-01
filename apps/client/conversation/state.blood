@@ -108,8 +108,6 @@ pub fn State.new(chat: client.workspaces.ChatId, access: Access = .Interactive) 
     s.transcript.has_browser_tab = false
     s
 }
-/// Where a person types.
-pub fn State.surface_id(s: State) -> ui.Id { s.composer.surface_id() }
 /// Its chat, once a person can read it here.
 pub fn State.readable_chat(s: State) -> Option<client.workspaces.ChatId> {
     if s.stage is .Open { .Some(s.chat.clone()) } else { .None }

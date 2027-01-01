@@ -163,7 +163,7 @@ pub fn State.apply_layout(
         }
     }
     s.refresh_strip()
-    if activate { s.enter(mut cmds) }
+    if activate { s.go_to_pane(s.selected, s.tabs[s.selected].panes.focused(), mut cmds) }
     .Ok(())
 }
 

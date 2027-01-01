@@ -285,7 +285,7 @@ test "somebody who has the feed finds it under New Chat, with the number of new 
     assert rows[1].indicator == .Count(3) && rows[1].accessibility_label == "Feed, 3 new posts"
     assert s.set_feed(.Some(0)) && s.rows(client.workspaces.Snapshot {}, .NewChat)[1].indicator is .None
     s.show(client.workspaces.Snapshot {}, .NewChat, 0)
-    assert s.step(.NewChat, false, false) is .Some(.Feed)
+    assert s.step(.NewChat, false, false) is .Some(.Row(.Feed))
     assert s.set_feed(.None) && s.rows(client.workspaces.Snapshot {}, .NewChat).len() == 1
 }
 test "a row opens what it was made for" {

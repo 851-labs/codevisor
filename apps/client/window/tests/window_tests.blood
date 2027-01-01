@@ -241,9 +241,8 @@ test "on every system a key does one thing in each place, and leaves alone what 
                 let name = "$style $place $c"
                 let label = keymap.label_in(c.id(), now)
                 // Only in the menus and the palette.
-                let focus = c is .FocusLeft | .FocusRight | .FocusUp | .FocusDown
-                if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts | .CloseTab
-                    || focus && !(style is .Mac) {
+                if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts
+                    | .CloseTab {
                     assert label.is_empty()
                     continue
                 }
@@ -672,6 +671,7 @@ test "the new split takes the query, handles no results and opens the selected m
     d.key(.Down)
     d.key(.Down)
     d.key(.Enter)
+    hear_answers(mut d)
     rest(mut d)
     assert d.focused_name().starts_with("Terminal")
     press(mut d, .Close)

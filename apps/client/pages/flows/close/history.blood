@@ -33,19 +33,18 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
         kept, from: from.clone(), address: leaf.address.clone() ?? (from.clone(), leaf.pane)
     })
 }
-fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    let entry = s.recent.pop() catch { std.NotFound => return }
+fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let entry = s.recent.pop() catch { std.NotFound => return .None }
     if entry.descriptor is .File { path } && s.tabs.any({ t =>
         t.leaves.any({ l => l.content.file() is .Some(name) && name == path })
     }) {
         s.open_file(path, true)
-        s.enter(mut cmds)
-        return
+        return .Some(.WentIn)
     }
     if entry.descriptor is .Chat { id, .. } && s.locate_chat(id).is_some() {
         let target = api.ClientNavigationRequestDestination { kind: .Chat, id: id.text.clone() }
         let _ = s.navigate(target, mut cmds)
-        return
+        return .None
     }
     s.opened += 1
     let id = client.workspaces.TabId { text: "new-${s.opened}" }
@@ -58,9 +57,7 @@ fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.selected = if s.index_of(entry.from) is .Some(i) { i + 1 } else { std.num.min(entry.index, s.tabs.len()) }
     kit.reorder.insert_item(mut s.tabs, s.selected, move tab)
     s.refresh_strip()
-    // A kept controller can still name the field from its former tab. Focus the new field on mount.
-    s.enter(mut cmds)
-    s.await_entry()
+    .Some(.WentIn)
 }
 
 fn State.restore_content(

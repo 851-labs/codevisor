@@ -219,6 +219,7 @@ pub struct Scene<Msg> {
     /// What a field selects when that request comes true.
     focus_entry: ui.engine.FieldEntry = .Asked
     focus_wait: ui.engine.FocusWait = ui.engine.FocusWait {}
+    regions: ui.engine.Regions
     /// Fingerprint of `members` after the latest live `Membership.sync`.
     live_routes_hash: u64 = 0
     /// Tracked reserved capacities for lazily-allocated `Decl` and rotating `Shown` sidecars.
@@ -299,6 +300,7 @@ priv fn open_scene<Msg>(window: u64, cap: u64, vw: f32, vh: f32, shown_id: u64, 
     ui.Scene<Msg> {
         slab: ui.engine.Frame.new_with_view<Msg>(cap, new_view<Msg>(cap, vw, vh, shown_id))
         eph: ui.engine.Ephemera.with_capacity(cap)
+        regions: ui.engine.Regions.new()
         motion: ui.engine.Tracks.new(cap)
         a11y: ui.engine.Access.new(cap)
         authority: ui.authority.ControlRegistry.new(cap + std.num.max<u64>(32, cap), later_cap)
@@ -545,6 +547,7 @@ priv fn validate_pending_focus<Msg>(mut w: Scene<Msg>) {
         w.focus_wait = ui.engine.FocusWait {}
     }
     ui.engine.find_waited_focus(mut w)
+    ui.engine.settle_focus(mut w)
 }
 
 @budget(max_heap_allocs: 0)
@@ -671,6 +674,7 @@ fn purge_retired_simple_fields<Msg>(mut w: Scene<Msg>) {
 /// Reuses a matching staged draft declaration, or prepares `w.slab.v` for a fresh `draw` call
 /// (returning `true` when the caller must invoke `draw` then `step_end_draw`).
 priv fn prepare_build_view<Msg>(mut w: Scene<Msg>) -> bool {
+    ui.engine.note_focus(mut w)
     let measure_dropped = w.staged_measure_dropped
     w.staged_measure_dropped = false
     if w.staged && !measure_dropped && w.draft.now_ns == w.now_ns && w.draft.vw == w.slab.v.vw && w.draft.vh == w.slab.v.vh
@@ -696,6 +700,7 @@ priv fn prepare_build_view<Msg>(mut w: Scene<Msg>) -> bool {
         w.slab.v.purge_retired_simple_fields(w.authority, w.routing.window)
         let trail = std.mem.replace(mut w.slab.v.decl.focus_trail, [])
         ui.fill_trail(w.slab.v.decl, w.eph.focus, mut trail)
+        trail.append_copy(w.regions.around)
         w.slab.v.begin_with_hover(w.eph.hover)
         w.slab.v.touch = w.eph.touch()
         w.slab.v.window = w.routing.window
@@ -748,6 +753,7 @@ fn step_end_draw<Msg>(mut w: Scene<Msg>, kind: ui.engine.FrameKind) {
 }
 
 fn begin_draft<Msg>(mut w: Scene<Msg>) {
+    ui.engine.note_focus(mut w)
     restore_staged_probe(mut w, false)
     w.hover_only_paint = false
     w.staged = false
@@ -773,6 +779,7 @@ fn begin_draft<Msg>(mut w: Scene<Msg>) {
     w.draft.drop_owner = w.drops.over
     ui.engine.copy_places(w.places, mut w.draft.decl.places)
     ui.fill_trail(w.slab.v.decl, w.eph.focus, mut w.draft.decl.focus_trail)
+    w.draft.decl.focus_trail.append_copy(w.regions.around)
     w.draft.decl.pointer_x = w.eph.pointer_x
     w.draft.decl.pointer_y = w.eph.pointer_y
     w.draft.scrollers_take_room = w.eph.legacy_bars
@@ -917,6 +924,7 @@ priv fn begin_probe_draw<Msg>(mut w: Scene<Msg>, target: ui.Id, include_self: bo
     w.draft.drop_owner = w.drops.over
     ui.engine.copy_places(w.places, mut w.draft.decl.places)
     ui.fill_trail(w.slab.v.decl, w.eph.focus, mut w.draft.decl.focus_trail)
+    w.draft.decl.focus_trail.append_copy(w.regions.around)
     w.draft.decl.pointer_x = w.eph.pointer_x
     w.draft.decl.pointer_y = w.eph.pointer_y
     w.draft.scrollers_take_room = w.eph.legacy_bars
@@ -1739,6 +1747,7 @@ priv fn run_effect<Msg>(mut w: ui.Scene<Msg>, move effect: ui.Effect<Msg>) {
         ui.Effect.Focus { key } => ui.engine.ask_focus(mut w, key, .Asked)
         ui.Effect.FocusBack { key } => ui.engine.ask_focus(mut w, key, .Back)
         ui.Effect.FocusCaret { key } => ui.engine.ask_focus(mut w, key, .Kept)
+        ui.Effect.FocusIn { key } => ui.engine.ask_region(mut w, key)
         ui.Effect.Animate { key, prop, to, token } => {
             let from = if w.motion.has_track(key, prop) { w.motion.at(key, prop, w.now_ns) }
                 else { shown_prop_pose(w.slab.shown, key, prop) }
@@ -3165,6 +3174,8 @@ fn InputDriver.start_input<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, s
     w.input_stashed = .None
     w.input_pending_msg.clear()
     w.input_pending_grip = .None
+    note_focus(mut w)
+    w.eph.use_hand(ev)
     // Also when a handler takes the press.
     if ev is ui.Input.Down { .. } && meta.button is .Left && focus_waiting(w) { ui.clear_pending_focus(mut w) }
     if ev is ui.Input.Key { .. } { w.key_handled = false }
@@ -4166,30 +4177,6 @@ pub fn Scene.edit_field<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app:
     drv.edited()
 }
 
-/// Cycle confirmed, still-admitted controls, wrapping in either direction. Without Keyboard Navigation only
-/// text and lists. Starts at the focus even if Tab doesn't stop there.
-@budget(max_heap_allocs: 0)
-fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
-    let table = w.latch.routes()
-    let n = w.routing.displayed.tabs.len()
-    let first = ui.Id.none()
-    let seen = w.eph.focus.is_none()
-    for k in 0..n {
-        let i = if reverse { n - k - 1 } else { k }
-        let stop = w.routing.displayed.tabs[i]
-        let target = stop.target
-        let p = ui.authority.Pick { stamp: table.stamp, target }
-        if ui.authority.admit(w.authority, p) is .None { continue }
-        let id = ui.Id { bits: target.owner.key }
-        if stop.always || w.slab.v.look.keyboard_navigation {
-            if first.is_none() { first = id }
-            if seen { return id }
-        }
-        if id == w.eph.focus { seen = true }
-    }
-    first
-}
-
 /// Initial pose for an `Effect.Animate` track that has no prior motion track yet: reads the
 /// node's current displayed value from `shown` so size/style springs leave from what is on screen.
 @budget(max_heap_allocs: 0)
@@ -4258,6 +4245,8 @@ priv fn bound_scope_key_slot<Msg>(
     let stamp = w.latch.routes().stamp
     let best_ov: Option<(u32, u32)> = .None
     let best_base: Option<u32> = .None
+    let focus = w.slab.v.decl.find(w.eph.focus)
+    let nearest = 0u32
     for i in 0..entries.len() {
         let k = entries[i]
         if k.binding.turn != turn { continue }
@@ -4276,8 +4265,12 @@ priv fn bound_scope_key_slot<Msg>(
                 .Some((prev_ix, _)) => layer.node > prev_ix
             }
             if take { best_ov = .Some((layer.node, k.binding.msg)) }
-        } else if best_base is .None {
-            best_base = .Some(k.binding.msg)
+        } else {
+            let near = ui.engine.nearness(w.slab.v.decl, layer.node, focus)
+            if best_base is .None || near > nearest {
+                best_base = .Some(k.binding.msg)
+                nearest = near
+            }
         }
     }
     match best_ov {
@@ -4420,6 +4413,7 @@ priv fn needs_key_refresh<Msg>(w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -
 /// field's selection.
 priv fn own_key<Msg: std.Clone>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> (ui.engine.FrameKind, InputAction<Msg>) {
     if walk_key(mut w, key, mods) is .Some(need) { return (need, .Done) }
+    if ui.engine.arrow_key(mut w, key, mods) is .Some(need) { return (need, .Done) }
     let edit = ui.edit_key(key, mods)
     if !(edit is .Pass) { return own_edit(mut w, edit) }
     // Control-Tab leaves an editor that types tabs.
@@ -4428,12 +4422,9 @@ priv fn own_key<Msg: std.Clone>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mo
     match key {
         ui.KeyIn.Tab => {
             clear_pending_focus(mut w)
-            let target = tab_focus(w, mods.shift)
+            let target = ui.engine.next_stop(w, mods.shift)
             if target.is_none() { return (.Idle, .Done) }
-            let moved = focus_button(mut w.eph, target)
-            let field_moved = ui.engine.place_field_focus(mut w, target, .All)
-            let revealed = moved && ui.engine.scroll_to(mut w, target, .Reveal, true)
-            (paint_if(moved || field_moved || revealed), .Done)
+            (ui.engine.move_to_stop(mut w, target), .Done)
         }
         ui.KeyIn.Enter | ui.KeyIn.Space => {
             if key is ui.KeyIn.Space && ui.engine.focused_single_field(w) is .Some {
@@ -4793,6 +4784,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
         ui.Input.Focus { id } => {
             if id.is_none() {
                 clear_pending_focus(mut w)
+                w.regions.release()
                 (paint_if(focus_button(mut w.eph, ui.Id.none())), .Done)
             } else if w.control(id) is .Some(pick) {
                 clear_pending_focus(mut w)

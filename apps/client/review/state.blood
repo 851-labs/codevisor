@@ -40,7 +40,6 @@ pub enum Msg {
     Scope, Files, Jump(u64), Toggle(u64), Mark(u64), Tip(kit.TooltipMsg)
     Note(ui.Id), Comment, Type(str), Save, Cancel
 }
-pub fn State.surface_id(s: State) -> ui.Id { s.rows.focus_id() }
 pub fn State.new() -> State { State {} }
 pub fn State.accepts(s: State, id: core.RequestId) -> bool {
     s.load is .Loading(w) && w.id() == id

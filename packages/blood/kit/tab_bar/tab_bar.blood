@@ -14,6 +14,7 @@
 /// // in `on`:
 /// match s.tab_bar.on(mut s.drag, move m, mut cmds) {
 ///     .Some(.Select(id)) => …
+///     .Some(.Open(id)) => …         // the same, and the keyboard goes into what the tab shows
 ///     .Some(.Move { id, to }) => …  // here, from wherever it is now
 /// }
 /// ```
@@ -163,7 +164,10 @@ priv fn TabBarState.has_shown(s: TabBarState, row: ui.Id) -> bool { s.shown_row 
 
 /// What the person wants.
 @derive(Eq) pub enum Event {
+    /// The keyboard stays on the tab.
     Select(str)
+    /// With a click or Return. Select it, and give the keyboard to what it shows.
+    Open(str)
     Close(str)
     /// Answer with `cmds.context_menu`.
     Menu(str)
@@ -178,7 +182,7 @@ pub fn TabBarState.on<Msg>(
     match move m {
         .Press { id, strip } => {
             s.strip_id = strip
-            .Some(.Select(move id))
+            .Some(.Open(move id))
         }
         .MoveFocus { id, at } => {
             cmds.focus(at)

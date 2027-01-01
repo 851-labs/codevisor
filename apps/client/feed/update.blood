@@ -15,11 +15,9 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         .Column(m) => {
             let top = s.top()
             s.pages[top].list.column.on(move m, now)
-            if s.presence is .Arriving { s.take_keyboard(mut cmds) }
             s.load_ahead()
         }
         .Key(key) => return s.on_key(key, mut cmds)
-        .TakeKeyboard => s.take_keyboard(mut cmds)
         .Letter(letter) => return s.on_letter(letter, mut cmds)
         .Post(key, action) => return s.on_post(key, move action, mut cmds)
         .Pointer(m) => return s.on_pointer(m, mut cmds)
@@ -65,11 +63,6 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         .Tip(m) => s.tips.on(move m, mut cmds) { move m => .Tip(move m) }
     }
     .None
-}
-priv fn State.take_keyboard(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.is_open() { return }
-    s.presence = if s.focus_id().is_none() { .Arriving } else { .Shown }
-    if s.presence is .Shown { cmds.focus(s.focus_id()) }
 }
 /// What is done to a post with its own controls, by the pointer or by a key.
 fn State.on_post(mut s: State, key: u64, move action: post.Action, mut cmds: ui.Cmds<Msg>) -> Option<Out> {

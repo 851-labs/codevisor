@@ -5,6 +5,7 @@ enum Phase {
     Opening, Waiting, Connecting, Talking
     Preview(Vec<u8>, u64, PreviewOutput), Draining(u64)
 }
+// Independent: someone can mute the microphone while sound waits to be played.
 struct Stream {
     id: u64, device: u64, peer: u64, phase: Phase
     mic: Vec<u8> = [], silence: Vec<u8> = [], speaker: Vec<u8> = []

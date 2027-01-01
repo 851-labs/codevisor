@@ -7,10 +7,10 @@ namespace kit.dock
     pub h: f32
     /// What is left free between two panes. The divider's line is in the middle of it.
     pub gap: f32 = 1.0
-    /// Draws a ring around the pane with the keyboard when there are several.
+    /// Draws a ring around the pane with the keyboard when there are several and a key moved it there.
     pub has_focus_ring: bool = true
-    /// The panes take the keyboard themselves, and the keys of `command_for_key`. Leave it off when there is an editor
-    /// or a terminal in them that takes keys, and ask `command_for_key` there.
+    /// The panes take the keyboard themselves, and the keys of `command_for_key`. Leave it off when what is in them
+    /// takes it, or the app has commands of its own for panes. Each pane is a region either way.
     pub takes_keys: bool = false
 }
 
@@ -94,8 +94,9 @@ pub fn panes<Msg2: std.Storable>(
         }
     }
     if dock_style.has_focus_ring && several && zoomed is .None {
+        let shows_ring = inside == .Some(s.focused()) && v.focus_moved_by_keys()
         for one in snapshot.panes {
-            if one.pane != s.focused() { continue }
+            if one.pane != s.focused() || !shows_ring { continue }
             draw_focus_ring(mut v, if is_animating {
                 s.transition.ring_offsets(now).rect(one.rect)
             } else { ZERO_OFFSETS.rect(one.rect) }, p)
@@ -115,6 +116,8 @@ priv fn draw_pane<Msg2>(
     }
     v.describe_role(.Group)
     v.describe_name(name)
+    v.focus_region(v.scope_id().child("box"))
+    if s.is_focused { v.main_stop() }
     v.on_input { move e =>
         match e.kind {
             .Down { button: .Left, .. } => .Send(send(.Press(s.pane)))

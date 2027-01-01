@@ -6,16 +6,10 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let local = !(m is .Learned(.Preference(_)))
     let side = s.side
     let pending = s.history.restore is .Waiting(_, _)
-    let entering = m is .Run(_) | .Keys(_) | .Palette(_) | .Learned(.Preference(_))
-        || pending && m is .Machines(_)
     let before = s.shown.clone()
     let models = m.model_action()
     s.handle(move m, mut cmds)
     s.model_action(models)
-    if entering && (side != s.side || before != s.shown) && s.side is .Code && s.settings.is_none() {
-        if s.page_index() is .Some(i) { s.pages[i].focus_current(mut cmds) }
-        else if s.shown is .NewChat { s.draft.focus(mut cmds) }
-    }
     if local && side != s.side {
         s.chosen.preferences.choose(.SidebarMode, .Text(if s.side is .Bots { "chat" } else { "code" }))
     }
@@ -37,6 +31,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     if side != s.side || before != s.shown { s.history.unsent.finish() }
     if s.history.unsent.delay() is .Some(revision) { cmds.after(std.time.millis(200), .SaveDrafts(revision)) }
+    s.leave_hidden_region(mut cmds)
     s.refresh_menu_bar(mut cmds)
 }
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -72,7 +67,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .ComputerSetup(m) => s.setup_computer(move m, mut cmds)
-        .Start => {}
+        .Start => s.go_to(.Page, mut cmds)
         .Disk(m) => cmds.scope({ (move action: client.welcome.DiskMsg) -> Msg => .Disk(move action) }) { mut c =>
             s.launch.disk.on(m, mut s.chosen.device, mut c)
         }
@@ -185,6 +180,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                             return
                         }
                         s.adding.state.setup(move machine, move source.machine, move source.project)
+                        cmds.focus_in(client.add_project.region_id())
                     }
                     .None => {}
                 }
@@ -209,45 +205,29 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.alerts.hold(client.notifications.Target { machine: change.machine.clone(), chat: chat.clone() })
             }
             let visible = s.shows_code_sidebar()
-            let enter = m is .List(.Press(_)) | .List(.Key(.Enter)) | .List(.Key(.Space))
-            let browse = !enter && m is .List(.Key(_))
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
                 s.sidebar.on(move m, s.known, s.shown, mut c, visible)
             }
             s.review_archive(now)
             if out is .Some(.Disclosures) { s.remember_groups(); return }
             let old = s.destination()
-            let .Some(target) = move out else { return }
-            let handled = target is .Saved(_) | .NewChatIn { .. } | .Tab(_, .Rename(_) | .Move(_) | .Close)
-            let focus = enter && target is .Open(_) | .Feed
-            s.visit(move target, mut cmds)
-            if focus { s.feed_row_pressed(mut cmds) }
-            if focus && s.page_index() is .Some(i) {
-                let id = s.pages[i].id().to_owned()
-                let tab = s.pages[i].selected_id().to_owned()
-                s.handle(.Page(move id, .Tab(.Select(move tab))), mut cmds)
-            }
-            if handled { return }
-            if browse {
-                if s.page_index() is .Some(i) { s.pages[i].cancel_entry() }
-                cmds.focus(s.sidebar.focus_id())
-            } else if s.shown is .NewChat { s.draft.focus(mut cmds) }
-            s.record(old)
-            // What was chosen in a drawer shows under it.
-            if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
+            let goes_in = out is .Some(.GoIn(_)) | .Some(.NewTab(_))
+            // That is a command, which records where it came from itself.
+            let is_recorded = out is .Some(.NewChatIn { .. })
+            if move out is .Some(what) { s.visit(move what, mut cmds) }
+            if !is_recorded { s.record(old) }
+            if goes_in { s.go_in(mut cmds) }
         }
         .MoveCall(e, rect, size) => s.move_call(e, rect, size)
         .Voice(m) => s.voice_update(move m, cmds.now())
         .Bots(.Call) => s.dial(cmds.now())
         .Bots(m) => {
             let old = s.destination()
-            let enter = m is .List(.Press(_)) | .List(.Key(.Enter)) | .List(.Key(.Space))
-            let picked = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
+            let goes_in = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
                 s.bots.on(move m, s.known, mut c)
             }
-            if picked && enter { s.feed_row_pressed(mut cmds) }
-            if picked { s.record(old) }
-            if picked && s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
+            s.record(old)
+            if goes_in { s.go_in(mut cmds) }
         }
         .Feed(m) => s.on_feed(move m, mut cmds)
         .Inspector(m) => {
@@ -268,6 +248,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if out is .Some(.Desktop(target)) && s.page_index() is .Some(i) {
                 s.park_viewers()
                 s.pages[i].open_desktop(target.clone())
+                s.go_to(.Page, mut cmds)
             }
             if choice && previous != s.inspector.tab() { s.choose(.InspectorTab, .Text(s.inspector.tab())) }
             if choice && folded != s.inspector.collapsed() {
@@ -284,14 +265,13 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.visit_child(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds)
             }
             if out is .Some(.Preview(items, at, from)) { s.on_preview(.Open(items.clone(), at, from), mut cmds) }
-            if out is .Some(.Open(path, permanent)) && s.page_index() is .Some(i) {
+            if out is .Some(.Open(path, how)) && s.page_index() is .Some(i) {
                 if s.known.workspace(s.pages[i].id()) is .Some(w)
                     && move s.inspector.preview(w, path) is .Some((items, at, from)) {
-                    s.on_preview(.Open(move items, at, from), mut cmds)
-                } else {
-                    s.pages[i].open_file(path, permanent)
-                    if permanent { s.pages[i].focus_current(mut cmds) }
+                    return s.on_preview(.Open(move items, at, from), mut cmds)
                 }
+                s.pages[i].open_file(path, how is .Keep)
+                if !(how is .Peek) { s.go_to(.Page, mut cmds) }
             }
         }
         .Panes(m) => s.panes.on(m, now)
@@ -322,6 +302,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Native(m) => s.overlays.natives.on(move m, mut cmds) { move m => .Native(move m) }
         .Tooltip(m) => s.overlays.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
         .Resized(w) => s.panes.resize(w)
+        .Went(r) => s.commands.keyboard = r
+        .Leave => s.go_to(.Page, mut cmds)
         .SetAppearance(look) => s.choose(.Appearance, .Text(kit.appearance_id(look)))
         .ToggleHud => s.tools.toggle_hud()
         .Settings(m) => s.on_settings(move m, mut cmds)
@@ -386,6 +368,7 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
             alert.box("Do not ask me again", .SkipWorkingWarning)
             cmds.alert(move alert)
         }
+        .Some(.WentIn) => s.go_to(.Page, mut cmds)
         .None => {}
     }
 }

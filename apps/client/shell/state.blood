@@ -37,7 +37,6 @@ pub enum Msg {
     Find, Query(str), Step(bool), Done
     Pointer(terminal.MouseKind, terminal.Place, ui.Mods), Wheel(f32, terminal.Place, ui.Mods)
 }
-pub fn State.surface_id(s: State) -> ui.Id { s.surface }
 pub fn State.new() -> State { State { screen: terminal.Terminal.new(80, 24) } }
 pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.accepts(s: State, event: client.workspaces.TerminalEvent) -> bool {

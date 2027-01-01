@@ -4,10 +4,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let is_reset = msg is .Reset
     match move msg {
         .Mount(surface, field, grid) => {
-            let fresh = surface != s.surface
             s.surface = surface
             s.field = field
-            if fresh { cmds.focus(surface) }
             if s.grid == grid { return }
             s.grid = grid
             s.screen.resize(grid.cols, grid.rows)

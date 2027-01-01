@@ -42,21 +42,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Card(id, pane, a) => { s.card(id, pane, a, mut cmds); return .None }
         .Drop(to) => {
             let i = s.selected
-            if s.tabs[i].panes.drop_at_edge(mut s.drag, to, mut cmds) is .Some(.Focused(_)) { s.enter(mut cmds) }
+            let _ = s.tabs[i].panes.drop_at_edge(mut s.drag, to, mut cmds)
         }
         .TabMenu(id) => s.menu(id, mut cmds)
-        .Reopen => s.reopen(mut cmds)
+        .Reopen => out = s.reopen(mut cmds)
         .Split(id, side) => if s.index_of(id) is .Some(i) {
             s.selected = i
             out = s.on_panes(.Command(.Split(side)), mut cmds)
-        }
-        .Neighbor(focus) => {
-            // A remote close leaves the keyboard alone when it belongs to the sidebar or inspector.
-            if s.entry is .Removed(old) {
-                s.entry = .Idle
-                if focus.is_none() || focus == old { s.enter(mut cmds) }
-            }
-            return .None
         }
         .Stopped => s.stopping.clear()
         .Confirm(answer) => out = s.close(answer.target, answer.chats, mut cmds)
@@ -84,7 +76,6 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
     match move action {
         .Select(id) => {
             s.selected = s.index_of(id) ?? return .None
-            s.enter(mut cmds)
         }
         .Close(id) => return s.close(.Tab(id), [], mut cmds)
         .Rename { id, title } => {
@@ -120,36 +111,11 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
             }
             s.tabs[i].leaves.push(move leaf)
         }
+        .Some(.Focused(pane)) => s.go_to_pane(i, pane, mut cmds)
         // Close is handled above, before changing the tree.
-        .Some(.Closed(_)) | .Some(.CloseLast(_)) => {}
-        .Some(.Focused(_)) => s.enter(mut cmds)
-        .None => {}
+        .Some(.Closed(_)) | .Some(.CloseLast(_)) | .None => {}
     }
     .None
-}
-/// Gives the keyboard to what is in the pane, so that a person can type at once.
-fn State.enter(mut s: State, mut cmds: ui.Cmds<Msg>) { s.focus_current(mut cmds) }
-
-/// Arrowing through the sidebar must not hand the keyboard to a field that mounts a frame later.
-pub fn State.cancel_entry(mut s: State) { s.entry = .Idle }
-
-/// The first workspace can be mounted before there is a scene to receive focus commands.
-pub fn State.await_entry(mut s: State) {
-    let t = s.tabs[s.selected]
-    let leaf = t.leaves[t.focused_leaf()]
-    if leaf.content is .Chat(_) | .Side(_) | .Editor(_) | .Review(_) {
-        s.entry = .AwaitingSurface(t.id.text.clone(), leaf.pane)
-    }
-}
-
-pub fn State.focus_current<M>(mut s: State, mut cmds: ui.Cmds<M>) {
-    let t = s.tabs[s.selected]
-    let leaf = t.leaves[t.focused_leaf()]
-    s.entry = .Idle
-    if leaf.content.surface() is .Some(field) { cmds.focus(field); return }
-    let pane = t.panes.pane_id(leaf.pane)
-    s.await_entry()
-    cmds.focus(pane)
 }
 priv fn State.locate_content(s: State, tab: str, pane: kit.dock.PaneId) -> Option<(u64, u64)> {
     if s.index_of(tab) is .Some(i) && s.tabs[i].leaves.find_index({ l => l.pane == pane }) is .Some(j) {
@@ -169,13 +135,12 @@ priv fn State.on_content(
     let (i, j) = s.locate_content(tab, pane) ?? return .None
     let tab = s.tabs[i].id.text.clone()
     let pane = s.tabs[i].leaves[j].pane
-    if m is .NewTab(.Mounted(id)) {
-        if s.window_of(tab, pane).is_some() { cmds.focus(id) }
-        else if s.selected != i || s.tabs[i].panes.focused() != pane { m = .NewTab(.MountedQuietly(id)) }
+    // A window of its own has no region around it.
+    if s.window_of(tab, pane).is_some() {
+        if m is .NewTab(.Mounted(id)) | .Picker(.Mounted(id)) { cmds.focus(id) }
+        if m is .Side(.Compose(.Mounted { field })) { cmds.focus(field) }
     }
     if m.changes_review() { s.device.changed() }
-    let mounted = m is .Side(.Compose(.Mounted { .. })) | .Review(.Rows(.Sized { .. }))
-        | .Chat(.Composer(.Mounted { .. })) | .Editor(.Mounted(_, _, _))
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
         tab: tab.clone(), pane, msg
@@ -183,11 +148,6 @@ priv fn State.on_content(
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
     let part = s.tabs[i].leaves[j].content
-    if s.entry is .AwaitingSurface(key, target) && key == tab && target == pane
-        && mounted && part.surface() is .Some(id) {
-        s.entry = .Idle
-        if s.selected == i && s.tabs[i].panes.focused() == pane { cmds.focus(id) }
-    }
     let edited = part.has_edits()
     if (edited || part is .Chat(_) | .Shell(_) | .Side(_)) && !s.touched.any({ k => k.0 == tab && k.1 == pane }) {
         s.touched.push((tab.clone(), pane))
@@ -196,21 +156,18 @@ priv fn State.on_content(
     match out {
         .Some(.Reserve(key)) => s.tabs[i].leaves[j].origin = .Shared(key.clone())
         .Some(.Becomes { title, content }) => {
-            if s.selected == i && s.tabs[i].panes.focused() == pane
-                && (content is .NewChat | .File { .. } | .Changes || s.tabs[i].leaves[j].descriptor is .NewChat) {
-                s.entry = .AwaitingSurface(tab.clone(), pane)
-            }
             s.tabs[i].lifetime = .Permanent
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.NewTab) => {
             s.open_tab()
-            s.enter(mut cmds)
+            return .Some(.WentIn)
         }
         .Some(.OpenFile(path)) => {
             s.open_link(path)
-            s.enter(mut cmds)
+            s.refresh_strip()
+            return .Some(.WentIn)
         }
         .None => if before == edited { return .None }
     }
@@ -238,10 +195,7 @@ priv fn State.move_tab(mut s: State, from: u64, to: u64) {
 pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let count = s.tabs.len()
     match a {
-        .Reopen => {
-            s.reopen(mut cmds)
-            .None
-        }
+        .Reopen => s.reopen(mut cmds)
         .Save => s.send(client.contents.Msg.save(), mut cmds)
         .AddToChat => s.send(client.contents.Msg.add_quote(), mut cmds)
         .FindChat => s.send(client.contents.Msg.find_chat(), mut cmds)
@@ -262,8 +216,6 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         .Viewed => s.send(client.contents.Msg.viewed(), mut cmds)
         .Comment => s.send(client.contents.Msg.comment(), mut cmds)
         .SplitLeft => s.command(.Split(.Left), mut cmds), .SplitUp => s.command(.Split(.Top), mut cmds)
-        .FocusLeft => s.command(.Focus(.Left), mut cmds), .FocusRight => s.command(.Focus(.Right), mut cmds)
-        .FocusUp => s.command(.Focus(.Top), mut cmds), .FocusDown => s.command(.Focus(.Bottom), mut cmds)
         .CloseTab => {
             let id = s.selected_id().to_owned()
             s.on(.Tab(.Close(id)), mut cmds)
@@ -274,13 +226,9 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         .NewTab => {
             s.open_tab()
             s.refresh_strip()
-            .None
+            .Some(.WentIn)
         }
-        .NextTab | .PreviousTab => {
-            let _ = s.select((s.selected + if a is .NextTab { 1 } else { count - 1 }) % count)
-            s.enter(mut cmds)
-            .None
-        }
+        .NextTab => s.select((s.selected + 1) % count), .PreviousTab => s.select((s.selected + count - 1) % count)
     }
 }
 priv fn State.command(mut s: State, c: kit.dock.PaneCommand, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
@@ -289,7 +237,16 @@ priv fn State.command(mut s: State, c: kit.dock.PaneCommand, mut cmds: ui.Cmds<M
 fn State.select(mut s: State, i: u64) -> Option<Out> {
     s.selected = i
     s.refresh_strip()
-    .None
+    .Some(.WentIn)
+}
+/// Gives the keyboard to the pane on that side. False if there is none.
+pub fn State.focus_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) -> bool {
+    let i = s.selected
+    let out = cmds.scope({ (move m: kit.dock.Msg) -> Msg => .Panes(m) }) { mut c =>
+        s.tabs[i].panes.on(.Command(.Focus(side)), mut c)
+    }
+    s.refresh_strip()
+    out is .Some(.Focused(_))
 }
 
 pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Vec<Msg> {

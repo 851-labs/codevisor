@@ -74,7 +74,7 @@ What excludes each other is one enum with named cases, and each case carries wha
 
 ## Tests
 
-A test runs a real scene and finds things by the name that a screen reader says. `kit.testing.TestWindow` opens a page in a window that nobody sees, and clicks, types and waits in it. `apps/client/window/window_tests.blood` shows how.
+A test runs a real scene and finds things by the name that a screen reader says. `kit.testing.TestWindow` opens a page in a window that nobody sees, and clicks, types and waits in it. `apps/client/window/tests/window_tests.blood` shows how.
 
 An ordinary test uses only made-up layers, such as `std.sys.MemFs`, `std.sys.Clock.Test` and the mocks in `samples`, so its result only depends on the code. One with real files, processes, sockets, threads, clocks or windows has `@tag("live")` before its name, and `./b test` leaves it out. Keep those for what is only true of the real thing.
 

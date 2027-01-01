@@ -58,6 +58,17 @@ pub fn Pages.apply_layout(
     result
 }
 
+/// Gives the keyboard to the split on that side. False if there is none.
+pub fn Pages.focus_toward(mut p: Pages, key: str, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) -> bool {
+    let i = p.pages.find_index({ item => item.key == key && item.state.home() }) ?? return false
+    let .Mounted(w, page) = move std.mem.replace(mut p.pages[i].state.deck, .Cached) else { return false }
+    let went = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Dock(move m) }) { mut c =>
+        page.focus_toward(side, mut c)
+    }
+    p.pages[i].state.deck = .Mounted(move w, move page)
+    went
+}
+
 pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>, known: client.workspaces.Snapshot)
     -> Vec<(str, Msg)> needs { client.pages.Services } {
     let out: Vec<(str, Msg)> = []

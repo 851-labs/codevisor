@@ -349,7 +349,7 @@ fn first_mark(decl: Decl, node: u32) -> u64 {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn skips_tab(decl: Decl, node: u32) -> bool {
+fn skips_tab(decl: Decl, node: u32) -> bool {
     let lo = first_mark(decl, node)
     while lo < decl.marks.len() && decl.marks[lo].node == node {
         if decl.marks[lo].skips_tab { return true }
@@ -360,7 +360,7 @@ priv fn skips_tab(decl: Decl, node: u32) -> bool {
 
 /// Text and lists, as in AppKit.
 @budget(max_heap_allocs: 0)
-priv fn always_tab(decl: Decl, node: u32) -> bool {
+fn always_tab(decl: Decl, node: u32) -> bool {
     for t in decl.inputs { if t.node == node { return true } }
     let lo = first_mark(decl, node)
     while lo < decl.marks.len() && decl.marks[lo].node == node {

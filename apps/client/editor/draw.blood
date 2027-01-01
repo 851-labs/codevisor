@@ -52,6 +52,7 @@ priv fn State.draw_document(
     if placement is .Pane || !s.status().is_empty() || s.panel is .Line(_) {
         height -= BAR_HEIGHT
         v.row("actions", bar) { mut v =>
+            v.arrow_keys()
             let look = ui.Style { font: p.font(.Body), color: .Some(p.secondary) }
             if s.panel is .Line(n) {
                 v.key(.Enter, ui.Mods {}, .Go)
@@ -156,6 +157,7 @@ priv fn State.draw_text(s: State, area: ui.Rect, p: kit.Palette, mut v: ui.View<
     v.end(move group)
     v.describe_name(s.path)
     v.describe_role(.TextArea)
+    v.main_stop()
     v.on_input { move e => s.input(move e, seen, offset) }
     let c = s.carets[0]
     let line = s.buffer.line_of(c.head)
@@ -232,6 +234,8 @@ priv fn State.input(s: State, move e: ui.InputEvent, seen: kit.cells.Viewport, o
     }
 }
 fn key_reply(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    // These are for the window.
+    if mods.cmd && (mods.ctrl || mods.opt) { return .Pass }
     if mods.ctrl && key is .Char { ch: 'g' } { return .Send(.Jump) }
     if mods.cmd && key is .Char { ch } {
         return match ch {

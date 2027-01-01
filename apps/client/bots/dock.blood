@@ -55,11 +55,14 @@ pub fn State.dock_command(s: State, action: client.pages.Action) -> Option<Msg> 
     else if action is .SplitDown { command = .Split(.Bottom) }
     else if !page.split_open() { return .None }
     else if action is .Close { command = .Close }
-    else if action is .FocusLeft { command = .Focus(.Left) }
-    else if action is .FocusRight { command = .Focus(.Right) }
-    else if action is .FocusUp { command = .Focus(.Top) }
-    else if action is .FocusDown { command = .Focus(.Bottom) }
     else if action is .PreviousPane { command = .Previous }
     else if !(action is .NextPane) { return .None }
     .Some(.Talk(key.clone(), .Dock(.Panes(.Command(command)))))
+}
+/// Gives the keyboard to the split on that side of the page. False if there is none.
+pub fn State.focus_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) -> bool {
+    let key = s.selected.clone() ?? return false
+    cmds.scope({ (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut c =>
+        s.pages.focus_toward(key, side, mut c)
+    }
 }

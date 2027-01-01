@@ -14,14 +14,14 @@ test "bot control edits the visible dock and Full covers it without replacing th
         let c = ui.Cmds.new<client.bots.Msg>()
         let start = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
         let first = start.tabs[0].active_leaf_id.clone()
-        assert d.page.state.bots.apply_layout(m, w, .Split(first.clone(), .Right), true, mut c) is .Ok(_)
+        assert arrange_bot(mut d, w, .Split(first.clone(), .Right))
         settle_bot_dock(mut d)
         assert d.shows("Terminal") && d.shows("Send")
         let split = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
         let second = split.tabs[0].active_leaf_id.clone()
         assert second != first
         let shift = client.pages.LayoutAction.Move(second.clone(), first, .Bottom)
-        assert d.page.state.bots.apply_layout(m, w, move shift, true, mut c) is .Ok(_)
+        assert arrange_bot(mut d, w, move shift)
         let moved = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
         let branch = moved.tabs[0].splits[0]
         assert branch.orientation == "vertical"
@@ -45,6 +45,14 @@ test "bot control edits the visible dock and Full covers it without replacing th
     }
 }
 
+/// As an agent asks for it, with the keyboard going along.
+priv fn arrange_bot(
+    mut d: kit.testing.TestWindow<Page, Msg>, w: client.workspaces.WorkspaceId, move action: client.pages.LayoutAction
+) -> bool {
+    let ticket = client.control.Ticket { machine: client.workspaces.MachineId { text: "laptop" }, connection: 1, id: "1" }
+    d.send_msg(.ArrangeBot(ticket, w.clone(), move action, true))
+    d.page.state.receipt is .Answer(_, .Ok(_))
+}
 priv fn settle_bot_dock(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
     for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     rest(mut d)

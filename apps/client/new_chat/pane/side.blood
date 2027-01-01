@@ -50,7 +50,6 @@ pub fn Side.reserved(pane: str, chat: Option<client.workspaces.ChatId>) -> Side 
 }
 pub fn Side.pending(s: Side) -> bool { !(s.phase is .Sent(_, _)) }
 pub fn Side.needs_draft(s: Side) -> bool { s.draft.writing is .First || s.draft.composer.needs_draft() }
-pub fn Side.surface(s: Side) -> ui.Id { s.draft.composer.surface_id() }
 pub fn Side.awaits(s: Side, id: core.RequestId) -> bool {
     s.phase is .Reserving(_, request) | .Promoting(_, request) | .Setting(_, request) && request == id
 }

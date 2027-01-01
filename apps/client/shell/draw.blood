@@ -87,6 +87,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.end(move group)
         v.describe_name("Terminal")
         v.describe_role(.TextArea)
+        v.main_stop()
         v.on_input { move e => s.input(move e, width) }
         v.text_input(caret, 0, 0, s.marked, s.epoch.to_u32())
         v.text_copies()
