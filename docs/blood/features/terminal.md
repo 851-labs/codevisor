@@ -2,7 +2,8 @@
 
 ## Left
 
-- [ ] (S) Repeat the Korean 2-Set check on macOS after the fix. In Vim, type 한글, pause through a heartbeat while composing the second syllable, then save and quit. Check the file from the shell. waits for client-mac
+- [x] (S) On macOS, Vim saved 한글 after a pause through a heartbeat at 한ㄱ. Japanese live conversion saved 日本語 and Simplified Chinese Pinyin saved 你好. Checked the bytes from the shell and confirmed all three in one unsent chat draft.
+- [ ] (S) Check the first Japanese candidate selection on a fresh Mac profile. Once, Space, Down and Return left bytes 0x20 and 0x1f before にほんご. Two repeats saved the selected candidates 日本語訳 and 日本語字幕 without extra bytes.
 - [x] (S) On macOS, a live split quoted a Finder path with spaces. It accepted a single line from another app and kept that line intact when a two-line drop was dismissed.
 
 ## Use a shell
