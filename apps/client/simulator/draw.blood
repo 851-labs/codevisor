@@ -1,6 +1,11 @@
 namespace client.simulator
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    s.draw_pane(size, p, mut v)
+    s.draw_picker(p, mut v)
+}
+
+pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let w = std.num.clamp(size.w - 40.0, 100.0, 480.0)
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0, style }
@@ -112,8 +117,12 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         if s.page is .Devices { kit.button(mut v, "new", "New Simulator…", button, p, .New) }
         else { kit.button(mut v, "cancel", "Cancel", button, p, .Cancel) }
     }
+}
+
+/// The kit positions popovers in window coordinates, outside a split pane’s clip.
+pub fn State.draw_picker(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.picker.is_open() {
-        let look = kit.ComboMenuStyle { prompt: "Search simulators", max_w: w }
+        let look = kit.ComboMenuStyle { prompt: "Search simulators", max_w: 480.0 }
         kit.combo_menu(mut v, "devices", s.picker, s.menu, look, p) { move m => .Switch(move m) }
     }
 }
