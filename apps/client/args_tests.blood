@@ -80,3 +80,30 @@ test "only failed local writes count, never a refusal or a connection problem" {
     assert !write_failed(.Launch(.Problem(.Server("fake-secret"))))
     assert !write_failed(.Launch(.Timeout))
 }
+
+test "terminal reports exclude refusals and interruptions" {
+    assert terminal_failure(.Unreadable { reason: "fake-secret" })
+    assert terminal_failure(.Refused { status: 500, message: "fake-secret" })
+    assert !terminal_failure(.Refused { status: 403, message: "fake-secret" })
+    assert !terminal_failure(.Interrupted { reason: "fake-secret" })
+    assert !terminal_failure(.Unreachable { reason: "fake-secret" })
+}
+
+@tag("live") test "one report per kind without losing a different failure during a send" {
+    provide { std.sys.Host, errors.live.Native } {
+        let path = "reports-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer errors.live.disable(path)
+        assert errors.live.Native.start(std.bytes.of_str(path), 456) == 1
+        let h = Handled {}
+        h.record(.TerminalOpen)
+        h.record(.TerminalOpen)
+        assert h.next(false) is .Some(_)
+        h.record(.Write)
+        assert h.next(false) is .None
+        assert h.next(true) is .Some(_)
+        h.record(.Write)
+        h.record(.TerminalOpen)
+        assert h.next(true) is .None
+        assert std.sys.Fs.read_text(path)?.is_empty()
+    }
+}

@@ -18,6 +18,7 @@ pub enum TerminalUpdate {
     Output { sequence: u64, data: str, acknowledged: u64 }, Ack(u64), Pong, Ready, Exit(i32), Archived
 }
 pub enum TerminalEvent {
+    OpenFailed(core.RequestId, api.Failure)
     Answer(core.RequestId, Result<TerminalUpdate, api.Failure>)
     Stream { target: Target, session: str, update: TerminalUpdate }
 }
