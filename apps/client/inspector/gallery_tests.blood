@@ -53,3 +53,9 @@ test "media cells keep three columns in a normal inspector and a readable clock"
     assert movie_time(65) == "1:05"
     assert movie_time(3601) == "1:00:01"
 }
+
+test "the link subtitle shows the actual host, without a path or user info" {
+    assert site_name("https://example.org/colors") == "example.org"
+    assert site_name("https://other.invalid@example.org:8080?query") == "example.org:8080"
+    assert site_name("http://[::1]#part") == "[::1]"
+}

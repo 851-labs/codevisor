@@ -46,35 +46,19 @@ priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Ms
         let item = items[i]
         let safe = item.url.starts_with("https://") || item.url.starts_with("http://")
         let enabled = safe && g.browser is .Idle | .Failed(_)
-        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.all(kit.SPACE_S) }
+        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 12.0) }
         kit.group(mut v, "link-$i", "", "", b, p) { mut v =>
-            let room = w - kit.SPACE_S * 2.0
+            let room = w - 20.0
             v.row("link", ui.Box { w: .Fixed(room), align: .Center, gap: kit.SPACE_XS }) { mut v =>
-                v.col("site", ui.Box { w: .Fill, gap: kit.SPACE_XXS }) { mut v =>
-                    let title = item.title ?? item.url
-                    let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
-                    let ink = v.style(ui.Style { font, color: .Some(p.label) })
-                    v.text_box("title", title, .Fill, .Hug, ink)
-                    if item.title.is_some() {
-                        let quiet = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
-                        v.text_box("url", item.url, .Fill, .Hug, quiet)
-                    }
-                }
-                let open = kit.IconButton { role: .Ghost, state: kit.ControlState { is_enabled: enabled } }
-                v.scope("actions", { (move copy: bool) -> Msg =>
-                    if copy { .Gallery(.Copy(item.url.clone())) } else { .Gallery(.Open(item.url.clone())) }
-                }) { mut v =>
-                    kit.icon_button(mut v, "open", "Open in Default Browser", .Globe, open, p, false)
-                    let button = kit.IconButton { role: .Ghost }
-                    kit.icon_button(mut v, "copy", "Copy Link", client.icons.Icon.Copy.symbol(), button, p, true)
-                }
-                let actions = v.scope_id().child("actions")
-                kit.tooltip_around(mut v, actions.child("open"), g.tips, "Open in Default Browser") {
-                    move m => .Gallery(.Tip(move m))
-                }
-                kit.tooltip_around(mut v, actions.child("copy"), g.tips, "Copy Link") {
-                    move m => .Gallery(.Tip(move m))
-                }
+                let id = v.scope_id()
+                let shown = v.hover_within(id) || v.focus_within(id)
+                destination(mut v, item, enabled, room - 28.0 - kit.SPACE_XS, p)
+                // Keep the action in the accessibility tree even before its glyph appears.
+                let symbol: kit.Symbol = if shown { client.icons.Icon.Copy.symbol() } else { .None }
+                let button = kit.IconButton { role: .Ghost }
+                kit.icon_button(mut v, "copy", "Copy Link", symbol, button, p, .Gallery(.Copy(item.url.clone())))
+                kit.tooltip_around(mut v, id.child("copy"), g.tips, "Copy Link") { move m => .Gallery(.Tip(move m)) }
+                kit.tooltip_around(mut v, id.child("open"), g.tips, item.url) { move m => .Gallery(.Tip(move m)) }
             }
         }
     }
@@ -135,21 +119,29 @@ priv fn Gallery.tile(
         return
     }
     let duration = if item.duration_seconds is .Some(t) { movie_time(t) } else { "" }
-    let style = kit.IconButton { side, symbol_size: 22.0, radius: 8.0 }
+    let style = kit.IconButton { side, radius: 6.0 }
     let title = "$name · $origin · Video $duration"
     v.stack(key, ui.Box { w: .Fixed(side), h: .Fixed(side) }) { mut v =>
         let id = kit.hit_id(v.scope_id().child("action").child("play"))
         v.scope("action", { (move _play: bool) -> Msg => .Gallery(.Preview(i, id, machine.clone())) }) { mut v =>
-            kit.icon_button(mut v, "play", title, client.icons.Icon.Play.symbol(), style, p, true)
+            kit.icon_button(mut v, "play", title, .None, style, p, true)
+        }
+        let offset = (side - 24.0) / 2.0
+        kit.decoration(mut v, "badge", ui.Rect.new(offset, offset, 24.0, 24.0), ui.Style {}) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0, 0.0, 24.0, 24.0), radius: 12.0, fill: kit.black(0.6)
+                border_w: 1.0, border_color: kit.white(0.3)
+            })
+            kit.draw_symbol(mut v, "symbol", client.icons.Icon.Play.symbol(), 12.0, 11.0, ui.SYMBOL_SEMIBOLD, kit.white(1.0))
         }
         if !duration.is_empty() {
-            let font = p.font_with_face(.Caption, ui.FACE_MONO)
+            let font = p.font_with_face(.Caption, ui.FACE_TABULAR_MONO)
             let width = v.measure_text(duration, font) + kit.SPACE_S
             let rect = ui.Rect.new(side - width - 4.0, side - 20.0, width, 16.0)
             kit.place(mut v, "time", rect) { mut v =>
                 v.decorative()
-                kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, width, 16.0), 8.0, p.label)
-                kit.paint_text(mut v, duration, 4.0, 12.0, width, font, p.background)
+                kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, width, 16.0), 8.0, kit.black(0.6))
+                kit.paint_text(mut v, duration, 4.0, 12.0, width, font, kit.white(1.0))
             }
         }
     }
