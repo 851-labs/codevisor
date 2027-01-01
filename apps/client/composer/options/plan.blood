@@ -6,7 +6,12 @@ pub enum BuildMode { Ready, Waiting, Failed(str) }
 pub fn State.build_mode(mut s: State) -> BuildMode {
     let h = match s.picker {
         .Ready(h) => h
-        .Refused(_, reason) | .Failed(reason) => return .Failed(reason.clone())
+        .Refused(h, reason) => {
+            let why = reason.clone()
+            s.picker = .Ready(h.clone())
+            return .Failed(move why)
+        }
+        .Failed(reason) => return .Failed(reason.clone())
         .Draft(_) => return .Failed("Open the chat before implementing this plan.")
         .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Pending(_, _) | .Saving(_, _, _) => return .Waiting
     }

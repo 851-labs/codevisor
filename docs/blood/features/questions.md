@@ -40,13 +40,14 @@ With a real scratch server and the test harness, a two-page answer kept both the
 
 Private input showed bullets. Return sent the answer through the secure field. Opening its Answered entry revealed the question alone. Escape on a later question showed Dismissed. A pending question remained available after restarting. Earlier replies stayed read-only.
 
+On Linux, using the scratch server and test agent, refusing the approval kept the plan note in the picker. Refusing the mode switch after clearing approval kept the note through the next session update. Retry sent one mode change and one prompt without clearing approval again. A refused follow-up remained available under Try Again without disturbing a newer message.
+
+Starting a goal with `/goal` and retrying after a refusal preserved a newer message. Pause, resume, editing and confirming Clear Goal worked. A second client changed the same goal to paused, blocked, usage limited, budget limited and complete. Each change appeared in the open window.
+
 ## Left
 
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
-- [ ] (M) Keep my plan note if switching mode, clearing approval or sending the follow-up fails.
 - [ ] (S) Expand and collapse earlier answers and notes. Tell an answer from a dismissal or an agent moving on even when folded, and never submit an old answer again.
-- [ ] (M) Keep the goal text after a failed start and retry without disturbing a newer message.
-- [ ] (S) See when a goal is active, paused, blocked, usage limited, budget limited or complete. Pause, resume, edit or confirm clearing it and see the result from another device.
 - [ ] (S) Keep goal changes disabled offline, while reconnecting and during updates. Keep plan and goal modes mutually exclusive and hide both in bot chats.
 - [ ] (M) Allow or decline Computer Use from the requesting turn, see which permissions are missing and return the actual result to the agent. This waits for client-control.
 - [ ] (M) Connect Chrome from the question, open Extensions, the extension folder or the Web Store, and see how to remove a conflicting extension. Report connection, refusal or unavailability back to the turn. This waits for client-control.
