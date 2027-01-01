@@ -89,6 +89,7 @@ void web_stop(void) {
 #include "include/capi/cef_app_capi.h"
 #include "include/capi/cef_client_capi.h"
 #include "include/capi/cef_parser_capi.h"
+#include "include/capi/cef_urlrequest_capi.h"
 #include "include/capi/cef_request_context_handler_capi.h"
 #include "include/cef_application_mac.h"
 #include "include/cef_api_hash.h"
@@ -201,6 +202,8 @@ static BOOL needsPump(void) {
     return NO;
 }
 static typeof(cef_request_context_create_context) *makeContext;
+static typeof(cef_request_create) *newRequest;
+static typeof(cef_urlrequest_create) *sendRequest;
 static typeof(cef_parse_json) *parseJSON;
 
 static int authenticate(cef_request_handler_t *self, cef_browser_t *b, const cef_string_t *origin,
@@ -274,6 +277,8 @@ int32_t web_start(void) {
     listSize = dlsym(lib, "cef_string_list_size");
     listValue = dlsym(lib, "cef_string_list_value");
     makeContext = dlsym(lib, "cef_request_context_create_context");
+    newRequest = dlsym(lib, "cef_request_create");
+    sendRequest = dlsym(lib, "cef_urlrequest_create");
     parseJSON = dlsym(lib, "cef_parse_json");
     if (!makeContext || !parseJSON) return 0;
     if (!hash || !initialize || !create || !shutdownCEF || !listSize || !listValue) return 0;
@@ -516,6 +521,75 @@ uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *widt
         [pictures removeObjectForKey:@(slot)];
     }
     return rgba.length;
+}
+
+// Read a small response through this page's proxy without cookies, cache or redirects.
+typedef struct {
+    cef_urlrequest_client_t client;
+    atomic_int refs;
+    uint32_t slot;
+    uint64_t id;
+    size_t length;
+    char data[4096];
+} PageFetch;
+
+static void fetchAdd(cef_base_ref_counted_t *p) { atomic_fetch_add(&((PageFetch *)p)->refs, 1); }
+static int fetchDrop(cef_base_ref_counted_t *p) {
+    if (atomic_fetch_sub(&((PageFetch *)p)->refs, 1) != 1) return 0;
+    free(p);
+    return 1;
+}
+static int fetchOne(cef_base_ref_counted_t *p) { return atomic_load(&((PageFetch *)p)->refs) == 1; }
+static void chunk(cef_urlrequest_client_t *self, cef_urlrequest_t *request, const void *data, size_t n) {
+    PageFetch *f = (PageFetch *)self;
+    if (n > sizeof f->data - f->length) {
+        request->cancel(request);
+    } else {
+        memcpy(f->data + f->length, data, n);
+        f->length += n;
+    }
+    RELEASE(request);
+}
+static void fetched(cef_urlrequest_client_t *self, cef_urlrequest_t *request) {
+    PageFetch *f = (PageFetch *)self;
+    NSNumber *slot = @(f->slot);
+    cef_response_t *response = request->get_response(request);
+    if (browsers[slot] && response && request->get_request_status(request) == UR_SUCCESS &&
+        response->get_status(response) == 200) {
+        NSString *body = [[NSString alloc] initWithBytes:f->data length:f->length encoding:NSUTF8StringEncoding];
+        NSMutableDictionary *update = updateSlot(slot);
+        if (body && [update[@"response"][@"id"] unsignedLongLongValue] < f->id)
+            update[@"response"] = @{@"id":@(f->id), @"body":body};
+    }
+    if (response) RELEASE(response);
+    RELEASE(request);
+}
+static void fetchPage(cef_browser_t *b, uint32_t slot, const uint8_t *bytes, size_t length) {
+    NSData *data = [NSData dataWithBytes:bytes length:length];
+    NSDictionary *info = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (!info || !newRequest || !sendRequest) return;
+    cef_browser_host_t *host = b->get_host(b);
+    cef_request_context_t *context = host->get_request_context(host);
+    RELEASE(host);
+    if (!context) return;
+    if (context->is_global(context)) {
+        context->base.base.release(&context->base.base);
+        return;
+    }
+    cef_request_t *request = newRequest();
+    cef_string_t url = string(info[@"url"]);
+    request->set_url(request, &url);
+    free(url.str);
+    request->set_flags(request, UR_FLAG_DISABLE_CACHE | UR_FLAG_STOP_ON_REDIRECT);
+    PageFetch *f = calloc(1, sizeof *f);
+    f->client = (cef_urlrequest_client_t){
+        .base = {sizeof(f->client), fetchAdd, fetchDrop, fetchOne, alive},
+        .on_request_complete = fetched, .on_download_data = chunk};
+    atomic_init(&f->refs, 1);
+    f->slot = slot;
+    f->id = [info[@"id"] unsignedLongLongValue];
+    cef_urlrequest_t *task = sendRequest(request, &f->client, context);
+    if (task) RELEASE(task);
 }
 
 // CEF may keep the callback after its tab goes away. Hold only the slot and request number.
@@ -975,6 +1049,7 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         [updates removeObjectForKey:@(slot)];
     }
     if (!b) return;
+    if (action == 27) { fetchPage(b, slot, url, length); return; }
     if (action == 26) { resizePage(b, @(slot), url, length); return; }
     if (action >= 22 && action <= 25) { inspect(b, @(slot), action, url, length); return; }
     if (action >= 18 && action <= 21) { downloadAction(@(slot), action, url, length); return; }
@@ -1014,6 +1089,11 @@ uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {
     NSDictionary *change = updates[@(slot)];
     if (!change) return 0;
     NSData *json = [NSJSONSerialization dataWithJSONObject:change options:0 error:NULL];
+    if (json.length > capacity && change[@"response"]) {
+        // A large optional response must never turn a successful navigation into a failure.
+        [updates[@(slot)] removeObjectForKey:@"response"];
+        json = [NSJSONSerialization dataWithJSONObject:change options:0 error:NULL];
+    }
     if (json.length > capacity) {
         [updates removeObjectForKey:@(slot)];
         return json.length;

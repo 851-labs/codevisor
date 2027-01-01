@@ -24,6 +24,8 @@ pub struct State {
     priv history: webview.History = .Neither
     priv next: Option<webview.Navigation> = .None
     priv visit: Option<client.web.Visit> = .None
+    priv lookup: Lookup = .Idle
+    priv serial: u64 = 0
     priv suggestions: Suggestions = .Hidden
     priv anchor: ui.Id = ui.Id.none()
     priv downloads: Vec<Transfer> = []
@@ -102,6 +104,7 @@ pub fn State.turn(
         if s.load is .Ready(_) | .Hidden(_, _) { webview.Pages.capture(page) }
         changed = true
     }
+    s.search_turn(page, visible, mut window)
     if s.retention(page, visible, mut window) { changed = true }
     if s.load is .Diagnosing(_, code, id) {
         for reply in replies {
@@ -194,7 +197,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             cmds.focus(ui.Id.none())
             return .Some(.Visit(url.clone()))
         }
-        .Edit(text) => { s.field = .Editing(text.clone()); s.suggestions = .Requested }
+        .Edit(text) => {
+            s.lookup = .Idle
+            s.field = .Editing(text.clone())
+            s.suggestions = .Requested
+        }
         .Cancel => { s.suggestions = .Hidden; s.field = .Current; cmds.focus(ui.Id.none()) }
         .Submit => {
             let address = s.suggested() ?? s.text().to_owned()
@@ -253,6 +260,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
             s.find = .Open(.Matches { index: n, count: total })
         }
         .Icon(_) | .Changed | .Pressure => {}
+        .Fetched(r) => s.completed_search(r)
         .Resized(r) => if !(s.device.status is .Normal) { s.device.answer(r) }
         .Activity(a) => s.checked(e.page, a)
         .CaptureFailed => if s.load is .WaitingForPaint(_) { s.load = .Failed(e.page, -2) }

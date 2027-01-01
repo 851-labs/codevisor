@@ -6,13 +6,15 @@ namespace webview
 @derive(Copy, Eq, Show) pub enum Zoom { In, Out, Reset }
 @derive(Copy, Eq, Show) pub enum Step { Start, Forward, Backward }
 @derive(Eq, Show) pub enum Command {
-    DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
+    Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str }
 @derive(Eq, Show, std.Json) pub struct Metrics {
     pub id: u64, pub width: u64, pub height: u64, pub ratio: f64, pub mobile: bool, pub touch: bool
 }
+@derive(Eq, Show, std.Json) pub struct Fetch { pub id: u64, pub url: str }
+@derive(std.Json) pub struct Response { pub id: u64, pub body: str }
 @derive(std.Json) pub struct ResizeResult { pub id: u64, pub ok: bool }
 @derive(std.Json) pub struct Activity { pub id: u64, pub safe: bool }
 @derive(Copy, Eq, Show) pub enum FileAction { Cancel, Open, Reveal, Clear }
@@ -33,7 +35,7 @@ pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
 pub enum Change {
     Started(str), Address(str), Title(str), Icon(Icon), History(History)
     Download(Download), Question(Question), Dismissed(u64), Link(Link), Matches(u64), Index(u64), Percent(u64)
-    Resized(ResizeResult), Pressure, Activity(Activity)
+    Fetched(Response), Resized(ResizeResult), Pressure, Activity(Activity)
     Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
 }
 

@@ -87,11 +87,20 @@ static BOOL load(NSView *container, uint32_t slot, double start) {
             if (!title || !save(slot)) return NO;
             if (slot == 1) fprintf(stderr, "Cold to first saved PNG: %.1f ms\n",
                                    (NSProcessInfo.processInfo.systemUptime - start) * 1000);
-            if (port) return YES;
+            if (port) {
+                if (slot > 2) return YES;
+                NSDictionary *query = @{@"id":@42, @"url":@"http://fixture.test/words"};
+                NSData *fetch = [NSJSONSerialization dataWithJSONObject:query options:0 error:NULL];
+                web_action(slot, 27, fetch.bytes, fetch.length);
+                continue;
+            }
             NSDictionary *device = @{@"id":@1, @"width":@390, @"height":@844, @"ratio":@2,
                                      @"touch":@YES, @"mobile":@YES};
             NSData *params = [NSJSONSerialization dataWithJSONObject:device options:0 error:NULL];
             web_action(slot, 26, params.bytes, params.length);
+        }
+        if (event[@"response"]) {
+            return [event[@"response"][@"id"] isEqual:@42] && [event[@"response"][@"body"] isEqual:@"words"];
         }
         if (event[@"resize"]) {
             if (![event[@"resize"][@"ok"] boolValue]) return NO;

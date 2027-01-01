@@ -5,7 +5,7 @@
 - [ ] (L) Open a live page on the workspace’s machine from a tab, split or chat link. Start at Google or the saved address and keep the same page when I move it.
 - [ ] (L) Update from Swift and stay signed in on each machine with the same browser profile. Keep cookies in sync when switching clients.
 - [x] (M) Use ⌘L to edit an address or search Google. Keep focus and typed text and explain empty or invalid input.
-- [ ] (M) Suggest matches from my last 200 visits per profile and online search. Ignore stale results and keep typed addresses out of search suggestions.
+- [x] (M) Suggest matches from my last 200 visits per profile and online search. Ignore stale results and keep typed addresses out of search suggestions.
 - [x] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
 - [x] (M) Recover with Back or Try Again and tell a missing site, refused connection, proxy issue, secure connection failure, lost machine or redirect loop apart.
 - [ ] (M) Restore navigation, icons and tabs after relaunch without reopening dismissed dialogs. Keep background tabs beside their opener without stealing focus or opening after the parent closes.

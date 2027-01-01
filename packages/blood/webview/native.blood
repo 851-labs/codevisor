@@ -14,6 +14,7 @@ pub extern service Native {
 }
 
 @derive(std.Json) struct Update {
+    response: Option<Response> = .None
     resize: Option<ResizeResult> = .None
     pressure: Option<bool> = .None
     activity: Option<Activity> = .None
@@ -88,6 +89,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     }
     fn command(page: Page, command: Command) {
         match command {
+            .Fetch(request) => Native.action(page.slot, 27, std.json.encode(request))
             .Resize(size) => Native.action(page.slot, 26, std.json.encode(size))
             .DevTools => Native.action(page.slot, 22, "")
             .Check(check) => Native.action(page.slot, 23, std.json.encode(check))
@@ -145,6 +147,9 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         }
         if update.back is .Some(back) {
             events.push(Event { page, generation: current, change: .History(history(back, update.forward ?? 0)) })
+        }
+        if update.response is .Some(r) {
+            events.push(Event { page, generation: current, change: .Fetched(r.clone()) })
         }
         if update.resize is .Some(r) {
             events.push(Event { page, generation: current, change: .Resized(r.clone()) })

@@ -212,3 +212,32 @@ test "device metrics validate dimensions, rotate, reset and ignore stale resize 
     let .Some(.Resize(reset)) = d.change(.Reset, mut c) else { return assert false }
     assert reset.width == 0 && reset.height == 0 && !reset.touch
 }
+
+test "remote completions exclude addresses, credentials and callback parameters" {
+    for input in ["", "localhost", "LOCALHOST test", "dev.test", "search example.org", "a/b", "name@host",
+                  "key=value", "path?code", "#fragment", "site:query", "C:\\file"] {
+        assert query(input).is_none()
+    }
+    assert query("  coffee shops ") == .Some("coffee shops")
+}
+
+test "only the newest echoed query can append completions after local history" {
+    let s = opened()
+    s.field = .Editing("cats")
+    s.lookup = .Sent(2)
+    let item = client.web.Visit { title: "Cats", address: "https://example.org/" }
+    s.suggestions = .Results([move item], .Some(0))
+    let body = "[\"cats\",[\"cats and dogs\",\"cats and dogs\",\"site.test\"]]"
+    s.completed_search(webview.Response { id: 1, body: body.clone() })
+    assert s.lookup is .Sent(2)
+    s.completed_search(webview.Response { id: 2, body: "[\"old\",[\"wrong\"]]" })
+    s.highlight(false)
+    assert s.suggested() == .Some("https://example.org/")
+    s.lookup = .Sent(3)
+    s.completed_search(webview.Response { id: 3, body })
+    assert s.suggested() == .Some("https://example.org/")
+    s.highlight(false)
+    assert s.suggested() == .Some("https://www.google.com/search?q=cats%20and%20dogs")
+    s.highlight(false)
+    assert s.suggested() == .Some("https://www.google.com/search?q=site.test")
+}
