@@ -1,0 +1,105 @@
+namespace client.composer
+
+@derive(Eq) enum Trigger { Slash, Dollar }
+@derive(Eq) struct Token { trigger: Trigger, start: u64, end: u64, query: str }
+
+/// Only inspect the word before an empty selection. A slash in a path or URL stays literal.
+fn token(area: ui.TextArea) -> Option<Token> {
+    if area.head != area.anchor || area.composing() || area.head == 0 { return .None }
+    let text = area.text
+    let at = area.head
+    while at > 0 {
+        // Walk only the current word. Trigger characters and whitespace are single scalars.
+        let start = at - 1
+        while start > 0 && (text.byte(start) & 0xC0) == 0x80 { start -= 1 }
+        let word = text[start..at]
+        if word == "/" || word == "$" {
+            if start != 0 && !std.text.trim(text[std.text.prev_grapheme(text, start)..start]).is_empty() {
+                return .None
+            }
+            return .Some(Token {
+                trigger: if word == "/" { .Slash } else { .Dollar }, start, end: area.head
+                query: std.text.lower(text[at..area.head])
+            })
+        }
+        if std.text.trim(word).is_empty() { break }
+        at = start
+    }
+    .None
+}
+
+enum Action {
+    Insert(str)
+    Configure(client.models.OptionId, str)
+    Persistent(str, client.models.OptionId, str, str)
+}
+struct Suggestion { title: str, detail: str, action: Action }
+enum Suggestions { Closed, Dismissed(Token), Open(Token, Vec<Suggestion>, u64) }
+enum Skills {
+    Unknown
+    Fetching(core.RequestId)
+    Loaded(Vec<api.ComposerSkill>)
+    Failed(str)
+}
+pub enum SuggestionMsg { Up, Down, Accept, Select(u64), Dismiss }
+
+fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Suggestion> {
+    let found: Vec<Suggestion> = []
+    if t.trigger is .Slash {
+        for option in h.options {
+            if option.id is .Config(key) && "persistent".starts_with(t.query)
+                && option.choices.any({ choice => choice.value == "persistent" }) {
+                let other = option.choices.find({ choice => choice.value != "persistent" }) ?? continue
+                let turn_on = option.current != "persistent"
+                found.push(Suggestion {
+                    title: "/persistent", detail: if turn_on { "Enable persistent effort" } else { "Restore effort" }
+                    action: .Persistent(h.id.clone(), .Config(key.clone()), option.current.clone(), other.value.clone())
+                })
+            }
+            if option.id is .Mode | .Config("mode") {
+                if !"plan".starts_with(t.query) { continue }
+                let plan = option.choices.find({ choice => std.text.lower(choice.value).starts_with("plan") }) ?? continue
+                let value = plan.value.clone()
+                if value == option.current {
+                    let other = option.choices.find({ c => c.value != option.current }) ?? continue
+                    value = other.value.clone()
+                }
+                found.push(Suggestion {
+                    title: "/plan", detail: "Toggle plan mode", action: .Configure(option.id.clone(), move value)
+                })
+            }
+        }
+    }
+    let names = Set.new<str>()
+    let prefixes: Vec<Suggestion> = []
+    let rest: Vec<Suggestion> = []
+    let prefix = if t.trigger is .Dollar { "$" } else { "/" }
+    if h.skills is .Some(native) {
+        prefix = native.invocation_prefix.clone()
+        for skill in native.skills {
+            let name = std.text.lower(skill.name)
+            let _ = names.insert(name.clone())
+            t.add_skill(name, skill.invocation, skill.description, mut found, mut prefixes, mut rest)
+        }
+    }
+    if skills is .Loaded(all) {
+        for skill in all {
+            let name = std.text.lower(skill.name)
+            if names.contains(name) { continue }
+            t.add_skill(name, "$prefix${skill.name}", skill.description, mut found, mut prefixes, mut rest)
+        }
+    }
+    found.append_move(move prefixes)
+    found.append_move(move rest)
+    move found
+}
+priv fn Token.add_skill(
+    t: Token, name: str, title: str, description: Option<str>
+    mut exact: Vec<Suggestion>, mut prefixes: Vec<Suggestion>, mut rest: Vec<Suggestion>
+) {
+    if !name.contains(t.query) { return }
+    let row = Suggestion { title: title.clone(), detail: (description ?? "").clone(), action: .Insert("$title ") }
+    if name == t.query { exact.push(move row) }
+    else if name.starts_with(t.query) { prefixes.push(move row) }
+    else { rest.push(move row) }
+}

@@ -17,7 +17,12 @@ pub fn State.ask_draft(
     s: State, machine: client.workspaces.MachineId, cwd: Option<str>
 ) -> Option<Msg> needs { client.models.Models } {
     let target = Target { machine: machine.clone(), cwd: cwd.clone() }
-    if s.picker is .Draft(d) && d.target == target { return .None }
+    if s.picker is .Draft(d) && d.target == target {
+        if s.skills is .Unknown && s.suggestions is .Open(_, _, _) {
+            return .Some(.AskedSkills(client.models.Models.ask(machine, .Skills(.None))))
+        }
+        return .None
+    }
     let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: cwd.clone() })
     .Some(.DraftStarted(move target, id))
 }
@@ -98,6 +103,8 @@ fn State.pick_draft(mut s: State, move pick: DraftPick) {
 
 /// Retargeting keeps only choices the new machine offers. Account ids are local to the machine.
 fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
+    s.skills = .Unknown
+    s.suggestions = .Closed
     let previous = s.selection()
     if s.picker is .Draft(old) && old.target.machine != target.machine {
         if previous is .Some(_) {

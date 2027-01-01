@@ -5,12 +5,14 @@ pub service Models {
     fn take_events() -> Vec<Event>
 }
 pub enum Request {
+    Skills(Option<str>)
     Session(str)
     Catalog { harness: Option<str>, cwd: Option<str> }
     Choose { chat: str, option: OptionId, value: str }
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
+    Skills(Result<api.ComposerSkills, api.Failure>)
     Session(Result<Session, api.Failure>)
     Catalog(Result<Vec<Harness>, api.Failure>)
     Chosen(Result<Confirmation, api.Failure>)
@@ -24,6 +26,7 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
     pub config_selections: Option<std.Map<str, str>> = .None
 }
 pub struct Harness {
+    pub skills: Option<api.SessionSkills> = .None
     pub id: str, pub title: str, pub options: Vec<Parameter>
     pub account: Option<str> = .None
     pub accounts: Vec<Account> = []
