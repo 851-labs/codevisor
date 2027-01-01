@@ -11,7 +11,9 @@ priv const CLOSE: str = "</codevisor-quote>"
 }
 priv struct Quoted { words: str = "", quotes: Vec<Quote> = [] }
 
-priv fn tag(source: str) -> Option<(str, str, u64, bool)> {
+/// A quote at the start of source. Returns the message id, original text, byte count and whether it is a legacy block.
+pub fn quote_tag(source: str) -> Option<(str, str, u64, bool)> {
+    if !source.starts_with(OPEN) { return .None }
     let at = OPEN.len()
     let role: Option<str> = .None
     let message: Option<str> = .None
@@ -46,7 +48,7 @@ priv fn quoted_prompt(source: str) -> Quoted {
         let offset = source[at..].find(OPEN) ?? break
         result.words.push(source[at..at + offset])
         at += offset
-        let .Some((item, text, count, legacy)) = tag(source[at..]) else {
+        let .Some((item, text, count, legacy)) = quote_tag(source[at..]) else {
             result.words.push(OPEN)
             at += OPEN.len()
             continue
@@ -129,4 +131,11 @@ priv fn quote_snippet(text: str) -> str {
         end = std.text.next_grapheme(words, end)
     }
     if end == words.len() { words } else { "${words[..end].trim()}…" }
+}
+
+test "the shared quote reader accepts a tag only at the start and counts its bytes" {
+    let source = "<codevisor-quote role=\"user\" message=\"one\">Olá</codevisor-quote>"
+    assert quote_tag("before $source") is .None
+    assert quote_tag("xxxxxxxxxxxxxxxx role=\"user\" message=\"one\">a</codevisor-quote>") is .None
+    assert quote_tag("$source after") == .Some(("one", "Olá", source.len(), false))
 }
