@@ -157,6 +157,10 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
                     summary: "rg prefix src", output: "src/cache.ts"
                 })
                 .Did(client.chats.Step {
+                    id: "read", title: "Read search.ts", kind: .ReadFile("src/search.ts")
+                    stage: .Done { exit: .None }, summary: "src/search.ts", output: "export const limit = 20"
+                })
+                .Did(client.chats.Step {
                     id: "test", title: "Ran cache tests", kind: .Command, summary: "bun test cache"
                     stage: .Failed { reason: "", exit: .Some(1) }, output: "Cache miss…"
                     bodies: [client.chats.Body {

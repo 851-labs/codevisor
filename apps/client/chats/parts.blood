@@ -26,7 +26,7 @@ namespace client.chats
     pub bodies: Vec<Body> = []
     pub children: Vec<Step> = []
 }
-@derive(Eq, Show) pub enum StepKind { Command, Read, Write, Search, Agent, Other(str) }
+@derive(Eq, Show) pub enum StepKind { Command, Read, ReadFile(str), Write, Search, Agent, Other(str) }
 @derive(Eq, Show) pub enum StepStage {
     Waiting, Running, Blocked(str), Done { exit: Option<i64> }, Failed { reason: str, exit: Option<i64> }, Cancelled
 }

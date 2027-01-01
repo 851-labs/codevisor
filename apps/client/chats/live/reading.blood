@@ -111,6 +111,7 @@ priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
     parent_tool_call_id: Option<str> = .None
     tool_call_id: Option<str> = .None
     kind: Option<str> = .None
+    locations: Option<Vec<Location>> = .None
     raw_input: Option<api.Json> = .None
     raw_output: Option<api.Json> = .None
     exit_code: Option<i64> = .None
