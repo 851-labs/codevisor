@@ -3,20 +3,41 @@ namespace client.mac_viewer.live
 pub enum Job {
     Open(client.workspaces.MachineId, str)
     Send(client.desktops.Request)
-    Sound(u8)
+    Choose(str), Sound(u8)
 }
 
-pub layer Live(line: view worker.ClientEnd<Job, client.desktops.Event>): client.mac_viewer.MacViewer {
+pub enum Output { Desktop(client.desktops.Event), Update(client.mac_viewer.Update) }
+
+pub layer Live(line: view worker.ClientEnd<Job, Output>): client.mac_viewer.MacViewer {
     fn open(machine: client.workspaces.MachineId, display: str) {
         line.send_latest(.Open(machine.clone(), display.clone()), { _ => true })
     }
     fn send(move request: client.desktops.Request) {
         line.send_latest(.Send(move request), { _ => false })
     }
-    fn take_events() -> Vec<client.desktops.Event> { line.take_events() }
+    fn choose(display: str) {
+        line.send_latest(.Choose(display.clone()), { old => old is .Choose(_) })
+    }
+    fn sound(volume: u8) {
+        line.send_latest(.Sound(volume), { old => old is .Sound(_) })
+    }
+    fn take_updates() -> Vec<client.mac_viewer.Update> {
+        let changes: Vec<client.mac_viewer.Update> = []
+        for e in move line.take_events_if({ old => old is .Update(_) }) {
+            if move e is .Update(change) { changes.push(move change) }
+        }
+        move changes
+    }
+    fn take_events() -> Vec<client.desktops.Event> {
+        let changes: Vec<client.desktops.Event> = []
+        for e in move line.take_events_if({ old => old is .Desktop(_) }) {
+            if move e is .Desktop(change) { changes.push(move change) }
+        }
+        move changes
+    }
 }
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.desktops.Event>>) needs {
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Output>>) needs {
     client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
     screen_media.channel.Native, screen_media.decode.Native
 } {
@@ -31,27 +52,31 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.desktops.Event>>) 
     }
 }
 
-priv fn follow(line: worker.WorkerEnd<Job, client.desktops.Event>, machine: client.workspaces.MachineId, display: str)
+priv fn follow(line: worker.WorkerEnd<Job, Output>, machine: client.workspaces.MachineId, display: str)
     -> Option<Job> needs {
     client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
     screen_media.channel.Native, screen_media.decode.Native
 } {
-    line.post(.Connection(.Connecting { stage: .ReachingHost, since_ms: worker.now_ms() }))
+    line.post(.Desktop(.Connection(.Connecting { stage: .ReachingHost, since_ms: worker.now_ms() })))
     let stream = Stream.open(machine, display)
     defer Stream.close(move stream)
     loop {
-        if move stream.next() is .Some(.Desktop(event)) {
+        let next = stream.next()
+        for update in move stream.take_updates() { line.post(.Update(move update)) }
+        if move next is .Some(.Desktop(event)) {
             let terminal = event is .Connection(.Failed(_))
-            if event is .Picture { .. } { line.post_latest(move event, { e => e is .Picture { .. } }) }
-            else { line.post(move event) }
+            if event is .Picture { .. } {
+                line.post_latest(.Desktop(move event), { e => e is .Desktop(.Picture { .. }) })
+            } else { line.post(.Desktop(move event)) }
             if terminal { return .Some(.Send(.Close)) }
         }
         match move line.next_within(1) {
             .Closed => return .None
             .TimedOut => {}
             .Job(.Open(next, target)) => return .Some(.Open(move next, move target))
-            .Job(.Send(.Close)) => { line.post(.Connection(.Off)); return .Some(.Send(.Close)) }
+            .Job(.Send(.Close)) => { line.post(.Desktop(.Connection(.Off))); return .Some(.Send(.Close)) }
             .Job(.Send(input)) => stream.send(input)
+            .Job(.Choose(id)) => stream.choose(id)
             .Job(.Sound(volume)) => stream.sound(volume)
         }
     }

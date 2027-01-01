@@ -16,7 +16,7 @@ fn Host.refusal(h: Host, display: str) -> Option<client.desktops.Failure> {
     if h.status != "available" && h.status != "busy" { return .Some(h.failure()) }
     let abilities = h.abilities ?? return .Some(.UpdateNeeded)
     let engines = h.engines ?? return .Some(.UpdateNeeded)
-    let target = display.starts_with("simulator:")
+    let target = target(display) is .Some(_)
     if !abilities.contains("app-sessions") || (!target && !abilities.contains("display-switch")) {
         return .Some(.UpdateNeeded)
     }
@@ -52,7 +52,7 @@ fn Host.failure(h: Host) -> client.desktops.Failure {
 fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: Option<str>) -> api.Request {
     let q = Query {
         operation: operation.clone(), workspace_id: id.clone(), pane_id: id.clone(), viewer_id: id.clone()
-        app: app.clone(), display_id: if display.starts_with("simulator:") { .Some(display.clone()) } else { .None }
+        app: app.clone(), display_id: target(display)
         session: session.clone()
     }
     api.Request { method: .Post, path: "/v1/screen-sharing", body: std.json.encode(q) }
@@ -64,6 +64,7 @@ fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: 
 
 struct Owner {
     id: str, at: api.Address, display: str, session: Option<str> = .None
+    initial: Displays = Displays {}
 }
 
 fn Owner.ask(o: Owner, operation: str, app: Option<api.Json>) -> Option<Host> needs { api.Transport } {
@@ -81,6 +82,10 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
     let app = api.Json { text: std.text.from_utf8_lossy(data) }
     let host = o.ask("capabilities", .Some(app)) ?? return .Some(.CantReach)
     if host.refusal(o.display) is .Some(why) { return .Some(why.clone()) }
+    if target(o.display) is .None {
+        o.initial.current = o.display.clone()
+        o.initial.read(host)
+    }
     for _ in 0..3 {
         let c = host.challenge ?? return .Some(.UpdateNeeded)
         let offer = Offer {
@@ -93,6 +98,7 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
         if host.reason == .Some("proof-rejected") { continue }
         o.session = host.session.clone()
         if host.version != 1 || host.status != "connecting" { return .Some(host.failure()) }
+        if target(o.display) is .None { o.initial.read(host) }
         let grant = host.media ?? return .Some(.NetworkBlocked)
         if screen_media.channel.call(handle, 3, std.bytes.of_str(std.json.encode(grant))) is .None {
             return .Some(.NetworkBlocked)
@@ -100,4 +106,19 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
         return .None
     }
     .Some(.PermissionMissing)
+}
+
+priv fn target(display: str) -> Option<str> {
+    if display.starts_with("simulator:") || display.starts_with("computer-use:") { .Some(display.clone()) }
+    else { .None }
+}
+fn Owner.beat(o: Owner, switch_to: Option<str>) -> Option<Host> needs { api.Transport } {
+    let .Some(id) = switch_to else { return o.ask("heartbeat", .None) }
+    if o.session is .None { return .None }
+    let body = Query {
+        operation: "heartbeat", workspace_id: o.id.clone(), pane_id: o.id.clone(), viewer_id: o.id.clone()
+        app: .None, display_id: .Some(id.clone()), session: o.session.clone()
+    }
+    let call = api.Request { method: .Post, path: "/v1/screen-sharing", body: std.json.encode(body) }
+    api.Transport.send(o.at, call).read<Host>().ok()
 }

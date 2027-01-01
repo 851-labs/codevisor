@@ -1,0 +1,24 @@
+namespace client.mac_viewer.live
+
+test "Only the first heartbeat carries a new display and only its confirmation finishes a switch" {
+    let d = Displays { current: "desk" }
+    d.choices.push(client.mac_viewer.Display { id: "wide", name: "Wide", width: 1200, height: 900 })
+    d.choose("wide", 0)
+    assert d.next(1) == .Some("wide")
+    assert d.next(2) is .None
+    let h = Host {
+        version: 1, status: "viewing", displays: [], reason: .Some("display-switching")
+        engines: .None, abilities: .None, message: .None, holder_name: .None
+        display: .Some(Display { id: "wide", name: "Wide", width: 1200, height: 900 })
+        challenge: .None, media: .None, session: .None
+    }
+    d.read(h)
+    assert d.change is .Waiting(_, _) && d.current == "desk"
+    h.reason = .None
+    d.read(h)
+    assert d.change is .Idle && d.current == "wide"
+    d.choose("wide", 5)
+    let _ = d.next(6)
+    let _ = d.next(15005)
+    assert d.change is .Idle && d.updates[1] is .Refused { .. }
+}

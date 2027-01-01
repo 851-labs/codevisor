@@ -3,6 +3,9 @@ namespace client.mac_viewer
 pub service MacViewer {
     fn open(machine: client.workspaces.MachineId, display: str)
     fn send(move request: client.desktops.Request)
+    fn choose(display: str)
+    fn sound(volume: u8)
+    fn take_updates() -> Vec<Update>
     fn take_events() -> Vec<client.desktops.Event>
 }
 
