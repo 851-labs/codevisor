@@ -51,6 +51,7 @@ typedef struct {
     // wgpu tells of an error while the call that made it still runs. What was recorded then can't be submitted.
     bool                failed;
     bool                lost;
+    bool                has_clock; // It can say how long it drew.
     uint32_t            users;
 } Gpu;
 
@@ -91,6 +92,22 @@ _Static_assert(sizeof(DrawData) <= DRAW_STRIDE && sizeof(WatchData) <= DRAW_STRI
 
 #include "glass_types.inc"
 
+// How many frames can wait until somebody asks for their time.
+#define TIME_FRAMES 8u
+typedef struct {
+    enum { TIME_FREE, TIME_COMES, TIME_HERE } state;
+    uint64_t   frame;
+    WGPUBuffer buffer;
+} GpuTime;
+// All of it is there while somebody wants to know.
+typedef struct {
+    WGPUQuerySet clock;
+    WGPUBuffer   resolved;
+    GpuTime      time[TIME_FRAMES];
+    GpuTime     *now; // Of the frame that is being recorded.
+    uint32_t     passes;
+} GpuTimes;
+
 typedef struct { WGPUTextureView views[4]; WGPUBindGroup group; } TextureGroup;
 #define TEXTURE_GROUPS 48u
 
@@ -120,6 +137,8 @@ struct UiRenderer {
     TextureGroup           texture_groups[TEXTURE_GROUPS];
     uint32_t               texture_group_n;
     Glass                  glass;
+    GpuTimes               times;
+    UiFrameCost            cost; // Of the last frame.
     uint32_t               frame_ix;
     uint64_t               submitted, done;
 };
@@ -284,9 +303,10 @@ static bool open_device(Gpu *g) {
     WGPULimits want = WGPU_LIMITS_INIT;
     g->max_size = min_u32(have.maxTextureDimension2D, 16384u);
     want.maxTextureDimension2D = g->max_size;
-    WGPUFeatureName features[] = { WGPUFeatureName_DualSourceBlending };
+    WGPUFeatureName features[2] = { WGPUFeatureName_DualSourceBlending, WGPUFeatureName_TimestampQuery };
+    g->has_clock = wgpuAdapterHasFeature(g->adapter, WGPUFeatureName_TimestampQuery);
     WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
-    desc.requiredFeatureCount = 1;
+    desc.requiredFeatureCount = g->has_clock ? 2u : 1u;
     desc.requiredFeatures = features;
     desc.requiredLimits = &want;
     desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -726,7 +746,9 @@ typedef struct {
     WGPUColor             clear;
 } Frame;
 
-static WGPURenderPassEncoder start_pass(WGPUCommandEncoder enc, WGPUTextureView to, const WGPUColor *clear) {
+#include "times.inc"
+
+static WGPURenderPassEncoder start_pass(UiRenderer *r, WGPUCommandEncoder enc, WGPUTextureView to, const WGPUColor *clear) {
     WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     color.view = to;
     color.loadOp = clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
@@ -735,7 +757,14 @@ static WGPURenderPassEncoder start_pass(WGPUCommandEncoder enc, WGPUTextureView 
     WGPURenderPassDescriptor desc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
     desc.colorAttachmentCount = 1;
     desc.colorAttachments = &color;
+    WGPUPassTimestampWrites times;
+    desc.timestampWrites = time_pass(r, &times);
     return wgpuCommandEncoderBeginRenderPass(enc, &desc);
+}
+
+static void draw(UiRenderer *r, WGPURenderPassEncoder pass, uint32_t corners, uint32_t n, uint32_t first) {
+    wgpuRenderPassEncoderDraw(pass, corners, n, 0, first);
+    r->cost.draws++;
 }
 
 static void end_pass(WGPURenderPassEncoder *pass) {
@@ -748,7 +777,7 @@ static void end_pass(WGPURenderPassEncoder *pass) {
 // The pass that draws the window, which stops wherever glass needs what is drawn so far.
 static WGPURenderPassEncoder window_pass(Frame *f) {
     if (!f->pass) {
-        f->pass = start_pass(f->enc, f->r->target.view, NULL);
+        f->pass = start_pass(f->r, f->enc, f->r->target.view, NULL);
         if (f->pass) wgpuRenderPassEncoderSetBindGroup(f->pass, 0, f->r->frame_group, 0, NULL);
     }
     return f->pass;
@@ -760,7 +789,7 @@ static void draw_instances(Frame *f, Pipe which, const Instances *s, WGPUBindGro
     wgpuRenderPassEncoderSetPipeline(pass, pipe(f->r->gpu, which));
     wgpuRenderPassEncoderSetBindGroup(pass, 1, s->group, 0, NULL);
     if (textures) wgpuRenderPassEncoderSetBindGroup(pass, 2, textures, 0, NULL);
-    wgpuRenderPassEncoderDraw(pass, 6, end - start, 0, start);
+    draw(f->r, pass, 6, end - start, start);
 }
 
 static void draw_images(Frame *f, uint32_t start, uint32_t end) {
@@ -905,6 +934,7 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     Gpu *g = r->gpu;
     uint64_t start = now_us();
     g->failed = false;
+    r->cost = (UiFrameCost){ 0 };
     wgpuDevicePoll(g->device, false, NULL);
     const uint32_t quads_n = frame->quads ? frame->quad_count : 0u, tris_n = frame->tris ? frame->tri_count : 0u;
     const uint32_t images_n = frame->images ? frame->image_count : 0u, strokes_n = frame->strokes ? frame->stroke_count : 0u;
@@ -962,7 +992,8 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     if (!f.enc) return 0;
     const float a = (float)(frame->clear_rgba & 255u) / 255.0f, by = a / 255.0f;
     f.clear = (WGPUColor){ (float)(frame->clear_rgba >> 24) * by, (float)(frame->clear_rgba >> 16 & 255u) * by, (float)(frame->clear_rgba >> 8 & 255u) * by, a };
-    f.pass = start_pass(f.enc, r->target.view, &f.clear);
+    start_times(r);
+    f.pass = start_pass(r, f.enc, r->target.view, &f.clear);
     if (f.pass) wgpuRenderPassEncoderSetBindGroup(f.pass, 0, r->frame_group, 0, NULL);
     draw_layer(&f, &layers[0]);
     draw_layer(&f, &layers[1]);
@@ -971,15 +1002,24 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     uint64_t waited = 0;
     bool shows = r->surface && !(frame->flags & UI_PRESENT_OFFSCREEN);
     WGPUTexture shown = shows ? show_frame(&f, frame, &waited) : NULL;
+    copy_times(r, f.enc);
     bool ok = submit(r, f.enc);
     if (!ok) forget_glass(r);
-    else read_looks(r);
+    else {
+        read_looks(r);
+        read_times(r);
+    }
     if (shown) {
+        // Some systems take the picture only once an older one is off the screen, or copy it right here.
+        const uint64_t given = now_us();
         if (ok) wgpuSurfacePresent(r->surface);
+        waited += now_us() - given;
         wgpuTextureRelease(shown);
     }
     glass_rests(r, f.glass_n > 0u);
     if (!ok || (shows && !shown)) return 0;
+    r->cost.frame = r->submitted;
+    r->cost.wait_ns = waited * 1000u;
     uint64_t took = now_us() - start;
     return took > waited + 1u ? took - waited : 1u;
 }
@@ -1078,6 +1118,7 @@ void ui_renderer_destroy(UiRenderer *r) {
     // The answers of the GPU go to this renderer, so wait for them all.
     if (!g->lost) wgpuDevicePoll(g->device, true, NULL);
     close_glass(r);
+    close_times(r);
     for (uint32_t i = 0; i < r->slot_cap; i++) if (r->slots[i].key) clear_slot(r, &r->slots[i]);
     free(r->slots);
     drop_texture(r, &r->atlas);
@@ -1097,6 +1138,10 @@ void ui_renderer_destroy(UiRenderer *r) {
     }
     leave_gpu(g);
     free(r);
+}
+
+void ui_renderer_cost(UiRenderer *r, UiFrameCost *cost) {
+    if (r && cost) *cost = r->cost;
 }
 
 void ui_renderer_info(UiRenderer *r, UiGpuInfo *info) {

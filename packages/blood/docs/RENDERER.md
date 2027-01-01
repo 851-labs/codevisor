@@ -28,6 +28,7 @@ The time and the memory are the driver's. wgpu also draws with OpenGL where ther
 
 - The renderer finds out what lies under watched glass, and tells it later: while `ui_renderer_pending` isn't zero, ask `ui_renderer_glass` again soon, also while no frame is due, or the glass of a window at rest keeps the wrong look, and turn each answer into `UI_EV_GLASS`. Nothing calls back from another thread.
 - A window that draws its own frame, as on Linux, gives `UiExtent.margin_px` for the room of its shadow around it, and `corner_radius`, `shadow` and `dark_frame` with each frame. The surface is larger by the margin on each side, and everything else, reading pixels too, stays the size of the window. All are 0 where the system makes the frame.
+- `ui_renderer_cost` tells what the last frame cost: its draw calls, and how long the system let us wait for a picture or took to accept it, which isn't our work and isn't in what draw returns. After `ui_renderer_time(renderer, true)` the GPU measures each frame with its own clock, and `ui_renderer_timed` hands out the answers that are here. All three are for the HUD and the bench, so a host can leave them out.
 - The caret blinks in the host: it scales the fill of the quad with `QUAD_CARET` before draw. Display P3 stays on the Mac: the host turns such pictures into sRGB.
 
 ## Text and images

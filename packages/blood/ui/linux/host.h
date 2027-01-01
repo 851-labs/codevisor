@@ -128,7 +128,10 @@ uint64_t blood_ui_probe_clock(void);
 uint64_t host_now(void);
 bool host_clock_stands(void);
 UiPicturesCome host_pictures(void);
-void probe_frame(UiRenderer *renderer);
+void probe_frame_starts(UiRenderer *renderer);
+void probe_frame(UiRenderer *renderer, bool on_screen);
+void probe_drawn(UiRenderer *renderer); // Takes what the GPU said about the last frames.
+void probe_shown(const UiRenderer *renderer); // The last frame of a window is on the screen.
 
 // watch.c
 void watches_forget(uint64_t host);

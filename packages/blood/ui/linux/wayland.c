@@ -27,7 +27,7 @@
 typedef struct Output {
     struct wl_output *output;
     uint32_t name;
-    int32_t x, y, width_px, height_px, scale, transform;
+    int32_t x, y, width_px, height_px, scale, transform, mhz;
     struct Output *next;
 } Output;
 
@@ -300,6 +300,10 @@ static bool wayland_display(Window *w, bool at_pointer, DisplayMetrics *out) {
     out->scale = w->scale;
     out->flags = UI_DISPLAY_TOP_LEFT_ORIGIN;
     return true;
+}
+static float wayland_refresh_hz(const Window *w) {
+    const Output *o = native_of(w)->output ? native_of(w)->output : wl.outputs;
+    return o ? (float)o->mhz / 1000.0f : 0.0f;
 }
 
 // ---- Cursors
@@ -728,10 +732,11 @@ static void output_geometry(void *data, struct wl_output *output, int32_t x, int
     o->transform = transform;
 }
 static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width, int32_t height, int32_t mhz) {
-    (void)output; (void)mhz;
+    (void)output;
     if (!(flags & WL_OUTPUT_MODE_CURRENT)) return;
     ((Output *)data)->width_px = width;
     ((Output *)data)->height_px = height;
+    ((Output *)data)->mhz = mhz;
 }
 static void output_done(void *data, struct wl_output *output) { (void)data; (void)output; }
 static void output_scale(void *data, struct wl_output *output, int32_t scale) { (void)output; ((Output *)data)->scale = scale; }
@@ -825,5 +830,5 @@ static void wayland_slept(short happened) {
 const Desktop wayland_desktop = {
     .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .point = wayland_point,
     .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .frame = wayland_frame, .no_frame = wayland_no_frame,
-    .caret = wayland_caret, .display = wayland_display, .read = wayland_read, .write = wayland_write, .sleeps = wayland_sleeps, .slept = wayland_slept,
+    .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, .read = wayland_read, .write = wayland_write, .sleeps = wayland_sleeps, .slept = wayland_slept,
 };

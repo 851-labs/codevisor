@@ -56,7 +56,7 @@ SOFTWARE.
 
 ## Wayland protocols
 
-`packages/blood/ui/linux/protocols` is made from https://gitlab.freedesktop.org/wayland/wayland-protocols by wayland-scanner. Each header starts with who wrote its protocol and the MIT License it has.
+`packages/blood/ui/linux/protocols` is made from https://gitlab.freedesktop.org/wayland/wayland-protocols by wayland-scanner. Each header starts with who wrote its protocol and the license it has: the MIT License, and for the pointer gestures and the text input an older one of the same kind, which asks that its notice stays and that the names of its authors advertise nothing.
 
 ## ZeroKit
 

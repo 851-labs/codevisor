@@ -82,7 +82,9 @@ static bool take_glass(Window *w) {
     UiGlassTurn turns[16];
     const uint32_t n = ui_renderer_glass(r, turns, 16u);
     for (uint32_t i = 0; i < n; i++) window_push(w, (HostEvent){ .kind = UI_EV_GLASS, .a = (int32_t)turns[i].slot, .b = turns[i].dark, .t_ns = host_now() });
-    return ui_renderer_pending(r, 0) != 0u;
+    const bool waits = ui_renderer_pending(r, 0) != 0u;
+    probe_drawn(r);
+    return waits;
 }
 static bool take_glass_of(void *window, void *waits) {
     if (take_glass(window)) *(bool *)waits = true;
@@ -391,8 +393,15 @@ uint64_t blood_ui_window_display(uint64_t host, DisplayMetrics *out, uint64_t ca
     return w && w->desktop && out && cap && w->desktop->display(w, false, out);
 }
 uint64_t blood_ui_window_number(uint64_t host) { (void)host; return 0; }
-uint64_t blood_ui_refresh_hz(uint64_t host) { (void)host; return 0; }
-uint64_t blood_ui_content_size(uint64_t host) { (void)host; return 0; }
+uint64_t blood_ui_refresh_hz(uint64_t host) {
+    BORROW(w, host);
+    return w && w->desktop ? (uint64_t)lroundf(w->desktop->refresh_hz(w)) : 0u;
+}
+uint64_t blood_ui_content_size(uint64_t host) {
+    BORROW(w, host);
+    if (!w || !w->desktop) return 0;
+    return (uint64_t)lroundf((float)w->w_16 / 16.0f) << 32 | (uint32_t)lroundf((float)w->h_16 / 16.0f);
+}
 
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys, uint64_t count) {
     BORROW(w, host);
@@ -477,11 +486,12 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
         .icon_count = count_of(icon_count), .run_count = count_of(run_count), .clip_count = count_of(clip_count), .text_len = text_len,
     };
     frame_draw(w, &scene);
+    if (!(flags & UI_PRESENT_OFFSCREEN)) probe_frame_starts(ui_canvas_renderer(w->canvas));
     const bool floats = frame_floats(w);
     const UiEdge edge = { .radius = floats ? FRAME_RADIUS / window_zoom(w) : 0.0f, .shadow = !floats ? 0.0f : w->focus == WINDOW_FOCUSED ? 1.0f : 0.55f, .dark = floats && !w->light };
     const uint64_t took = ui_canvas_draw(w->canvas, &scene, clear_color(w), edge, flags, host_pictures());
     if (w->desktop && turn == TURN_SHOWN) desktop_framed(w, took != 0u);
-    if (took && !(flags & UI_PRESENT_OFFSCREEN)) probe_frame(ui_canvas_renderer(w->canvas));
+    if (took && !(flags & UI_PRESENT_OFFSCREEN)) probe_frame(ui_canvas_renderer(w->canvas), turn == TURN_SHOWN && w->desktop);
     (void)take_glass(w);
     return took;
 }

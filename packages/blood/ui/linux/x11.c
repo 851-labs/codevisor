@@ -300,6 +300,24 @@ static void x11_point(Window *w, uint32_t cursor) {
     xcb_flush(x.c);
 }
 
+static float x11_refresh_hz(const Window *w) {
+    const Native *n = native_of(w);
+    const int32_t at_x = n->x + n->width_px / 2, at_y = n->y + n->height_px / 2;
+    xcb_randr_get_screen_resources_current_reply_t *all = xcb_randr_get_screen_resources_current_reply(x.c, xcb_randr_get_screen_resources_current(x.c, x.screen->root), NULL);
+    float hz = 0.0f;
+    for (int i = 0; all && i < xcb_randr_get_screen_resources_current_crtcs_length(all); i++) {
+        xcb_randr_get_crtc_info_reply_t *c = xcb_randr_get_crtc_info_reply(x.c, xcb_randr_get_crtc_info(x.c, xcb_randr_get_screen_resources_current_crtcs(all)[i], all->config_timestamp), NULL);
+        if (c && c->mode && at_x >= c->x && at_y >= c->y && at_x < c->x + c->width && at_y < c->y + c->height) {
+            for (int k = 0; k < xcb_randr_get_screen_resources_current_modes_length(all); k++) {
+                const xcb_randr_mode_info_t *m = &xcb_randr_get_screen_resources_current_modes(all)[k];
+                if (m->id == c->mode && m->htotal && m->vtotal) hz = (float)m->dot_clock / ((float)m->htotal * (float)m->vtotal);
+            }
+        }
+        free(c);
+    }
+    free(all);
+    return hz;
+}
 static bool x11_display(Window *w, bool at_pointer, DisplayMetrics *out) {
     const Native *n = native_of(w);
     int32_t at_x = n->x + n->width_px / 2, at_y = n->y + n->height_px / 2;
@@ -875,6 +893,6 @@ static void x11_slept(short happened) { if (happened) (void)x11_sleeps(); }
 
 const Desktop x11_desktop = {
     .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .point = x11_point, .move = x11_move, .pull = x11_pull,
-    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display,
+    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz,
     .read = x11_read, .write = x11_write, .sleeps = x11_sleeps, .slept = x11_slept,
 };

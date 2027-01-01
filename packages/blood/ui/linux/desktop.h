@@ -30,6 +30,7 @@ struct Desktop {
     void (*no_frame)(Window *w);
     void (*caret)(Window *w); // `w->caret` changed: where an input method shows what it offers.
     bool (*display)(Window *w, bool at_pointer, DisplayMetrics *out);
+    float (*refresh_hz)(const Window *w); // Of the screen it is on, or 0.
     // The clipboard. What `read` gives is the caller's to free.
     uint8_t *(*read)(const char *type, size_t *len);
     bool (*write)(const uint8_t *text, size_t len);
