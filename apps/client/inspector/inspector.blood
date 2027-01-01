@@ -5,7 +5,9 @@ namespace client.inspector
 fn Section.title(s: Section) -> str {
     match s { .Info => "Info", .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
+@derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context }
 pub enum Msg {
+    Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
     Show(Section), Files(client.files.Msg)
 }
@@ -13,14 +15,28 @@ pub enum Out { Open(str, bool) }
 pub struct State {
     priv readings: Readings = Readings {}
     priv section: Section = .Info
+    priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.new()
+    priv folded: Vec<Card> = []
     priv files: client.files.State = client.files.State.new()
 }
 pub fn State.new() -> State { State {} }
+fn State.sections(s: State) -> Vec<Section> { [one for one in Section.values()] }
+fn State.select(mut s: State, section: Section) {
+    if section != s.section { s.readings.refresh() }
+    s.section = section
+}
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
-        .Show(section) => {
-            if s.section != section { s.readings.refresh() }
-            s.section = section
+        .Show(section) => s.select(section)
+        .Tabs(action) => {
+            if s.tabs.on(action, mut cmds) is .Some(i) {
+                let sections = s.sections()
+                if i < sections.len() { s.select(sections[i]) }
+            }
+        }
+        .Fold(card) => {
+            if s.folded.contains(card) { s.folded.retain { c => c != card } }
+            else { s.folded.push(card) }
         }
         .Refresh => s.readings.refresh()
         .Started(query, id) => match query {
@@ -68,18 +84,18 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
     let room = std.num.max(w - kit.SPACE_L * 2.0, 1.0)
     let pad = ui.Insets { left: kit.SPACE_L, right: kit.SPACE_L, top: kit.TOOLBAR_HEIGHT + kit.SPACE_XS }
     v.col("all", ui.Box { h: .Fill, gap: kit.SPACE_L, pad }) { mut v =>
-        let titles = kit.title_segments([one.title() for one in Section.values()])
-        let selected = Section.values().find_index({ one => one == s.section }) ?? 0
-        let look = kit.Segmented { w: room, size: .Small }
-        kit.segmented_control(mut v, "sections", "Inspector sections", titles, [selected], look, p) { i =>
-            .Show(Section.values()[i])
-        }
+        let sections = s.sections()
+        let titles = kit.title_segments([one.title() for one in sections])
+        let selected = sections.find_index({ one => one == s.section }) ?? 0
+        s.tabs.draw(mut v, "Inspector sections", titles, selected, room, p) { m => .Tabs(m) }
         match s.section {
-            .Info | .Machine => s.draw_details(of, room, p, mut v)
+            .Info | .Machine => v.scroll("details", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("groups", ui.Box { gap: kit.SPACE_M }) { mut v => s.draw_details(of, room, p, mut v) }
+            }
             .Media => draw_nothing("No Media", p, mut v)
             .Links => draw_nothing("No Links", p, mut v)
             .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
-                let h = v.height() - kit.TOOLBAR_HEIGHT - kit.LIST_ROW_HEIGHT - kit.SPACE_L * 2.0
+                let h = v.height() - kit.TOOLBAR_HEIGHT - kit.TAB_ROW_HEIGHT - kit.SPACE_L * 2.0
                 s.files.draw(room, h, p, mut v)
             }
         }
