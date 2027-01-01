@@ -44,3 +44,36 @@ test "Revoking control discards pending clipboard bytes before a late acknowledg
     m.verdict(r#"{"version":1,"message":{"revoked":{"lease":"scratch","reason":"expired"}}}"#, 1)
     assert m.clipboard.receive(ack(0), 2) is .Ignore && m.clipboard is .Idle
 }
+
+test "A local read accepts just one matching plain text transfer, even across a UTF-8 boundary" {
+    let c = Clipboard.Idle
+    let start = r#"{"version":1,"message":{"begin":{"id":"ABC","bytes":2}}}"#
+    let done = r#"{"version":1,"message":{"end":{"id":"abc"}}}"#
+    assert c.receive(start, 0) is .Ignore
+    assert c.read("abc", 1) is .Send(read) && read.contains("\"read\"")
+    assert c.receive(r#"{"version":1,"message":{"begin":{"id":"else","bytes":2}}}"#, 2) is .Ignore
+    assert c.receive(start, 3) is .Send(a) && a.contains("\"nextIndex\":0")
+    let first = r#"{"version":1,"message":{"chunk":{"id":"abc","index":0,"data":"zg=="}}}"#
+    let second = r#"{"version":1,"message":{"chunk":{"id":"abc","index":1,"data":"uw=="}}}"#
+    assert c.receive(first, 4) is .Send(_)
+    assert c.receive(second, 5) is .Send(_)
+    assert c.receive(done, 6) is .Received(id, text) && id == "abc" && text == "λ"
+    assert c.receive(done, 7) is .Ignore && c is .Idle
+}
+
+test "Oversized, incomplete, out-of-order and expired reads leave the local clipboard untouched" {
+    let c = Clipboard.Idle
+    let start = r#"{"version":1,"message":{"begin":{"id":"abc","bytes":1}}}"#
+    let done = r#"{"version":1,"message":{"end":{"id":"abc"}}}"#
+    let large = r#"{"version":1,"message":{"begin":{"id":"abc","bytes":65537}}}"#
+    let late = r#"{"version":1,"message":{"chunk":{"id":"abc","index":1,"data":"YQ=="}}}"#
+    assert c.read("abc", 0) is .Send(_)
+    assert c.receive(large, 1) is .Cancel(_, _) && c is .Idle
+    for message in [done, late] {
+        assert c.read("abc", 2) is .Send(_)
+        assert c.receive(start, 3) is .Send(_)
+        assert c.receive(message, 4) is .Cancel(_, _) && c is .Idle
+    }
+    assert c.read("abc", 10) is .Send(_)
+    assert c.receive(start, 10010) is .Cancel(_, _) && c is .Idle
+}

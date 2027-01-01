@@ -78,7 +78,9 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Details(m) => s.details.on(m, mut c)
         .Send => if s.connection.accepts_input() { s.requests.push(.SendClipboard) }
-        .Get => if s.clipboard is .Some(text) { c.copy_text(text.clone()) }
+        .Get => if s.transport is .Native(_) {
+            if s.connection.accepts_input() { s.requests.push(.ReadClipboard) }
+        } else if s.clipboard is .Some(text) { c.copy_text(text.clone()) }
         .Fit(w, h) => if s.connection.accepts_input() { s.requests.push(.Resize(w, h)) }
         .Clipboard(text) => if s.transport is .Vnc { s.clipboard = .Some(move text) }
         .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }

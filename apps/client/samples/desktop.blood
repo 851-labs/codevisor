@@ -104,7 +104,7 @@ pub layer Desktops: client.desktops.Desktops {
                 .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
                 .Clipboard(text) => q.push(.Clipboard(text.clone()))
                 .Resize(_, _) => q.push(.Notice("The sample display has a fixed size."))
-                .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard => {}
+                .Pointer(_, _, _) | .Key(_, _) | .System(_) | .ReadClipboard | .SendClipboard => {}
             }
         }
     }
@@ -158,6 +158,7 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
                         else { "Clipboard sent to the host." }
                     q.push(.Notice(move result))
                 }
+                .ReadClipboard => q.push(.Clipboard("Sample clipboard text"))
                 .Open(_) | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard => {}
             }
         }
