@@ -48,7 +48,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let w = std.num.min(1500.0, size.w - 2.0 * gutter)
         let h = size.h - 2.0 * top
         let left = (size.w - w) * 0.5
-        let shade = v.style(ui.Style { bg: .Some(p.scrim.with_alpha(0.5)), overlay: true })
+        let shade = v.style(ui.Style { bg: .Some(p.scrim.with_alpha(0.5)) })
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: shade })
         if !(g.stage is .Image(_, _, .Mark(_, _, _))) { v.on_click(.Close) }
         v.decorative()

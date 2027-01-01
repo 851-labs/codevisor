@@ -458,6 +458,27 @@ test "a keyboard move changes which bot comes next" {
     }
 }
 
+test "the preview handles page keys and escape above the backdrop" {
+    let d = open_window(920.0, client.samples.snapshot())
+    let logo = client.media.Source { origin: .Local("logo.png"), kind: .Picture, name: "logo.png" }
+    let clip = client.media.Source { origin: .Local("Northern.mp4"), kind: .Video, name: "Northern.mp4" }
+    d.send_msg(Msg.preview([logo, clip], 0, ui.Id.none()))
+    provide { client.samples.Everything } {
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert d.shows("Mark Up")
+        d.key(.Right)
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert d.shows("Northern.mp4")
+        assert d.shows("Pause Northern.mp4")
+        d.key(.Space)
+        assert d.shows("Play Northern.mp4")
+        d.key(.Escape)
+        assert !d.page.state.preview.is_open()
+    }
+}
+
 test "the owning window shows one preview and closes it before the tab" {
     let d = open_window(920.0, client.samples.snapshot())
     let item = client.media.Source { origin: .Local("logo.png"), kind: .Picture, name: "logo.png" }
