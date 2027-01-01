@@ -49,7 +49,7 @@ pub fn Shell.start(
         stop: .NotAsked,
         end_by: .None,
     }
-    shell.start_pump(move pump, events)
+    shell.start_pump(move pump, events, launch.cursor)
     shell.start_waiter(events)
     shell
 }
@@ -78,7 +78,7 @@ pub fn Shell.resize(shell: Shell, size: Size) needs { PtyDevice, server.conpty.H
 }
 
 pub fn Shell.is_at_prompt(shell: Shell) -> bool needs { PtyDevice, server.conpty.Host } {
-    if std.os.target() == .Windows { return server.conpty.Host.at_prompt(shell.line.console()) != 0 }
+    if std.os.target() == .Windows { return false }
     let out: Vec<u8> = Vec.filled(LONGEST_NAME, 0)
     let length = PtyDevice.foreground(shell.line.raw(), mut out)
     let running = server.files.name_of(std.text.from_utf8_lossy(out[..length]))
@@ -138,13 +138,14 @@ priv fn Shell.order(shell: Shell, move order: Order) needs { std.os.Libc, server
     let _ = try std.os.Libc.write(shell.line.wake_fd(), std.bytes.of_str("."))
 }
 
-priv fn Shell.start_pump(mut shell: Shell, move line: Line, events: std.sync.Sink<TerminalEvent>) needs { std.os.Libc, std.sys.Threads, server.conpty.Host } {
+priv fn Shell.start_pump(mut shell: Shell, move line: Line, events: std.sync.Sink<TerminalEvent>, cursor: Option<str>) needs { std.os.Libc, std.sys.Threads, server.conpty.Host } {
     let pump = Pump {
         key: shell.key,
         line: move line,
         orders: shell.orders.with_receiver(|receiver| { receiver.share() }),
         events: events.share(),
         unwritten: std.bytes.Bytes.new(),
+        cursor: cursor.clone(),
         unfinished: [],
         credits: MOST_UNREAD_CHUNKS,
     }

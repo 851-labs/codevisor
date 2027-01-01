@@ -14,7 +14,7 @@ priv const RESET: str = "\u{1b}c\u{1b}[3J"
 
 @derive(Copy) priv enum Held { Styled, Plain, Unfinished, Title, Folder, Replies }
 
-@derive(Copy) priv enum Number { Cols, Rows, CursorX, CursorY, ActiveScreen }
+@derive(Copy) enum Number { Cols, Rows, CursorX, CursorY, ActiveScreen }
 
 pub linear struct Screen { priv handle: u64 }
 
@@ -61,7 +61,7 @@ priv fn Screen.held(screen: Screen, kind: Held) -> str needs { ScreenEngine } {
     std.text.from_utf8_lossy(out)
 }
 
-priv fn Screen.number(screen: Screen, number: Number) -> u64 needs { ScreenEngine } {
+fn Screen.number(screen: Screen, number: Number) -> u64 needs { ScreenEngine } {
     ScreenEngine.number(screen.handle, number_code(number)).to_u64()
 }
 

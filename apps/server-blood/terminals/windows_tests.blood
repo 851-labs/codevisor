@@ -21,6 +21,7 @@ test "the Windows terminal pump passes commands, output and exit events" {
             env: server.environment.Environment.of(["SystemRoot=$folder", "MARK=pump-ready"]),
             size: Size { cols: 80, rows: 24 },
             token: .None,
+            cursor: .None,
             resumes_program: false,
         }
         let shell = Shell.start(1, launch, trees, sink)?

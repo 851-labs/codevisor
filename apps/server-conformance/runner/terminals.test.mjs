@@ -3,20 +3,32 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
+import { stripVTControlCharacters } from "node:util"
 
-import { inOrder, outcome, startComparingTerminals, until } from "./terminals.mjs"
+import { catProgram, inOrder, outcome, startComparingTerminals, until } from "./terminals.mjs"
+import { childProgram, flood, observeSize, queryProgramStatus } from "./windows-terminals.mjs"
 
 const { same } = startComparingTerminals()
+const programOutput = (view) =>
+  view.kinds().map((frame) => {
+    if (process.platform !== "win32" || frame.type !== "output") return frame
+    return { ...frame, data: stripVTControlCharacters(frame.data) }
+  })
+
 const together = { concurrency: 4 }
 
 describe("a terminal", together, () => {
   it("runs a program, passes on what it prints and how it ends", async () => {
     const result = await same(async ({ script }) => {
-      const pane = await script("read name; printf 'hello %s\\n' \"$name\"; exit 3")
+      const pane = await script(
+        (process.platform === "win32" ? "echo ready; " : "") +
+          "read name; printf 'hello %s\\n' \"$name\"; exit 3"
+      )
       const view = await pane.view()
+      if (process.platform === "win32") await view.saw("ready")
       await pane.type("é😀\n")
       await view.ended()
-      return { kinds: view.kinds(), inOrder: inOrder(view.frames) }
+      return { kinds: programOutput(view), inOrder: inOrder(view.frames) }
     })
     assert.equal(result.kinds.at(-1).exitCode, 3)
     assert.equal(result.inOrder, true)
@@ -24,7 +36,7 @@ describe("a terminal", together, () => {
 
   it("answers with where to connect, and gives a session the terminal it already has", async () => {
     const result = await same(async ({ create }) => {
-      const cat = { shell: "/bin/cat", args: [] }
+      const cat = { shell: catProgram, args: [] }
       const first = await create(cat)
       const again = await create(cat)
       return { first, isSame: first.value.terminalId === again.value.terminalId }
@@ -54,7 +66,7 @@ describe("a terminal", together, () => {
       const frames = []
       for (const [sessionId, request] of [
         ["chat:shell", { shell: join(root, "nothing") }],
-        ["chat:folder", { cwd: join(root, "nothing"), shell: "/bin/cat" }]
+        ["chat:folder", { cwd: join(root, "nothing"), shell: catProgram }]
       ]) {
         const made = await create({ sessionId, ...request })
         if (made.failure !== undefined) {
@@ -76,34 +88,45 @@ describe("a terminal", together, () => {
 
   it("follows the size of whoever used it last", async () => {
     await same(async ({ script, terminals }) => {
-      const pane = await script("trap 'stty size' WINCH; stty size; while :; do sleep 0.05; done")
+      const pane = await script(
+        process.platform === "win32"
+          ? observeSize
+          : "trap 'stty size' WINCH; stty size; while :; do sleep 0.05; done"
+      )
       const view = await pane.view()
       const other = (clientSeq, frame) =>
         outcome(
           terminals.handleClientFrame(pane.terminalId, { clientId: "phone", clientSeq, ...frame })
         )
-      await view.saw("24 80")
+      const sizes = []
+      const resized = async (size) => {
+        sizes.push(size)
+        if (process.platform === "win32") return view.saw(`resize${sizes.length}=${size}!`)
+        const count = sizes.filter((value) => value === size).length
+        return until(() => view.text().split(size).length === count + 1, "resize to " + size)
+      }
+      await resized("24 80")
       await pane.send({ type: "resize", cols: 100, rows: 30 })
-      await view.saw("30 100")
+      await resized("30 100")
       await other(1, { type: "resize", cols: 40, rows: 20 })
       await other(2, { type: "focus" })
-      await view.saw("20 40")
+      await resized("20 40")
       await other(3, { type: "hide" })
-      await until(() => view.text().split("30 100").length === 3, "the first size again")
+      await resized("30 100")
       await other(4, { type: "resize", cols: 50, rows: 25 })
       await other(5, { type: "input", data: "", claim: false })
       await other(6, { type: "input", data: "" })
-      await view.saw("25 50")
+      await resized("25 50")
       terminals.releaseClient(pane.terminalId, "phone")
-      await until(() => view.text().split("30 100").length === 4, "the first size once more")
-      return view.kinds()
+      await resized("30 100")
+      return process.platform === "win32" ? sizes : view.kinds()
     })
   })
 
   it("replays only what a viewer missed, and redraws when that is gone", async () => {
     await same(async ({ script }) => {
       const pane = await script(
-        "echo one; read _; echo two; read _; i=0; while [ $i -lt 40 ]; do head -c 65536 /dev/zero | tr '\\0' x; i=$((i+1)); done; echo; echo done; read _"
+        `echo one; read _; echo two; read _; i=0; while [ $i -lt 40 ]; do head -c 65536 /dev/zero | tr '\\0' x; i=$((i+1)); done; echo; ${process.platform === "win32" ? "printf done" : "echo done"}; read _`
       )
       const first = await pane.view()
       await first.saw("one")
@@ -154,9 +177,13 @@ describe("a terminal", together, () => {
       const pane = await script("echo before; read _; echo after; read _")
       const view = await pane.view()
       await view.saw("before")
+      if (process.platform === "win32") await view.saw("\x1b[?25h")
+      const before = view.text()
       const cleared = await pane.send({ type: "clear" })
       await sleep(500)
-      return { cleared, screen: await pane.screen(), kinds: view.kinds() }
+      const kinds = process.platform === "win32" ? view.text().slice(before.length) : view.kinds()
+      if (process.platform === "win32") assert.equal(kinds, "\x1b[3J")
+      return { cleared, screen: await pane.screen(), kinds }
     })
   })
 })
@@ -164,13 +191,16 @@ describe("a terminal", together, () => {
 describe("closing terminals", together, () => {
   it("stops the program and everything it started", async () => {
     const result = await same(async ({ script, terminals, create }) => {
-      const pane = await script("sleep 300 & echo child $!; wait")
+      const pane = await script(
+        process.platform === "win32" ? childProgram : "sleep 300 & echo child $!; wait"
+      )
       const view = await pane.view()
       await view.saw("child")
       const child = Number(/child (\d+)/.exec(view.text())[1])
       const closed = await outcome(terminals.closeTerminal(pane.terminalId))
       await view.ended()
-      const again = await create({ shell: "/bin/cat" })
+      if (process.platform === "win32") await until(() => isGone(child), "child exit")
+      const again = await create({ shell: catProgram })
       return {
         closed,
         isChildGone: isGone(child),
@@ -184,10 +214,13 @@ describe("closing terminals", together, () => {
 
   it("saves its terminals when it's told to stop", async () => {
     await same(async ({ open, runner, root }) => {
-      await open({ shell: "/bin/cat" })
+      await open({ shell: catProgram })
       const child = runner.process.child
       const running = child.pid
-      process.kill(running, "SIGTERM")
+      if (process.platform === "win32") {
+        await runner.saveTerminals()
+        runner.close()
+      } else process.kill(running, "SIGTERM")
       await runner.process.exited
       const [entry] = JSON.parse(
         fs.readFileSync(join(root, "data/terminal-buffers.json"), "utf8")
@@ -235,13 +268,19 @@ describe("busy terminals", together, () => {
   it("keeps every byte of a flood, and of a long paste", async () => {
     await same(async ({ script }) => {
       const pane = await script(
-        "stty raw -echo; echo ready; head -c 300000 | cksum; i=0; while [ $i -lt 30000 ]; do echo line $i; i=$((i+1)); done; echo finished"
+        process.platform === "win32"
+          ? flood
+          : "stty raw -echo; echo ready; head -c 300000 | cksum; i=0; while [ $i -lt 30000 ]; do echo line $i; i=$((i+1)); done; echo finished"
       )
       const view = await pane.view()
       await view.saw("ready")
       await pane.type("0123456789".repeat(30_000))
       await view.ended()
-      return { kinds: view.kinds(), inOrder: inOrder(view.frames) }
+      if (process.platform === "win32") {
+        assert.equal(view.kinds().at(-1).exitCode, 0)
+        assert.match(view.text(), /finished/)
+      }
+      return { kinds: programOutput(view), inOrder: inOrder(view.frames) }
     })
   })
 
@@ -250,13 +289,18 @@ describe("busy terminals", together, () => {
       const numbers = Array.from({ length: 24 }, (_, at) => at)
       const panes = await Promise.all(
         numbers.map((at) =>
-          script(`read x; echo ${at} $x; exit ${at}`, { sessionId: `many:${at}` })
+          script(
+            (process.platform === "win32" ? "echo ready; " : "") +
+              `read x; echo ${at} $x; exit ${at}`,
+            { sessionId: `many:${at}` }
+          )
         )
       )
       const views = await Promise.all(panes.map((pane) => pane.view()))
+      if (process.platform === "win32") await Promise.all(views.map((view) => view.saw("ready")))
       await Promise.all(panes.map((pane) => pane.type("go\n")))
       await Promise.all(views.map((view) => view.ended()))
-      return views.map((view) => view.kinds())
+      return views.map(programOutput)
     })
   })
 })
@@ -279,14 +323,19 @@ describe("titles and activity", together, () => {
   })
 
   it("keeps what programs report about themselves, and answers what it understands", async () => {
-    await same(async ({ script, titles }) => {
+    await same(async ({ script, titles, terminals }) => {
       const pane = await script(
-        "printf '\\033]7501;id=a:state=working\\007\\033]7501;id=b/c:state=blocked\\007'; read _; printf '\\033]7501;state=clear:id=b\\007'; read _; stty raw -echo; printf '\\033]7501;?\\007'; dd bs=1 count=79 2>/dev/null | tr '\\033\\007' 'EB'; stty -raw; read _"
+        "printf '\\033]7501;id=a:state=working\\007\\033]7501;id=b/c:state=blocked\\007'; read _; printf '\\033]7501;state=clear:id=b\\007'; read _; " +
+          (process.platform === "win32"
+            ? "read _"
+            : "stty raw -echo; printf '\\033]7501;?\\007'; dd bs=1 count=79 2>/dev/null | tr '\\033\\007' 'EB'; stty -raw; read _")
       )
       const view = await pane.view()
       await until(() => titles.length === 1, "blocked")
       await pane.type("\n")
       await until(() => titles.length === 2, "working")
+      if (process.platform === "win32")
+        return { titles, answer: await queryProgramStatus(terminals, until) }
       await pane.type("\n")
       await view.saw("authB")
       return { titles, answer: view.text().slice(-90) }

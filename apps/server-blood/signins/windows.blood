@@ -2,7 +2,7 @@ namespace server.signins
 
 fn windows_screen(app: server.app.App, place: Place, args: Vec<str>, cols: u32, rows: u32) -> Screen needs { server.app.AppHost } fails { server.harness.Failure } {
     let pid: i32 = 0
-    let .Ok(console) = try server.conpty.open(place.folder, place.program, args, place.env.entries(), cols, rows, mut pid) else {
+    let .Ok(console) = try server.conpty.open(place.folder, place.program, args, place.env.entries(), cols, rows, false, mut pid) else {
         fail server.harness.failed("Couldn't start ${place.program}")
     }
     Screen { device: .Windows { console }, pid, tree: app.trees.track(pid), shown: "", said: 0, unfinished: [], has_ended: false }

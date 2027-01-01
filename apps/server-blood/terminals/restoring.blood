@@ -19,6 +19,7 @@ pub fn Terminals.restart_restored(mut terminals: Terminals) needs { TerminalHost
     for id in ids {
         let .Some(at) = terminals.position(id) else { continue }
         let launch = terminals.restart_launch(at)
+        if std.os.target() == .Windows { launch.cursor = .Some(windows_cursor(terminals.list[at].screen)) }
         terminals.ask_environment(launch, .Restart { terminal: id.clone() }, [])
     }
 }

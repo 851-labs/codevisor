@@ -7,7 +7,7 @@ test "ConPTY runs a shell with its environment, input, resize and exit status" {
         let folder = std.sys.Env.var("SystemRoot") ?? ""
         let shell = std.sys.Env.var("ComSpec") ?? "cmd.exe"
         let pid: i32 = 0
-        let console = open(folder, shell, ["/d", "/q"], ["SystemRoot=$folder", "MARK=terminal-ready"], 80, 24, mut pid)?
+        let console = open(folder, shell, ["/d", "/q"], ["SystemRoot=$folder", "MARK=terminal-ready"], 80, 24, false, mut pid)?
         defer Host.close(console)
         assert pid > 0
         assert Host.resize(console, 100, 32) == 0
