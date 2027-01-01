@@ -4,6 +4,10 @@ namespace client.pages
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out: Option<Out> = .None
     match move m {
+        .Drop(to) => {
+            let i = s.selected
+            if s.tabs[i].panes.drop_at_edge(mut s.drag, to, mut cmds) is .Some(.Focused(_)) { s.enter(mut cmds) }
+        }
         .TabMenu(id) => s.menu(id, mut cmds)
         .Reopen => s.reopen(mut cmds)
         .Split(id, side) => if s.index_of(id) is .Some(i) {
@@ -27,7 +31,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Panes(m) if m is .Resize { .. } | .StartResize { .. } | .EndResize | .Sized { .. } =>
             return s.on_panes(m, mut cmds)
         .Panes(m) => out = s.on_panes(m, mut cmds)
-        .Content { tab, pane, msg } => s.on_content(tab, pane, move msg, mut cmds)
+        .Content { tab, pane, msg } => {
+            s.on_content(tab, pane, move msg, mut cmds)
+            return .None
+        }
     }
     s.refresh_strip()
     out
@@ -55,6 +62,7 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
 /// The new pane is empty until the person says what it becomes.
 priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let i = s.selected
+    if m is .Command(.Split(side)) && !s.tabs[i].panes.can_split(side) { return .None }
     if m is .Command(.Close) {
         let target = Close.Pane(s.selected_id().to_owned(), s.tabs[i].panes.focused())
         return s.close(target, false, mut cmds)
@@ -84,21 +92,26 @@ priv fn State.on_content(
 ) {
     let i = s.index_of(tab) ?? return
     let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return
+    let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
         tab: tab.clone(), pane, msg
     } }) { mut c =>
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
-    if s.tabs[i].leaves[j].content.has_edits() { s.tabs[i].lifetime = .Permanent }
+    let edited = s.tabs[i].leaves[j].content.has_edits()
+    if edited { s.tabs[i].lifetime = .Permanent }
     match out {
         .Some(.Becomes { title, content }) => {
             s.tabs[i].lifetime = .Permanent
+            let leaf = s.tabs[i].leaves[j]
+            if leaf.title == title && leaf.descriptor == content && before == edited { return }
             s.tabs[i].leaves[j].title = title
             s.tabs[i].leaves[j].descriptor = content
         }
         .Some(.OpenFile(path)) => s.open_file(path, false)
-        .None => {}
+        .None => if before == edited { return }
     }
+    s.refresh_strip()
 }
 /// The tab after it is selected when it was the one that showed, or else the one before.
 fn State.close_tab(mut s: State, i: u64) -> Option<Out> {

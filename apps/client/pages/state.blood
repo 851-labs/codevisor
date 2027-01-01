@@ -12,6 +12,7 @@ namespace client.pages
 /// Shared by the sidebar and the tab strip. A stale ID never acts on the current tab.
 pub enum TabAction { Select(str), Close(str), Rename { id: str, title: str }, Move { id: str, to: u64 } }
 pub enum Msg {
+    Drop(kit.dock.DropPosition)
     TabMenu(str), Reopen, Split(str, kit.dock.Side)
     Tab(TabAction), ClosePane(str, kit.dock.PaneId), Confirm(Close), Stopped
     TabBar(kit.tab_bar.TabMsg), Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
@@ -52,7 +53,7 @@ pub struct State {
 }
 /// A dock starts with one pane, which has the first number.
 fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.TabContent) -> Tab {
-    let panes = kit.dock.State.new(kit.dock.Tree.new(kit.dock.MIN_PANE_SIZE))
+    let panes = kit.dock.State.new(kit.dock.Tree.new(ui.Size { w: 320.0, h: 280.0 }))
     let first = Leaf {
         pane: panes.focused(), title: title.clone(), descriptor: content.clone()
         content: client.contents.State.new(content)
