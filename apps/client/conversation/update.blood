@@ -55,8 +55,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.connection = .Showing(phase)
         }
         .Event(event) => {
-            if event.connection is .Some(next) { s.connection_changed(next, mut cmds) }
+            let connection = event.connection.clone()
             if !event.changes.is_empty() { s.hear(move event, now) }
+            if connection is .Some(next) { s.connection_changed(next, mut cmds) }
             if s.stage is .Closed | .Failed { .. } { s.connection = .Hidden }
         }
         .Opening => {
@@ -64,6 +65,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             cmds.after(SLOW_AFTER, .Slow)
         }
         .Slow => if s.stage is .Opening { s.stage = .OpeningSlowly }
+        .ResetTab => if s.stage is .Removed { return .Some(.ResetTab) }
         .OpenAgain => if s.stage is .Failed { .. } { s.stage = .Closed }
         .Sent { id } => if move s.asks.try_remove(0) is .Some(.Send { delivery, text, attachments, from }) {
             s.composer.sent()

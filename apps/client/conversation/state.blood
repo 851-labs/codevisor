@@ -35,6 +35,7 @@ pub struct State {
     Opening
     /// It takes so long that the person is told.
     OpeningSlowly
+    Removed
     Open
     Failed { reason: str }
 }
@@ -58,7 +59,7 @@ enum Ask {
 pub enum Msg {
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
-    ShowTool(str), RevealConnection(u64)
+    ShowTool(str), RevealConnection(u64), ResetTab
     Questions(client.questions.Msg), CardInput(u64, client.questions.Msg)
     AddToChat
     Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)
@@ -83,7 +84,7 @@ pub enum Msg {
     PaneHeader(f32), TypedAt(transcript.TypedPosition)
 }
 @derive(Eq, Show) pub enum Out {
-    OpenFile(str), Preview(Vec<client.chats.Attachment>, i64, ui.Id)
+    ResetTab, OpenFile(str), Preview(Vec<client.chats.Attachment>, i64, ui.Id)
 }
 
 /// It asks for the chat as soon as it shows.
@@ -112,6 +113,7 @@ pub fn State.ask(
         client.chats.Chats.open(machine, s.chat)
         return .Some(.Opening)
     }
+    if s.stage is .Removed { return .None }
     if s.asks.is_empty() { return .None }
     match s.asks[0] {
         .Send { delivery, text, attachments, .. } => {
@@ -130,7 +132,7 @@ pub fn State.ask(
 }
 
 fn State.availability(s: State) -> client.composer.Availability {
-    if s.stage is .Closed | .Failed { .. } { return .Unavailable }
+    if s.stage is .Closed | .Removed | .Failed { .. } { return .Unavailable }
     if s.known.gate is .Some(_) { return .Updating }
     if s.known.is_running() { .Running } else { .Ready }
 }
@@ -171,4 +173,13 @@ pub fn State.accepts_answer(s: State, e: client.answers.Event) -> bool { s.quest
 pub fn State.needs_draft(s: State) -> bool { s.composer.needs_draft() }
 pub fn State.chat_draft(mut s: State, machine: str, mut book: client.composer.DraftBook) {
     s.composer.chat_draft(machine, s.chat.text, mut book)
+}
+
+/// The draft stays with the controller in Reopen Closed Tab. The query and quoted source belong to its view.
+pub fn State.end_presentation(mut s: State) {
+    s.search = .Closed
+    s.find = kit.FindState.new()
+    s.original = .Idle
+    s.field = ui.Id.none()
+    s.transcript.end_selection()
 }

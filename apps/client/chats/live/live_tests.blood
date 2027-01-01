@@ -17,6 +17,7 @@ priv fn read_until(
     let deadline = worker.now_ms() + 5000
     while worker.now_ms() < deadline {
         for one in move client.chats.Chats.take_events() {
+            if one.connection is .Some(.Removed(reason)) { failed = "${one.chat.text}: $reason" }
             for change in one.changes {
                 if change is .Failed { reason } { failed = "${one.chat.text}: $reason" }
             }

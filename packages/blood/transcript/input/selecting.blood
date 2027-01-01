@@ -97,3 +97,17 @@ pub fn Row.visible_work(row: Row) -> str {
     if row.shape is .Work && row.doc is .Some(doc) { return row.copy_range(doc, 0, std.u64.MAX, .Text) }
     ""
 }
+
+/// Discard pointer and selection state for a closed pane without changing the saved reading position.
+pub fn State.end_selection(mut s: State) {
+    s.selection = .None
+    s.drag = .None
+    s.pressed_at = .None
+    s.drag_overshoot = 0.0
+    s.drag_timer_id += 1
+    s.has_dragged = false
+    s.focused = false
+    s.hover = .Nothing
+    s.highlight = .None
+    s.top = 0.0
+}

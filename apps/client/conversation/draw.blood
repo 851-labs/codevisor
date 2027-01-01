@@ -110,7 +110,16 @@ priv fn State.watch_first(s: State, mut v: ui.View<Msg>) {
     } else if s.earlier is .Asked { .. } { v.tell(.LeftFirst) }
 }
 /// What stands in place of the chat while there is none. Whether it did.
-priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
+priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>, reset: bool = true) -> bool {
+    if s.stage is .Removed {
+        let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0 }
+        v.col("removed", center) { mut v =>
+            let label = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) })
+            v.text("reason", "This chat no longer exists", label)
+            if reset { kit.button(mut v, "reset", "Reset Tab", kit.Button {}, p, .ResetTab) }
+        }
+        return true
+    }
     if !s.known.items.is_empty() || !s.known.waiting.is_empty() { return false }
     if s.connection is .Offline {
         let offline = kit.EmptyState { symbol: client.icons.Icon.Disconnected.symbol(), title: "Machine offline" }
@@ -132,7 +141,7 @@ priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) -> bool
             }
             true
         }
-        .Closed | .Opening | .Open => false
+        .Removed | .Closed | .Opening | .Open => false
     }
 }
 /// What is under the composer fades into the page, so nothing of it comes out below.
@@ -162,7 +171,7 @@ pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 
 /// A spectator of a thread can read, select and copy, without a composer addressed to the wrong chat.
 pub fn State.read_only(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.draw_notice(p, mut v) { return }
+    if s.draw_notice(p, mut v, false) { return }
     if s.stage is .Open && s.known.items.is_empty() && s.known.waiting.is_empty() && !s.known.has_earlier {
         kit.empty_state(mut v, "empty", kit.EmptyState { title: "No Chat History" }, p, .None, .None)
         return

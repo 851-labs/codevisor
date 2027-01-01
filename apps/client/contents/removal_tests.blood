@@ -1,0 +1,13 @@
+namespace client.contents
+
+test "Reset Tab replaces only a removed chat with a new tab" {
+    let chat = client.workspaces.ChatId { text: "gone" }
+    let pane = State.new(.Chat { id: chat.clone(), attention: .None })
+    let cmds = ui.Cmds.new<Msg>()
+    assert pane.on(.Chat(.ResetTab), mut cmds) is .None
+    assert pane is .Chat(_)
+    let e = client.chats.ChatEvent { chat, changes: [], connection: .Some(.Removed("Gone")) }
+    let _ = pane.on(.Chat(.Event(move e)), mut cmds)
+    assert pane.on(.Chat(.ResetTab), mut cmds) is .Some(.Becomes { content: .Empty, .. })
+    assert pane is .NewTab(_)
+}
