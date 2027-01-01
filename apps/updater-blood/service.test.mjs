@@ -63,6 +63,13 @@ test("a service that crashes goes back to the version before", { skip }, async (
   assert.equal(readFileSync(join(root, "data.sqlite"), "utf8"), "precious")
 })
 
+test("a service that never says a word goes back too, and runs", { skip }, async () => {
+  await updateTo(4, "says nothing")
+  await becomes((state) => state.restored?.why === "crashed")
+  assert.equal(currentBuild(), 2)
+  assert.equal(systemctl("is-active", unit), "active")
+})
+
 function managerAnswers() {
   if (process.platform !== "linux") return false
   const { stdout } = spawnSync("systemctl", ["--user", "is-system-running"], { encoding: "utf8" })
@@ -92,7 +99,8 @@ function makeVersion(folder, build, behavior) {
     behavior === "works"
       ? [say("healthy", 1), `while :; do ${updateItself}; sleep 0.1; done`]
       : ["exit 1"]
-  writeFileSync(join(folder, "script"), [say("starting", 0), ...rest, ""].join("\n"))
+  const first = behavior === "says nothing" ? [] : [say("starting", 0)]
+  writeFileSync(join(folder, "script"), [...first, ...rest, ""].join("\n"))
 }
 
 async function updateTo(build, behavior) {
@@ -124,7 +132,7 @@ function currentBuild() {
 
 async function becomes(isIt) {
   let text = "without a record"
-  for (let left = 450; left > 0; left--) {
+  for (let left = 700; left > 0; left--) {
     if (existsSync(record)) text = readFileSync(record, "utf8")
     if (text.startsWith("{") && isIt(JSON.parse(text).state)) return
     await wait(100)

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
+import { execFile, execFileSync, spawn } from "node:child_process"
 import {
   chmodSync,
   cpSync,
@@ -16,6 +16,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, test } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
+import { promisify } from "node:util"
 
 const { OLD_SERVER, NEW_SERVER, FEED_FOLDER, FEED_AUTHORITY } = process.env
 const skip =
@@ -58,7 +59,7 @@ test(
   "the TypeScript server becomes the Blood server, with everything in it",
   { skip },
   async () => {
-    publish(NEW_SERVER)
+    await publish(NEW_SERVER)
     const asked = Date.now()
     await ask("/v1/update/apply?channel=stable", {})
     await answersAs(8)
@@ -82,7 +83,7 @@ test("somebody goes back, and keeps what the Blood server wrote", { skip }, asyn
 })
 
 test("a version that doesn't start gives its place back", { skip }, async () => {
-  publish(brokenServer())
+  await publish(brokenServer())
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
   await becomes((state) => state.restored?.why === "crashed")
@@ -97,7 +98,7 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
 })
 
 test("the next version still gets in, and the old one goes after a week", { skip }, async () => {
-  publish(serverLike(10))
+  await publish(serverLike(10))
   await ask("/v1/update/apply?channel=stable", {})
   await answersAs(10)
   await becomes((state) => state === "healthy")
@@ -113,13 +114,13 @@ test("the next version still gets in, and the old one goes after a week", { skip
   assert.equal((await health()).buildNumber, 10)
 })
 
-function publish(folder) {
+async function publish(folder) {
   const { version, buildNumber: build } = JSON.parse(
     readFileSync(join(folder, "BUILD.json"), "utf8")
   )
   const name = `codevisor-server-${build}.tar.gz`
   const archive = join(FEED_FOLDER, name)
-  execFileSync("tar", ["-C", folder, "-czf", archive, "."])
+  await promisify(execFile)("tar", ["-C", folder, "-czf", archive, "."])
   const archiveURL = `https://updates.codevisor.dev/rehearsal/${name}`
   const manifest = { version, buildNumber: build, targets: { [target]: { archiveURL } } }
   writeFileSync(join(FEED_FOLDER, "server.json"), JSON.stringify(manifest))
