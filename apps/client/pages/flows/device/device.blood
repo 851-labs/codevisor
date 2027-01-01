@@ -155,8 +155,8 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
                 } else {
                     if item.content is .Terminal { leaf.terminal_resource = item.resource.clone() }
                     leaf.title = item.title.clone()
-                    leaf.descriptor = item.content.clone()
-                    leaf.content = client.contents.State.new(item.content)
+                    leaf.descriptor = editor_content(w.root, item.content)
+                    leaf.content = client.contents.State.new(leaf.descriptor)
                 }
             } else if !saved.drafts.contains(p.n) {
                 let _ = tree.close(p)
@@ -253,7 +253,7 @@ fn State.restore(w: client.workspaces.Workspace, record: SavedPage) -> State {
     for item in w.tabs {
         if s.tabs.any({ t => t.leaves.any({ l => l.origin is .Shared(id) && id == item.id.text }) }) { continue }
         if s.index_of(item.id.text) is .Some(_) { return State.new(w) }
-        s.tabs.push(Tab.remote(item))
+        s.tabs.push(Tab.remote(item, w.root))
     }
     if s.tabs.is_empty() { s.placeholder() }
     if record.files is .Some(files) {
@@ -265,6 +265,7 @@ fn State.restore(w: client.workspaces.Workspace, record: SavedPage) -> State {
             let _ = s.change_content(i, j, f.title, file, false)
         }
     }
+    s.upgrade_files()
     s.sort_shared()
     s.selected = s.index_of(record.selected) ?? 0
     if record.windows is .Some(windows) {

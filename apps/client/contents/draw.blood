@@ -35,7 +35,8 @@ pub fn State.draw(
             part.draw(size, p, mut v)
         }
         .Editor(part) => v.scope("editor", { (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut v =>
-            part.draw(size, p, mut v, layout.placement)
+            let heading = if layout.header > 0.0 { title.clone() } else { "" }
+            part.draw(size, p, mut v, layout.placement, heading)
         }
         .Review(part) => v.scope("review", { (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut v =>
             part.draw(keys, size, p, mut v, layout.placement)

@@ -336,3 +336,9 @@ test "a file rename keeps the live cursor and undo stack while it checks the new
     s.on(.Undo, mut c)
     assert s.buffer.to_str() == "abc" && s.carets[0].head == 1
 }
+
+test "split breadcrumbs keep the parent and symbol without repeating the heading" {
+    assert breadcrumb("shipping.js", "shipping.js", .Some("shipping")) == "shipping"
+    assert breadcrumb("src/shipping.js", "shipping.js", .None) == "src"
+    assert breadcrumb("src/shipping.js", "", .None) == "src/shipping.js"
+}

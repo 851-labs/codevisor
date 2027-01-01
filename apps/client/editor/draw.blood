@@ -18,8 +18,18 @@ priv fn State.status(s: State) -> str {
         .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk", .Inspecting(_, _) => "On the machine"
     }
 }
+fn breadcrumb(path: str, heading: str, symbol: Option<str>) -> str {
+    let label = if path == heading { "" } else { path.strip_suffix("/$heading") ?? path.clone() }
+    if symbol is .Some(name) {
+        if !label.is_empty() { label.push("    ›    ") }
+        label.push(name)
+    }
+    label
+}
+
 pub fn State.draw(
     s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, placement: client.workspaces.PaneBar = .Pane
+    heading: str = ""
 ) {
     v.col("document", ui.Box { h: .Fill }) { mut v =>
         match s.sync {
@@ -36,13 +46,14 @@ pub fn State.draw(
             .Removed | .Vanished | .Restoring | .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_)
             | .Offline | .Conflict(_)
             | .ReadOnly | .Inspecting(_, _) | .CheckDisk(_) | .Checking(_, _) => {
-                s.draw_document(size, placement, p, mut v)
+                s.draw_document(size, placement, heading, p, mut v)
             }
         }
     }
 }
 priv fn State.draw_document(
-    s: State, size: ui.Size, placement: client.workspaces.PaneBar, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, size: ui.Size, placement: client.workspaces.PaneBar, heading: str
+    p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_S, align: .Center, pad }
@@ -83,11 +94,12 @@ priv fn State.draw_document(
                 kit.draw_icon(mut v, "kind", symbol, kit.IconStyle { x: 9.0, pt: 13.0, color: p.secondary }, p)
                 v.end(move icon)
                 let row = s.buffer.line_of(s.carets[0].head)
-                let path = s.path.clone()
-                if s.colors.nearby_symbol(s.buffer, row) is .Some(name) { path.push("    ›    $name") }
+                let path = breadcrumb(s.path, heading, s.colors.nearby_symbol(s.buffer, row))
                 let state = s.status()
                 let room = std.num.max(48.0, size.w - 152.0 - v.measure_text(state, p.font(.Body)))
-                v.text("path", kit.truncate(mut v, path, p.font(.Body), room, .Middle), v.style(look))
+                if !path.is_empty() {
+                    v.text("path", kit.truncate(mut v, path, p.font(.Body), room, .Middle), v.style(look))
+                }
                 if !state.is_empty() { v.text("state", state, v.style(look)) }
                 if placement is .Pane { s.controls(p, mut v) }
             }

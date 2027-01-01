@@ -13,5 +13,6 @@ pub fn State.restored(saved: client.workspaces.ReviewSettings) -> State {
         .Unstaged => .Unstaged, .LastTurn => .LastTurn
     }
     let viewed = [Revision { path: r.path.clone(), fingerprint: r.fingerprint.clone() } for r in saved.viewed]
-    State { mode, base: saved.base.clone(), viewed }
+    let folded = [r.path.clone() for r in viewed]
+    State { mode, base: saved.base.clone(), viewed, folded }
 }

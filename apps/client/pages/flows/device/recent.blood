@@ -21,3 +21,41 @@ fn RecentFiles.record(mut r: RecentFiles, file: str) -> bool {
     r.paths = move next
     true
 }
+
+/// The editor, tree and recent files share checkout-relative names. Swift opens the machine path verbatim.
+fn machine_file(root: Option<str>, path: str) -> str {
+    let base = root ?? return path.clone()
+    if base.is_empty() || path.ends_with("/") || path.contains(":") || path.contains("\\") { return path.clone() }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return path.clone() }
+    }
+    let folder = base.replace("\\", "/")
+    let file = if folder.ends_with("/") { "${folder}${path}" } else { "$folder/$path" }
+    if base.contains("\\") { file.replace("/", "\\") } else { move file }
+}
+
+fn editor_content(root: Option<str>, content: client.workspaces.TabContent) -> client.workspaces.TabContent {
+    if content is .File { path } && root is .Some(base) && !base.is_empty() {
+        let folder = base.replace("\\", "/")
+        let prefix = if folder.ends_with("/") { folder.clone() } else { "$folder/" }
+        let file = path.replace("\\", "/").strip_prefix(prefix) ?? return content.clone()
+        if !file.is_empty() && !file.ends_with("/") {
+            return .File { path: file.clone() }
+        }
+    }
+    content.clone()
+}
+
+fn State.upgrade_files(mut s: State) {
+    for item in s.remote {
+        let .File { path } = item.content else { continue }
+        if s.edits.file_pending(item.id.text) { continue }
+        let file = machine_file(s.recent_files.root, path)
+        if file == path { continue }
+        let (i, j) = s.locate(item.id.text) ?? continue
+        let leaf = s.tabs[i].leaves[j]
+        if leaf.origin is .Shared(_) && leaf.descriptor == item.content {
+            s.edits.queue(item.id.text, .File(item.title.clone(), move file))
+        }
+    }
+}

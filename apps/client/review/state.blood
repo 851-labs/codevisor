@@ -155,7 +155,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Toggle(i) => if i < s.files.len() { s.open(s.files[i].start, mut cmds) }
         .Mark(i) => if s.load is .Ready(files, _, _) && i < files.len() {
             let r = revision(files[i])
-            if s.viewed.contains(r) { s.viewed.retain { v => v != r } } else { s.viewed.push(r) }
+            let marking = !s.viewed.contains(r)
+            let toggle = marking != s.folded.contains(r.path)
+            if marking { s.viewed.push(r) } else { s.viewed.retain { v => v != r } }
+            if toggle { s.open(s.files[i].start, mut cmds) }
+            let next = if marking && i + 1 < s.files.len() { i + 1 } else { i }
+            s.select(s.files[next].start, mut cmds)
         }
         .Poll(id) => s.wake(id)
         .Started(id) => if s.load is .Waiting {
@@ -191,6 +196,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.revealed.retain { g => files.any({ f =>
                         f.path == g.file.path && f.fingerprint == g.file.fingerprint
                     }) }
+                    for r in s.viewed {
+                        if !files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) {
+                            s.folded.retain { path => path != r.path }
+                        }
+                    }
                     s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
                     .Ready(files, coverage, move watch)
                 }
