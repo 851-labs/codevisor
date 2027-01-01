@@ -1,0 +1,132 @@
+namespace server.terminals
+
+@derive(Copy, Eq) enum TreeStop { NotAsked, Stopping, Stopped, Failed }
+
+@derive(Copy) enum Observer { Worker, Poll { due: u64 } }
+
+enum ShellPhase {
+    Running { tree: TreeStop, observer: Observer },
+    OutputEnded { tree: TreeStop, observer: Observer },
+    Draining { code: i64, until: u64, tree: TreeStop },
+    EndingReader { code: i64, tree: TreeStop },
+    Exited { code: i64, tree: TreeStop },
+}
+
+fn ShellPhase.tree_stop(phase: ShellPhase) -> TreeStop {
+    match phase {
+        .Running { tree, .. } | .OutputEnded { tree, .. } | .Draining { tree, .. } | .EndingReader { tree, .. } | .Exited { tree, .. } => tree,
+    }
+}
+
+fn ShellPhase.track(mut phase: ShellPhase, tree: TreeStop) {
+    phase = match phase {
+        .Running { observer, .. } => .Running { tree, observer },
+        .OutputEnded { observer, .. } => .OutputEnded { tree, observer },
+        .Draining { code, until, .. } => .Draining { code, until, tree },
+        .EndingReader { code, .. } => .EndingReader { code, tree },
+        .Exited { code, .. } => .Exited { code, tree },
+    }
+}
+
+fn ShellPhase.begin_stop(mut phase: ShellPhase) -> bool {
+    match phase.tree_stop() {
+        .Stopping | .Stopped => false,
+        .NotAsked | .Failed => {
+            phase.track(.Stopping)
+            true
+        },
+    }
+}
+
+fn ShellPhase.end_output(mut phase: ShellPhase) {
+    phase = match phase {
+        .Running { tree, observer } => .OutputEnded { tree, observer },
+        .Draining { code, tree, .. } | .EndingReader { code, tree } => .Exited { code, tree },
+        .OutputEnded { .. } | .Exited { .. } => return,
+    }
+}
+
+fn ShellPhase.exited(mut phase: ShellPhase, code: i64, until: u64) {
+    phase = match phase {
+        .Running { tree, .. } => .Draining { code, until, tree },
+        .OutputEnded { tree, .. } => .Exited { code, tree },
+        .Draining { .. } | .EndingReader { .. } | .Exited { .. } => return,
+    }
+}
+
+fn ShellPhase.has_exited(phase: ShellPhase) -> bool {
+    match phase {
+        .Running { .. } | .OutputEnded { .. } => false,
+        .Draining { .. } | .EndingReader { .. } | .Exited { .. } => true,
+    }
+}
+
+fn ShellPhase.end_reader(mut phase: ShellPhase, now: u64) -> bool {
+    let .Draining { code, until, tree } = phase else { return false }
+    if now < until { return false }
+    phase = .EndingReader { code, tree }
+    true
+}
+
+fn ShellPhase.final_code(phase: ShellPhase) -> Option<i64> {
+    let .Exited { code, tree } = phase else { return .None }
+    match tree {
+        .NotAsked | .Stopping => .None,
+        .Stopped | .Failed => .Some(code),
+    }
+}
+
+test "the exit deadline sends one reader stop and keeps the first code" {
+    let phase = ShellPhase.Running { tree: .NotAsked, observer: .Worker }
+    phase.exited(7, 100)
+    assert phase.begin_stop()
+    assert !phase.end_reader(99)
+    assert phase.end_reader(100)
+    assert !phase.end_reader(101)
+    phase.exited(9, 200)
+    phase.end_output()
+    assert phase.final_code() is .None
+    phase.track(.Stopped)
+    assert phase.final_code() == .Some(7)
+}
+
+test "output can end first and a failed stop can be retried before retirement" {
+    let phase = ShellPhase.Running { tree: .NotAsked, observer: .Worker }
+    phase.end_output()
+    assert !phase.has_exited()
+    assert phase.begin_stop()
+    assert !phase.begin_stop()
+    phase.track(.Failed)
+    assert phase.begin_stop()
+    phase.track(.Stopped)
+    phase.exited(3, 100)
+    assert !phase.end_reader(100)
+    assert phase.final_code() == .Some(3)
+}
+
+fn ShellPhase.observe(mut phase: ShellPhase, observer: Observer) {
+    phase = match phase {
+        .Running { tree, .. } => .Running { tree, observer },
+        .OutputEnded { tree, .. } => .OutputEnded { tree, observer },
+        .Draining { .. } | .EndingReader { .. } | .Exited { .. } => return,
+    }
+}
+
+fn ShellPhase.due(phase: ShellPhase) -> Option<u64> {
+    match phase {
+        .Running { observer, .. } | .OutputEnded { observer, .. } => match observer {
+            .Poll { due } => .Some(due),
+            .Worker => .None,
+        },
+        .Draining { until, .. } => .Some(until),
+        .EndingReader { .. } | .Exited { .. } => .None,
+    }
+}
+
+test "fallback polling survives output closure and ends on exit" {
+    let phase = ShellPhase.Running { tree: .NotAsked, observer: .Poll { due: 10 } }
+    phase.end_output()
+    assert phase.due() == .Some(10)
+    phase.exited(5, 20)
+    assert phase.due() is .None
+}
