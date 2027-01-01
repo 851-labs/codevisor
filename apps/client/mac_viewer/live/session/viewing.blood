@@ -1,0 +1,53 @@
+namespace client.mac_viewer.live
+
+enum Exit { Retry, Leave(Option<Job>) }
+struct Viewing {
+    display: str, volume: u8 = 100
+    connection: client.desktops.Connection = .Off
+}
+
+fn Viewing.end(mut v: Viewing, reason: client.desktops.Failure, now: u64) {
+    if reason is .NetworkBlocked | .CantReach | .NoVideo {
+        let _ = v.connection.on(.Dropped(reason.clone()), now)
+    } else {
+        let _ = v.connection.on(.Refused(reason.clone()), now)
+    }
+}
+
+fn Viewing.watch(mut v: Viewing, line: worker.WorkerEnd<Job, Output>, move stream: Stream) -> Exit needs {
+    api.Transport, worker.Wake, std.sys.Random, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
+} {
+    defer Stream.close(move stream)
+    if v.volume != 100 { stream.sound(v.volume) }
+    loop {
+        let next = stream.next()
+        for update in move stream.take_updates() {
+            if update is .Displays { current, .. } { v.display = current.clone() }
+            line.post(.Update(move update))
+        }
+        if move next is .Some(.Desktop(event)) {
+            if event is .Connection(.Failed(why)) {
+                v.end(why, worker.now_ms())
+                line.post(.Desktop(.Connection(v.connection.clone())))
+                if v.connection is .Reconnecting { .. } { return .Retry }
+                return .Leave(.Some(.Send(.Close)))
+            }
+            if event is .Connection(state) { v.connection = state.clone() }
+            if event is .Picture { .. } {
+                line.post_latest(.Desktop(move event), { e => e is .Desktop(.Picture { .. }) })
+            } else { line.post(.Desktop(move event)) }
+        }
+        match move line.next_within(1) {
+            .Closed => return .Leave(.None)
+            .TimedOut => {}
+            .Job(.Open(next, target)) => return .Leave(.Some(.Open(move next, move target)))
+            .Job(.Send(.Close)) => {
+                line.post(.Desktop(.Connection(.Off)))
+                return .Leave(.Some(.Send(.Close)))
+            }
+            .Job(.Send(input)) => if v.connection is .Live { .. } { stream.send(input) }
+            .Job(.Choose(id)) => if v.connection is .Live { .. } { stream.choose(id) }
+            .Job(.Sound(volume)) => { v.volume = volume; stream.sound(volume) }
+        }
+    }
+}

@@ -2,7 +2,7 @@ namespace client.desktop
 
 pub enum Msg {
     Mac(client.mac_viewer.controls.Msg), Toast(kit.ToastMsg)
-    Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details
+    StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
 }
@@ -71,7 +71,16 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Clipboard(text) => if s.transport is .Vnc { s.clipboard = .Some(move text) }
         .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }
         .Toast(m) => { let _ = s.toasts.on(m, mut c) { m => .Toast(m) } }
+        .StillConnecting(began) => if s.connection is .Connecting { since_ms, .. } && since_ms == began {
+            s.toasts.show(kit.Toast { text: "Still connecting…" }, mut c) { m => .Toast(m) }
+        }
         .Connection(state) => {
+            if s.connection is .Off && !(state is .Off) { return }
+            if state is .Connecting { since_ms, .. } {
+                c.after(std.time.millis(4000), .StillConnecting(since_ms))
+            }
+            if state is .Reconnecting { .. } { s.timing = Timing {} }
+
             if !state.accepts_input() {
                 s.pointer = .Away
                 s.modifiers = ui.Mods {}
@@ -80,6 +89,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.connection = move state
         }
         .Picture(image, number) => {
+            if s.connection is .Off | .Failed(_) | .Reconnecting { .. } { return }
             s.picture = .Some(image)
             s.timing.upload(number)
         }

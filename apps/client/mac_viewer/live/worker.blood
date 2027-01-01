@@ -57,27 +57,33 @@ priv fn follow(line: worker.WorkerEnd<Job, Output>, machine: client.workspaces.M
     client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
     screen_media.channel.Native, screen_media.decode.Native
 } {
-    line.post(.Desktop(.Connection(.Connecting { stage: .ReachingHost, since_ms: worker.now_ms() })))
-    let stream = Stream.open(machine, display)
-    defer Stream.close(move stream)
+    let .Ok(uuid) = try std.Uuid.v4() else {
+        line.post(.Desktop(.Connection(.Failed(.UnsupportedOnThisDevice))))
+        return .Some(.Send(.Close))
+    }
+    let id = std.Uuid.text(uuid)
+    let active = Viewing { display: display.clone() }
+    let _ = active.connection.on(.Open, worker.now_ms())
+    line.post(.Desktop(.Connection(active.connection.clone())))
     loop {
-        let next = stream.next()
-        for update in move stream.take_updates() { line.post(.Update(move update)) }
-        if move next is .Some(.Desktop(event)) {
-            let terminal = event is .Connection(.Failed(_))
-            if event is .Picture { .. } {
-                line.post_latest(.Desktop(move event), { e => e is .Desktop(.Picture { .. }) })
-            } else { line.post(.Desktop(move event)) }
-            if terminal { return .Some(.Send(.Close)) }
+        let stream = Stream.start(machine, active.display, id, active.connection) { stage =>
+            if active.connection is .Connecting { .. } {
+                let progress = client.desktops.Connection.Connecting { stage, since_ms: worker.now_ms() }
+                line.post(.Desktop(.Connection(move progress)))
+            }
         }
-        match move line.next_within(1) {
-            .Closed => return .None
-            .TimedOut => {}
-            .Job(.Open(next, target)) => return .Some(.Open(move next, move target))
-            .Job(.Send(.Close)) => { line.post(.Desktop(.Connection(.Off))); return .Some(.Send(.Close)) }
-            .Job(.Send(input)) => stream.send(input)
-            .Job(.Choose(id)) => stream.choose(id)
-            .Job(.Sound(volume)) => stream.sound(volume)
+        let exit = active.watch(line, move stream)
+        if move exit is .Leave(next) { return move next }
+        let .Reconnecting { retry_at_ms, .. } = active.connection else { return .Some(.Send(.Close)) }
+        loop {
+            let now = worker.now_ms()
+            if now >= retry_at_ms { break }
+            match move line.next_within(retry_at_ms - now) {
+                .Closed => return .None
+                .Job(.Send(.Close)) => { line.post(.Desktop(.Connection(.Off))); return .Some(.Send(.Close)) }
+                .Job(.Open(next, target)) => return .Some(.Open(move next, move target))
+                .TimedOut | .Job(_) => {}
+            }
         }
     }
 }

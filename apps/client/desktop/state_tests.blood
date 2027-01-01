@@ -103,3 +103,12 @@ test "the Mac clipboard only sends on explicit request while control is granted"
     send(mut s, .Send)
     assert s.take_requests().is_empty()
 }
+
+test "Cancel ignores a late grant and picture from the closing session" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native("wide"))
+    send(mut s, .Stop)
+    send(mut s, .Connection(.Live { since_ms: 10, control: .Granted, tries: 0 }))
+    let image = ui.ImageId.external(ui.ExternalSlot { raw: 41 })
+    send(mut s, .Picture(kit.video.Surface { image, width: 800, height: 600 }, 1))
+    assert s.connection is .Off && s.picture is .None
+}

@@ -23,8 +23,17 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 .Off => kit.button(mut v, "open", "Connect", button, p, .Connect)
                 .Connecting { .. } | .Reconnecting { .. } => {
                     kit.spinner(mut v, "progress", "Connecting to desktop", 16.0, p)
-                    let status = if s.connection is .Reconnecting { .. } { "Reconnecting…" } else { "Connecting…" }
+                    let status = match s.connection {
+                        .Reconnecting { tries, .. } => "Reconnecting… (attempt $tries)"
+                        .Connecting { stage: .StartingHost, .. } => "Starting screen sharing…"
+                        .Connecting { stage: .ConnectingMedia, .. } => "Connecting to video…"
+                        .Connecting { stage: .WaitingForVideo, .. } => "Waiting for video…"
+                        .Connecting { stage: .Handshake, .. } => "Negotiating…"
+                        .Connecting { stage: .ReachingHost, .. } => "Connecting…"
+                        .Live { .. } | .Off | .Failed(_) => ""
+                    }
                     v.text("status", status, label)
+                    kit.button(mut v, "cancel", "Cancel", button, p, .Stop)
                 }
                 .Failed(reason) => {
                     let takeover = reason is .TakenOver(_) | .InUse(_)

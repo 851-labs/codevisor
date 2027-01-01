@@ -69,6 +69,7 @@ fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: 
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Offer {
     host_key: str, nonce: str, viewer_id: str, display_id: str
+    intent: str = "open"
     @std.Json(omit_empty: true) video_decoders: Option<Decoders>
 }
 
@@ -88,7 +89,8 @@ fn Owner.stop(o: Owner) needs { api.Transport } {
     if o.session is .Some(_) { let _ = o.ask("stop", .None) }
 }
 
-fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
+fn Owner.start(mut o: Owner, handle: u64, intent: str, progress: client.desktops.Stage -> ())
+    -> Option<client.desktops.Failure>
     needs { api.Transport, screen_media.channel.Native, screen_media.decode.Native } {
     let data = screen_media.channel.call(handle, 1, []) ?? return .Some(.UnsupportedOnThisDevice)
     let app = api.Json { text: std.text.from_utf8_lossy(data) }
@@ -100,13 +102,14 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
         o.initial.read(host)
     }
     let offer_codecs = (host.abilities ?? []).contains("video-codecs")
+    progress(.StartingHost)
     let available = decoders()
     if available.refusal(offer_codecs) is .Some(reason) { return .Some(reason.clone()) }
     for _ in 0..3 {
         let c = host.challenge ?? return .Some(.UpdateNeeded)
         let offer = Offer {
             host_key: c.host_key, nonce: c.nonce, viewer_id: o.id.clone(), display_id: o.display.clone()
-            video_decoders: if offer_codecs { .Some(available.clone()) } else { .None }
+            intent: intent.clone(), video_decoders: if offer_codecs { .Some(available.clone()) } else { .None }
         }
         let input = std.bytes.of_str(std.json.encode(offer))
         let bytes = screen_media.channel.call(handle, 2, input) ?? return .Some(.UpdateNeeded)
@@ -115,10 +118,11 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
         if host.reason == .Some("proof-rejected") { continue }
         o.session = host.session.clone()
         if host.version != 1 || host.status != "connecting" { return .Some(host.failure()) }
-    for d in host.displays { if d.id == o.display { o.title = d.name.clone() } }
+        for d in host.displays { if d.id == o.display { o.title = d.name.clone() } }
         if target(o.display) is .None { o.initial.read(host) }
         let selected = available.agreed(host.video_codec, offer_codecs) ?? return .Some(.UpdateNeeded)
         o.codec = selected
+        progress(.ConnectingMedia)
         let grant = host.media ?? return .Some(.NetworkBlocked)
         if screen_media.channel.call(handle, 3, std.bytes.of_str(std.json.encode(grant))) is .None {
             return .Some(.NetworkBlocked)
