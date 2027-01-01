@@ -19,7 +19,7 @@ fn State.preview_file(mut s: State, id: u64) -> Option<Out> {
         let item: client.chats.PreviewFile = match f.stage {
             .Ready(at, file) if s.host is .Connected(_) && at == host => .Stored(file.clone())
             .Ready(_, _) | .Elsewhere(_, _) | .Held | .Unreadable(_) => continue
-            .Local | .Sending(_, _) | .Failed(_, _) => {
+            .Local | .Sending { .. } | .Failed(_, _) => {
                 let path = f.source.strip_prefix("file:") ?? continue
                 if path.is_empty() { continue }
                 .Local { path, name: f.name.clone() }

@@ -194,7 +194,7 @@ pub fn State.initial_selection(mut s: State, selection: client.models.Selection)
     s.composer.initial_selection(selection)
 }
 pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs {
-    client.uploads.Uploads
+    client.uploads.Uploads, client.media.Library
 } {
     let m = s.composer.ask_upload(machine) ?? return .None
     .Some(.Composer(move m))

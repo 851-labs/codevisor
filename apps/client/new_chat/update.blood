@@ -11,7 +11,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
     if s.installing() && m is .Machine(_) | .Project(_) | .Location(_) | .Setup { return .None }
-    if s.first.is_some() && m is .Compose(.Model(_) | .Uploaded(_)) {
+    if s.first.is_some() && m is .Compose(.Model(_) | .Uploaded(_) | .FileNews(.Picture(_))) {
         if move m is .Compose(reply) { return s.on_follow_up(move reply, mut c) }
         return .None
     }
@@ -85,7 +85,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.choices[i].save = .Saving(id, before, to)
         }
         .Compose(m) => if s.progress is .Editing
-            || s.progress is .Preparing(_) && m is .Model(_) | .DraftStarted(_, _) {
+            || s.progress is .Preparing(_) && m is .Model(_) | .DraftStarted(_, _) | .FileNews(_) {
             if m is .DraftStarted(_, _) { s.lookup = .Pending }
             if m is .Model(e) && s.accepts(e) { s.lookup = .Answered }
             let available = s.availability(known)

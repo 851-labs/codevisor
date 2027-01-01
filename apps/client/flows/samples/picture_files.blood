@@ -1,0 +1,10 @@
+/// What the pictures drop on a composer.
+namespace client
+
+/// A file of the samples as somebody drops it. `width` is 0 for one that isn't a picture.
+fn art(name: str, width: u32, height: u32) -> ui.Parcel {
+    ui.Parcel {
+        kind: if width > 0 { .Image } else { .Other }, source: "file:apps/client/samples/art/$name", name: name.clone()
+        bytes: 9000, width, height
+    }
+}

@@ -428,7 +428,7 @@ test "only expanding full output fetches pages and closing the parent releases t
 }
 
 test "pasted files block Return until the current machine has them and can be sent without text" {
-    provide { client.samples.Chats, client.samples.Uploads } {
+    provide { client.samples.Chats, client.samples.Uploads, client.samples.Media } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.click("Message")
         let origin = client.workspaces.MachineId { text: "first" }
@@ -443,17 +443,17 @@ test "pasted files block Return until the current machine has them and can be se
         let .Some(first_msg) = d.page.state.ask_upload(first) else { assert false; return }
         d.send_msg(first_msg)
         assert d.page.state.ask_upload(first) is .None
-        let .Some(second_msg) = d.page.state.ask_upload(second) else { assert false; return }
-        d.send_msg(second_msg)
-        let .Some(send) = d.page.state.ask_upload(second) else { assert false; return }
-        d.send_msg(send)
-        let events = client.uploads.Uploads.take_events()
-        assert events.len() == 2 && !d.page.state.accepts_upload(events[0])
-        d.send_msg(.Composer(.Uploaded(events[0].clone())))
+        // The machine, then the end of the upload to the first one, and the upload to this one.
+        for _ in 0..3 {
+            let .Some(next) = d.page.state.ask_upload(second) else { assert false; return }
+            d.send_msg(next)
+        }
+        assert client.samples.SampleUploads.take_stopped().len() == 1
         d.key(.Enter)
         assert d.page.state.asks.is_empty()
-        assert d.page.state.accepts_upload(events[1])
-        d.send_msg(.Composer(.Uploaded(events[1].clone())))
+        let events = client.uploads.Uploads.take_events()
+        assert events.len() == 1 && d.page.state.accepts_upload(events[0])
+        d.send_msg(.Composer(.Uploaded(events[0].clone())))
         d.key(.Enter)
         assert d.page.state.asks[0] is .Send { text, attachments, .. }
             && text.is_empty() && attachments.len() == 1 && attachments[0].file_id.starts_with("file-2")
@@ -483,7 +483,7 @@ test "a refused file stays at the field and retry does not disturb the next draf
 }
 
 test "upload failure blocks text submission, removal ignores the late retry and keeps text" {
-    provide { client.samples.Chats, client.samples.Uploads } {
+    provide { client.samples.Chats, client.samples.Uploads, client.samples.Media } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.click("Message")
         d.type_text("words")
@@ -501,12 +501,56 @@ test "upload failure blocks text submission, removal ignores the late retry and 
         d.advance_ms(600)
         d.key(.Enter)
         assert d.page.state.asks.is_empty()
-        d.click("Retry Upload")
+        assert d.says("“example.txt” couldn’t be uploaded. Missing file")
+        d.click("Attachment example.txt, not uploaded. Retry Upload")
         let .Some(retry) = d.page.state.ask_upload(machine) else { assert false; return }
         d.send_msg(retry)
         let events = client.uploads.Uploads.take_events()
         d.click("Remove example.txt")
         assert !d.page.state.accepts_upload(events[0])
         assert d.page.state.composer.text() == "words"
+    }
+}
+
+priv fn ask(mut d: kit.testing.TestWindow<Page, Msg>, machine: client.workspaces.MachineId) needs {
+    client.uploads.Uploads, client.media.Library
+} {
+    while d.page.state.ask_upload(machine) is .Some(m) { d.send_msg(m) }
+    for e in move client.uploads.Uploads.take_events() { d.send_msg(.Composer(.Uploaded(move e))) }
+    for e in move client.media.Library.take_events() {
+        if d.page.state.expects_image(e.id) { d.send_msg(.Image(move e)) }
+    }
+}
+priv fn art(name: str, width: u32, height: u32) -> ui.Parcel {
+    ui.Parcel {
+        kind: if width > 0 { .Image } else { .Other }, source: "file:apps/client/samples/art/$name", name: name.clone()
+        bytes: 9000, width, height
+    }
+}
+test "files stand in a row with their pictures, say how far they are, and Delete takes one out" {
+    provide { client.samples.Chats, client.samples.Uploads, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let machine = client.workspaces.MachineId { text: "first" }
+        ask(mut d, machine)
+        let film = "${client.samples.UNANSWERED}.mp4"
+        d.send_msg(.Composer(.File(.Dropped([
+            art("tones.png", 720, 450), art(film, 0, 0), art("a.txt", 0, 0)
+        ]))))
+        assert d.shows("Attachment tones.png, uploading")
+        for _ in 0..3 { ask(mut d, machine) }
+        d.advance_ms(600)
+        assert d.shows("Attachment tones.png") && d.shows("Attachment a.txt")
+        assert d.shows("Attachment $film, 42% uploaded")
+        let (picture, chip) = (d.rect_of("Attachment tones.png"), d.rect_of("Attachment a.txt"))
+        assert picture.w == 96.0 && picture.h == 96.0 && chip.h == 56.0 && chip.x == picture.x + 212.0
+        d.key(.Enter)
+        assert d.page.state.asks.is_empty()
+        assert d.tab_to("Attachment $film")
+        d.key(.Delete)
+        ask(mut d, machine)
+        d.advance_ms(600)
+        assert !d.shows("Attachment $film, 42% uploaded") && client.samples.SampleUploads.take_stopped().len() == 1
+        d.key(.Enter)
+        assert d.page.state.asks[0] is .Send { attachments, .. } && attachments.len() == 2
     }
 }

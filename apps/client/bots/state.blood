@@ -303,7 +303,9 @@ pub fn State.reopen(mut s: State, id: str, known: client.workspaces.Snapshot, no
     s.changed()
 }
 
-pub fn State.ask_composer(s: State) -> Option<Msg> needs { client.uploads.Uploads, client.answers.Answers } {
+pub fn State.ask_composer(s: State) -> Option<Msg> needs {
+    client.uploads.Uploads, client.media.Library, client.answers.Answers
+} {
     let (key, m) = s.pages.ask_composer()?
     .Some(.Talk(move key, move m))
 }

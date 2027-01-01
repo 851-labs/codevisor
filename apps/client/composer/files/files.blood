@@ -6,13 +6,15 @@ struct File {
     name: str
     source: str
     image: Option<ui.Size>
+    look: Look
     stage: Upload
 }
 enum Upload {
     Held
     Unreadable(str)
     Local
-    Sending(client.workspaces.MachineId, core.RequestId)
+    /// `sent` of its `of` bytes have left.
+    Sending { at: client.workspaces.MachineId, id: core.RequestId, sent: u64 = 0, of: u64 = 0 }
     Failed(client.workspaces.MachineId, str)
     Elsewhere(client.workspaces.MachineId, client.chats.Attachment)
     Ready(client.workspaces.MachineId, client.chats.Attachment)
@@ -21,9 +23,29 @@ enum Upload {
 enum UploadHost { Detached, Connected(client.workspaces.MachineId) }
 pub enum FileMsg {
     Connect(client.workspaces.MachineId)
-    Open, Photos, Choose, Chosen, Next, Previous, Preview(u64), Details(u64)
+    Open, Photos, Choose, Chosen, Preview(u64), Details(u64)
     Dropped(Vec<ui.Parcel>), Saved(u64, Option<str>), Retry(u64), Remove(u64)
     Started(u64, client.workspaces.MachineId, core.RequestId)
+}
+/// What happens around the files by itself. The person changes nothing with it.
+pub enum FileNews {
+    /// The picture of a file was asked for, and came.
+    Looking(u64, core.RequestId), Picture(client.media.Event)
+    /// The last file comes into sight, by its place.
+    Reveal(u64, ui.Id)
+    /// Uploads that nobody wants any more were stopped.
+    Stopped
+}
+fn State.file_news(mut s: State, move m: FileNews, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Looking(file, id) => s.looking(file, id)
+        .Picture(e) => s.take_picture(e)
+        .Reveal(id, at) => {
+            s.revealed = id
+            cmds.scroll(at, .Reveal, true)
+        }
+        .Stopped => s.unwanted.clear()
+    }
 }
 
 fn State.attach(mut s: State, items: Vec<ui.Parcel>, mut cmds: ui.Cmds<Msg>) {
@@ -38,11 +60,11 @@ fn State.attach(mut s: State, items: Vec<ui.Parcel>, mut cmds: ui.Cmds<Msg>) {
             _ => .Unreadable("Can’t read this file")
         }
         let name = if item.name.is_empty() { "Image.png" } else { item.name.clone() }
-        s.file_index = s.files.len()
         let image: Option<ui.Size> = if item.kind is .Image {
             .Some(ui.Size { w: item.width.to_f32(), h: item.height.to_f32() })
         } else { .None }
-        s.files.push(File { id: s.serial, name, source: item.source.clone(), image, stage })
+        let look: Look = if stage is .Unreadable(_) { .Name } else { look_at(name, item.source, image) }
+        s.files.push(File { id: s.serial, name, source: item.source.clone(), image, look: move look, stage })
         s.recall = .Writing
     }
     if !s.field.is_none() { cmds.focus(s.field) }
@@ -52,13 +74,14 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .Connect(machine) => {
             s.host = .Connected(machine.clone())
+            for f in s.files { if f.stage is .Sending { at, id, .. } && at != machine { s.unwanted.push(id) } }
             for f in mut s.files {
                 match f.stage {
                     .Elsewhere(at, file) => if at == machine { f.stage = .Ready(at.clone(), file.clone()) }
                     .Ready(at, file) => if at != machine {
                         f.stage = if f.source.starts_with("file:") { .Local } else { .Elsewhere(at.clone(), file.clone()) }
                     }
-                    .Sending(at, _) | .Failed(at, _) => if at != machine {
+                    .Sending { at, .. } | .Failed(at, _) => if at != machine {
                         f.stage = if f.source.starts_with("file:") { .Local }
                             else { .Unreadable("Choose this file again on the new machine.") }
                     }
@@ -76,10 +99,6 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
             message: "Attach photos", types: ["png", "jpg", "jpeg", "webp", "gif", "heic"], many: true
         }, .File(.Chosen))
         .Preview(_) => {}
-        .Previous => if !s.files.is_empty() {
-            s.file_index = if s.file_index == 0 { s.files.len() - 1 } else { s.file_index - 1 }
-        }
-        .Next => if !s.files.is_empty() { s.file_index = (s.file_index + 1) % s.files.len() }
         .Details(id) => if s.files.find_index({ f => f.id == id }) is .Some(i) {
             let f = s.files[i]
             let menu = ui.Menu.new<Msg>()
@@ -92,9 +111,9 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
                 .Failed(_, why) => { menu.header(why); menu.item("Retry Upload", .File(.Retry(id))) }
                 .Elsewhere(_, _) => menu.header("Switch back to the original machine or choose this file again.")
                 .Unreadable(why) => menu.header(why)
-                .Held | .Local | .Sending(_, _) => menu.header("Uploading…")
+                .Held | .Local | .Sending { .. } => menu.header("Uploading…")
             }
-            if f.stage is .Local | .Sending(_, _) | .Failed(_, _) && f.source.starts_with("file:") {
+            if f.stage is .Local | .Sending { .. } | .Failed(_, _) && f.source.starts_with("file:") {
                 menu.item("Preview", .File(.Preview(id)))
             }
             menu.item("Remove", .File(.Remove(id)))
@@ -112,33 +131,44 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
                 cmds.save_parcel(f.source, to)
                 cmds.release_parcel(f.source)
                 f.source = "file:$to"
+                f.look = look_at(f.name, f.source, f.image)
                 f.stage = .Local
             } else { f.stage = .Unreadable("No local storage for this image") }
         }
         .Started(id, machine, request) => for f in mut s.files {
-            if f.id == id { f.stage = .Sending(machine.clone(), request) }
+            if f.id == id { f.stage = .Sending { at: machine.clone(), id: request } }
         }
         .Retry(id) => for f in mut s.files {
             if f.id == id && f.stage is .Failed(_, _) { f.stage = .Local }
         }
         .Remove(id) => if s.files.find_index({ f => f.id == id }) is .Some(i) {
+            if s.files[i].stage is .Sending { id, .. } { s.unwanted.push(id) }
             cmds.release_parcel(s.files[i].source)
             let _ = s.files.try_remove(i)
-            s.file_index = std.num.min(s.file_index, s.files.len().saturating_sub(1))
+            if !s.field.is_none() { cmds.focus(s.field) }
         }
     }
 }
 
+/// What the files want that needs no machine.
+pub fn State.ask_files(s: State) -> Option<Msg> needs { client.uploads.Uploads, client.media.Library } {
+    if !s.unwanted.is_empty() {
+        for id in s.unwanted { client.uploads.Uploads.stop(id) }
+        return .Some(.FileNews(.Stopped))
+    }
+    s.ask_look()
+}
 pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs {
-    client.uploads.Uploads
+    client.uploads.Uploads, client.media.Library
 } {
+    if move s.ask_files() is .Some(m) { return .Some(move m) }
     if !(s.host is .Connected(at) && at == machine) { return .Some(.File(.Connect(machine.clone()))) }
     for f in s.files {
         match f.stage {
             .Elsewhere(_, _) | .Unreadable(_) => continue
             .Held => return .Some(.File(.Saved(f.id, client.uploads.Uploads.paste_path())))
             .Local => {}
-            .Sending(at, _) | .Ready(at, _) | .Failed(at, _) => if at == machine { continue }
+            .Sending { at, .. } | .Ready(at, _) | .Failed(at, _) => if at == machine { continue }
         }
         if !f.source.starts_with("file:") { continue }
         let request = client.uploads.Uploads.start(machine, f.source[5..].clone(), f.name.clone())
@@ -148,15 +178,15 @@ pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Optio
 }
 
 pub fn State.accepts_upload(s: State, e: client.uploads.Event) -> bool {
-    s.files.any({ f => f.stage is .Sending(_, id) && e.id == id })
+    s.files.any({ f => f.stage is .Sending { id, .. } && e.id == id })
 }
 fn State.uploaded(mut s: State, e: client.uploads.Event) {
     for f in mut s.files {
-        if f.stage is .Sending(at, id) && id == e.id {
-            let .Done(result) = e.news else { continue }
-            f.stage = match result {
-                .Ok(file) => .Ready(at.clone(), file.clone())
-                .Err(why) => .Failed(at.clone(), why.message())
+        if f.stage is .Sending { at, id, .. } && id == e.id {
+            f.stage = match e.news {
+                .Part { sent, of } => .Sending { at: at.clone(), id, sent, of }
+                .Done(.Ok(file)) => .Ready(at.clone(), file.clone())
+                .Done(.Err(why)) => .Failed(at.clone(), why.message())
             }
         }
     }

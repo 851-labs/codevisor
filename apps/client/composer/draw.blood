@@ -34,7 +34,7 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     }
     let reserve = if bot { 2.0 * (SIDE + 4.0) } else { 0.0 }
     let flow = s.editor.flow(look, std.num.max(1.0, width - PAD * 2.0 - reserve), mut v)
-    let extra = if s.files.is_empty() || s.editing_goal() { 0.0 } else { s.bar_height() }
+    let extra = if s.editing_goal() { 0.0 } else { s.files_height() }
     let menu = s.menu_height(p, mut v)
     extra += menu + s.goal_height()
     if !s.quotes.shown.is_empty() { extra += 30.0 }
@@ -134,9 +134,9 @@ priv fn State.card(
             }
             if !s.editing_goal() && !s.files.is_empty() {
                 let w = c.w - PAD * 2.0
-                let box = ui.Rect.new(PAD, PAD + c.extra - s.bar_height(), w, s.bar_height())
-                kit.place(mut v, "attachments", box) { mut v =>
-                    s.file_bar(w, p, mut v)
+                let tall = s.files_height()
+                kit.place(mut v, "attachments", ui.Rect.new(PAD, PAD + c.extra - tall, w, tall)) { mut v =>
+                    s.draw_files(w, p, mut v)
                 }
             }
             s.draw_editor(c, h, p, mut v)

@@ -5,7 +5,8 @@ namespace client
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupFailure, DiskAccess, ConnectChrome
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
-    ComputerUse, ComputerSetup, BrowserPermission, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
+    ComputerUse, ComputerSetup, BrowserPermission, NewChat, NewChatFiles, ImportChats, SandboxClone, SandboxFull
+    Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedPostFiles, FeedReply, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
@@ -62,7 +63,7 @@ priv fn Picture.name(p: Picture) -> str {
         .HarnessPage => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
         .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full"
         .ImportChats => "import-chats"
-        .NewChat => "new-chat", .Chat => "chat", .Links => "chat-links"
+        .NewChat => "new-chat", .NewChatFiles => "new-chat-files", .Chat => "chat", .Links => "chat-links"
         .CloseWindow => "close-window"
         .Floating => "floating"
         .Nested => "nested", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
@@ -253,6 +254,10 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             }))
             .AddProject(.Tile("/sample/orchard")), .AddProject(.Submit)
         ]
+        .NewChatFiles => [.Draft(.Compose(.File(.Dropped([
+            art("tones.png", 720, 450), art("${samples.UNANSWERED}.mp4", 0, 0)
+            art("Notes from the meeting on Thursday.txt", 0, 0), art("${samples.REFUSED}.png", 256, 256)
+        ]))))]
         .NewChat => [], .Tabs => [.Sidebar(.Group(.Machine)), open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }
@@ -264,12 +269,6 @@ priv fn account_page(place: settings.places.Place, session: account.Session) -> 
         .Learned(.Account(.Event(.Loaded(who, .Ok(session.clone())))))
         .Learned(.Account(.Event(.Providers(ways, .Ok(account.Provider.values())))))
     ]
-}
-priv fn art(name: str, width: u32, height: u32) -> ui.Parcel {
-    ui.Parcel {
-        kind: if width > 0 { .Image } else { .Other }, source: "file:apps/client/samples/art/$name", name: name.clone()
-        bytes: 9000, width, height
-    }
 }
 fn show_feed() -> Vec<window.Msg> { [turned_on_feed(), .Run("feed")] }
 /// What the pointer does once the page is there. A later picture must not inherit where it was.

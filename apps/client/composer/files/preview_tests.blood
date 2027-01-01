@@ -32,8 +32,8 @@ test "moving a draft never submits a file id or a late completion from the old m
     let s = State.from_draft(SavedDraft { text: "Draft", files: [remote_file("image")] })
     let job = core.RequestId.new(10)
     s.files.push(File {
-        id: 2, name: "notes", source: "file:notes", image: .None
-        stage: .Sending(client.workspaces.MachineId { text: "one" }, job)
+        id: 2, name: "notes", source: "file:notes", image: .None, look: .Name
+        stage: .Sending { at: client.workspaces.MachineId { text: "one" }, id: job }
     })
     let c = ui.Cmds.new<Msg>()
     let _ = s.on(.File(.Connect(client.workspaces.MachineId { text: "two" })), .Ready, mut c)
@@ -57,4 +57,29 @@ test "returning to the original machine after a restart recovers an uploaded fil
     let _ = restored.on(.File(.Connect(home)), .Ready, mut c)
     assert restored.files_ready() && restored.files.len() == 1
     assert restored.files[0].stage is .Ready(at, file) && at.text == "one" && file.file_id == "image"
+}
+
+test "a film shows its first picture from here, or what its machine makes of it once it is there" {
+    provide { client.samples.Media, client.samples.Uploads } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let item = ui.Parcel { source: "file:/films/Northern.mp4", name: "Northern.mp4", kind: .Other }
+        let _ = s.on(.File(.Dropped([item])), .Ready, mut c)
+        let .Some(m) = s.ask_files() else { assert false; return }
+        let _ = s.on(move m, .Ready, mut c)
+        assert s.ask_files() is .None
+        let events = client.media.Library.take_events()
+        assert events.len() == 1 && s.expects_picture(events[0].id)
+        let none = client.media.Event { id: events[0].id, state: .Failed("No pictures of films here") }
+        let other = s.clone()
+        let _ = s.on(.FileNews(.Picture(move events[0].clone())), .Ready, mut c)
+        assert s.files[0].look is .Shown(image) && image.source.ends_with("Northern.png") && image.width == 640
+        let _ = other.on(.FileNews(.Picture(move none)), .Ready, mut c)
+        // Nobody can make one before the machine has it.
+        assert other.files[0].look is .Wanted(.Machine) && other.ask_files() is .None
+        let a = client.chats.Attachment {
+            file_id: "film", name: "Northern.mp4", mime_type: "video/mp4", size_bytes: 20, kind: .File
+        }
+        other.files[0].stage = .Ready(client.workspaces.MachineId { text: "one" }, a)
+        assert other.ask_files() is .Some(.FileNews(.Looking(_, _)))
+    }
 }

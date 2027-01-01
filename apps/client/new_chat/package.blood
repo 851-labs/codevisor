@@ -4,7 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.pane_sync" }
-        Dep { name: "client.uploads" }
+        Dep { name: "client.uploads" }, Dep { name: "client.media" }
         Dep { name: "transcript", allow_ffi: true }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.projects" }
         Dep { name: "client.sandboxes" }, Dep { name: "client.sandbox_setup", allow_ffi: true }

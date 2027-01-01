@@ -8,7 +8,7 @@ pub fn State.pending_content(s: State) -> bool {
 
 pub bundle Services = {
     client.pane_sync.Panes, client.local_time.LocalTime
-    client.uploads.Uploads
+    client.uploads.Uploads, client.media.Library
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies
     client.answers.Answers, client.workspaces.Files
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals

@@ -79,8 +79,13 @@ pub fn State.from_draft(move draft: SavedDraft) -> State {
             .None => .Local
             .Some(upload) => .Ready(client.workspaces.MachineId { text: move upload.machine }, move upload.file)
         }
+        let look: Look = match stage {
+            .Ready(_, file) if source.is_empty() => look_at_stored(file)
+            .Unreadable(_) => .Name
+            _ => look_at(saved.name, source, image)
+        }
         s.files.push(File {
-            id: s.serial, name: move saved.name, source, image, stage: move stage
+            id: s.serial, name: move saved.name, source, image, look: move look, stage: move stage
         })
     }
     if draft.editing_goal is .Some(goal) {
