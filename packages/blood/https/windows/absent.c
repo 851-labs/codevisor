@@ -10,3 +10,6 @@ uint64_t codevisor_https_body(uint64_t handle, uint8_t *out, uint64_t count) { r
 int32_t codevisor_https_header(uint64_t handle, const uint8_t *data, uint64_t count) { return -1; }
 int32_t codevisor_https_send(uint64_t handle, const uint8_t *url, uint64_t n, const uint8_t *method,
                              uint64_t m, const uint8_t *body, uint64_t count, uint64_t timeout) { return -1; }
+uint64_t codevisor_https_answer_header(uint64_t handle, const uint8_t *name, uint64_t n, uint8_t *out, uint64_t cap) {
+    return 0;
+}

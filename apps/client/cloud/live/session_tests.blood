@@ -101,3 +101,43 @@ test "a local account row enriches the local machine and never creates a second 
         assert std.sync.Mutex.into_inner(move script).asked.len() == 3
     }
 }
+
+priv layer Mail: https.Client {
+    fn send(r: https.Request) -> Option<https.Response> {
+        if r.url.ends_with("sign-in/email") {
+            return .Some(https.Response { status: 403, body: r#"{"code":"EMAIL_NOT_VERIFIED"}"# })
+        }
+        if r.url.ends_with("verify-email") {
+            return .Some(https.Response { status: 200, body: "{}", header: .Some("confirmed") })
+        }
+        .Some(https.Response { status: 200, body: "{}" })
+    }
+}
+
+test "unverified email asks for a code and only a verified session replaces the token" {
+    provide { Mail, Replies, Memory } {
+        let s = client.cloud.vault.Scope.Development("email")
+        let login = client.account.Step.WithPassword { email: "sample", password: "test only" }
+        assert email_step(s, "trial", login) is .Ok(.CodeSent)
+        assert (try s.read(.Session)) is .Ok(.None)
+        assert email_step(s, "trial", .Verify { email: "sample", code: "test" }) is .Ok(.SignedIn(_))
+        assert (try s.read(.Session)) is .Ok(.Some("confirmed"))
+        let reset = client.account.Step.ResetPassword { email: "sample", code: "code", password: "test only" }
+        assert email_step(s, "trial", reset) is .Ok(.PasswordSet)
+    }
+}
+
+priv layer Listings: Web {
+    fn get(path: str, _token: str) -> Option<Answer> {
+        if path == "/api/auth/list-accounts" {
+            return .Some(Answer { status: 200, body: r#"[{"providerId":"credential"},{"providerId":"apple"}]"# })
+        }
+        .Some(Answer { status: 200, body: r#"{"apps":[{"clientId":"one","name":"Editor"}],"mcpUrl":"sample"}"# })
+    }
+}
+test "linked identities and connected agents keep separate ids" {
+    provide { Listings } {
+        assert linked("sample") is .Ok(all) && all.len() == 2 && all[0] is .Apple && all[1] is .Email
+        assert agents("sample") is .Ok(known) && known.address == "sample" && known.all[0].id == "one"
+    }
+}

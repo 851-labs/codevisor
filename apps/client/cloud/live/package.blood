@@ -5,6 +5,7 @@ Package {
     test_caps: [.Net, .Scheduler]
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
     deps: [
+        Dep { name: "api" }, Dep { name: "client.account" }, Dep { name: "core" }
         Dep { name: "https", allow_ffi: true }
         Dep { name: "client.cloud" }
         Dep { name: "client.machines" }
