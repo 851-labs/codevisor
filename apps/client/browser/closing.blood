@@ -1,14 +1,19 @@
 namespace client.browser
 
 /// The child stays attached until Chromium either closes it or returns control to the page.
-enum Exit { Idle, Releasing, Requested(webview.Page), Accepted(webview.Page), SelfClosed }
+enum Exit {
+    Idle, Releasing, Requested(webview.Page), Accepted(webview.Page), SelfClosed
+    /// The app wants to quit. The check with this number says whether the page would object.
+    Asked(u64)
+    Objects
+}
 
 pub fn State.request_close(mut s: State) -> Option<webview.Page> {
     if s.load is .Starting(_) | .Closed { return .None }
     let page = s.load.page() ?? return .None
     if s.exit is .Releasing {
         s.exit = .Requested(page)
-    } else if s.exit is .Idle {
+    } else if s.exit is .Idle | .Asked(_) | .Objects {
         if s.load is .Frozen(_) { s.commands.push(.Thaw) }
         s.commands.push(.RequestClose)
         s.exit = .Requested(page)
@@ -30,4 +35,44 @@ pub fn State.closed_itself(mut s: State) -> bool {
 
 pub fn State.asks_to_leave(s: State) -> bool {
     s.exit is .Requested(_) && s.question is .Some(q) && q.request.kind == 3
+}
+
+/// Runs what the page does before it closes, and leaves it open. Like a browser, it counts only once somebody has
+/// clicked or typed there. Frames of other sites can't be asked. A made-up event ignores what `onbeforeunload` returns,
+/// so that is called by itself.
+priv fn would_leave() -> str {
+    let all = "(() => {const stays = w => {try {"
+    all.push("if (w.navigator.userActivation?.hasBeenActive) {")
+    all.push("const e = w.document.createEvent('BeforeUnloadEvent'), old = w.onbeforeunload;")
+    all.push("e.initEvent('beforeunload', false, true);w.onbeforeunload = null;")
+    all.push("try {if (!w.dispatchEvent(e) || e.returnValue || old && old.call(w, e) != null || e.returnValue) return true;}")
+    all.push("finally {w.onbeforeunload = old;}}")
+    all.push("for (let i = 0; i < w.frames.length; i++) if (stays(w.frames[i])) return true;")
+    all.push("} catch {}return false;};return !stays(window);})()")
+    all
+}
+
+/// Asks whether something would be lost if the app ended. False if there is no page to ask.
+pub fn State.ask_before_quit(mut s: State) -> bool {
+    if s.exit is .Releasing | .Requested(_) | .Accepted(_) | .SelfClosed || s.question.is_some() { return false }
+    s.exit = .Idle
+    if s.load is .Starting(_) | .Failed(_, _) | .Diagnosing(_, _, _) { return false }
+    let page = s.load.page() ?? return false
+    if s.load is .Frozen(_) { s.commands.push(.Thaw) }
+    if s.load is .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) { s.load = .Ready(page) }
+    s.inspection += 1
+    s.exit = .Asked(s.inspection)
+    s.commands.push(.Check(webview.Check {
+        id: s.inspection, expression: would_leave(), inspected: true
+    }))
+    true
+}
+pub fn State.is_asked(s: State) -> bool { s.exit is .Asked(_) }
+
+/// The site where something would be lost. Whoever hasn't answered by now has nothing to say.
+pub fn State.take_objection(mut s: State) -> Option<str> {
+    // It may be asking already, because somebody wants to close it.
+    let objects = s.exit is .Objects || s.asks_to_leave()
+    if s.exit is .Asked(_) | .Objects { s.exit = .Idle }
+    if objects { .Some(display_address(s.address)) } else { .None }
 }

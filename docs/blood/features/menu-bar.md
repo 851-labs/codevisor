@@ -28,7 +28,6 @@ The same mode is called "Notification area mode" there. The icon stays when the 
 ## Left
 
 - [ ] (S) Log in and find Codevisor open, with "Open at login" turned on. macOS has it on its list, but nobody has logged in to try.
-- [ ] (S) Quit with a web page open that asks before it closes, without losing what was typed there. This waits for client-files.
 
 ## State and wire
 

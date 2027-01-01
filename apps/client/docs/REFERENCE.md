@@ -55,6 +55,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Cards             | The reason is gray. The newest card is on top, and more than three wait for room.                         | Pale red on pink is hard to read, and no message is lost.          |
 | Cards             | The ten seconds run only while the window is in front. “Couldn’t Save Your Data” stays and has Try Again. | Nobody misses what went wrong while they were in another app.      |
 | Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
+| Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 
 A message whose machine is away says "Waiting to send" and goes out when the machine is back. The Swift app gives up after 30 seconds with "Not Delivered", and the person has to send it again.
 
