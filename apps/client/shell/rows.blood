@@ -1,57 +1,44 @@
 namespace client.shell
 
-priv fn level(n: u64) -> u8 { if n == 0 { 0 } else { (55 + 40 * n).to_u8() } }
-priv fn color(value: terminal.Color, fallback: ui.Color, p: kit.Palette) -> ui.Color {
-    match value {
-        .Default => fallback
-        .Rgb(r, g, b) => ui.Color.srgb(r, g, b, 1.0)
-        .Indexed(index) => {
-            let n = index.to_u64()
-            if n < 16 { return p.ansi_color(n) }
-            if n >= 232 {
-                let gray = (8 + (n - 232) * 10).to_u8()
-                return ui.Color.srgb(gray, gray, gray, 1.0)
-            }
-            let cube = n - 16
-            ui.Color.srgb(level(cube / 36), level(cube / 6 % 6), level(cube % 6), 1.0)
-        }
+/// Search ranges are ordered by row. A scroll should cost the same at either end of history.
+fn State.marks(s: State, line: u64) -> kit.terminal.LineMarks {
+    let marks = kit.terminal.LineMarks {}
+    if s.selected() is .Some(r) {
+        let part = kit.terminal.part_of(r, line, s.grid.cols)
+        if part.from < part.to { marks.selected = .Some(part) }
     }
+    let .Open(_, hits, current) = s.search else { return marks }
+    let lo: u64 = 0
+    let hi = hits.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if hits[mid].to.line < line { lo = mid + 1 } else { hi = mid }
+    }
+    for i in lo..hits.len() {
+        if hits[i].from.line > line { break }
+        let part = kit.terminal.part_of(hits[i], line, s.grid.cols)
+        if part.from >= part.to { continue }
+        if i == current { marks.current = .Some(marks.matches.len()) }
+        marks.matches.push(part)
+    }
+    marks
 }
-fn State.paint_line(s: State, i: u64, first: u64, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let row = s.visible[i].strip
-    let h = kit.cells.CODE_LINE_HEIGHT
-    let y = PAD + i.to_f32() * h
-    for run in row.runs {
-        let look = s.screen.pool().style(run.style)
-        let x = PAD + run.col.to_f32() * width
-        let w = run.cols.to_f32() * width
-        let at = ui.Rect.new(x, y, w, h)
-        let fg = color(look.foreground, p.label, p)
-        let bg = color(look.background, p.content_background, p)
-        let inverse = look.has(terminal.INVERSE)
-        if inverse || !(look.background is .Default) {
-            let _ = v.paint_rect(ui.PaintRect { at, fill: if inverse { fg } else { bg } })
-        }
-        if look.has(terminal.HIDDEN) { continue }
-        let ink = if inverse { bg } else { fg }
-        if look.has(terminal.FAINT) { ink = ink.scale_alpha(0.6) }
-        let style = ui.PaintText { at, color: ink, font: kit.cells.font() }
-        let _ = v.paint_text(row.text[run.from..run.to], style)
-        if !(look.underline is .None) || look.has(terminal.STRUCK) {
-            let line = y + if look.has(terminal.STRUCK) { h * 0.5 } else { h - 2.0 }
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, line, w, 1.0), fill: ink })
-        }
-    }
-    if s.selected() is .Some(r) { s.mark(r, first + i, y, width, p.accent.scale_alpha(0.26), mut v) }
-    if s.search is .Open(_, hits, index) && index < hits.len() {
-        s.mark(hits[index], first + i, y, width, p.find_highlight.scale_alpha(0.42), mut v)
-    }
-}
-priv fn State.mark(s: State, r: terminal.Range, line: u64, y: f32, w: f32, fill: ui.Color, mut v: ui.View<Msg>) {
-    if line < r.from.line || line > r.to.line { return }
-    let lo = if line == r.from.line { r.from.col } else { 0 }
-    let hi = if line == r.to.line { r.to.col } else { s.grid.cols }
-    if hi <= lo { return }
-    let at = ui.Rect.new(PAD + lo.to_f32() * w, y, (hi - lo).to_f32() * w, kit.cells.CODE_LINE_HEIGHT)
-    let _ = v.paint_rect(ui.PaintRect { at, fill })
+
+test "Find distinguishes the current hit across ANSI runs and wrapped lines" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.screen.feed(b"\x1b[36mpick\x1b[0mer picker\r\npicker")
+    s.on(.Query("picker"), mut c)
+    assert s.marks(0).matches.len() == 2 && s.marks(0).current is .None
+    assert s.marks(1).current == .Some(0)
+    s.on(.Step(false), mut c)
+    assert s.marks(0).current == .Some(0) && s.marks(1).current is .None
+    s.on(.Step(false), mut c)
+    assert s.marks(0).current == .Some(1)
+    s.screen = terminal.Terminal.new(4, 4)
+    s.grid = client.workspaces.Grid { cols: 4, rows: 4 }
+    s.screen.feed(b"picker")
+    s.on(.Query("picker"), mut c)
+    assert s.marks(0).matches[0].to == 4 && s.marks(1).matches[0].to == 2
+    assert s.marks(0).current == .Some(0) && s.marks(1).current == .Some(0)
 }

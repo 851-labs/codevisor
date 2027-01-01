@@ -167,7 +167,7 @@ priv fn State.highlights_on(s: State, line: u64, found: Vec<terminal.Range>) -> 
     marks
 }
 /// The cells of row `line` that are in `range`.
-priv fn part_of(range: terminal.Range, line: u64, cols: u64) -> terminal.ColRange {
+pub fn part_of(range: terminal.Range, line: u64, cols: u64) -> terminal.ColRange {
     if line < range.from.line || line > range.to.line { return empty_stretch() }
     terminal.ColRange {
         from: if line == range.from.line { range.from.col } else { 0 }
@@ -193,8 +193,13 @@ priv fn palette_stamp(p: kit.Palette, grid: CellGrid) -> u64 {
     out
 }
 
-/// How much of the find color lies behind a match. The letters keep theirs, light or dark.
-priv const MATCH_ALPHA: f32 = 0.4
+/// The active hit has a second cue besides color. Both backgrounds are opaque over any ANSI ground.
+fn CellGrid.hit<M>(g: CellGrid, mut v: ui.View<M>, y: f32, part: terminal.ColRange, active: bool) {
+    let at = g.rect(y, part.from, part.to)
+    let fill = ui.Color.from_rgb(if active { 0xffbc42 } else { 0xffefad }, 1.0)
+    let _ = v.paint_rect(ui.PaintRect { at, fill, radius: 2.0 })
+    if active { let _ = v.paint_rect(ui.PaintRect { at: kit.bottom_strip(at, 2.0), fill: kit.black(0.7) }) }
+}
 
 priv fn State.paint_row(
     s: State, mut v: ui.View<Msg>, p: kit.Palette, grid: CellGrid, line: u64, marks: RowHighlights
@@ -203,12 +208,7 @@ priv fn State.paint_row(
     let art = RowPainter { strip, pool: s.screen().pool(), p, grid }
     let at = RowSlice { from: 0, to: s.screen().cols(), y: 0.0 }
     art.paint_backgrounds(mut v, at)
-    for part in marks.matches {
-        let _ = v.paint_rect(ui.PaintRect {
-            at: grid.rect(0.0, part.from, part.to), fill: p.find_highlight.scale_alpha(MATCH_ALPHA)
-            radius: p.clamped_radius(2.0)
-        })
-    }
+    for part in marks.matches { grid.hit(mut v, 0.0, part, false) }
     if marks.selected.from < marks.selected.to {
         let to = std.num.min(marks.selected.to, at.to)
         let _ = v.paint_rect(ui.PaintRect {
@@ -218,7 +218,7 @@ priv fn State.paint_row(
     if marks.link.from < marks.link.to {
         underline(mut v, grid.rect(0.0, marks.link.from, marks.link.to), p.label)
     }
-    art.paint_text(mut v, at)
+    art.paint_text(mut v, at, marks.matches)
 }
 
 /// The cursor, and over it what an input method is writing.
@@ -238,7 +238,8 @@ priv fn State.draw_cursor(s: State, mut v: ui.View<Msg>, p: kit.Palette, f: Fram
         let room = at.with_w(wide + f.grid.cell_width)
         let _ = v.paint_text(s.composing_text, ui.PaintText { at: room, color: p.label, font })
     } else if c.shown {
-        s.paint_cursor(mut v, p, f.grid, c, cell)
+        let look = CursorLook { focused: s.is_focused, beat: s.blink_restarts + 1 }
+        f.grid.cursor(mut v, p, c, cell, s.strip(c.at.line), look)
     }
     v.end(move g)
     v.decorative()
@@ -247,17 +248,19 @@ priv fn State.draw_cursor(s: State, mut v: ui.View<Msg>, p: kit.Palette, f: Fram
 /// The thickness of a cursor that is a line.
 priv const CURSOR_BAR_WIDTH: f32 = 1.5
 
-priv fn State.paint_cursor(
-    s: State, mut v: ui.View<Msg>, p: kit.Palette, grid: CellGrid, c: terminal.Cursor, cell: ui.Rect,
+@derive(Copy) pub struct CursorLook { pub focused: bool, pub beat: u64 }
+pub fn CellGrid.cursor<M>(
+    grid: CellGrid, mut v: ui.View<M>, p: kit.Palette, c: terminal.Cursor, cell: ui.Rect,
+    strip: terminal.StyledLine, look: CursorLook
 ) {
     // Also hollow while another window or pane has the keyboard.
-    if !s.is_focused || !v.look().key {
+    if !look.focused || !v.look().key {
         let _ = v.paint_rect(ui.PaintRect {
             at: cell, fill: ui.Color.clear(), border_w: 1.0, border_color: p.secondary
         })
         return
     }
-    let beat = if c.blinks { s.blink_restarts + 1 } else { 0 }
+    let beat = if c.blinks { look.beat } else { 0 }
     match c.shape {
         .Bar => {
             let _ = v.paint_rect(
@@ -271,10 +274,10 @@ priv fn State.paint_cursor(
         .Block => {
             // It never blinks: the letter on it has another color than below, and would be gone every other moment.
             let _ = v.paint_rect(ui.PaintRect { at: cell, fill: p.mixed_ink(0.85) })
-            let letter = s.strip(c.at.line).text_in(c.at.col, c.at.col + c.cols)
+            let letter = strip.text_in(c.at.col, c.at.col + c.cols)
             if !letter.is_empty() {
                 let at = ui.Rect.new(grid.left(c.at.col), cell.y, cell.w + grid.cell_width, cell.h)
-                let _ = v.paint_text(letter, ui.PaintText { at, color: p.content_background, font: TEXT_STYLE.font() })
+                let _ = v.paint_text(letter, ui.PaintText { at, color: p.content_background, font: ui.Font.sized(grid.size, ui.FACE_MONO) })
             }
         }
     }

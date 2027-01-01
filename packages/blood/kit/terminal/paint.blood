@@ -7,11 +7,14 @@ priv const TEXT_STYLE: kit.TextStyle = .MonoSmall
 priv const WIDTH_SAMPLE: str = "0000000000000000000000000000000000000000000000000000000000000000"
 
 /// The grid in points. The first cell is at (`x`, `y`) of the open container.
-@derive(Copy) struct CellGrid { cell_width: f32, line_height: f32, x: f32, y: f32 }
+@derive(Copy) pub struct CellGrid {
+    pub cell_width: f32, pub line_height: f32, pub x: f32, pub y: f32, pub size: f32 = kit.CODE_FONT_SIZE
+}
 
 fn CellGrid.new<Msg>(mut v: ui.View<Msg>, x: f32, y: f32) -> CellGrid {
     let wide = v.measure_text(WIDTH_SAMPLE, TEXT_STYLE.font()) / WIDTH_SAMPLE.len().to_f32()
-    CellGrid { cell_width: std.num.max(wide, 1.0), line_height: TEXT_STYLE.line_height(), x, y }
+    CellGrid { cell_width: std.num.max(wide, 1.0), line_height: TEXT_STYLE.line_height()
+        x, y, size: TEXT_STYLE.size() }
 }
 @budget(max_heap_allocs: 0)
 fn CellGrid.left(g: CellGrid, col: u64) -> f32 { g.x + col.to_f32() * g.cell_width }
@@ -86,38 +89,55 @@ priv fn is_blank(letters: str) -> bool {
 }
 
 /// Paints the letters and the lines at them.
-fn RowPainter.paint_text<Msg>(a: RowPainter, mut v: ui.View<Msg>, at: RowSlice) {
+fn RowPainter.paint_text<Msg>(
+    a: RowPainter, mut v: ui.View<Msg>, at: RowSlice, hits: Vec<terminal.ColRange> = []
+) {
+    let i: u64 = 0
     for piece in a.strip.runs {
         let (from, to) = (std.num.max(piece.col, at.from), std.num.min(piece.col + piece.cols, at.to))
         // Of a wide letter at the end of a row, half is beside it, where there is room.
         if from >= to || !piece.is_ascii && piece.col < at.from { continue }
-        let style = a.pool.style(piece.style)
-        let paint = paint_of(a.p, style)
-        if style.has(terminal.HIDDEN) { continue }
-        let letters: view str = if piece.is_ascii {
-            a.strip.text[piece.from + (from - piece.col)..piece.from + (to - piece.col)]
-        } else {
-            a.strip.text[piece.from..piece.to]
+        let col = from
+        while col < to {
+            while i < hits.len() && hits[i].to <= col { i += 1 }
+            let matched = i < hits.len() && hits[i].from <= col
+            let end = if i == hits.len() || !piece.is_ascii { to }
+                else { std.num.min(to, if matched { hits[i].to } else { hits[i].from }) }
+            a.piece(mut v, at, piece, col, end, matched)
+            col = end
         }
-        let under = a.grid.rect(at.y, from - at.from, to - at.from)
-        // Lines overlap where they meet, which would show with a see-through color.
-        let solid = ui.Color.over_srgb(
-            paint.background ?? a.p.content_background, paint.color.with_alpha(1.0), paint.color.alpha()
-        )
-        let drawn = !piece.is_ascii && paint_box(mut v, std.text.scalar_at(letters, 0), under, solid)
-        if !drawn && !is_blank(letters) {
-            let face = if style.has(terminal.BOLD) { kit.FACE_CODE_SEMIBOLD } else { ui.FACE_MONO }
-            // A little more room than it needs, so that a rounded width never cuts it.
-            let room = (to - from + 1).to_f32() * a.grid.cell_width
-            let _ = v.paint_text(letters, ui.PaintText {
-                at: ui.Rect.new(a.grid.left(from - at.from), at.y, room, a.grid.line_height), color: paint.color
-                font: TEXT_STYLE.font_with_face(face)
-            })
-        }
-        paint_underline(mut v, under, style.underline, paint.underline_color)
-        if style.has(terminal.STRUCK) { bar(mut v, under, a.grid.line_height * 0.55, paint.color) }
-        if style.has(terminal.OVERLINE) { bar(mut v, under, 0.0, paint.color) }
     }
+}
+priv fn RowPainter.piece<Msg>(
+    a: RowPainter, mut v: ui.View<Msg>, at: RowSlice, piece: terminal.StyledRun, from: u64, to: u64, matched: bool
+) {
+    let style = a.pool.style(piece.style)
+    let paint = paint_of(a.p, style)
+    if style.has(terminal.HIDDEN) { return }
+    if matched { paint.color = kit.black(1.0); paint.underline_color = paint.color }
+    let letters: view str = if piece.is_ascii {
+        a.strip.text[piece.from + (from - piece.col)..piece.from + (to - piece.col)]
+    } else {
+        a.strip.text[piece.from..piece.to]
+    }
+    let under = a.grid.rect(at.y, from - at.from, to - at.from)
+    // Lines overlap where they meet, which would show with a see-through color.
+    let solid = ui.Color.over_srgb(
+        paint.background ?? a.p.content_background, paint.color.with_alpha(1.0), paint.color.alpha()
+    )
+    let drawn = !piece.is_ascii && paint_box(mut v, std.text.scalar_at(letters, 0), under, solid)
+    if !drawn && !is_blank(letters) {
+        let face = if style.has(terminal.BOLD) { kit.FACE_CODE_SEMIBOLD } else { ui.FACE_MONO }
+        // A little more room than it needs, so that a rounded width never cuts it.
+        let room = (to - from + 1).to_f32() * a.grid.cell_width
+        let _ = v.paint_text(letters, ui.PaintText {
+            at: ui.Rect.new(a.grid.left(from - at.from), at.y, room, a.grid.line_height), color: paint.color
+            font: ui.Font.sized(a.grid.size, face)
+        })
+    }
+    paint_underline(mut v, under, style.underline, paint.underline_color)
+    if style.has(terminal.STRUCK) { bar(mut v, under, a.grid.line_height * 0.55, paint.color) }
+    if style.has(terminal.OVERLINE) { bar(mut v, under, 0.0, paint.color) }
 }
 
 /// From the top of a line to the underline: just below the letters.

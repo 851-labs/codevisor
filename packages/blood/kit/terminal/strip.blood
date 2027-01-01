@@ -1,0 +1,22 @@
+/// Paint a cached terminal row without reading or copying the screen.
+namespace kit.terminal
+
+pub struct LineMarks {
+    pub selected: Option<terminal.ColRange> = .None
+    pub matches: Vec<terminal.ColRange> = []
+    pub current: Option<u64> = .None
+}
+pub fn CellGrid.strip<M>(
+    g: CellGrid, mut v: ui.View<M>, p: kit.Palette, pool: terminal.CellPool,
+    row: terminal.StyledLine, y: f32, marks: LineMarks, focused: bool
+) {
+    let art = RowPainter { strip: row, pool, p, grid: g }
+    let at = RowSlice { from: 0, to: row.cols, y }
+    art.paint_backgrounds(mut v, at)
+    if marks.selected is .Some(part) {
+        let rect = g.rect(y, part.from, part.to)
+        let _ = v.paint_rect(ui.PaintRect { at: rect, fill: p.selected_text_background(focused) })
+    }
+    for i in 0..marks.matches.len() { g.hit(mut v, y, marks.matches[i], marks.current == .Some(i)) }
+    art.paint_text(mut v, at, marks.matches)
+}
