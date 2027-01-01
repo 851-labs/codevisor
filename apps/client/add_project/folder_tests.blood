@@ -181,3 +181,18 @@ test "a late column reply cannot replace a different selection" {
     step(mut d, .NewAt(0))
     assert d.state is .Open(_, .Enter(f, .Name(_))) && f.path == "/"
 }
+
+test "the URL suggests a clone folder until the person edits it" {
+    let c = ui.Cmds.new<Msg>()
+    let r = Repository { url: "https://example.com/team/first.git/" }
+    assert r.folder() == "first"
+    let .Editing(next) = clone_step(.Editing(r), .Url("git@example.com:team/second.git"), mut c)
+        else { return assert false }
+    assert next.folder() == "second"
+    let chosen = clone_step(.Editing(next), .Name("sketches"), mut c)
+    let .Editing(last) = clone_step(chosen, .Url("https://example.com/team/third.git"), mut c)
+        else { return assert false }
+    assert last.folder() == "sketches"
+    assert last.clone_request() is .Queued(_, .Clone(body)) && body.name == .Some("sketches")
+    assert Repository { url: "https://user:pass@example.com/team/third" }.folder().is_empty()
+}

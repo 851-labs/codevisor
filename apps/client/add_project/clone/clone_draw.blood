@@ -25,19 +25,13 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             } else {
                 r.url_field(w, p, mut v)
                 let name = kit.TextField { w, prompt: "Folder name (optional)" }
-                kit.text_field(mut v, "name", "Folder name", r.name, name, p) { move t => .Git(.Name(move t)) }
+                kit.text_field(mut v, "name", "Folder name", r.folder(), name, p) { move t => .Git(.Name(move t)) }
             }
             v.key(.Enter, ui.Mods {}, .Git(.Start))
             primary(mut v, "Clone", !r.url.is_empty(), p, .Git(.Start))
         }
         .Queued(_, task) | .Waiting(_, task, _) => {
-            let status = match task {
-                .Source(_) => "Checking the source project…", .Publish(_, _) => "Publishing the project…"
-                .Read(_, _) => "Reading environment files…"
-                .Access(_) => "Checking repository access…", .Status(_) => "Checking Git sign-in…"
-                .Login(_) | .Attempt(_) => "Waiting for sign-in…", .Clone(_) | .Check(_) => "Cloning repository…"
-            }
-            note(mut v, status, p)
+            note(mut v, stage(task), p)
         }
         .SignIn(_, host) => {
             note(mut v, "Sign in to $host to continue.", p)
@@ -78,4 +72,29 @@ priv fn Repository.url_field(r: Repository, w: f32, p: kit.Palette, mut v: ui.Vi
     if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
     let url = kit.TextField { w, prompt: "Repository URL" }
     kit.text_field(mut v, "url", "Repository URL", r.url, url, p) { move t => .Git(.Url(move t)) }
+}
+
+
+fn stage(task: client.projects.Git) -> str {
+    match task {
+        .Source(_) => "Checking the source project…", .Publish(_, _) => "Publishing the project…"
+        .Read(_, _) => "Reading environment files…"
+        .Access(_) => "Checking repository access…", .Status(_) => "Checking Git sign-in…"
+        .Login(_) | .Attempt(_) => "Waiting for sign-in…", .Clone(_) | .Check(_) => "Cloning repository…"
+    }
+}
+
+/// While a prompt waits, leave automatic steps in the transcript. Only show the sheet for a choice.
+pub fn State.automatic(s: State) -> Option<str> {
+    let .Open(_, .Git(clone)) = s else { return .None }
+    match clone {
+        .Queued(_, task) | .Waiting(_, task, _) => .Some(stage(task))
+        .Copying(_, _, progress) => {
+            if progress is .Some(current) && current.percent is .Some(n) {
+                return .Some("Cloning · ${current.stage.text()} $n%")
+            }
+            .Some("Cloning repository…")
+        }
+        .Editing(_) | .Failed(_, _) | .Interrupted(_, _) | .SignIn(_, _) | .Authorizing(_, _) => .None
+    }
 }

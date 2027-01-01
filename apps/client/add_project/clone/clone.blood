@@ -1,6 +1,17 @@
 namespace client.add_project
 
-pub struct Repository { priv url: str = "", priv name: str = "", priv source: Source = .New }
+enum FolderName { Suggested, Chosen(str) }
+pub struct Repository { priv url: str = "", priv name: FolderName = .Suggested, priv source: Source = .New }
+
+fn Repository.folder(r: Repository) -> str {
+    if r.name is .Chosen(name) { return name.clone() }
+    if host(r.url) is .None { return "" }
+    let url = std.text.trim(r.url)
+    let parts = (url.strip_suffix("/") ?? url).split("/")
+    let leaf = parts[parts.len() - 1]
+    let name = leaf.strip_suffix(".git") ?? leaf
+    if valid(.Name(name.clone())) { name.clone() } else { "" }
+}
 pub enum Clone {
     Editing(Repository)
     Queued(Repository, client.projects.Git)
@@ -31,7 +42,7 @@ fn host(url: str) -> Option<str> {
 fn Repository.begin(r: Repository) -> Clone {
     if r.source is .Inspect(_, p) { return .Queued(r.clone(), .Source(p.id.clone())) }
     if host(r.url) is .None { return .Failed(r.clone(), "Enter an HTTPS or SSH repository URL without credentials.") }
-    if !r.name.is_empty() && !valid(.Name(r.name.clone())) {
+    if r.name is .Chosen(name) && !name.is_empty() && !valid(.Name(name.clone())) {
         return .Failed(r.clone(), "Use a single folder name for the clone.")
     }
     if r.source is .Copy(_, project, _, _) && project.repo_url is .None {
@@ -40,7 +51,8 @@ fn Repository.begin(r: Repository) -> Clone {
     .Queued(r.clone(), .Access(std.text.trim(r.url).clone()))
 }
 fn Repository.with_files(r: Repository, files: Vec<api.ProjectEnvFileContent>) -> Clone {
-    let name = std.text.trim(r.name)
+    let folder = r.folder()
+    let name = std.text.trim(folder)
     let body = api.CreateProjectFromGitRequest {
         url: std.text.trim(r.url).clone(), name: if name.is_empty() { .None } else { .Some(name.clone()) }
     }
@@ -58,7 +70,7 @@ fn clone_step(move s: Clone, move m: CloneMsg, mut c: ui.Cmds<Msg>) -> Clone {
         (.Editing(r), .Publish) => r.publish()
         (.Editing(r), .Toggle(path)) => r.toggle(path)
         (.Editing(r), .Url(t)) => { r.url = move t; .Editing(move r) }
-        (.Editing(r), .Name(t)) => { r.name = move t; .Editing(move r) }
+        (.Editing(r), .Name(t)) => { r.name = .Chosen(move t); .Editing(move r) }
         (.Editing(r), .Start) | (.Failed(r, _), .Start) => r.begin()
         (.SignIn(r, host), .Login) => .Queued(move r, .Login(move host))
         (.Authorizing(r, login), .Copy) => {
