@@ -52,10 +52,12 @@ A project lookup may outlive its control socket. The client checks for a disconn
 
 On a scratch server, switching bots hid the previous bot's layout and returning restored both panes. Edits under Edit Bot were refused. Dragging a pane from above its neighbour to its left kept their IDs in order. Resizing with the earlier observation failed and left both halves equal. Listing clients reads the window again and replaces that observation.
 
+The live connection reads `/v1/machines` after loading workspaces and again on reconnect. A current row with `ephemeral` identifies a sandbox. The servers also report this field on peers, so for a second configured server the client checks its current server ID against the primary server's peer rows. A name or an icon cannot establish a match. If the roster is missing, the machine remains usable.
+
+With two scratch servers, a simulated Cloud peer on the primary server identified the second server as a sandbox. Both New Chat commands refused the change and preserved the selection. Changing only that peer's ID allowed both commands. Automatic Cloud discovery is separate from recognizing a configured server.
+
+After quitting and reopening the Linux client in light and dark, the agent saw the same tab order, split tree and focused pane. Closing that pane returned focus to the main chat. Old pane and tab IDs failed navigation, and the previous resize and reorder requests were refused. An archived chat kept its prompt and answer, reported `archived_workspace` and refused layout changes.
+
 ## Left
 
-- [ ] (M) Open a workspace, tab or pane and return to the selected chat, or to the main chat if it disappeared. Restoring the selected pane waits for client-layout and client-settings.
-- [ ] (S) Check that asking a sandbox machine for New Chat leaves my selection alone. Real Cloud machines wait for client-foundation. New Chat, Home, Settings, missing projects and closed destinations passed on two scratch servers.
-- [ ] (M) Split, resize, move and detach panes and reorder tabs while I also close or move a tab. The scratch window kept focus and size until restart, then lost the split. Restoring it waits for client-layout and client-settings.
-- [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition.
-- [ ] (S) Check an archived chat with history while keeping its layout read-only. An empty archive reports the right page and refuses edits.
+- [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition. Native verification waits for client-mac and client-windows.
