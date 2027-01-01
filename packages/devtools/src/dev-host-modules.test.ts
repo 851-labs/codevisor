@@ -1,12 +1,13 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, type RequestListener } from "node:http"
+import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { delay, waitForExit } from "./child-processes.ts"
+import { waitForExit } from "./child-processes.ts"
 import { colorFromHash } from "./color.ts"
 import { makeCommandRunner } from "./commands.ts"
 import { terminateExactDevelopmentApp } from "./dev-app.ts"
@@ -265,19 +266,15 @@ describe("cloud dev", () => {
   it.each([
     {
       watch: true,
-      server: "--enable-source-maps --watch-path=dist dist/server.mjs",
-      hosted: "--enable-source-maps --watch-path=dist dist/server.mjs",
-      watcher: true
+      server: "--enable-source-maps --watch-path=dist dist/server.mjs"
     },
     {
       watch: false,
-      server: "--enable-source-maps dist/server.mjs",
-      hosted: "--enable-source-maps dist/server.mjs",
-      watcher: false
+      server: "--enable-source-maps dist/server.mjs"
     }
   ])(
     "starts the realtime Worker and the Node cloud, logging to a file (watch: $watch)",
-    async ({ watch, server, hosted, watcher }) => {
+    async ({ watch, server }) => {
       const repoRoot = await scratch()
       const bin = join(repoRoot, "bin")
       for (const directory of [
@@ -324,8 +321,7 @@ describe("cloud dev", () => {
         await stack.exited
       })
       const lines = async () => (await readFile(logFile, "utf8")).trim().split("\n")
-      for (let attempt = 0; (await lines()).length < (watcher ? 5 : 3) && attempt < 100; attempt++)
-        await delay(50)
+      await vi.waitFor(async () => expect(await lines()).toHaveLength(2), 5_000)
 
       const log = await lines()
       expect(log).toContainEqual(expect.stringMatching(/^bun x wrangler dev --port 41001 /))
@@ -333,12 +329,15 @@ describe("cloud dev", () => {
         "--var SECRET:value --var RELAY_MAP:"
       )
       expect(log).toContain(`node ${server}`)
-      expect(log).toContain(`node ${hosted}`)
       expect(log.find((line) => line.startsWith("bun x wrangler"))).toContain(
         "--var FORWARD_MCP_TO:http://127.0.0.1:12002"
       )
-      expect(log.includes("bun run build:server --watch --no-clear-screen")).toBe(watcher)
       expect(stack.running()).toBe(true)
+
+      const caller = connect(12_002, "127.0.0.1").on("error", () => {})
+      cleanups.push(async () => void caller.destroy())
+      await vi.waitFor(async () => expect(await lines()).toHaveLength(3), 5_000)
+      expect((await lines()).filter((line) => line === `node ${server}`)).toHaveLength(2)
     }
   )
 

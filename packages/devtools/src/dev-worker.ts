@@ -51,6 +51,7 @@ import { resolveDevelopmentSigning, signLocalDevelopmentApp } from "./dev-signin
 import { resolveDevVmHost } from "./dev-vm-host.ts"
 import { type IdentityLookup, requireIOSSimulator } from "./ios-simulator-state.ts"
 import { netArtifacts } from "./net-artifact.ts"
+import { openOnDemandPort } from "./on-demand-port.ts"
 import { runXcodebuild } from "./xcodebuild.ts"
 
 export async function runDevelopmentWorker(
@@ -119,7 +120,7 @@ export async function runDevelopmentWorker(
   console.log(`Codevisor development instance: ${worktreeName}`)
   console.log(`  app:      ${appName}`)
   console.log(`  server:   http://127.0.0.1:${port} (preferred; the next free port if taken)`)
-  console.log(`  www:      http://localhost:${wwwPort}`)
+  console.log(`  www:      http://localhost:${wwwPort} (starts when opened)`)
   if (includesLinux)
     console.log(`  viacloud: http://127.0.0.1:${cloudRemotePort}  (${cloudRemoteName})`)
   console.log(`  cloud:    ${cloudUrl}`)
@@ -328,11 +329,16 @@ export async function runDevelopmentWorker(
     }
   )
 
-  const www = spawn(
-    "bun",
-    ["run", "--cwd", "apps/www", "dev", "--port", String(wwwPort), "--strictPort"],
-    { cwd: repoRoot, env: sharedEnvironment, stdio: "inherit" }
-  )
+  const www = await openOnDemandPort({
+    port: wwwPort,
+    hosts: ["127.0.0.1", "::1"],
+    start: (innerPort) =>
+      spawn(
+        "node",
+        ["node_modules/vite/bin/vite.js", "dev", "--port", String(innerPort), "--strictPort"],
+        { cwd: join(repoRoot, "apps/www"), env: sharedEnvironment, stdio: "inherit" }
+      )
+  })
 
   let cloudRemoteServer: RemoteServerHandle | undefined
   if (containerContext !== undefined) {
@@ -364,7 +370,7 @@ export async function runDevelopmentWorker(
     await attemptStep("quit the macOS app", () => terminateExactDevelopmentApp(appExecutable))
     await attemptStep("quit the iOS app", () => terminateIOSDevelopmentApp(iosTarget))
     app?.kill("SIGTERM")
-    www.kill("SIGTERM")
+    www.stop()
     cloud.kill("SIGTERM")
     for (const relay of relays) relay.kill("SIGTERM")
     ephemeralArtifacts?.server.close()
@@ -394,12 +400,6 @@ export async function runDevelopmentWorker(
       ? []
       : [watchServerExit(cloudRemoteServer, "Codevisor dev cloud server")])
   ])
-
-  void waitForExit(www).then((result) => {
-    if (!stopping) {
-      console.error(`www dev server exited unexpectedly (${describeExit(result)}).`)
-    }
-  })
 
   void cloud.exited.then((result) => {
     if (!stopping) {
