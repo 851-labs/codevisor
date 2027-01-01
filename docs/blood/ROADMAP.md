@@ -23,12 +23,12 @@ Daytona's guide: [Migrate from Daytona v0](https://www.daytona.com/docs/migrate-
 Where each part stands on December 31. Several run at the same time, and the order says what comes first when they compete.
 
 1. **Server on every platform.** _In progress._ It starts, runs chats and updates on the Mac, Linux, in a cloud sandbox and on Windows. Client and server use the same Blood version. What is left: the shared checks still fail on Linux in places, and Windows needs more real use.
-2. **New client.** _In progress._ It runs in a window on the Mac, Linux and Windows. Files, changes, the editor, terminals, bots, skills and an open chat work with a real server: you can send, follow the answer and stop it. What is left: other machines and the Cloud, and the areas in [features](features/README.md), which names who builds each one.
-3. **Icons.** _In progress._ Every SF Symbol the apps use has a drawing of ours in [`design/icons`](../../design/icons). What is left: redrawing the weak ones, and using the set in the new client.
+2. **New client.** _In progress._ It runs in a window on the Mac, Linux and Windows. Files, changes, the editor, terminals, bots, skills and an open chat work with a real server: you can send, follow the answer and stop it. What is left: other machines and the Cloud, and the areas in [features](features/README.md), which names who builds each one. An area is done when it looks and behaves like today's Swift app, with every feature it has. Each pull request shows the two side by side.
+3. **Icons.** _In progress._ Every SF Symbol the apps use has a drawing of ours in [`design/icons`](../../design/icons), and the new client uses them. What is left: redrawing the weak ones, replacing the hands by clearer signs, and the iPhone app.
 4. **Update path.** _In progress._ The last Swift version can cross to Blood and go back, as in [UPDATE-PATH.md](UPDATE-PATH.md). Rehearsals lost nothing. What is left: proof that people stay signed in, and the same rehearsal on Linux and Windows. The Swift app contains the code, and nothing turns it on yet.
 5. **Error reports.** _Next._ The Blood client reports crashes and errors to Sentry as the Swift app does: release and channel, readable stack traces for Mac, Linux and Windows, what happened before, nothing private, and off when someone turned it off. The Blood server already sends errors, so check that its traces are readable and its releases match, and that our own trials don't count as people's errors. Has to work before Alpha switches, because that is when we need it most.
-6. **Look and feel.** Compare every screen with the Swift app, and measure how fast it responds.
-7. **Code quality.** Explicit states everywhere, enforced by a check.
+6. **Look and feel.** _In progress._ Pictures of every screen of the Swift app are the reference for the new one. After that, measure how fast it responds.
+7. **Code quality.** _In progress._ `./b style` refuses states without a name. The client has none. The server's old ones are in [`known.txt`](../../packages/blood/tools/style/hidden/known.txt), which only gets shorter.
 8. **Switch Alpha.** Only after someone has said yes to it.
 9. **CI.** Shorter and simpler, once only Blood is left to build.
 
@@ -36,12 +36,13 @@ Where each part stands on December 31. Several run at the same time, and the ord
 
 Small things that come up while the Swift apps are still the ones people use. Each one is fixed there and noted in [features](features/README.md), so that the Blood client does it from the start.
 
-| Request                                                                                                                 | Where                           | Status  |
-| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ------- |
-| The feed's composer sometimes moves the cursor to the start while someone types                                         | Mac and iPhone, seen in 0.1.121 | On main |
-| The feed's Post button shows a spinner while it sends, and the composer uses the current sheet style with round buttons | Mac and iPhone                  | On main |
-| The inspector's tabs slide and can be swiped                                                                            | iPhone                          | On main |
-| In voice mode, the phone button shows on a bot, not in its threads                                                      | Mac and iPhone                  | On main |
-| An agent can see which app, version, build and device a message or post came from                                       | Server and all apps             | Planned |
+| Request                                                                                                                 | Where                           | Status      |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ----------- |
+| The feed's composer sometimes moves the cursor to the start while someone types                                         | Mac and iPhone, seen in 0.1.121 | On main     |
+| The feed's Post button shows a spinner while it sends, and the composer uses the current sheet style with round buttons | Mac and iPhone                  | On main     |
+| New Post looks like X's compose window instead of a box in a box                                                        | Mac and iPhone                  | In progress |
+| The inspector's tabs slide and can be swiped                                                                            | iPhone                          | On main     |
+| In voice mode, the phone button shows on a bot, not in its threads                                                      | Mac and iPhone                  | On main     |
+| An agent can see which app, version, build and device a message or post came from                                       | Server and all apps             | Planned     |
 
 For the last one: `clients.origin()` names the device but no version, says nothing for a message that arrives during a turn, and a post in the feed carries neither. A bug report should bring all of it along without anyone having to ask: the app and its build, the server it is connected to and that server's build.
