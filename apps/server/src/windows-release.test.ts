@@ -11,6 +11,7 @@ import {
   windowsRelease,
   windowsReleaseDirectory
 } from "./windows-release.js"
+import { windowsGuard } from "./windows-update.js"
 
 const url = "https://updates.codevisor.dev/updates/v1.0.0/codevisor-server-windows-x64.tar.gz"
 const release = {
@@ -66,4 +67,43 @@ describe("Windows server updates", () => {
     writeBuild(install, 20)
     expect(activeWindowsRelease(install, dir)).toBe(install)
   })
+})
+
+describe("Windows update guard", () => {
+  it("leaves archives without the executable on the existing restart path", ({
+    onTestFinished
+  }) => {
+    const root = mkdtempSync(join(tmpdir(), "windows-unguarded-"))
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    expect(windowsGuard(root, root, undefined, undefined)).toBeUndefined()
+  })
+
+  for (const kind of ["installed", "selected"])
+    it("keeps the " + kind + " server for rollback", ({ onTestFinished }) => {
+      const dir = mkdtempSync(join(tmpdir(), "windows guarded-"))
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+      const versions = join(dir, "server-updates")
+      const old = kind === "installed" ? join(dir, "original") : join(versions, "windows-17")
+      const staged = join(versions, "windows-18")
+      const guard = join(staged, "libexec", "codevisor-update.exe")
+      mkdirSync(dirname(guard), { recursive: true })
+      writeFileSync(guard, "")
+      writeBuild(old, 17)
+      const launcher = join(old, "apps", "server", "dist", "windows-launcher.js")
+      const entry = join(dirname(launcher), "main.js")
+      writeFileSync(launcher, "")
+      expect(() => windowsGuard(staged, dir, entry, 16)).toThrow("current Windows server")
+      expect(windowsGuard(staged, dir, entry, 17)).toEqual({
+        kind: "guarded",
+        guard,
+        installRoot: old,
+        pointer: {
+          path: selectedBuildPath(dir),
+          versions,
+          installed: kind === "installed" ? old : versions,
+          staged,
+          launcher
+        }
+      })
+    })
 })

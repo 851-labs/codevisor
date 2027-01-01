@@ -2,12 +2,17 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { mkdir, open, unlink } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { tarExecutable, windowsPowerShell } from "@codevisor/processes/commands"
 
 import { resolveLogsDir } from "./infra/data-dir.js"
-import { windowsBuild, windowsNode } from "./windows-release.js"
+import {
+  selectedBuildPath,
+  windowsBuild,
+  windowsNode,
+  windowsReleaseDirectory
+} from "./windows-release.js"
 
 const runInstaller = async (program: string, args: string[]) => {
   const child = spawn(program, args, {
@@ -62,4 +67,29 @@ export const startWindowsUpdate = async (
   } finally {
     await log.close()
   }
+}
+
+export const windowsGuard = (
+  staged: string,
+  dataDir: string,
+  entry: string | undefined,
+  build: number | undefined
+) => {
+  const guard = join(staged, "libexec", "codevisor-update.exe")
+  if (!existsSync(guard)) return undefined
+  if (!entry || !build) throw new Error("Missing the running Windows server build")
+  const installRoot = resolve(dirname(entry), "../../..")
+  if (windowsBuild(installRoot) !== build || !existsSync(launcher(installRoot)))
+    throw new Error("Cannot locate the current Windows server for rollback")
+  const versions = join(dataDir, "server-updates")
+  const selected = join(versions, windowsReleaseDirectory(build))
+  const installed = installRoot === selected ? versions : installRoot
+  const pointer = {
+    path: selectedBuildPath(dataDir),
+    versions,
+    installed,
+    staged,
+    launcher: launcher(installRoot)
+  }
+  return { kind: "guarded" as const, guard, installRoot, pointer }
 }

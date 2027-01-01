@@ -27,7 +27,12 @@ import {
   readMachineUpdateFeedURL,
   sha256File
 } from "@codevisor/updater"
-import type { ServerRelease, ServerUpdateChannel, ServerUpdatePrune } from "@codevisor/updater"
+import type {
+  GuardedUpdate,
+  ServerRelease,
+  ServerUpdateChannel,
+  ServerUpdatePrune
+} from "@codevisor/updater"
 import { Effect } from "effect"
 
 import { processShutdown } from "./infra/shutdown-hooks.js"
@@ -36,13 +41,13 @@ import { SERVER_PROCESS_TITLE, SERVER_UPDATE_CHECK_TTL_MS } from "./serve-boot.j
 import { guardedFailure, isRuledOut } from "./serve-update-guard.js"
 import type { CodevisorServerUpdater } from "./server.js"
 import { windowsRelease, windowsReleaseDirectory, windowsTarget } from "./windows-release.js"
-import { installWindowsUpdate, startWindowsUpdate } from "./windows-update.js"
+import { installWindowsUpdate, startWindowsUpdate, windowsGuard } from "./windows-update.js"
 
 const APP_UPDATE_HANDOFF_EXIT_CODE = 85
 
 type StagedRelease =
   | { readonly kind: "ready"; readonly runtimeRoot: string }
-  | { readonly kind: "guarded"; readonly guard: string; readonly installRoot: string }
+  | ({ readonly kind: "guarded" } & Pick<GuardedUpdate, "guard" | "installRoot" | "pointer">)
 
 const startDetachedHandoff = (
   command: string,
@@ -304,8 +309,13 @@ export const makeSelfUpdater = (options: {
     mkdirSync(updateDir, { recursive: true })
     await downloadArchive(release, archivePath)
     await verifyChecksum(release, archivePath)
-    if (target === windowsTarget)
-      return ready(await installWindowsUpdate(updateDir, archivePath, release.buildNumber))
+    if (target === windowsTarget) {
+      const root = await installWindowsUpdate(updateDir, archivePath, release.buildNumber)
+      return (
+        windowsGuard(root, options.dataDir, process.argv[1], options.currentBuildNumber) ??
+        ready(root)
+      )
+    }
     if (installRoot === undefined)
       return ready(await extractRuntime(archivePath, join(updateDir, "runtime")))
 
@@ -363,13 +373,12 @@ export const makeSelfUpdater = (options: {
 
   const leaveToGuard = async (
     release: ServerRelease,
-    { guard, installRoot }: Extract<StagedRelease, { kind: "guarded" }>
+    staged: Extract<StagedRelease, { kind: "guarded" }>
   ): Promise<void> => {
     if (release.buildNumber === undefined || options.currentBuildNumber === undefined)
       throw new Error("This update needs the build numbers of both versions")
     await handToGuard({
-      guard,
-      installRoot,
+      ...staged,
       dataDir: options.dataDir,
       databasePath: options.databasePath,
       oldBuild: options.currentBuildNumber,

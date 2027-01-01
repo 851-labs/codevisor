@@ -9,6 +9,10 @@ function fileFor(pathname) {
   if (pathname === "/appcast-arm64.xml") return { name: "appcast.xml", type: "application/xml" }
   if (/^\/server\/(stable|alpha)\.json$/.test(pathname))
     return { name: "server.json", type: "application/json" }
+  const windows = /^\/rehearsal\/(\d+\/codevisor-server-windows-x64\.tar\.gz(?:\.sha256)?)$/.exec(
+    pathname
+  )
+  if (windows) return { name: windows[1], type: "application/octet-stream" }
   const archive = /^\/rehearsal\/(Codevisor-\d+\.zip|codevisor-server-\d+\.tar\.gz)$/.exec(pathname)
   return archive === null ? undefined : { name: archive[1], type: "application/octet-stream" }
 }

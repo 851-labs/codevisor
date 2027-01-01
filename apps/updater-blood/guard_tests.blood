@@ -209,6 +209,26 @@ priv fn outcome(
     }
 }
 
+test "a numbered version stays when it is the way back and goes only after success" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-numbered")?
+        defer dir.close_quiet()
+        let trial = trial(dir.path(), WORKS, .Beside)?
+        let attempt = trial.attempt.clone()
+        attempt.kept = version_folder("${trial.root}/versions", 1)
+        version(attempt.kept, 1, [Act.Idle])?
+        attempt.forget_kept()
+        assert Machine.build_in(attempt.kept) == .Some(1)
+        attempt.state = .Restored { why: .Asked }
+        attempt.forget_kept()
+        assert Machine.build_in(attempt.kept) == .Some(1)
+        attempt.state = .Healthy
+        attempt.forget_kept()
+        assert Machine.build_in(attempt.kept) == .None
+        assert Machine.build_in("${trial.root}/app") == .Some(1)
+    }
+}
+
 test "a version that works stays, and the old one is kept" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         for layout in layouts() {
