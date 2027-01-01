@@ -2,6 +2,8 @@
 
 ## Left
 
+- [ ] On a Mac, wake from real sleep while the client is waiting to reconnect and check that it retries immediately. The shared virtual Mac was kept awake.
+
 ## Following edits while disconnected
 
 The window opens with the last workspaces it saw on each machine. Tabs and splits are in [layout](layout.md), the switch from the Swift app is in [launch](launch.md).
@@ -11,6 +13,8 @@ The sidebar, current page, search by typing and the Parent card all use the same
 The client carries sidebar preferences, section positions and membership to the other servers. In a two-server trial, a change on the second machine reordered two sections in the open window. While disconnected, the two clients pinned different workspaces. Reconnecting kept the later choice and both servers reported identical keys, values and dates.
 
 Machines check for a change of network or time asleep at most 200 ms apart while waiting to reconnect. The button can interrupt that wait directly. On Linux the network monitor subscribes to address, interface and route changes. Windows watches interfaces, and macOS watches network paths and wake notifications.
+
+On macOS 26.6.2 a loopback server returned HTTP 503 until the client reached its five-second retry interval. Adding a temporary IPv4 address to the active interface brought the next request forward to 342 ms after the change. Removing just that address during another wait triggered a request after 190 ms. The original connection stayed up.
 
 In an isolated Linux guest the full client retried 20 ms after resuming from suspend and 40 ms after an interface gained an address. The scratch server supplied navigation and the client opened the event stream. These are individual guest measurements with a 10 ms clock resolution. The macOS and Windows adapters still need their own live platform checks.
 

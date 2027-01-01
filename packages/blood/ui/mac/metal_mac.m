@@ -4517,6 +4517,7 @@ static NSImage *icon_for_spec(NSString *spec) {
             if ([[NSFileManager defaultManager] fileExistsAtPath:target isDirectory:&is_dir]) {
                 return [[NSWorkspace sharedWorkspace] iconForFile:target];
             }
+            if ([spec hasSuffix:@"/"]) return [[NSWorkspace sharedWorkspace] iconForContentType:UTTypeFolder];
             return is_app ? [[NSWorkspace sharedWorkspace] iconForContentType:UTTypeApplicationBundle]
                           : [[NSWorkspace sharedWorkspace] iconForContentType:UTTypeData];
         }
@@ -4969,8 +4970,8 @@ static const AtlasEntry *lookup_or_raster_icon(
     // content-type placeholder until ready, so 120 Hz frames never block on disk I/O.
     if (kind == UI_ICON_FILE && !m->headless && !m->capturing_offscreen && [str containsString:@"/"]) {
         enqueue_async_file_icon(m, key, khash, str, pw, ph, true);
-        const char *ext = [[str lowercaseString] hasSuffix:@".app"] ? "app" : "dat";
-        return lookup_or_raster_icon(m, UI_ICON_FILE, 0u, 0u, pw, ph, pw, ph, (const uint8_t *)ext, 3u);
+        const char *ext = [str hasSuffix:@"/"] ? "folder" : [[str lowercaseString] hasSuffix:@".app"] ? "app" : "dat";
+        return lookup_or_raster_icon(m, UI_ICON_FILE, 0u, 0u, pw, ph, pw, ph, (const uint8_t *)ext, (uint32_t)strlen(ext));
     }
 
     if (!icon_stage_fits(m, pw, ph)) return NULL;

@@ -133,7 +133,8 @@ fn recent_sheet(
                 if status is .Failed {
                     kit.button(mut v, "retry", "Try Again", kit.Button { size: .Small }, p, .Retry)
                 }
-                tiles(menu, w, p, mut v)
+                let desktop = if known.machine(host) is .Some(m) { m.desktop } else { client.workspaces.DesktopSupport.Missing }
+                tiles(menu, desktop, w, p, mut v)
             }
         }
         let button = kit.Button { state: kit.ControlState { is_enabled: enabled } }
@@ -147,7 +148,7 @@ fn recent_sheet(
     }
 }
 
-priv fn tiles(menu: kit.ComboMenu, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn tiles(menu: kit.ComboMenu, desktop: client.workspaces.DesktopSupport, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let columns = std.num.max(1u64, ((w - 12.0) / 100.0).to_u64())
     let width = (w - 12.0) / columns.to_f32() - 4.0
     let count = menu.options.len()
@@ -167,14 +168,21 @@ priv fn tiles(menu: kit.ComboMenu, w: f32, p: kit.Palette, mut v: ui.View<Msg>) 
         for row in 0..((count + columns - 1) / columns) {
             v.row("row$row", ui.Box { w: .Fill, h: .Fixed(112.0), gap: 4.0 }) { mut v =>
                 for i in row * columns..std.num.min((row + 1) * columns, count) {
-                    tile(menu.options[i], current == .Some(i), width, p, mut v)
+                    tile(menu.options[i], desktop, current == .Some(i), width, p, mut v)
                 }
             }
         }
     }
 }
 
-priv fn tile(o: kit.ComboOption, selected: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+/// Only this Mac's recommendations name folders Finder can look up here.
+fn folder_icon(desktop: client.workspaces.DesktopSupport, path: str) -> str {
+    if std.os.target_os() == 1 && desktop is .ThisMac && path.starts_with("/") {
+        if path.ends_with("/") { path.clone() } else { "$path/" }
+    } else { "folder" }
+}
+
+priv fn tile(o: kit.ComboOption, desktop: client.workspaces.DesktopSupport, selected: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let id = kit.hit_id(v.scope_id().child(o.id))
     let bg = if v.is_pressed(id) { p.press } else if v.is_hovered(id) { p.hover } else { ui.Color.clear() }
     let style = v.style(ui.Style { bg: .Some(bg), radius: p.clamped_radius(8.0), focus_for: id })
@@ -185,7 +193,7 @@ priv fn tile(o: kit.ComboOption, selected: bool, w: f32, p: kit.Palette, mut v: 
             kit.fill_rounded(mut v, ui.Rect.new(4.0, 62.0, w - 8.0, 21.0), 5.0, p.accent)
         }
         kit.place_styled(mut v, "icon", ui.Rect.new(x - 24.0, 8.0, 48.0, 48.0), ui.Style {}) { mut v =>
-            v.icon("folder", "folder", ui.Size { w: 48.0, h: 48.0 }, ui.IconSpec { kind: .File, tint: .Native {} })
+            v.icon("folder", folder_icon(desktop, o.id), ui.Size { w: 48.0, h: 48.0 }, ui.IconSpec { kind: .File, tint: .Native {} })
         }
         let ink = if selected { p.on_accent } else { p.label }
         kit.place_text(mut v, "name", o.title, ui.Rect.new(4.0, 62.0, w - 8.0, 21.0),

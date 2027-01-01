@@ -75,6 +75,8 @@ For the Swift Projects reference, use `./b drive start --samples --all-online --
 
 ## Live checks
 
+- [x] On macOS 26.6.2, Add Project showed [an ordinary folder beside one with a custom Finder icon](screens/project-finder.png) from a scratch server. A remote recommendation uses the system folder icon without looking up the path on this Mac.
+
 - [x] In Settings → Projects on Mac, cancel the system folder chooser, reopen it and add a local Git folder. Its project page opened and the server stored it once.
 
 With two disposable servers, New Chat lists a remote checkout, keeps its name visible offline, and offers setup after reconnecting. Setup cloned a local Git fixture into the other server without clearing the draft. Adding a checkout while searching kept the query. Deleting the selection and then adding a folder with the same name left Send disabled until the new ID was chosen.
