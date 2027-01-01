@@ -1,0 +1,29 @@
+namespace client.add_project
+
+pub fn Imports.draw(s: Imports, width: f32, p: kit.Palette, mut v: ui.View<ImportMsg>) {
+    if s.jobs.is_empty() { return }
+    let job = s.jobs[0]
+    let name = job.name
+    let label = match job.state {
+        .Offer(all) => if all.len() == 1 { "Found a previous chat in $name" }
+            else { "Found ${all.len()} previous chats in $name" }
+        .Next(.Save(_, rest)) | .Waiting(.Save(_, rest), _) => "Importing chats into $name… ${rest.len() + 1} left"
+        .Failed(_, why) => "Chat history for $name • $why"
+        .Next(_) | .Waiting(_, _) => "Looking for previous chats in $name…"
+        .Done => return
+    }
+    let area = ui.Rect.new(0.0, 8.0, width, 76.0)
+    kit.place(mut v, "history", area) { mut v =>
+        v.col("import", ui.Box { align: .Center, gap: kit.SPACE_S }) { mut v =>
+            v.text("notice", label, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
+            if job.state is .Offer(_) | .Failed(_, _) {
+                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                    kit.button(mut v, "dismiss", "Dismiss", kit.Button { role: .Ghost }, p, .Dismiss)
+                    if job.state is .Offer(_) {
+                        kit.button(mut v, "import", "Import Chats", kit.Button {}, p, .Accept)
+                    } else { kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry) }
+                }
+            }
+        }
+    }
+}

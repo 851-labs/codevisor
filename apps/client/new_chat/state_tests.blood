@@ -150,3 +150,15 @@ test "a fresh window does not send the first prompt to an arbitrary project" {
     s.restore(client.projects.LastTarget { machine: "laptop", project: .Some("ledger") })
     assert s.resolve([p.clone()]) == .Some("ledger")
 }
+
+test "the first project lookup cannot undo a folder added in the same turn" {
+    let s = State.new()
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    let id = core.RequestId.new(1)
+    s.added(machine.clone(), api.Project {
+        id: "fruit", name: "orchard", locations: [], created_at: "", origin: .Codevisor
+    })
+    s.loading(move machine, id)
+    s.hear(client.projects.Event { id, answer: .Listed(.Ok([])) })
+    assert s.project() is .Some(p) && p.id == "fruit"
+}

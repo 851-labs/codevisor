@@ -126,6 +126,14 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
                 .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: orchard_profiles() }))
+                .History(task) => .History(match task {
+                    .Harnesses => .Harnesses(.Ok(["demo"]))
+                    .Sessions(_) => .Sessions(.Ok([api.AgentSessionSummary {
+                        session_id: name.clone(), cwd: "/sample/orchard", title: .Some(name.clone())
+                    } for name in ["Sort fruit", "Count trees"]]))
+                    .Known => .Known(.Ok([]))
+                    .Save(_) => .Saved(.Ok(()))
+                })
                 .Sandbox(body) => .Sandbox(.Ok(api.Sandbox {
                     id: "sandbox", name: "Linux", provider: .AppleContainer, project_id: body.project_id.clone()
                     state: .Creating, created_at: ""

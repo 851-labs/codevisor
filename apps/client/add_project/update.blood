@@ -69,7 +69,7 @@ fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
         .Added(.Err(why)) | .Recent(.Err(why)) | .Created(.Err(why)) | .Folder(.Err(why)) =>
             .Failed(task.clone(), why.message())
         .Profiles(_) | .Sandbox(_) |
-        .Saved(_) | .Git(_) | .Added(.Ok(_)) | .Listed(_) | .Scratch(_) | .Worktree(_) | .Started(_) =>
+        .History(_) | .Saved(_) | .Git(_) | .Added(.Ok(_)) | .Listed(_) | .Scratch(_) | .Worktree(_) | .Started(_) =>
             .Failed(task.clone(), "The machine returned an unexpected answer.")
     }
 }

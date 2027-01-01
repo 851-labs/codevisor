@@ -34,11 +34,15 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     if updates.any({ u => u is .Missed { .. } }) { return [Msg.Machines(move updates)] }
     if !updates.is_empty() { out.push(.Machines(move updates)) }
     for e in move client.projects.Projects.take_events() {
-        if e.answer is .Git(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) {
+        if e.answer is .History(_) {
+            if move e.answer is .History(answer) { out.push(.Import(.Answer(e.id, move answer))) }
+        }
+        else if e.answer is .Git(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) {
             out.push(.AddProject(.Event(move e)))
         }
         else { out.push(.Draft(.Event(move e))) }
     }
+    s.imports.ask()
     if move s.adding.ask() is .Some(m) { out.push(.AddProject(move m)) }
     if move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []

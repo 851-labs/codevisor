@@ -1,0 +1,128 @@
+namespace client.add_project
+
+/// Discovery never holds the folder sheet open or changes the current draft.
+pub struct Imports { priv jobs: Vec<Job> = [] }
+pub fn Imports.new() -> Imports { Imports {} }
+struct Job {
+    machine: client.workspaces.MachineId
+    project: str
+    name: str
+    folder: str
+    state: Phase = .Next(.Harnesses)
+}
+enum Phase {
+    Next(Step)
+    Waiting(Step, core.RequestId)
+    Offer(Vec<api.CreateSessionRequest>)
+    Failed(Step, str)
+    Done
+}
+enum Step {
+    Harnesses
+    Read(str, Vec<str>, Vec<api.CreateSessionRequest>)
+    Known(Vec<api.CreateSessionRequest>)
+    Save(api.CreateSessionRequest, Vec<api.CreateSessionRequest>)
+}
+pub enum ImportMsg { Answer(core.RequestId, client.projects.HistoryAnswer), Accept, Retry, Dismiss }
+
+pub fn Imports.discover(mut s: Imports, a: Added) {
+    if a.project.locations.len() != 1 || s.jobs.any({ j => j.machine == a.machine && j.project == a.project.id }) {
+        return
+    }
+    let folder = a.project.locations[0].folder_path
+    if folder.is_empty() { return }
+    s.jobs.push(Job {
+        machine: a.machine.clone(), project: a.project.id.clone(), name: a.project.name.clone(), folder: folder.clone()
+    })
+}
+pub fn Imports.ask(mut s: Imports) needs { client.projects.Projects } {
+    if s.jobs.is_empty() { return }
+    if !(s.jobs[0].state is .Next(_)) { return }
+    let old = std.mem.replace(mut s.jobs[0].state, .Done)
+    let .Next(step) = move old else { return }
+    let ready: Step = match move step {
+        .Save(body, rest) => {
+            if body.id is .None {
+                let .Some(id) = client.projects.Projects.identity() else {
+                    s.jobs[0].state = .Failed(.Save(move body, move rest), "Could not assign a chat ID.")
+                    return
+                }
+                body.id = .Some(move id)
+            }
+            .Save(move body, move rest)
+        }
+        other => move other
+    }
+    let task: client.projects.History = match ready {
+        .Harnesses => .Harnesses
+        .Read(id, _, _) => .Sessions(id.clone())
+        .Known(_) => .Known
+        .Save(body, _) => .Save(body.clone())
+    }
+    let id = client.projects.Projects.ask(s.jobs[0].machine, .History(move task))
+    s.jobs[0].state = .Waiting(move ready, id)
+}
+pub fn Imports.on(mut s: Imports, move msg: ImportMsg) {
+    if s.jobs.is_empty() { return }
+    let state = std.mem.replace(mut s.jobs[0].state, .Done)
+    let next: Phase = match (move state, move msg) {
+        (.Offer(all), .Accept) => save_next(move all)
+        (.Failed(step, _), .Retry) => .Next(move step)
+        (.Offer(_) | .Failed(_, _), .Dismiss) => .Done
+        (.Waiting(step, id), .Answer(reply, result)) => if id == reply {
+            s.jobs[0].receive(move step, move result)
+        } else { .Waiting(move step, id) }
+        (other, _) => move other
+    }
+    if next is .Done { let _ = s.jobs.remove(0) catch { std.NotFound => return } }
+    else { s.jobs[0].state = move next }
+}
+priv fn save_next(move all: Vec<api.CreateSessionRequest>) -> Phase {
+    let body = all.pop() ?? return .Done
+    .Next(.Save(move body, move all))
+}
+priv fn read_next(move ids: Vec<str>, move found: Vec<api.CreateSessionRequest>) -> Phase {
+    if !ids.is_empty() {
+        let id = ids.pop() ?? return .Done
+        return .Next(.Read(move id, move ids, move found))
+    }
+    if found.is_empty() { return .Done }
+    .Next(.Known(move found))
+}
+fn Job.receive(j: Job, move step: Step, move answer: client.projects.HistoryAnswer) -> Phase {
+    match move answer {
+        .Harnesses(.Ok(ids)) => read_next(move ids, [])
+        .Sessions(.Ok(rows)) => {
+            let .Read(id, more, all) = move step else { return .Done }
+            for row in rows {
+                if row.cwd != j.folder || row.session_id.is_empty() { continue }
+                if all.any({ r => r.harness_id == id && r.agent_session_id == .Some(row.session_id.clone()) }) {
+                    continue
+                }
+                let date: Option<str> = .None
+                if row.updated_at is .Some(t) && (try std.time.parse_rfc3339(t)) is .Ok(_) {
+                    date = .Some(t.clone())
+                }
+                all.push(api.CreateSessionRequest {
+                    created_at: date.clone(), updated_at: move date
+                    project_id: j.project.clone(), harness_id: id.clone(), title: row.title.clone()
+                    agent_session_id: .Some(row.session_id.clone()), origin: .Some(.Imported)
+                })
+            }
+            read_next(move more, move all)
+        }
+        .Known(.Ok(known)) => {
+            let .Known(all) = move step else { return .Done }
+            all.retain { r =>
+                !known.any({ k => k.harness_id == r.harness_id && k.agent_session_id == r.agent_session_id })
+            }
+            if all.is_empty() { .Done } else { .Offer(move all) }
+        }
+        .Saved(.Ok(())) => {
+            let .Save(_, rest) = move step else { return .Done }
+            save_next(move rest)
+        }
+        .Sessions(.Err(e)) | .Known(.Err(e)) | .Harnesses(.Err(e)) | .Saved(.Err(e)) =>
+            .Failed(move step, e.message())
+    }
+}

@@ -1,0 +1,27 @@
+namespace client.projects.live
+
+fn history_request(task: client.projects.History) -> api.Request {
+    match task {
+        .Harnesses => api.get_harnesses()
+        .Sessions(id) => api.get_harness_agent_sessions(id)
+        .Known => api.get_sessions()
+        .Save(body) => api.post_sessions(body.clone())
+    }
+}
+fn history_answer(task: client.projects.History, reply: api.Reply) -> client.projects.HistoryAnswer {
+    match task {
+        .Harnesses => .Harnesses(match move reply.read<Vec<api.Harness>>() {
+            .Ok(all) => .Ok([h.id.clone() for h in all if h.enabled && h.readiness.state is .Ready])
+            .Err(e) => .Err(move e)
+        })
+        .Sessions(_) => .Sessions(reply.read())
+        .Known => .Known(reply.read())
+        .Save(body) => .Saved(match move reply.read<api.SessionSummary>() {
+            .Ok(s) => if body.id == .Some(s.id.clone()) && s.project_id == body.project_id
+                && s.harness_id == body.harness_id && s.agent_session_id == body.agent_session_id {
+                .Ok(())
+            } else { .Err(.Unreadable { reason: "The machine returned another chat." }) }
+            .Err(e) => .Err(move e)
+        })
+    }
+}
