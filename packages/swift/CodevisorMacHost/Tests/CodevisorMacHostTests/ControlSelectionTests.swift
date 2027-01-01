@@ -18,6 +18,16 @@ struct ControlSelectionTests {
     #expect(try selection(#"{"all":true}"#, value).length == value.utf16.count)
   }
 
+  @Test func protectsBothEndsAndInsertionPointsInsideCharacters() throws {
+    let value = "a🔵e\u{301}"
+    for (start, length) in [(1, 1), (2, 0), (3, 1), (4, 0)] {
+      let input = #"{"start":\#(start),"length":\#(length)}"#
+      #expect(throws: MacHostFailure.self) { try selection(input, value) }
+    }
+    #expect(try selection(#"{"start":3,"length":2}"#, value) == NSRange(location: 3, length: 2))
+    #expect(try selection(#"{"start":5,"length":0}"#, value) == NSRange(location: 5, length: 0))
+  }
+
   @Test func checksOffsetsBeforeAddingLengths() throws {
     let value = "🔵 Blue"
     #expect(throws: MacHostFailure.self) { try selection(#"{"start":1,"length":1}"#, value) }

@@ -30,7 +30,12 @@ struct ControlSelection: Decodable, Sendable {
     case "cursor_after": range.location = NSMaxRange(range); range.length = 0
     default: throw MacHostFailure("selectionType must be text, cursor_before, or cursor_after.")
     }
-    guard Range(range, in: textValue) != nil else { throw MacHostFailure("The range splits a character.") }
+    let value = textValue as NSString
+    for offset in [range.location, NSMaxRange(range)] where offset < count {
+      guard value.rangeOfComposedCharacterSequence(at: offset).location == offset else {
+        throw MacHostFailure("The range splits a character.")
+      }
+    }
     return range
   }
 

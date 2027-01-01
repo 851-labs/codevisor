@@ -108,7 +108,10 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 ## Verified on Mac
 
 - [x] Open a closed sample app by bundle ID, find its button by label and role, press it and change a field. A new read rejected both old control numbers. After quitting the app, asking for its old window left it closed.
-
+- [x] Choose the second occurrence of a word by prefix and suffix, replace it by typing into the indexed field and append text with cursor_after. Reject a range inside an emoji and accept the whole character.
+- [x] Collapse and expand an AppKit outline by row or disclosure triangle. Repeating the current setting leaves the row unchanged.
+- [x] Paste into a foreground field, restore the original clipboard and preserve a newer copy made during paste.
+- [x] Receive AXRowCountChanged when the outline opens and distinguish quiet intervals on the same app.
 - [x] Keep existing Accessibility and Screen Recording grants when switching to the signed Mac build.
 - [x] Request Accessibility and Screen Recording from Settings on Mac, grant both in System Settings and see both marked Allowed after reopening the dev app. A new ad hoc build required reselecting both entries. The signed upgrade preserved both grants.
 - [x] Read a disposable app’s controls and 540 × 342 window screenshot. Type into its draft while another app stays in front.
@@ -127,12 +130,12 @@ For a Mac check, quit a disposable sample app, ask for its state by bundle ID an
 
 - [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check the request in its chat turn. The inline card waits for client-transcript.
 - [ ] (M) Choose between several app windows and read long content and dialogs. Opening a closed app and reading a normal window passed on Mac.
-- [ ] (M) Find and operate menu and dialog controls. Check expansion, disabled controls and controls that moved. Button search, presses, field values and old selections passed on Mac.
+- [ ] (M) Find and operate menu and dialog controls. Check disabled controls and controls that moved. Button search, presses, field values and old selections passed on Mac.
 - [ ] (L) Select text, type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
 - [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Stopping one of two activities works. Check icons, labels and colors, then quit one app and end the other chat.
 - [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-screen-host.
 - [ ] (M) Move, resize, expand and dismiss the live view while control continues. Check the placement above a growing composer and in splits. Pane bounds wait for client-layout. Linux samples cover all four corners, resizing and expansion.
 - [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Retry works with simulated host replies. Recovery against a real host waits for client-screen-host.
-- [ ] (S) Wait for a real app to change after an action and distinguish a quiet window from an app that cannot report changes.
+- [ ] (S) Check an app that cannot report changes and compare it with a quiet window.
 - [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Both window and display recordings produced playable MP4 files. Check custom settings and open the completed video from the right chat.
 - [ ] (M) Refuse an ambiguous or missing recording target, cancel before capture or on chat closure, and discard unfinished video if the target disappears. Check the time and file size limits.
