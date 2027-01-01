@@ -30,22 +30,31 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
     for row in list.all {
         if row.origin is .ThisComputer { continue }
         let m = row.machine
+        let via: client.workspaces.Route = .Relay
         let endpoint: Option<api.Address> = .None
         if m.reach is .Connecting {
             for route in s.routes {
                 if route.id == m.id.text && s.account.machines.any({ one =>
                     one.device == route.id && one.trusted_key is .Some(key) && key == route.key
-                }) { endpoint = .Some(api.Address { url: route.url.clone() }) }
+                }) {
+                    endpoint = .Some(api.Address { url: route.url.clone() })
+                    for direct in s.locals {
+                        if direct.id == route.id && direct.key == route.key && direct.tunnel == route.tunnel {
+                            via = .Lan
+                            endpoint = .Some(api.Address { url: direct.url.clone() })
+                        }
+                    }
+                }
             }
         }
-        rows.push(client.connection.Remote { machine: m.clone(), endpoint })
+        rows.push(client.connection.Remote { machine: m.clone(), endpoint, route: via })
     }
     move rows
 }
 
 fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
     Host, Web, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks,
-    std.os.Libc, https.Native, client.connection.Path
+    std.os.Libc, https.Native, screen_media.channel.Native, client.connection.Path
 } {
     let jobs = std.sync.Channel.unbounded<relay_link.Job>()
     defer std.sync.Channel.release(move jobs)
@@ -63,66 +72,110 @@ fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
 priv fn State.follow(
     mut s: State, end: worker.WorkerEnd<Job, Event>, jobs: std.sync.Channel<relay_link.Job>
     events: std.sync.Channel<relay_link.Notice>
-) needs { Host, Web, std.sys.Stdio, std.sys.Poll, client.connection.Path } {
-    let requests = end.receiver()
-    defer std.sync.Receiver.release(move requests)
-    let notices = events.with_receiver { r => r.share() }
-    defer std.sync.Receiver.release(move notices)
-    let path = client.connection.Path.generation()
-    let applied: u64 = 0
-    let refresh = false
-    let next = worker.now_ms() + 5000
-    let publish = false
-    let notice: Option<relay_link.Notice> = .None
-    loop {
-        if move notice.take() is .Some(event) {
-            match move event {
-                .Routes(routes) => {
-                    let n = routes.len()
-                    std.sys.Stdio.eprintln("[${std.sys.Clock.wall().ns / 1000000}] Cloud: relay routes changed, $n ready")
-                    s.routes = move routes
+) needs { Host, Web, std.sys.Stdio, std.sys.Poll, client.connection.Path,
+    std.tasks.Tasks, std.sys.Net, screen_media.channel.Native, relay_channel.Locks, https.Native, std.os.Libc } {
+    let pending = std.sync.Mutex.new(Vec.new<Offer>())
+    defer { let _ = std.sync.Mutex.into_inner(move pending) }
+    let next_id: u64 = 0
+    scope {
+        let running = Vec.new_linear<Trying>()
+        defer { std.Vec.drain_with(move running, { move t => t.stop() }) }
+        let requests = end.receiver()
+        defer std.sync.Receiver.release(move requests)
+        let notices = events.with_receiver { r => r.share() }
+        defer std.sync.Receiver.release(move notices)
+        let path = client.connection.Path.generation()
+        let applied: u64 = 0
+        let refresh = false
+        let next = worker.now_ms() + 5000
+        let publish = false
+        let notice: Option<relay_link.Notice> = .None
+        loop {
+            if move notice.take() is .Some(event) {
+                match move event {
+                    .Routes(routes) => {
+                        let n = routes.len()
+                        let now = std.sys.Clock.wall().ns / 1000000
+                        std.sys.Stdio.eprintln("[$now] Cloud: relay routes changed, $n ready")
+                        s.routes = move routes
+                        publish = true
+                    }
+                    .Local(choice, url) => {
+                        if running.any({ t => t.dial.choice == choice }) {
+                            s.locals = [r.clone() for r in s.locals if r.id != choice.target.id]
+                            if move url is .Some(at) {
+                                let id = choice.target.id
+                                let now = std.sys.Clock.wall().ns / 1000000
+                                std.sys.Stdio.eprintln("[$now] Cloud: direct path ready for $id")
+                                s.locals.push(relay_link.Route {
+                                    id: choice.target.id.clone(), key: choice.target.key.clone()
+                                    url: move at, tunnel: .Some(choice.tunnel.clone())
+                                })
+                            }
+                            end.post_latest(.Peers(s.peers()), { e => e is .Peers(_) })
+                        }
+                    }
+                    .Refresh | .Expired => refresh = true
+                }
+            }
+            let current = client.connection.Path.generation()
+            if current != path {
+                if path != 0 && s.account.session is .SignedIn(_) | .Offline(_) {
+                    publish = true
+                    let _ = jobs.try_send(.Wake)
+                    refresh = true
+                }
+                path = current
+            }
+            let now = worker.now_ms()
+            let retry = now >= next && (s.account.session is .Offline(_) || s.device is .None)
+            if (refresh && now >= s.fresh_until_ms || retry) && s.account.session is .SignedIn(_) | .Offline(_) {
+                refresh = false
+                s.update(.None)
+                next = worker.now_ms() + 10000
+                changed(end)
+            }
+            if applied != s.revision {
+                applied = s.revision
+                if !(s.account.session is .Offline(_)) {
+                    match move s.plan() {
+                        .Some(plan) => { let _ = jobs.try_send(.Connect(move plan)) }
+                        .None => { s.routes = []; let _ = jobs.try_send(.Disconnect) }
+                    }
                     publish = true
                 }
-                .Refresh | .Expired => refresh = true
             }
-        }
-        let current = client.connection.Path.generation()
-        if current != path {
-            if path != 0 && s.account.session is .SignedIn(_) | .Offline(_) {
-                let _ = jobs.try_send(.Wake)
-                refresh = true
-            }
-            path = current
-        }
-        let now = worker.now_ms()
-        let retry = now >= next && (s.account.session is .Offline(_) || s.device is .None)
-        if (refresh && now >= s.fresh_until_ms || retry) && s.account.session is .SignedIn(_) | .Offline(_) {
-            refresh = false
-            s.update(.None)
-            next = worker.now_ms() + 10000
-            changed(end)
-        }
-        if applied != s.revision {
-            applied = s.revision
-            if !(s.account.session is .Offline(_)) {
-                match move s.plan() {
-                    .Some(plan) => { let _ = jobs.try_send(.Connect(move plan)) }
-                    .None => { s.routes = []; let _ = jobs.try_send(.Disconnect) }
+            if publish {
+                let wanted = s.dials(path)
+                let i: u64 = 0
+                while i < running.len() {
+                    if wanted.contains(running[i].dial) { i += 1; continue }
+                    let gone = running.swap_remove(i) ?? return
+                    let machine = gone.dial.choice.target.id.clone()
+                    s.locals = [r.clone() for r in s.locals if r.id != machine]
+                    gone.stop()
                 }
-                publish = true
+                for d in wanted {
+                    if running.any({ t => t.dial == d }) { continue }
+                    next_id += 1
+                    let id = next_id
+                    pending.with { mut list => list.push(Offer { id, dial: d.clone() }) }
+                    let task = fork { try_local(id, pending, events) }
+                    running.push_linear(Trying { dial: d.clone(), task: move task })
+                }
+                end.post_latest(.Peers(s.peers()), { e => e is .Peers(_) })
             }
-        }
-        if publish { end.post_latest(.Peers(s.peers()), { e => e is .Peers(_) }) }
-        publish = false
-        let delay: Option<u64> = if s.account.session is .SignedIn(_) | .Offline(_) {
-            .Some(if refresh { s.fresh_until_ms.saturating_sub(now) } else { 2000 })
-        } else { .None }
-        let (work, update) = wait(requests, notices, delay)
-        notice = move update
-        match move work {
-            .Closed => return
-            .TimedOut => {}
-            .Job(job) => s.handle(end, job)
+            publish = false
+            let delay: Option<u64> = if s.account.session is .SignedIn(_) | .Offline(_) {
+                .Some(if refresh { s.fresh_until_ms.saturating_sub(now) } else { 2000 })
+            } else { .None }
+            let (work, update) = wait(requests, notices, delay)
+            notice = move update
+            match move work {
+                .Closed => return
+                .TimedOut => {}
+                .Job(job) => s.handle(end, job)
+            }
         }
     }
 }
@@ -164,6 +217,15 @@ test "a delayed route cannot bypass a key change and a local device has no remot
     assert state.peers().len() == 1 && state.peers()[0].endpoint is .None
     state.routes[0].key = "new"
     assert state.peers()[0].endpoint is .Some(_)
+    assert state.peers()[0].route is .Relay
+    let tunnel = relay_link.Tunnel { endpoint_id: "first" }
+    state.routes[0].tunnel = .Some(tunnel.clone())
+    state.locals = [relay_link.Route { url: "near", ..state.routes[0].clone() }]
+    assert state.peers()[0].route is .Lan
+    assert state.peers()[0].endpoint is .Some(a) && a.url == "near"
+    state.routes[0].tunnel = .Some(relay_link.Tunnel { endpoint_id: "second" })
+    assert state.peers()[0].route is .Relay
+    state.routes[0].tunnel = .Some(tunnel)
     state.account.machines[0].reach = .KeyChanged
     assert state.peers()[0].endpoint is .None && state.targets().is_empty()
 }
@@ -199,4 +261,47 @@ test "a delayed route cannot bypass a key change and a local device has no remot
             assert later is .Job(.Resume) && no_event is .None
         }
     }
+}
+
+@derive(Eq) priv struct Dial { login: relay_link.Login, choice: relay_link.Choice }
+priv struct Offer { id: u64, dial: Dial }
+priv linear struct Trying { dial: Dial, task: std.tasks.Task<(), std.tasks.NoError> }
+priv fn Trying.stop(move t: Trying) needs { std.tasks.Tasks } {
+    let Trying { task, .. } = move t
+    std.tasks.Task.cancel(move task)
+}
+
+priv fn try_local(
+    id: u64, pending: std.sync.Mutex<Vec<Offer>>, events: std.sync.Channel<relay_link.Notice>
+) needs { relay_link.Host, screen_media.channel.Native, std.tasks.Tasks, std.os.Libc } {
+    let offer = pending.with { mut list =>
+        let i = list.find_index({ x => x.id == id }) ?? return Option<Offer>.None
+        let item: Option<Offer> = try list.swap_remove(i)
+        move item
+    } ?? return
+    let d = offer.dial
+    let input = relay_link.dial_bytes(d.login.secret, d.choice.tunnel) ?? return
+    loop {
+        let out: Vec<u8> = []
+        let handle = screen_media.channel.Native.call(0, 200, input, mut out)
+        if handle == 0 { return }
+        relay_link.direct(d.login, d.choice, std.os.from_raw((handle - 1).to_i32()), events)
+        if (try std.tasks.sleep(std.time.millis(15000))) is .Err(_) { return }
+    }
+}
+
+priv fn State.dials(s: State, path: u64) -> Vec<Dial> needs { Host } {
+    if !s.routes.any({ r => r.tunnel is .Some(t) && !t.direct_addrs.is_empty() }) { return [] }
+    let plan = s.plan() ?? return []
+    if !(lan(s.folder) is .On) { return [] }
+    let all: Vec<Dial> = []
+    for r in s.routes {
+        let target = relay_link.Target { id: r.id.clone(), key: r.key.clone() }
+        if !plan.trusted.contains(target) { continue }
+        let tunnel = r.tunnel.clone() ?? continue
+        if tunnel.direct_addrs.is_empty() { continue }
+        let choice = relay_link.Choice { target, tunnel, generation: path }
+        all.push(Dial { login: relay_link.Login { token: "", ..plan.login.clone() }, choice })
+    }
+    move all
 }

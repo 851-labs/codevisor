@@ -8,6 +8,7 @@ struct State {
     account: client.cloud.Account = client.cloud.Account {}
     device: Option<str> = .None
     routes: Vec<relay_link.Route> = []
+    locals: Vec<relay_link.Route> = []
     revision: u64 = 1
     fresh_until_ms: u64 = 0
 }
@@ -112,6 +113,7 @@ fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) needs
             end.post(.Machine(.Loaded(id, .Ok(s.roster()))))
         }
         .SetLan(id, on) => {
+            s.revision += 1
             end.post(.Machine(.Done(id, set_lan(s.folder, on))))
             end.post(.Machine(.Changed))
         }
@@ -133,7 +135,7 @@ pub fn run(
     channel: std.sync.Channel<worker.WorkerEnd<Job, Event>>, mode: Mode, folder: str
 ) needs {
     Host, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks,
-    std.os.Libc, https.Native, client.connection.Path
+    std.os.Libc, https.Native, screen_media.channel.Native, client.connection.Path
 } {
     let end = channel.recv() ?? return
     defer worker.WorkerEnd.release(move end)

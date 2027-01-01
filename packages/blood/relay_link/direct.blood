@@ -1,0 +1,58 @@
+namespace relay_link
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Tunnel {
+    pub endpoint_id: str
+    pub direct_addrs: Vec<str> = []
+}
+@derive(Eq) pub struct Choice { pub target: Target, pub tunnel: Tunnel, pub generation: u64 }
+
+fn Link.advice(l: Link, target: Target) -> Option<Tunnel> {
+    for m in l.machines {
+        if m.device_id == target.id && m.public_key == target.key { return m.tunnel.clone() }
+    }
+    .None
+}
+
+/// Use the same device identity as the Swift client. Never forward the cloud credential to a peer.
+priv fn seed(secret: str) -> Option<[u8; 32]> {
+    let material = (try relay_channel.decoded(secret)).ok()?
+    if material.len() != 32 { return .None }
+    let key = std.crypto.hkdf_sha256_extract([], material)
+    let info = std.bytes.of_str("codevisor-tunnel-ed25519-v1")
+    let out: [u8; 32] = [0; 32]
+    std.crypto.hkdf_sha256_expand_into(key, info, mut out) catch { _ => return .None }
+    .Some(out)
+}
+fn tunnel_id(secret: str) -> Option<str> {
+    let key = std.crypto.ed25519_public(seed(secret)?)
+    .Some(std.enc.hex_str(key[0..32]))
+}
+
+pub fn dial_bytes(secret: str, tunnel: Tunnel) -> Option<Vec<u8>> {
+    let key = seed(secret)?
+    let bytes: Vec<u8> = []
+    for i in 0..32 { bytes.push(key[i]) }
+    for b in std.bytes.of_str(std.json.encode(tunnel)) { bytes.push(b) }
+    .Some(move bytes)
+}
+
+/// A direct peer cannot publish presence or supply additional destinations.
+pub fn direct(
+    login: Login, choice: Choice, move fd: std.os.Fd, notices: std.sync.Channel<Notice>
+) needs { Host } {
+    let socket = http_client.WebSocket.channel(move fd) ?? return
+    defer http_client.WebSocket.close(move socket)
+    let link = Link.new(Plan { login: Login { token: "", ..login.clone() }, trusted: [choice.target.clone()] })
+    defer Link.close(move link)
+    link.direct = .Some(choice.clone())
+    let commands = std.sync.Channel.unbounded<Job>()
+    defer std.sync.Channel.release(move commands)
+    let jobs = commands.with_receiver { r => r.share() }
+    defer std.sync.Receiver.release(move jobs)
+    let since = std.sync.wait_clock_ns()
+    let _ = link.serve(mut socket, jobs, notices, mut since)
+    if !link.doors.is_empty() {
+        note("direct path ended for ${choice.target.id}, returning to relay")
+        let _ = notices.try_send(.Local(choice.clone(), .None))
+    }
+}

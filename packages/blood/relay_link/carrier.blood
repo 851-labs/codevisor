@@ -5,7 +5,7 @@ priv const RETRY_NS: u64 = 1000000000
 priv const GRACE_NS: u64 = 60000000000
 priv const QUIET: u64 = 30000000000
 priv const PATIENCE: u64 = 10000000000
-priv enum Exit { Lost, Rejected, Replace(Plan), Stop, Quit }
+enum Exit { Lost, Rejected, Replace(Plan), Stop, Quit }
 priv enum Turn { Command(Job), Network, Open(u64), Traffic(u64), Timer, Cancel }
 
 /// Stop reading local sockets during a reconnect. The kernel applies backpressure to the writers.
@@ -42,7 +42,7 @@ priv fn Link.keep(
     let origin = endpoint(l.plan.login.origin)
     let since = std.sync.wait_clock_ns()
     loop {
-        match move try connect(origin, l.plan.login.token) {
+        match move try connect(origin, l.plan.login) {
             .Ok(socket) => {
                 let result = l.serve(mut socket, jobs, notices, mut since)
                 socket.close()
@@ -82,7 +82,7 @@ priv fn Link.change(
     }
 }
 
-priv fn Link.serve(
+fn Link.serve(
     mut l: Link, mut socket: http_client.WebSocket, jobs: std.sync.Receiver<Job>
     notices: std.sync.Channel<Notice>, mut since: u64
 ) -> Exit needs { Host } {

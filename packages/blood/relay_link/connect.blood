@@ -12,11 +12,14 @@ fn endpoint(origin: str) -> str needs { https.Client } {
     info.endpoints.realtime
 }
 
-fn connect(origin: str, token: str) -> http_client.WebSocket needs { Host } fails { http_client.HttpFailure } {
+fn connect(origin: str, login: Login) -> http_client.WebSocket needs { Host } fails { http_client.HttpFailure } {
+    let token = login.token
     if token.is_empty() || std.bytes.of_str(token).any({ c => c <= 32 || c == 127 }) {
         fail http_client.HttpFailure.Malformed
     }
     let host = origin.strip_prefix("https://") ?? (origin.strip_prefix("http://") ?? fail http_client.HttpFailure.Malformed)
+    let id = tunnel_id(login.secret) ?? fail http_client.HttpFailure.Malformed
+    let headers: Vec<(str, str)> = [("Authorization", "Bearer $token"), ("x-codevisor-tunnel-endpoint", id)]
     let fd = https.dial(origin, 10000) ?? fail http_client.HttpFailure.Unreachable
-    http_client.WebSocket.over(move fd, host, "/connect", [("Authorization", "Bearer $token")], 10000)?
+    http_client.WebSocket.over(move fd, host, "/connect", headers, 10000)?
 }
