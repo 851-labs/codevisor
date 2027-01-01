@@ -15,7 +15,9 @@ const COMPACT_LINE_HEIGHT: f32 = 13.0
 const COMPACT_BASELINE: f32 = 11.0
 /// What a stretch of text is drawn as. It travels in `RichSpan.mark` with the flags and link below.
 @derive(Copy, Eq, std.arena.Ordinal)
-pub enum TextColor { Label, Secondary, Link, Keyword, String, Number, Type, Function, Added, Removed }
+pub enum TextColor {
+    Label, Secondary, Link, Keyword, String, Number, Type, Function, Added, Removed, Code, Comment, Variable, Tag
+}
 const MARK_CHIP: u32 = 16
 /// How far the chip under code in a text goes beyond it.
 const CHIP_PADDING: f32 = 5.0
@@ -29,10 +31,10 @@ fn link_of(mark: u32) -> Option<u32> { if mark >= MARK_LINK { .Some((mark >> 8) 
 pub fn TextColor.color(i: TextColor, p: kit.Palette) -> ui.Color {
     match i {
         // Reading text is the full text color, a little stronger than labels.
-        .Label => p.ink(1.0)
-        .Secondary => p.mixed_ink(if p.dark { 0.55 } else { 0.5 })
+        .Label | .Code | .Variable => p.ink(1.0)
+        .Secondary | .Comment => p.mixed_ink(if p.dark { 0.55 } else { 0.5 })
         .Link => p.link
-        .Keyword => p.code.keyword
+        .Keyword | .Tag => p.code.keyword
         .String => p.code.string
         .Number => p.code.number
         .Type => p.code.type_name

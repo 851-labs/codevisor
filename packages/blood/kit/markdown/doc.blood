@@ -134,7 +134,7 @@ priv fn read_markdown(source: str, color: TextColor, presentation: Presentation)
     while i < parsed.blocks.len() {
         let before = space_before(parsed.blocks, i)
         if presentation is .Conversation && i > 0 {
-            if parsed.blocks[i].kind is .Code { .. } { before = CHAT_CODE_BEFORE }
+            if parsed.blocks[i].kind is .Code { .. } | .TableRow { .. } { before = CHAT_FRAME_BEFORE }
             else if parsed.blocks[i - 1].kind is .Code { .. } { before = CHAT_CODE_AFTER }
             else if parsed.blocks[i].list_depth > 0 {
                 before = if parsed.blocks[i - 1].list_depth > 0 { 1.25 } else { 2.0 }
@@ -355,7 +355,8 @@ priv fn DocBuilder.styled(mut r: DocBuilder, parsed: text.MarkdownDocument, rang
             later += 1
         }
         let (font, mark) = r.style(parsed, covers, base)
-        let pad: f32 = if mark & MARK_CHIP != 0 { CHIP_PADDING } else { 0.0 }
+        let pad: f32 = if mark & MARK_CHIP == 0 { 0.0 }
+            else if r.doc.presentation is .Conversation { 7.0 } else { CHIP_PADDING }
         spans.push(ui.RichSpan { end: (r.units.byte(cut) - start).to_u32(), font, mark, pad })
         at = cut
     }
@@ -403,21 +404,32 @@ priv fn DocBuilder.code(mut r: DocBuilder, range: text.Range, language: str) {
     let start = r.units.byte(range.start)
     let end = r.units.byte(range.end())
     let source = r.doc.text[start..end]
-    r.doc.push_piece(start, end, code_spans(source, language))
+    r.doc.push_piece(start, end, code_spans(source, language, r.doc.presentation is .Conversation))
 }
 /// Code in its font, with the colors for `language`.
-fn code_spans(source: str, language: str) -> Vec<ui.RichSpan> {
+fn code_spans(source: str, language: str, chat: bool = false) -> Vec<ui.RichSpan> {
     let units = Utf16Index.of(source)
     let spans: Vec<ui.RichSpan> = []
     let at: u64 = 0
-    for h in text.highlight(source, language) {
+    let plain = if chat { TextColor.Code.code() } else { 0 }
+    for h in text.highlight(source, language, chat) {
         let from = units.byte(h.range.start)
         let to = units.byte(h.range.end())
-        if from > at { spans.push(ui.RichSpan { end: from.to_u32(), font: code_font() }) }
-        spans.push(ui.RichSpan { end: to.to_u32(), font: code_font(), mark: highlight_color(h.role).code() })
+        if from > at { spans.push(ui.RichSpan { end: from.to_u32(), font: code_font(), mark: plain }) }
+        let color: TextColor = if chat {
+            match h.role {
+                .Plain | .Punctuation => TextColor.Code
+                .Comment => .Comment
+                .Variable => .Variable
+                .Property => .Code
+                .Tag => .Tag
+                _ => highlight_color(h.role)
+            }
+        } else { highlight_color(h.role) }
+        spans.push(ui.RichSpan { end: to.to_u32(), font: code_font(), mark: color.code() })
         at = to
     }
-    if at < source.len() { spans.push(ui.RichSpan { end: source.len().to_u32(), font: code_font() }) }
+    if at < source.len() { spans.push(ui.RichSpan { end: source.len().to_u32(), font: code_font(), mark: plain }) }
     move spans
 }
 

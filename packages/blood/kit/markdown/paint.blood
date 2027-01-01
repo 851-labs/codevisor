@@ -151,7 +151,8 @@ priv fn LinePainter.chip_rect(t: LinePainter, a: DocPainter, run: ui.RichRun) ->
     let tall = std.f32.ceil(size * (kit.ASCENT + kit.DESCENT))
     // Capitals and digits have as much room above them as below, on whole pixels as the letters are.
     let y = t.baseline - std.f32.floor(tall + size * CAP_HEIGHT) / 2.0
-    .Some(ui.Rect.new(t.left + run.x - span.pad, y, run.w + span.pad * 2.0, tall))
+    let height = if a.doc.presentation is .Conversation { tall + 4.0 } else { tall }
+    .Some(ui.Rect.new(t.left + run.x - span.pad, y, run.w + span.pad * 2.0, height))
 }
 priv const CHIP_ALPHA: f32 = 0.09
 priv fn paint_chip<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, run: ui.RichRun) {
@@ -181,7 +182,8 @@ priv fn paint_run<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, run: 
     let spans = t.text.spans(t.piece)
     let span = spans[run.span.to_u64()]
     let x = t.left + run.x
-    let color = text_color_of(span.mark).color(a.p)
+    let role = text_color_of(span.mark)
+    let color = if a.doc.presentation is .Conversation { role.chat_color(a.p) } else { role.color(a.p) }
     let color = if t.opacity < 1.0 { color.scale_alpha(t.opacity) } else { color }
     let end = t.piece.start + run.end
     let settled = !a.is_animated || has_settled(a.reveals, end, a.now)

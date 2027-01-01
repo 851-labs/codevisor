@@ -2,8 +2,8 @@
 namespace client.conversation
 
 priv const COMPOSER_BOTTOM: f32 = kit.SPACE_L
-/// Between the last row and the composer.
-priv const GAP: f32 = kit.SPACE_L
+/// Leave room for the outer pixel of the composer glass above its layout box.
+priv const GAP: f32 = kit.SPACE_L + 1.0
 priv const FADE_HEIGHT: f32 = 24.0
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0) {
