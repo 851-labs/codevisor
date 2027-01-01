@@ -34,6 +34,9 @@ pub fn Startup.fail(startup: Startup, thrown: server.thrown.Thrown) needs { serv
 /// Somebody stopped the server. That says nothing about this version.
 pub fn Startup.stopped(startup: Startup) needs { server.app.AppHost } { if startup.stage != .Ready { startup.tell(.Closed) } }
 
+/// Whether an update waits for the report of this start.
+fn Startup.is_guarded(startup: Startup) -> bool { startup.first is .Some(_) }
+
 priv fn is_damage(thrown: server.thrown.Thrown) -> bool { thrown.is_code("SQLITE_CORRUPT") || thrown.is_code("SQLITE_NOTADB") }
 
 priv fn Startup.tell(startup: Startup, progress: Progress) needs { server.app.AppHost } {

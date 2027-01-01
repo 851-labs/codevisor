@@ -3,7 +3,9 @@ namespace updater
 /// What the new version says about its own first launch.
 @derive(std.Json, std.Eq, std.Show, Copy)
 pub enum Progress {
-    @std.Json(rename_all: "snake_case") Starting
+    /// It hasn't opened the data yet, because the guard still copies it.
+    @std.Json(rename_all: "snake_case") Waiting
+    Starting
     Healthy
     Failed
     /// The data it found is damaged, so the kept copy is better.

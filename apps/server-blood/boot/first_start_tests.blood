@@ -1,0 +1,11 @@
+namespace server.boot
+
+priv fn is_waiting(state: str) -> bool { waits_for_copy(server.values.parse_json_text("{\"state\":$state}") ?? server.values.object()) }
+
+test "only a version that Sparkle put in place waits for the last copy" {
+    assert is_waiting("\"prepared\"")
+    assert is_waiting("{\"keeping_data\":{\"placed_by\":\"sparkle\"}}")
+    assert !is_waiting("{\"keeping_data\":{\"placed_by\":\"guard\"}}")
+    assert !is_waiting("{\"starting\":{\"starts\":1}}")
+    assert !is_waiting("\"healthy\"")
+}

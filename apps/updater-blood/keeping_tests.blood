@@ -27,7 +27,7 @@ test "a disk that doesn't answer isn't taken for a full one" {
 }
 
 test "nothing goes while the new version hasn't shown that it works" {
-    let undecided: Vec<State> = [.Prepared, .Swapping, State.Starting { starts: 1 }, State.Restoring { why: .Crashed }]
+    let undecided: Vec<State> = [.Prepared, State.KeepingData { placed_by: .Guard }, .Swapping, State.Starting { starts: 1 }, State.Restoring { why: .Crashed }]
     for state in undecided { assert !kept_since(0, state).should_forget(30 * DAY, .Some(0)) }
 }
 

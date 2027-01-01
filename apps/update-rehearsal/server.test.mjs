@@ -7,16 +7,20 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync
 } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { after, before, test } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 const { OLD_SERVER, NEW_SERVER, FEED_FOLDER, FEED_AUTHORITY } = process.env
@@ -33,6 +37,7 @@ const installed = join(root, "codevisor")
 const data = join(root, ".codevisor/data")
 const update = join(data, "update")
 const record = join(update, "update.json")
+const database = join(data, "codevisor-server.sqlite")
 const target = windows ? "windows-x64" : `${process.platform}-${process.arch}`
 const previous = windows ? join(data, "server-updates", "windows-7") : installed + ".previous"
 const guard = join(update, windows ? "codevisor-update.exe" : "codevisor-update")
@@ -95,11 +100,24 @@ test("somebody goes back, and keeps what the Blood server wrote", { skip }, asyn
   assert.equal(buildIn(current()), 7)
 })
 
-test("a version that doesn't start gives its place back", { skip }, async () => {
-  await publish(brokenServer())
+test("what the old server wrote at its end comes back with the data", { skip }, async () => {
+  await publish(damagingServer(9))
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
-  await becomes(9, (state) => state.restored?.why === "crashed")
+  if (!windows) await renameBeforeItEnds(9, "Garden", "Late harvest")
+  await becomes(9, (state) => state.restored?.why === "damaged_data")
+  await answersAs(7)
+  console.log(`Back after ${Date.now() - asked} ms`)
+  assert.equal(JSON.parse(recordText()).copies, "complete")
+  assert.equal(await hasProject(windows ? "Garden" : "Late harvest"), true)
+  assert.equal(await hasProject("Orchard"), true)
+})
+
+test("a version that doesn't start gives its place back", { skip }, async () => {
+  await publish(brokenServer(10))
+  const asked = Date.now()
+  await ask("/v1/update/apply?channel=stable", {})
+  await becomes(10, (state) => state.restored?.why === "crashed")
   await answersAs(7)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
@@ -107,14 +125,14 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
   const info = await ask("/v1/update?refresh=1&channel=stable")
   assert.equal(info.updateAvailable, false)
   assert.match(info.lastApply.message, /did not work on this machine/)
-  assert.ok(!existsSync(join(update, "codevisor-server.sqlite")), "The copy is still there")
+  assert.deepEqual(copies(), [])
 })
 
 test("the next version still gets in, and the old one goes after a week", { skip }, async () => {
-  await publish(serverLike(10))
+  await publish(serverLike(11))
   await ask("/v1/update/apply?channel=stable", {})
-  await answersAs(10)
-  await becomes(10, (state) => state === "healthy")
+  await answersAs(11)
+  await becomes(11, (state) => state === "healthy")
   assert.equal(await hasProject("Orchard"), true)
   assert.equal(buildIn(previous), 7)
 
@@ -124,8 +142,8 @@ test("the next version still gets in, and the old one goes after a week", { skip
   assert.ok(!existsSync(record), "The record is still there")
   assert.ok(!existsSync(previous), "The old version is still there")
   if (windows) assert.equal(buildIn(installed), 6)
-  assert.ok(!existsSync(join(update, "codevisor-server.sqlite")), "The copy is still there")
-  assert.equal((await health()).buildNumber, 10)
+  assert.deepEqual(copies(), [])
+  assert.equal((await health()).buildNumber, 11)
 })
 
 async function publish(folder) {
@@ -158,8 +176,8 @@ function serverLike(buildNumber) {
   return folder
 }
 
-function brokenServer() {
-  const folder = serverLike(9)
+function brokenServer(build) {
+  const folder = serverLike(build)
   if (windows) {
     writeFileSync(join(folder, "apps/server/dist/main.js"), "process.exit(1)")
     return folder
@@ -171,8 +189,52 @@ function brokenServer() {
   return folder
 }
 
+function damagingServer(build) {
+  const folder = serverLike(build)
+  const damage = join(folder, "damage.mjs")
+  cpSync(new URL("./scripts/damage.mjs", import.meta.url), damage)
+  if (windows) {
+    const main = join(folder, "apps/server/dist/main.js")
+    const words = `process.env.DAMAGED_DATABASE = ${JSON.stringify(database)}`
+    const start = `${words}\nawait import(${JSON.stringify(pathToFileURL(damage).href)})\n`
+    writeFileSync(main, start + readFileSync(main, "utf8"))
+    return folder
+  }
+  const program = join(folder, "bin/codevisor-server")
+  renameSync(program, join(folder, "bin/real-server"))
+  const lines = [
+    "#!/bin/sh",
+    'folder="$(dirname "$0")"',
+    `DAMAGED_DATABASE="${database}" "$folder/node" "$folder/../damage.mjs"`,
+    'exec "$folder/real-server" "$@"'
+  ]
+  writeFileSync(program, `${lines.join("\n")}\n`)
+  chmodSync(program, 0o755)
+  return folder
+}
+
+async function renameBeforeItEnds(build, from, to) {
+  await becomes(build, () => true, 2)
+  const { old_process: old, state } = JSON.parse(recordText())
+  process.kill(old, "SIGSTOP")
+  try {
+    assert.equal(state, "waiting_for_exit")
+    const projects = new DatabaseSync(database)
+    const { changes } = projects
+      .prepare("update projects set name = ? where name = ?")
+      .run(to, from)
+    projects.close()
+    assert.equal(changes, 1)
+  } finally {
+    process.kill(old, "SIGCONT")
+  }
+}
+
+function copies() {
+  return readdirSync(update).filter((name) => name.startsWith("codevisor-server.sqlite"))
+}
+
 function serverWords() {
-  const database = join(data, "codevisor-server.sqlite")
   const words = ["serve", "--host", "127.0.0.1", "--port", String(port), "--auth", "none"]
   const command = windows
     ? [
@@ -295,12 +357,12 @@ async function answersAs(build) {
   assert.fail(`It answers ${JSON.stringify(last)}, not as build ${build}. ${recordText()}`)
 }
 
-async function becomes(build, isIt) {
-  for (let left = 900; left > 0; left--) {
+async function becomes(build, isIt, every = 100) {
+  for (let left = 90_000 / every; left > 0; left--) {
     const text = recordText()
     const change = text.startsWith("{") ? JSON.parse(text) : {}
     if (change.new_build === build && isIt(change.state)) return
-    await wait(100)
+    await wait(every)
   }
   assert.fail(`It stays ${recordText()}`)
 }

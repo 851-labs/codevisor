@@ -93,7 +93,7 @@ priv fn ends_of_all(does: Vec<Act>, layout: Layout) -> Vec<str> needs {
     std.sys.Fs.make_dir_all(film)?
     let trial = trial(root, does, layout)?
     defer trial.finish()
-    trial.attempt.save(trial.record)?
+    if layout == .BySparkle { trial.open_new(.Waiting) }
     let first = provide { Filmed(root, film) } { trial.ends() }
     let build = trial.attempt.current_build()
     let others: Vec<str> = []
@@ -158,5 +158,13 @@ test "a power cut never leaves the old version with damaged data, in the old one
     if !layouts().contains(.InPlace) { return }
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         assert ends_of_all(DAMAGES_DATA, .InPlace)? == []
+    }
+}
+
+test "a power cut never leaves the old version with damaged data, after Sparkle replaced it" {
+    // Windows has no Sparkle.
+    if !layouts().contains(.InPlace) { return }
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        assert ends_of_all(WAITS_AND_DAMAGES_DATA, .BySparkle)? == []
     }
 }

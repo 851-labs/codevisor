@@ -43,8 +43,10 @@ priv fn first_launch(
     places: Places
 ) needs { Mac, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let launch = FirstLaunch { build: Mac.build(), process: std.os.current_pid().to_u64(), progress: "", step: 0 }
-    launch.say("starting", places)?
+    launch.say("waiting", places)?
     watch_again(places)
+    await_last_copy(places)
+    launch.say("starting", places)?
     match behavior(places) {
         .Works => work(mut launch, places)?
         .IsSlow => {

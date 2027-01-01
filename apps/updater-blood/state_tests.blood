@@ -7,12 +7,12 @@ priv fn walked(from: State, events: Vec<Event>) -> Option<State> {
 }
 
 test "a version that works is healthy after one start" {
-    let events: Vec<Event> = [.OldVersionEnded, .NewVersionInPlace, .NewVersionStarted, .NewVersionWorks]
+    let events: Vec<Event> = [.OldVersionEnded, .DataKept, .NewVersionInPlace, .NewVersionStarted, .NewVersionWorks]
     assert walked(.WaitingForExit, events) == .Some(State.Healthy)
 }
 
 test "Sparkle's start counts as the first one" {
-    assert walked(.Prepared, [.NewVersionInPlace]) == .Some(State.Starting { starts: 1 })
+    assert walked(.Prepared, [.NewVersionInPlace, .DataKept]) == .Some(State.Starting { starts: 1 })
 }
 
 test "a version that ends gets a second start, and then the old one comes back" {
@@ -29,9 +29,27 @@ test "a version that says it doesn't work gets no second start" {
 }
 
 test "a refusal before the swap leaves the old version where it is" {
-    for state in [State.Prepared, .WaitingForExit, .Swapping] {
+    for state in [State.Prepared, .WaitingForExit, State.KeepingData { placed_by: .Guard }, .Swapping] {
         let next = state.after(Event.NewVersionRefused { why: .NotGenuine })
         assert next == .Some(State.NotInstalled { why: .NotGenuine })
+    }
+}
+
+test "the data is copied again only before the new version starts" {
+    let later: Vec<State> = [
+        .Swapping, State.Installed { starts: 0 }, State.Installed { starts: 1 }, State.Starting { starts: 1 }, .Healthy
+        State.Restoring { why: .Crashed }, State.Reopening { why: .Crashed }
+    ]
+    let events: Vec<Event> = [
+        .OldVersionEnded, .DataKept, .NewVersionInPlace, .NewVersionStarted, Event.NewVersionRefused { why: .Silent }
+        Event.NewVersionEnded { why: .Crashed }, Event.NewVersionFailed { why: .Crashed }, .NewVersionWorks
+        .OldVersionBack, .OldVersionStarted, .OldVersionLost
+    ]
+    for state in later {
+        for event in events {
+            let next = state.after(event)
+            assert !(next is .Some(state) && state is .KeepingData { .. })
+        }
     }
 }
 
@@ -55,4 +73,7 @@ test "a state is written with a name that people can read" {
     let state = State.Restored { why: .DamagedData }
     assert std.json.encode(state) == "{\"restored\":{\"why\":\"damaged_data\"}}"
     assert std.json.decode<State>(std.json.encode(state))? == state
+    // The first start of a new app reads these two.
+    assert std.json.encode(State.Prepared) == "\"prepared\""
+    assert std.json.encode(State.KeepingData { placed_by: .Sparkle }) == "{\"keeping_data\":{\"placed_by\":\"sparkle\"}}"
 }

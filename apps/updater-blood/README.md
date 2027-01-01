@@ -17,7 +17,9 @@ codevisor-update fetch <source>            get the newest version ready, without
 
 1. The old version stops its server and calls `prepare`. That copies the whole version and both databases, writes the
    record, copies this program beside the record and starts it from there. If any of that fails, nothing changes.
-2. The new version takes the place of the old one. Sparkle does that on a Mac; elsewhere the guard does.
+2. The new version takes the place of the old one. Sparkle does that on a Mac; elsewhere the guard does. In between, the
+   guard copies the databases once more, with what the old version wrote at its end. A new app that Sparkle opened says
+   `waiting` and opens no database until that is done.
 3. The new version writes `first-launch.json` before anything else and counts up while it works. The guard reads it.
 4. `healthy` ends the change. A crash, a minute of silence or a report of failure brings the old version back.
 
@@ -29,6 +31,9 @@ writes it.
 - **The version changes last and in one step.** Databases go back first. When the power goes in between, the new version
   is still in place, starts again and calls the guard, which goes on. The old version couldn't do that.
 - **Copies stay until the old version is back**, so that going back can happen twice. Then the guard removes them.
+- **The first copy counts until the second one is complete.** They have different names, and the record says which one
+  counts. Without room for the second one the first one stays, and `copies` in the record says why.
+- **Nothing is copied once the new version can have opened the data**, because then it could be damaged already.
 - **A database is copied before its journal**, and again if SQLite wrote to it in between. The `-shm` file is never
   copied. A damaged database isn't deleted: it stays beside the good one as `<name>.damaged-<build>`.
 - **The guard counts its own waiting** and never asks a clock, so a computer that slept doesn't look like a version that

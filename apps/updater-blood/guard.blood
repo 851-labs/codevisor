@@ -73,12 +73,17 @@ pub fn Attempt.go_back(
     attempt.guard(record, patience)
 }
 
-priv fn Attempt.move_on(mut attempt: Attempt, event: Event, record: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+priv fn Attempt.move_on(mut attempt: Attempt, event: Event, record: str) needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let .Some(next) = attempt.state.after(event) else { return }
     attempt.state = next
     attempt.since_ms = now_ms()
     // The record is for the next start and for the app. The guard goes on without it.
-    if (try attempt.save(record)) is .Err(_) { std.sys.Stdio.eprintln("The record $record could not be saved") }
+    if (try attempt.save(record)) is .Err(_) {
+        std.sys.Stdio.eprintln("The record $record could not be saved")
+        return
+    }
+    // From here on the record names the copies that count.
+    if event is .DataKept { attempt.forget_other_copies() }
 }
 
 fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
@@ -90,11 +95,12 @@ priv fn Attempt.was_closed(attempt: Attempt, watch: Watch) -> bool {
 
 /// Does what this state asks for. Nothing means that it has to wait.
 priv fn Attempt.next_event(
-    attempt: Attempt, watch: Watch, patience: Patience
+    mut attempt: Attempt, watch: Watch, patience: Patience
 ) -> Option<Event> needs { Machine, std.sys.Fs } {
     match attempt.state {
         .Prepared => attempt.await_sparkle(watch, patience)
         .WaitingForExit => attempt.await_exit(watch, patience)
+        .KeepingData { placed_by } => .Some(attempt.keep_last_data(placed_by))
         .Swapping => .Some(attempt.replace())
         .Installed { .. } => attempt.start_new()
         .Starting { .. } => attempt.judge(watch, patience)
@@ -118,6 +124,36 @@ priv fn Attempt.await_exit(
     if !Machine.is_running(attempt.old_process) { return .Some(.OldVersionEnded) }
     // It still runs, so there is nothing to start again.
     if watch.waited_ms >= patience.exit_ms { .Some(Event.NewVersionRefused { why: .StillRunning }) } else { .None }
+}
+
+/// Copies what the old version wrote at its end. Once the new version can have opened the data, it could be damaged, so
+/// then it is never copied again.
+priv fn Attempt.keep_last_data(mut attempt: Attempt, placed_by: Placer) -> Event needs { Machine, std.sys.Fs } {
+    attempt.copies = Copies.OnlyEarly { why: "The new version had started already" }
+    if attempt.was_data_opened(placed_by) { return .DataKept }
+    // After a power cut somebody could have opened the old version again.
+    if placed_by == .Guard && !attempt.stop_current() { return attempt.refuse(.StillRunning) }
+    match try attempt.copy_data_again() {
+        // The new version waits for this copy, but not for ever.
+        .Ok(copied) => if !attempt.was_data_opened(placed_by) {
+            attempt.databases = move copied
+            attempt.copies = .Complete
+        }
+        .Err(refusal) => attempt.copies = Copies.OnlyEarly { why: refusal.what }
+    }
+    if attempt.copies != .Complete { attempt.forget_other_copies() }
+    .DataKept
+}
+
+/// A new version that Sparkle put in place says `waiting` until the data is copied. The guard starts one only after that.
+priv fn Attempt.was_data_opened(attempt: Attempt, placed_by: Placer) -> bool needs { Machine, std.sys.Fs } {
+    match placed_by {
+        .Guard => attempt.current_build() == .Some(attempt.new_build)
+        .Sparkle => {
+            let report = Report.read(attempt.report, attempt.new_build) ?? return false
+            report.progress != .Waiting
+        }
+    }
 }
 
 /// Looks at the new version once more. Somebody could have changed it since it was checked.
@@ -174,7 +210,7 @@ priv fn Attempt.judge(
         .Failed => .Some(Event.NewVersionFailed { why: .Reported })
         .DamagedData => .Some(Event.NewVersionFailed { why: .DamagedData })
         .Closed => .None
-        .Starting => {
+        .Waiting | .Starting => {
             if !Machine.is_running(report.process) { return .Some(Event.NewVersionEnded { why: .Crashed }) }
             if is_silent { .Some(Event.NewVersionFailed { why: .Silent }) } else { .None }
         }
