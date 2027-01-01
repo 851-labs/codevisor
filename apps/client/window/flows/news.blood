@@ -147,6 +147,8 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if s.launch.chrome.files() { out.push(.ChromeSetup(.Updated)) }
     s.launch.chrome.send()
     s.computer_setup.send()
+    // Before anything below asks for a picture, because that can be there at once.
+    s.take_copies(mut out)
     let visible = s.side is .Code && s.shown is .NewChat
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) {
@@ -198,7 +200,6 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if s.has_feed() { for m in move s.feed.ask() { out.push(.Feed(move m)) } }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
-    s.take_copies(mut out)
     let selected = s.page_index()
     for i in 0..s.pages.len() {
         let shows = selected == .Some(i)

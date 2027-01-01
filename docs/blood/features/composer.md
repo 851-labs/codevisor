@@ -68,6 +68,12 @@ Tab and Shift-Tab keep the selection and its direction. Activating Send or Stop 
 
 When an uploaded file has no local copy, changing machines keeps its original reference through a restart. The card says “On another machine” and blocks sending until you return to that machine or replace the file.
 
+## Files of a message
+
+They stand in a row over the words, as in the Swift app: pictures, videos and PDFs as squares of 96 points, and everything else as a chip with its name. The row scrolls sideways, and a new file comes into sight. A press opens the file. The cross at its corner takes it out, and so does Delete while it has the keyboard. A right click shows the rest.
+
+A file goes up as soon as it is there, with a ring that fills. Taking it out stops that, and the next file starts at once. When one fails, a line under the row says why, which the Swift app only does in a tip, and a press on the file tries again. A video shows its first picture, which this computer makes, or else the machine as soon as it has the file. A PDF shows its first page once the machine has it.
+
 ## Left
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
@@ -81,7 +87,7 @@ When an uploaded file has no local copy, changing machines keeps its original re
 - [ ] (M) Refresh after an account, installation or session change without replacing a choice I just made. Check a running chat after the server retires its model.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
 - [ ] (M) See account limits without reopening the chat.
-- [ ] (M) See upload progress and retry a failed file. Send a file without text in a bot pane.
+- [ ] (S) Send a file without text in a bot pane.
 - [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Use /plan, /goal, /persistent, /compact and /fork only where supported. Restore my previous effort, keep a side chat from forking and keep commands out of bot chats.
 - [ ] (S) Check spoken names, availability and progress with a screen reader.

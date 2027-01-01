@@ -20,3 +20,23 @@ namespace client.saving
         assert std.sys.Fs.read_text(to)? == "new"
     }
 }
+
+@tag("live") test "the first picture of a video is no larger than asked, and there is none of something else" {
+    provide { std.sys.Host, Image } {
+        let film = std.bytes.of_str("apps/client/samples/art/Northern.mp4")
+        for (side, w, h) in [(320u64, 320u64, 180u64), (4000, 640, 360)] {
+            let one = Image.open_video(film, side)
+            assert one != 0
+            assert (Image.width(one), Image.height(one)) == (w, h)
+            Image.close(one)
+        }
+        assert Image.open_video(std.bytes.of_str("apps/client/samples/art/tones.png.txt"), 320) == 0
+        assert Image.open_video(std.bytes.of_str("apps/client/saving/package.blood"), 320) == 0
+        let folder = std.test.TempDir.with_prefix("film")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let one = Image.open_video(film, 64)
+        defer Image.close(one)
+        let to = std.path.join(folder.path(), "first.png")
+        assert Image.save(one, std.bytes.of_str(to)) != 0 && std.sys.Fs.read(to)?.len() > 200
+    }
+}

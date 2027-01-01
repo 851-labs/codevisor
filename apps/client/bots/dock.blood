@@ -30,7 +30,7 @@ pub fn State.apply_layout(
 }
 
 pub fn State.ask_docks(mut s: State, shows: bool, known: client.workspaces.Snapshot)
-    -> Vec<Msg> needs { client.pages.Services, client.media.Library, client.pane_sync.Panes } {
+    -> Vec<Msg> needs { client.pages.Services, client.pane_sync.Panes } {
     let selected: Option<str> = if shows { s.selected.clone() } else { .None }
     let out: Vec<Msg> = []
     for (key, m) in move s.pages.ask_docks(selected, known) { out.push(.Talk(key, move m)) }

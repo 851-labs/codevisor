@@ -204,6 +204,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
     if s is .Side(part) {
         if event is .Upload(e) { return part.draft.accepts_upload(e) }
         if event is .Model(e) { return part.draft.accepts(e) }
+        if event is .Image(e) { return part.draft.expects_picture(e.id) }
     }
     match event {
         .Files(e) => s is .Picker(part) && part.accepts(e.id())
@@ -248,6 +249,7 @@ pub fn State.ask(
 ) -> Option<Msg> needs {
     client.pane_sync.Panes, client.local_time.LocalTime
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies, client.uploads.Uploads
+    client.media.Library
     client.answers.Answers, client.workspaces.Files
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {

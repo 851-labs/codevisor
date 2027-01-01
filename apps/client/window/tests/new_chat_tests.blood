@@ -135,7 +135,9 @@ test "the first prompt carries the complete uploaded reference to its chat" {
         d.type_text("Check this file")
         let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
         d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
-        for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Attachment diagram.png, uploading")
+        for _ in 0..12 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Attachment diagram.png")
         d.send_msg(.Draft(.Compose(.File(.Preview(1)))))
         assert d.page.state.preview.is_open()
         d.send_msg(.Preview(.Close))

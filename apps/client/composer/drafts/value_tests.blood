@@ -8,10 +8,13 @@ test "reopening a draft keeps text and remote ids and starts only unfinished tra
     let s = State.new()
     s.editor.reset("Before\nand after 🐚")
     s.files = [
-        File { id: 8, name: a.name.clone(), source: "file:notes.txt", image: .None, stage: .Ready(at.clone(), a.clone()) }
         File {
-            id: 9, name: "other.txt", source: "file:other.txt", image: .None
-            stage: .Sending(at.clone(), core.RequestId.new(14))
+            id: 8, name: a.name.clone(), source: "file:notes.txt", image: .None, look: .Name
+            stage: .Ready(at.clone(), a.clone())
+        }
+        File {
+            id: 9, name: "other.txt", source: "file:other.txt", image: .None, look: .Name
+            stage: .Sending { at: at.clone(), id: core.RequestId.new(14) }
         }
     ]
     let json = std.json.encode(s.snapshot())

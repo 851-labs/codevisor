@@ -1,8 +1,6 @@
 /// The editor stays mounted while its host receives news.
 namespace client.composer
 
-enum Preview { Small, Large }
-
 @derive(Copy) pub enum Surface { Chat, Bot }
 pub struct State {
     pub surface: Surface = .Chat
@@ -23,9 +21,10 @@ pub struct State {
     priv editor: ui.TextArea = ui.TextArea {}
     priv host: UploadHost = .Detached
     priv serial: u64 = 0
-    priv preview: Preview = .Small
-    priv file_index: u64 = 0
     priv files: Vec<File> = []
+    /// The last file that was brought into sight, and uploads that nobody wants any more.
+    priv revealed: u64 = 0
+    priv unwanted: Vec<core.RequestId> = []
     priv recall: Recall = .Writing
     priv quotes: Quotes = Quotes {}
     priv pending_quotes: Vec<Quote> = []
@@ -63,7 +62,7 @@ pub enum Msg {
     Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
     Setting(client.models.OptionId)
-    File(FileMsg), Uploaded(client.uploads.Event)
+    File(FileMsg), FileNews(FileNews), Uploaded(client.uploads.Event)
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }
     SendPressed, QueuePressed, StopPressed, StopButton
 }
@@ -82,8 +81,8 @@ pub fn State.text(s: State) -> str { s.quotes.wire(s.editor.text) }
 pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
-    if m is .Edit(_) | .AddQuote(_) | .Goal(_) | .Suggest(_) | .File(_) | .Uploaded(_) | .Model(_)
-        | .DraftPick(_) | .Pick(_, _) | .Search(_) {
+    if m is .Edit(_) | .AddQuote(_) | .Goal(_) | .Suggest(_) | .File(_) | .Model(_)
+        | .DraftPick(_) | .Pick(_, _) | .Search(_) || m is .Uploaded(e) && e.news is .Done(_) {
         s.sync = .Changed
     }
     match move m {
@@ -131,6 +130,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Mounted { field } => s.field = field
         .File(.Preview(id)) => return s.preview_file(id)
         .File(m) => s.file_msg(move m, mut cmds)
+        .FileNews(m) => s.file_news(move m, mut cmds)
         .Uploaded(e) => s.uploaded(e)
         .Reveal(at) => if s.quotes.shown.contains(at) {
             let q = s.quotes.all[at]

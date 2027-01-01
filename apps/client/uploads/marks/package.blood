@@ -1,0 +1,6 @@
+/// Part: how far an upload is, on a dark ground over whatever goes up.
+Package {
+    name: "client.uploads.marks"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }]
+}

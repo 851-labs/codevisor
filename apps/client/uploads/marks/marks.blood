@@ -1,0 +1,18 @@
+namespace client.uploads.marks
+
+/// A white ring in the middle of the open container once it is known how much has gone up, and rays until then.
+pub fn draw_progress<Msg>(mut v: ui.View<Msg>, share: Option<f32>, p: kit.Palette) {
+    let side: f32 = 16.0
+    let white = kit.white(1.0)
+    let light = kit.Palette { foreground: white, accent: white, inactive_progress: white, ..p }
+    v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if share is .Some(_) {
+            kit.progress_ring(mut v, "ring", "Uploading", share, kit.ProgressRing { side, line_width: 2.5 }, light)
+        } else { kit.spinner(mut v, "rays", "Uploading", side, light) }
+    }
+}
+/// `sent` of `of` bytes, from 0 to 1. None before anything has left.
+pub fn share(sent: u64, of: u64) -> Option<f32> {
+    if sent == 0 || of == 0 { return .None }
+    .Some((std.num.min(sent, of).to_f64() / of.to_f64()).to_f32())
+}

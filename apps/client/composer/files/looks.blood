@@ -1,0 +1,82 @@
+/// What stands for a file in the row: its picture, or a chip with its name.
+namespace client.composer
+
+enum Look {
+    /// A chip. There is no picture of it.
+    Name
+    /// Worth a look, as soon as there is something to look at.
+    Wanted(From)
+    Coming(core.RequestId, From)
+    Shown(kit.images.Image)
+    /// A place for a picture that nobody could make.
+    Empty
+}
+/// This computer has the file itself. A machine makes a small picture of what it has, also of a film or a document.
+@derive(Copy, Eq) enum From { Here, Machine }
+
+fn look_at(name: str, source: str, image: Option<ui.Size>) -> Look {
+    if image is .Some(dim) && dim.w >= 1.0 && !source.is_empty() {
+        return .Shown(kit.images.Image {
+            source: source.clone(), name: name.clone(), width: dim.w.to_u64(), height: dim.h.to_u64()
+        })
+    }
+    match client.media.kind(name, "") {
+        .Picture | .Video => .Wanted(if source.starts_with("file:") { .Here } else { .Machine })
+        .Pdf => .Wanted(.Machine)
+        .Audio | .Model | .Markdown | .Html | .Other => .Name
+    }
+}
+/// The name of one that only a machine has can say less than what the machine says.
+fn look_at_stored(file: client.chats.Attachment) -> Look {
+    match client.media.kind(file.name, file.mime_type) {
+        .Picture | .Video | .Pdf => .Wanted(.Machine), .Audio | .Model | .Markdown | .Html | .Other => .Name
+    }
+}
+fn File.is_video(f: File) -> bool { client.media.kind(f.name, "") is .Video }
+fn File.is_pdf(f: File) -> bool { client.media.kind(f.name, "") is .Pdf }
+
+fn State.ask_look(s: State) -> Option<Msg> needs { client.media.Library } {
+    for f in s.files {
+        let .Wanted(from) = f.look else { continue }
+        let kind = client.media.kind(f.name, "")
+        let (source, size): (client.media.Source, client.media.Size) = match from {
+            .Here => {
+                let path = f.source.strip_prefix("file:") ?? continue
+                // Nothing smaller has to come first from this computer. A film has no other picture than its first.
+                let size: client.media.Size = if kind is .Picture { .Full } else { .Small }
+                (client.media.Source { origin: .Local(path.clone()), name: f.name.clone(), kind }, size)
+            }
+            .Machine => {
+                let .Ready(at, file) | .Elsewhere(at, file) = f.stage else { continue }
+                let machines: Vec<str> = [at.text.clone()]
+                let origin: client.media.Origin = .Attachment { machines, file: file.file_id.clone() }
+                // What comes back is a picture, whatever the file is.
+                (client.media.Source { origin, name: f.name.clone(), bytes: file.size_bytes, kind: .Picture }, .Small)
+            }
+        }
+        return .Some(.FileNews(.Looking(f.id, client.media.Library.load(source, size))))
+    }
+    .None
+}
+fn State.looking(mut s: State, file: u64, id: core.RequestId) {
+    for f in mut s.files { if f.id == file && f.look is .Wanted(from) { f.look = .Coming(id, from) } }
+}
+pub fn State.expects_picture(s: State, id: core.RequestId) -> bool {
+    s.files.any({ f => f.look is .Coming(ticket, _) && ticket == id })
+}
+/// For whoever holds the editor. Somebody else's picture changes nothing.
+pub fn State.take_picture(mut s: State, e: client.media.Event) {
+    let i = s.files.find_index({ f => f.look is .Coming(ticket, _) && ticket == e.id }) ?? return
+    let .Coming(_, from) = s.files[i].look else { return }
+    match e.state {
+        .Waiting | .Loading { .. } | .Stream(_) => return
+        .Ready(copy) => if copy.width > 0 && copy.height > 0 {
+            s.files[i].look = .Shown(kit.images.Image {
+                source: "file:${copy.path}", name: s.files[i].name.clone(), width: copy.width, height: copy.height
+            })
+            return
+        }
+        .Failed(_) => {}
+    }
+    s.files[i].look = if from is .Here { .Wanted(.Machine) } else { .Empty }
+}

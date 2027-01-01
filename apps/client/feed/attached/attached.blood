@@ -85,13 +85,9 @@ pub fn take(mut all: Vec<File>, e: client.uploads.Event) -> bool {
 }
 /// In hundredths, for somebody who can't see the ring.
 pub fn File.percent(f: File) -> Option<u64> { percent([f.clone()]) }
-/// How much of it has gone up, from 0 to 1. None before anything did.
-pub fn File.share(f: File) -> Option<f32> {
-    let .Sending { sent, .. } = f.upload else { return .None }
-    if sent == 0 || f.bytes == 0 { return .None }
-    .Some((std.num.min(sent, f.bytes).to_f64() / f.bytes.to_f64()).to_f32())
-}
-/// The same for all of a post together, in hundredths. None while nothing goes up.
+/// How many bytes of it have left.
+pub fn File.sent(f: File) -> u64 { if f.upload is .Sending { sent, .. } { sent } else { 0 } }
+/// How much of all of a post has gone up, in hundredths. None while nothing goes up.
 pub fn percent(all: Vec<File>) -> Option<u64> {
     let (sent, of): (u64, u64) = (0, 0)
     for f in all {
@@ -181,11 +177,11 @@ test "the share of a post that has gone up counts all of its files" {
     provide { client.samples.Uploads } {
         let all: Vec<File> = [file("${client.samples.UNANSWERED}.mp4"), file("a.png")]
         all[1].bytes = 100
-        assert percent(all) is .None && all[0].share() is .None
+        assert percent(all) is .None && all[0].sent() == 0
         begin(mut all, send(all, id("laptop")), 5)
         assert percent(all) is .None
         hear(mut all)
-        assert all[0].share() is .Some(share) && share > 0.41 && share < 0.43 && all[1].share() is .None
+        assert all[0].percent() == .Some(42) && all[1].percent() is .None
         // The small one is there, and 42 of the 100 bytes of the other.
         assert percent(all) == .Some(71)
     }

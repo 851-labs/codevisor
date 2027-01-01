@@ -104,7 +104,9 @@ pub fn Pages.chat_events(p: Pages, event: client.chats.ChatEvent) -> Vec<(str, M
     out
 }
 
-pub fn Pages.ask_composer(p: Pages) -> Option<(str, Msg)> needs { client.uploads.Uploads, client.answers.Answers } {
+pub fn Pages.ask_composer(p: Pages) -> Option<(str, Msg)> needs {
+    client.uploads.Uploads, client.media.Library, client.answers.Answers
+} {
     for item in p.pages {
         for pane in item.state.panes {
             if !(pane.page is .Conversation) { continue }
