@@ -22,3 +22,8 @@ for test in raster text desktop ibus a11y; do
     "$clang" $flags "$here/${test}_test.c" "$folder"/*.o -o "$folder/$test" "-L$wgpu/lib" $libraries
     HOME=$folder UI_GPU=${UI_GPU:-software} dbus-run-session -- "$folder/$test"
 done
+# A font of colored shapes, as Fedora has it. The one in test_fonts is the smiling face of its Noto Color Emoji.
+cat > "$folder/fonts.conf" <<END
+<fontconfig><dir>$here/test_fonts</dir><cachedir>$folder/cache</cachedir></fontconfig>
+END
+FONTCONFIG_FILE=$folder/fonts.conf "$folder/text" emoji

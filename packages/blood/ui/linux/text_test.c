@@ -1,5 +1,5 @@
 // The letters that are fitted to those of the Mac, emoji and the bullet, and lines where letters run in both directions.
-// test.sh runs it.
+// test.sh runs it with the fonts of the system, and with `emoji` for a font of colored shapes, which has one emoji.
 #undef NDEBUG
 #include "text.h"
 #include "directions.h"
@@ -14,11 +14,29 @@ static float width(UiText *t, const char *text, float pt, uint32_t face) {
     return ui_text_measure(t, (const uint8_t *)text, strlen(text), pt, face, NULL, 0u);
 }
 
+// A yellow face upright: nothing in its corner, its color between the eyes and the mouth, and its teeth below the middle.
+static void test_colors(UiText *t) {
+    uint32_t at[4], white[2] = { 0u, 0u };
+    assert(ui_text_emoji(t, (const uint8_t *)joy, sizeof joy - 1u, 64.0f, at) && at[2] > 55u && at[3] > 55u);
+    const UiAtlas *atlas = ui_text_atlas(t, true);
+    const uint8_t *first = atlas->pixels + ((size_t)at[1] * atlas->side + at[0]) * 4u;
+    const uint8_t *middle = first + ((size_t)(at[3] / 2u) * atlas->side + at[2] / 2u) * 4u;
+    assert(first[3] == 0u && middle[0] > 200u && middle[1] > 150u && middle[2] < 120u && middle[3] == 255u);
+    for (uint32_t y = 0u; y < at[3]; y++) {
+        for (uint32_t x = 0u; x < at[2]; x++) {
+            const uint8_t *px = first + ((size_t)y * atlas->side + x) * 4u;
+            white[y >= at[3] / 2u] += px[0] > 235u && px[1] > 235u && px[2] > 235u;
+        }
+    }
+    assert(white[1] > 50u && white[1] > 4u * white[0]);
+}
+
 static void test_emoji(UiText *t) {
     const float small = width(t, joy, 13.0f, 0u), column = width(t, "a", 13.0f, UI_FACE_MONO);
     // Nothing here draws it in color, as on a computer without that font.
     uint32_t at[4];
     if (!ui_text_emoji(t, (const uint8_t *)joy, sizeof joy - 1u, 26.0f, at)) { puts("text: no emoji font, skipped"); return; }
+    test_colors(t);
     // Small ones are a fifth larger than large ones, and in a terminal each keeps to its two columns.
     const float large = width(t, joy, 26.0f, 0u), in_columns = width(t, joy, 13.0f, UI_FACE_MONO);
     assert(fabsf(small / large - 0.6f) < 0.01f && fabsf(small / in_columns - 1.2f) < 0.01f);
@@ -138,9 +156,15 @@ static void test_lines(UiText *t) {
     assert(places(t, "ab", 100.0f, 60.0f, 1u, x) == 2u && fabsf(x[0] - (100.0f - width(t, "ab", 13.0f, 0u)) * 0.5f) < 2.0f);
 }
 
-int main(void) {
+int main(int count, char **words) {
     UiText *t = ui_text_create(2.0f);
     assert(t);
+    if (count > 1 && strcmp(words[1], "emoji") == 0) {
+        test_colors(t);
+        ui_text_destroy(t);
+        puts("text: ok with colored shapes");
+        return 0;
+    }
     test_emoji(t);
     test_bullet(t);
     test_levels();

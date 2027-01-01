@@ -23,6 +23,7 @@
 #include FT_TRUETYPE_TABLES_H
 #include <hb-ft.h>
 #include <hb-ot.h>
+#include <hb-raster.h>
 #include <hb.h>
 
 #define FONT_CACHE   96u
@@ -77,8 +78,9 @@ typedef struct {
     float      tracking;
     // The bullet of Inter, which is drawn smaller, or 0.
     uint32_t   bullet;
-    // Above 0 for a face of colored bitmaps: how much its one size shrinks to this one.
-    float      color_scale;
+    // What the face has for a letter. Of colored bitmaps it has one size, which shrinks to this one by `bitmap_scale`.
+    enum { SHAPES, COLORED_BITMAPS, COLORED_SHAPES } has;
+    float      bitmap_scale;
     uint64_t   last_use;
     bool       used;
 } SizedFont;
@@ -139,6 +141,7 @@ struct UiText {
     uint64_t     clock;
     GlyphEntry   glyphs[GLYPH_CAP];
     UiAtlas      cover, color;
+    hb_raster_paint_t *paint;
     hb_buffer_t *buf;
     Shaped      *shaped;
     uint32_t     shaped_cap;
@@ -236,7 +239,8 @@ UiText *ui_text_create(float scale) {
     pthread_mutex_init(&t->mu, NULL);
     bool room = atlas_make(&t->cover, 1024u, 1u) && atlas_make(&t->color, 256u, 4u);
     t->buf = hb_buffer_create();
-    if (!room || !hb_buffer_allocation_successful(t->buf) || FT_Init_FreeType(&t->ft) != 0 || !FcInit()) {
+    t->paint = hb_raster_paint_create_or_fail();
+    if (!room || !t->paint || !hb_buffer_allocation_successful(t->buf) || FT_Init_FreeType(&t->ft) != 0 || !FcInit()) {
         ui_text_destroy(t);
         return NULL;
     }
@@ -260,6 +264,7 @@ void ui_text_destroy(UiText *t) {
         if (t->fonts[i].used) drop_font(&t->fonts[i]);
     }
     if (t->buf) hb_buffer_destroy(t->buf);
+    if (t->paint) hb_raster_paint_destroy(t->paint);
     if (t->ft) FT_Done_FreeType(t->ft);
     free(t->shaped);
     free(t->levels);
@@ -432,7 +437,7 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
         float px = (float)px_q4 / 4.0f;
         *f = (SizedFont){
             .key = key, .ft = face, .hb = hb, .ascent_px = px, .descent_px = px * 0.25f, .line_px = px * 1.25f, .cap_px = px * 0.7f,
-            .color_scale = px / ((float)face->available_sizes[0].y_ppem / 64.0f), .last_use = ++t->clock, .used = true,
+            .has = COLORED_BITMAPS, .bitmap_scale = px / ((float)face->available_sizes[0].y_ppem / 64.0f), .last_use = ++t->clock, .used = true,
         };
         return f;
     }
@@ -449,7 +454,10 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
     f->key = key;
     f->ft = face;
     f->hb = hb;
-    f->color_scale = 0.0f;
+    hb_face_t *shapes = hb_font_get_face(hb);
+    f->has = hb_ot_color_has_paint(shapes) || hb_ot_color_has_layers(shapes) ? COLORED_SHAPES : SHAPES;
+    // FreeType tells only the size of the plain letter behind a colored one.
+    if (f->has == COLORED_SHAPES) hb_ot_font_set_funcs(hb);
     const FaceSource *source = &t->faces[slot];
     f->bullet = source->from == OWN_FACE && source->own.face != UI_OWN_MONO ? FT_Get_Char_Index(face, 0x2022u) : 0u;
     f->tracking = (t->faces[slot].from == OWN_FACE ? own_tracking(t->faces[slot].own.face, t->faces[slot].own.weight, pt) : 0.0f) * pt * t->scale / 1000.0f;
@@ -486,12 +494,12 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
 }
 
 // A colored bitmap at the size of `f`: every pixel is the mean of those it covers.
-static const GlyphEntry *raster_colored(UiText *t, SizedFont *f, uint32_t gid, uint64_t key, GlyphEntry *e) {
+static const GlyphEntry *raster_bitmap(UiText *t, SizedFont *f, uint32_t gid, uint64_t key, GlyphEntry *e) {
     *e = (GlyphEntry){ .key = key, .used = true, .colored = true };
     if (FT_Load_Glyph(f->ft, gid, FT_LOAD_COLOR | FT_LOAD_RENDER) != 0) return e;
     const FT_Bitmap *bm = &f->ft->glyph->bitmap;
     if (bm->pixel_mode != FT_PIXEL_MODE_BGRA || !bm->buffer || bm->pitch <= 0) return e;
-    float s = f->color_scale;
+    float s = f->bitmap_scale;
     uint32_t w = (uint32_t)ceilf((float)bm->width * s), h = (uint32_t)ceilf((float)bm->rows * s), ax, ay;
     if (w == 0u || h == 0u) return e;
     uint8_t *out = ui_atlas_place(&t->color, w, h, &ax, &ay);
@@ -514,6 +522,39 @@ static const GlyphEntry *raster_colored(UiText *t, SizedFont *f, uint32_t gid, u
     e->x = (uint16_t)ax; e->y = (uint16_t)ay; e->w = (uint16_t)w; e->h = (uint16_t)h;
     e->bx = (int16_t)lroundf((float)f->ft->glyph->bitmap_left * s);
     e->by = (int16_t)lroundf((float)f->ft->glyph->bitmap_top * s);
+    return e;
+}
+
+// A letter of colored shapes, as in the tables COLR and CPAL. NULL without room for it, and nothing in color when `f` has
+// this one letter in a single color.
+static const GlyphEntry *raster_painted(UiText *t, SizedFont *f, uint32_t gid, uint64_t key, GlyphEntry *e) {
+    *e = (GlyphEntry){ .key = key };
+    hb_glyph_extents_t box;
+    if (!hb_font_get_glyph_extents(f->hb, gid, &box)) return e;
+    hb_raster_paint_reset(t->paint);
+    hb_raster_paint_set_scale_factor(t->paint, 64.0f, 64.0f);
+    if (!hb_raster_paint_set_glyph_extents(t->paint, &box)) return e;
+    if (!hb_raster_paint_glyph_or_fail(t->paint, f->hb, gid)) return e;
+    hb_raster_image_t *image = hb_raster_paint_render(t->paint);
+    if (!image) return e;
+    hb_raster_extents_t is;
+    hb_raster_image_get_extents(image, &is);
+    const uint8_t *from = hb_raster_image_get_buffer(image);
+    if (from && is.width > 0u && is.height > 0u && is.width <= GLYPH_MAX_PX && is.height <= GLYPH_MAX_PX) {
+        uint32_t ax, ay;
+        uint8_t *to = ui_atlas_place(&t->color, is.width, is.height, &ax, &ay);
+        for (uint32_t y = 0; to && y < is.height; y++) {
+            // The first row of an image is its lowest one.
+            const uint8_t *row = from + (size_t)(is.height - 1u - y) * is.stride;
+            uint8_t *px = to + (size_t)y * t->color.side * 4u;
+            for (uint32_t x = 0; x < is.width; x++, row += 4, px += 4) { px[0] = row[2]; px[1] = row[1]; px[2] = row[0]; px[3] = row[3]; }
+        }
+        if (to) {
+            *e = (GlyphEntry){ .key = key, .x = (uint16_t)ax, .y = (uint16_t)ay, .w = (uint16_t)is.width, .h = (uint16_t)is.height,
+                .bx = (int16_t)is.x_origin, .by = (int16_t)(is.y_origin + (int)is.height), .used = true, .colored = true };
+        } else e = NULL;
+    }
+    hb_raster_paint_recycle_image(t->paint, image);
     return e;
 }
 
@@ -543,7 +584,11 @@ static const GlyphEntry *raster(UiText *t, SizedFont *f, uint32_t gid, uint32_t 
     // 64 occupied probes is a saturated map, not a missing glyph: start over.
     if (ix == GLYPH_CAP) { t->cover.full = true; return NULL; }
     GlyphEntry *e = &t->glyphs[ix];
-    if (f->color_scale > 0.0f) return raster_colored(t, f, gid, key, e);
+    if (f->has == COLORED_BITMAPS) return raster_bitmap(t, f, gid, key, e);
+    if (f->has == COLORED_SHAPES) {
+        const GlyphEntry *painted = raster_painted(t, f, gid, key, e);
+        if (!painted || painted->colored) return painted;
+    }
 
     FT_Vector delta = { (FT_Pos)(subbin * 16u), 0 };
     FT_Set_Transform(f->ft, NULL, &delta);
@@ -1383,7 +1428,7 @@ bool ui_text_emoji(UiText *t, const uint8_t *s, uint32_t len, float px, uint32_t
     SizedFont *f = slot == NO_SPARE ? NULL : get_font(t, slot, ft_size_milli(px / t->scale));
     const GlyphEntry *e = NULL;
     float w = 0.0f;
-    if (f && f->color_scale > 0.0f && shape_part(t, f, slot, 0u, s, 0u, len, 0u, &w) > 0u) e = raster(t, f, t->shaped[0].gid, 0u, 0u);
+    if (f && f->has != SHAPES && shape_part(t, f, slot, 0u, s, 0u, len, 0u, &w) > 0u) e = raster(t, f, t->shaped[0].gid, 0u, 0u);
     if (e) { at[0] = e->x; at[1] = e->y; at[2] = e->w; at[3] = e->h; }
     pthread_mutex_unlock(&t->mu);
     return e && e->colored && e->w > 0u;
