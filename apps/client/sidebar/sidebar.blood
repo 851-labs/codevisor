@@ -4,6 +4,7 @@ namespace client.sidebar
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
     RefreshGit, RepaintGit, Syncing(core.RequestId)
+    ForgetArchived(client.workspaces.WorkspaceId)
     Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
@@ -36,6 +37,7 @@ pub struct State {
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
     priv archive: Archive = .Closed
+    priv filed_archives: Vec<client.workspaces.WorkspaceId> = []
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
     priv folded_tabs: Vec<client.workspaces.WorkspaceId> = []
@@ -184,6 +186,10 @@ pub fn State.on(
             cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
                 s.list.begin_rename(id, mut c)
             }
+            return .None
+        }
+        .ForgetArchived(key) => {
+            s.forget_archived(key, known)
             return .None
         }
         .Arrange(action) => {
