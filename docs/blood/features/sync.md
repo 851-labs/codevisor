@@ -4,13 +4,16 @@
 
 The window opens with the workspaces that were seen last, and follows the server of this computer through lost connections. Tabs and splits are in [layout](layout.md), the switch from the Swift app is in [launch](launch.md).
 
-- [ ] (L) See the workspaces and chats of my other machines too, each with its own state. Waits for the connection in [machines](machines.md).
-- [ ] (M) See such a change at once in the sidebar, the page, the search and the inspector, also when older news from the machine arrives after it.
+- [ ] (M) See an offline edit at once in the sidebar, the page, the search and the inspector, also when older news from the machine arrives after it.
 - [ ] (M) Have my choices about analytics, crash reports, experiments and how long to keep archived chats follow me to my other machines.
 - [ ] (M) Use the same pins, groups and order on my other computers, and keep the newer choice when both changed it. Tried with one computer so far.
-- [ ] (S) Try again now instead of waiting up to a minute, when I know that the machine is back.
 - [ ] (S) Connect at once after this computer wakes up or changes its network.
-- [ ] (S) Scroll and search through a few hundred workspaces while they still catch up.
+
+## Checking two machines
+
+On Linux, two local scratch servers with separate databases supplied the machines through `--also-server`. The client could open a chat on one, change a title on the disconnected one, find the new title by typing in the sidebar and reopen both after quitting. While the second machine was away it gained 300 workspaces. Try Again interrupted the wait, the rename reached only the second machine and the sidebar could jump from the newest topic to the renamed workspace while details loaded. Discovery through an account is covered in [machines](machines.md).
+
+The sidebar offers Try Again even when only one machine is offline. This keeps the person on the current page and leaves live connections alone.
 
 ## Open, reconcile, recover
 
