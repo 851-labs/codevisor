@@ -6,10 +6,12 @@ export type SessionKind = "app" | "machine" | "connected-agent"
 export const DEFAULT_RESUME_GRACE_MS = 60_000
 
 export const RESUME_BUFFER_CAP_BYTES = 256 * 1024
+const MACHINE_BUFFER_BYTES = 16 * 1024 * 1024
+const MAX_BUFFERED_MESSAGES = 8192
 
 export interface ResumeSessionRow extends Record<string, SqlStorageValue> {
   connection_id: string
-  kind: string
+  kind: SessionKind
   device_id: string
   public_key: string | null
   resume_token_hash: string
@@ -125,21 +127,36 @@ export class ResumeSessions {
     return this.sql.exec<ResumeSessionRow>(sessionSql.openerGrace, peerId, now).toArray()[0]
   }
 
-  buffer(connectionId: string, message: Uint8Array): boolean {
-    if (bufferedBytes(this.sql, connectionId) + message.byteLength > RESUME_BUFFER_CAP_BYTES) {
-      return false
-    }
+  buffer(connectionId: string, message: Uint8Array, kind: SessionKind): boolean {
+    const last = this.sql.exec<BufferTail>(bufferSql.tail, connectionId).toArray()[0]
+    const seq = (last?.seq ?? 0) + 1
+    const previous =
+      last === undefined ? 0 : (last.cumulative_bytes ?? bufferedBytes(this.sql, connectionId))
+    const total = previous + message.byteLength
+    const limit = kind === "machine" ? MACHINE_BUFFER_BYTES : RESUME_BUFFER_CAP_BYTES
+    if (seq > MAX_BUFFERED_MESSAGES || total > limit) return false
 
-    const seq = lastBufferSeq(this.sql, connectionId) + 1
-    this.sql.exec(bufferSql.insert, connectionId, seq, new Uint8Array(message).buffer)
+    this.sql.exec(bufferSql.insert, connectionId, seq, new Uint8Array(message).buffer, total)
     return true
   }
 
-  drainBuffers(connectionId: string): Uint8Array[] {
-    const rows = bufferedMessages(this.sql, connectionId)
-    this.sql.exec(bufferSql.delete, connectionId)
-    return rows.map((row) => new Uint8Array(row.message))
+  *drainBuffers(connectionId: string): Iterable<Uint8Array> {
+    try {
+      const rows = this.sql.exec<BufferRow>(bufferSql.messages, connectionId)
+      for (const row of rows) yield new Uint8Array(row.message)
+    } finally {
+      this.sql.exec(bufferSql.delete, connectionId)
+    }
   }
+}
+
+interface BufferRow extends Record<string, SqlStorageValue> {
+  message: ArrayBuffer
+}
+
+interface BufferTail extends Record<string, SqlStorageValue> {
+  seq: number
+  cumulative_bytes: number | null
 }
 
 const sessionByToken = (sql: SqlStorage, hash: string, kind: string) =>
@@ -158,22 +175,6 @@ const bufferedBytes = (sql: SqlStorage, connectionId: string): number =>
       connectionId
     )
     .toArray()[0]?.total ?? 0
-
-const lastBufferSeq = (sql: SqlStorage, connectionId: string): number =>
-  sql
-    .exec<{ next: number | null } & Record<string, SqlStorageValue>>(
-      bufferSql.lastSeq,
-      connectionId
-    )
-    .toArray()[0]?.next ?? 0
-
-const bufferedMessages = (sql: SqlStorage, connectionId: string) =>
-  sql
-    .exec<{ message: ArrayBuffer } & Record<string, SqlStorageValue>>(
-      bufferSql.messages,
-      connectionId
-    )
-    .toArray()
 
 const sessionSql = {
   upsert: `INSERT INTO sessions (connection_id, kind, device_id, public_key, resume_token_hash, expires_at)
@@ -207,8 +208,9 @@ const sessionSql = {
 
 const bufferSql = {
   totalBytes: "SELECT SUM(LENGTH(message)) AS total FROM session_buffers WHERE connection_id = ?",
-  lastSeq: "SELECT MAX(seq) AS next FROM session_buffers WHERE connection_id = ?",
-  insert: "INSERT INTO session_buffers (connection_id, seq, message) VALUES (?, ?, ?)",
+  tail: "SELECT seq, cumulative_bytes FROM session_buffers WHERE connection_id = ? ORDER BY seq DESC LIMIT 1",
+  insert:
+    "INSERT INTO session_buffers (connection_id, seq, message, cumulative_bytes) VALUES (?, ?, ?, ?)",
   messages: "SELECT message FROM session_buffers WHERE connection_id = ? ORDER BY seq",
   delete: "DELETE FROM session_buffers WHERE connection_id = ?"
 }
