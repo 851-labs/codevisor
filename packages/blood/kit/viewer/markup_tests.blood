@@ -30,3 +30,23 @@ test "cancelling a stroke preserves redo while finishing one replaces it" {
     m.redo()
     assert m.strokes().len == 1 && m.strokes()[0].ink == .Blue
 }
+
+struct Drawing { marks: Markup }
+impl ui.App<ui.DragEvent> for Drawing {
+    fn draw(a: Drawing, mut v: ui.View<ui.DragEvent>) {
+        a.marks.draw(mut v, ui.Size { w: 200.0, h: 100.0 }, { e => e })
+    }
+    fn on(mut a: Drawing, e: ui.DragEvent, mut _c: ui.Cmds<ui.DragEvent>) { a.marks.drag(.Arrow, .Red, e) }
+}
+test "drawing a second arrow keeps the first and finishes both drags on the same surface" {
+    let d = kit.testing.TestWindow.open(200.0, 100.0, Drawing { marks: Markup.new() })
+    for y in [30, 60] {
+        for (kind, x) in [(ui.engine.EV_DOWN, 20), (ui.engine.EV_MOVE, 90), (ui.engine.EV_UP, 140)] {
+            d.send_host_event(ui.engine.HostEvent {
+                kind, t_ns: d.scene.now_ns, mods: 0, a: x.to_i32() * 16, b: y.to_i32() * 16
+            })
+        }
+    }
+    assert d.page.marks.strokes().len == 2
+    assert d.page.marks.strokes()[1].points[1].x > 0.69
+}

@@ -92,9 +92,9 @@ pub fn Markup.draw<Msg>(s: Markup, mut v: ui.View<Msg>, size: ui.Size, send: ui.
     v.stack("markup", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
         for i in 0..s.strokes.len() { s.strokes[i].paint(mut v, "$i", size) }
         if s.pen is .Down(_, _, line) { line.paint(mut v, "active", size) }
-        v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(send(e)) })
-        v.describe_name("Mark up image")
     }
+    v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(send(e)) })
+    v.describe_name("Mark up image")
 }
 
 /// The picture and the marks share a single zoom transform. A drag in markup mode draws instead of panning.
