@@ -14,6 +14,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.original = .Failed(q.clone())
         }
         .DismissSource => s.original = .Idle
+        .FindTimeout(at) => s.find_timeout(at)
         .ShowFind => { s.original = .Idle; s.find.start("", false); s.start_find(); cmds.focus(s.field) }
         .RetryFiles(id) => if s.refused_files() is .Some(prompt) && prompt.id == id { s.asks.push(.Retry(id)) }
         .DiscardFiles(id) => if s.refused_files() is .Some(prompt) && prompt.id == id { s.asks.push(.Discard(id)) }
@@ -143,7 +144,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     for change in move event.changes { s.known.apply(move change) }
     if paging {
         s.transcript.sync_history(rows_of(s.known, changed, s.bodies), earlier_row_id(), now)
-        s.refresh_find(0)
+        s.prepend_find()
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
     s.recheck_original(paging)

@@ -8,7 +8,7 @@ Package {
         Dep { name: "client.desktops" }
         Dep { name: "client.desktops.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.desktop", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
-        Dep { name: "client.find", allow_ffi: true }, Dep { name: "client.find.live", caps: [.Clock], allow_ffi: true }
+        Dep { name: "client.find", allow_ffi: true }, Dep { name: "client.find.live", caps: [.Clock, .Scheduler], allow_ffi: true }
         Dep { name: "client.projects" }, Dep { name: "client.projects.live", caps: [.Clock, .Fs, .Random, .Scheduler] }
         Dep { name: "client.pane_sync" }
         Dep { name: "client.links" }, Dep { name: "client.links.live", caps: [.Clock, .Process] }

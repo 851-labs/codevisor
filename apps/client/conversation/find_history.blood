@@ -1,0 +1,55 @@
+namespace client.conversation
+
+enum History { Unknown, Counted(Vec<client.find.Earlier>, u64) }
+fn History.count(h: History) -> u64 { if h is .Counted(_, n) { n } else { 0 } }
+
+/// The server counts backwards. The bar numbers matches forwards, including repeated words in a message.
+fn State.go_earlier(mut s: State, move r: Results, index: u64, mut cmds: ui.Cmds<Msg>) {
+    s.transcript.highlight = .None
+    if r.history is .Counted(messages, count) {
+        let start = count
+        for m in messages {
+            start -= m.count
+            if index < start { continue }
+            let at = cmds.now()
+            r.phase = .Paging(m.item.clone(), index - start, at)
+            cmds.after(std.time.millis(30000), .FindTimeout(at))
+            s.asks.push(.LoadEarlier)
+            break
+        }
+    }
+    s.search = .Open(move r)
+}
+fn State.find_timeout(mut s: State, at: u64) {
+    let .Open(r) = move std.mem.replace(mut s.search, .Closed) else { return }
+    if r.phase is .Paging(_, _, since) && since == at { r.phase = .Failed }
+    s.search = .Open(move r)
+}
+
+/// A page becomes local exactly once. Keep the requested occurrence across every intermediate page.
+fn State.prepend_find(mut s: State) {
+    let .Open(r) = move std.mem.replace(mut s.search, .Closed) else { return }
+    if move std.mem.replace(mut r.history, .Unknown) is .Counted(messages, count) {
+        let loaded: Set<str> = Set.new()
+        for item in s.known.items { let _ = loaded.insert(item.id().to_owned()) }
+        let n: u64 = 0
+        while n < messages.len() && loaded.contains(messages[n].item) { count -= messages[n].count; n += 1 }
+        let left: Vec<client.find.Earlier> = []
+        if s.known.has_earlier {
+            for i in n..messages.len() { left.push(messages[i].clone()) }
+        } else { count = 0 }
+        r.history = .Counted(move left, count)
+    }
+    if r.phase is .Paging(item, ordinal, _) {
+        if s.source_row(item) is .Some(row) {
+            r.aim = .Jump(s.transcript.rows[row].id, ordinal)
+            r.phase = .Queued(0)
+        } else {
+            if s.known.has_earlier { s.asks.push(.LoadEarlier) } else { r.phase = .Failed }
+            s.search = .Open(move r)
+            return
+        }
+    }
+    s.search = .Open(move r)
+    s.refresh_find(0)
+}
