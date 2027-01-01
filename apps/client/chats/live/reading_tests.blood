@@ -194,3 +194,20 @@ test "a patch can attach a picture without adding words and a text patch keeps i
     let .Said(m) = t.parts[0] else { assert false; return }
     assert m.text == "Hello!" && m.attachments.len() == 1 && m.attachments[0].file_id == "one"
 }
+
+test "the proposed plan and its approval can arrive in either order" {
+    let h = hearing(page(1, [], ""))?
+    let document = r#"{"sessionUpdate":"plan_document","markdown":"Build it"}"#
+    let pending = r#"{"pendingPlanApproval":true}"#
+    let clear = r#"{"pendingPlanApproval":false}"#
+    let _ = h.hear("session.output", document)
+    let _ = h.hear("session.attention.updated", clear)
+    assert h.shown.request is .None
+    let _ = h.hear("session.attention.updated", pending)
+    assert h.shown.request == .Some(.PlanApproval("Build it"))
+    let _ = h.hear("session.attention.updated", clear)
+    let _ = h.hear("session.attention.updated", pending)
+    assert h.shown.request == .Some(.PlanApproval(""))
+    let _ = h.hear("session.output", document)
+    assert h.shown.request == .Some(.PlanApproval("Build it"))
+}

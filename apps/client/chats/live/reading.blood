@@ -5,7 +5,7 @@ namespace client.chats.live
 struct Record {
     question: Option<client.chats.Questionnaire> = .None
     resolved: Set<str> = Set.new()
-    plan: Option<str> = .None
+    plan: Plan = .None
     goal: Option<client.chats.Goal> = .None
     items: Vec<client.chats.Item> = []
     /// Where the items before the first are, if there are any.
@@ -103,6 +103,7 @@ priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
     assistant_item_id: Option<str> = .None
     role: Option<str> = .None
     session_update: Option<str> = .None
+    markdown: Option<str> = .None
     message_id: Option<str> = .None
     text: Option<str> = .None
     content: Option<api.Json> = .None
@@ -137,6 +138,12 @@ fn Record.take(
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
     if event.kind is .SessionOutput && said.parent_tool_call_id is .None {
+        if said.session_update is .Some("plan_document") && said.markdown is .Some(text) {
+            let previous = r.request()
+            r.plan = if r.plan is .Pending(_) { .Pending(text.clone()) } else { .Proposed(text.clone()) }
+            if previous != r.request() { changes.push(.Request(r.request())) }
+            return
+        }
         if said.session_update is .Some("question" | "question_resolved") {
             r.receive_question(event, said, mut changes)
             return
@@ -170,6 +177,7 @@ fn Record.turn_index(mut r: Record, said: Said) -> Option<u64> {
     .Some(r.items.len() - 1)
 }
 priv fn Record.begin_turn(mut r: Record, id: str) {
+    if r.plan is .Proposed(_) { r.plan = .None }
     r.growing = []
     r.items.push(.Turn(client.chats.Turn { id: id.clone(), progress: .Running(.Thinking) }))
 }

@@ -1,5 +1,8 @@
 namespace client.chats.live
 
+/// The document normally arrives before the agent finishes and requests approval.
+enum Plan { None, Proposed(str), Pending(str) }
+
 priv fn question_request(id: str, message: Option<str>, specs: Vec<api.QuestionSpec>) -> client.chats.Questionnaire {
     let questions: Vec<client.chats.Question> = []
     for q in specs {
@@ -45,7 +48,7 @@ fn goal(g: api.SessionGoal) -> client.chats.Goal {
 
 fn Record.request(r: Record) -> Option<client.chats.Request> {
     if r.question is .Some(q) { return .Some(.Question(q.clone())) }
-    if r.plan is .Some(text) { return .Some(.PlanApproval(text.clone())) }
+    if r.plan is .Pending(text) { return .Some(.PlanApproval(text.clone())) }
     .None
 }
 
@@ -57,7 +60,11 @@ fn Record.load_requests(mut r: Record, page: api.TranscriptPage) {
     if page.pending_plan_approval == .Some(true) {
         let plan = ""
         for item in page.items { if item.plan_document is .Some(text) { plan = text.clone() } }
-        r.plan = .Some(move plan)
+        r.plan = .Pending(move plan)
+    } else {
+        for item in page.items {
+            if item.is_generating && item.plan_document is .Some(text) { r.plan = .Proposed(text.clone()) }
+        }
     }
 }
 
@@ -123,9 +130,11 @@ fn Record.receive_status(mut r: Record, payload: api.Json, mut changes: Vec<clie
     let update = payload.read<StatusUpdate>() ?? return
     let before = r.request()
     if update.pending_plan_approval is .Some(pending) {
-        if !pending { r.plan = .None }
-        else if update.plan_document is .Some(doc) { r.plan = .Some(doc.clone()) }
-        else if r.plan is .None { r.plan = .Some("") }
+        if !pending {
+            if r.plan is .Pending(_) { r.plan = .None }
+        } else if update.plan_document is .Some(doc) { r.plan = .Pending(doc.clone()) }
+        else if r.plan is .Proposed(text) { r.plan = .Pending(text.clone()) }
+        else if r.plan is .None { r.plan = .Pending("") }
     }
     if update.pending_question is .Some(q) && !q.questions.is_empty() && !r.resolved.contains(q.question_id) {
         r.question = .Some(question_request(q.question_id, q.message, q.questions))

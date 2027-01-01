@@ -63,3 +63,12 @@ fn chrome_question() -> client.chats.Questionnaire {
         }
     ] }
 }
+
+fn rate_limit_plan() -> str {
+    """
+    1. Count requests for each client over a rolling minute.
+    2. Return a retry time when a client reaches its limit.
+    3. Test the boundary with a simulated clock.
+    4. Check that clients on the same network have separate limits.
+    """
+}

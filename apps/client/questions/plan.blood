@@ -29,7 +29,9 @@ pub fn State.next_step(s: State) -> Option<NextStep> {
     let .Continue(form) = s.state else { return .None }
     form.next_step()
 }
-pub fn State.proceeded(mut s: State) { s.state = .PlanCleared }
+pub fn State.proceeded(mut s: State) {
+    if s.state is .Continue(f) && f.purpose is .Plan(doc) { s.state = .PlanCleared(doc.clone()) }
+}
 pub fn State.cannot_proceed(mut s: State, move reason: str) {
     if s.state is .Continue(form) { s.state = .Failed(form.clone(), move reason) }
 }
@@ -43,4 +45,39 @@ test "only implementing a plan prepends the instruction to the note" {
     assert f.next_step() is .Some(.Feedback("Include tests."))
     f.pages[0].input = .Plain("")
     assert f.next_step() is .None
+}
+
+test "the plan can arrive after the card without losing edits and an old approval cannot hide a new plan" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    s.observe(.Some(.PlanApproval("")))
+    s.on(.Choose(1), mut c)
+    s.on(.Type("Keep the API stable"), mut c)
+    s.observe(.Some(.PlanApproval("First proposal")))
+    assert s.state is .Editing(f) && f.purpose is .Plan("First proposal")
+    s.on(.Enter, mut c)
+    assert s.state is .Sending(_, .ClearPlan)
+    let id = core.RequestId.new(2)
+    s.on(.Sent(id), mut c)
+    s.on(.Finished(client.answers.Event { id, result: .Ok(.Sent) }), mut c)
+    assert s.next_step() is .Some(.Feedback("Keep the API stable"))
+    s.proceeded()
+    s.observe(.Some(.PlanApproval("First proposal")))
+    assert !s.showing()
+    s.observe(.Some(.PlanApproval("Second proposal")))
+    assert s.showing() && s.next_step() is .None
+}
+
+fn State.fill_plan(mut s: State, document: str) {
+    let next = Purpose.Plan(document.clone())
+    s.state = match move std.mem.replace(mut s.state, .Idle) {
+        .Editing(f) => { f.purpose = move next; .Editing(move f) }
+        .Failed(f, why) => { f.purpose = move next; .Failed(move f, move why) }
+        .Sending(f, reply) => { f.purpose = move next; .Sending(move f, move reply) }
+        .Waiting(f, id) => { f.purpose = move next; .Waiting(move f, id) }
+        .Idle => .Idle
+        .Continue(f) => .Continue(move f)
+        .Answered(id) => .Answered(move id)
+        .PlanCleared(doc) => .PlanCleared(move doc)
+    }
 }
