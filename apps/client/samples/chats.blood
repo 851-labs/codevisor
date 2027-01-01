@@ -115,7 +115,10 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
                 })
                 .Did(client.chats.Step {
                     id: "test", title: "Ran cache tests", kind: .Command, summary: "bun test cache"
-                    stage: .Failed { reason: "", exit: .Some(1) }, output: "Expected a cache hit on the second request."
+                    stage: .Failed { reason: "", exit: .Some(1) }, output: "Cache miss…"
+                    bodies: [client.chats.Body {
+                        item: "cache", key: "tool:test", field: "rawOutput", revision: 1, bytes: 55
+                    }]
                 })
                 .Said(client.chats.Message { id: "retry", text: "I fixed the cache key. I’ll run the tests again." })
                 .Did(client.chats.Step {
@@ -232,3 +235,20 @@ pub layer Models: client.models.Models {
     fn take_events() -> Vec<client.models.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
 }
 priv struct ModelDesk { serial: u64 = 0, events: Vec<client.models.Event> = [] }
+
+pub layer Bodies: client.chats.Bodies {
+    let desk: std.sync.Mutex<BodyDesk> = std.sync.Mutex.new(BodyDesk {})
+    fn ask(_machine: client.workspaces.MachineId, _chat: client.workspaces.ChatId, _body: client.chats.Body, at: i64)
+        -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            let page = if at == 0 { client.chats.BodyPage { text: "Cache miss. ", next: .Some(1) } }
+                else { client.chats.BodyPage { text: "Expected a cache hit on the second request.", next: .None } }
+            d.events.push(client.chats.BodyEvent { id, answer: .Ok(move page) })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.chats.BodyEvent> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
+priv struct BodyDesk { serial: u64 = 0, events: Vec<client.chats.BodyEvent> = [] }

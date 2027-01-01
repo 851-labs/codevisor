@@ -1,0 +1,52 @@
+/// A tool has the same disclosure before and after the turn folds.
+namespace client.conversation
+
+fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transcript.WorkStep {
+    let icon: client.icons.Icon = match step.kind {
+        .Command => .Terminal, .Read => .File, .Write => .Changes, .Search => .Search
+        .Agent => .Chat, .Other(_) => .Working
+    }
+    let status = match step.stage {
+        .Waiting => "Waiting", .Running => "Running", .Cancelled => "Cancelled"
+        .Blocked(reason) => if reason.is_empty() { "Blocked" } else { "Blocked — $reason" }
+        .Done { exit } => if exit is .Some(code) { "Exit $code" } else { "Success" }
+        .Failed { reason, exit } => {
+            let text = if exit is .Some(code) { "Failed · Exit $code" } else { "Failed" }
+            if reason.is_empty() { text } else { "$text — $reason" }
+        }
+    }
+    let detail = ""
+    let summary = preview(step, "rawInput", step.summary)
+    let output = preview(step, "rawOutput", step.output)
+    if !step.summary.is_empty() { detail.push("Input\n$summary\n\n") }
+    if !step.output.is_empty() { detail.push("Output\n$output\n\n") }
+    else if step.bodies.is_empty() && step.stage is .Done { .. } | .Failed { .. } {
+        detail.push("No output\n\n")
+    }
+    detail.push(status)
+    let title = match step.stage {
+        .Failed { .. } | .Blocked(_) | .Cancelled => "${step.title} · $status"
+        .Running | .Waiting | .Done { .. } => step.title.clone()
+    }
+    let children: Vec<transcript.WorkStep> = []
+    for source in step.bodies {
+        let start = match source.field { "rawInput" => summary, "rawOutput" => output, _ => "" }
+        children.push(body_step(source, bodies, start))
+    }
+    for child in step.children { children.push(tool_step(turn, child, bodies)) }
+    transcript.WorkStep {
+        id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail
+        children: move children
+    }
+}
+
+/// Keep the disclosure in reach, even when the server preview is many short lines.
+priv fn preview(step: client.chats.Step, field: str, words: str) -> str {
+    if !step.bodies.any({ source => source.field == field }) { return words.clone() }
+    let at: u64 = 0
+    for _ in 0..4 {
+        let next = words[at..].find("\n") ?? return words.clone()
+        at += next + 1
+    }
+    words[..at - 1].clone()
+}

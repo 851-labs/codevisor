@@ -59,6 +59,7 @@ pub fn main() -> u8 {
                     library.LivePlugins(workers.plugins)
                     chats.live.LiveChats(workers.chats)
                     find.live.Live(workers.search)
+                    chats.live.LiveBodies(workers.bodies)
                     links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
                     NoMedia, NoPreferences, NoComputer
