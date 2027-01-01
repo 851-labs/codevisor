@@ -39,3 +39,12 @@ test "the five second inspector refresh leaves an idle chat alone" {
         assert !d.scene.wants_frame_now()
     }
 }
+
+test "the three speed shortcuts actually open the next three workspaces" {
+    let d = open_window(1280.0, client.samples.long_snapshot(2000))
+    let titles = ["Cache prompt prefixes between runs", "Chart token spend per model", "Add skin tones to the picker"]
+    for title in titles {
+        d.key(.Down, ui.Mods { opt: true, cmd: std.os.macos() })
+        assert d.page.state.title() == title
+    }
+}

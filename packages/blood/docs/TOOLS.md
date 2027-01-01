@@ -171,6 +171,8 @@ While many areas change their look at once, the approved pictures of the three s
 
 `./b speed` plays `apps/client/speed/script.txt` without a window and compares the numbers with `apps/client/speed/baseline.json`. It ends with 1 and a line for everything that got clearly slower or larger.
 
+The switch replay starts at New Chat. Three Next Workspace shortcuts should end on Add skin tones to the picker. The speed tool uses Option+Command+Down on Mac and Alt+Down on Linux and Windows. Older Linux runs sent the Mac shortcut and measured a window that stayed on New Chat.
+
 | Number | What it is |
 | --- | --- |
 | `first_frame_ms` | from the start of the program to its first frame |

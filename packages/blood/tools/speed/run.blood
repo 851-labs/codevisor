@@ -13,6 +13,12 @@ priv const START_SCRIPT: str = "0 settle\n"
 /// Starts that are timed. One before them is not: macOS checks a new program when it first runs.
 priv const STARTS: u64 = 5
 
+/// The recorded shortcut is the Mac one. On a PC primary + Alt + Down leaves New Chat selected.
+fn platform_script(source: str, mac: bool) -> str {
+    if mac { return source.clone() }
+    source.replace(" key opt+cmd+down\n", " key opt+down\n")
+}
+
 /// Measures while three threads keep a core busy each. On a Mac with nothing to do the cores run slowly, and the same
 /// frame took four times as long there as beside a compiler.
 fn measure_at_full_clock(root: str, runs: u64) -> Vec<Samples>
@@ -48,14 +54,19 @@ fn measure(root: str, runs: u64) -> Vec<Samples>
     defer { let _ = try std.sys.Fs.remove_tree(folder) }
     let t = Trial { root: root.clone(), folder: folder.clone() }
     let all = [Samples { metric: m.clone(), values: [] } for m in metrics()]
+    let original = tools.common.read_text(speed_file(root, "script.txt")) ?? fail Problem {
+        reason: "can't read the speed script"
+    }
+    let script = "$folder/replay.txt"
     try {
+        std.sys.write_text(script, platform_script(original, std.os.macos()))?
         // The drivers of Linux keep what they compiled in this one, if it is there, as it is in every real home.
         std.sys.Fs.make_dir_all("$folder/home/.cache")?
         std.sys.write_text("$folder/start.txt", START_SCRIPT)?
     } catch { std.sys.IoError { kind, .. } => fail Problem { reason: "can't write into $folder: $kind" } }
     let _ = t.play("$folder/start.txt")?
     for _ in 0..STARTS { t.play("$folder/start.txt")?.add_start(mut all) }
-    for _ in 0..runs { t.play(speed_file(root, "script.txt"))?.add_script(mut all)? }
+    for _ in 0..runs { t.play(script)?.add_script(mut all)? }
     t.add_memory(mut all)?
     add(mut all, "size_mb", program_bytes(root)?.to_f64() / 1_000_000.0)
     let measured: Vec<Samples> = []
