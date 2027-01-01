@@ -1,16 +1,15 @@
 namespace server.cursor
 
-pub struct Leg { pub events: Vec<server.journal.Event>, pub error: Option<TerminalError> = .None }
+pub enum Leg { Output { events: Vec<server.journal.Event> }, Failed { error: TerminalError } }
 
 priv struct Turn {
     number: u64,
     messages: u64 = 0,
     flow: server.acp.MessageFlow = .Empty,
-    held: Option<HeldText> = .None,
-    hides_echo: bool = false,
+    input: Input = .Open,
 }
 
-priv struct HeldText { update: server.values.Value, text: str }
+struct HeldText { update: server.values.Value, text: str }
 
 pub fn Cursor.start_prompt(mut cursor: Cursor, session: str) -> Vec<server.journal.Event> {
     let events = cursor.start_turn(session)
@@ -20,18 +19,23 @@ pub fn Cursor.start_prompt(mut cursor: Cursor, session: str) -> Vec<server.journ
 
 pub fn Cursor.continue_prompt(mut cursor: Cursor, session: str) {
     let turn = cursor.turn_of(session)
-    turn.hides_echo = true
+    turn.input.on(.Prompt)
     cursor.keep_turn(session, turn)
 }
 
 pub fn Cursor.settle_leg(mut cursor: Cursor, session: str) -> Leg {
-    let .Some(turn) = cursor.turns.get_cloned(session) else { return Leg { events: [] } }
-    turn.hides_echo = false
-    let error: Option<TerminalError> = if turn.held is .Some(held) { terminal_error(held.text) } else { .None }
-    let events: Vec<server.journal.Event> = if error is .None { turn.release_text(session) } else { [] }
-    turn.held = .None
+    let .Some(turn) = cursor.turns.get_cloned(session) else { return .Output { events: [] } }
+    turn.input.on(.Receive)
+    let leg: Leg = match turn.input {
+        .Error { error, .. } => {
+            let failure = error.clone()
+            turn.input.on(.Clear)
+            .Failed { error: failure }
+        },
+        .Prefix { .. } | .Open | .Echo { .. } => .Output { events: turn.release_text(session) },
+    }
     cursor.keep_turn(session, turn)
-    Leg { events, error }
+    leg
 }
 
 pub fn Cursor.complete_turn(mut cursor: Cursor, session: str) -> Vec<server.journal.Event> {
@@ -49,7 +53,7 @@ pub fn Cursor.follow(mut cursor: Cursor, notice: server.acp.Notice) -> Vec<serve
     if notice.update.is_text("sessionUpdate", "user_message_chunk") { return cursor.hear_user(session, notice.update) }
 
     let turn = cursor.turn_of(session)
-    turn.hides_echo = false
+    turn.input.on(.Receive)
     let events = if notice.update.is_text("sessionUpdate", "agent_message_chunk") {
         turn.take_text(session, notice.update)
     } else {
@@ -60,7 +64,7 @@ pub fn Cursor.follow(mut cursor: Cursor, notice: server.acp.Notice) -> Vec<serve
 }
 
 priv fn Cursor.hear_user(mut cursor: Cursor, session: str, update: server.values.Value) -> Vec<server.journal.Event> {
-    if cursor.turns.get_cloned(session) is .Some(turn) && turn.hides_echo { return [] }
+    if cursor.turns.get_cloned(session) is .Some(turn) && turn.input is .Echo { .. } { return [] }
     let events = cursor.start_turn(session)
     events.push(server.acp.event_from(session, update))
     events
@@ -82,17 +86,21 @@ priv fn Cursor.turn_of(mut cursor: Cursor, session: str) -> Turn {
 priv fn Cursor.keep_turn(mut cursor: Cursor, session: str, turn: Turn) { let _ = cursor.turns.put(session.clone(), turn.clone()) }
 
 priv fn Turn.take_text(mut turn: Turn, session: str, update: server.values.Value) -> Vec<server.journal.Event> {
-    let was_held = turn.held is .Some(_)
-    let earlier = if turn.held is .Some(held) { held.text.clone() } else { "" }
+    let previous = turn.input.held()
+    let earlier = if previous is .Some(held) { held.text.clone() } else { "" }
     let text = "$earlier${server.acp.chunk_text(update)}"
-    if !was_held && !could_be_error(text) { return [turn.message_event(session, update)] }
-
-    turn.held = .Some(HeldText { update: update.clone(), text: text.clone() })
-    if could_be_error(text) { [] } else { turn.release_text(session) }
+    let held = HeldText { update: update.clone(), text: text.clone() }
+    if could_be_error(text) {
+        turn.input.on(.Hold { held })
+        return []
+    }
+    if previous is .None { return [turn.message_event(session, update)] }
+    turn.input.on(.Clear)
+    [turn.combined(session, held)]
 }
 
 priv fn Turn.take_other(mut turn: Turn, session: str, update: server.values.Value) -> Vec<server.journal.Event> {
-    let events: Vec<server.journal.Event> = if turn.holds_error() { [] } else { turn.release_text(session) }
+    let events: Vec<server.journal.Event> = if turn.input is .Error { .. } { [] } else { turn.release_text(session) }
     if update.is_text("sessionUpdate", "agent_thought_chunk") {
         events.push(turn.message_event(session, update))
         return events
@@ -105,15 +113,15 @@ priv fn Turn.take_other(mut turn: Turn, session: str, update: server.values.Valu
     events
 }
 
-priv fn Turn.holds_error(turn: Turn) -> bool {
-    if turn.held is .Some(held) { terminal_error(held.text) is .Some(_) } else { false }
+priv fn Turn.release_text(mut turn: Turn, session: str) -> Vec<server.journal.Event> {
+    let .Some(held) = turn.input.held() else { return [] }
+    turn.input.on(.Clear)
+    [turn.combined(session, held)]
 }
 
-priv fn Turn.release_text(mut turn: Turn, session: str) -> Vec<server.journal.Event> {
-    let .Some(held) = turn.held.clone() else { return [] }
-    turn.held = .None
+priv fn Turn.combined(mut turn: Turn, session: str, held: HeldText) -> server.journal.Event {
     let content = server.harness.field_of(held.update, "content") ?? server.values.object()
-    [turn.message_event(session, held.update.with("content", content.with_text("text", held.text).with_text("type", "text")))]
+    turn.message_event(session, held.update.clone().with("content", content.with_text("text", held.text).with_text("type", "text")))
 }
 
 priv fn Turn.message_event(mut turn: Turn, session: str, update: server.values.Value) -> server.journal.Event {

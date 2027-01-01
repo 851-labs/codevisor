@@ -57,8 +57,13 @@ priv fn State.settle_cursor_leg(mut state: State, end: TurnEnd, retries: u64, is
     if end.reason == "cancelled" || is_stopped { return .Some(state.abandon_cursor_turn()) }
     let session = state.session.clone()
     let leg = state.cursor.settle_leg(session)
-    state.relay_all(leg.events)
-    let .Some(error) = leg.error else { return .Some(state.complete_cursor_turn(end)) }
+    let error = match leg {
+        .Output { events } => {
+            state.relay_all(events)
+            return .Some(state.complete_cursor_turn(end))
+        },
+        .Failed { error } => error.clone(),
+    }
     if error.kind == .Cancelled { return .Some(state.abandon_cursor_turn()) }
     if error.kind != .Retriable || retries >= MOST_RETRIES { return .Some(state.complete_cursor_turn(stopped(error.stop()))) }
 
