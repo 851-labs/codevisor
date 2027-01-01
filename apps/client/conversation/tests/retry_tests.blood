@@ -85,3 +85,24 @@ test "account actions use the failing chat and do not send a prompt" {
         assert d.page.state.asks.is_empty()
     }
 }
+
+test "a filtered chat matches the public prompt by identity and never borrows a private request" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let p = client.chats.Prompt { id: "one", text: "Same text" }
+        let t = client.chats.Turn { id: "failed", progress: .Retryable("Stopped") }
+        let c = client.chats.Chat { items: [.Prompt(p.clone()), .Turn(t.clone())] }
+        say(mut d, .Whole(c.clone()))
+        assert d.page.state.retry_turn_for("one") == .Some("failed")
+        assert d.page.state.retry_turn_for("two") is .None
+        p.source = .Event
+        c.items = [.Prompt(p.clone()), .Turn(t.clone())]
+        say(mut d, .Whole(c.clone()))
+        assert d.page.state.retry_turn_for("one") is .None
+        p.source = .Written
+        t.progress = .Failed { reason: "Stopped" }
+        c.items = [.Prompt(p.clone()), .Turn(t.clone())]
+        say(mut d, .Whole(c.clone()))
+        assert d.page.state.retry_turn_for("one") is .None
+    }
+}

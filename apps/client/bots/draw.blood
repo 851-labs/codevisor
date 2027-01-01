@@ -22,7 +22,7 @@ pub fn State.page(
 ) {
     if s.selected is .Some(key) && s.find(key) is .Some(_) {
         let page = s.pages.current(key) ?? return
-        let raised = page.thread() is .Some(_) || (!docked && page.home())
+        let raised = shows_header(page, docked)
         let top = if raised { std.num.max(0.0, 74.0 - kit.TOOLBAR_HEIGHT) } else { 0.0 }
         v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.rect("head", ui.Box { h: .Fixed(top) })
@@ -74,6 +74,11 @@ pub fn State.chat_events(s: State, e: client.chats.ChatEvent) -> Vec<Msg> {
     out
 }
 
+/// Split panes have their own titles. A thread always identifies both participants.
+priv fn shows_header(page: client.bot_pages.State, docked: bool) -> bool {
+    page.thread() is .Some(_) || (!docked && page.home() && !page.split_open())
+}
+
 /// Swift leaves the identity in the docked list. Only a hidden sidebar or a thread needs a centered header.
 pub fn State.toolbar(
     s: State, at: ui.Rect, left: f32, width: f32, callable: bool, p: kit.Palette, mut v: ui.View<Msg>
@@ -118,7 +123,7 @@ pub fn State.toolbar(
     }
     let center = left + width / 2.0
     let room = std.num.min(center - start, x - center) * 2.0 - kit.SPACE_M
-    if room >= 80.0 && (page.thread() is .Some(_) || left == 0.0 && page.home()) {
+    if room >= 80.0 && shows_header(page, left > 0.0) {
         s.header(key, b, page, center, room, p, mut v)
     }
     let end = if left == 0.0 || page.thread() is .Some(_) { center - 90.0 } else { x - kit.SPACE_S }
@@ -141,14 +146,15 @@ priv fn State.header(
     let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
     let editable = !b.is_archived && page.home()
     let arrow = if editable { 13.0 } else { 0.0 }
-    let width = std.num.min(room, std.num.max(64.0, v.measure_text(name, font) + 24.0 + arrow))
+    let width = std.num.min(room, std.num.max(64.0, std.f32.ceil(v.measure_text(name, font)) + 24.0 + arrow))
     let title = kit.truncate(mut v, name, font, width - 24.0 - arrow, .Tail)
     let h = p.line_height(.Body) + 10.0
     let left = center - width / 2.0
     let id = kit.hit_id(v.scope_id().child("identity"))
     let ring = ui.Style { focus_for: id, radius: p.capsule_radius(h) }
     kit.place_styled(mut v, "identity", ui.Rect.new(left, 4.0, width, 40.0 + h), ring) { mut v =>
-        kit.place(mut v, "badge", ui.Rect.new(0.0, 40.0, width, h)) { mut v =>
+        let clip = ui.Style { radius: p.capsule_radius(h), clip_children: true }
+        kit.place_styled(mut v, "badge", ui.Rect.new(0.0, 40.0, width, h), clip) { mut v =>
             v.glass("glass", p.glass(p.capsule_radius(h)), .Fill, .Fill)
             if editable {
                 if v.is_hovered(id) || v.is_pressed(id) {
@@ -159,10 +165,16 @@ priv fn State.header(
                     kit.chevron(mut v, 0.0, 10.0, p.tertiary)
                 }
             }
+            // Only the part of the contact shadow inside the capsule is visible.
+            let contact = ui.Style {
+                radius: 22.0, shadow_blur: 2.0, shadow_dy: 1.5 - 40.0, shadow_alpha: p.shadow(0.3)
+            }
+            let at = ui.Rect.new((width - 44.0) / 2.0, 0.0, 44.0, 44.0)
+            kit.place_styled(mut v, "contact", at, contact) { mut v => v.decorative() }
             let text = ui.Rect.new(12.0, 5.0, width - 24.0 - arrow, h - 10.0)
             kit.place_text(mut v, "title", title, text, p.centered(.Body, ui.FACE_SEMIBOLD), p.label, 1)
         }
-        let shadow = ui.Style { radius: 22.0, shadow_blur: 2.0, shadow_dy: 1.5, shadow_alpha: p.shadow(0.3) }
+        let shadow = ui.Style { radius: 22.0, shadow_blur: 2.0, shadow_dy: 1.5, shadow_alpha: p.shadow(0.22) }
         let face = ui.Rect.new((width - 44.0) / 2.0, 0.0, 44.0, 44.0)
         kit.place_styled(mut v, "avatar", face, shadow) { mut v =>
             if page.thread() is .Some(t) {

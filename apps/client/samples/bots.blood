@@ -237,6 +237,9 @@ priv fn conversation(id: str) -> Vec<api.BotMessage> {
             id: "ask", session_id: id.clone(), sequence: 1, sender: .User, created_at: ""
             text: "How is the sidebar review going?"
         }
-        api.BotMessage { id: "reply", session_id: id.clone(), sequence: 2, sender: .Bot, text: answer, created_at: "" }
+        api.BotMessage {
+            id: "reply", session_id: id.clone(), sequence: 2
+            sender: if id == "Echo" { .Notice } else { .Bot }, text: answer, created_at: ""
+        }
     ]
 }

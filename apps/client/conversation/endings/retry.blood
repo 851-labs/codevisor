@@ -47,3 +47,14 @@ fn mark_failure(c: client.chats.Chat, mut ids: Set<str>) {
     }
     if limited_turn(c) is .Some(turn) { let _ = ids.insert(turn) }
 }
+
+/// A filtered conversation can offer Retry for a published prompt only when the full
+/// session would retry that very message. Never return the private transcript or its files.
+pub fn State.retry_turn_for(s: State, prompt: str) -> Option<str> {
+    if !(s.stage is .Open) || prompt.is_empty() { return .None }
+    let .Some((_, index)) = retry_prompt(s.known, .Interactive) else { return .None }
+    let .Prompt(p) = s.known.items[index] else { return .None }
+    if !(p.source is .Written) || p.id != prompt { return .None }
+    let .Turn(t) = s.known.items[s.known.items.len() - 1] else { return .None }
+    if t.progress is .Retryable(_) | .Account(.ForbiddenWithRetry, _) { .Some(t.id.clone()) } else { .None }
+}

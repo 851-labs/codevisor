@@ -10,7 +10,8 @@ fn State.start(mut s: State) {
 }
 fn State.add(mut s: State, move page: Page, session: str) {
     if s.panes.any({ p => p.page == page }) { return }
-    let chat = client.conversation.State.new(client.workspaces.ChatId { text: session.clone() })
+    let access: client.conversation.Access = if page is .Full | .Thread(_) { .ReadOnly } else { .Interactive }
+    let chat = client.conversation.State.new(client.workspaces.ChatId { text: session.clone() }, access)
     s.panes.push(Pane { page, chat })
 }
 
@@ -26,6 +27,7 @@ fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats, clie
 }
 
 fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut cmds: ui.Cmds<Msg>) {
+    let before: Option<str> = if page is .Full { s.retry_turn() } else { .None }
     for pane in mut s.panes {
         if pane.page != page { continue }
         let out = cmds.scope({ (move one: client.conversation.Msg) -> Msg => .Chat(page.clone(), move one) }) { mut c =>
@@ -34,8 +36,26 @@ fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut 
         if move out is .Some(.Preview(files, at, focus)) {
             cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
         }
-        return
+        break
     }
+    if page is .Full && before != s.retry_turn() { s.present(cmds.now()) }
+}
+
+/// The public history and the session stream arrive independently. A newer prompt,
+/// even with the same text, makes the older turn ineligible.
+priv fn State.retry_turn(s: State) -> Option<str> {
+    if !(s.attention is .Failed { .. }) { return .None }
+    let i = s.history.messages.len()
+    while i > 0 {
+        i -= 1
+        let message = s.history.messages[i]
+        if !(message.sender is .User) { continue }
+        for pane in s.panes {
+            if pane.page is .Full { return pane.chat.retry_turn_for(message.id) }
+        }
+        break
+    }
+    .None
 }
 
 priv fn reply(id: str, text: str, move attachments: Vec<client.chats.Attachment>) -> client.chats.Item {
@@ -50,18 +70,31 @@ fn published_item(m: api.BotMessage) -> client.chats.Item {
     reply(m.id, m.text, move attachments)
 }
 fn State.present(mut s: State, now: u64) {
-    let items = [published_item(m) for m in s.history.messages]
+    let end = s.history.messages.len()
+    let id = "bot-activity"
     let progress: Option<client.chats.Progress> = match s.attention {
         .Working => .Some(.Running(.Thinking))
         .Question | .Approval => .Some(.Running(.WaitingForAnswer))
-        .Failed { reason } => .Some(.Failed { reason: reason.clone() })
+        .Failed { reason } => {
+            let detail = reason.clone()
+            if end > 0 && s.history.messages[end - 1].sender is .Notice {
+                let notice = s.history.messages[end - 1]
+                if !notice.text.is_empty() { detail = notice.text.clone() }
+                end -= 1
+            }
+            if s.retry_turn() is .Some(turn) {
+                id = turn.clone()
+                .Some(.Retryable(move detail))
+            } else { .Some(.Failed { reason: move detail }) }
+        }
         .None | .Unread => .None
     }
+    let items = [published_item(s.history.messages[i]) for i in 0..end]
     if progress is .Some(current) {
-        items.push(.Turn(client.chats.Turn { id: "bot-activity", progress: current.clone() }))
+        items.push(.Turn(client.chats.Turn { id: move id, progress: current.clone() }))
     }
     for pane in mut s.panes {
-        if pane.page is .Conversation { pane.chat.present(move items, now); return }
+        if pane.page is .Conversation { pane.chat.present(move items, now, .Interactive); return }
     }
 }
 fn Topic.present(t: Topic, mut panes: Vec<Pane>, clock: client.local_time.WallClock, now: u64) {

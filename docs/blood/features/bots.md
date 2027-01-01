@@ -27,8 +27,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) Retry a failed turn without sending the same request twice.
-- [ ] (S) See the bot’s face and name in the toolbar when the sidebar is hidden, with the same spacing and shadow as on Mac.
+- [ ] (M) Read the time, my outgoing messages in blue and the bot’s replies in bubbles in the conversation and in a split.
 - [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
 - [ ] (M) Set and change the instructions my bot follows.
 - [ ] (M) Rename my bot even when its harness is offline and keep my edits if saving fails.
@@ -61,6 +60,8 @@ Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot
 [All areas](README.md)
 
 ## Blood client notes
+
+On a Linux scratch server, Retry submitted one more copy of the failed question, kept a different draft intact and went away while the bot worked. Retry requires the latest public question to match the session’s retryable prompt by ID. Full Transcript stays read-only. Hiding the sidebar shows the face and name above the conversation. Opening a split leaves the name in its pane header.
 
 With no saved selection the detail says “No Bot Selected”. Returning to Bots reopens the selected conversation. Swift’s blue “default” label identifies a development worktree. It is independent of bot groups.
 
