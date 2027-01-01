@@ -79,7 +79,7 @@ priv fn Session.wait_until_ready(session: Session) {
 
 priv fn State.hear(mut state: State, kind: str, event: server.values.Value) needs { server.harness.EmitHost } {
     if kind == "extension_ui_request" { return state.ask(event) }
-    if kind == "agent_start" && state.turn is .None { state.start_turn(if state.steering > 0 { "user" } else { "agent" }, .None) }
+    if kind == "agent_start" && state.turn is .None { let _ = state.start_turn(if state.steering > 0 { .Steer } else { .Agent }) }
     if kind == "thinking_level_changed" && event.owned("level") is .Some(level) {
         state.choices.level = .Some(level)
         state.emitter.update(server.values.object().with("configOptions", state.choices.options()))
