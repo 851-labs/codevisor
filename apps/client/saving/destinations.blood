@@ -1,0 +1,66 @@
+namespace client.saving
+
+/// The display name comes from a server. It must not choose a path, hidden file, or Windows stream.
+priv fn download_name(name: str, number: u64) -> str {
+    let leaf = name.replace("\\", "/")
+    let file = if (try std.text.rfind(leaf, "/")) is .Ok(i) { leaf[i + 1..].clone() } else { leaf.clone() }
+    file = file.trim().clone().replace(":", "-").replace("\n", " ").replace("\r", " ")
+    if file.is_empty() || file == "." || file == ".." { file = "Download" }
+    if file.starts_with(".") { file = "Download$file" }
+    if number <= 1 { return file }
+    let dot = std.text.rfind(file, ".") ?? file.len()
+    "${file[..dot]} $number${file[dot..]}"
+}
+
+fn perform(r: client.media.Export, downloads: str) -> client.media.ResultOfSave
+    needs { Image, std.sys.Fs, std.sys.Process } {
+    match r.to {
+        .Picked(path) => write(r, path)
+        .Reveal => reveal(r.source)
+        .Downloads(name) => {
+            if downloads.is_empty() || (try std.sys.Fs.make_dir_all(downloads)) is .Err(_) {
+                return .Failed("Can’t open Downloads. Choose Save As instead.")
+            }
+            for n in 1..1001 {
+                let path = "$downloads/${download_name(name, n)}"
+                if (try std.sys.Fs.stat(path)) is .Ok(_) { continue }
+                return write(r, path)
+            }
+            .Failed("Too many files with this name. Choose Save As.")
+        }
+    }
+}
+
+priv fn reveal(path: str) -> client.media.ResultOfSave needs { std.sys.Process } {
+    let command = match std.os.target_os() {
+        1 => {
+            let item = std.sys.command("open")
+            item.args.push("-R")
+            item.args.push(path.clone())
+            item
+        }
+        2 => {
+            let item = std.sys.command("explorer.exe")
+            item.args.push("/select,$path")
+            item
+        }
+        _ => {
+            let item = std.sys.command("xdg-open")
+            let end = std.text.rfind(path, "/") ?? return .Failed("Can’t find the enclosing folder.")
+            item.args.push(path[..std.num.max(1, end)].clone())
+            item
+        }
+    }
+    if (try std.sys.Process.run_status(command)) is .Ok(o) && o.status is .Code(0) {
+        return .Saved(path.clone())
+    }
+    .Failed("Can’t show the saved copy in its folder.")
+}
+
+test "downloads discard parent paths and keep extensions when choosing an unused name" {
+    assert download_name("../../plans/one.png", 1) == "one.png"
+    assert download_name("C:\\Stuff\\clip.mp4", 2) == "clip 2.mp4"
+    assert download_name(".profile", 1) == "Download.profile"
+    assert download_name("..", 1) == "Download"
+    assert download_name("Photo", 3) == "Photo 3"
+}

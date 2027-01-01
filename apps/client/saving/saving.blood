@@ -18,22 +18,23 @@ pub shareable extern service Image {
     fn save(handle: u64, path: [u8]) -> u64 = "cv_markup_save"
     fn close(handle: u64) = "cv_markup_close"
 }
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Saved>>) needs { Image, worker.Wake, std.sys.Fs } {
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Saved>>, downloads: str)
+    needs { Image, worker.Wake, std.sys.Fs, std.sys.Process } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
         match job {
             .Flush(id) => line.mark_flushed(id)
-            .Save(id, request) => line.post(client.media.Saved { id, result: write(request) })
+            .Save(id, request) => line.post(client.media.Saved { id, result: perform(request, downloads) })
         }
     }
 }
-priv fn write(r: client.media.Export) -> client.media.ResultOfSave needs { Image, std.sys.Fs } {
-    if r.to.is_empty() || r.source == r.to { return .Failed("Choose a different file for the copy") }
+fn write(r: client.media.Export, target: str) -> client.media.ResultOfSave needs { Image, std.sys.Fs } {
+    if target.is_empty() || r.source == target { return .Failed("Choose a different file for the copy") }
     match r.content {
         .Original => {
             let options = std.sys.CopyOptions { overwrite: .FailIfExists }
-            let _ = std.sys.Fs.copy_file_with(r.source, r.to, options) catch {
+            let _ = std.sys.Fs.copy_file_with(r.source, target, options) catch {
                 _ => return .Failed("Couldn’t save a copy. Choose a new file name.")
             }
         }
@@ -42,16 +43,16 @@ priv fn write(r: client.media.Export) -> client.media.ResultOfSave needs { Image
             if handle == 0 { return .Failed("Couldn’t open this picture for markup") }
             defer Image.close(handle)
             for l in lines { Image.draw(handle, l.rgb, l.width, l.points.view_of()) }
-            let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(r.to), .CreateNew, 0o600) catch {
+            let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(target), .CreateNew, 0o600) catch {
                 _ => return .Failed("Choose a new file name for this copy")
             }
             std.sys.Fs.close_quiet(move file)
-            if Image.save(handle, std.bytes.of_str(r.to)) == 0 {
+            if Image.save(handle, std.bytes.of_str(target)) == 0 {
                 // A failed removal only leaves our empty reservation. Report the failed save either way.
-                let _ = try std.sys.Fs.remove(r.to)
+                let _ = try std.sys.Fs.remove(target)
                 return .Failed("Couldn’t save the marked PNG")
             }
         }
     }
-    .Saved(r.to.clone())
+    .Saved(target.clone())
 }

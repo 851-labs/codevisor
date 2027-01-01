@@ -1,7 +1,7 @@
 /// Adapter: save a copy of a local original or render a marked PNG on a worker.
 Package {
     name: "client.saving"
-    caps: [.Clock, .Fs]
+    caps: [.Clock, .Fs, .Process]
     deps: [
         Dep { name: "core" }, Dep { name: "client.media" }
         Dep { name: "ui", allow_ffi: true }

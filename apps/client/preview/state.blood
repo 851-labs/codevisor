@@ -27,7 +27,7 @@ pub enum Msg {
     Video(kit.video.VideoMsg)
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
-    SaveAs, Chosen, Writing(core.RequestId), Saved(client.media.Saved), Dismiss
+    Download, Reveal, CopyPath, RetrySave, SaveAs, Chosen, Writing(core.RequestId), Saved(client.media.Saved), Dismiss
     More, CopyName, Copy, Tip(kit.TooltipMsg)
 }
 pub fn State.new() -> State { State {} }
@@ -59,7 +59,7 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
             let item = g.items[g.at]
             if copy.path.is_empty() { .Failed("The file is missing") }
             else if item.kind is .Picture {
-                if copy.width == 0 || copy.height == 0 { .Failed("Couldn’t read the picture size") }
+                if copy.width == 0 || copy.height == 0 { .Unsupported(move copy.path) }
                 else {
                     let image = kit.images.Image {
                         source: "file:${copy.path}", name: item.name.clone(), width: copy.width, height: copy.height
@@ -102,14 +102,27 @@ priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, m
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .SaveAs { s.save_as(mut c); return }
     if m is .Chosen { s.chosen(c.paths()); return }
-    if m is .Writing(id) && s.save is .Submit(_) { s.save = .Writing(id); return }
-    if m is .Saved(e) && s.save is .Writing(id) && e.id == id { s.save = .Done(e.result.clone()); return }
-    if m is .Dismiss && s.save is .Done(_) { s.save = .Idle; return }
+    if m is .Download | .Reveal | .CopyPath | .RetrySave { s.export_action(move m, mut c); return }
+    if m is .Writing(id) && s.save is .Submit(_) {
+        if move std.mem.replace(mut s.save, .Idle) is .Submit(request) { s.save = .Writing(id, move request) }
+        return
+    }
+    if m is .Saved(e) && s.save is .Writing(id, _) && e.id == id {
+        if move std.mem.replace(mut s.save, .Idle) is .Writing(_, request) {
+            s.save = match e.result {
+                .Saved(path) => .Done(path.clone())
+                .Failed(why) => .Failed(move request, why.clone())
+            }
+        }
+        return
+    }
+    if m is .Dismiss && s.save is .Done(_) | .Failed(_, _) { s.save = .Idle; return }
     if m is .Cancelled(n) {
         for _ in 0..n { let _ = s.cancel.remove(0) catch { std.NotFound => break } }
         return
     }
     if m is .Close | .Open(_, _, _) {
+        if s.save is .Done(_) | .Failed(_, _) { s.save = .Idle }
         if s.shown is .Some(g) {
             if g.stage.pending() is .Some(id) { s.cancel.push(id) }
             if m is .Close { c.focus_back(g.from) }
@@ -122,12 +135,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
     let .Some(g) = std.mem.take(mut s.shown) else { return }
     match move m {
-        .SaveAs | .Chosen | .Writing(_) | .Saved(_) | .Dismiss => {}
+        .Download | .Reveal | .CopyPath | .RetrySave | .SaveAs | .Chosen | .Writing(_) | .Saved(_) | .Dismiss => {}
         .Open(_, _, _) | .Close | .Cancelled(_) => {}
         .Mounted(id) => { g.focus = id; c.focus(id) }
         .Next => g.step(true, mut s.cancel)
         .Previous => g.step(false, mut s.cancel)
-        .Retry => if g.stage is .Failed(_) { g.stage = .Request }
+        .Retry => if g.stage is .Failed(_) | .Unsupported(_) { g.stage = .Request }
         .Started(id) => if g.stage is .Request { g.stage = .Loading(id, .None) }
         .CheckCopy(id) => if g.stage is .Waiting(ticket) && ticket == id { g.stage = .Request }
         .Event(event) => {
@@ -153,6 +166,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .More => {
             let menu = ui.Menu.new<Msg>()
             if g.stage is .Image(_, _, _) { menu.item("Copy Original", .Copy) }
+            if g.stage is .Image(_, _, _) | .Movie(_, _) | .Unsupported(_) && !s.save.busy() {
+                menu.item("Download", .Download)
+                menu.item("Save As…", .SaveAs)
+            }
             menu.item("Copy File Name", .CopyName)
             c.context_menu(move menu)
         }
