@@ -355,10 +355,12 @@ fn Workers.close(move k: Workers) {
 priv fn run_companion(folder: str) needs { mac_host.Native, std.tasks.Tasks, std.sys.Clock } {
     if std.os.target_os() != MAC_OS || !mac_host.start(folder) { return }
     defer mac_host.stop()
-    scope {
-        let screens = fork { answer_while_stopped() }
-        defer std.tasks.Task.cancel(move screens)
-        computer.host.run(folder)
+    provide { mac_host.ActiveWindows } {
+        scope {
+            let screens = fork { answer_while_stopped() }
+            defer std.tasks.Task.cancel(move screens)
+            computer.host.run(folder)
+        }
     }
 }
 
