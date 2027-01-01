@@ -1,0 +1,128 @@
+namespace server.cloud
+
+struct Entry { role: str, state: Participation = .Passive { watch: .Off, view: .Unknown } }
+@derive(Copy, Eq) enum Watch { Off, On }
+enum View { Unknown, Vacant { version: u64 }, Assigned { owner: Owner } }
+struct Owner { device: str, version: u64 }
+enum Participation {
+    Passive { watch: Watch, view: View },
+    Candidate { watch: Watch, view: View },
+    Claiming { watch: Watch, owner: Owner, pending: Vec<Pending> },
+    Leased { watch: Watch, owner: Owner, held: Held, pending: Vec<Pending> },
+}
+
+enum RoleChange {
+    Run,
+    Leave,
+    Watch,
+    Announce { view: View, local: Option<str> },
+    Request { request: Pending },
+    Grant { version: u64, seq: u64, duration: f64 },
+    Deny { version: u64 },
+    Detach,
+    Expire,
+    Schedule { at: f64 },
+}
+
+fn Participation.view(state: Participation) -> View {
+    match state {
+        .Passive { view, .. } | .Candidate { view, .. } => view.clone(),
+        .Claiming { owner, .. } | .Leased { owner, .. } => .Assigned { owner: owner.clone() },
+    }
+}
+
+fn Participation.watch(state: Participation) -> Watch {
+    match state {
+        .Passive { watch, .. } | .Candidate { watch, .. } | .Claiming { watch, .. } | .Leased { watch, .. } => watch,
+    }
+}
+
+fn Participation.lease(state: Participation) -> Option<Held> {
+    match state {
+        .Passive { .. } | .Candidate { .. } | .Claiming { .. } => .None,
+        .Leased { held, .. } => .Some(held),
+    }
+}
+
+fn View.version(view: View) -> u64 {
+    match view {
+        .Unknown => 0,
+        .Vacant { version } => version,
+        .Assigned { owner } => owner.version,
+    }
+}
+
+fn View.holder(view: View) -> Option<str> {
+    match view {
+        .Unknown | .Vacant { .. } => .None,
+        .Assigned { owner } => .Some(owner.device.clone()),
+    }
+}
+
+fn Participation.on(mut state: Participation, event: RoleChange) {
+    let watch = state.watch()
+    match event {
+        .Run => if state is .Passive { view, .. } { state = .Candidate { watch, view: view.clone() } },
+        .Leave => state = .Passive { watch, view: state.view() },
+        .Watch => state = match state {
+            .Passive { view, .. } => .Passive { watch: .On, view: view.clone() },
+            .Candidate { view, .. } => .Candidate { watch: .On, view: view.clone() },
+            .Claiming { owner, pending, .. } => .Claiming { watch: .On, owner: owner.clone(), pending: pending.clone() },
+            .Leased { owner, held, pending, .. } => .Leased { watch: .On, owner: owner.clone(), held, pending: pending.clone() },
+        },
+        .Announce { view, local } => {
+            if state is .Passive { .. } { state = .Passive { watch, view: view.clone() } } else if local is .None || local != view.holder() || state.view().holder() != local || state.view().version() != view.version() {
+                state = .Candidate { watch, view: view.clone() }
+            }
+        },
+        .Request { request } => state = state.requested(request),
+        .Grant { version, seq, duration } => state = state.granted(version, seq, duration),
+        .Deny { version } => if state.view().version() == version && !(state is .Passive { .. }) { state = .Candidate { watch, view: state.view() } },
+        .Detach => match state {
+            .Passive { .. } | .Candidate { .. } => {},
+            .Claiming { .. } => state = .Candidate { watch, view: state.view() },
+            .Leased { owner, held, .. } => state = .Leased { watch, owner: owner.clone(), held, pending: [] },
+        },
+        .Expire => if state is .Leased { owner, pending, .. } {
+            state = if pending.len() == 0 { .Candidate { watch, view: state.view() } } else { .Claiming { watch, owner: owner.clone(), pending: pending.clone() } }
+        },
+        .Schedule { at } => if state is .Leased { owner, held, pending, .. } {
+            let next = Held { until_ms: held.until_ms, renew_ms: at }
+            state = .Leased { watch, owner: owner.clone(), held: next, pending: pending.clone() }
+        },
+    }
+}
+
+priv fn Participation.requested(state: Participation, request: Pending) -> Participation {
+    match state {
+        .Passive { .. } => state.clone(),
+        .Candidate { watch, view } => {
+            let .Assigned { owner } = view else { return state.clone() }
+            .Claiming { watch, owner: owner.clone(), pending: [request] }
+        },
+        .Claiming { watch, owner, pending } => {
+            let next = pending.clone()
+            next.push(request)
+            .Claiming { watch, owner: owner.clone(), pending: next }
+        },
+        .Leased { watch, owner, held, pending } => {
+            let next = pending.clone()
+            next.push(request)
+            .Leased { watch, owner: owner.clone(), held, pending: next }
+        },
+    }
+}
+
+priv fn Participation.granted(state: Participation, version: u64, seq: u64, duration: f64) -> Participation {
+    match state {
+        .Passive { .. } | .Candidate { .. } => state.clone(),
+        .Claiming { watch, owner, pending } | .Leased { watch, owner, pending, .. } => {
+            if version != owner.version { return state.clone() }
+            let .Some(at) = pending.find_index({ request => request.seq == seq }) else { return state.clone() }
+            let sent = pending[at].sent_ms
+            let remaining: Vec<Pending> = [request for request in pending if request.seq > seq]
+            let held = Held { until_ms: sent + duration - MARGIN_MS, renew_ms: sent + RENEW_MS }
+            .Leased { watch, owner: owner.clone(), held, pending: remaining }
+        },
+    }
+}
