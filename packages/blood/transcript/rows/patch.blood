@@ -103,8 +103,9 @@ test "patch totals omit the path and context and span files" {
 /// Each unprefixed line starts a new file. Give every file its own language, totals and line numbering.
 fn add_patch(
     mut lines: Vec<Line>, mut doc: kit.markdown.Doc, patch: str, child: bool
-    file_symbol: Option<fn(str) -> kit.Symbol> = .None
+    file_symbols: Vec<kit.Symbol> = []
 ) {
+    let index: u64 = 0
     let start: u64 = 0
     while start < patch.len() {
         let path = start
@@ -126,9 +127,10 @@ fn add_patch(
         }
         lines.push(Line {
             title: patch[start..path].clone(), children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
-            symbol: if file_symbol is .Some(icon) { icon(patch[start..path]) } else { .None }
+            symbol: if index < file_symbols.len() { file_symbols[index].clone() } else { .None }
             patch_lines: count, first_block: first, blocks_end: doc.blocks.len(), edits: .Some(edit_count(file))
         })
+        index += 1
         start = end + 1
     }
 }
@@ -169,11 +171,6 @@ fn draw_patch_header(
     let _ = v.paint_rect(ui.PaintRect {
         at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
     })
-    if !line.symbol.is_none() && w >= inset {
-        kit.Glyph { symbol: line.symbol, color: g.p.secondary }.draw(
-            mut v, "file${spot.line}", x + 8.0, top + spot.h / 2.0 - 8.0
-        )
-    }
     let base = top + 3.0 + name.baseline
     if name.text.lines.len() > 1 {
         let font = g.p.font(.CaptionStrong)

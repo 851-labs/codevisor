@@ -2,6 +2,7 @@
 namespace client.conversation
 
 @derive(Eq, Show) pub struct Child {
+    pub server_id: str = ""
     pub machine: client.workspaces.MachineId
     pub chat: client.workspaces.ChatId
     pub title: str

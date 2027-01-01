@@ -31,7 +31,7 @@ priv fn sender_name(senders: Vec<Child>, chat: str, machine: Option<str>) -> str
     let title = ""
     for child in senders {
         if child.chat.text != chat { continue }
-        if machine is .Some(host) && host != child.machine.text { continue }
+        if machine is .Some(host) && host != child.machine.text && host != child.server_id { continue }
         if !title.is_empty() { return "Agent" }
         title = child.title.clone()
     }

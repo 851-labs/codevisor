@@ -16,7 +16,7 @@ pub struct WorkStep {
     /// `title` that says the same, for a screen reader.
     pub file: str = ""
     pub detail: str = ""
-    pub file_symbol: Option<fn(str) -> kit.Symbol> = .None
+    pub file_symbols: Vec<kit.Symbol> = []
     pub patch: Option<str> = .None
     pub note: str = ""
     /// Images it looked at, in a strip.
@@ -155,7 +155,7 @@ priv fn add_step(
     }
     if step.patch is .Some(patch) {
         if !step.title.is_empty() { lines[me].edits = .Some(edit_count(patch)) }
-        add_patch(mut lines, mut doc, patch, child, step.file_symbol)
+        add_patch(mut lines, mut doc, patch, child, step.file_symbols)
     }
     if !step.images.is_empty() {
         let id: Option<RowId> = match step.id { .Some(id) => .Some(id.image_strip_id()), .None => .None }

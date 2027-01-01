@@ -124,6 +124,12 @@ priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Lin
 priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32) {
     if spot.bodies_end <= spot.first_body || spot.h <= 0.0 { return }
     let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
+    if line.output_style is .Patch && !line.symbol.is_none() {
+        let x = r.x + first.x - line.patch_inset() + 8.0
+        kit.Glyph { symbol: line.symbol, color: g.p.secondary }.draw(
+            mut v, "file${spot.line}", x, top + first.height() / 2.0 - 5.0
+        )
+    }
     let at = kit.open_place_at(mut v, "said${spot.line}", r.x + first.x, top)
     if line.output_style is .Patch {
         v.stack("path", ui.Box { w: .Fixed(first.w), h: .Fixed(first.height() + 5.0) }) { mut v => }

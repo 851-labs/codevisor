@@ -20,11 +20,26 @@ test "background tasks disclose separate results" {
 
 test "a sender on another machine cannot borrow the local name" {
     let child = Child {
-        machine: client.workspaces.MachineId { text: "host" }, chat: client.workspaces.ChatId { text: "review" }
+        server_id: "host", machine: client.workspaces.MachineId { text: "local" }, chat: client.workspaces.ChatId { text: "review" }
         title: "Review", harness: "", attention: .None
     }
     let p = client.chats.Prompt { id: "p", text: "Hi", source: .Agent { chat: "review", machine: .Some("host") } }
-    assert notice_row(p, p.text, [child]) is .Some(row) && row.text == "Review sent a message"
+    assert notice_row(p, p.text, [child.clone()]) is .Some(row) && row.text == "Review sent a message"
     p.source = .Agent { chat: "review", machine: .Some("elsewhere") }
     assert notice_row(p, p.text, [child]) is .Some(row) && row.text == "Agent sent a message"
+}
+
+test "event labels stay distinct and a malformed envelope keeps its contents" {
+    let a = r#"<codevisor-event type="plugin.event" label="Plan &amp; build">deployed</codevisor-event>"#
+    assert event_step(a, "a", []).title == "Plan & build"
+    let pairs = [
+        ("question.answered", "Answer delivered"), ("thread.message", "Thread reply"), ("bot.created", "Bot created")
+    ]
+    for pair in pairs {
+        let (kind, title) = pair
+        let text = "<codevisor-event type=\"$kind\">Done</codevisor-event>"
+        assert event_step(text, "b", []).title == title
+    }
+    let partial = "<codevisor-event type="
+    assert event_step(partial, "c", []).detail == partial
 }

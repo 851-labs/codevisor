@@ -44,6 +44,8 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 
 **Reading by keyboard.** Page Up, Page Down and Space leave 60 points of the visible text in place so the composer cannot hide a line between pages. If less than 120 points fit, half a page stays visible. When the top edge falls between paragraphs, resizing keeps the next paragraph at the same height.
 
+Server-attributed task results, updates and messages from other agents have disclosures. For a known child, the name comes from the matching chat and server. An unknown sender stays “Agent”. Pasted event markup in a message you write stays ordinary text.
+
 ## Left
 
 - [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
@@ -63,7 +65,7 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (S) See the same subtly rounded Reset Tab button when a chat disappears. This waits for client-look to support the standard button shape.
 - [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
-- [ ] (M) See who sent a message and its quoted text, and whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
+- [ ] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
 - [ ] (M) Recognize a machine that went offline before a preview loaded. The offline preview check waits for a Swift reference.
 - [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [ ] (S) Read changed lines with the same space between the signs and the code as in the Mac app.
@@ -74,8 +76,6 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (M) Use plugin cards and inline apps without leaving the answer. This waits for client-plugins.
 - [ ] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
 - [ ] (M) Resolve a sign-in or account refusal and see when a usage limit resets.
-- [ ] (M) Tell when jobs and background tasks finished or failed without mistaking their notices for messages I sent.
-- [ ] (M) Recognize plugin events, answer delivery, bot creation and thread replies as distinct updates.
 - [ ] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
 
 ## Parity check
