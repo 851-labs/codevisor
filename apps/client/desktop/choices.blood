@@ -17,12 +17,13 @@ fn PictureSize.aspect(size: PictureSize) -> f32 {
     @std.Json(omit_empty: true) pub picture: Option<PictureSize> = .None
     @std.Json(omit_empty: true) pub connected_ms: Option<i64> = .None
     @std.Json(omit_empty: true) pub view_only: Option<bool> = .None
+    @std.Json(omit_empty: true) pub share_text: Option<bool> = .None
     @std.Json(omit_empty: true) pub receive_copies: Option<bool> = .None
     pub dynamic: bool = false
 }
 pub enum Edit {
     LocalScreenshots(bool), Dynamic(bool), Sound(u8), Display(str)
-    Connected, Picture(PictureSize), ViewOnly(bool), ReceiveCopies(bool)
+    Connected, Picture(PictureSize), ViewOnly(bool), ReceiveCopies(bool), ShareText(bool)
 }
 
 pub fn choices(raw: str, machine: str) -> Choices {
@@ -47,6 +48,7 @@ pub fn remember(raw: str, machine: str, changes: Vec<Edit>, now_ms: i64 = 0) -> 
             .Picture(size) => item.picture = .Some(size)
             .Connected => if now_ms > 0 { item.connected_ms = .Some(now_ms) }
             .ViewOnly(view) => item.view_only = .Some(view)
+            .ShareText(value) => item.share_text = .Some(value)
             .ReceiveCopies(receive) => item.receive_copies = .Some(receive)
             .Sound(level) => item.volume = std.num.min(100u8, level)
             .Display(display) => item.display = display.clone()

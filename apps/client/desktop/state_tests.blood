@@ -224,3 +224,41 @@ test "a refused control request leaves the previous preference alone" {
     let edits = s.batch().edits
     assert edits.len() == 1 && edits[0] is .ViewOnly(false)
 }
+
+test "Linux sharing needs separate consent, skips the baseline and consumes an echo once" {
+    let s = State.new()
+    let _ = s.take_requests()
+    send(mut s, .Restore(Choices { machine: "local", receive_copies: .Some(true) }))
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Off
+    send(mut s, .Copies)
+    let b = s.batch()
+    assert b.subscription is .Baseline && b.requests.is_empty() && b.edits[0] is .ShareText(true)
+    send(mut s, .Board(.Seen(10)))
+    send(mut s, .Board(.Sending(11, "draft")))
+    send(mut s, .RemoteCopy("draft"))
+    assert s.batch().subscription is .Watching(11)
+    send(mut s, .RemoteCopy("new draft"))
+    assert s.batch().subscription is .Baseline
+    send(mut s, .Board(.Seen(12)))
+    send(mut s, .Board(.Blur))
+    assert s.batch().subscription is .Baseline
+    send(mut s, .Mode(0))
+    send(mut s, .Board(.Seen(13)))
+    assert s.batch().subscription is .Off
+}
+
+test "Linux sharing waits for a new grant, stops on hide and stays off after reconnect" {
+    let s = State.new()
+    send(mut s, .Restore(Choices { machine: "local", share_text: .Some(true) }))
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Off
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Baseline
+    assert s.hidden_batch().subscription is .Off
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Off
+    send(mut s, .Copies)
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
+    assert s.batch().subscription is .Off
+}

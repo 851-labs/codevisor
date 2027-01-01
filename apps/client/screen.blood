@@ -54,7 +54,7 @@ fn App.transfer_screen(
     mut a: App, move route: window.Screen, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) needs { desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, std.sys.Clock } {
     let batch = a.window.desktop_batch(route) ?? return
-    let desktop.Batch { transport: target, receipt, requests, controls, machine, edits } = move batch
+    let desktop.Batch { transport: target, receipt, requests, controls, machine, edits, subscription } = move batch
     if !edits.is_empty() { a.window.remember_desktop(machine, edits, std.time.wall_ns() / 1_000_000) }
     let separate = target is .Vnc && route is .Window(_)
     if !separate && !(route is .Dedicated) && requests.any({ r => r is .Open(_) }) {
@@ -69,6 +69,19 @@ fn App.transfer_screen(
         }
     }
     if receipt && t.rebuilt { a.send_screen(mut w, route.message(.Submitted(ui.WindowHost.now_ns()))) }
+    if !(subscription is .Off) {
+        let revision: Option<u64> = if sh.panel_has_key_focus() { sh.clipboard_revision() } else { .None }
+        if revision is .Some(version) {
+            if subscription is .Baseline {
+                a.send_screen(mut w, route.message(.Board(.Seen(version))))
+            } else if subscription is .Watching(previous) && previous != version {
+                if move sh.shared_text(version) is .Some(text) && std.bytes.of_str(text).len() <= 65536 {
+                    a.send_screen(mut w, route.message(.Board(.Sending(version, text.clone()))))
+                    requests.push(.Clipboard(move text))
+                } else { a.send_screen(mut w, route.message(.Board(.Seen(version)))) }
+            }
+        } else if subscription is .Watching(_) { a.send_screen(mut w, route.message(.Board(.Blur))) }
+    }
     for request in move requests {
         let job = if request is .SendClipboard {
             let .Some(text) = sh.clipboard_read() else {
@@ -85,7 +98,11 @@ fn App.transfer_screen(
                 if saved.volume != 100 { mac_viewer.MacViewer.sound(saved.volume) }
             } else if route is .Window(id) { desktops.Desktops.send_window(id, .Open(key.clone())) }
             else { desktops.Desktops.send(.Open(key.clone())) }
-            if route is .Preview(_) { saved.view_only = .Some(true); saved.receive_copies = .Some(false) }
+            if route is .Preview(_) {
+                saved.view_only = .Some(true)
+                saved.receive_copies = .Some(false)
+                saved.share_text = .Some(false)
+            }
             a.send_screen(mut w, route.message(.Restore(move saved)))
         } else if target is .Native(_) { mac_viewer.MacViewer.send(move job) }
         else if route is .Window(id) { desktops.Desktops.send_window(id, move job) }
@@ -122,6 +139,8 @@ fn App.transfer_screen(
             .Clipboard(text) => if target is .Native(_) {
                 if sh.clipboard_write(text) { desktop.Msg.Notice("Copied from the host.") }
                 else { desktop.Msg.Notice("Couldn’t write the local clipboard.") }
+            } else if subscription is .Watching(_) && sh.panel_has_key_focus() {
+                desktop.Msg.RemoteCopy(move text)
             } else { desktop.Msg.Clipboard(move text) }
             .Notice(text) => .Notice(move text)
         }
