@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { makeDeps } from "./cli-deps.js"
 import { startCommand } from "./cli/support.js"
 import { resolveDataDir } from "./infra/data-dir.js"
+import { recordServerRun } from "./windows-launch-log.js"
 import {
   activeWindowsRelease,
   selectedBuildPath,
@@ -32,6 +33,7 @@ const selectRuntime = (root: string) => {
 const run = async (root: string, entry: string, args: string[]): Promise<void> => {
   if (!["main", "cli", "terminal-proxy"].includes(entry))
     throw new Error("Unknown Windows server command")
+  if (entry === "main" && args[0] === "serve") recordServerRun(root)
   const main = join(root, "apps", "server", "dist", entry + ".js")
   if (root === install) {
     process.argv.splice(1, process.argv.length - 1, main, ...args)
