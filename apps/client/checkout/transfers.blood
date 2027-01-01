@@ -7,10 +7,7 @@ pub enum Transfer {
     Send(core.RequestId, client.workspaces.MachineId, Option<str>, client.workspaces.Operation)
     Flush(u64)
 }
-pub fn transfers(
-    end: std.sync.Channel<worker.WorkerEnd<Transfer, client.workspaces.FileEvent>>
-    drafts: worker.ClientEnd<DraftJob, client.workspaces.DocumentEvent>
-) needs {
+pub fn transfers(end: std.sync.Channel<worker.WorkerEnd<Transfer, client.workspaces.FileEvent>>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll
 } {
     let line = end.recv() ?? return
@@ -18,14 +15,7 @@ pub fn transfers(
     while line.next() is .Some(job) {
         match job {
             .Flush(id) => line.mark_flushed(id)
-            .Send(id, machine, root, op) => {
-                let result = transfer(machine, root, op)
-                if result is .Ok(_) && op is .Rename(old, next) && root is .Some(dir) {
-                    let job = DraftJob.Moved(machine.text.clone(), joined(dir, old), joined(dir, next))
-                    drafts.send_latest(move job, { _ => false })
-                }
-                line.post(.Transferred(id, move result))
-            }
+            .Send(id, machine, root, op) => line.post(.Transferred(id, transfer(machine, root, op)))
         }
     }
 }

@@ -125,6 +125,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 .Some(.Renamed { id, name }) => s.request_name(id, name)
                 .Some(.Menu(_)) => s.menu(mut cmds)
                 .Some(.Opened { id, how }) => {
+                    if how is .Preview | .Peek { cmds.focus(s.visible().focus_id()) }
                     s.tree.mark_current(id)
                     return .Some(.Open(id, how))
                 }

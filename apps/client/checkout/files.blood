@@ -69,8 +69,10 @@ impl client.calls.Question<client.workspaces.FileEvent> for FileQuestion {
 pub layer LiveFiles(
     line: view std.sync.Mutex<client.calls.Line<FileQuestion, client.workspaces.FileEvent>>
     copies: view worker.ClientEnd<Transfer, client.workspaces.FileEvent>
+    drafts: view worker.ClientEnd<DraftJob, client.workspaces.DocumentEvent>
 ): client.workspaces.Files {
     let local: std.sync.Mutex<Vec<client.workspaces.FileEvent>> = std.sync.Mutex.new([])
+    let moves: std.sync.Mutex<Vec<(core.RequestId, DraftJob)>> = std.sync.Mutex.new([])
     fn changes(machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId) -> core.RequestId {
         line.with { mut l => l.ask(machine, .Changes(workspace.clone())) }
     }
@@ -86,12 +88,26 @@ pub layer LiveFiles(
     fn transfer(machine: client.workspaces.MachineId, root: Option<str>,
         operation: client.workspaces.Operation) -> core.RequestId {
         let id = line.with { mut l => l.next_id() }
+        if operation is .Rename(old, next) && root is .Some(dir) {
+            let job = DraftJob.Moved(machine.text.clone(), joined(dir, old), joined(dir, next))
+            moves.with { mut all => all.push((id, job.clone())) }
+        }
         copies.send_latest(.Send(id, machine.clone(), root.clone(), operation.clone()), { _ => false })
         id
     }
     fn take_events() -> Vec<client.workspaces.FileEvent> {
         let out = line.with { mut l => l.take_events() }
-        out.append_move(copies.take_events())
+        for e in move copies.take_events() {
+            if e is .Transferred(id, answer) {
+                let item = moves.with { mut all =>
+                    let i = all.find_index({ entry => entry.0 == id }) ?? return Option<DraftJob>.None
+                    let pair = all.remove(i) ?? return Option<DraftJob>.None
+                    Option<DraftJob>.Some(pair.1)
+                }
+                if answer is .Ok(_) && item is .Some(job) { drafts.send_latest(job.clone(), { _ => false }) }
+            }
+            out.push(move e)
+        }
         out.append_move(local.with { mut events => std.mem.take(mut events) })
         move out
     }
