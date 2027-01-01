@@ -171,7 +171,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     if move s.bots.sandbox_news() is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_composer() is .Some(m) { out.push(.Bots(move m)) }
     for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
-    for m in move s.bots.ask_docks(s.side is .Bots) { out.push(.Bots(move m)) }
+    for m in move s.bots.ask_docks(s.side is .Bots, s.known) { out.push(.Bots(move m)) }
     if s.has_feed() { for m in move s.feed.ask() { out.push(.Feed(move m)) } }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
@@ -204,13 +204,8 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
             for m in move s.pages[i].thumbnails(space.machine) { out.push(.Page(space.id.clone(), move m)) }
         }
         if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
-        let support: client.workspaces.SimulatorSupport = if s.known.machine(space.machine) is .Some(host)
-            && host.reach is .Online { host.simulators } else { .Unavailable }
-        let desktop: client.workspaces.DesktopSupport = match s.known.machine(space.machine) {
-            .None => .Missing
-            .Some(host) => if host.reach is .Online { host.desktop } else { .Offline }
-        }
-        for m in move s.pages[i].ask(space, shows, support, desktop) { out.push(.Page(space.id.clone(), move m)) }
+        let support = s.known.tab_options(space.machine, .Workspace)
+        for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
     }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())

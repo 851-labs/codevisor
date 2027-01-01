@@ -29,30 +29,38 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
 pub enum Msg {
     Mounted(ui.Id), MountedQuietly(ui.Id), Search(str), Step(bool, ui.Id, ui.Id)
     Choose(Choice), Back, Open
-    Simulators(client.workspaces.SimulatorSupport)
+    Options(client.workspaces.TabOptions)
 }
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
 enum Page { Options { query: str, selected: u64 }, File(str) }
 pub struct State {
-    pub simulators: client.workspaces.SimulatorSupport = .Unavailable
+    pub options: client.workspaces.TabOptions = client.workspaces.TabOptions {}
     priv page: Page = .Options { query: "", selected: 0 }
     priv field: ui.Id = ui.Id.none()
 }
 pub fn State.new() -> State { State {} }
 pub fn State.surface_id(s: State) -> ui.Id { s.field }
 
-priv fn State.matches(s: State, query: str) -> Vec<Choice> {
+priv fn State.offers(s: State, choice: Choice) -> bool {
+    match choice {
+        .Chat => s.options.mode is .Workspace
+        .Desktop => s.options.desktop.available()
+        .Simulator => s.options.simulators is .Available
+        .Browser | .Terminal | .File | .Changes => true
+    }
+}
+fn State.matches(s: State, query: str) -> Vec<Choice> {
     let needle = std.text.lower(std.text.trim(query))
     let choices = Choice.values()
     choices.retain { c =>
-        (c != .Simulator || s.simulators is .Available) && (needle.is_empty() || std.text.contains(c.words(), needle))
+        s.offers(c) && (needle.is_empty() || std.text.contains(c.words(), needle))
     }
     choices
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
-        .Simulators(support) => {
-            s.simulators = support
+        .Options(options) => {
+            s.options = options
             if s.page is .Options { query, selected } && selected >= s.matches(query).len() {
                 s.page = .Options { query: query.clone(), selected: 0 }
             }
@@ -79,7 +87,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.page = .Options { query: query.clone(), selected: next }
             }
         }
-        .Choose(.Simulator) if s.simulators is .Unavailable => return .None
+        .Choose(choice) if !s.offers(choice) => return .None
         .Choose(.File) => {
             s.page = .File("")
             cmds.focus(s.field)

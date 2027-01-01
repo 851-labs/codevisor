@@ -5,7 +5,7 @@
 - [ ] (L) Quit, update or restart and find each workspace on the same tab, with the same splits, sizes, focus, drafts, floating panes and separate windows. Keep the last change even if I quit immediately. waits for client-settings
 - [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. waits for client-settings
 - [ ] (S) Match Swift’s New Tab spacing and selection in short splits, including the last choice and “No matching options”. waits for swift-reference
-- [ ] (M) Show Side Chat, Desktop and Simulator only where I can use them. waits for client-foundation
+- [ ] (S) See Desktop and Simulator appear and disappear as a remote machine changes what it supports. waits for client-mac
 - [ ] (L) Start a Side Chat in this pane, send the first message here and keep my draft if sending fails. waits for client-projects
 - [ ] (M) Open File at my workspace folder and browse to a file without typing its full path. Keep a preview open when I edit it. waits for client-files
 - [ ] (L) Open and navigate a Browser tab here and come back to the same address. waits for client-files
@@ -33,6 +33,8 @@
 - [ ] (S) Hear a beep as well as an accessible explanation when I try to close a protected pane. waits for app-life
 
 ## Open and arrange
+
+On macOS, New Tab excludes this Mac as Swift does. On Linux, a server can offer a separate virtual desktop on the same host. New Tab uses the inspector’s desktop support check so a person can reach that setup from either place. Both menus refresh when the server reports a change.
 
 New Tab scrolls inside a short split with 20 points of space around the picker. Arrow keys reveal the selected row. Wrapping to the first result brings the search field back into view. Checked on Linux against the scratch server at 1280 × 620, including empty results and opening Changes.
 
@@ -73,7 +75,7 @@ Related Swift tests include [WorkspaceClosing](../../../packages/swift/Codevisor
 | -------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Active tab and pane        | WorkspaceDeck, WorkspaceSplitView                      | Pages keep a tab per workspace, a focused leaf per tree and one controller per leaf. Check inspector changes for every kind of pane.                                                                                                                              |
 | Header and focus           | SplitLeafHeader, PaneMenuItems                         | The 28-point header uses an 18-point icon slot, a medium 11.5-point title and a Pane actions menu. The inactive content takes a 30% window tint. Keyboard focus stays visible on controls. Chat content still needs to scroll beneath the header.                 |
-| Open and search            | NewTabPageView                                         | The search includes Side Chat, Browser, Terminal, File, Changes, Desktop and Simulator. File takes a path. Side Chat and Browser open placeholders. Plugin discovery and capability filtering remain open.                                                        |
+| Open and search            | NewTabPageView                                         | Bots omit Side Chat. Desktop needs a remote screen or Linux setup. Simulator needs an online host with simulator support. File takes a path. Side Chat and Browser open placeholders. Plugin discovery remains open.                                              |
 | Empty and remote pages     | WorkspacePaneReconciler                                | The first remote pane replaces an initial blank. The last removal leaves a stable blank. Restoration currently drops missing descriptors and needs to distinguish unavailable content from a deletion.                                                            |
 | Tab management             | SidebarTabRow, SessionContainerView+WorkspaceTabs      | The sidebar owns selection, rename and order. Moving a tab brings its tree and floating cards. The title menu also works with the sidebar folded.                                                                                                                 |
 | Split, focus and size      | WorkspaceSplitLayoutSnapshot, SplitDividerGrip         | Four directions, spatial and cyclic focus, 13-point grips, 1-point lines and minimum sizes. A split uses the 0.22-second smooth spring. Measure latency independently of recorded film playback.                                                                  |

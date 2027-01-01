@@ -1,0 +1,19 @@
+namespace client.new_tab
+
+test "a bot cannot create a side chat and stale machine choices do nothing" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.matches("") == [.Chat, .Browser, .Terminal, .File, .Changes]
+    let _ = s.on(.Options(client.workspaces.TabOptions {
+        mode: .Bot, desktop: .LinuxSetup, simulators: .Available
+    }), mut cmds)
+    assert s.matches("") == [.Browser, .Terminal, .File, .Changes, .Desktop, .Simulator]
+    assert s.on(.Choose(.Chat), mut cmds).is_none()
+    let _ = s.on(.Step(true, ui.Id.none(), ui.Id.none()), mut cmds)
+    assert s.page is .Options { selected: 5, .. }
+    let _ = s.on(.Options(client.workspaces.TabOptions { mode: .Bot }), mut cmds)
+    assert s.page is .Options { selected: 0, .. }
+    assert s.on(.Choose(.Desktop), mut cmds).is_none()
+    assert s.on(.Choose(.Simulator), mut cmds).is_none()
+    assert s.matches("screen").is_empty()
+}
