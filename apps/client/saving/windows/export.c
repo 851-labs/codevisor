@@ -1,4 +1,3 @@
-// Use the flat GDI+ interface so we can stay in C alongside the rest of the host.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>

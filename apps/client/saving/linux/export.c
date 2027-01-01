@@ -1,4 +1,3 @@
-// GdkPixbuf supplies the same decoders and orientation as the window.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <math.h>
@@ -65,7 +64,6 @@ failed:
     return 0;
 }
 
-// Draw round segments in short sections so a long diagonal visits only pixels close to it.
 static void segment(Drawing *d, const uint8_t *ink, float r, float x, float y, float a, float b) {
     float dx = a - x, dy = b - y;
     float length = dx * dx + dy * dy;

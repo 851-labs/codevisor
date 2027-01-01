@@ -1,4 +1,3 @@
-// Decode at source resolution with the same orientation as the viewer. All work runs on the export worker.
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
