@@ -7,7 +7,7 @@ fn comparison(scope: str, shown: u64, extent: client.workspaces.Extent) -> str {
         .Truncated => "$scope · more files omitted"
     }
 }
-priv const BAR_HEIGHT: f32 = 38.0
+priv const BAR_HEIGHT: f32 = 36.0
 fn title(mode: client.workspaces.Compare) -> str {
     match mode {
         .Branch => "Branch", .Uncommitted => "Uncommitted", .Staged => "Staged"
@@ -185,7 +185,10 @@ priv fn State.header(
             v.text("file", name, v.style(ui.Style { font, color: .Some(p.label) }))
         }
         space(mut v)
-        if f.patch is .Text(_) { counts(meta.counts, p, mut v) }
+        if f.patch is .Text(_) {
+            let pad = ui.Insets { right: kit.SPACE_XS }
+            v.row("counts", ui.Box { gap: kit.SPACE_XS, pad }) { mut v => counts(meta.counts, p, mut v) }
+        }
         let label = if viewed { "Mark unviewed" } else { "Mark viewed" }
         let tick = if viewed { client.icons.Icon.Viewed } else { client.icons.Icon.Unviewed }
         s.tool("viewed", label, tick, viewed_key, .Mark(i), p, mut v)

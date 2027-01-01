@@ -274,9 +274,10 @@ priv fn IconProvider.draw_symbol(
     icons: IconProvider, mut v: ui.View<Msg>, r: kit.list.RowView, symbol: kit.Symbol, look: kit.IconStyle, p: kit.Palette
 ) {
     let (dx, dy) = (icons.offset_x, icons.offset_y)
-    if !r.is_clipped && dx == 0.0 && dy == 0.0 { kit.draw_icon(mut v, "symbol", symbol, look, p) } else {
-        kit.place(mut v, "whole", ui.Rect.new(dx, dy, r.w, r.h)) { mut v =>
-            kit.draw_icon(mut v, "symbol", symbol, look, p)
+    let style = kit.IconStyle { x: look.x + dx, ..look }
+    if !r.is_clipped && dy == 0.0 { kit.draw_icon(mut v, "symbol", symbol, style, p) } else {
+        kit.place(mut v, "whole", ui.Rect.new(0.0, dy, r.w, r.h)) { mut v =>
+            kit.draw_icon(mut v, "symbol", symbol, style, p)
         }
     }
 }
