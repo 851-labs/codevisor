@@ -32,3 +32,16 @@ test "lets each problem through once in ten minutes, and twenty in all" {
     assert limiter.admits("a", 600000.0)
     Limiter.release(move limiter)
 }
+
+test "only a released build reports as production" {
+    let env = server.environment.Environment.of([])
+    assert stage_of(false, "4f1c2d") == .Production
+    assert stage_of(false, "unknown") == .Trial
+    assert stage_of(false, "") == .Trial
+    assert stage_of(true, "4f1c2d") == .Development
+    assert destinations_for(env, .Production).said("faults") != ""
+    for stage in [Stage.Trial, Stage.Development] {
+        let quiet = destinations_for(env, stage)
+        assert quiet.said("faults") == "" && quiet.said("counts") == ""
+    }
+}

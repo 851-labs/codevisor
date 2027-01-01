@@ -99,6 +99,11 @@ Where the TypeScript server is wrong and Blood is right:
   yet, so archiving that chat's workspace refuses the terminal. In Blood it belongs to no chat.
 - When Chrome connects twice and the older connection answers last, the TypeScript server keeps the
   older one and closes the newer. Blood keeps the newest (`app/browser-use.test.ts`).
+- After a self-update without systemd, the TypeScript server writes its log to `/dev/null`. Blood keeps
+  writing to `server.log`.
+- A TypeScript server started by any systemd service, such as cron, asks `systemctl` to restart
+  `codevisor-server.service` after an update, and the update fails when there is no such unit. Blood
+  asks only when it runs in that unit.
 
 The kits import the server's and the packages' TypeScript by name, as `@codevisor/runner/src/…`.
 `package-sources.mjs` tells Vitest where those are, and `tsconfig.sources.json` tells TypeScript.

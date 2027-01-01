@@ -45,6 +45,14 @@ node dev.mjs test server.journal
 
 Development builds come from Blood's `--dev` mode. They start faster and trap with a file and line.
 
+### Trial servers
+
+A server on a sandbox or a machine of your own may run a build that isn't a release. Such a build
+never reports as production: its `BUILD.json` has the source revision `unknown`, so it's a `trial` and
+sends no crashes and no counts. Release builds set `CODEVISOR_SOURCE_REVISION`, so leave that and
+`GITHUB_SHA` unset for a trial build. To see a trial's crashes, start it with
+`CODEVISOR_ENABLE_DIAGNOSTICS=1`. They arrive in Sentry under the environment `trial`.
+
 `node dev.mjs check .` checks the source without building native libraries. On Windows x64
 it needs Git, the repo's Node version and the x64 Visual C++ runtime. The Windows source
 check runs separately from packaging the TypeScript server.
