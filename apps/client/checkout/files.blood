@@ -43,9 +43,10 @@ impl client.calls.Question<client.workspaces.FileEvent> for FileQuestion {
         match q {
             .Changes(workspace) => api.get_workspace_files(workspace.text)
             .List(root, what) => match what {
-                .Directory(parent) => {
+                .Directory(parent) | .IncludingHidden(parent) => {
                     let r = api.Request.new(.Get, "/v1/fs/entries")
                     r.add_query("path", joined(root, parent ?? ""))
+                    if what is .IncludingHidden(_) { r.add_query("showHidden", "true") }
                     move r
                 }
                 .Search(query) => {

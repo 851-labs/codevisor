@@ -1,0 +1,23 @@
+namespace client.window
+
+test "File in New Tab browses a folder by keyboard before opening a document in that tab" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    d.key(.Char('t'), ui.Mods { cmd: true })
+    rest(mut d)
+    d.click("File")
+    rest(mut d)
+    assert d.shows("Search workspace files")
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert d.shows("src")
+        d.key(.Enter, ui.Mods {})
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert d.shows("picker.ts, src")
+        d.key(.Enter, ui.Mods {})
+        rest(mut d)
+        assert d.page.state.title() == "picker.ts"
+    }
+}

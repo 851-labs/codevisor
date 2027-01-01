@@ -4,7 +4,7 @@ pub struct Entry {
     pub path: str, pub name: str, pub is_folder: bool = false
 }
 @derive(Copy, Eq) pub enum Coverage { Complete, Partial, Limited, PartialLimited }
-@derive(Eq) pub enum Listing { Directory(Option<str>), Search(str) }
+@derive(Eq) pub enum Listing { Directory(Option<str>), IncludingHidden(Option<str>), Search(str) }
 pub enum Entries {
     Found(Vec<Entry>, Coverage), NoFolder
 }

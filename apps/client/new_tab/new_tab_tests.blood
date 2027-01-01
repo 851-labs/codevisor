@@ -10,9 +10,9 @@ test "a bot cannot create a side chat and stale machine choices do nothing" {
     assert s.matches("") == [.Browser, .Terminal, .File, .Changes, .Desktop, .Simulator]
     assert s.on(.Choose(.Chat), mut cmds).is_none()
     let _ = s.on(.Step(true, ui.Id.none(), ui.Id.none()), mut cmds)
-    assert s.page is .Options { selected: 5, .. }
+    assert s.selected == 5
     let _ = s.on(.Options(client.workspaces.TabOptions { mode: .Bot }), mut cmds)
-    assert s.page is .Options { selected: 0, .. }
+    assert s.selected == 0
     assert s.on(.Choose(.Desktop), mut cmds).is_none()
     assert s.on(.Choose(.Simulator), mut cmds).is_none()
     assert s.matches("screen").is_empty()

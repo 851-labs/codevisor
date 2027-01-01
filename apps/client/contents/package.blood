@@ -16,6 +16,7 @@ Package {
         Dep { name: "client.shell", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
+        Dep { name: "client.files", allow_ffi: true }
         Dep { name: "client.editor", allow_ffi: true }
         Dep { name: "client.review", allow_ffi: true }, Dep { name: "client.new_tab", allow_ffi: true }
     ]

@@ -152,6 +152,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
     }
     .None
 }
+pub fn State.awaits_files(s: State, event: client.workspaces.FileEvent) -> bool {
+    !(event is .Listed(_, _)) || s.files.awaits_listing(event.id())
+}
 pub fn Msg.event(move event: client.workspaces.FileEvent) -> Msg { .Files(.Event(move event)) }
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
     if !(s.section is .Files) { return .None }

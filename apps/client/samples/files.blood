@@ -73,7 +73,11 @@ priv fn sample_list(what: client.workspaces.Listing) -> Result<client.workspaces
     let source: Vec<client.workspaces.Entry> = [entry("src/picker.ts", "picker.ts"), entry("src/search.ts", "search.ts")]
     match what {
         .Directory(.None) => .Ok(.Found(root, .Complete))
-        .Directory(.Some(path)) => {
+        .IncludingHidden(.None) => {
+            root.push(entry(".gitignore", ".gitignore"))
+            .Ok(.Found(root, .Complete))
+        }
+        .Directory(.Some(path)) | .IncludingHidden(.Some(path)) => {
             if path == "src" { return .Ok(.Found(source, .Complete)) }
             if path != "generated" { return .Err(.Refused { status: 403, message: "Cannot read this folder" }) }
             let files: Vec<client.workspaces.Entry> = []

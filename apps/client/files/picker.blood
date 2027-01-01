@@ -1,0 +1,190 @@
+namespace client.files
+
+enum Visibility { Ordinary, IncludingHidden }
+
+pub struct Picker {
+    priv visibility: Visibility = .Ordinary
+    priv rows: kit.list.State
+    priv field: ui.Id = ui.Id.none()
+    priv root: str = "Workspace"
+    priv query: str
+    priv load: Load
+}
+pub enum Pick {
+    Mounted(ui.Id), Search(str), Settled(str), Started(core.RequestId, str), Slow(core.RequestId)
+    Answer(client.workspaces.FileEvent), Rows(kit.list.Msg), Retry, Menu, Hidden
+}
+
+/// Swift persists the absolute directory and the trailing slash. Never list outside this checkout.
+fn inside(root: str, query: str) -> Option<str> {
+    let folder = root.replace("\\", "/")
+    let prefix = if folder.ends_with("/") { folder.clone() } else { "$folder/" }
+    if query.ends_with("/") && query.starts_with(prefix) { return .Some(query[prefix.len()..].clone()) }
+    .None
+}
+
+fn location(text: str) -> client.workspaces.Listing {
+    let query = std.text.trim(text)
+    if query.is_empty() || query == "/" { return .Directory(.None) }
+    if query.ends_with("/") && !query.starts_with("/") && !query.contains("\\") && !query.contains(":") {
+        let dir = query[0..query.len() - 1].clone()
+        for part in dir.split("/") {
+            if part.is_empty() || part == "." || part == ".." { return .Search(query.clone()) }
+        }
+        return .Directory(.Some(dir.clone()))
+    }
+    .Search(query.clone())
+}
+
+pub fn Picker.new(path: str) -> Picker {
+    let query = if path == "/" { "" } else { path.clone() }
+    let options = kit.list.Options { allows_multiple: false, open_on: .SingleClick }
+    Picker { load: .Waiting(location(query)), query, rows: kit.list.State.new("Files", options) }
+}
+pub fn Picker.surface_id(s: Picker) -> ui.Id { s.field }
+pub fn Picker.ask(s: Picker, space: client.workspaces.Workspace) -> Option<Pick> needs { client.workspaces.Files } {
+    let .Waiting(request) = s.load else { return .None }
+    if space.root is .Some(root) && inside(root, s.query) is .Some(short) {
+        return .Some(.Search(short.clone()))
+    }
+    let what = if s.visibility is .IncludingHidden && request is .Directory(folder) {
+        client.workspaces.Listing.IncludingHidden(folder.clone())
+    } else { request.clone() }
+    let root = (space.root ?? "").replace("\\", "/")
+    let names = root.split("/")
+    let name = if names.is_empty() || names[names.len() - 1].is_empty() { "Workspace" }
+        else { names[names.len() - 1].clone() }
+    .Some(.Started(client.workspaces.Files.list(space.machine, space.root, what), name))
+}
+pub fn Picker.accepts(s: Picker, id: core.RequestId) -> bool {
+    s.load is .Loading(_, wait) && wait.id() == id
+}
+pub fn Picker.recover(mut s: Picker, why: client.workspaces.Recovery) {
+    if why is .Missed || s.load is .Offline(_, _) { s.load = .Waiting(location(s.query)) }
+}
+
+fn Picker.show(mut s: Picker, move entries: Vec<client.workspaces.Entry>, coverage: client.workspaces.Coverage) {
+    let items: Vec<kit.list.Item> = []
+    let first = if entries.is_empty() { "" } else if entries[0].is_folder { "${entries[0].path}/" }
+        else { entries[0].path.clone() }
+    if !entries.is_empty() && location(s.query) is .Directory(.None) {
+        items.push(kit.list.Item.header("", s.root))
+    }
+    let icon = icons().icon_for
+    for e in move entries {
+        let symbol = icon(e.name.clone(), if e.is_folder { .Folder } else { .File }).clone()
+        let id = if e.is_folder { "${e.path}/" } else { e.path.clone() }
+        let detail = if (try std.text.rfind(e.path, "/")) is .Ok(i) { e.path[0..i].clone() } else { "" }
+        items.push(kit.list.Item { id, title: e.name, detail, symbol })
+    }
+    let empty = if location(s.query) is .Search(_) { "No Matching Files" } else { "No Files" }
+    s.rows = kit.list.State.new("Files", kit.list.Options { allows_multiple: false, open_on: .SingleClick, empty })
+    s.rows.set_items(move items)
+    if !first.is_empty() { s.rows.select(first, 0) }
+    s.load = .Ready(coverage)
+}
+pub fn Picker.on(mut s: Picker, move m: Pick, mut cmds: ui.Cmds<Pick>) -> Option<str> {
+    match move m {
+        .Mounted(id) => {
+            if s.field.is_none() { cmds.focus(id) }
+            s.field = id
+        }
+        .Search(query) => {
+            s.query = query.clone()
+            let request = location(query)
+            if request is .Search(text) {
+                s.load = .Typing(text.clone())
+                cmds.after(std.time.millis(200), .Settled(text.clone()))
+            } else { s.load = .Waiting(request.clone()) }
+        }
+        .Settled(text) => if s.load is .Typing(latest) && latest == text {
+            s.load = .Waiting(.Search(text.clone()))
+        }
+        .Menu => s.menu(mut cmds)
+        .Hidden => {
+            s.visibility = if s.visibility is .Ordinary { .IncludingHidden } else { .Ordinary }
+            if location(s.query) is .Directory(_) { s.load = .Waiting(location(s.query)) }
+        }
+        .Retry => s.load = .Waiting(location(s.query))
+        .Started(id, root) => if s.load is .Waiting(q) {
+            s.root = root.clone()
+            s.load = .Loading(q.clone(), .Quiet(id))
+            cmds.after(std.time.millis(100), .Slow(id))
+        }
+        .Slow(id) => if s.load is .Loading(q, wait) && wait.id() == id {
+            s.load = .Loading(q.clone(), wait.reveal(id))
+        }
+        .Answer(.Listed(id, result)) => if s.accepts(id) {
+            match move result {
+                .Ok(.NoFolder) => s.load = .NoFolder
+                .Ok(.Found(rows, coverage)) => s.show(move rows, coverage)
+                .Err(e) => s.load = if e is .Unreachable { .. } | .Interrupted { .. } {
+                    .Offline(location(s.query), e.message())
+                } else { .Failed(location(s.query), e.message()) }
+            }
+        }
+        .Answer(_) => {}
+        .Rows(m) => if s.load is .Ready(_) {
+            let result = cmds.scope({ (move r: kit.list.Msg) -> Pick => .Rows(move r) }) { mut c =>
+                s.rows.on(move m, mut c)
+            }
+            if result is .Some(.Menu(_)) { s.menu(mut cmds) }
+            if result is .Some(.Opened(id)) {
+                if !id.ends_with("/") { return .Some(id.clone()) }
+                s.query = id.clone()
+                s.load = .Waiting(location(s.query))
+                cmds.focus_caret(s.field)
+            }
+        }
+    }
+    .None
+}
+
+fn Picker.menu(s: Picker, mut cmds: ui.Cmds<Pick>) {
+    let menu = ui.Menu.new<Pick>()
+    menu.item("Show Hidden Files", .Hidden)
+    menu.checked(s.visibility is .IncludingHidden)
+    cmds.context_menu(move menu)
+}
+
+pub fn Picker.draw(s: Picker, size: ui.Size, p: kit.Palette, mut v: ui.View<Pick>) {
+    let w = std.num.clamp(size.w - 40.0, 80.0, 560.0)
+    let cap = std.num.clamp(size.h - 40.0, 80.0, 480.0)
+    let rows = std.num.max(84.0, s.rows.content_height())
+    let h = std.num.min(cap, p.height(.Large) + kit.SPACE_M * 2.0 + kit.SPACE_S + rows)
+    let inner = w - kit.SPACE_M * 2.0
+    v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.glass_box("picker", p.glass(p.clamped_radius(18.0)), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.col("choices", ui.Box { gap: kit.SPACE_S, pad: ui.Insets.all(kit.SPACE_M) }) { mut v =>
+                let id = kit.field_id(v.scope_id().child("search"))
+                if s.field != id { v.tell_first(.Mounted(id)) }
+                let field = kit.SearchField {
+                    w: inner, prompt: "Search files", accessibility_label: "Search workspace files"
+                }
+                kit.search_field(mut v, "search", s.query, field, p, { move q => .Search(move q) })
+                if v.is_focused(id) || v.is_focused(s.rows.focus_id()) {
+                    v.key_first(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
+                }
+                let text = s.load.status()
+                let font = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
+                if !text.is_empty() { v.text("notice", text, font) }
+                if s.load is .Offline(_, _) | .Failed(_, _) {
+                    kit.button(mut v, "again", "Try Again", kit.Button {}, p, .Retry)
+                }
+                if s.load is .Ready(_) {
+                    if v.is_focused(id) {
+                        for key in [ui.KeyIn.Down, ui.KeyIn.Up, ui.KeyIn.Enter] {
+                            v.key_first(key, ui.Mods {}, .Rows(.Rows(.Key { key, mods: ui.Mods {} })))
+                        }
+                    }
+                    let notice = if text.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
+                    let room = std.num.max(h - p.height(.Large) - kit.SPACE_M * 2.0 - kit.SPACE_S - notice, 1.0)
+                    v.scope("files", { (move r: kit.list.Msg) -> Pick => .Rows(move r) }) { mut v =>
+                        s.rows.draw(p, mut v, inner, room)
+                    }
+                }
+            }
+        }
+    }
+    v.on_menu(.Menu)
+}
