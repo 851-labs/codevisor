@@ -1,6 +1,8 @@
 /// Adapter: the app side of a resumable relay connection and its local sockets.
 Package {
     name: "relay_link"
+    // The loopback tests provide std.os.Libc to turn a dialed socket into an owned descriptor.
+    ffi: Ffi {}
     caps: [.Net, .Scheduler, .Random, .Clock, .Stdio]
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
     deps: [

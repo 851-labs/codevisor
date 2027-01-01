@@ -19,7 +19,7 @@ pub shareable extern service SocketControl {
     fn shutdown(socket: u64, direction: i32) -> i32 = "shutdown"
 }
 
-fn shut_down_windows(raw: i32, direction: i32) needs { SocketControl } {
+fn shut_down_windows(raw: i32, direction: i32) needs { std.os.Libc, SocketControl } {
     let socket = std.os.from_raw(raw)
     let _ = std.os.with_win32_socket(socket.borrow(), { handle => SocketControl.shutdown(handle, direction) })
     let _ = std.os.into_raw(move socket)

@@ -15,7 +15,7 @@ priv fn next(receiver: std.sync.Receiver<Job>, sessions: Vec<Session>, outstandi
     // Closing the slot also drops its descriptor watches.
     defer { let _ = try std.sync.IoSlot.close(move slot) }
     let sources: Vec<std.sync.WaitSource> = []
-    for s in sessions { sources.push(s.socket.watch(mut slot) ?? return .Stop) }
+    for i in 0..sessions.len() { sources.push(sessions[i].socket.watch(mut slot) ?? return .Stop) }
     let jobs = slot.chan(receiver)
     sources.push(jobs.source())
     let selected = std.sync.wait_any(mut slot, sources, .None) ?? .None

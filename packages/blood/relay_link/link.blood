@@ -8,7 +8,7 @@ pub enum Job { Connect(Plan), Disconnect, Wake }
 pub enum Notice { Refresh, Routes(Vec<Route>), Local(Choice, Option<str>), Expired }
 @derive(Eq) pub struct Route { pub id: str, pub key: str, pub url: str, pub tunnel: Option<Tunnel> = .None }
 pub bundle Host = {
-    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio
+    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.os.Libc
     relay_channel.Locks, https.Native, https.Client
 }
 linear struct Link {

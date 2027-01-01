@@ -1,7 +1,7 @@
 namespace server.desk
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, server.sqlite.Engine } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, server.sqlite.Engine } {
         let database = std.sys.Env.arg(0) ?? ""
         let server_id = std.sys.Env.arg(1) ?? ""
         let requests = std.sys.Env.arg(2) ?? ""
@@ -22,7 +22,7 @@ priv fn complain(problem: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn serve(database: str, server_id: str, requests: str, replies: str) needs { server.db.Host } fails { std.sys.IoError, server.db.Failure, server.wire.TooLarge } {
+priv fn serve(database: str, server_id: str, requests: str, replies: str) needs { server.db.Host, std.os.Libc } fails { std.sys.IoError, server.db.Failure, server.wire.TooLarge } {
     let incoming = input(requests)?
     defer std.sys.Fs.close_quiet(move incoming)
     let outgoing = output(replies)?
@@ -37,12 +37,12 @@ priv fn serve(database: str, server_id: str, requests: str, replies: str) needs 
     }
 }
 
-priv fn input(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn input(path: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     if path == "-" { return std.os.from_raw(0) }
     std.sys.Fs.open(path, .Read)?
 }
 
-priv fn output(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn output(path: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
     if path == "-" { return std.os.from_raw(1) }
     std.sys.Fs.open(path, .WriteOnly)?
 }
@@ -59,7 +59,7 @@ priv fn framed(reply: server.values.Value) -> Vec<u8> {
     bytes.into_vec()
 }
 
-priv fn answered(mut db: server.db.Database, message: [u8], requests: str, replies: str) -> server.values.Value needs { server.db.Host } {
+priv fn answered(mut db: server.db.Database, message: [u8], requests: str, replies: str) -> server.values.Value needs { server.db.Host, std.os.Libc } {
     let request = server.values.parse_json(message) ?? server.values.object()
     db.places = server.db.Places { root: request.owned("worktreesRoot") ?? "" }
     let args = [item.clone() for item in request.items_of("args")]
@@ -88,7 +88,7 @@ layer RequestClock(at: std.time.Timestamp): std.sys.Clock {
     fn sleep(d: std.time.Duration) {}
 }
 
-layer Told(requests: str, replies: str): server.migrations.Watcher needs { std.sys.Fs } {
+layer Told(requests: str, replies: str): server.migrations.Watcher needs { std.sys.Fs, std.os.Libc } {
     fn upgraded(step: server.values.Value) fails { server.db.Failure } {
         try {
             let objection = objection_to(step, requests, replies)?
@@ -101,7 +101,7 @@ layer Told(requests: str, replies: str): server.migrations.Watcher needs { std.s
     }
 }
 
-priv fn objection_to(step: server.values.Value, requests: str, replies: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, server.wire.TooLarge } {
+priv fn objection_to(step: server.values.Value, requests: str, replies: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, server.wire.TooLarge } {
     let outgoing = output(replies)?
     defer release(replies, move outgoing)
     let incoming = input(requests)?

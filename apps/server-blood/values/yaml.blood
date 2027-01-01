@@ -3,7 +3,7 @@ namespace server.values
 priv const MOST_NODES: u64 = 100000
 
 pub fn parse_yaml(text: str) -> Option<Value> {
-    let .Ok(doc) = try yaml.parse_with(text, yaml.Options { allow_duplicate_keys: false, validate_aliases: true }) else { return .None }
+    let .Ok(doc) = try yaml.Doc.parse(text, yaml.Options { allow_duplicate_keys: false, validate_aliases: true }) else { return .None }
     let .Some(root) = doc.root_id() else { return .Some(null()) }
     let left = MOST_NODES
     yaml_value(doc, root, mut left)

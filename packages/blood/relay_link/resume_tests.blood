@@ -1,7 +1,7 @@
 namespace relay_link
 
 @tag("live") test "matching resume delivers the reply on the original local socket without another request" {
-    provide { std.sys.Host, relay_channel.Standard, https.Native, https.Live } {
+    provide { std.sys.Host, std.os.Libc, relay_channel.Standard, https.Native, https.Live } {
         let app = relay_channel.new_key_pair()?
         let peer = relay_channel.new_key_pair()?
         let target = Target { id: "peer", key: peer.public_key.clone() }

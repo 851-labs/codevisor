@@ -79,8 +79,10 @@ priv fn send_file(path: str, start: Option<u64>, end: Option<u64>, mut sending: 
     }?
 }
 
+priv enum StreamCommand { Tar, Git }
+
 priv fn send_archive(path: str, mut sending: Sending, to_server: server.wire.Outgoing) -> Finish needs { Machine } fails { server.thrown.Thrown } {
-    send_child(server.files.start_archive(path)?, tar_failure, mut sending, to_server)?
+    send_child(server.files.start_archive(path)?, .Tar, mut sending, to_server)?
 }
 
 priv fn send_pack(
@@ -90,12 +92,12 @@ priv fn send_pack(
     mut sending: Sending,
     to_server: server.wire.Outgoing,
 ) -> Finish needs { Machine } fails { server.thrown.Thrown } {
-    send_child(server.mirrors.start_pack(git, repo, range)?, server.git.command_failure, mut sending, to_server)?
+    send_child(server.mirrors.start_pack(git, repo, range)?, .Git, mut sending, to_server)?
 }
 
 priv fn send_child(
     move child: std.sys.IoChild,
-    failure: (std.sys.Output) -> server.thrown.Thrown,
+    command: StreamCommand,
     mut sending: Sending,
     to_server: server.wire.Outgoing,
 ) -> Finish needs { Machine } fails { server.thrown.Thrown } {
@@ -105,7 +107,13 @@ priv fn send_child(
         return sent?
     }
     match try std.sys.IoChild.close(move child) {
-        .Ok(output) => { if output.status == .Code(0) { .Complete } else { fail failure(output) } },
+        .Ok(output) => {
+            if output.status == .Code(0) { return .Complete }
+            match command {
+                .Tar => fail tar_failure(output),
+                .Git => fail server.git.command_failure(output),
+            }
+        },
         .Err(error) => fail server.thrown.Thrown.system(error.kind, "read"),
     }
 }
