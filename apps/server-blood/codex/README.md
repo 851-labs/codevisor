@@ -22,3 +22,25 @@ survive a held question or be released on a rejected request.
 A failed result can supply a more specific error. Sign-out takes precedence over
 an automatic interruption. Explicit cancellation still wins. A rejected reasoning
 summary disables summaries for later turns.
+
+## Codex collaboration
+
+| From                      | Input                         | To and effect                                                                                   |
+| ------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------- |
+| New                       | Open                          | Solo(Full)                                                                                      |
+| Solo or PlanSelected      | Select or restore a work mode | Solo(ReadOnly, Agent or Full)                                                                   |
+| Solo or PlanSelected      | Select or restore plan        | PlanSelected                                                                                    |
+| PlanSelected              | Prepare a turn                | Planning, send plan collaboration when a model is present                                       |
+| Planning or Working       | Select plan                   | Planning                                                                                        |
+| Planning or Working       | Select a work mode            | Working(access), send default collaboration on subsequent turns with a model                    |
+| Solo, Planning or Working | Prepare a turn                | Same state. Solo omits collaboration. Every mode still supplies its approval and sandbox policy |
+
+Unknown modes fail without a change. Selecting plan then switching away before the first plan turn keeps collaboration off. Preparing that first turn enables it even if the model is still unspecified.
+
+| Model or speed          | Input                                  | Result                                                                                                   |
+| ----------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Unspecified or Selected | Open or normalize without a catalog    | Keep sanitized name, empty becomes Unspecified                                                           |
+| Either                  | Catalog resolves the selection         | Selected with canonical value, adopt missing default effort on listing                                   |
+| Either                  | Selection absent from nonempty catalog | Choose first, use highest available effort or default and clear speed override                           |
+| Either                  | Pick a model                           | Resolve as above, reset unsupported effort to default and clear speed override                           |
+| Any                     | Choose effort or speed                 | Store effort or Fast / Standard. StandardOnly omits tier. Selectable uses override or advertised default |

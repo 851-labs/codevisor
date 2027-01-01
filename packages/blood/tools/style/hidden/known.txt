@@ -33,7 +33,6 @@ opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/codex/models.blood Choices
 switches apps/server-blood/codex/titling.blood Titling
 switches apps/server-blood/computer/desk.blood Table
 switches apps/server-blood/copies/record.blood Copy
