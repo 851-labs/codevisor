@@ -1,0 +1,32 @@
+namespace rfb
+
+priv fn ready() -> Decoder fails { Error } {
+    let d = Decoder.new()
+    d.push(std.bytes.of_str("RFB 003.008\n"))?
+    assert d.next()? is .Some(.Send(_))
+    d.push([1,1, 0,0,0,0, 0,2,0,1, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0])?
+    for _ in 0..3 { assert d.next()? is .Some(.Send(_)) }
+    d
+}
+
+test "Partial rectangles do not publish a picture and the cursor is separate" {
+    let d = ready()?
+    let data: Vec<u8> = [0,0,0,2, 0,0,0,0,0,2,0,1,0,0,0,0, 1,2,3,0,4,5,6,0]
+    for b in data { d.push([b])?; assert d.next()? is .None }
+    d.push([0,1,0,0,0,2,0,1,255,255,255,17, 7,8,9,0,1,2,3,0,128])?
+    assert d.next()? is .Some(.Cursor { x, shape, .. }) && x == 1 && shape.rgba == [7,8,9,255,1,2,3,0]
+    assert d.next()? is .Some(.Frame)
+    assert d.picture.rgba == [1,2,3,255,4,5,6,255]
+}
+
+test "Out of bounds rectangles fail before reading their pixels" {
+    let d = ready()?
+    d.push([0,0,0,1, 0,1,0,0,0,2,0,1,0,0,0,0])?
+    assert (try d.next()) is .Err(.Protocol)
+}
+
+test "Keyboard, pointer and clipboard use network byte order" {
+    assert key(0xff0d, true) == [4,1,0,0,0,0,255,13]
+    assert pointer(4, 256, 511) == [5,4,1,0,1,255]
+    assert clipboard("Hi") == .Some([6,0,0,0,0,0,0,2,72,105])
+}

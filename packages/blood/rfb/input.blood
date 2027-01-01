@@ -1,0 +1,55 @@
+namespace rfb
+
+pub const TEXT_LIMIT: u64 = 65536
+
+pub fn pointer(buttons: u8, x: u16, y: u16) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(5)
+    b.push_byte(buttons)
+    b.push_u16_be(x)
+    b.push_u16_be(y)
+    b.view_of().to_vec()
+}
+
+pub fn key(symbol: u32, down: bool) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(4)
+    b.push_byte(if down { 1 } else { 0 })
+    b.push_u16_be(0)
+    b.push_u32_be(symbol)
+    b.view_of().to_vec()
+}
+
+pub fn clipboard(text: str) -> Option<Vec<u8>> {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() > TEXT_LIMIT { return .None }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x06000000)
+    b.push_u32_be(bytes.len().to_u32())
+    b.push_bytes(bytes)
+    .Some(b.view_of().to_vec())
+}
+
+pub fn resize(id: u32, width: u16, height: u16) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_be(0xfb00)
+    b.push_u16_be(width)
+    b.push_u16_be(height)
+    b.push_u16_be(0x0100)
+    b.push_u32_be(id)
+    b.push_u32_be(0)
+    b.push_u16_be(width)
+    b.push_u16_be(height)
+    b.push_u32_be(0)
+    b.view_of().to_vec()
+}
+
+fn update(width: u16, height: u16, incremental: bool) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(3)
+    b.push_byte(if incremental { 1 } else { 0 })
+    b.push_u32_be(0)
+    b.push_u16_be(width)
+    b.push_u16_be(height)
+    b.view_of().to_vec()
+}

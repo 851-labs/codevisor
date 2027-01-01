@@ -1,0 +1,22 @@
+namespace client.desktops
+
+test "A takeover during recovery cannot be undone by stale video or a late drop" {
+    let c = Connection.Off
+    assert c.on(.Open, 0) is .Start
+    let _ = c.on(.Enter(.WaitingForVideo), 100)
+    assert !c.still_connecting(4099) && c.still_connecting(4100)
+    assert !c.accepts_input()
+    let _ = c.on(.FirstFrame(.Granted), 4200)
+    assert c.accepts_input()
+    assert c.on(.Dropped(.NetworkBlocked), 5000) is .ReleaseAndRetry(0)
+    assert !c.accepts_input()
+    assert c.on(.Refused(.TakenOver(.Some("Tablet"))), 5010) is .Close
+    let _ = c.on(.FirstFrame(.Granted), 5100)
+    let _ = c.on(.Dropped(.NetworkBlocked), 5200)
+    assert c == .Failed(.TakenOver(.Some("Tablet")))
+    assert c.on(.Open, 5300) is .Start
+    let _ = c.on(.FirstFrame(.ViewOnly), 5400)
+    assert !c.accepts_input()
+    assert c.on(.Refused(.StoppedOnHost), 5500) is .Close
+    assert c == .Failed(.StoppedOnHost)
+}

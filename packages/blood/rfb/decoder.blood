@@ -1,0 +1,185 @@
+namespace rfb
+
+/// A WebSocket message can end in the middle of any of these.
+enum Phase { Version, Security, Result, Init, Messages, Rectangles(u16) }
+pub enum Event {
+    Send(Vec<u8>), Frame, Cursor { x: u16, y: u16, shape: Bitmap }, Clipboard(str)
+    Resized(u16, u16), ResizeRefused(u16), Bell
+}
+pub enum Error { Protocol, UnsupportedSecurity, TooLarge, Refused }
+
+pub struct Bitmap { pub width: u16 = 0, pub height: u16 = 0, pub rgba: Vec<u8> = [] }
+pub struct Decoder {
+    priv phase: Phase = .Version
+    priv pending: std.bytes.Bytes
+    pub picture: Bitmap = Bitmap {}
+    pub display: Option<u32> = .None
+}
+
+pub fn Decoder.new() -> Decoder { Decoder { pending: std.bytes.Bytes.new() } }
+
+priv const MAX_PIXELS: u64 = 33554432
+priv const RAW: u32 = 0
+priv const CURSOR: u32 = 0xffffff11
+priv const DESKTOP_SIZE: u32 = 0xffffff21
+priv const EXTENDED_SIZE: u32 = 0xfffffecc
+
+pub fn Decoder.push(mut d: Decoder, bytes: [u8]) fails { Error } {
+    if d.pending.len() + bytes.len() > MAX_PIXELS * 4 + 65536 { fail Error.TooLarge }
+    d.pending.push_bytes(bytes)
+}
+
+pub fn Decoder.request(d: Decoder) -> Vec<u8> { update(d.picture.width, d.picture.height, true) }
+
+priv fn Bitmap.reset(mut b: Bitmap, w: u16, h: u16) fails { Error } {
+    let count = w.to_u64() * h.to_u64()
+    if count == 0 || count > MAX_PIXELS { fail Error.TooLarge }
+    b = Bitmap { width: w, height: h, rgba: Vec.filled(count * 4, 0u8) }
+}
+
+/// Negotiate little endian RGBX, raw rectangles, a separate cursor and both size extensions.
+priv fn setup(w: u16, h: u16) -> Vec<u8> {
+    let out: Vec<u8> = [
+        0,0,0,0, 32,24,0,1, 0,255,0,255,0,255, 0,8,16, 0,0,0,
+        2,0,0,4, 0,0,0,0, 255,255,255,17, 255,255,255,33, 255,255,254,204
+    ]
+    out.append_copy(update(w, h, false))
+    out
+}
+
+pub fn Decoder.next(mut d: Decoder) -> Option<Event> fails { Error } {
+    loop {
+        let n = d.pending.len()
+        let r = std.bytes.Reader.new(d.pending.view_of())
+        match d.phase {
+            .Version => {
+                if n < 12 { return .None }
+                let version = "RFB 003.008\n"
+                if std.text.from_utf8_lossy(d.pending.view_range(0, 12)) != version { fail Error.Protocol }
+                d.pending.consume(12)
+                d.phase = .Security
+                return .Some(.Send(std.bytes.of_str(version)))
+            }
+            .Security => {
+                let count = (r.u8() ?? return .None).to_u64()
+                if n < count + 1 { return .None }
+                if !d.pending.view_range(1, count + 1).to_vec().contains(1u8) { fail Error.UnsupportedSecurity }
+                d.pending.consume(count + 1)
+                d.phase = .Result
+                return .Some(.Send([1]))
+            }
+            .Result => {
+                if (r.u32_be() ?? return .None) != 0 { fail Error.Refused }
+                d.pending.consume(4)
+                d.phase = .Init
+                return .Some(.Send([1]))
+            }
+            .Init => {
+                if n < 24 { return .None }
+                let w = r.u16_be() ?? return .None
+                let h = r.u16_be() ?? return .None
+                let name = std.bytes.Reader.new(d.pending.view_range(20, 24))
+                let size = (name.u32_be() ?? return .None).to_u64()
+                if size > TEXT_LIMIT { fail Error.TooLarge }
+                if n < 24 + size { return .None }
+                d.picture.reset(w, h)?
+                d.pending.consume(24 + size)
+                d.phase = .Messages
+                return .Some(.Send(setup(w, h)))
+            }
+            .Messages => match r.u8() ?? return .None {
+                0 => {
+                    let _ = r.u8() ?? return .None
+                    let count = r.u16_be() ?? return .None
+                    d.pending.consume(4)
+                    d.phase = .Rectangles(count)
+                }
+                2 => { d.pending.consume(1); return .Some(.Bell) }
+                3 => {
+                    if n < 8 { return .None }
+                    let length = std.bytes.Reader.new(d.pending.view_range(4, 8))
+                    let size = (length.u32_be() ?? return .None).to_u64()
+                    if size > TEXT_LIMIT { fail Error.TooLarge }
+                    if n < 8 + size { return .None }
+                    let text = std.text.from_utf8_lossy(d.pending.view_range(8, 8 + size))
+                    d.pending.consume(8 + size)
+                    return .Some(.Clipboard(text))
+                }
+                _ => fail Error.Protocol
+            }
+            .Rectangles(0) => { d.phase = .Messages; return .Some(.Frame) }
+            .Rectangles(left) => {
+                let x = r.u16_be() ?? return .None
+                let y = r.u16_be() ?? return .None
+                let w = r.u16_be() ?? return .None
+                let h = r.u16_be() ?? return .None
+                let kind = r.u32_be() ?? return .None
+                let .Some((used, event)) = move d.rectangle(x, y, w, h, kind)? else { return .None }
+                d.pending.consume(used)
+                d.phase = .Rectangles(left - 1)
+                if event is .Some(_) { return move event }
+            }
+        }
+    }
+}
+
+priv fn Decoder.rectangle(
+    mut d: Decoder, x: u16, y: u16, w: u16, h: u16, kind: u32
+) -> Option<(u64, Option<Event>)> fails { Error } {
+    let n = d.pending.len()
+    let width = w.to_u64()
+    let height = h.to_u64()
+    let end = 12 + width * height * 4
+    match kind {
+        RAW => {
+            if x.to_u64() + width > d.picture.width.to_u64() || y.to_u64() + height > d.picture.height.to_u64() {
+                fail Error.Protocol
+            }
+            if n < end { return .None }
+            let pixels = d.pending.view_range(12, end)
+            for row in 0..height {
+                let start = ((row + y.to_u64()) * d.picture.width.to_u64() + x.to_u64()) * 4
+                for col in 0..width {
+                    let i = start + col * 4
+                    let j = (row * width + col) * 4
+                    d.picture.rgba[i] = pixels[j]
+                    d.picture.rgba[i + 1] = pixels[j + 1]
+                    d.picture.rgba[i + 2] = pixels[j + 2]
+                    d.picture.rgba[i + 3] = 255
+                }
+            }
+            .Some((end, .None))
+        }
+        CURSOR => {
+            if width > 1024 || height > 1024 { fail Error.TooLarge }
+            let stride = (width + 7) / 8
+            let used = end + stride * height
+            if n < used { return .None }
+            let rgba = d.pending.view_range(12, end).to_vec()
+            let mask = d.pending.view_range(end, used)
+            for row in 0..height {
+                for col in 0..width {
+                    let bit = 128u8 >> (col % 8).to_u8()
+                    rgba[(row * width + col) * 4 + 3] = if (mask[row * stride + col / 8] & bit) == 0 { 0 } else { 255 }
+                }
+            }
+            let shape = Bitmap { width: w, height: h, rgba }
+            .Some((used, .Some(.Cursor { x, y, shape })))
+        }
+        DESKTOP_SIZE | EXTENDED_SIZE => {
+            let used = 12u64
+            if kind == EXTENDED_SIZE {
+                if n < 16 { return .None }
+                let count = d.pending.view_of()[12].to_u64()
+                used = 16 + count * 16
+                if n < used { return .None }
+                if x == 1 && y != 0 { return .Some((used, .Some(.ResizeRefused(y)))) }
+                let screens = std.bytes.Reader.new(d.pending.view_range(16, used))
+                d.display = if count == 1 { screens.u32_be() } else { .None }
+            }
+            if w != d.picture.width || h != d.picture.height { d.picture.reset(w, h)? }
+            .Some((used, .Some(.Resized(w, h))))
+        }
+        _ => fail Error.Protocol
+    }
+}

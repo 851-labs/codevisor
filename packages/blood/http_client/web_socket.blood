@@ -5,6 +5,7 @@ pub linear struct WebSocket {
     priv connection: Connection
     /// The parts of a message that isn't whole yet.
     priv parts: Parts
+    priv close_reason: str = ""
 }
 @derive(Eq, Show) pub enum Heard {
     Text(str)
@@ -77,6 +78,9 @@ pub fn WebSocket.message(mut s: WebSocket, timeout_ms: u64) -> Message needs {
             .Pong => {}
             .Close => {
                 let code = close_code(frame.payload)
+                if frame.payload.len() > 2 {
+                    s.close_reason = std.text.from_utf8_lossy(frame.payload[2..])
+                }
                 // It is over either way, so nobody has to hear whether this arrived.
                 let _ = try s.send(.Close, frame.payload)
                 return .Closed(code)
@@ -127,3 +131,13 @@ pub fn WebSocket.watch(s: WebSocket, mut slot: std.sync.IoSlot) -> std.sync.Wait
 } fails { std.sys.IoError } {
     slot.io(s.connection.socket.borrow(), std.sys.Interest.of(.Readable))?
 }
+
+/// Remote display input and RFB negotiation are binary on the same socket as control messages.
+pub fn WebSocket.send_binary(mut s: WebSocket, bytes: [u8]) needs {
+    std.sys.Net, std.sys.Random
+} fails { HttpFailure } {
+    s.send(.Binary, bytes)?
+}
+
+/// The reason carried by the peer's close frame. Empty for a socket that went away.
+pub fn WebSocket.close_reason(s: WebSocket) -> str { s.close_reason.clone() }
