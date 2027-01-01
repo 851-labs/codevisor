@@ -1,9 +1,10 @@
 namespace client.harnesses.live
 
-test "install asks for the server default and a 501 is one retryable failure" {
-    let q = Operation.Install("sample/agent")
+test "install asks for the selected method and a 501 is one retryable failure" {
+    let q = Operation.Install("sample/agent", "demo")
     let r = q.request()
-    assert r.method is .Post && r.path == "/v1/harnesses/sample%2Fagent/install" && r.body == "{}"
+    assert r.method is .Post && r.path == "/v1/harnesses/sample%2Fagent/install"
+    assert r.body == r#"{"methodId":"demo"}"#
     let id = core.RequestId.new(1)
     let failure = api.Failure.Refused { status: 501, message: "No installer" }
     assert q.event(id, .Failed(failure.clone())) is .Done(_, .Err(why)) && why == failure
@@ -16,12 +17,34 @@ test "the list includes lifecycle progress and installation methods" {
     assert q.request().path == "/v1/harnesses?include=lifecycle"
     let method = r#"{"id":"local","kind":"npm","label":"Local","command":"demo","available":true,"recommended":true}"#
     let meta = r#""id":"demo","name":"Demo","source":"demo","symbolName":"demo","launchKind":"executable""#
-    let missing = r#""enabled":false,"readiness":{"state":"unavailable"}"#
+    let missing = r#""enabled":false,"desiredEnabled":true,"readiness":{"state":"unavailable"}"#
     let json = "[{$meta,$missing,\"installMethods\":[$method]}]"
     let event = q.event(core.RequestId.new(1), .Answered(api.Json { text: json }))
     let .Listed(_, .Ok(all)) = move event else { assert false; return }
     assert all.len() == 1 && all[0].program is .Missing { ways } && ways[0].id == "local"
+    assert all[0].wanted is .No
     let waiting = "[{$meta,$missing,\"lifecycle\":{\"phase\":\"installing\"}}]"
     let result = q.event(core.RequestId.new(2), .Answered(api.Json { text: waiting }))
     assert result is .Listed(_, .Ok(rows)) && rows[0].program is .Working(.Installing)
+}
+
+test "the chosen installation and switch travel together, and a lost merge fails" {
+    let q = choice("demo", "Demo", "spark", .Off, ("test", 42))
+    let req = q.request()
+    assert req.method is .Put && req.path == "/v1/sync/harnesses"
+    let .Choose(entry) = q else { assert false; return }
+    let .Ok(pref) = try entry.value.read<Preference>() else { assert false; return }
+    assert pref.installed && !pref.enabled && !pref.uninstall
+    let doc = api.SyncDocument { namespace_: "harnesses", entries: [entry.clone()] }
+    assert accepted(entry, .Answered(api.Json.of(doc))) is .Ok(_)
+    doc.entries.clear()
+    assert accepted(entry, .Answered(api.Json.of(doc))) is .Err(_)
+}
+
+test "a file that cannot start keeps the machine's explanation" {
+    let h = api.HarnessReadiness { state: .Unavailable, path: .Some("/demo"), detail: .Some("Permission denied") }
+    let meta = r#""id":"demo","name":"Demo","source":"demo","symbolName":"demo","launchKind":"executable""#
+    let json = "[{$meta,\"enabled\":false,\"readiness\":${std.json.encode(h)}}]"
+    let event = Operation.List.event(core.RequestId.new(1), .Answered(api.Json { text: json }))
+    assert event is .Listed(_, .Ok(rows)) && rows[0].program is .Broken { reason: "Permission denied" }
 }

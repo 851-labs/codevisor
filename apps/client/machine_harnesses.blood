@@ -1,23 +1,24 @@
 /// Harness requests run on the machine worker, including every leg of sign-in.
 namespace client
 
-priv fn not_yet() -> api.Failure { .Unreachable { reason: "This doesn’t work with a real machine yet." } }
 layer MachineHarnesses(
     line: view Mutex<calls.Line<harnesses.live.Operation, harnesses.Event>>
-): harnesses.HarnessService {
-    let answers: std.sync.Mutex<Vec<harnesses.Event>> = std.sync.Mutex.new([])
+): harnesses.HarnessService needs { workspaces.Filing } {
     fn list(machine: workspaces.MachineId) -> core.RequestId {
         line.with { mut l => l.ask(machine, .List) }
     }
-    fn choose(_harness: str, _name: str, _wanted: harnesses.Wanted) -> core.RequestId {
-        let id = line.with { mut l => l.next_id() }
-        answers.with { mut a => a.push(.Done(id, .Err(not_yet()))) }
-        id
+    fn rescan(machine: workspaces.MachineId) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .Rescan) }
+    }
+    fn choose(harness: str, name: str, symbol: str, wanted: harnesses.Wanted) -> core.RequestId {
+        let op = harnesses.live.choice(harness, name, symbol, wanted, workspaces.Filing.stamp())
+        line.with { mut l => l.ask(workspaces.MachineId { text: "local" }, op.clone()) }
     }
     fn act(machine: workspaces.MachineId, harness: str, deed: harnesses.Deed) -> core.RequestId {
         let op: harnesses.live.Operation = match deed {
-            .Install(_) => .Install(harness.clone())
+            .Install(method) => .Install(harness.clone(), method.clone())
             .Check => .Rescan
+            .CheckUpdates => .CheckUpdates(harness.clone())
             .Update => .Update(harness.clone())
             .Rename(id, name) => .Account(.Rename(harness.clone(), id.clone(), name.clone()))
             .Use(id) => .Account(.Use(harness.clone(), id.clone()))
@@ -49,8 +50,6 @@ layer MachineHarnesses(
         }
     }
     fn take_events() -> Vec<harnesses.Event> {
-        let events = line.with { mut l => l.take_events() }
-        events.append_move(answers.with { mut a => std.mem.take(mut a) })
-        events
+        line.with { mut l => l.take_events() }
     }
 }
