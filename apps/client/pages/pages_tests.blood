@@ -1,0 +1,27 @@
+namespace client.pages
+
+priv fn workspace() -> State {
+    State.new(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+    })
+}
+test "nested sidebar actions preserve identity through reordering and late closes" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let first = s.selected_id().to_owned()
+    let _ = s.run(.NewTab, mut cmds)
+    let middle = s.selected_id().to_owned()
+    let _ = s.run(.NewTab, mut cmds)
+    let last = s.selected_id().to_owned()
+    let _ = s.on(.Tab(.Select(middle.clone())), mut cmds)
+    let _ = s.on(.Tab(.Rename { id: middle.clone(), title: "  Review  " }), mut cmds)
+    let _ = s.on(.Tab(.Move { id: last.clone(), to: 0 }), mut cmds)
+    assert s.title() == "Review" && s.strip()[0].id == last
+    let _ = s.on(.Tab(.Close(first.clone())), mut cmds)
+    let _ = s.on(.Tab(.Close(first)), mut cmds)
+    assert s.selected_id() == middle && s.strip().len() == 2
+    let _ = s.on(.Tab(.Close(middle)), mut cmds)
+    assert s.selected_id() == last
+    assert s.on(.Tab(.Close(last)), mut cmds) is .Some(.ClosedLast)
+}
