@@ -7,10 +7,17 @@ fn Repository.folder(r: Repository) -> str {
     if r.name is .Chosen(name) { return name.clone() }
     if host(r.url) is .None { return "" }
     let url = std.text.trim(r.url)
-    let parts = (url.strip_suffix("/") ?? url).split("/")
+    let end = url.len()
+    while end > 0 && url.byte(end - 1) == 47 { end -= 1 }
+    let parts = url[..end].split("/")
     let leaf = parts[parts.len() - 1]
     let name = leaf.strip_suffix(".git") ?? leaf
-    if valid(.Name(name.clone())) { name.clone() } else { "" }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 { continue }
+        if i == 0 || !(b == 46 || b == 95 || b == 45) { return "" }
+    }
+    name.clone()
 }
 pub enum Clone {
     Editing(Repository)
@@ -100,7 +107,13 @@ fn Repository.receive(r: Repository, answer: client.projects.GitAnswer, mut c: u
     match answer {
         .Source(.Ok(source)) => r.review(source)
         .Published(.Ok(p)) => r.published(p)
-        .Files(.Ok(files)) => r.with_files(files.files)
+        .Files(.Ok(files)) => {
+            if r.source is .Copy(_, _, _, paths) && files.files.len() == paths.len()
+                && paths.all({ path => files.files.any({ file => file.path == path }) }) {
+                return r.with_files(files.files)
+            }
+            .Failed(r.clone(), "The files returned didn’t match your selection. Review the files and try again.")
+        }
         .Source(.Err(_)) => .Failed(r.clone(), "The source project can’t be read on its machine.")
         .Files(.Err(_)) => .Failed(r.clone(), "Couldn’t read the chosen environment files.")
         .Published(.Err(_)) => .Failed(r.clone(), "Couldn’t publish. Check the URL and Git access on the source.")

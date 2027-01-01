@@ -30,6 +30,11 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
 
 priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, width: f32, p: kit.Palette,
     mut v: ui.View<Msg>) {
+    if s is .Open(id, .Git(.Editing(repo))) && repo.source is .New {
+        let name = if known.machine(id) is .Some(m) { m.name.clone() } else { "Machine" }
+        repo.form(name, width, p, mut v)
+        return
+    }
     if s is .Open(_, .Browse(f, child)) {
         f.columns(child, width + 40.0, p, mut v)
         return

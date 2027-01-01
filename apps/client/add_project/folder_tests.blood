@@ -43,6 +43,17 @@ test "setup reads only environment files the person selected on the source machi
     let .Queued(_, request) = selected.clone_request() else { return assert false }
     assert request is .Read(_, paths) && paths == [".env"]
     assert selected.host_for(to, request) == from
+    let c = ui.Cmds.new<Msg>()
+    let wanted = api.ProjectEnvFileContent { path: ".env", contents: "TINT=blue" }
+    let extra = api.ProjectEnvFileContent { path: ".env.local", contents: "PAPER=cream" }
+    for files in [[], [extra.clone()], [wanted.clone(), extra.clone()]] {
+        let reply = api.ReadProjectEnvFilesResponse { files: files.clone() }
+        let failure = selected.receive(.Files(.Ok(reply)), mut c)
+        assert failure is .Failed(_, why) && !why.contains("PAPER") && !why.contains("TINT")
+    }
+    let reply = api.ReadProjectEnvFilesResponse { files: [wanted.clone()] }
+    let ok = selected.receive(.Files(.Ok(reply)), mut c)
+    assert ok is .Queued(_, .Clone(body)) && body.env_files == .Some([wanted])
 }
 
 test "reconnecting to a clone keeps the job and never quotes Git diagnostics" {

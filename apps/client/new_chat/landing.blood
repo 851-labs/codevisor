@@ -208,7 +208,8 @@ pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, 
     if s.machine != .Some(machine.clone()) { return }
     let .Missing(from) = s.target else { return }
     if from.project.repo_key is .Some(key) && !key.is_empty() && p.repo_key != .Some(key.clone()) { return }
-    if !p.locations.any({ l => l.server_id == machine.text }) { return }
+    // A local connection can use an alias while the server reports its durable ID.
+    if !p.locations.any({ l => l.project_id == p.id }) { return }
     s.added(move machine, move p)
     s.progress = .Preparing(move text)
     s.refresh(now)
