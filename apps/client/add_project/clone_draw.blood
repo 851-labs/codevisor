@@ -40,14 +40,7 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             primary(mut v, "Sign In", true, p, .Git(.Login))
             kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
         }
-        .Authorizing(_, flow) => {
-            note(mut v, "Waiting for sign-in…", p)
-            if flow.verification_url is .Some(url) { note(mut v, url, p) }
-            if flow.user_code is .Some(code) {
-                note(mut v, code, p)
-                kit.button(mut v, "copy", "Copy Code", kit.Button {}, p, .Git(.Copy))
-            }
-        }
+        .Authorizing(_, login) => login.draw(p, mut v)
         .Copying(_, _, progress) => {
             if progress is .Some(current) {
                 let percent = if current.percent is .Some(n) { " $n%" } else { "" }

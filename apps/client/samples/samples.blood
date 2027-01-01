@@ -210,6 +210,7 @@ priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitA
         }))
         .Login(host) => .Login(.Ok(api.GitAuthFlow {
             id: "sample", host: host.clone(), provider: .Github, state: .Waiting, user_code: .Some("DEMO-CODE")
+            verification_url: .Some("https://example.com/device")
         }))
         .Attempt(id) => .Login(.Ok(api.GitAuthFlow {
             id: id.clone(), host: "example.com", provider: .Github, state: .Complete
