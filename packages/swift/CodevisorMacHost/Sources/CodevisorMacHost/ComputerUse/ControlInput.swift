@@ -26,7 +26,9 @@ struct ControlInput: Decodable, Sendable {
     let elementId: Int?
     let clickCount: Int?
     let elementIndex: Int?
+    let value: ControlValue?
   }
+  let owner: UInt64
   let pid: pid_t
   let path: String
   let window: CGWindowID
@@ -54,6 +56,13 @@ struct ControlInput: Decodable, Sendable {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let request = try decoder.decode(Self.self, from: data)
+        if let index = request.args.elementIndex ?? request.args.elementId {
+          try request.performElement(index)
+          try Task.checkCancellation()
+          captureReply(ticket, "accessibility")
+          await MainActor.run { _ = pending.removeValue(forKey: ticket) }
+          return
+        }
         try request.perform(ticket)
         try Task.checkCancellation()
         captureReply(ticket, "delivered")

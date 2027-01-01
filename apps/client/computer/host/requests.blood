@@ -2,7 +2,7 @@ namespace client.computer.host
 
 enum Await {
     Targets, Start, Stop(u64), Apps, ChangeCandidates(str, ChangeRequest), Change(str, u64)
-    Candidates(Inspection), Window(Inspection, App), Input(Input)
+    Candidates(Inspection), Installed(Inspection), Launching(Inspection, Bundle), Window(Inspection, App), Input(Input)
 }
 struct Pending { peer: u64, ticket: u64, until: u64, reply: Await }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Message {
@@ -54,9 +54,9 @@ priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { cl
             h.wait(peer, ticket, .Apps)
             h.effects.push(.Device(109, ticket, ""))
         }
-        "get_app_state" => h.inspect(peer, ticket, session, m.agent_label, m.arguments)?
+        "get_app_state" | "find" => h.inspect(peer, ticket, session, m.agent_label, m.tool, m.arguments)?
         "await_change" => h.watch(peer, ticket, session, m.arguments)?
-        "press_key" | "type_text" | "click" | "drag" | "scroll" => h.input(peer, ticket, session, m.tool, m.arguments)?
+        "set_value" | "press_key" | "type_text" | "click" | "drag" | "scroll" => h.input(peer, ticket, session, m.tool, m.arguments)?
         "list_recording_targets" => {
             h.wait(peer, ticket, .Targets)
             h.effects.push(.Device(101, ticket, ""))

@@ -27,7 +27,7 @@ enum ControlApplications {
     }
   }
 
-  private static func installed() -> [URL] {
+  static func installed() -> [URL] {
     let roots = [
       "/Applications", "/System/Applications", "/System/Library/CoreServices/Applications",
       FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path,

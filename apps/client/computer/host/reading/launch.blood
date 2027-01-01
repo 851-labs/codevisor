@@ -1,0 +1,36 @@
+namespace client.computer.host
+
+@derive(std.Json) struct Bundle { id: str, name: str, path: str, base: str }
+@derive(std.Json) priv struct InstalledApps { apps: Vec<Bundle> }
+
+fn Host.launch(mut h: Host, p: Pending, request: Inspection, c: Callback) fails { client.computer.Refusal } {
+    let bad = client.computer.Refusal { message: "Invalid application list from the Mac." }
+    if c.kind != "installed" { fail bad.clone() }
+    let installed = c.value.read<InstalledApps>() ?? fail bad.clone()
+    let candidates = Apps { apps: [] }
+    for item in installed.apps {
+        candidates.apps.push(App {
+            id: item.id.clone(), name: item.name.clone(), path: item.path.clone(), base: item.base.clone(), pid: 0
+        })
+    }
+    let missing = client.computer.Refusal { message: "Application not found." }
+    let app = candidates.lookup(request.options.app)? ?? fail missing.clone()
+    if app.path == "" || app.id == "" { fail bad.clone() }
+    let bundle = Bundle { id: app.id.clone(), name: app.name.clone(), base: app.base.clone(), path: app.path.clone() }
+    h.wait(p.peer, p.ticket, .Launching(request.clone(), bundle.clone()))
+    h.effects.push(.Device(118, p.ticket, std.json.encode(bundle)))
+}
+
+fn Host.read_window(mut h: Host, p: Pending, request: Inspection, app: App) fails { client.computer.Refusal } {
+    if app.pid == 0 { fail client.computer.Refusal { message: "The application is no longer running." } }
+    if !h.allowed(request.session, app.pid) {
+        fail client.computer.Refusal { message: "Computer Use for this app was stopped from the Codevisor menu bar." }
+    }
+    let find: Option<Search> = match request.purpose { .State => .None, .Find(filter) => .Some(filter.clone()) }
+    let query = Query {
+        find
+        pid: app.pid, path: app.path.clone(), window: request.options.window_id, screenshot: request.options.screenshot
+    }
+    h.wait(p.peer, p.ticket, .Window(request.clone(), app.clone()))
+    h.effects.push(.Device(111, p.ticket, std.json.encode(query)))
+}

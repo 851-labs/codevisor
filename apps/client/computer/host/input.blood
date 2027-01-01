@@ -2,14 +2,16 @@ namespace client.computer.host
 
 @derive(std.Json) struct Bounds { x: f64, y: f64, width: f64, height: f64 }
 @derive(std.Json) priv struct Target {
+    element_index: Option<u64> = .None, element_id: Option<u64> = .None
     app: str, window_id: Option<u64> = .None, snapshot_id: Option<str> = .None
     delivery_mode: Option<str> = .None, foreground_reason: str = ""
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Camel {
+    element_index: Option<u64> = .None, element_id: Option<u64> = .None
     window_id: Option<u64> = .None, snapshot_id: Option<str> = .None, delivery_mode: Option<str> = .None
 }
 @derive(std.Json) priv struct Dispatch {
-    tool: str, args: api.Json, pid: u64, path: str, window: u64, bounds: Bounds
+    owner: u64, tool: str, args: api.Json, pid: u64, path: str, window: u64, bounds: Bounds
     width: u64, height: u64, mode: str
 }
 struct Input { owner: u64, tool: str, mode: str }
@@ -21,6 +23,12 @@ fn Host.input(mut h: Host, peer: u64, ticket: u64, session: str, tool: str, args
     let target = args.read<Target>() ?? fail bad.clone()
     let named = args.read<Camel>() ?? fail bad.clone()
     if target.delivery_mode is .Some(mode) && named.delivery_mode is .Some(other) && mode != other { fail bad.clone() }
+    let indices: Vec<u64> = []
+    for id in [target.element_index, target.element_id, named.element_index, named.element_id] {
+        if id is .Some(index) { indices.push(index) }
+    }
+    if indices.len() > 1 || (tool == "set_value" && indices.is_empty()) { fail bad.clone() }
+    if !indices.is_empty() && tool != "click" && tool != "set_value" { fail bad.clone() }
     let mode = named.delivery_mode ?? (target.delivery_mode ?? "background")
     if mode != "background" && mode != "foreground" { fail bad.clone() }
     if mode == "foreground" && std.text.trim(target.foreground_reason) == "" {
@@ -32,7 +40,8 @@ fn Host.input(mut h: Host, peer: u64, ticket: u64, session: str, tool: str, args
         if a.session != session || a.peer != peer { continue }
         if !h.allowed(session, a.pid) { fail stale.clone() }
         let query = std.text.lower(std.text.trim(target.app))
-        if query == "" || (query != std.text.lower(view.app.id) && query != std.text.lower(view.app.name) &&
+        if query == "" || (query != "${a.pid}" &&
+            query != std.text.lower(view.app.id) && query != std.text.lower(view.app.name) &&
             query != std.text.lower(view.app.path) && query != std.text.lower(view.app.base)) { fail stale.clone() }
         for id in [target.window_id, named.window_id] {
             if id is .Some(value) && value != view.window { fail stale.clone() }
@@ -46,12 +55,13 @@ fn Host.input(mut h: Host, peer: u64, ticket: u64, session: str, tool: str, args
                 fail client.computer.Refusal { message: "Another input is still being delivered." }
             }
         }
-        if view.coordinates is .Points && (tool == "click" || tool == "drag" || tool == "scroll") {
+        if indices.is_empty() && view.coordinates is .Points && (tool == "click" || tool == "drag" || tool == "scroll") {
             fail client.computer.Refusal { message: "Capture a screenshot before pointer input." }
         }
         let bounds = view.bounds ?? fail stale.clone()
         let call = Dispatch {
-            tool: tool.clone(), args: args.clone(), pid: a.pid, path: view.app.path.clone(), window: view.window
+            owner: a.ticket, tool: tool.clone(), args: args.clone(), pid: a.pid
+            path: view.app.path.clone(), window: view.window
             bounds: move bounds, width: view.width, height: view.height, mode: mode.clone()
         }
         let input = Input { owner: a.ticket, tool: tool.clone(), mode: mode.clone() }
@@ -78,7 +88,8 @@ fn Host.cancel_inputs(mut h: Host) {
     delivered: bool = true, status: str = "delivered", verified: bool = false, effect: str = "unverifiable"
     next: str = "Read the app state again to check the effect."
 }
-fn Host.delivered(mut h: Host, ticket: u64) {
+fn Host.delivered(mut h: Host, ticket: u64) { h.receipt(ticket, "cgevent_pid") }
+fn Host.receipt(mut h: Host, ticket: u64, path: str) {
     for i in 0..h.pending.len() {
         if h.pending[i].ticket != ticket || !(h.pending[i].reply is .Input(_)) { continue }
         let p = h.pending.remove(i) catch { std.NotFound => return }
@@ -90,7 +101,7 @@ fn Host.delivered(mut h: Host, ticket: u64) {
                 a.use = .Control(move updated)
             }
         }
-        let answer = Delivered { kind: action.tool.clone(), path: "cgevent_pid", delivery_mode: action.mode.clone() }
+        let answer = Delivered { kind: action.tool.clone(), path: path.clone(), delivery_mode: action.mode.clone() }
         h.text(ticket, std.json.encode(answer))
         return
     }

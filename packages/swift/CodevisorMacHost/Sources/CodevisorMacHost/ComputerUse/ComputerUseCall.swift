@@ -38,7 +38,7 @@ func computerUseCall(
   guard count <= 8 * 1024 * 1024, capacity <= 8 * 1024 * 1024, input != nil || count == 0 else { return 0 }
   if op == 100 { return responses.take(output, capacity) }
   if op == 109 { ControlApplications.list(ticket); return 1 }
-  guard (101...108).contains(op) || (110...116).contains(op) else { return 0 }
+  guard (101...108).contains(op) || (110...118).contains(op) else { return 0 }
   let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
   if op == 116 { ControlChange.run(ticket, bytes); return 1 }
   if op == 115 { return ControlCursor.sample(bytes, output, capacity) }
@@ -49,9 +49,12 @@ func computerUseCall(
     case 106:
       ControlCursor.apply([])
       ControlInput.cancel(0)
+      ControlElements.shared.retain([])
       MovieDevices.shared.receive(op, ticket, bytes)
     case 112: ControlInput.run(ticket, bytes)
     case 113: ControlInput.cancel(ticket)
+    case 117: ControlApplications.available(ticket)
+    case 118: ControlApplications.launch(ticket, bytes)
     case 110: ControlApplications.candidates(ticket)
     case 111: ControlWindow.read(ticket, bytes)
     default: MovieDevices.shared.receive(op, ticket, bytes)

@@ -201,3 +201,34 @@ test "closing a session retires its outstanding change observer" {
     h.update(Callback { ticket: 8, kind: "change", value: api.Json { text } })
     assert h.effects.is_empty()
 }
+
+test "reading an old window never launches another app" {
+    let h = checking()
+    h.update(Callback { ticket: 8, kind: "candidates", value: api.Json { text: r#"{"apps":[]}"# } })
+    assert h.effects[0] is .Answer(8, .Failure { .. })
+}
+
+test "element input belongs to the read ticket and waits for Accessibility to acknowledge the action" {
+    let h = found()
+    h.update(sample_window())
+    h.effects = []
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"set_value","arguments":{"app":"Paint","element_index":12,"value":"Ocean"}}"#
+    h.handle(.Request { peer: 3, ticket: 9, json })
+    assert h.effects[0] is .Device(112, 9, body) && std.text.contains(body, r#""owner":8"#)
+    h.effects = []
+    h.update(Callback { ticket: 9, kind: "accessibility", value: api.Json { text: "{}" } })
+    assert h.effects[0] is .Answer(9, .Result(text)) && std.text.contains(text, "accessibility")
+}
+
+test "never guess between two element identifiers or send a value to an unspecified control" {
+    let h = found()
+    h.update(sample_window())
+    h.effects = []
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"click","arguments":{"app":"Paint","element_index":1,"elementId":2}}"#
+    h.handle(.Request { peer: 3, ticket: 9, json })
+    assert h.effects[0] is .Answer(9, .Failure { .. })
+    h.effects = []
+    let missing = r#"{"type":"tool","sessionId":"chat","tool":"set_value","arguments":{"app":"Paint","value":"Ocean"}}"#
+    h.handle(.Request { peer: 3, ticket: 10, json: missing })
+    assert h.effects[0] is .Answer(10, .Failure { .. })
+}
