@@ -211,7 +211,7 @@
   "new-project-menu": ["press Project"],
   "new-location-menu": ["press Project", "press emojis", "press Run location"],
   "new-machine-menu": ["press Machine"],
-  "new-branch-menu": ["key cmd+,", "press Projects", "press emojis", "press Base branch"],
+  "new-branch-menu": ["key cmd+,", "press Projects", "press emojis", "key space"],
   "new-project": ["press Project", "press Add Project…", "press Add project on Mac Studio"],
   "new-sandbox-full": ["press Project", "press ledger", "press Machine", "press GPU · At capacity"],
   "new-sandbox-linux": ["press Project", "press ledger", "press Machine", "press Linux"],

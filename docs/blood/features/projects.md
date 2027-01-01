@@ -73,7 +73,7 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 
 ## Left
 
-- [ ] (S) Match the Delete button and picker corners in project details in both appearances. waits for client-look
+- [ ] (S) Match the corners of the Delete button and the picker in project details in both appearances. waits for client-look
 - [ ] (S) Match the pointer above each menu, the search field insets, icons and shadow to Swift in both appearances.
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
