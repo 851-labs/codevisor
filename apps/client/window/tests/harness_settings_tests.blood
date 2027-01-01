@@ -118,3 +118,30 @@ test "New Chat links to harness settings without starting a sign in" {
         assert !d.shows("Sign in to Claude Code on Mac Studio")
     }
 }
+
+/// A computer without a browser, until somebody installs one.
+priv layer NoBrowser(opens: bool): client.device.Host {
+    fn facts_after(_number: u64) -> Option<client.device.Facts> { .None }
+    fn run(_id: core.RequestId, task: client.device.Task) -> client.device.Answer {
+        if task is .OpenWebPage(_) && !opens { .Failed("Couldn’t open your browser.") } else { .Done }
+    }
+}
+test "when the browser doesn't open for a sign-in, its row says so and can try again" {
+    provide { client.samples.Everything } {
+        let d = open_page(.Harness("claude-code"))
+        turn(mut d, 4)
+        let machine = client.workspaces.MachineId { text: "studio" }
+        let method = client.harnesses.Method { id: "claude", name: "With a Claude subscription", kind: .Browser }
+        let acts: [client.harnesses.Act; 2] = [
+            .SignIn { machine: machine.clone(), harness: "claude-code", account: .None }
+            .ChooseMethod { machine, harness: "claude-code", method }
+        ]
+        for act in acts { d.send_msg(.Settings(.Form(.Send(.Harness(.Act(act.clone())), .Press)))) }
+        provide { NoBrowser(false) } { turn(mut d, 60) }
+        assert d.shows("Allow it in your browser") && d.shows("Open Again")
+        assert d.says("Couldn’t open your browser.")
+        d.click("Try again: Allow it in your browser")
+        provide { NoBrowser(true) } { turn(mut d, 4) }
+        assert d.shows("Open Again") && !d.says("Couldn’t open your browser.")
+    }
+}

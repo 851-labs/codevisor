@@ -1,10 +1,11 @@
 /// Adapter: the sounds kept on this computer and notification permission.
 Package {
     name: "client.sounds"
-    caps: [.Clock, .Fs]
+    caps: [.Clock, .Fs, .Process]
     deps: [
         Dep { name: "core" }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.notifications" }, Dep { name: "client.device" }
+        Dep { name: "client.links" }, Dep { name: "client.links.live", caps: [.Clock, .Process] }
         Dep { name: "client.computer.permissions", allow_ffi: true }
         Dep { name: "login_item", allow_ffi: true }
     ]
