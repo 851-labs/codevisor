@@ -497,3 +497,31 @@ priv fn modal_tick_event(t_ns: u64) -> ui.engine.HostEvent {
         assert !app_sh.needs_active_disarm(false)
     }
 }
+
+@tag("live") test "direct and staged redraws reach the turn callback with frame timing off" {
+    provide { ui.WindowHost, ui.ProbeHost } {
+        let sh = ui.Window.open(320.0, 200.0, "redraw", .Dark, .Headless {})
+        defer sh.close()
+        assert sh.is_open()
+        let scene = ui.Scene.open<Msg>(64, 320.0, 200.0)
+        let frames = 0u64
+        sh.run_probed(mut scene, mut frames, frame_draw, frame_on,
+            { (mut seen, mut window, mut w, move turn) -> (bool, u64) =>
+                assert turn.rebuilt
+                if seen == 0 {
+                    ui.dispatch_with(mut w, mut seen, .Noop, frame_draw, frame_on)
+                } else { w.quit = true }
+                (false, 1)
+            })
+        assert frames == 1
+    }
+}
+
+priv fn frame_draw(n: u64, mut v: ui.View<Msg>) {
+    v.text("label", "Frame $n", ui.StyleId.none())
+}
+
+priv fn frame_on(mut n: u64, move msg: Msg, move commands: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    n += 1
+    move commands
+}

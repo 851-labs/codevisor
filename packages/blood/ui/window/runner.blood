@@ -699,7 +699,7 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
                     if drv.at_turn() {
                         // The frame before it may have taken long.
                         r.open[i].scene.woken_ns = ui.WindowHost.now_ns()
-                        let t = if drv.timed { ui.turn_of(drv, r.open[i].scene, frames) } else { ui.Turn {} }
+                        let t = ui.turn_of(drv, r.open[i].scene, frames)
                         let id = r.open[i].id
                         let (timed, wait) = turn(mut state, id, mut r.open[i].sh, mut r.open[i].scene, move t)
                         if timed != drv.timed { ui.ProbeHost.enable(if timed { 1 } else { 0 }) }

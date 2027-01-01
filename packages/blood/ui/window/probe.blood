@@ -68,6 +68,8 @@ pub struct Turn {
 /// The turn that `d` just finished. `before` is how many frames there were at the end of the last one.
 fn turn_of<Msg>(d: ui.engine.RunDriver, w: ui.Scene<Msg>, before: u64) -> ui.Turn needs { ui.WindowHost, ui.ProbeHost } {
     let m = d.marks
+    // Video viewers need redraws even when no one is collecting frame times.
+    if !d.timed { return ui.Turn { rebuilt: m.rebuilt } }
     let after = ui.ProbeHost.count()
     let t = ui.Turn { seq: if after > before { after } else { 0 }, moving: w.wants_frame_now(), rebuilt: m.rebuilt, events: d.poll_n }
     // A turn that began before the timing did has no beginning.
@@ -108,7 +110,7 @@ pub fn Window.run_probed<S, Msg: std.Clone + std.Storable>(
             .Done => break
             .Draw => {
                 if drv.at_turn() {
-                    let t = if drv.timed { turn_of(drv, w, frames) } else { ui.Turn {} }
+                    let t = turn_of(drv, w, frames)
                     let (keep_timing, wait) = turn(mut state, mut sh, mut w, move t)
                     if keep_timing != drv.timed { ui.ProbeHost.enable(if keep_timing { 1 } else { 0 }) }
                     drv.timed = keep_timing

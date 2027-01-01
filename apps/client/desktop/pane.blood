@@ -34,7 +34,7 @@ pub fn Pane.draw(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>
         v.scope("viewer", { (move m: Msg) -> PaneMsg =>
             if setup && m is .Stop { .Setup } else { .Viewer(move m) }
         }) { mut v =>
-            part.draw(size, p, mut v)
+            part.draw_content(size, 0.0, 0.0, p, mut v)
         }
         return
     }

@@ -168,6 +168,8 @@ priv fn run_advance<Msg: std.Clone>(
                 d.measure_passes = 0u8
                 return (move d, .Draw)
             }
+            // Dispatch can stage the new view before the turn, skipping StepDraw.
+            d.marks.rebuilt = ctx.kind is FrameKind.Rebuild { .. }
             d.marks.drawn = d.now()
             let kind = step_finish_host(mut w, mut sh, ht, ctx)
             w.slab.laid.end_host()
