@@ -286,7 +286,13 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
                 .WriteFailed(id, _) => s.chosen.preferences.saving_with(id).map({ move one => (one, false) })
                 .Loaded(_) | .Changed(_, _) | .Failed(_, _) => .None
             }
+            let was_read = s.chosen.preferences.was_read()
             s.chosen.preferences.on(move u)
+            if !was_read && s.chosen.preferences.was_read() {
+                for one in [client.preferences.Setting.ShareAnalytics, .ShareCrashReports] {
+                    if !s.chosen.preferences.is_on(one) { s.history.kept.account.keep_off(one) }
+                }
+            }
             if answer is .Some((setting, true)) && setting.is_for_account() {
                 s.history.kept.account.saved(setting, s.chosen.preferences.value(setting))
             }
@@ -321,7 +327,7 @@ priv fn came_back() -> kit.Toast {
 }
 /// Before the first frame: the app starts without its window.
 pub fn State.start_in_menu_bar(mut s: State) {
-    s.chosen.preferences.on(.Loaded([(.MenuBarMode, .On(true))]))
+    s.chosen.preferences.on(.Changed(.MenuBarMode, .On(true)))
     s.windows.main = .Closed
     s.overlays.cards.shown.hold()
 }

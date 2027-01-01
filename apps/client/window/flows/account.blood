@@ -8,9 +8,16 @@ fn State.account_news(mut s: State, mut out: Vec<Msg>) needs { client.workspaces
             if result is .Err(why) && !why.is_for_later() {
                 out.push(.Learned(.SharingFailed(why.message())))
             }
-            for (setting, choice) in move s.history.kept.account.answer(id, result, now) {
-                out.push(.Learned(.Shared(setting, move choice)))
-            }
+            s.history.kept.account.answer(id, result, now)
         } else { out.push(.Sidebar(.Answer(move event))) }
     }
+    // Until this computer's own copy was read, a setting looks as if nobody ever chose.
+    if !s.chosen.preferences.was_read() { return }
+    for (setting, choice) in s.history.kept.account.choices() {
+        if s.chosen.preferences.save_of(setting) == .Saved && s.chosen.preferences.value(setting) != choice {
+            out.push(.Learned(.Shared(setting, choice.clone())))
+        }
+    }
 }
+/// What the Swift app last knew of the settings that count on every machine.
+pub fn State.take_over_settings(mut s: State, list: str, json: str) { s.history.kept.account.take_over(list, json) }

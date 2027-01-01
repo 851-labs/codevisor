@@ -97,6 +97,18 @@ test "menu bar mode asks first, because notifications end with it" {
     d.answer_alert("Turn On")
     assert d.page.state.chosen.preferences.is_on(.MenuBarMode)
 }
+test "what the account’s list says counts more than this computer’s own copy of it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    let list = r#"[{"key":"archivedChatRetention","value":"7-days","timestamp":{"wallMs":30,"counter":0,"deviceId":"mac"}}]"#
+    d.page.state.take_over_settings("settings", list)
+    d.send_msg(.Learned(.Preference(.Loaded([(.KeepArchived, .Text(client.preferences.NINETY_DAYS))]))))
+    let news: Vec<Msg> = []
+    provide { client.samples.Filing } { d.page.state.account_news(mut news) }
+    for m in move news { d.send_msg(m) }
+    answer(mut d)
+    assert d.page.state.chosen.preferences.text(.KeepArchived) == client.preferences.SEVEN_DAYS
+    assert d.page.state.chosen.preferences.save_of(.KeepArchived) == .Saved
+}
 test "app data is deleted only after the question, and Cancel leaves everything" {
     let d = open_settings()
     d.send_msg(.OpenSettings(client.settings.places.Link.to(.General, "delete-app-data")))

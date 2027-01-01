@@ -47,17 +47,16 @@ pub fn Book.owns(b: Book, id: core.RequestId) -> bool {
 
 pub fn Book.answer(
     mut b: Book, id: core.RequestId, reply: Result<api.SyncDocument, api.Failure>, now: i64
-) -> Vec<(client.preferences.Setting, client.preferences.Value)> {
-    let i = b.links.find_index({ one => one.transfer is .Waiting(ticket, _) && ticket == id }) ?? return []
-    let .Waiting(_, version) = b.links[i].transfer else { return [] }
+) {
+    let i = b.links.find_index({ one => one.transfer is .Waiting(ticket, _) && ticket == id }) ?? return
+    let .Waiting(_, version) = b.links[i].transfer else { return }
     let list = b.links[i].list.clone()
     if reply is .Err(why) {
         b.links[i].transfer = if why.is_for_later() { .Retry(now + 5000) } else { .Refused(version, why.message()) }
-        return []
+        return
     }
-    let .Ok(doc) = reply else { return [] }
-    if doc.namespace_ != list { b.links[i].transfer = .Retry(now + 5000); return [] }
-    let changed: Vec<(client.preferences.Setting, client.preferences.Value)> = []
+    let .Ok(doc) = reply else { return }
+    if doc.namespace_ != list { b.links[i].transfer = .Retry(now + 5000); return }
     for e in doc.entries {
         if list == "workspace-sections" || list == "client-preferences" {
             if list == "workspace-sections" && (e.key.starts_with("section:") || e.key.starts_with("member:"))
@@ -67,9 +66,7 @@ pub fn Book.answer(
             continue
         }
         let setting = setting_of(list, e.key) ?? continue
-        let choice = value(setting, e) ?? continue
-        if b.adopt(list, e) { changed.push((setting, move choice)) }
+        if value(setting, e).is_some() { let _ = b.adopt(list, e) }
     }
     b.links[i].transfer = .Current(version)
-    move changed
 }

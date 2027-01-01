@@ -31,6 +31,40 @@ priv fn next(rows: Vec<api.SyncEntry>, device: str, now: i64) -> api.SyncTimesta
     }
     move stamp
 }
+/// Where the Swift app keeps its copy of a list. Its name comes after this.
+pub const SWIFT_COPY: str = "configSync.replica."
+/// That copy counts by its dates, like one from a server. So what somebody chose in the Swift app is here at the start,
+/// also while no server answers.
+pub fn Book.take_over(mut b: Book, list: str, json: str) {
+    let rows = std.json.decode<Vec<api.SyncEntry>>(json) ?? return
+    for e in rows {
+        if setting_of(list, e.key) is .Some(setting) && value(setting, e).is_some() { let _ = b.adopt(list, e) }
+    }
+}
+/// What the lists say. A choice that has no date yet isn't in them, and they have to wait for it.
+///
+/// They are where a setting of the account is. This computer only keeps a copy for the time before they are read.
+pub fn Book.choices(b: Book) -> Vec<(client.preferences.Setting, client.preferences.Value)> {
+    let out: Vec<(client.preferences.Setting, client.preferences.Value)> = []
+    for setting in client.preferences.Setting.values() {
+        if b.edits.any({ one => one.0 == setting }) { continue }
+        if b.entry(setting) is .Some(e) && value(setting, e) is .Some(choice) { out.push((setting, move choice)) }
+    }
+    out
+}
+fn Book.entry(b: Book, setting: client.preferences.Setting) -> Option<api.SyncEntry> {
+    for place in setting.places() {
+        let .Synced { list, key } = place else { continue }
+        for e in b.entries(list) { if e.key == key { return .Some(e.clone()) } }
+    }
+    .None
+}
+/// After the start: somebody switched sharing off here, and the app ended before the list had it. Off has to stay off,
+/// so it goes into the list now. An entry without a date is only what the Swift app assumed.
+pub fn Book.keep_off(mut b: Book, setting: client.preferences.Setting) {
+    let e = b.entry(setting) ?? return
+    if e.timestamp.wall_ms > 0 && value(setting, e) == .Some(.On(true)) { b.saved(setting, .On(false)) }
+}
 fn value(setting: client.preferences.Setting, entry: api.SyncEntry) -> Option<client.preferences.Value> {
     if entry.deleted ?? false {
         if setting is .ShareAnalytics | .ShareCrashReports { return .Some(.On(false)) }

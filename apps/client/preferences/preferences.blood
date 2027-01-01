@@ -7,6 +7,7 @@ pub struct Preferences {
     priv entries: Vec<Entry> = []
     /// Counts the saves.
     priv last_id: u64 = 0
+    priv was_read: bool = false
 }
 priv struct Entry { setting: Setting, value: Value, save: Save }
 /// How far a choice is.
@@ -46,6 +47,8 @@ pub fn Preferences.text(p: Preferences, setting: Setting) -> str {
 pub fn Preferences.save_of(p: Preferences, setting: Setting) -> Save {
     if p.entry(setting) is .Some(i) { p.entries[i].save.clone() } else { .Saved }
 }
+/// Whether what was stored before this start is here. Until then the values are those of somebody new.
+pub fn Preferences.was_read(p: Preferences) -> bool { p.was_read }
 /// Whether the store has yet to answer for one of them.
 pub fn Preferences.is_saving(p: Preferences) -> bool { p.entries.any { e => e.save is .Saving { .. } } }
 /// The setting that is being saved with this id.
@@ -72,7 +75,10 @@ pub fn Preferences.retry(mut p: Preferences, setting: Setting) {
 }
 pub fn Preferences.on(mut p: Preferences, move u: Update) {
     match move u {
-        .Loaded(all) => for (setting, value) in move all { p.receive(setting, move value) }
+        .Loaded(all) => {
+            p.was_read = true
+            for (setting, value) in move all { p.receive(setting, move value) }
+        }
         .Changed(setting, value) => p.receive(setting, move value)
         .Saved(id) => if p.saving(id) is .Some(i) { p.entries[i].save = .Saved }
         .Failed(id, reason) | .WriteFailed(id, reason) => if p.saving(id) is .Some(i) {
