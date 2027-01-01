@@ -22,6 +22,7 @@ fn Media.control(mut m: Media, move next: Lease, now: u64) {
         .Requesting { .. } => .Requesting
         .Granted(_) => .Granted
     }
+    if next is .ViewOnly { m.clipboard = .Idle }
     m.lease = move next
     let _ = m.connection.on(.ControlChanged(control), now)
     m.events.push(.Desktop(.Connection(m.connection.clone())))
@@ -53,6 +54,8 @@ priv fn send_control(handle: u64, text: str) -> bool needs { screen_media.channe
 }
 
 fn Media.release(mut m: Media, now: u64) needs { screen_media.channel.Native } {
+    let cancel = m.clipboard.stop("Clipboard transfer was cancelled.")
+    m.clip(move cancel)
     if m.lease is .Granted(input) {
         let id = std.json.encode(input.lease)
         let _ = send_control(m.handle, "\"release\":{\"lease\":$id}")
@@ -69,6 +72,8 @@ priv fn Media.expire_request(mut m: Media, now: u64) {
 
 fn Media.tick(mut m: Media, now: u64) needs { screen_media.channel.Native } {
     m.expire_request(now)
+    let expiry = m.clipboard.check(now)
+    m.clip(move expiry)
     if m.lease is .Granted(state) && now >= state.heartbeat {
         let id = std.json.encode(state.lease)
         if !send_control(m.handle, "\"heartbeat\":{\"lease\":$id}") {
@@ -100,6 +105,12 @@ fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
     if !m.connection.accepts_input() { return }
     let .Some(video) = m.video else { return }
     let .Granted(state) = m.lease else { return }
+    if request is .Clipboard(text) {
+        let id = std.text.lower(std.Uuid.text(std.Uuid.v4() ?? return))
+        let action = m.clipboard.begin(id, text, now)
+        m.clip(move action)
+        return
+    }
     let input = state.clone()
     let events = input.encode(request, video.layout)
     for event in events {

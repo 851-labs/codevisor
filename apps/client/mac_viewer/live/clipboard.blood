@@ -1,0 +1,98 @@
+namespace client.mac_viewer.live
+
+/// ScreenSharingClipboardTransfer, plain text. Only a local send action supplies
+/// bytes. Never read or overwrite the viewer's clipboard on a remote request.
+enum Clipboard {
+    Idle
+    Sending { id: str, data: Vec<u8>, next: u64, until: u64 }
+    Finishing { id: str, until: u64 }
+}
+enum ClipAction { Ignore, Send(str), Notice(str), Cancel(str, str) }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ClipAck { id: str, next_index: u64 }
+@derive(std.Json) struct ClipResult { id: str, error: Option<str> }
+@derive(std.Json) struct ClipId { id: str }
+@derive(std.Json) struct ClipMessage {
+    ack: Option<ClipAck>, result: Option<ClipResult>, cancel: Option<ClipId>
+}
+@derive(std.Json) struct ClipEnvelope { version: u64, message: ClipMessage }
+
+fn Clipboard.begin(mut c: Clipboard, id: str, text: str, now: u64) -> ClipAction {
+    if !(c is .Idle) { return .Notice("The clipboard is busy. Try again.") }
+    let count = text.len()
+    if count > 65536 { return .Notice("Clipboard text must be 64 KiB or smaller.") }
+    c = .Sending { id: id.clone(), data: std.bytes.of_str(text), next: 0, until: now + 10000 }
+    .Send("\"begin\":{\"id\":\"$id\",\"bytes\":${count}}")
+}
+
+fn Clipboard.stop(mut c: Clipboard, reason: str) -> ClipAction {
+    if c is .Sending { id, .. } | .Finishing { id, .. } {
+        let action = ClipAction.Cancel(id.clone(), reason.clone())
+        c = .Idle
+        return move action
+    }
+    .Ignore
+}
+
+fn Clipboard.check(mut c: Clipboard, now: u64) -> ClipAction {
+    if c is .Sending { until, .. } | .Finishing { until, .. } {
+        if now >= until { return c.stop("Clipboard transfer timed out. Try again.") }
+    }
+    .Ignore
+}
+
+fn Clipboard.receive(mut c: Clipboard, payload: str, now: u64) -> ClipAction {
+    if c is .Idle || payload.len() > 81920 { return .Ignore }
+    let expiry = c.check(now)
+    if !(expiry is .Ignore) { return move expiry }
+    let reply = std.json.decode<ClipEnvelope>(payload) ?? return .Ignore
+    if reply.version != 1 { return .Ignore }
+    let msg = reply.message
+    if c is .Sending { id, .. } | .Finishing { id, .. } {
+        if msg.cancel is .Some(cancel) && std.text.lower(cancel.id) == id {
+            c = .Idle
+            return .Notice("Clipboard transfer was cancelled.")
+        }
+        if msg.result is .Some(result) && std.text.lower(result.id) == id {
+            if result.error is .None && !(c is .Finishing { .. }) {
+                return c.stop("Invalid clipboard completion.")
+            }
+            c = .Idle
+            return .Notice(result.error ?? "Clipboard sent to the host.")
+        }
+    }
+    let .Some(ack) = msg.ack else { return .Ignore }
+    if c is .Sending { id, next, .. } {
+        if std.text.lower(ack.id) != id { return .Ignore }
+        if ack.next_index != next { return c.stop("Invalid clipboard acknowledgment.") }
+    } else { return .Ignore }
+    let .Sending { id, data, next, .. } = move std.mem.replace(mut c, Clipboard.Idle) else { return .Ignore }
+    let offset = next * 2048
+    if offset >= data.len() {
+        c = .Finishing { id: id.clone(), until: now + 10000 }
+        return .Send("\"end\":{\"id\":\"$id\"}")
+    }
+    let chunk = std.enc.base64_str(data[offset..std.num.min(offset + 2048, data.len())], .Standard)
+    c = .Sending { id: id.clone(), data: move data, next: next + 1, until: now + 10000 }
+    .Send("\"chunk\":{\"id\":\"$id\",\"index\":$next,\"data\":\"$chunk\"}")
+}
+
+fn Media.clip(mut m: Media, move action: ClipAction) needs { screen_media.channel.Native } {
+    match move action {
+        .Ignore => {}
+        .Notice(text) => m.events.push(.Desktop(.Notice(move text)))
+        .Cancel(id, reason) => {
+            let _ = send_clip(m.handle, "\"cancel\":{\"id\":\"$id\"}")
+            m.events.push(.Desktop(.Notice(move reason)))
+        }
+        .Send(text) => if !send_clip(m.handle, text) {
+            m.clipboard = .Idle
+            m.events.push(.Desktop(.Notice("The clipboard channel is unavailable. Reconnect and try again.")))
+        }
+    }
+}
+
+priv fn send_clip(handle: u64, message: str) -> bool needs { screen_media.channel.Native } {
+    let body = "{\"version\":1,\"message\":{$message}}"
+    screen_media.channel.call(handle, 12, std.bytes.of_str(body)) is .Some(_)
+}
