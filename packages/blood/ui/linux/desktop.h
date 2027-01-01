@@ -161,3 +161,11 @@ void keys_enter(Window *w, Key key);
 void keys_drop(void); // The window lost the keyboard.
 uint64_t keys_due(void);
 void keys_run(uint64_t now);
+// Some input methods commit what is marked and then give back the key that did it, as Korean ones do with Return.
+// Where we aren't told which key that was, its time says it: the person pressed it before the commit came.
+typedef struct {
+    enum { MARKS_NONE, MARKS_SHOWN, MARKS_CLEARED, MARKS_COMMITTED } state;
+    uint64_t since; // Of MARKS_CLEARED and MARKS_COMMITTED.
+} Marks;
+void marks_change(Marks *m, bool shows, bool commits, uint64_t now);
+bool marks_confirmed(Marks *m, uint32_t pressed_ms, uint64_t now); // Asked once for each key. `pressed_ms` is its time of the system.

@@ -91,7 +91,7 @@ extern struct Wayland {
         int32_t begin, end;
         enum { MARKED_NONE, MARKED_NEW } marked;
     } typing; // What one `done` of the input method brings.
-    enum { TYPING_IDLE, TYPING_MARKED, TYPING_CONFIRMED } confirmation;
+    Marks marks;
     Letters texts_open; // What it was told of the text that has the keyboard.
 } wl;
 
