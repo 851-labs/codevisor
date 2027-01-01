@@ -25,7 +25,7 @@ priv fn reported_since(applied: server.values.Value, started: str) -> bool {
 }
 
 priv fn restart_progress(app: server.app.App, info: server.values.Value, drain: server.values.Value) -> server.values.Value {
-    let updating = run_of(app).current
+    let updating = run_of(app).current()
     let is_draining = drain.is_text("state", DRAINING) || updating is .Some(_)
     server.values.object()
         .with_text("state", if is_draining { DRAINING.clone() } else { "installing" })

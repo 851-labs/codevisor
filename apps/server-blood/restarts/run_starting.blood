@@ -14,7 +14,7 @@ pub fn start_updates(app: server.app.App, wanted: server.values.Value) -> server
     server.storage.refuse_while_moving(app, UPDATE_AGAIN)?
     let run = run_of(app)
     if existing_update(run, wanted) is .Some(active) { return started(app, .Some(active.clone()))? }
-    let takes_hold = run.state == HOLDING && wanted.has("serverChannel") && wanted.texts_of("harnessIds").len() == 0
+    let takes_hold = run is .Holding { .. } && wanted.has("serverChannel") && wanted.texts_of("harnessIds").len() == 0
     if run.is_busy() && !takes_hold { return join_run(app, wanted)? }
     launch(app, wanted, checked_for(app, wanted)?)?
 }
@@ -27,7 +27,7 @@ pub fn update_server(app: server.app.App, channel: str) -> server.values.Value n
 }
 
 pub fn cancel_updates(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
-    if run_of(app).state != PAUSING { fail server.http.refused(409, TOO_LATE) }
+    if !run_of(app).is_pausing() { fail server.http.refused(409, TOO_LATE) }
     cancel(app)
     run_state(app)?
 }
@@ -38,25 +38,26 @@ priv fn already_running() -> server.http.Refused { server.http.refused(409, ALRE
 
 priv fn join_run(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
     let run = run_of(app)
-    if !run.is_accepting { fail already_running() }
-    let prepared = prepare(app, [harness.clone() for harness in wanted.texts_of("harnessIds") if !run.harnesses.contains(harness)])
-    let checked = checked_for(app, wanted)?
-    if !run_of(app).is_accepting {
-        unprepare(app, prepared.harnesses)
-        fail already_running()
-    }
+    let id = run.accepting() ?? fail already_running()
+    let prepared = prepare(app, [harness.clone() for harness in wanted.texts_of("harnessIds") if !run.batch().harnesses.contains(harness)])
+    let checked = checked_join(app, wanted, prepared.harnesses)?
     let adds_nothing = prepared.harnesses.len() == 0 && checked is .None && !wanted.is_on("holdForAppUpdate")
     if adds_nothing && prepared.refusal is .Some(refused) { fail refused.clone() }
 
     let ending = ending_for(wanted, checked)
-    advance(app, { mut run =>
-        run.lead(ending)
-        run.queue.append_cloned(prepared.harnesses)
-        run.harnesses.append_cloned(prepared.harnesses)
-        if !run.scope.is_all { run.scope = run.scope.widened(harness_chats(prepared.harnesses)) }
-    })
-    begin_in_background(app, run_of(app).scope)
+    let joined = app.restarts.with({ mut state => state.run.join(id, prepared.harnesses, ending) })
+    if !joined {
+        unprepare(app, prepared.harnesses)
+        fail already_running()
+    }
+    say_run(app)
+    begin_in_background(app, run_of(app).scope())
     started(app, checked)?
+}
+
+priv fn checked_join(app: server.app.App, wanted: server.values.Value, harnesses: Vec<str>) -> Option<Checked> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    errdefer unprepare(app, harnesses)
+    checked_for(app, wanted)?
 }
 
 priv fn launch(app: server.app.App, wanted: server.values.Value, checked: Option<Checked>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
@@ -69,15 +70,9 @@ priv fn launch(app: server.app.App, wanted: server.values.Value, checked: Option
 
     let now = server.db.now()
     let scope = if prepared.harnesses.len() == 0 { all_chats() } else { harness_chats(prepared.harnesses) }
-    let next = Run {
-        state: PAUSING.clone(),
-        harnesses: prepared.harnesses.clone(),
-        started_at: now.clone(),
-        queue: prepared.harnesses.clone(),
-        scope: scope.clone(),
-        ending: ending.clone(),
-        is_accepting: true,
-    }
+    let batch = Batch { harnesses: prepared.harnesses.clone(), started_at: now.clone() }
+    let queue = Queue { id: server.db.new_id(), batch, pending: prepared.harnesses.clone(), scope: scope.clone(), ending: ending.clone() }
+    let next = Run.Pausing { queue }
     if !claim_run(app, next) {
         unprepare(app, prepared.harnesses)
         if existing_update(run_of(app), wanted) is .Some(active) { return started(app, .Some(active.clone()))? }
@@ -131,12 +126,12 @@ priv fn check_server(app: server.app.App, channel: str) -> Checked needs { serve
 
 priv fn existing_update(run: Run, wanted: server.values.Value) -> Option<Checked> {
     if !run.is_busy() { return .None }
-    let .RestartServer { channel, info } = run.ending else { return .None }
+    let .RestartServer { channel, info } = run.ending() else { return .None }
     if !wanted.is_text("serverChannel", channel) { return .None }
     for harness in wanted.texts_of("harnessIds") {
-        if !run.harnesses.contains(harness) { return .None }
+        if !run.batch().harnesses.contains(harness) { return .None }
     }
-    .Some(accepted_release(info, run.state == PAUSING))
+    .Some(accepted_release(info, run.is_pausing()))
 }
 
 priv fn accepted_release(info: server.values.Value, draining: bool) -> Checked {

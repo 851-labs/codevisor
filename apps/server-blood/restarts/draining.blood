@@ -67,7 +67,7 @@ priv fn cancel_for(app: server.app.App, why: Cancellation) needs { server.app.Ap
     log("Restart drain cancelled: prompts dispatch again")
 }
 
-pub fn is_busy(app: server.app.App) -> bool { app.restarts.is_active() || run_of(app).state != RESTING }
+pub fn is_busy(app: server.app.App) -> bool { app.restarts.is_active() || !(run_of(app) is .Idle { .. }) }
 
 pub fn give_up_waiting(app: server.app.App) needs { server.app.AppHost } {
     cancel_for(app, .TimedOut)

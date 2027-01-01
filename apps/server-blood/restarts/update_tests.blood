@@ -1,0 +1,33 @@
+namespace server.restarts
+
+priv fn example_run(id: str) -> Run {
+    let batch = Batch { harnesses: ["one"], started_at: "now" }
+    .Pausing { queue: Queue { id: id.clone(), batch, pending: ["one"], scope: harness_chats(["one"]), ending: .Continue } }
+}
+
+test "a join cannot append work after closure or into another update" {
+    let run = example_run("first")
+    run.start()
+    assert run.next() == .Some("one")
+    assert run.next() is .None
+    assert !run.join("first", ["two"], .HoldForApp)
+    assert run.remaining().len() == 0
+    let next = example_run("next")
+    assert !next.join("first", ["two"], .HoldForApp)
+    assert next.remaining() == ["one"]
+}
+
+test "a join during an update widens the queue and keeps server restart priority" {
+    let run = example_run("first")
+    assert run.join("first", [], .RestartServer { channel: "stable", info: server.values.object() })
+    run.start()
+    assert run.next() == .Some("one")
+    run.select("one")
+    assert run.join("first", ["two"], .HoldForApp)
+    assert run.current() == .Some("one")
+    assert run.scope().covers(.Some("two"))
+    assert run.next() == .Some("two")
+    assert run.next() is .None
+    assert run.restarts_server()
+    assert run.accepting() is .None
+}

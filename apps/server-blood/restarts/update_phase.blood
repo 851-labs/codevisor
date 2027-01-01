@@ -1,0 +1,142 @@
+namespace server.restarts
+
+struct Batch { harnesses: Vec<str>, started_at: str }
+struct Queue { id: str, batch: Batch, pending: Vec<str>, scope: Scope, ending: Ending }
+
+enum Run {
+    Idle { since: str },
+    Pausing { queue: Queue },
+    Updating { queue: Queue, current: Option<str> },
+    Finishing { batch: Batch, scope: Scope, ending: Ending },
+    PausingForApp { batch: Batch },
+    PausingForServer { batch: Batch, channel: str, info: server.values.Value },
+    Holding { batch: Batch },
+    Restarting { batch: Batch, channel: str, info: server.values.Value },
+    Continuing { batch: Batch },
+}
+
+enum Ending { Continue, HoldForApp, RestartServer { channel: str, info: server.values.Value } }
+
+fn Run.idle(now: str) -> Run { .Idle { since: now.clone() } }
+
+fn Run.batch(run: Run) -> Batch {
+    match run {
+        .Idle { since } => Batch { harnesses: [], started_at: since.clone() },
+        .Pausing { queue } | .Updating { queue, .. } => queue.batch.clone(),
+        .Finishing { batch, .. } | .PausingForApp { batch } | .PausingForServer { batch, .. } | .Holding { batch } | .Restarting { batch, .. } | .Continuing { batch } => batch.clone(),
+    }
+}
+
+fn Run.name(run: Run) -> str {
+    match run {
+        .Idle { .. } => "idle",
+        .Pausing { .. } | .PausingForApp { .. } | .PausingForServer { .. } => "pausing",
+        .Updating { .. } | .Finishing { .. } => "updating",
+        .Holding { .. } => "holding",
+        .Restarting { .. } => "restarting",
+        .Continuing { .. } => "continuing",
+    }
+}
+
+fn Run.scope(run: Run) -> Scope {
+    match run {
+        .Pausing { queue } | .Updating { queue, .. } => queue.scope.clone(),
+        .Finishing { scope, .. } => scope.clone(),
+        .Idle { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => all_chats(),
+    }
+}
+
+fn Run.current(run: Run) -> Option<str> {
+    if run is .Updating { current, .. } { current.clone() } else { .None }
+}
+
+fn Run.ending(run: Run) -> Ending {
+    match run {
+        .Idle { .. } | .Continuing { .. } => .Continue,
+        .Pausing { queue } | .Updating { queue, .. } => queue.ending.clone(),
+        .Finishing { ending, .. } => ending.clone(),
+        .Holding { .. } | .PausingForApp { .. } => .HoldForApp,
+        .Restarting { channel, info, .. } | .PausingForServer { channel, info, .. } => .RestartServer { channel: channel.clone(), info: info.clone() },
+    }
+}
+
+fn Run.is_busy(run: Run) -> bool { !(run is .Idle { .. } | .Continuing { .. }) }
+fn Run.is_pausing(run: Run) -> bool { run is .Pausing { .. } | .PausingForApp { .. } | .PausingForServer { .. } }
+fn Run.awaits_restart(run: Run) -> bool { run is .Holding { .. } | .Restarting { .. } }
+fn Run.restarts_server(run: Run) -> bool { run.ending() is .RestartServer { .. } }
+
+fn Run.accepting(run: Run) -> Option<str> {
+    match run {
+        .Pausing { queue } | .Updating { queue, .. } => .Some(queue.id.clone()),
+        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => .None,
+    }
+}
+
+fn Run.join(mut run: Run, id: str, harnesses: Vec<str>, ending: Ending) -> bool {
+    if run.accepting() != .Some(id.clone()) { return false }
+    match run {
+        .Pausing { queue } => run = .Pausing { queue: queue.adding(harnesses, ending) },
+        .Updating { queue, current } => run = .Updating { queue: queue.adding(harnesses, ending), current: current.clone() },
+        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => return false,
+    }
+    true
+}
+
+priv fn Queue.adding(queue: Queue, harnesses: Vec<str>, ending: Ending) -> Queue {
+    let next = queue.clone()
+    if ending is .RestartServer { .. } || next.ending is .Continue { next.ending = ending.clone() }
+    next.pending.append_cloned(harnesses)
+    next.batch.harnesses.append_cloned(harnesses)
+    next.scope = next.scope.widened(harness_chats(harnesses))
+    next
+}
+
+fn Run.start(mut run: Run) {
+    if run is .Pausing { queue } { run = .Updating { queue: queue.clone(), current: .None } }
+}
+
+fn Run.next(mut run: Run) -> Option<str> {
+    let .Updating { queue, current } = run else { return .None }
+    if queue.pending.len() == 0 {
+        run = .Finishing { batch: queue.batch.clone(), scope: queue.scope.clone(), ending: queue.ending.clone() }
+        return .None
+    }
+    let next = queue.pending[0].clone()
+    let remaining = queue.clone()
+    remaining.pending = [harness.clone() for harness in queue.pending if harness != next]
+    run = .Updating { queue: remaining, current: current.clone() }
+    .Some(next)
+}
+
+fn Run.select(mut run: Run, harness: str) {
+    if run is .Updating { queue, .. } { run = .Updating { queue: queue.clone(), current: .Some(harness.clone()) } }
+}
+
+fn Run.close_queue(mut run: Run) {
+    if run is .Updating { queue, .. } {
+        run = .Finishing { batch: queue.batch.clone(), scope: queue.scope.clone(), ending: queue.ending.clone() }
+    }
+}
+
+fn Run.remaining(run: Run) -> Vec<str> {
+    match run {
+        .Pausing { queue } | .Updating { queue, .. } => queue.pending.clone(),
+        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => [],
+    }
+}
+
+fn Run.pause_all(mut run: Run) {
+    match run.ending() {
+        .HoldForApp => run = .PausingForApp { batch: run.batch() },
+        .RestartServer { channel, info } => run = .PausingForServer { batch: run.batch(), channel: channel.clone(), info: info.clone() },
+        .Continue => {},
+    }
+}
+
+fn Run.restart(mut run: Run, channel: str, info: server.values.Value) {
+    run = .Restarting { batch: run.batch(), channel: channel.clone(), info: info.clone() }
+}
+
+fn Run.hold(mut run: Run) { run = .Holding { batch: run.batch() } }
+
+fn Run.resume(mut run: Run) { run = .Continuing { batch: run.batch() } }

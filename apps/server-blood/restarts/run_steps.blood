@@ -1,8 +1,8 @@
 namespace server.restarts
 
 pub fn run_updates(app: server.app.App) needs { server.app.AppHost } {
-    if !begin(app, run_of(app).scope) { return abandon(app) }
-    advance(app, { mut run => { run.state = UPDATING.clone() } })
+    if !begin(app, run_of(app).scope()) { return abandon(app) }
+    advance(app, { mut run => { run.start() } })
     update_harnesses(app)
     finish_run(app)
 }
@@ -10,47 +10,43 @@ pub fn run_updates(app: server.app.App) needs { server.app.AppHost } {
 priv fn update_harnesses(app: server.app.App) needs { server.app.AppHost } {
     while !app.is_closing() {
         let harness = next_harness(app) ?? break
-        let _ = begin(app, run_of(app).scope)
+        let _ = begin(app, run_of(app).scope())
         extend_patience(app)
-        advance(app, { mut run => { run.current = .Some(harness.clone()) } })
+        advance(app, { mut run => { run.select(harness) } })
         let _ = server.installs.apply_update(app, harness)
     }
-    advance(app, { mut run => { run.current = .None } })
+    advance(app, { mut run => { run.close_queue() } })
 }
 
 priv fn next_harness(app: server.app.App) -> Option<str> {
-    app.restarts.with({ mut state =>
-        if state.run.queue.len() == 0 {
-            state.run.is_accepting = false
-            return Option<str>.None
-        }
-        let next = state.run.queue[0].clone()
-        state.run.queue = [harness.clone() for harness in state.run.queue if harness != next]
-        Option<str>.Some(next)
-    })
+    app.restarts.with({ mut state => state.run.next() })
 }
 
 priv fn finish_run(app: server.app.App) needs { server.app.AppHost } {
     let run = run_of(app)
-    if run.ending is .Continue { return continue_chats(app) }
-    if !pause_all_chats(app, run.scope) { return abandon(app) }
-    match run.ending {
-        .RestartServer { channel, info } => restart_server(app, channel, info),
-        .HoldForApp | .Continue => hold_for_app(app),
+    match run.ending() {
+        .Continue => continue_chats(app),
+        .RestartServer { channel, info } => {
+            if !pause_all_chats(app, run.scope()) { return abandon(app) }
+            restart_server(app, channel, info)
+        },
+        .HoldForApp => {
+            if !pause_all_chats(app, run.scope()) { return abandon(app) }
+            hold_for_app(app)
+        },
     }
 }
 
 priv fn pause_all_chats(app: server.app.App, scope: Scope) -> bool needs { server.app.AppHost } {
     if scope.is_all { return true }
     advance(app, { mut run =>
-        run.scope = all_chats()
-        run.state = PAUSING.clone()
+        run.pause_all()
     })
     begin(app, all_chats())
 }
 
 priv fn restart_server(app: server.app.App, channel: str, info: server.values.Value) needs { server.app.AppHost } {
-    advance(app, { mut run => { run.state = RESTARTING.clone() } })
+    advance(app, { mut run => { run.restart(channel, info) } })
     let _: Option<()> = try announce_update(app, info)
     if (try server.updates.apply(app, channel)) is .Err(thrown) {
         log("Server update failed: ${thrown.message}")
@@ -60,17 +56,17 @@ priv fn restart_server(app: server.app.App, channel: str, info: server.values.Va
 
 priv fn hold_for_app(app: server.app.App) needs { server.app.AppHost } {
     extend_patience(app)
-    advance(app, { mut run => { run.state = HOLDING.clone() } })
+    advance(app, { mut run => { run.hold() } })
 }
 
 priv fn continue_chats(app: server.app.App) needs { server.app.AppHost } {
-    advance(app, { mut run => { run.state = CONTINUING.clone() } })
+    advance(app, { mut run => { run.resume() } })
     cancel(app)
     settle_continuing(app)
 }
 
 priv fn abandon(app: server.app.App) needs { server.app.AppHost } {
-    unprepare(app, run_of(app).queue)
+    unprepare(app, run_of(app).remaining())
     let now = server.db.now()
     advance(app, { mut run => { run = Run.idle(now) } })
 }

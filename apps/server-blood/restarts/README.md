@@ -20,3 +20,23 @@
 | Any cancelling or releasing state | Join or repeated cancellation                            | Defer joins and let the existing cancellation finish                                        |
 
 Every worker advances the completion counter on return. Only the matching ID can change the pending drain. Idle cancellation and stale completions have no effect.
+
+## Update run
+
+| State                                                                              | Input                                   | Next state and effect                                                                                                                  |
+| ---------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Idle or Continuing                                                                 | Claim prepared work                     | Pausing with a fresh queue ID, original start time, pending harnesses, scope and ending                                                |
+| Pausing                                                                            | Initial drain succeeds                  | Updating with no current harness                                                                                                       |
+| Pausing or Updating                                                                | Join for the same open queue            | Append prepared harnesses, widen scope and promote the ending. Server restart takes precedence over app hold, then normal continuation |
+| Updating                                                                           | Select next harness                     | Remove it from the pending list. After draining its scope, publish the current harness and apply it                                    |
+| Updating                                                                           | Queue empty or server closing           | Finishing. Reject joins and clear the current harness. Keep showing updating                                                           |
+| Finishing                                                                          | No restart requested                    | Continuing. Release the drain and resume chats                                                                                         |
+| Finishing                                                                          | Restart or app hold needs a wider drain | PausingForApp or PausingForServer. Pause all chats without reopening the queue. Show pausing                                           |
+| Finishing with all chats paused or PausingForApp or PausingForServer after success | Server restart or app hold              | Restarting with channel and release data or Holding until app restart                                                                  |
+| Pausing or PausingForApp or PausingForServer                                       | Drain fails                             | Abandon pending preparations and return to Idle                                                                                        |
+| Holding                                                                            | Server-only update claims the hold      | Pausing for that server release                                                                                                        |
+| Holding or Restarting                                                              | Drain released                          | Continuing                                                                                                                             |
+| Restarting                                                                         | Server installation fails               | Continuing and release the drain                                                                                                       |
+| Continuing                                                                         | No paused chats remain                  | Idle with the new timestamp                                                                                                            |
+
+Matching server requests reuse the existing acceptance. Other joins to closed or replaced queues are declined. Cancellation is available while pausing is visible.

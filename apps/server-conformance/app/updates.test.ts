@@ -8,7 +8,7 @@ import { bodyId, jsonRequest } from "@codevisor/server/src/test-support.js"
 import { Effect } from "effect"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { portOf } from "./reading.js"
+import { portOf, shaped } from "./reading.js"
 import { startWithStandIns, temporaryHome, type StandInServer } from "./stand-in-server.js"
 
 const SLOW = { timeout: 20_000, interval: 50 }
@@ -22,14 +22,19 @@ const post = (body?: unknown): RequestInit => ({
 const seen = async ({ server }: StandInServer, path: string): Promise<unknown> =>
   (await jsonRequest(server, path)).body
 
-const withClaude = async (): Promise<StandInServer> => {
-  const stand = await startWithStandIns(["claude"], {}, {})
+const withClaude = async (others: ReadonlyArray<string> = []): Promise<StandInServer> => {
+  const stand = await startWithStandIns(["claude", ...others], {}, {})
   const harness = {
     id: "claude-code",
     name: "Claude Code",
     readiness: { state: "ready", path: join(stand.home, ".local/bin/claude"), version: "99.0.0" }
   }
-  Object.assign(stand.agents, { discoverHarnesses: Effect.succeed([harness]) })
+  const additional = others.map((id) => ({
+    id,
+    name: id,
+    readiness: { state: "ready", path: join(stand.home, ".local/bin", id), version: "99.0.0" }
+  }))
+  Object.assign(stand.agents, { discoverHarnesses: Effect.succeed([harness, ...additional]) })
   return stand
 }
 
@@ -146,6 +151,37 @@ describe("agent updates", () => {
       state: "idle",
       pausedSessionIds: []
     })
+  })
+
+  it("releases a prepared harness when a joining server update is unavailable", async () => {
+    const stand = await withClaude(["codex"])
+    const { server, home } = stand
+    const harnesses = async () =>
+      shaped<ReadonlyArray<{ id: string }>>(await seen(stand, "/v1/harnesses?include=lifecycle"))
+    try {
+      expect((await jsonRequest(server, "/v1/harnesses/claude-code/update", post())).status).toBe(
+        202
+      )
+      await vi.waitFor(
+        async () =>
+          expect(await seen(stand, "/v1/updates/run")).toMatchObject({
+            state: "updating",
+            currentHarnessId: "claude-code"
+          }),
+        SLOW
+      )
+      const request = post({ harnessIds: ["codex"], serverChannel: "stable" })
+      expect((await jsonRequest(server, "/v1/updates/run", request)).status).toBe(409)
+      const codex = (await harnesses()).find((harness) => harness.id === "codex")
+      expect(codex).toBeDefined()
+      expect(codex).not.toHaveProperty("lifecycle")
+    } finally {
+      writeFileSync(join(home, "claude-may-update"), "yes")
+    }
+    await vi.waitFor(
+      async () => expect(await seen(stand, "/v1/updates/run")).toMatchObject({ state: "idle" }),
+      SLOW
+    )
   })
 
   it("lets the chats continue when the updater fails", async () => {
