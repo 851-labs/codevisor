@@ -5,7 +5,7 @@ pub struct Leg { pub events: Vec<server.journal.Event>, pub error: Option<Termin
 priv struct Turn {
     number: u64,
     messages: u64 = 0,
-    flow: server.acp.MessageFlow = server.acp.MessageFlow {},
+    flow: server.acp.MessageFlow = .Empty,
     held: Option<HeldText> = .None,
     hides_echo: bool = false,
 }
