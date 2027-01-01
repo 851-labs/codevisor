@@ -15,6 +15,7 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         if w.tabs.find_index({ item => item.id == before.id }) is .Some(k) {
             let item = w.tabs[k]
             if item == before { continue }
+            if s.edits.refresh(before, item) { s.tabs[i].name = .None }
             // Promotion may reach navigation before the POST reply hands the prompt to delivery.
             if s.tabs[i].leaves[j].content is .Side(draft) && draft.pending() { continue }
             if item.content is .File { path } && s.edits.observe_file(item.id.text, path) { continue }
@@ -171,6 +172,10 @@ priv fn refused(message: str, mut cmds: ui.Cmds<Msg>) {
 
 fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg>) {
     if a.workspace != s.id { return }
+    if a.result is .Err(why) && why.is_for_later() && s.edits.defer_write(a.id) {
+        cmds.after(std.time.millis(1500), .RetryEdit(a.id))
+        return
+    }
     if s.edits.answer(a) is .Some((key, edit, reason)) {
         match edit {
             .File(_, _) => if s.locate(key) is .Some((i, j)) {

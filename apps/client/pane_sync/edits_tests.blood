@@ -29,3 +29,15 @@ test "an earlier device snapshot cannot replace a newer simulator selection" {
     assert !e.observe_device("a", .Some("two"))
     assert e.name("a") == .Some("Phone")
 }
+
+test "a reconnect retries only the write that failed and cannot revive an earlier title" {
+    let e = Edits.new()
+    let id = core.RequestId.new(5)
+    e.queue("a", .Name("Old"))
+    e.sent(Sent { pane: "a", edit: .Name("Old"), request: id })
+    assert e.defer_write(id)
+    assert e.entries[0].progress is .Waiting(_)
+    e.queue("a", .Name("New"))
+    e.retry(id)
+    assert e.entries.len() == 1 && e.entries[0].progress is .Queued && e.name("a") == .Some("New")
+}

@@ -14,7 +14,7 @@ pub enum TabAction { Select(str), Close(str), Rename { id: str, title: str }, Mo
 pub enum Msg {
     Publishing(str, kit.dock.PaneId, str, core.RequestId), Removing(str, core.RequestId)
     Edited(client.pane_sync.Sent)
-    Written(client.pane_sync.Answer), RetryPane(str), RetryClose(core.RequestId)
+    Written(client.pane_sync.Answer), RetryPane(str), RetryClose(core.RequestId), RetryEdit(core.RequestId)
     ClosedAnswer(client.contents.PaneEvent)
     ReturnWindow(ui.Id), WindowNative(ui.Id, kit.NativeMsg), FloatFocused
     PaneMenu(str, kit.dock.PaneId), SplitPane(str, kit.dock.PaneId, kit.dock.Side)

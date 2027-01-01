@@ -1,0 +1,54 @@
+namespace client.pages
+
+// Replay each field only against the value that was visible when it was edited.
+@derive(std.Json, Eq) enum Field { Name(str, str), Position(str, str) }
+@derive(std.Json, Eq) pub struct PendingField {
+    pub machine: client.workspaces.MachineId
+    pub workspace: client.workspaces.WorkspaceId
+    priv pane: str
+    priv field: Field
+}
+
+pub fn State.collect_fields(s: State, mut rows: Vec<PendingField>) {
+    if !s.edits.has_fields() { return }
+    for tab in s.remote {
+        let key = tab.id.text
+        if s.edits.name(key) is .Some(name) && name != tab.stored_title {
+            rows.push(PendingField {
+                machine: s.machine.clone(), workspace: s.id.clone(), pane: key.clone()
+                field: .Name(tab.stored_title.clone(), name.clone())
+            })
+        }
+        let position = s.edits.position(key, tab.position)
+        if position != tab.position {
+            rows.push(PendingField {
+                machine: s.machine.clone(), workspace: s.id.clone(), pane: key.clone()
+                field: .Position(tab.position.clone(), move position)
+            })
+        }
+    }
+}
+
+pub fn State.resume_fields(mut s: State, rows: Vec<PendingField>) {
+    if rows.is_empty() { return }
+    let selected = s.selected_id().to_owned()
+    for r in rows {
+        if r.workspace != s.id || r.machine != s.machine { continue }
+        let (i, _) = s.locate(r.pane) ?? continue
+        let j = s.remote.find_index({ t => t.id.text == r.pane }) ?? continue
+        match r.field {
+            .Name(before, after) => {
+                if s.remote[j].stored_title == before {
+                    s.edits.queue(r.pane, .Name(after.clone()))
+                    s.tabs[i].name = .Some(after.clone())
+                } else { s.tabs[i].name = .None }
+            }
+            .Position(before, after) => if s.remote[j].position == before {
+                s.edits.queue(r.pane, .Position(after.clone()))
+            }
+        }
+    }
+    s.sort_shared()
+    s.selected = s.index_of(selected) ?? 0
+    s.refresh_strip()
+}

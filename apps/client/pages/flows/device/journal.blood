@@ -5,14 +5,16 @@ struct Navigation {
     disk: Durability = .Stored(0)
     revision: u64 = 0
     edits: u64 = 0
+    fields: Vec<PendingField> = []
     closes: Vec<PendingClose> = []
 }
 
 
 pub fn Layouts.navigation_needed(
-    mut l: Layouts, batch: core.RequestId, edits: u64, move closes: Vec<PendingClose>
+    mut l: Layouts, batch: core.RequestId, edits: u64, move closes: Vec<PendingClose>, move fields: Vec<PendingField>
 ) -> bool {
-    if closes != l.navigation.closes || l.navigation.edits != edits {
+    if fields != l.navigation.fields || closes != l.navigation.closes || l.navigation.edits != edits {
+        l.navigation.fields = move fields
         l.navigation.closes = move closes
         l.navigation.edits = edits
         l.navigation.revision += 1

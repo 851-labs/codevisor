@@ -294,3 +294,36 @@ test "a shared picker keeps the chosen file through restart and stale navigation
     back.reconcile(w, 2)
     assert back.focused_file() == .Some("README.md") && !back.edits.file_pending("a")
 }
+
+test "replaying a tab move and rename compares each field separately and keeps the selected tab" {
+    let w = scratch_workspace()
+    w.tabs[0].position = "ffee000000002"
+    let b = w.tabs[0].clone()
+    b.id.text = "b"
+    b.position = "ffee000000008"
+    w.tabs.push(move b)
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.Tab(.Move { id: "b", to: 0 }), mut c)
+    let _ = s.on(.Tab(.Rename { id: "b", title: "Build" }), mut c)
+    let rows: Vec<PendingField> = []
+    s.collect_fields(mut rows)
+    assert rows.len() == 2
+    let restored = std.json.decode<Vec<PendingField>>(std.json.encode(rows))?
+    let back = State.new(w)
+    back.resume_fields(restored)
+    assert back.strip()[0].title == "Build" && back.selected_id() == "a"
+    w.tabs[1].stored_title = "Review"
+    w.tabs[1].title = "Review"
+    back.reconcile(w, 1)
+    assert back.strip()[0].title == "Review" && back.edits.name("b") is .None
+    assert back.edits.position("b", "") != ""
+    w.tabs[1].position = "ffee000000009"
+    let fresh = State.new(w)
+    fresh.resume_fields(restored)
+    let remaining: Vec<PendingField> = []
+    fresh.collect_fields(mut remaining)
+    assert remaining.is_empty() && fresh.strip()[1].title == "Review"
+    back.reconcile(w, 2)
+    assert !back.edits.has_fields() && back.selected_id() == "a"
+}

@@ -3,7 +3,7 @@
 namespace client.pane_sync
 
 @derive(Eq, Show) pub enum Edit { File(str, str), Name(str), Position(str), Simulator(Option<str>) }
-enum Progress { Queued, Sending(core.RequestId), Accepted }
+enum Progress { Queued, Sending(core.RequestId), Waiting(core.RequestId), Accepted }
 struct Entry { pane: str, edit: Edit, progress: Progress }
 pub struct Edits { priv entries: Vec<Entry> = [] }
 pub fn Edits.new() -> Edits { Edits {} }
@@ -81,4 +81,41 @@ pub fn Edits.answer(mut e: Edits, answer: Answer) -> Option<(str, Edit, str)> {
     }
     e.entries[i].progress = .Accepted
     .None
+}
+
+// Refresh from navigation before replaying a field edited on a disconnected machine.
+pub fn Edits.refresh(mut e: Edits, before: client.workspaces.Tab, now: client.workspaces.Tab) -> bool {
+    let renamed = false
+    for one in e.entries {
+        if one.pane != now.id.text || one.progress is .Sending(_) | .Accepted { continue }
+        if one.edit is .Name(_) && before.stored_title != now.stored_title { renamed = true }
+    }
+    e.entries.retain { one =>
+        one.pane != now.id.text || one.progress is .Sending(_) | .Accepted || match one.edit {
+            .Name(_) => before.stored_title == now.stored_title
+            .Position(_) => before.position == now.position
+            .File(_, _) | .Simulator(_) => true
+        }
+    }
+    renamed
+}
+
+pub fn Edits.defer_write(mut e: Edits, id: core.RequestId) -> bool {
+    for one in mut e.entries {
+        if one.progress is .Sending(request) && request == id {
+            one.progress = .Waiting(id)
+            return true
+        }
+    }
+    false
+}
+
+pub fn Edits.retry(mut e: Edits, id: core.RequestId) {
+    for one in mut e.entries {
+        if one.progress is .Waiting(request) && request == id { one.progress = .Queued }
+    }
+}
+
+pub fn Edits.has_fields(e: Edits) -> bool {
+    e.entries.any { one => one.edit is .Name(_) | .Position(_) }
 }
