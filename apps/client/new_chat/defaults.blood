@@ -71,3 +71,21 @@ pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
     s.machine = .Some(client.workspaces.MachineId { text: move choice.machine })
     s.target = if move choice.project is .Some(id) { .Remembered(move id) } else { .Scratch }
 }
+
+/// A heading supplies the server ID. Keep the editor, and never redirect a send already in progress.
+pub fn State.seed(mut s: State, move machine: client.workspaces.MachineId, move project: str) {
+    if !(s.progress is .Editing) || project.is_empty() { return }
+    s.place = .Host
+    s.machines = kit.ComboBox.new()
+    s.projects = kit.ComboBox.new()
+    s.locations = kit.ComboBox.new()
+    if s.machine == .Some(machine.clone()) {
+        if s.catalog is .Ready(all) && all.any({ item => item.id == project }) {
+            s.choose(project)
+            return
+        }
+    } else { s.profiles = .Initial }
+    s.machine = .Some(move machine)
+    s.target = .Remembered(move project)
+    s.catalog = .Initial
+}
