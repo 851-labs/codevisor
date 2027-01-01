@@ -48,7 +48,8 @@ test "the New Tab list follows the keyboard in a short horizontal split" {
     d.key(.Up)
     rest(mut d)
     assert d.rect_of("Simulator").bottom() <= 620.0
-    assert d.rect_of("Search new tab options").y < field.y
+    // All seven 24-point rows now fit a minimum-height split. Wrapping must not scroll it.
+    assert d.rect_of("Search new tab options").y == field.y
     d.key(.Down)
     rest(mut d)
     assert d.rect_of("Search new tab options").y == field.y
@@ -56,7 +57,7 @@ test "the New Tab list follows the keyboard in a short horizontal split" {
     d.type_text("missing")
     rest(mut d)
     assert d.shows("No matching options")
-    assert d.rect_of("Search new tab options").y > 310.0
+    assert d.rect_of("Search new tab options").y == field.y
 }
 
 test "editing a nested tab in another workspace keeps the current draft and history" {
