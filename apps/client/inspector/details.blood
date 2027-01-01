@@ -6,7 +6,7 @@ fn Reading.data<T>(r: Reading<T>) -> Option<view T> {
         .Needed | .Loading(_) | .Failed(_) => .None
     }
 }
-priv fn Reading.status<T>(r: Reading<T>, online: bool) -> str {
+fn Reading.status<T>(r: Reading<T>, online: bool) -> str {
     if !online { return if r.data().is_some() { "Offline · Last known" } else { "Offline" } }
     match r {
         .Needed | .Loading(_) => "Loading…"
@@ -66,15 +66,19 @@ fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<kit.Descripti
 }
 fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let online = of.machine is .Some(m) && m.reach is .Online
-    let card: Card = if s.section is .Info { .Details } else { .Stats }
-    if !s.heading(card, w, p, mut v) { return }
-    let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_M, kit.SPACE_XS) }
-    let inner = w - kit.SPACE_M * 2.0
-    kit.group(mut v, "data", "", "", b, p) { mut v =>
-        if s.section is .Info { facts(mut v, "Details", s.readings.info(of, online), inner, p) }
-        else { s.readings.draw_stats(of, online, inner, p, mut v) }
+    if s.section is .Harness { s.draw_harness(online, w, p, mut v) }
+    else {
+        let card: Card = if s.section is .Info { .Details } else { .Stats }
+        if !s.heading(card, w, p, mut v) { return }
+        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_M, kit.SPACE_XS) }
+        let inner = w - kit.SPACE_M * 2.0
+        kit.group(mut v, "data", "", "", b, p) { mut v =>
+            if s.section is .Info { facts(mut v, "Details", s.readings.info(of, online), inner, p) }
+            else { s.readings.draw_stats(of, online, inner, p, mut v) }
+        }
     }
     let busy = if s.section is .Info { s.readings.git.busy() || s.readings.size.busy() }
+        else if s.section is .Harness { s.readings.limits.busy() || s.readings.context.busy() }
         else { s.readings.stats.busy() }
     let control = kit.ControlState { is_enabled: online && !busy }
     kit.button(mut v, "refresh", "Refresh", kit.Button { size: .Small, state: control }, p, .Refresh)

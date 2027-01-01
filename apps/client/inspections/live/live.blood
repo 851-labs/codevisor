@@ -6,6 +6,8 @@ impl client.calls.Question<client.inspections.Event> for Question {
         match q.action {
             .Git(id) => api.get_workspace_git(id, api.GetWorkspaceGitQuery { pull_request: .Some(true) })
             .Size(id) => api.get_workspace_size(id)
+            .Limits(chat) => api.get_session_usage_limits(chat)
+            .Context(chat) => api.get_session_context(chat)
             .Stats => api.get_machine_stats()
         }
     }
@@ -13,6 +15,8 @@ impl client.calls.Question<client.inspections.Event> for Question {
         let answer: client.inspections.Answer = match q.action {
             .Git(_) => .Git(reply.read())
             .Size(_) => .Size(reply.read())
+            .Limits(_) => .Limits(reply.read())
+            .Context(_) => .Context(reply.read())
             .Stats => .Stats(reply.read())
         }
         client.inspections.Event { id, answer: move answer }

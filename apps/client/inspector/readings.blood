@@ -41,17 +41,23 @@ fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move r
     }
 }
 struct Readings {
+    limits: Reading<api.HarnessUsageLimits> = .Needed
+    context: Reading<Option<api.SessionContext>> = .Needed
     git: Reading<api.WorkspaceGit> = .Needed
     size: Reading<api.WorkspaceSize> = .Needed
     stats: Reading<api.MachineStats> = .Needed
 }
 fn Readings.refresh(mut r: Readings) {
+    r.limits.refresh()
+    r.context.refresh()
     r.git.refresh()
     r.size.refresh()
     r.stats.refresh()
 }
 fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
     match move event.answer {
+        .Limits(result) => r.limits.finish(event.id, move result)
+        .Context(result) => r.context.finish(event.id, move result)
         .Git(result) => r.git.finish(event.id, move result)
         .Size(result) => r.size.finish(event.id, move result)
         .Stats(result) => r.stats.finish(event.id, move result)
@@ -61,11 +67,21 @@ fn Reading.busy<T>(r: Reading<T>) -> bool { r is .Loading(_) | .Refreshing(_, _)
 fn Readings.resample(mut r: Readings, id: core.RequestId) {
     if r.stats is .Ready(previous, _) && previous == id { r.stats.refresh() }
 }
-pub enum Query { Git, Size, Stats }
+pub enum Query { Git, Size, Stats, Limits, Context }
 pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
     needs { client.inspections.Inspections } {
     let out: Vec<Msg> = []
     let r = s.readings
+    if s.section is .Harness && s.focus is .Chat(chat) {
+        if r.limits is .Needed | .Due(_) {
+            let id = client.inspections.Inspections.ask(space.machine, .Limits(chat.text.clone()))
+            out.push(.Started(.Limits, id))
+        }
+        if r.context is .Needed | .Due(_) {
+            let id = client.inspections.Inspections.ask(space.machine, .Context(chat.text.clone()))
+            out.push(.Started(.Context, id))
+        }
+    }
     if s.section is .Info {
         if r.git is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Git(space.id.text.clone()))

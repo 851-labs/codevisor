@@ -1,9 +1,11 @@
 /// The pane on the right: a few sections, one at a time.
 namespace client.inspector
 
-@derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Machine, Media, Links, Files }
+@derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Harness, Machine, Media, Links, Files }
 fn Section.title(s: Section) -> str {
-    match s { .Info => "Info", .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
+    match s {
+        .Info => "Info", .Harness => "Harness"
+        .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
 @derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context }
 pub enum Msg {
@@ -13,6 +15,7 @@ pub enum Msg {
 }
 pub enum Out { Open(str, bool) }
 pub struct State {
+    priv focus: Focus = .Other
     priv readings: Readings = Readings {}
     priv section: Section = .Info
     priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.new()
@@ -20,7 +23,14 @@ pub struct State {
     priv files: client.files.State = client.files.State.new()
 }
 pub fn State.new() -> State { State {} }
-fn State.sections(s: State) -> Vec<Section> { [one for one in Section.values()] }
+fn State.sections(s: State) -> Vec<Section> {
+    let sections: Vec<Section> = []
+    for one in Section.values() {
+        if one is .Harness && s.focus is .Other { continue }
+        sections.push(one)
+    }
+    sections
+}
 fn State.select(mut s: State, section: Section) {
     if section != s.section { s.readings.refresh() }
     s.section = section
@@ -40,6 +50,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Refresh => s.readings.refresh()
         .Started(query, id) => match query {
+            .Limits => s.readings.limits.begin(id)
+            .Context => s.readings.context.begin(id)
             .Git => s.readings.git.begin(id)
             .Size => s.readings.size.begin(id)
             .Stats => s.readings.stats.begin(id)
@@ -70,6 +82,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     .Some(.Files(move m))
 }
 pub fn State.change_workspace(mut s: State) {
+    s.focus = .Other
     s.files = client.files.State.new()
     s.readings = Readings {}
 }
@@ -89,8 +102,10 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
         let selected = sections.find_index({ one => one == s.section }) ?? 0
         s.tabs.draw(mut v, "Inspector sections", titles, selected, room, p) { m => .Tabs(m) }
         match s.section {
-            .Info | .Machine => v.scroll("details", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.col("groups", ui.Box { gap: kit.SPACE_M }) { mut v => s.draw_details(of, room, p, mut v) }
+            .Info | .Machine | .Harness => v.scroll(s.section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("groups", ui.Box { gap: kit.SPACE_M }) { mut v =>
+                    s.draw_details(of, room, p, mut v)
+                }
             }
             .Media => draw_nothing("No Media", p, mut v)
             .Links => draw_nothing("No Links", p, mut v)
