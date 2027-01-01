@@ -25,17 +25,40 @@ pub fn portrait_style(side: f32) -> ui.Style {
 }
 
 /// In a square of `side`.
-pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing) {
+pub fn draw<Msg: std.Clone>(
+    mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing
+) {
+    if activity is .Working {
+        v.keep_moving()
+        return figure(mut v, b, side, activity, framing)
+    }
+    // One that rests is drawn once, and then only copied from frame to frame.
+    if move v.begin_memo("mascot", stamp_of(b, side, activity, framing)) is .Some(same) {
+        figure(mut v, b, side, activity, framing)
+        v.end_memo(move same)
+    }
+}
+priv fn stamp_of(b: api.BotMascot, side: f32, activity: Activity, framing: Framing) -> u64 {
+    let out = ui.Stamp.stamp(side)
+    for word in [b.color.clone(), b.hat.clone(), b.hat_color ?? "", b.eyewear.clone(), b.eyewear_color ?? ""] {
+        out = ui.stamp_mix(out, ui.Stamp.stamp(word))
+    }
+    let pose: u64 = match activity { .Idle => 0, .Asleep => 1, .Working | .StillWorking => 2 }
+    let cut: u64 = match framing { .Figure => 0, .Portrait => 1, .Avatar => 2 }
+    ui.stamp_mix(out, pose * 3 + cut)
+}
+priv fn figure<Msg>(
+    mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity, framing: Framing
+) {
     let hat = HATS.find_index({ x => x.id == b.hat })
     let eyewear = EYEWEAR.find_index({ x => x.id == b.eyewear })
     let pose = match activity { .Idle => IDLE, .Asleep => ASLEEP, .Working | .StillWorking => WORKING }
     let body = BODIES.find_index({ id => id == b.color }) ?? BODIES.find_index({ id => id == "sunny" }) ?? 0
     let plain = Colors { body, chosen: .None }
     let box = ui.Box { w: .Fixed(side), h: .Fixed(side) }
-    if activity is .Working { v.keep_moving() }
     v.col("mascot", box) { mut v =>
         let rest = framing.place(side, hat is .Some(_))
-        let pen = Pen { place: rest, pixel: rest.a, fine: side > FINE_FROM }
+        let pen = Pen { place: rest, fine: side > FINE_FROM }
         pen.lay(mut v, pose.shadow, plain)
         if activity is .Working {
             let wave = std.f32.sin(ui.Time.from_ns(v.now_ns).cycle_ms(1600) * 6.283185)
@@ -132,7 +155,7 @@ priv fn Colors.ink(c: Colors, t: Tone) -> ui.Color {
     ui.Color.from_rgb(ink >> 8, (ink & 255).to_f32() / 255.0)
 }
 
-@derive(Copy) struct Pen { place: Place, pixel: f32, fine: bool }
+@derive(Copy) struct Pen { place: Place, fine: bool }
 priv fn Pen.lay<Msg>(p: Pen, mut v: ui.View<Msg>, part: Part, colors: Colors) {
     let run = if p.fine { part.large } else { part.small }
     for n in run.first..run.end {
