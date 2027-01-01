@@ -115,7 +115,7 @@ test "the source chip follows undo and redo and restores the wire form on copy a
     assert s.quotes.shown.len() == 1
     s.editor.anchor = 0
     s.editor.head = s.editor.text.len
-    assert s.copy_selection() == .Some(wire)
+    assert s.copy_selection() == .Some(wire.clone())
     let other = State.new()
     let _ = other.on(.Edit(ui.AreaMsg { act: .Paste { text: wire.clone() } }), .Ready, mut c)
     assert other.text() == wire && other.quotes.shown.len() == 1
