@@ -130,6 +130,7 @@ fn State.can_run(s: State, c: Command) -> bool {
     if s.preview.is_open() { return c is .Close | .CloseWindow | .Undo | .Redo }
     if s.adds_in(.Main) { return c is .Close | .CloseWindow | .NewChat }
     if c is .Feed { return s.has_feed() }
+    if s.inspector.reading() { return c is .Back | .Close | .CloseWindow | .Quit | .ShowWindow }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return true }
     if c is .Back { return s.history.trail.can_go(true, { d => s.can_visit(d) }) }
     if c is .Forward { return s.history.trail.can_go(false, { d => s.can_visit(d) }) }
@@ -202,6 +203,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 
     let now = cmds.now()
     // A thread was opened from the posts, so the way back leads to them first.
+    if s.inspector.reading() && c is .Back | .Close { return s.handle(.Inspector(.History(.Close)), mut cmds) }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return s.on_feed(.Back, mut cmds) }
     if c is .Back | .Forward { return s.travel(c is .Back, now) }
     if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
@@ -301,6 +303,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 /// Where the keyboard is, in the words of `Command.place`.
 fn State.places(s: State) -> Vec<str> {
     if s.front() is .Settings { return [] }
+    if s.inspector.reading() { return ["navigation"] }
     if s.side is .Bots { return ["navigation", "bots"] }
     let i = s.page_index() ?? return ["navigation"]
     match s.pages[i].place() {

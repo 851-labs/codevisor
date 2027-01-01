@@ -11,6 +11,7 @@ fn collect_workspaces(
     let checkouts = places_by_id(r.checkouts, { c => c.id })
     let projects = places_by_id(r.projects, { p => p.id })
     let sessions = places_by_id(r.sessions, { x => x.id })
+    let children = child_chats(r, machine)
     let panes = Map.new<str, Vec<u64>>()
     for i in 0..r.panes.len() { panes.push_entry(r.panes[i].workspace_id.clone(), i) }
 
@@ -32,7 +33,10 @@ fn collect_workspaces(
             let pane = r.panes[at]
             let chat = sessions.lookup(std.text.lower(pane.resource_id ?? ""))
             let session = if chat is .Some(x) { r.sessions[x..x + 1] } else { r.sessions[..0] }
-            if move tab_of(pane, session, w, machine) is .Some(tab) { tabs.push(move tab) }
+            if move tab_of(pane, session, w, machine) is .Some(tab) {
+                if tab.content is .Chat { id, .. } { tab.children = children.lookup(id.text) ?? [] }
+                tabs.push(move tab)
+            }
         }
         let main_chat: Option<client.workspaces.ChatId> = if w.main_session_id is .Some(id) {
             .Some(client.workspaces.ChatId { text: std.text.lower(id) })

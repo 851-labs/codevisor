@@ -96,3 +96,31 @@ test "a banner for an owned agent can reopen its transcript after it closes" {
     d.send_msg(.Inspector(.History(.Close)))
     assert d.page.state.attention_chat() == .Some(parent)
 }
+
+test "a child without a pane opens over its parent and Back leaves the parent in place" {
+    let known = client.samples.with_agents()
+    let owner = known.workspaces.find_index({ w => w.id.text == "add-skin-tones-to-the-picker" }) ?? return assert false
+    known.workspaces[owner].tabs[0].children = [
+        client.workspaces.ChildChat {
+            id: client.workspaces.ChatId { text: "review" }, title: "Check labels", harness: "codex", attention: .Working
+        }
+        client.workspaces.ChildChat {
+            id: client.workspaces.ChatId { text: "fix-search-for-flag-emoji-chat" }
+            title: "Check flags", harness: "codex", attention: .None
+        }
+    ]
+    let d = open_window(1280.0, known)
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    let parent = d.page.state.visible_chat()
+    d.click("2 Agents, 1 working")
+    rest(mut d)
+    d.press_with_keyboard("Check labels, Working")
+    rest(mut d)
+    assert d.page.state.inspector.reading()
+    assert d.says("Check labels")
+    press(mut d, .Back)
+    rest(mut d)
+    assert !d.page.state.inspector.reading() && d.page.state.visible_chat() == parent
+    assert d.shows("2 Agents, 1 working") && !d.shows("Check labels, Working")
+}

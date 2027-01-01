@@ -371,3 +371,20 @@ test "a sandbox carries its owner through the first connecting snapshot" {
     assert machine.sandbox == server.sandbox && machine.reach is .Connecting
     assert server.route() is .Direct
 }
+
+test "children with no pane are indexed by their creator and leave when detached or archived" {
+    let children: Vec<str> = [
+        session("one", r#","createdByAgentId":"owner","createdByAgentMachineId":"s","sidebarState":"inProgress""#)
+        session("two", r#","createdByAgentId":"owner""#)
+        session("foreign", r#","createdByAgentId":"owner","createdByAgentMachineId":"other""#)
+        session("archived", r#","createdByAgentId":"owner","isArchived":true"#)
+        session("alone", r#","createdByAgentId":"owner","isDetached":true"#)
+        session("fork", r#","forkedFromAgentId":"owner""#)
+        session("owner", "")
+    ]
+    let page = records(1, [workspace("w", "Guide", "")], children, [pane("a", "chat", r#","resourceId":"owner""#)], "")
+    let shown = workspaces_of(read_all(page)?, client.workspaces.MachineId { text: "local" })
+    let family = shown[0].tabs[0].children
+    assert family.len() == 2 && family[0].id.text == "one" && family[1].id.text == "two"
+    assert family[0].attention is .Working && family[1].harness == "codex"
+}

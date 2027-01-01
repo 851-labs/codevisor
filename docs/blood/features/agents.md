@@ -13,7 +13,7 @@ Persist owner chat and tool-call IDs in the pane descriptor. Prune orphan viewer
 
 **Reconsider** Replacing a neighboring viewer can displace the conversation someone was comparing. Keep explicit New Tab discoverable.
 
-The count above the composer uses each chat’s creator link. On the local connection the server’s own machine ID and an omitted creator machine both mean the local machine. A child on another machine keeps its own address. Repeated panes count once. A fork has its own place in the sidebar.
+The count above the composer uses each chat’s creator link. On the local connection the server’s own machine ID and an omitted creator machine both mean the local machine. A child on another machine keeps its own address. Children on the same machine count even without a pane. Repeated panes count once. Opening a child without a workspace shows its named read-only transcript. Back and Close return to the parent. A fork has its own place in the sidebar.
 
 ## Parity check
 
@@ -23,8 +23,6 @@ Open an active run, reload its parent and receive a follow-up. Keep one continuo
 
 ## Left
 
-- [ ] See how many child agents the chat has, with the right singular or plural and a harness name only when all share it. Hide the count at zero and show activity while any child works. (M)
-- [ ] Open the count, scroll through a long list, visit a child chat and return to its parent. (M)
 - [ ] See a child that is still being set up and follow it into its chat when it is ready. (M) waits for client-foundation
 - [ ] Tell whether a delegated run is working, failed, stopped or finished, and open it separately from an independent child chat. (M)
 - [ ] Read a live run beside its parent without a second composer. Keep earlier messages through refreshes and include follow-ups and later runs in the same conversation. (L)
