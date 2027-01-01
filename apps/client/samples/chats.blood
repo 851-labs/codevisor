@@ -205,6 +205,10 @@ pub layer Models: client.models.Models {
             d.serial += 1
             let id = core.RequestId.new(d.serial)
             let answer: client.models.Answer = match request {
+                .Skills(_) => .Skills(.Ok(api.ComposerSkills { skills: [
+                    api.ComposerSkill { name: "review", description: .Some("Review the current changes"), builtin: false }
+                    api.ComposerSkill { name: "test", description: .Some("Check the tests"), builtin: false }
+                ] }))
                 .Session(_) => .Session(.Ok(client.models.Session {
                     harness_id: "codex", usage: .Some(api.SessionUsage { used: .Some(17000), size: .Some(100000) })
                 }))

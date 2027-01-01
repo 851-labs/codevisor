@@ -18,10 +18,11 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     let look = ui.AreaLook {
         font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret: p.accent, bar: p.ink(0.4)
         selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key, label: "Message"
-        hint: PROMPT.clone(), selection_text: s.copy_selection()
+        hint: PROMPT.clone(), tabs_on: true, selection_text: s.copy_selection()
     }
     let flow = s.editor.flow(look, w - PAD * 2.0, mut v)
     let extra = if s.files.is_empty() { 0.0 } else { s.bar_height() }
+    extra += s.menu_height()
     if !s.quotes.shown.is_empty() { extra += 30.0 }
     Layout { w, extra, look: move look, flow: move flow }
 }
@@ -49,9 +50,16 @@ pub fn State.draw(
                 if event.phase is .Land { return .Send(.File(.Dropped(move event.items))) }
                 .Take
             }
+            let menu = s.menu_height()
+            if menu > 0.0 {
+                let w = c.w - PAD * 2.0
+                kit.place(mut v, "hints", ui.Rect.new(PAD, PAD + c.notice, w, menu)) { mut v =>
+                    s.menu_rows(w, p, mut v)
+                }
+            }
             if !s.quotes.shown.is_empty() {
                 let w = c.w - PAD * 2.0
-                kit.place(mut v, "quotes", ui.Rect.new(PAD, PAD + c.notice, w, 26.0)) { mut v =>
+                kit.place(mut v, "quotes", ui.Rect.new(PAD, PAD + c.notice + menu, w, 26.0)) { mut v =>
                     s.draw_quotes(w, p, mut v)
                 }
             }
