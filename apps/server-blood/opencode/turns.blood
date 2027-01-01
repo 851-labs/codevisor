@@ -70,7 +70,7 @@ priv fn State.begin_wake(mut state: State, input: str, terminal: Terminal) -> Ve
 priv fn State.can_go_on(state: State, input: str) -> bool { state.turn is .Some(turn) && turn.input == input && !turn.phase.cancelled() }
 
 priv fn State.add_steer(mut state: State, id: str, body: server.values.Value) -> bool {
-    if state.failure is .Some(_) || state.is_closed { return false }
+    if !(state.life is .Open) { return false }
     let running: Option<str> = .None
     state.change_turn { mut turn =>
         if turn.phase.cancelled() { return }
@@ -102,9 +102,9 @@ priv fn Session.run(session: Session, prompt: server.harness.Prompt, gate: serve
 
 priv fn State.start_turn(mut state: State, id: str, move endings: std.sync.Sink<Ending>) fails { server.harness.Failure } {
     let turn = Turn { input: id.clone(), phase: .Submitted, pending: [], summary: Summary {}, endings: move endings }
-    let refusal: Option<str> = if state.failure is .Some(message) {
+    let refusal: Option<str> = if state.life.failure() is .Some(message) {
         .Some(message.clone())
-    } else if state.is_closed {
+    } else if state.life is .Closed {
         .Some("This OpenCode session is closed.")
     } else if state.turn is .Some(_) {
         .Some("OpenCode is already running a turn in this session.")

@@ -1,0 +1,40 @@
+namespace server.opencode
+
+enum Life { Open, Lost { message: str }, Closed, ClosedAfterLoss { message: str } }
+
+fn Life.failure(life: Life) -> Option<str> {
+    match life {
+        .Open | .Closed => .None,
+        .Lost { message } | .ClosedAfterLoss { message } => .Some(message.clone()),
+    }
+}
+
+fn Life.close(mut life: Life) -> bool {
+    match life {
+        .Open => life = .Closed,
+        .Lost { message } => life = .ClosedAfterLoss { message: message.clone() },
+        .Closed | .ClosedAfterLoss { message: _ } => return true,
+    }
+    false
+}
+
+fn Life.lost(mut life: Life, message: str) -> bool {
+    match life {
+        .Open | .Lost { message: _ } => life = .Lost { message: message.clone() },
+        .Closed | .ClosedAfterLoss { message: _ } => return false,
+    }
+    true
+}
+
+test "only stream loss before shutdown counts as an exit" {
+    let normal = Life.Open
+    assert !normal.close()
+    assert !normal.lost("ended")
+    assert normal.failure() is .None
+    let broken = Life.Open
+    assert broken.lost("gone")
+    assert !broken.close()
+    assert broken.close()
+    assert !broken.lost("later")
+    assert broken.failure() == .Some("gone")
+}

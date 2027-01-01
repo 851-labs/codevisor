@@ -32,7 +32,7 @@ pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from 
 
 pub fn Session.metadata(session: Session) -> server.values.Value { session.change { mut state => state.metadata() } }
 
-pub fn Session.has_exited(session: Session) -> bool { session.change { mut state => state.failure is .Some(_) } }
+pub fn Session.has_exited(session: Session) -> bool { session.change { mut state => state.life.failure() is .Some(_) } }
 
 pub fn Session.follow(session: Session, move arrivals: std.sync.Channel<server.values.Value>) needs { server.harness.HarnessHost } {
     let follower = Follower { session: session.share(), arrivals: move arrivals }
@@ -49,7 +49,7 @@ pub fn Session.send_all(session: Session, replies: Vec<Reply>) needs { server.ht
 }
 
 pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
-    let was_closed = session.change { mut state => std.mem.replace(mut state.is_closed, true) }
+    let was_closed = session.change { mut state => state.life.close() }
     if was_closed { return }
     let (replies, was_running) = session.change { mut state => (state.cancel_questions(), state.turn is .Some(_)) }
     session.change { mut state => state.break_off("This OpenCode session was closed.") }
@@ -72,8 +72,7 @@ priv fn Session.wait_until_ready(session: Session) {
 
 priv fn Session.lose(session: Session, message: str) needs { server.harness.HarnessHost } {
     let replies: Vec<Reply> = session.change { mut state =>
-        if state.is_closed { return [] }
-        state.failure = .Some(message.clone())
+        if !state.life.lost(message) { return [] }
         let replies = state.cancel_questions()
         state.break_off(message)
         replies
