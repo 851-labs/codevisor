@@ -33,3 +33,15 @@ test "voice edits roll back on refusal and previews stop even before a reply" {
     o.choose(m, .Hear)
     assert o.preview is .Loading(_)
 }
+
+test "a preview without an output points to speakers and can play again" {
+    let o = Options.new()
+    o.preview = .Playing(1)
+    o.receive(.Audio(1, .Failed(.NoDevice)))
+    assert o.preview is .Failed(why) && why == client.voice.Failure.Preview.message()
+    o.preview = .Playing(2)
+    o.receive(.Audio(1, .Failed(.NoDevice)))
+    assert o.preview is .Playing(2)
+    o.receive(.Audio(2, .Finished))
+    assert o.preview is .Silent
+}
