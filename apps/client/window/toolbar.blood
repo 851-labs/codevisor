@@ -51,7 +51,8 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     // AppKit sets a title a little above the middle of its bar.
     let at = ui.Rect.new(x, ((kit.TOOLBAR_HEIGHT - line) / 2.0 - 1.5).round(), room, line)
     kit.place(mut v, "title", at) { mut v =>
-        v.text_box("t", title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.label) }))
+        let color = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.70) }
+        v.text_box("t", title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
         v.describe_heading(1)
         v.on_menu(.Page(s.pages[i].id().to_owned(), .TabMenu(s.pages[i].selected_id().to_owned())))
     }

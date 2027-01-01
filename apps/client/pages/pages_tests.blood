@@ -406,3 +406,19 @@ test "moving the current tab targets the previous selection across a reorder" {
     assert s.selected_id() == first && s.tabs.len() == 2
     assert s.layout_snapshot().tabs[0].splits[0].orientation == "vertical"
 }
+
+test "a sidebar tab cannot move into a split that would be too narrow" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let first = s.selected_id().to_owned()
+    let _ = s.run(.NewTab, mut cmds)
+    let selected = s.selected_id().to_owned()
+    let area = kit.dock.DockArea { rect: ui.Rect.new(0.0, 0.0, 640.0, 700.0), gap: 1.0 }
+    let _ = s.on(.Panes(.Sized {
+        dock_id: ui.Id.none(), area, is_motion_reduced: true, takes_keys: true
+    }), mut cmds)
+    let _ = s.on(.MoveTabIntoSplit(first.clone(), .Right), mut cmds)
+    assert s.tabs.len() == 2 && s.selected_id() == selected && s.tabs[0].id.text == first
+    let _ = s.on(.MoveTabIntoSplit(first, .Bottom), mut cmds)
+    assert s.tabs.len() == 1 && s.selected_id() == selected && s.tabs[0].leaves.len() == 2
+}
