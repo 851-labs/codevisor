@@ -12,15 +12,15 @@ The last column names the agent that builds an area in the new client. Ask the l
 | [Machines, connectivity and LAN](machines.md)                     | L    | Account, launch, updates                              | connection: client-foundation, page: client-settings |
 | [Cloud account, sign-in and connected clients](account.md)        | L    | Launch, machines                                      | sign-in: client-foundation, page: client-settings    |
 | [Settings navigation, privacy and local data](settings.md)        | M    | Launch, sync, machines                                | client-settings                                      |
-| [Sidebar, workspaces and history](sidebar.md)                     | L    | Navigation sync, layouts, chat status, bots           | free, Bots: client-bots                              |
-| [Projects, new chat and worktrees](projects.md)                   | L    | Machines, sandboxes, composer, sync                   | free, page: client-settings                          |
-| [Tabs, splits, floating panes and focus](layout.md)               | XL   | Navigation sync, sidebar, pane owners                 | free                                                 |
+| [Sidebar, workspaces and history](sidebar.md)                     | L    | Navigation sync, layouts, chat status, bots           | client-sidebar, Bots: client-bots                    |
+| [Projects, new chat and worktrees](projects.md)                   | L    | Machines, sandboxes, composer, sync                   | client-projects, page: client-settings               |
+| [Tabs, splits, floating panes and focus](layout.md)               | XL   | Navigation sync, sidebar, pane owners                 | client-layout                                        |
 | [Inspector, agents, tasks and automations](inspector.md)          | L    | Layout, sessions, machines, files, plugins            | free                                                 |
-| [Child agents and subagent viewers](agents.md)                    | M    | Sessions, sidebar, layout, inspector, bots            | free                                                 |
+| [Child agents and subagent viewers](agents.md)                    | M    | Sessions, sidebar, layout, inspector, bots            | client-transcript                                    |
 | [Session delivery, steering and queue](sessions.md)               | XL   | Machines, sync, composer, transcript                  | client-foundation                                    |
-| [Composer, attachments and pickers](composer.md)                  | L    | Projects, sessions, harnesses, files, skills          | client-foundation                                    |
-| [Questions, approvals, setup cards and goals](questions.md)       | M    | Sessions, composer, transcript, plugin accounts       | client-foundation                                    |
-| [Transcript, find, selection and rich output](transcript.md)      | XL   | Sessions, files, plugin panes, questions              | client-foundation                                    |
+| [Composer, attachments and pickers](composer.md)                  | L    | Projects, sessions, harnesses, files, skills          | client-composer                                      |
+| [Questions, approvals, setup cards and goals](questions.md)       | M    | Sessions, composer, transcript, plugin accounts       | client-composer                                      |
+| [Transcript, find, selection and rich output](transcript.md)      | XL   | Sessions, files, plugin panes, questions              | client-transcript                                    |
 | [Bots, mascots and threads](bots.md)                              | L    | Projects, sessions, sandboxes, layout, voice          | client-bots                                          |
 | [Feed, posts and replies](feed.md)                                | M    | Machines, file transfers, agents, preferences         | client-feed                                          |
 | [File tree, search and transfers](files.md)                       | M    | Inspector, machines, editor                           | client-files                                         |
