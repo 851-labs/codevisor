@@ -60,9 +60,29 @@ extension ControlInput {
       return try set(node, kAXValueAttribute, next)
     case "set_expanded":
       guard let expanded = args.expanded else { throw MacHostFailure("The expanded state is required.") }
-      return try set(node, kAXExpandedAttribute, NSNumber(value: expanded))
+      return try expand(node, expanded)
     default: throw MacHostFailure("This action requires screenshot coordinates.")
     }
+  }
+
+  private func expand(_ node: AXUIElement, _ expanded: Bool) throws -> Bool {
+    var writable = DarwinBoolean(false)
+    if AXUIElementIsAttributeSettable(node, kAXDisclosingAttribute as CFString, &writable) == .success,
+      writable.boolValue
+    {
+      return try set(node, kAXDisclosingAttribute, NSNumber(value: expanded))
+    }
+    if ControlWindow.attribute(node, kAXRoleAttribute) as? String == kAXDisclosureTriangleRole,
+      let current = ControlWindow.attribute(node, kAXValueAttribute) as? NSNumber
+    {
+      if current.boolValue == expanded { return true }
+      try check()
+      guard AXUIElementPerformAction(node, kAXPressAction as CFString) == .success else {
+        throw MacHostFailure("The disclosure triangle did not accept the press. Read the app state again.")
+      }
+      return (ControlWindow.attribute(node, kAXValueAttribute) as? NSNumber)?.boolValue == expanded
+    }
+    return try set(node, kAXExpandedAttribute, NSNumber(value: expanded))
   }
 
   private func set(_ node: AXUIElement, _ key: String, _ value: CFTypeRef) throws -> Bool {
