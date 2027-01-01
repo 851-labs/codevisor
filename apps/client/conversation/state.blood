@@ -39,6 +39,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    RetryFiles(str), DiscardFiles(str)
     ShowFind, Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
     InitialSelection(client.models.Selection)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink

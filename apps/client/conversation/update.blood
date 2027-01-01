@@ -7,6 +7,8 @@ priv const SLOW_AFTER: std.time.Duration = std.time.millis(400)
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
     match move m {
+        .RetryFiles(id) => if s.refused_files() is .Some(prompt) && prompt.id == id { s.asks.push(.Retry(id)) }
+        .DiscardFiles(id) => if s.refused_files() is .Some(prompt) && prompt.id == id { s.asks.push(.Discard(id)) }
         .ShowFind => { s.find.start("", false); s.start_find(); cmds.focus(s.field) }
         .Field(id) => s.field = id
         .Searching(id) => s.searching(id)

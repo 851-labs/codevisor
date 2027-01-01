@@ -1,9 +1,13 @@
 /// The editor stays mounted while its host receives news.
 namespace client.composer
 
+enum Preview { Small, Large }
+
 pub struct State {
     priv editor: ui.TextArea = ui.TextArea {}
     priv serial: u64 = 0
+    priv preview: Preview = .Small
+    priv file_index: u64 = 0
     priv files: Vec<File> = []
     priv recall: Recall = .Writing
     priv pending_quotes: Vec<Quote> = []

@@ -1,6 +1,6 @@
 namespace client.uploads
 
-pub struct Event { pub id: core.RequestId, pub result: Result<client.chats.Attachment, str> }
+pub struct Event { pub id: core.RequestId, pub result: Result<client.chats.Attachment, api.Failure> }
 pub service Uploads {
     fn paste_path() -> Option<str>
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId

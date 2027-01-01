@@ -14,7 +14,7 @@ pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, cache: st
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
         line.send(Job { id, machine: machine.clone(), path: path.clone(), name: name.clone() }, { j =>
-            client.uploads.Event { id: j.id, result: .Err("Too many uploads. Try again.") }
+            client.uploads.Event { id: j.id, result: .Err(.Unreadable { reason: "Too many uploads. Try again." }) }
         })
         id
     }
@@ -31,19 +31,19 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.uploads.Event>>) n
     }
 }
 
-priv fn upload(job: Job) -> Result<client.chats.Attachment, str> needs {
+priv fn upload(job: Job) -> Result<client.chats.Attachment, api.Failure> needs {
     client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
 } {
     let at = match move client.calls.Addresses.address(job.machine) {
-        .Ok(at) => move at, .Err(why) => return .Err(why.message())
+        .Ok(at) => move at, .Err(why) => return .Err(move why)
     }
-    let bytes = std.sys.Fs.read(job.path) ?? return .Err("Can’t read this file")
+    let bytes = std.sys.Fs.read(job.path) ?? return .Err(.Unreadable { reason: "Can’t read this file" })
     let request = api.post_files(api.PostFilesQuery { name: .Some(job.name.clone()) })
     let reply = match move api.live.transfer(at, request, move bytes) {
-        .Ok(data) => move data, .Err(why) => return .Err(why.message())
+        .Ok(data) => move data, .Err(why) => return .Err(move why)
     }
-    let text = std.bytes.to_str(reply.view_of()) ?? return .Err("Invalid upload response")
-    let f = std.json.decode<api.FileMetadata>(text) ?? return .Err("Missing uploaded file information")
+    let text = std.bytes.to_str(reply.view_of()) ?? return .Err(.Unreadable { reason: "Invalid upload response" })
+    let f = std.json.decode<api.FileMetadata>(text) ?? return .Err(.Unreadable { reason: "Missing file data" })
     .Ok(client.chats.Attachment {
         file_id: f.id.clone(), name: f.name.clone(), mime_type: f.mime_type.clone()
         size_bytes: f.size_bytes, kind: f.kind.clone()

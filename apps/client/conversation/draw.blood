@@ -13,6 +13,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let column = std.num.min(kit.READING_WIDTH, std.num.max(MIN_COLUMN, size.w - MARGINS))
     let x = ((size.w - column) / 2.0).floor()
     let c = client.composer.Layout.new(s.composer, column, p, mut v)
+    let refused = s.refused_files()
+    if refused is .Some(_) { c.reserve_notice() }
     s.composer.history_keys(c, Msg.OlderPrompt, Msg.NewerPrompt, mut v)
     let h = v.spring("composer height", c.height(), p.scaled_motion(kit.PANEL_RESIZE), column)
     let y = size.h - h - COMPOSER_BOTTOM
@@ -47,6 +49,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.scope("card", { (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut v =>
                 s.composer.draw(c, h, s.availability(), p, mut v)
             }
+            if refused is .Some(prompt) { draw_refused(prompt, column, p, mut v) }
         }
         // The scroller runs down past the composer, over what covers the transcript.
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
@@ -116,5 +119,27 @@ pub fn State.read_only(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
     s.watch_first(mut v)
     v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
         s.transcript.draw(p, mut v, size.w, size.h)
+    }
+}
+
+/// Keep a refused upload with the field, separate from whatever is being typed now.
+fn State.refused_files(s: State) -> Option<client.chats.Prompt> {
+    for w in s.known.waiting {
+        if w.stage is .Refused { .. } && !w.prompt.attachments.is_empty() { return .Some(w.prompt.clone()) }
+    }
+    .None
+}
+priv fn draw_refused(prompt: client.chats.Prompt, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.place(mut v, "unsent", ui.Rect.new(12.0, 12.0, width - 24.0, 28.0)) { mut v =>
+        let files = std.text.join([a.name.clone() for a in prompt.attachments], ", ")
+        let short = kit.truncate(mut v, "Not sent · $files", p.font(.Body), width - 96.0, .Middle)
+        v.row("actions", ui.Box { align: .Center, w: .Fill, h: .Fill }) { mut v =>
+            let label = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) })
+            v.text("names", short, label)
+            let button = kit.IconButton { side: 24.0, role: .Ghost }
+            let again = client.icons.Icon.Again.symbol()
+            kit.icon_button(mut v, "retry", "Retry $files", again, button, p, .RetryFiles(prompt.id.clone()))
+            kit.icon_button(mut v, "discard", "Discard $files", .Xmark, button, p, .DiscardFiles(prompt.id.clone()))
+        }
     }
 }
