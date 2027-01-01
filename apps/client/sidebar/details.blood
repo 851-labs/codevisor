@@ -47,7 +47,7 @@ fn State.decorate(
         row.tooltip = pr.title.clone()
     }
     if mode != .Machine && known.machine(w.machine) is .Some(m) {
-        if s.details.contains(.Machine) {
+        if m.reach is .Online && s.details.contains(.Machine) {
             row.trailing_symbol = client.icons.for_machine(m.kind).symbol()
             row.tooltip = if row.tooltip.is_empty() { m.name.clone() } else { "${m.name} · ${row.tooltip}" }
         }

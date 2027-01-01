@@ -20,6 +20,8 @@ typedef struct UiWinSurface {
 } UiWinSurface;
 
 typedef struct UiGpu UiGpu;
+#define WM_UI_PICTURE (WM_APP + 42u)
+void ui_gpu_pictures(UiGpu *g, const IconRun *icons, uint32_t count, const uint8_t *text, uint64_t len);
 
 UiGpu   *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale);
 void     ui_gpu_destroy(UiGpu *g);

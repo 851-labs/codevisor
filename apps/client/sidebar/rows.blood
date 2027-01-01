@@ -227,6 +227,23 @@ priv fn resting_symbol(w: client.workspaces.Workspace) -> kit.Symbol {
     icon.symbol()
 }
 
+test "An offline workspace replaces its machine icon instead of shortening the title for a second icon" {
+    let id = client.workspaces.MachineId { text: "server" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "api" }, machine: id.clone(), title: "Add rate limiting to the API"
+    }
+    let known = client.workspaces.Snapshot { machines: [client.workspaces.Machine {
+        id, name: "Server", kind: .Server, reach: .Offline { reason: "No answer" }
+    }] }
+    let s = State.new()
+    let row = s.workspace_row(w, known, .None, .None)
+    assert row.trailing_symbol.is_none() && row.indicator is .Symbol { .. }
+    assert row.tooltip == "No answer" && row.subtitle == "Disconnected"
+    known.machines[0].reach = .Online
+    let back = s.workspace_row(w, known, .None, .None)
+    assert !back.trailing_symbol.is_none() && back.indicator is .None
+}
+
 test "folded machines keep their row and hide their workspaces" {
     let home = client.workspaces.MachineId { text: "m" }
     let known = client.workspaces.Snapshot {

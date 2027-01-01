@@ -280,6 +280,30 @@ static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(NULL, code, wp, lp);
 }
 
+static void test_picture(uint64_t host, HWND window) {
+    extern unsigned picture_uploads;
+    static const uint8_t request[] =
+        "picture 17 32 32 0 0 0 0 0 0 0 file:../../../../apps/www/public/codevisor-icon.png";
+    IconRun icon = {.kind = UI_ICON_PREWARM, .byte_len = sizeof(request) - 1};
+    picture_uploads = 0;
+    for (int frame = 0; frame < 3; ++frame) {
+        assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, &icon, 1, NULL, 0, request, sizeof(request) - 1,
+                                      NULL, 0, NULL, 0, NULL, 0, 0));
+        if (window && !frame) {
+            assert(!picture_uploads);
+            MSG msg;
+            ULONGLONG deadline = GetTickCount64() + 5000;
+            while (!PeekMessageW(&msg, window, WM_UI_PICTURE, WM_UI_PICTURE, PM_REMOVE)) {
+                assert(GetTickCount64() < deadline);
+                Sleep(1);
+            }
+            DispatchMessageW(&msg);
+        } else {
+            assert(picture_uploads == 1);
+        }
+    }
+}
+
 int main(void) {
     test_caret();
     test_touch();
@@ -318,11 +342,13 @@ int main(void) {
     static unsigned char pixels[640 * 400 * 4];
     assert(blood_ui_read_pixels(host, pixels, sizeof pixels) == sizeof pixels);
     assert(pixels[3] == 255);
+    test_picture(host, NULL);
     blood_ui_close(host);
     host = blood_ui_open(800, 500, (void *)"Window", 6, UI_WINDOW_START_HIDDEN | UI_WINDOW_UNIFIED_TOOLBAR);
     assert(host);
     HWND hwnd = ui_win_hwnd_for_host(host);
     assert(hwnd && !IsWindowVisible(hwnd));
+    test_picture(host, hwnd);
     assert(blood_ui_ask(host, 7, 0, (void *)"Window", 6));
     assert(!blood_ui_ask(host, 8, 0, (void *)"Test", 4));
     test_panels();
