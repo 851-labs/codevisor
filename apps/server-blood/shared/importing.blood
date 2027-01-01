@@ -74,7 +74,7 @@ priv fn sealed_grant(account: server.values.Value) -> Option<server.values.Value
 }
 
 priv fn replaces_dead_grant(app: server.app.App, bundle: server.values.Value, account: server.values.Value) -> bool needs { server.app.AppHost } {
-    let is_live = bundle.is_text("ownership", "external") && (bundle.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + LIVE_MARGIN_MS
+    let is_live = bundle.is_text("ownership", "external") && server.vault.expiry(bundle).outlasts(server.text.now_ms() + LIVE_MARGIN_MS)
     if !is_live || !account.has("credential") || account.has("sourceMachineId") { return false }
     let credential = account.record("credential")
     if server.vault.is_from_cloud(credential) { return false }

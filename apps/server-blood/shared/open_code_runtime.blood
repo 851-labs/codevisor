@@ -68,14 +68,14 @@ priv fn write_sign_ins(app: server.app.App, profile: str, path: str, document: s
     let written = document.clone()
     for name in document.names().to_vec() { if !shared.contains(name) && document.record(name).is_text("refresh", managed) { let _ = written.remove(name) } }
 
-    let due = FOREVER
+    let due = server.vault.Expiry.Never.millis()
     for record in records {
         let .Some(bundle) = fresh_bundle(app, record) else {
             due = std.num.min(due, server.text.now_ms() + RETRY_MS)
             continue
         }
         written.put(record.said("providerId"), provider_credential(bundle, managed))
-        due = std.num.min(due, (bundle.number_of("expiresAt") ?? 0.0) - AHEAD_MS)
+        due = std.num.min(due, server.vault.expiry(bundle).millis() - AHEAD_MS)
     }
     save_document(path, written)?
     due

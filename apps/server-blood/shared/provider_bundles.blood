@@ -54,7 +54,7 @@ fn provider_credential(bundle: server.values.Value, refresh: str) -> server.valu
     shown.put("type", server.values.text("oauth"))
     shown.put("access", server.values.text(bundle.said("accessToken")))
     shown.put("refresh", server.values.text(if keeps_token { bundle.said("accessToken") } else { refresh.clone() }))
-    shown.put("expires", server.values.real(bundle.number_of("expiresAt") ?? 0.0))
+    shown.put("expires", server.values.real(server.vault.expiry(bundle).millis()))
     shown
 }
 
@@ -64,7 +64,7 @@ priv fn signed_in_bundle(harness: str, provider: str, credential: server.values.
     let is_lasting_token = is_lasting(harness, provider)
     let access = if is_lasting_token { refresh.clone() } else { credential.filled("access")? }
     if refresh.starts_with(MANAGED_REFRESH) { return .None }
-    let ends = if is_lasting_token { FOREVER } else { credential.number_of("expires")? }
+    let ends = if is_lasting_token { server.vault.Expiry.Never } else { server.vault.from_millis(credential.number_of("expires")?) }
 
     let is_console = harness == OPENCODE && provider == OPENCODE
     let account = if is_console { credential.record("metadata") } else { server.values.object() }
@@ -100,20 +100,20 @@ priv fn grok_bundle(credential: server.values.Value, ownership: str) -> Option<s
     let subject = first_said([auth.filled("chatgpt_user_id"), identity.filled("sub"), credential.filled("user_id")]) ?? "grant:${digest(refresh)}"
     let organization = first_said([identity.filled("principal_id"), identity.filled("principalId"), credential.filled("accountId"), auth.filled("chatgpt_account_id"), credential.filled("organization_id")])
     let kept: Option<str> = if ownership == "managed" { .Some(refresh.clone()) } else { .None }
-    .Some(assembled(GROK, "xai", subject, access, ends.to_f64(), ownership)
+    .Some(assembled(GROK, "xai", subject, access, server.vault.from_millis(ends.to_f64()), ownership)
         .with_some_text("refreshToken", kept)
         .with_some_text("organizationId", organization)
         .with_some_text("email", first_said([credential.filled("email"), identity.filled("email")]))
         .with("credential", without_grants(credential)))
 }
 
-priv fn assembled(harness: str, provider: str, subject: str, access: str, ends: f64, ownership: str) -> server.values.Value {
+priv fn assembled(harness: str, provider: str, subject: str, access: str, ends: server.vault.Expiry, ownership: str) -> server.values.Value {
     server.values.object()
         .with_text("harnessId", harness)
         .with_text("providerId", provider)
         .with_text("subject", subject)
         .with_text("accessToken", access)
-        .with_real("expiresAt", ends)
+        .with_real("expiresAt", ends.millis())
         .with_text("ownership", ownership)
 }
 

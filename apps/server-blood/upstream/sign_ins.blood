@@ -2,7 +2,7 @@ namespace server.upstream
 
 struct SignInSession { serial: u64, last: Option<LastToken> = .None, backoff: Option<Backoff> = .None }
 
-struct LastToken { text: str, expires_at: f64 }
+struct LastToken { text: str, expires_at: server.vault.Expiry }
 
 struct Backoff { until: f64, attempt: u64, is_running: bool = false }
 
@@ -70,12 +70,12 @@ pub fn adopt_credential(app: server.app.App, id: str, credential: server.values.
     app.upstreams.end_session(id)
 }
 
-pub fn establish_grant(app: server.app.App, id: str, client: server.values.Value, tokens: server.values.Value, expires_at: Option<f64>) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+pub fn establish_grant(app: server.app.App, id: str, client: server.values.Value, tokens: server.values.Value, expires_at: Option<server.vault.Expiry>) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
     let entry = record_of(app, id)?
     let url = server_url(entry.owned("url"))?
     let authority = authority_for(url, secrets_of(app, entry)?.record("oauth"), client)?
     let bundle = server.oauth.bundle_of("mcp", url, authority, tokens, server.text.now_ms())
-    if expires_at is .Some(at) { bundle.put("expiresAt", server.values.real(at)) }
+    if expires_at is .Some(at) { bundle.put("expiresAt", server.values.real(at.millis())) }
     match try server.vault.store_bundle(app, bundle) {
         .Ok(reference) => {
             adopt_credential(app, id, reference.shown())?
@@ -135,16 +135,15 @@ priv fn owns_tokens(app: server.app.App, oauth: server.values.Value) -> bool {
     owner == app.settings.id
 }
 
-priv fn legacy_expiry(oauth: server.values.Value) -> f64 {
-    let .Some(seconds) = oauth.record("tokens").number_of("expires_in") else { return server.oauth.NEVER }
-    (oauth.number_of("tokensSavedAt") ?? 0.0) + seconds * 1000.0
+priv fn legacy_expiry(oauth: server.values.Value) -> server.vault.Expiry {
+    server.vault.lifetime(oauth.record("tokens"), oauth.number_of("tokensSavedAt") ?? 0.0)
 }
 
 priv fn Trying.is_current(trying: Trying, app: server.app.App) -> bool { app.upstreams.session(trying.id).serial == trying.session.serial }
 
 priv fn Trying.legacy_token(trying: Trying, app: server.app.App, oauth: server.values.Value) -> str needs { server.app.AppHost } fails { Problem } {
     let token = oauth.record("tokens").owned("access_token")
-    if token is .Some(known) { if token != trying.rejected && server.text.now_ms() < legacy_expiry(oauth) { return known.clone() } }
+    if token is .Some(known) { if token != trying.rejected && legacy_expiry(oauth).outlasts(server.text.now_ms()) { return known.clone() } }
     let detail = "${trying.name} needs authorization. Authorize it in Codevisor's MCP settings."
     trying.mark(app, "needsAuthorization", detail)?
     fail problem(detail)
@@ -154,12 +153,12 @@ priv fn Trying.has_refused(trying: Trying, token: str) -> bool { if trying.rejec
 
 priv fn Trying.last_token(trying: Trying) -> Option<str> needs { std.sys.Clock } {
     let last = trying.session.last?
-    if trying.has_refused(last.text) || server.text.now_ms() >= last.expires_at { .None } else { .Some(last.text.clone()) }
+    if trying.has_refused(last.text) || !last.expires_at.outlasts(server.text.now_ms()) { .None } else { .Some(last.text.clone()) }
 }
 
 priv fn Trying.take(trying: Trying, app: server.app.App, bundle: server.values.Value) -> str needs { server.app.AppHost } fails { Problem } {
     let token = bundle.said("accessToken")
-    let expires_at = bundle.number_of("expiresAt") ?? 0.0
+    let expires_at = server.vault.expiry(bundle)
     let is_kept = app.upstreams.change_session(trying.id, trying.session.serial, { mut session =>
         session.last = .Some(LastToken { text: token.clone(), expires_at })
         session.backoff = .None

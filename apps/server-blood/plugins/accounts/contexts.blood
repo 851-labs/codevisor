@@ -17,7 +17,7 @@ pub fn fields_bundle(secrets: server.values.Value) -> server.values.Value needs 
         .with_text("authMethod", "apiKey")
         .with_text("subject", server.db.new_id())
         .with_text("accessToken", "")
-        .with_real("expiresAt", server.oauth.NEVER)
+        .with_real("expiresAt", server.vault.Expiry.Never.millis())
         .with_text("ownership", "managed")
         .with("credential", server.values.object().with("secrets", secrets.clone()))
 }

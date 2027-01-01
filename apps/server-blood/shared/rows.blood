@@ -44,7 +44,7 @@ priv fn is_left_behind(row: server.values.Value, id: str, harness: str) -> bool 
 
 priv fn row_for(account: server.values.Value, known: server.values.Value, adopted: Option<server.values.Value>) -> server.values.Value needs { std.sys.Clock } {
     let given = adopted ?? server.values.object()
-    let is_live = (given.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + LIVE_FOR_MS
+    let is_live = server.vault.expiry(given).outlasts(server.text.now_ms() + LIVE_FOR_MS)
     server.values.object()
         .with_copy("id", account)
         .with_copy("harnessId", account)

@@ -1,6 +1,5 @@
 namespace server.oauth
 
-pub const NEVER: f64 = 9007199254740991.0
 priv const TRANSIENT: str = "server_error temporarily_unavailable too_many_requests"
 
 pub fn bundle_of(kind: str, server_url: str, authority: Authority, tokens: server.values.Value, now: f64) -> server.values.Value {
@@ -37,8 +36,8 @@ pub fn owned_object(value: server.values.Value, name: str) -> Option<server.valu
 }
 
 priv fn with_tokens(bundle: server.values.Value, tokens: server.values.Value, now: f64) -> server.values.Value {
-    let expires_at = if tokens.number_of("expires_in") is .Some(seconds) { now + seconds * 1000.0 } else { NEVER }
-    let next = bundle.clone().with_text("accessToken", tokens.said("access_token")).with_real("expiresAt", expires_at).with_copy_as("refreshToken", tokens, "refresh_token")
+    let expires_at = server.vault.lifetime(tokens, now)
+    let next = bundle.clone().with_text("accessToken", tokens.said("access_token")).with_real("expiresAt", expires_at.millis()).with_copy_as("refreshToken", tokens, "refresh_token")
     if tokens.owned("scope") is .Some(scope) { next.with("scopes", server.values.texts([part.clone() for part in std.text.split(scope, " ")])) } else { next }
 }
 
