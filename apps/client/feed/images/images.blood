@@ -93,7 +93,7 @@ pub fn Images.take(mut s: Images, move e: client.media.Event) {
     let i = s.wishes.find_index({ one => one.1.request() == .Some(e.id) }) ?? return
     let file = s.wishes[i].0.clone()
     match move e.state {
-        .Loading { .. } => {}
+        .Loading { .. } | .Stream(_) => {}
         .Waiting => s.wishes[i].1 = .Late(e.id)
         .Failed(_) => s.wishes[i].1 = .Failed
         .Ready(copy) => {

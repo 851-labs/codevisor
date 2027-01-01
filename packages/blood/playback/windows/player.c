@@ -81,7 +81,9 @@ static BSTR file_url(const uint8_t *s, uint64_t len) {
     WCHAR *url = calloc(room, sizeof(WCHAR));
     BSTR text = NULL;
     if (path && absolute && url && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)s, (int)len, path, 32767)) {
-        DWORD n = GetFullPathNameW(path, 32768, absolute, NULL);
+        DWORD n = 0;
+        if (!wcsncmp(path, L"http://127.0.0.1:", 17)) text = SysAllocString(path);
+        else n = GetFullPathNameW(path, 32768, absolute, NULL);
         if (n && n < 32768 && UrlCreateFromPathW(absolute, url, &room, 0) == S_OK) text = SysAllocString(url);
     }
     free(path);

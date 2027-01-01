@@ -263,7 +263,7 @@ priv fn Gallery.accept(mut g: Gallery, move event: client.media.Event) {
     for tile in mut g.tiles {
         if tile.stage is .Loading(id) && event.id == id {
             match move event.state {
-                .Waiting | .Loading { .. } => return
+                .Waiting | .Loading { .. } | .Stream(_) => return
                 .Failed(reason) => tile.stage = .Failed(move reason)
                 .Ready(copy) => {
                     let .Some(items) = g.media.items() else { return }

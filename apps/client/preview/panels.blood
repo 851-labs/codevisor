@@ -2,7 +2,12 @@ namespace client.preview
 
 /// The copy belongs to the item whose menu was pressed. Never offer it over another item.
 fn State.cancel_panel(mut s: State) {
-    if s.save is .Failed(r, _) && r.to is .Attachment(_) { s.save = .Idle }
+    if s.save is .Fetching(id, _, to) && to is .Panel(_, _) | .Attachment(_) {
+        s.cancel.push(id)
+        s.save = .Idle
+    }
+    if s.save is .Fetch(_, to) | .Unavailable(_, to, _) && to is .Panel(_, _) | .Attachment(_) { s.save = .Idle }
+    if s.save is .Failed(r, _) && r.to is .Attachment(_) | .Panel(_, _) { s.save = .Idle }
     if s.save is .Prepared(_, _) | .Attached(_, _) { s.save = .Idle }
     if s.save is .Writing(_, r) | .Submit(r) && r.to is .Panel(_, _) | .Attachment(_) { s.save = .Idle }
 }

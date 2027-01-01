@@ -114,7 +114,8 @@ uint64_t cv_movie_open(const uint8_t *path, uint64_t len) {
         v->queue = dispatch_queue_create("codevisor.playback", dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL, QOS_CLASS_USER_INITIATED, 0));
         dispatch_async(v->queue, ^{ [v makePlayer]; });
-        dispatch_async(v->queue, ^{ [v attach:[NSURL fileURLWithPath:name]]; });
+        NSURL *url = [name hasPrefix:@"http://127.0.0.1:"] ? [NSURL URLWithString:name] : [NSURL fileURLWithPath:name];
+        dispatch_async(v->queue, ^{ [v attach:url]; });
         return (uint64_t)(uintptr_t)CFBridgingRetain(v);
     }
 }

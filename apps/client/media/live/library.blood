@@ -89,7 +89,7 @@ priv fn fetch_started(
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
 } {
     let .Some(one) = move worker.shared_lock(state).with({ mut l => l.state.take_started() }) else { return }
-    let got = download(one, folder)
+    let got = download(one, folder, state)
     worker.shared_lock(state).with { mut l =>
         let id = one.id
         if l.state.finish(id) {
@@ -130,8 +130,10 @@ fn request(file: str, size: client.media.Size) -> api.Request {
 }
 
 /// `Waiting` says that it isn't there yet, and that it can be by the next try.
-priv fn download(job: Download, folder: Option<str>) -> client.media.State needs {
-    client.calls.Addresses, client.saving.Image
+priv fn download(
+    job: Download, folder: Option<str>, state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>
+) -> client.media.State needs {
+    client.calls.Addresses, worker.Wake, client.saving.Image
     std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
 } {
     let source = job.source
@@ -184,6 +186,9 @@ priv fn download(job: Download, folder: Option<str>) -> client.media.State needs
                 if !(problem is .Waiting) { problem = unavailable(source.origin, reason, job.size) }
                 continue
             }
+        }
+        if job.size is .Playback && (source.bytes == 0 || source.bytes > 524288) {
+            if move stream(state, job, at, query.path, ending(source)) is .Some(result) { return move result }
         }
         let bytes = match move api.live.transfer(at, query, []) {
             .Ok(data) => move data

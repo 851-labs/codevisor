@@ -1,0 +1,67 @@
+namespace client.media.live
+
+@derive(Copy, Eq) struct Span { first: u64, last: u64 }
+fn span(value: str, total: u64) -> Option<Span> {
+    if total == 0 { return .None }
+    let pair = value.strip_prefix("bytes=") ?? return .None
+    let dash = pair.find("-") ?? return .None
+    let right = pair[dash + 1..]
+    if dash == 0 {
+        let n = std.num.parse_u64(right) ?? return .None
+        if n == 0 { return .None }
+        return .Some(Span { first: total - std.num.min(n, total), last: total - 1 })
+    }
+    let first = std.num.parse_u64(pair[..dash]) ?? return .None
+    let last = if right.is_empty() { total - 1 } else { std.num.parse_u64(right) ?? return .None }
+    if first >= total || last < first { return .None }
+    .Some(Span { first, last: std.num.min(last, total - 1) })
+}
+
+/// Check both ends, including a short last block. Never splice a mismatched reply into a movie.
+fn extent(header: str, wanted: Span, count: u64) -> Option<u64> {
+    let slash = header.find("/") ?? return .None
+    let total = std.num.parse_u64(header[slash + 1..]) ?? return .None
+    if total <= wanted.first || total > 9223372036854775807 { return .None }
+    let last = std.num.min(wanted.last, total - 1)
+    if header[..slash] != "bytes ${wanted.first}-$last" || count != last - wanted.first + 1 { return .None }
+    .Some(total)
+}
+fn block(at: api.Address, path: str, wanted: Span) -> Option<(u64, std.bytes.Bytes)> needs {
+    std.sys.Net, std.sys.Poll
+} {
+    let c = http_client.Connection.open(at.url, 5000) ?? return .None
+    defer c.close()
+    let headers = api.live.headers(at)
+    headers.push(("Range", "bytes=${wanted.first}-${wanted.last}"))
+    let q = http_client.Question { method: "GET", path: path.clone(), headers }
+    let (header, bytes) = c.partial(q, wanted.last - wanted.first + 1, 15000) ?? return .None
+    let total = extent(header, wanted, bytes.len()) ?? return .None
+    .Some((total, move bytes))
+}
+enum Read { Reject, Outside, Get(Span), Head(Span), Whole, Size }
+fn parse_request(request: str, host: str, path: str, total: u64) -> Read {
+    let lines = request.split("\r\n")
+    if lines.is_empty() { return .Reject }
+    let head = lines[0] == "HEAD $path HTTP/1.1"
+    if !head && lines[0] != "GET $path HTTP/1.1" { return .Reject }
+    let valid = false
+    let part: Option<Span> = .None
+    for line in lines {
+        if line.is_empty() { break }
+        let colon = line.find(":") ?? continue
+        let key = std.text.lower(line[..colon])
+        let value = std.text.trim(line[colon + 1..])
+        if key == "host" {
+            if valid || value != host { return .Reject }
+            valid = true
+        }
+        if key == "range" {
+            if part is .Some(_) { return .Reject }
+            part = span(value, total)
+            if part is .None { return .Outside }
+        }
+    }
+    if !valid { return .Reject }
+    if part is .Some(bytes) { return if head { .Head(bytes) } else { .Get(bytes) } }
+    if head { .Size } else { .Whole }
+}

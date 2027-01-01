@@ -1,13 +1,39 @@
 namespace client.preview
 
 enum Save {
+    ChooseOriginal(client.media.Source)
+    Fetch(client.media.Source, client.media.Destination)
+    Fetching(core.RequestId, client.media.Source, client.media.Destination)
+    Unavailable(client.media.Source, client.media.Destination, str)
     Idle, Choosing(str, client.media.Representation), Submit(client.media.Export)
     Prepared(client.media.Export, str), Attached(str, str)
     Writing(core.RequestId, client.media.Export), Done(str), Failed(client.media.Export, str)
 }
-fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_, _) | .Prepared(_, _) }
+fn Save.busy(s: Save) -> bool {
+    s is .Choosing(_, _) | .Submit(_) | .Writing(_, _) | .Prepared(_, _) | .ChooseOriginal(_) | .Fetch(_, _)
+        | .Fetching(_, _, _)
+}
+fn State.prepare_original(mut s: State) needs { client.media.Library } {
+    if !(s.save is .Fetch(_, _)) { return }
+    let .Fetch(item, to) = std.mem.replace(mut s.save, .Idle) else { return }
+    let id = client.media.Library.load(item, .Full)
+    s.save = .Fetching(id, move item, move to)
+}
+fn State.original(mut s: State, e: client.media.Event) {
+    if e.state is .Loading { .. } | .Waiting | .Stream(_) { return }
+    let .Fetching(_, item, to) = std.mem.replace(mut s.save, .Idle) else { return }
+    if e.state is .Failed(why) { s.save = .Unavailable(move item, move to, why.clone()) }
+    else if e.state is .Ready(copy) {
+        s.save = .Submit(client.media.Export { source: copy.path.clone(), content: .Original, to })
+    }
+}
+priv fn Gallery.streaming(g: Gallery) -> bool {
+    g.stage is .Movie(video, _, _) && video.location is .Stream(_)
+}
 priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
-    if g.stage is .Movie(video, _, _) { return .Some((video.path.clone(), .Original)) }
+    if g.stage is .Movie(video, _, _) && video.location is .Disk {
+        return .Some((video.clip.path.clone(), .Original))
+    }
     if g.stage is .Unsupported(path) { return .Some((path.clone(), .Original)) }
     if g.stage is .Reading(doc) { return .Some((doc.path.clone(), .Original)) }
     if g.stage is .Unreadable(path, _) | .Image(_, _, .Inspect, .Pdf(path, _, _)) {
@@ -27,19 +53,30 @@ priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representa
 fn State.save_as(mut s: State, mut c: ui.Cmds<Msg>) {
     if s.save.busy() { return }
     let .Some(g) = s.shown else { return }
+    if g.streaming() {
+        s.save = .ChooseOriginal(g.items[g.at].clone())
+        c.save_file(ui.FilePanel { name: g.items[g.at].name.clone() }, .Chosen)
+        return
+    }
     let .Some((source, content)) = g.copy_request() else { return }
     let name = g.export_name(content)
     s.save = .Choosing(move source, move content)
     c.save_file(ui.FilePanel { name }, .Chosen)
 }
 fn State.chosen(mut s: State, paths: [str]) {
+    if s.save is .ChooseOriginal(_) {
+        let .ChooseOriginal(item) = std.mem.replace(mut s.save, .Idle) else { return }
+        if !paths.is_empty() { s.save = .Fetch(move item, .Picked(paths[0].clone())) }
+        return
+    }
     if !(s.save is .Choosing(_, _)) { return }
     let .Choosing(source, content) = std.mem.replace(mut s.save, .Idle) else { return }
     if !paths.is_empty() { s.save = .Submit(client.media.Export { source, content, to: .Picked(paths[0].clone()) }) }
 }
 fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let label = match s.save {
-        .Idle | .Choosing(_, _) | .Attached(_, _) => return
+        .Idle | .ChooseOriginal(_) | .Choosing(_, _) | .Attached(_, _) => return
+        .Fetch(_, _) | .Fetching(_, _, _) => "Downloading original…"
         .Prepared(_, _) => "Opening…"
         .Writing(_, r) | .Submit(r) => match r.to {
             .Panel(_, _) => "Preparing local copy…"
@@ -51,7 +88,7 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             let parts = path.replace("\\", "/").split("/")
             if parts.len() > 1 { "Saved ${parts[parts.len() - 1]} in ${parts[parts.len() - 2]}" } else { "Saved $path" }
         }
-        .Failed(_, reason) => reason.clone()
+        .Failed(_, reason) | .Unavailable(_, _, reason) => reason.clone()
     }
     let style = v.style(ui.Style { bg: .Some(p.window_background), border: .Some(p.separator), border_w: 1.0 })
     let box = ui.Box { w: .Fill, h: .Fixed(32.0), justify: .Center, align: .Center, gap: kit.SPACE_S, style }
@@ -59,7 +96,7 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         let short = kit.truncate(mut v, label, p.font(.Body), std.num.max(70.0, v.width() - 440.0), .Middle)
         v.text("message", short, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
         let button = kit.Button { role: .Ghost, size: .Small }
-        if s.save is .Writing(_, _) | .Submit(_) {
+        if s.save is .Writing(_, _) | .Submit(_) | .Fetch(_, _) | .Fetching(_, _, _) {
             kit.progress(mut v, "progress", "Saving", .None, kit.Progress { w: 80.0 }, p)
         }
         if s.save is .Done(_) && v.width() > 500.0 {
@@ -67,8 +104,10 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             kit.button(mut v, "show", open, button, p, .Reveal)
             kit.button(mut v, "copy", "Copy Path", button, p, .CopyPath)
         }
-        if s.save is .Failed(_, _) { kit.button(mut v, "retry", "Try Again", button, p, .RetrySave) }
-        if s.save is .Done(_) | .Failed(_, _) {
+        if s.save is .Failed(_, _) | .Unavailable(_, _, _) {
+            kit.button(mut v, "retry", "Try Again", button, p, .RetrySave)
+        }
+        if s.save is .Done(_) | .Failed(_, _) | .Unavailable(_, _, _) {
             kit.button(mut v, "dismiss", "Dismiss", kit.Button { role: .Ghost, size: .Small }, p, .Dismiss)
         }
     }
@@ -76,6 +115,15 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 
 fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Download | .Panel(_) | .Attach && !s.save.busy() && s.shown is .Some(g) {
+        if g.streaming() {
+            let item = g.items[g.at]
+            let name = item.name.clone()
+            let to: client.media.Destination = if m is .Panel(panel) { .Panel(panel, name.clone()) }
+                else if m is .Attach && g.receiver is .Some(_) { .Attachment(name.clone()) }
+                else if m is .Download { .Downloads(name.clone()) } else { return }
+            s.save = .Fetch(item.clone(), move to)
+            return
+        }
         let .Some((source, content)) = g.copy_request() else { return }
         let name = g.export_name(content)
         let to: client.media.Destination = if m is .Panel(panel) { .Panel(panel, name.clone()) }
@@ -88,6 +136,10 @@ fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         c.copy_text(path.clone())
     } else if m is .Reveal && s.save is .Done(path) {
         s.save = .Submit(client.media.Export { source: path.clone(), content: .Original, to: .Reveal })
+    } else if m is .RetrySave && s.save is .Unavailable(_, _, _) {
+        if move std.mem.replace(mut s.save, .Idle) is .Unavailable(item, to, _) {
+            s.save = .Fetch(move item, move to)
+        }
     } else if m is .RetrySave && s.save is .Failed(_, _) {
         let .Failed(r, _) = std.mem.replace(mut s.save, .Idle) else { return }
         if r.to is .Picked(path) {
