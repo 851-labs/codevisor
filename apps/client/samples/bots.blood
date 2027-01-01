@@ -133,6 +133,33 @@ priv fn sample_answer(
             return .Saved(.Ok(move b))
         }
         .Delete(id) => { records.retain { item => item.id != id }; return .Deleted(.Ok(())) }
-        .Attach(_, _) | .Detach(_, _) => return .Saved(.Err(.Unreachable { reason: "No projects" }))
+        .Projects => return .Projects(.Ok([repository("Design"), repository("Client")]))
+        .Folder(_) | .Clone(_) => return .Created(.Ok(repository("Library")))
+        .Attach(id, project) | .Detach(id, project) => {
+            for b in mut records {
+                if b.id != id { continue }
+                b.projects.retain { x => x.project_id != project }
+                if q is .Attach(_, _) {
+                    b.projects.push(api.BotProject {
+                        project_id: project.clone(), folder_name: project.clone(), branch: "main", path: ""
+                    })
+                }
+                return .Saved(.Ok(b.clone()))
+            }
+            return .Saved(.Err(.Unreachable { reason: "Bot not found" }))
+        }
     }
+}
+
+priv fn repository(name: str) -> api.Project {
+    let location = api.ProjectLocation {
+        id: name.clone(), project_id: name.clone(), server_id: "", folder_path: "", created_at: ""
+        is_git_repository: .Some(true)
+    }
+    api.Project { id: name.clone(), name: name.clone(), created_at: "", locations: [location], origin: .Codevisor }
+}
+pub fn with_repository() -> api.Bot {
+    let b = bot("Pixel", "sunny", "beanie", "specs")
+    b.projects.push(api.BotProject { folder_name: "Design", project_id: "Design", path: "", branch: "main" })
+    b
 }

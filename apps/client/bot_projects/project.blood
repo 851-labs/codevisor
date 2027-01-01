@@ -1,0 +1,94 @@
+namespace client.bot_projects
+
+pub enum Msg {
+    Show(client.workspaces.MachineId, api.Bot), Pick, Add(str), Remove(str), Source, Path(str)
+    Clone, Folder, Sent(core.RequestId), Retry, Close
+}
+enum Task { List, Create(str), Clone(str), Attach(str), Detach(str) }
+struct Page {
+    machine: client.workspaces.MachineId
+    bot: api.Bot
+    choices: Vec<api.Project> = []
+}
+pub enum State {
+    Closed, Ready(Page), Source(Page, str), Queued(Page, Task), Waiting(Page, Task, core.RequestId)
+    Failed(Page, Task, str)
+}
+
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if (s is .Waiting(_, _, _) | .Queued(_, _)) && !(msg is .Sent(_)) { return }
+    let clone_repo = msg is .Clone
+    match move msg {
+        .Show(machine, bot) => s = .Queued(Page { machine, bot }, .List)
+        .Close => s = .Closed
+        .Retry => if s is .Failed(p, task, _) { s = .Queued(p.clone(), task.clone()) }
+        .Pick => if s is .Ready(p) {
+            let menu = ui.Menu.new<Msg>()
+            for project in p.choices {
+                if p.can_add(project) { menu.item(project.name, .Add(project.id.clone())) }
+            }
+            if !menu.is_empty() { menu.line() }
+            menu.item("New Project…", .Source)
+            cmds.pop_up(move menu)
+        }
+        .Source => if s is .Ready(p) { s = .Source(p.clone(), "") }
+        .Path(path) => if s is .Source(p, _) { s = .Source(p.clone(), move path) }
+        .Clone | .Folder => if s is .Source(p, input) && !std.text.trim(input).is_empty() {
+            let path = std.text.trim(input)
+            let task: Task = if clone_repo { .Clone(path) } else { .Create(path) }
+            s = .Queued(p.clone(), move task)
+        }
+        .Add(id) => if s is .Ready(p) && p.choices.any({ x => x.id == id && p.can_add(x) }) {
+            s = .Queued(p.clone(), .Attach(move id))
+        }
+        .Remove(id) => if s is .Ready(p) && p.bot.projects.any({ x => x.project_id == id }) {
+            s = .Queued(p.clone(), .Detach(move id))
+        }
+        .Sent(id) => if s is .Queued(p, task) { s = .Waiting(p.clone(), task.clone(), id) }
+    }
+}
+fn Page.can_add(p: Page, project: api.Project) -> bool {
+    if (project.is_bot ?? false) || (project.is_scratch ?? false) { return false }
+    if p.bot.projects.any({ item => item.project_id == project.id }) { return false }
+    return project.locations.any({ x => x.server_id == p.bot.server_id && (x.is_git_repository ?? false) })
+}
+pub fn State.ask(s: State) -> Option<Msg> needs { client.workspaces.Bots } {
+    let .Queued(p, task) = s else { return .None }
+    let q: client.workspaces.BotRequest = match task {
+        .List => .Projects
+        .Create(path) => .Folder(path.clone())
+        .Clone(url) => .Clone(url.clone())
+        .Attach(id) => .Attach(p.bot.id.clone(), id.clone())
+        .Detach(id) => .Detach(p.bot.id.clone(), id.clone())
+    }
+    .Some(.Sent(client.workspaces.Bots.ask(p.machine, q)))
+}
+pub fn State.answer(
+    mut s: State, e: client.workspaces.BotEvent
+) -> Option<(client.workspaces.MachineId, api.Bot)> {
+    let .Waiting(p, task, id) = s else { return .None }
+    if e.id != id { return .None }
+    let page = p.clone()
+    match e.answer {
+        .Projects(.Ok(all)) => { page.choices = all.clone(); s = .Ready(move page) }
+        .Created(.Ok(x)) => {
+            if page.can_add(x) {
+                page.choices.push(x.clone())
+                s = .Queued(move page, .Attach(x.id.clone()))
+            } else {
+                s = .Failed(move page, .List, "This folder needs a Git repository on the bot’s machine.")
+            }
+        }
+        .Saved(.Ok(b)) => {
+            let machine = page.machine.clone()
+            page.bot = b.clone()
+            s = .Ready(move page)
+            return .Some((machine, b.clone()))
+        }
+        .Saved(.Err(error)) | .Projects(.Err(error)) | .Created(.Err(error)) => {
+            s = .Failed(move page, task.clone(), error.message())
+        }
+        .Listed(_) | .Sections(_) | .Deleted(_) | .Options(_) | .Models(_) => {}
+    }
+    .None
+}

@@ -14,6 +14,12 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
 }
 pub fn State.page(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.groups.draw(p, mut v) { return }
+    if !(s.projects is .Closed) {
+        v.scope("projects", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
+            s.projects.draw(p, mut v)
+        }
+        return
+    }
     if !(s.editor is .Closed) { s.draw_editor(known, p, mut v); return }
     if s.selected is .Some(key) && s.find(key) is .Some(b) {
         let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
@@ -26,6 +32,11 @@ pub fn State.page(s: State, known: client.workspaces.Snapshot, p: kit.Palette, m
             let about = b.about ?? b.harness_id
             v.text("about", about, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
             v.row("actions", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+                if !b.is_archived && s.index.lookup(key) is .Some(place) {
+                    let id = s.directories[place.0].machine.clone()
+                    let show = Msg.Project(.Show(id, b.to_owned()))
+                    kit.button(mut v, "projects", "Projects", kit.Button {}, p, move show)
+                }
                 let archive: Action = if b.is_archived { .Restore } else { .Archive }
                 for action in [Action.Edit, .Fork, archive, .Delete] {
                     kit.button(mut v, action.title(), action.title(), kit.Button {}, p, .Editor(.Begin(action)))

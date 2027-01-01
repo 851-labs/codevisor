@@ -5,6 +5,7 @@ namespace client.workspaces
 }
 pub struct BotModel { pub harness: str, pub option: str, pub value: str, pub title: str }
 pub enum BotRequest {
+    Projects, Folder(str), Clone(str)
     Sections, Put(Vec<api.SyncEntry>)
     Models
     List
@@ -17,6 +18,7 @@ pub enum BotRequest {
     Detach(str, str)
 }
 pub enum BotAnswer {
+    Projects(Result<Vec<api.Project>, api.Failure>), Created(Result<api.Project, api.Failure>)
     Sections(Result<api.SyncDocument, api.Failure>)
     Models(Result<Vec<BotModel>, api.Failure>)
     Listed(Result<Vec<api.Bot>, api.Failure>)

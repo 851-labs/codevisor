@@ -1,0 +1,67 @@
+namespace client.bot_projects
+
+pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
+    v.col("projects", box) { mut v =>
+        let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
+        v.text("title", "Bot Projects", v.style(ui.Style { font, color: .Some(p.label) }))
+        match s {
+            .Closed => return
+            .Source(_, text) => {
+                kit.text_field(mut v, "path", "Folder or Git URL", text,
+                    kit.TextField { w: 320.0, prompt: "Folder on this machine or Git URL" }, p) { move t =>
+                    .Path(move t)
+                }
+                let state = kit.ControlState { is_enabled: !std.text.trim(text).is_empty() }
+                kit.button(mut v, "folder", "Use Folder", kit.Button { state }, p, .Folder)
+                kit.button(mut v, "clone", "Clone Repository", kit.Button { state }, p, .Clone)
+            }
+            .Ready(page) => {
+                page.rows(.None, p, mut v)
+                if page.choices.is_empty() { note(mut v, "No projects on this machine", p) }
+                else if !page.choices.any({ x => page.can_add(x) }) {
+                    note(mut v, "No other Git repositories on this machine", p)
+                }
+                kit.button(mut v, "add", "Add Project", kit.Button { role: .Primary }, p, .Pick)
+            }
+            .Queued(page, task) | .Waiting(page, task, _) => {
+                page.rows(.Some(task.clone()), p, mut v)
+                let progress = match task {
+                    .List => "Loading projects…", .Create(_) => "Opening folder…", .Clone(_) => "Cloning repository…"
+                    .Attach(_) => "Attaching project…", .Detach(_) => "Removing project…"
+                }
+                note(mut v, progress, p)
+                return
+            }
+            .Failed(page, _, why) => {
+                page.rows(.None, p, mut v)
+                note(mut v, why, p)
+                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
+            }
+        }
+        v.key(.Escape, ui.Mods {}, .Close)
+        kit.button(mut v, "done", "Done", kit.Button { role: .Ghost }, p, .Close)
+    }
+}
+priv fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
+    v.text(text, text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+}
+
+priv fn Page.rows(page: Page, pending: Option<Task>, p: kit.Palette, mut v: ui.View<Msg>) {
+    let state = kit.ControlState { is_enabled: pending is .None }
+    let rows = page.bot.projects.clone()
+    if pending is .Some(.Detach(id)) { rows.retain { x => x.project_id != id } }
+    if pending is .Some(.Attach(id)) {
+        for project in page.choices {
+            if project.id != id { continue }
+            rows.push(api.BotProject {
+                project_id: id.clone(), folder_name: project.name.clone(), path: "", branch: ""
+            })
+        }
+    }
+    if rows.is_empty() && !(pending is .Some(.List)) { note(mut v, "No projects attached", p) }
+    for x in rows {
+        kit.button(mut v, x.project_id, "Remove ${x.folder_name}", kit.Button { state }, p,
+            .Remove(x.project_id.clone()))
+    }
+}
