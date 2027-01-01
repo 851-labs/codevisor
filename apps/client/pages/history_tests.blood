@@ -1,0 +1,83 @@
+namespace client.pages
+
+priv fn example() -> client.workspaces.Workspace {
+    let chat = client.workspaces.ChatId { text: "side" }
+    client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "one" }, title: "Discussion"
+                content: .Chat { id: chat, attention: .None }
+            }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "two" }, title: "Changes", content: .Changes
+            }
+        ]
+    }
+}
+
+test "acknowledging the pane close does not remove a live chat from Reopen" {
+    let w = example()
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.run(.Close, mut c)
+    let _ = w.tabs.remove(0) catch { std.NotFound => return assert false }
+    s.reconcile(w, 0)
+    s.observe_sessions(w.machine, .Live, [])
+    assert s.allows(.Reopen)
+    let _ = s.run(.Reopen, mut c)
+    assert s.selected_id() != "one" && s.title() == "Discussion" && s.tabs.len() == 2
+}
+
+test "Reopen skips archived chats, vanished sessions and children of vanished agents" {
+    let w = example()
+    let c = ui.Cmds.new<Msg>()
+    let chat = api.SessionSummary {
+        id: "SIDE", title: "Discussion", project_id: "", server_id: "", harness_id: "", origin: .Codevisor
+        created_at: ""
+    }
+    let s = State.new(w)
+    let _ = s.run(.Close, mut c)
+    s.observe_sessions(w.machine, .Baseline, [chat.clone()])
+    assert s.allows(.Reopen)
+    s.observe_sessions(w.machine, .Baseline, [])
+    assert !s.allows(.Reopen)
+    let archived = State.new(w)
+    let _ = archived.run(.Close, mut c)
+    chat.is_archived = .Some(true)
+    archived.observe_sessions(w.machine, .Live, [chat.clone()])
+    assert !archived.allows(.Reopen)
+    let host = client.workspaces.MachineId { text: "other" }
+    w.tabs[0].parent = .Created { chat: client.workspaces.ChatId { text: "parent" }, machine: host.clone() }
+    let child = State.new(w)
+    let _ = child.run(.Close, mut c)
+    child.observe_sessions(host, .Live, [])
+    assert child.allows(.Reopen)
+    child.observe_sessions(host, .Baseline, [])
+    assert !child.allows(.Reopen)
+}
+
+test "the reopened terminal keeps its stream address and resource after the server forgets the pane" {
+    let w = example()
+    w.tabs[0].content = .Terminal
+    w.tabs[0].resource = .Some("saved-shell")
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let original = s.tabs[0].panes.focused()
+    let _ = s.run(.Close, mut c)
+    let _ = w.tabs.remove(0) catch { std.NotFound => return assert false }
+    s.reconcile(w, 0)
+    let _ = s.run(.Reopen, mut c)
+    let leaf = s.tabs[s.selected].leaves[0]
+    assert s.selected_id() != "one" && leaf.address == .Some(("one", original))
+    assert leaf.terminal_resource == .Some("saved-shell")
+    let target = client.workspaces.Target {
+        machine: s.machine.clone(), workspace: s.id.clone(), tab: "one", pane: original.n
+    }
+    let events: Vec<client.contents.PaneEvent> = [
+        .Terminal(.Stream { target, session: "demo", update: .Batch(1, "output") })
+    ]
+    let replies = s.deliver(mut events)
+    assert replies.len() == 1 && events.is_empty()
+}

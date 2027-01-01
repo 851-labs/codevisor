@@ -48,12 +48,6 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
     s.remote = w.tabs.clone()
     s.sort_shared()
     s.selected = s.index_of(old) ?? std.num.min(s.selected, s.tabs.len() - 1)
-    s.recent.retain { one =>
-        if one.descriptor is .Chat { id, .. } {
-            return w.tabs.any({ t => t.content is .Chat { id: chat, .. } && chat == id })
-        }
-        true
-    }
     s.refresh_strip()
 }
 
@@ -70,6 +64,7 @@ struct Removal { id: str, index: u64, progress: Progress }
 fn Tab.remote(item: client.workspaces.Tab) -> Tab {
     let tab = Tab.new(item.id, item.title, item.content)
     tab.leaves[0].origin = .Shared(item.id.text.clone())
+    if item.content is .Terminal { tab.leaves[0].terminal_resource = item.resource.clone() }
     tab
 }
 priv fn Origin.matches(o: Origin, key: str) -> bool {
@@ -123,11 +118,13 @@ pub fn State.publish(s: State) -> Option<Msg> needs { client.pane_sync.Panes } {
             let tab = s.tabs[i]
             let leaf = tab.leaves[j]
             let pane = if leaf.origin is .Retry(id) { id.clone() } else { client.pane_sync.Panes.new_id() }
+            let (tab_id, pane_id) = leaf.address.clone() ?? (tab.id.text.clone(), leaf.pane)
+            let key = leaf.terminal_resource.clone() ?? "${s.id.text}:$tab_id:${pane_id.n}"
             let change = client.pane_sync.Change {
                 workspace: s.id.clone(), pane: pane.clone()
                 write: .Open {
                     title: leaf.title.clone(), content: leaf.descriptor.clone()
-                    resource: "${s.id.text}:${tab.id.text}:${leaf.pane.n}"
+                    resource: key
                 }
             }
             let request = client.pane_sync.Panes.submit(s.machine, change)
@@ -169,11 +166,17 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
         let r = s.removals.remove(i) catch { std.NotFound => return }
         if s.remote.find_index({ t => t.id.text == r.id }) is .Some(k) && s.locate(r.id) is .None {
             let at = std.num.min(s.tabs.len(), r.index)
-            s.recent.retain { e => !e.source.matches(r.id) }
             let tab = Tab.remote(s.remote[k])
             if s.index_of(tab.id.text) is .Some(_) {
                 s.opened += 1
                 tab.id.text = "new-${s.opened}"
+            }
+            if s.recent.find_index({ e => e.source.matches(r.id) }) is .Some(j) {
+                let entry = s.recent.remove(j) catch { std.NotFound => return }
+                if entry.descriptor == tab.leaves[0].descriptor || entry.descriptor is .Chat { id, .. }
+                    && tab.leaves[0].descriptor is .Chat { id: other, .. } && other == id {
+                    s.restore_content(move entry.kept, entry.address, mut tab, mut cmds)
+                }
             }
             kit.reorder.insert_item(mut s.tabs, at, tab)
             if at <= s.selected { s.selected += 1 }

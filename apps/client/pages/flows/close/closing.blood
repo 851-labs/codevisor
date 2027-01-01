@@ -30,7 +30,8 @@ fn State.close(mut s: State, target: Close, confirmed: bool, mut cmds: ui.Cmds<M
         let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return .None
         if !s.tabs[i].panes.change(cmds.now(), { mut tree => tree.close(pane) }) { return .None }
         let leaf = s.tabs[i].leaves.remove(j) catch { std.NotFound => return .None }
-        s.record(i, move leaf)
+        let from = s.tabs[i].id.text.clone()
+        s.record(i, from, move leaf)
         if active && focused { s.enter(mut cmds) }
     }
     .None
@@ -76,7 +77,7 @@ fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
     menu.enabled(s.tabs.len() == 1 || s.strip[i].can_close)
     if !s.recent.is_empty() {
         let last = s.recent[s.recent.len() - 1]
-        let label = if last.descriptor is .Terminal { "Open New Terminal" } else { "Reopen ${last.title}" }
+        let label = if last.descriptor is .Terminal { "Reopen Terminal" } else { "Reopen ${last.title}" }
         menu.item(label, .Reopen)
     }
     cmds.context_menu(move menu)

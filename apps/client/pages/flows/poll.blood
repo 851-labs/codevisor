@@ -15,8 +15,8 @@ priv fn Leaf.poll(
     l: Leaf, space: client.workspaces.Workspace, tab: str, visible: bool, mut out: Vec<Msg>
 ) needs { Services } {
     let reply = match l.address {
-        .Some((key, pane)) => l.content.ask(space, key, pane.n, visible)
-        .None => l.content.ask(space, tab, l.pane.n, visible)
+        .Some((key, pane)) => l.content.ask(space, key, pane.n, visible, l.terminal_resource)
+        .None => l.content.ask(space, tab, l.pane.n, visible, l.terminal_resource)
     }
     if move reply is .Some(m) {
         out.push(.Content { tab: tab.clone(), pane: l.pane, msg: move m })

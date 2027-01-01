@@ -1,0 +1,21 @@
+namespace client.window
+
+test "reopening a side chat brings back its unsent message" {
+    let known = client.samples.snapshot()
+    let w = known.workspaces.find_index({ one => one.id.text == client.samples.WITH_TABS }) ?? return assert false
+    known.workspaces[w].main_chat = .None
+    let d = open_window(1280.0, known)
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    d.click("Message")
+    d.type_text("Save this draft")
+    rest(mut d)
+    assert d.shows("Send")
+    press(mut d, .Close)
+    rest(mut d)
+    assert !d.shows("Message")
+    let id = client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }
+    d.send_msg(.Page(id, .Reopen))
+    rest(mut d)
+    assert d.shows("Message") && d.shows("Send")
+}

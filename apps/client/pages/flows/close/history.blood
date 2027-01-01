@@ -1,0 +1,126 @@
+namespace client.pages
+
+/// Keep the draft and terminal screen without drawing or polling either controller.
+/// Editors use the document cache so opening a path directly also restores its undo stack.
+fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
+    s.remove_shared(index, leaf)
+    if leaf.descriptor is .Empty { return }
+    if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }
+    let parent = client.workspaces.Parent.Root
+    if leaf.descriptor is .Chat { id, .. } {
+        for t in s.remote {
+            if t.content is .Chat { id: other, .. } && id == other { parent = t.parent.clone(); break }
+        }
+    }
+    let kept = if leaf.content is .Shell(_) | .Chat(_) {
+        Kept.Controller(move leaf.content, move leaf.terminal_resource)
+    } else {
+        s.remember(move leaf.content)
+        Kept.Descriptor
+    }
+    s.recent.push(Recent {
+        source: move leaf.origin, index, title: move leaf.title, descriptor: move leaf.descriptor, parent
+        kept, from: from.clone(), address: leaf.address.clone() ?? (from.clone(), leaf.pane)
+    })
+}
+fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let entry = s.recent.pop() catch { std.NotFound => return }
+    if entry.descriptor is .File { path } && s.tabs.any({ t =>
+        t.leaves.any({ l => l.content.file() is .Some(name) && name == path })
+    }) {
+        s.open_file(path, true)
+        s.enter(mut cmds)
+        return
+    }
+    if entry.descriptor is .Chat { id, .. } && s.locate_chat(id).is_some() {
+        let target = api.ClientNavigationRequestDestination { kind: .Chat, id: id.text.clone() }
+        let _ = s.navigate(target, mut cmds)
+        return
+    }
+    s.opened += 1
+    let id = client.workspaces.TabId { text: "new-${s.opened}" }
+    let tab = Tab.new(id, entry.title, entry.descriptor)
+    s.restore_content(move entry.kept, entry.address, mut tab, mut cmds)
+    s.selected = if s.index_of(entry.from) is .Some(i) { i + 1 } else { std.num.min(entry.index, s.tabs.len()) }
+    kit.reorder.insert_item(mut s.tabs, s.selected, move tab)
+    s.refresh_strip()
+    s.enter(mut cmds)
+}
+
+fn State.restore_content(
+    mut s: State, move kept: Kept, address: (str, kit.dock.PaneId), mut tab: Tab, mut cmds: ui.Cmds<Msg>
+) {
+    if move kept is .Controller(part, resource) {
+        if part is .Shell(_) {
+            tab.leaves[0].address = .Some(address.clone())
+            tab.leaves[0].terminal_resource = move resource
+        }
+        if tab.leaves[0].descriptor is .Chat { id, .. } {
+            // The chat can have been evicted while closed. Ask for the current transcript on next display.
+            let reset = client.contents.Msg.event(.Chat(client.chats.ChatEvent {
+                chat: id.clone(), changes: [.Closed]
+            }))
+            let _ = cmds.scope({ (move m: client.contents.Msg) -> Msg => .Content {
+                tab: tab.id.text.clone(), pane: tab.leaves[0].pane, msg: move m
+            } }) { mut c => part.on(move reset, mut c) }
+        }
+        tab.leaves[0].content = move part
+    } else if tab.leaves[0].descriptor is .File { path }
+        && s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
+        tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
+    }
+}
+
+fn State.waiting_history(s: State, e: client.contents.PaneEvent) -> Option<u64> {
+    if e is .Chat(_) { return .None }
+    let id = s.id
+    s.recent.find_index { r =>
+        if e is .Terminal(.Stream { target, .. }) {
+            if target.workspace != id || target.tab != r.address.0 || target.pane != r.address.1.n { return false }
+        }
+        r.kept is .Controller(part, _) && part.accepts(e)
+    }
+}
+
+fn State.closed_answer(mut s: State, move e: client.contents.PaneEvent, mut cmds: ui.Cmds<Msg>) {
+    let i = s.waiting_history(e) ?? return
+    let .Controller(part, resource) = move std.mem.replace(mut s.recent[i].kept, .Descriptor) else { return }
+    // A missed batch calls for one replay on return. Do not parse output for a closed terminal.
+    if e is .Terminal(.Stream { update: .Batch(_, _) | .Reset(_, _) | .Replay(_, _), .. }) {
+        part.recover(.Missed)
+        s.recent[i].kept = .Controller(move part, move resource)
+        return
+    }
+    let (tab, pane) = s.recent[i].address.clone()
+    let _ = cmds.scope({ (move m: client.contents.Msg) -> Msg => .Content {
+        tab: tab.clone(), pane, msg: move m
+    } }) { mut c => part.on(client.contents.Msg.event(move e), mut c) }
+    s.recent[i].kept = .Controller(move part, move resource)
+}
+
+/// A pane disappearing is the expected acknowledgement of Close. Only session news can
+/// say whether its chat or the agent that owns it disappeared.
+pub fn State.observe_sessions(
+    mut s: State, machine: client.workspaces.MachineId, origin: client.workspaces.SessionOrigin,
+    sessions: Vec<api.SessionSummary>
+) {
+    if s.recent.is_empty() { return }
+    let own = s.machine == machine
+    s.recent.retain { one =>
+        if !(one.descriptor is .Chat { .. }) { return true }
+        if own && one.descriptor is .Chat { id, .. } && !available(id, origin, sessions) { return false }
+        if one.parent is .Created { chat, machine: host } && host == machine {
+            return available(chat, origin, sessions)
+        }
+        true
+    }
+}
+priv fn available(chat: client.workspaces.ChatId, origin: client.workspaces.SessionOrigin,
+    sessions: Vec<api.SessionSummary>) -> bool {
+    for row in sessions {
+        if std.text.lower(row.id) == chat.text {
+            return !(row.is_archived ?? false) && row.archived_at is .None && !(row.is_detached ?? false)
+        }
+    }
+    origin is .Live
+}

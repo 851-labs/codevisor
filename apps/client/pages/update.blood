@@ -26,6 +26,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Unread(chat) => return .Some(.Unread(client.workspaces.WorkspaceChange {
             workspace: s.id.clone(), machine: s.machine.clone(), edit: .Unread(move chat)
         }))
+        .ClosedAnswer(e) => { s.closed_answer(move e, mut cmds); return .None }
         .FloatFocused => {
             let id = s.selected_id().to_owned()
             let pane = s.tabs[s.selected].panes.focused()
@@ -171,7 +172,7 @@ fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
     let focus = tab.focused_leaf()
     let last = tab.leaves.len() - 1
     tab.leaves.swap(focus, last)
-    for leaf in move tab.leaves { s.record(i, move leaf) }
+    for leaf in move tab.leaves { s.record(i, tab.id.text, move leaf) }
     if s.selected > i || s.selected == s.tabs.len() { s.selected -= 1 }
     .None
 }
@@ -258,6 +259,12 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
             }
         }
     }
+    if !s.recent.is_empty() {
+        while events.find_index({ e => s.waiting_history(e).is_some() }) is .Some(i) {
+            let e = events.remove(i) catch { std.NotFound => break }
+            out.push(.ClosedAnswer(move e))
+        }
+    }
     out
 }
 
@@ -301,39 +308,16 @@ priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmd
 }
 
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    for r in mut s.recent {
+        if !(r.descriptor is .Terminal) { continue }
+        if move std.mem.replace(mut r.kept, .Descriptor) is .Controller(part, resource) {
+            part.recover(why)
+            r.kept = .Controller(move part, move resource)
+        }
+    }
     for tab in mut s.tabs {
         for leaf in mut tab.leaves { leaf.content.recover(why) }
     }
-}
-
-/// History stores descriptors. Only documents retain live state, including edits and undo.
-fn State.record(mut s: State, index: u64, move leaf: Leaf) {
-    s.remove_shared(index, leaf)
-    if leaf.descriptor is .Empty { return }
-    if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }
-    s.recent.push(Recent { source: move leaf.origin, index, title: move leaf.title, descriptor: move leaf.descriptor })
-    s.remember(move leaf.content)
-}
-priv fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    let entry = s.recent.pop() catch { std.NotFound => return }
-    if entry.descriptor is .File { path } && s.tabs.any({ t =>
-        t.leaves.any({ l => l.content.file() is .Some(name) && name == path })
-    }) {
-        s.open_file(path, true)
-        s.enter(mut cmds)
-        return
-    }
-    s.opened += 1
-    let id = client.workspaces.TabId { text: "new-${s.opened}" }
-    let tab = Tab.new(id, entry.title, entry.descriptor)
-    if entry.descriptor is .File { path }
-        && s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
-        tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
-    }
-    s.selected = std.num.min(entry.index, s.tabs.len())
-    kit.reorder.insert_item(mut s.tabs, s.selected, move tab)
-    s.refresh_strip()
-    s.enter(mut cmds)
 }
 
 /// Address a newly created chat by its server ID even if the person has already changed tabs.
