@@ -37,7 +37,7 @@ The table includes planned captures. Run `./b compare --list` for available name
 | File previews                                | `pane-image`, `pane-video`                                                    | Files                                  |
 | Split headers                                | `pane-two`, `pane-three`                                                      | Panes                                  |
 | Screen sharing and diagnostics               | `sharing-viewer`, `sharing-details`                                           | Screen sharing                         |
-| Simulator and device picker                  | `simulator-device`, `simulator-picker`                                        | Simulators                             |
+| Simulator and device picker                  | `simulator-device`, `simulator-picker`, `simulator-settings`                  | Simulators                             |
 | Allow Computer Use                           | `computer-use`                                                                | Setup                                  |
 | Completed and working chats                  | `chat-done`, `chat-working`                                                   | Transcript                             |
 | Error and multiple-choice question           | `chat-failed`, `chat-question`                                                | Errors, composer                       |

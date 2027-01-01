@@ -69,6 +69,26 @@ export function paneAnswer(url) {
   switch (url.pathname) {
     case "/v1/simulators":
       return simulatorList
+    case "/v1/simulators/settings":
+      if (!simulatorList.devices.some((device) => device.udid === params.get("udid")))
+        return undefined
+      return {
+        appearance: "light",
+        liquidGlass: 0.35,
+        colorFilter: "none",
+        contentSize: "large",
+        increaseContrast: false,
+        reduceMotion: false,
+        showBorders: false,
+        reduceTransparency: false,
+        voiceOver: false,
+        location: "none",
+        volume: 60,
+        audioOutput: "system",
+        audioInput: "system",
+        audioOutputs: [{ uid: "speakers", name: "Speakers" }],
+        audioInputs: [{ uid: "mic", name: "Microphone" }]
+      }
     case "/v1/simulators/device-type": {
       const type = deviceTypes.find(
         (candidate) => candidate.identifier === params.get("identifier")
@@ -155,4 +175,27 @@ export const simulatorList = {
   })),
   deviceTypes,
   runtimes: [{ ...runtime, deviceTypeIdentifiers: deviceTypes.map((type) => type.identifier) }]
+}
+
+export const simulatorTours = {
+  simulator: {
+    device: "simulator",
+    shots: {
+      "simulator-device": [["await", "Simulator, iPhone 17"]],
+      "simulator-picker": [
+        ["press", "Simulator, iPhone 17"],
+        ["await", "iPad Air"]
+      ]
+    }
+  },
+  "simulator-settings": {
+    device: "simulator",
+    shots: {
+      "simulator-settings": [
+        ["await", "Device Settings"],
+        ["press", "Device Settings"],
+        ["await", "Reduce Motion"]
+      ]
+    }
+  }
 }

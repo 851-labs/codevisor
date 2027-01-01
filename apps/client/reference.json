@@ -1,4 +1,7 @@
 {
+  "simulator-device": ["key enter"],
+  "simulator-picker": ["key enter", "press Choose Simulator"],
+  "simulator-settings": ["key enter", "press Device Settings…"],
   "new-chat": [],
   "chat-done": ["press Add skin tones to the picker, unread", "move 620 110"],
   "chat-working": ["press Cache prompt prefixes between runs, working", "move 620 110"],

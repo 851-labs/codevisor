@@ -101,7 +101,17 @@ async function compareAll(look) {
 function drawn(name, look, { width, height }) {
   const client = `compare-${process.pid}`
   const file = join(output, `${name}-${look}-client.png`)
-  drive("start", "--name", client, "--samples", `--${look}`, "--size", `${width}x${height}`)
+  const pane = name.startsWith("simulator-") ? ["--simulator"] : []
+  drive(
+    "start",
+    "--name",
+    client,
+    "--samples",
+    ...pane,
+    `--${look}`,
+    "--size",
+    `${width}x${height}`
+  )
   try {
     if (steps[name].length > 0) drive("do", "--name", client, ...steps[name])
     drive("shot", file, "--name", client)

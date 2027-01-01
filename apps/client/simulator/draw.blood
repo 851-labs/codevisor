@@ -142,7 +142,7 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
 /// The kit positions popovers in window coordinates, outside a split pane’s clip.
 pub fn State.draw_picker(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.picker.is_open() {
-        let look = kit.ComboMenuStyle { prompt: "Search simulators", max_w: 480.0 }
+        let look = kit.ComboMenuStyle { prompt: "Search simulators", min_w: 280.0, max_w: 480.0 }
         kit.combo_menu(mut v, "devices", s.picker, s.menu, look, p) { move m => .Switch(move m) }
     }
 }

@@ -7,15 +7,15 @@
 
 ## Left
 
-A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Linux samples show grouped settings and retain disconnected audio routes. Opening the searchable device menu keeps the current device selected until another is chosen.
+A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Run `./b compare simulator-device simulator-picker simulator-settings` once they are published. Linux samples show grouped settings and retain disconnected audio routes. Opening the searchable device menu keeps the current device selected until another is chosen.
 
 - [ ] (S) Check that Simulator appears in a new tab or split on a supported Mac and stays hidden on other machines. waits for client-mac-2
 - [ ] (S) Find a device by name, model or OS in the same family order as Swift, see which are running and switch from the current device’s menu without losing my selection. waits for client-mac-2
 - [ ] (S) Reopen a workspace on the same device, or return to the picker if it was removed. Keep my previous choice if the server refuses a switch. waits for client-mac-2
-- [ ] (M) Tap, drag, swipe from an edge, pinch with Option and type with the US keyboard on the selected iPhone or iPad. Check that the picture keeps up. waits for client-mac-2
-- [ ] (M) Rotate either way with the buttons or ⌘← and ⌘→. Check that taps and edge swipes still land where I point, even when the picture was still. waits for client-mac-2
+- [ ] (M) Drag, swipe from an edge and pinch with Option on iPhone. Check tapping, typing, dragging and pinching on iPad. waits for client-mac-2
+- [ ] (M) Use both rotation shortcuts and check that edge swipes and taps still land correctly after a turn on an idle screen. waits for client-mac-2
 - [ ] (S) Use ⇧⌘H for Home and ⌘K for the software keyboard only while a running simulator has focus. Get my editor, command palette and Save shortcuts back when I leave. waits for client-mac-2
-- [ ] (S) Save the selected device’s picture as a PNG with the camera or ⌘S, or cancel the save panel without creating a file. waits for client-mac-2
+- [ ] (S) Check both the camera and ⌘S, then cancel the save panel without creating a file. waits for client-mac-2
 - [ ] (M) Start, shut down or restart a device, see progress and get a fresh picture when it is ready. Notice power changes made elsewhere. waits for client-mac-2
 - [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac-2
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
@@ -31,7 +31,7 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (S) See only supported settings. After a refused change, see the Mac’s current value and retry without losing other edits. waits for client-mac-2
 - [ ] (S) Cancel deletion safely or confirm that deleting a disposable simulator removes its apps and data, then see the updated list. waits for client-mac-2
 - [ ] (S) Drive Apple TV with Back, TV, ⇧⌘H and Play/Pause, without phone keyboard or rotation commands. waits for client-mac-2
-- [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-mac-2
+- [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-desktops to handle crown input in the native host, then client-mac-2
 - [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face. waits for client-mac-2 to capture a folding simulator and its display changes
 - [ ] (L) View a simulator on a Mac running Blood without needing the Swift app open. waits for client-desktops
 
