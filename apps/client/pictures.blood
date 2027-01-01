@@ -4,7 +4,7 @@ namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Bots, BotEditor, BotMascot, BotProjects
-    NewChat, Chat, Links, Tools
+    NewChat, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
     Files, Editor, Review
@@ -24,6 +24,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
         .Skills => "settings-skills", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
+        .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full"
         .NewChat => "new-chat", .Chat => "chat", .Links => "chat-links"
         .CloseWindow => "close-window"
         .Floating => "floating"
@@ -76,6 +77,17 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Floating => [
             open, .Run("pane.split-right"), .Page(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() }, .FloatFocused)
         ]
+        .SandboxClone | .SandboxFull => {
+            let id = core.RequestId.new(100)
+            let profiles = api.SandboxProfilesResponse { profiles: samples.orchard_profiles() }
+            let event = projects.Event { id, answer: .Profiles(.Ok(move profiles)) }
+            let text = ui.AreaMsg { act: .Insert { text: "Check emoji search" } }
+            let profile = if p is .SandboxFull { "full" } else { "clone" }
+            [
+                .Draft(.Profiles(id)), .Draft(.Event(move event)), .Draft(.Machine(.List(.Pick(profile))))
+                .Draft(.Compose(.Edit(move text))), .Draft(.Compose(.SendPressed))
+            ]
+        }
         .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }

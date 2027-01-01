@@ -3,19 +3,20 @@ namespace client.samples
 
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
-    Search, Browser, Projects, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
+    Search, Browser, Projects, Sandboxes, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
+    Terminals, Chats,
     Models, Bodies, Panes, Control, Uploads, Desktops
     Plugins, Skills, Preferences, Computer, Notifications
 }
 
-priv fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {
+fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {
     client.workspaces.Tab {
         id: client.workspaces.TabId { text: id.clone() }, title: title.clone(), content: .Chat {
             id: client.workspaces.ChatId { text: id.clone() }, attention: attention.clone()
         }
     }
 }
-priv fn workspace(
+fn workspace(
     machine: str, project: str, title: str, attention: client.workspaces.Attention
 ) -> client.workspaces.Workspace {
     let id = std.text.lower(title).replace(" ", "-")
@@ -27,7 +28,7 @@ priv fn workspace(
         machine: client.workspaces.MachineId { text: machine.clone() }, project: project.clone()
     }
 }
-priv fn machine(
+fn machine(
     id: str, name: str, kind: client.workspaces.MachineKind, reach: client.workspaces.Reach
 ) -> client.workspaces.Machine {
     client.workspaces.Machine {
@@ -124,9 +125,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
-                .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: [api.SandboxProfile {
-                    id: "linux", name: "Linux", provider: .AppleContainer, values: Map.new(), created_at: ""
-                }] }))
+                .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: orchard_profiles() }))
                 .Sandbox(body) => .Sandbox(.Ok(api.Sandbox {
                     id: "sandbox", name: "Linux", provider: .AppleContainer, project_id: body.project_id.clone()
                     state: .Creating, created_at: ""

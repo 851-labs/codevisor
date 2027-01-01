@@ -6,7 +6,7 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 pub bundle News = {
     client.control.Control
     client.desktops.Desktops
-    client.projects.Projects
+    client.projects.Projects, client.sandboxes.Sandboxes
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
@@ -65,6 +65,8 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     // A synchronous first echo belongs to the page promoted by Sent on the next turn.
     let visible = s.side is .Code && s.shown is .NewChat
+    let channel = s.chosen.preferences.text(.UpdateChannel)
+    if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) { out.push(.Draft(move m)) }
     if move s.draft.models(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     else if move s.draft.ask_upload(s.known) is .Some(m) { out.push(.Draft(move m)) }
     else if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
