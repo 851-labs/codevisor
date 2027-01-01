@@ -44,6 +44,7 @@ fn open_feed(drafts: Vec<client.drafts.Draft> = []) -> kit.testing.TestWindow<Re
     d.page.state.restore_drafts(drafts)
     d.page.state.set_machines([machine("laptop", .Online(.Relay)), machine("studio", .Online(.Relay))], 0)
     d.page.state.open(0)
+    d.send_msg(.Attended(true))
     hear(mut d)
     d.advance_ms(300)
     assert d.tab_to("Posts")

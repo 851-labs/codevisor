@@ -13,6 +13,10 @@ struct Watched {
 /// Looks at what a window shows after each of its turns, and gives what has become read.
 pub fn State.look(mut s: State, id: WindowId, has_keyboard: bool) -> Vec<Msg> {
     let out: Vec<Msg> = []
+    if id is .Main && s.shows_feed() {
+        let is_there = has_keyboard && !s.launch.covered() && s.controls_workspace()
+        if s.feed.is_attended() != is_there { out.push(.Feed(.Attended(is_there))) }
+    }
     if !has_keyboard {
         if s.windows.reading.window == id { s.windows.reading.chats.clear() }
         return out

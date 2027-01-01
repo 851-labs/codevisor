@@ -35,6 +35,7 @@ test "nothing is new or asked before the account says what was read" {
         assert d.page.state.timeline.newest_ms() == 0 && d.page.state.unread_count() == 0
         // On a page that shows already, nothing counts as read before that either.
         d.page.state.open(0)
+        d.send_msg(.Attended(true))
         d.page.state.share_read(mut choices, 0)
         assert choices.get(LAST_SEEN) is .None
         answer(mut choices, api.SyncDocument { namespace_: "client-preferences", entries: [] })
@@ -58,6 +59,7 @@ test "after a restart only what came since is new, and reading it tells the othe
         d.page.state.share_read(mut choices, 0)
         assert !choices.pending()
         d.page.state.open(0)
+        d.send_msg(.Attended(true))
         d.page.state.share_read(mut choices, 0)
         assert choices.pending() && last_seen(choices) == posts.time_text(newest) && d.page.state.unread_count() == 0
     }
@@ -78,6 +80,20 @@ test "what was read on another device counts here at once, and one that was away
         d.page.state.share_read(mut choices, 0)
         assert d.page.state.unread_count() == 0 && choices.pending()
         assert last_seen(choices) == posts.time_text(newest)
+    }
+}
+test "what comes while the person is in another app is new when they are back, over a line" {
+    provide { Samples } {
+        let d = open_feed()
+        post(mut d, "before", "Somebody saw this", 1)
+        assert d.page.state.unread_count() == 0
+        d.send_msg(.Attended(false))
+        post(mut d, "meanwhile", "Nobody saw this yet", 1)
+        assert d.shows("Bot meanwhile, 1m") && d.page.state.unread_count() == 1
+        d.send_msg(.Attended(true))
+        d.advance_ms(600)
+        assert d.page.state.unread_count() == 0
+        assert d.page.state.list().rows[0] is .Post { .. } && d.page.state.list().rows[1] is .New
     }
 }
 test "a thread that was opened by itself stays read" {
