@@ -82,7 +82,7 @@ pub fn for_tab(content: client.workspaces.TabContent) -> Icon {
     match content {
         .Empty => .EmptyTab, .NewChat | .Chat { .. } => .Chat, .Terminal => .Terminal, .Browser { .. } => .Browser
         .Desktop { .. } => .Desktop
-        .File { .. } => .File, .Changes => .Changes
+        .File { .. } => .File, .Changes => .Changes, .Simulator { .. } => .Simulator
     }
 }
 

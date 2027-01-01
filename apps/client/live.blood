@@ -54,7 +54,7 @@ struct Workers {
     inspections: std.sync.Mutex<calls.Line<inspections.live.Question, inspections.Event>>
     skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
     video_starts: std.sync.Channel<simulators.media.Start>
-    video_link: std.sync.Mutex<simulators.media.Link>
+    video_link: std.sync.Mutex<Vec<simulators.media.Connection>>
     devices: std.sync.Mutex<calls.Line<simulators.live.Question, simulators.Event>>
     starts: std.sync.Mutex<calls.Line<projects.live.Question, projects.Event>>
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
@@ -139,8 +139,8 @@ fn Workers.open() -> Workers {
         models: std.sync.Mutex.new(move models), models_end: move models_end
         inspections: std.sync.Mutex.new(move inspections), inspections_end: move inspections_end
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
-        video_starts: std.sync.Channel.new<simulators.media.Start>(1)
-        video_link: std.sync.Mutex.new(simulators.media.Link.Idle)
+        video_starts: std.sync.Channel.new<simulators.media.Start>(simulators.VIEWERS)
+        video_link: std.sync.Mutex.new([])
         devices: std.sync.Mutex.new(move devices), devices_end: move devices_end
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
@@ -200,8 +200,14 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let inspections = fork { calls.run_worker<inspections.live.Question, inspections.Event>(k.inspections_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
         let devices = fork { calls.run_worker<simulators.live.Question, simulators.Event>(k.devices_end) }
-        let simulator_video = fork { simulators.media.run(k.video_starts) }
-        defer std.tasks.Task.cancel(move simulator_video)
+        let simulator_1 = fork { simulators.media.run(k.video_starts) }
+        defer std.tasks.Task.cancel(move simulator_1)
+        let simulator_2 = fork { simulators.media.run(k.video_starts) }
+        defer std.tasks.Task.cancel(move simulator_2)
+        let simulator_3 = fork { simulators.media.run(k.video_starts) }
+        defer std.tasks.Task.cancel(move simulator_3)
+        let simulator_4 = fork { simulators.media.run(k.video_starts) }
+        defer std.tasks.Task.cancel(move simulator_4)
         let starts = fork { calls.run_worker<projects.live.Question, projects.Event>(k.starts_end) }
         defer std.tasks.Task.cancel(move plugins)
         defer std.tasks.Task.cancel(move bodies)

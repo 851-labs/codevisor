@@ -1,0 +1,63 @@
+namespace client.simulator
+
+pub enum Location { Window, Pane(client.workspaces.WorkspaceId, str, kit.dock.PaneId) }
+pub struct Mount { pub location: Location, pub visible: bool, pub state: State }
+
+pub fn State.workspace(machine: client.workspaces.MachineId, udid: Option<str>) -> State {
+    let part = State.new(machine, client.simulators.Preferences { udid: udid.clone() })
+    part.pending.push(.Show)
+    move part
+}
+
+pub fn State.bind(mut s: State, mut serial: u64) -> client.simulators.PaneId {
+    if s.binding is .Some(id) { return id }
+    serial += 1
+    let pane = client.simulators.PaneId { number: serial }
+    s.binding = .Some(pane)
+    pane
+}
+
+pub fn State.stream(s: State) -> Option<client.simulators.StreamId> {
+    if s.screen is .Waiting(a) | .Showing(a, _) { return .Some(a.id) }
+    .None
+}
+
+pub fn State.present(mut s: State, move event: ScreenEvent) {
+    let batch = s.screen_event(move event)
+    s.outgoing.append_move(move batch)
+}
+
+/// Drain the shared service once. Each request belongs to exactly one manager, frame or settings sheet.
+pub fn poll(mut mounts: Vec<Mount>) -> bool needs { client.simulators.Simulators, client.simulators.Screenshots } {
+    let changed = false
+    for m in mut mounts {
+        if m.state.advance([]) { changed = true }
+        if m.state.save_screenshot() { changed = true }
+    }
+    for _ in 0..3 {
+        let events = client.simulators.Simulators.take_events()
+        if events.is_empty() { break }
+        for m in mut mounts { if m.state.advance(events) { changed = true } }
+    }
+    for result in move client.simulators.Screenshots.results() {
+        for m in mut mounts { if m.state.saved(result) { changed = true; break } }
+    }
+    for m in mut mounts {
+        if !m.visible && m.state.stream().is_some() {
+            let batch = m.state.detach()
+            m.state.outgoing.append_move(move batch)
+            changed = true
+        }
+    }
+    changed
+}
+
+/// Closing a split can destroy the part while its sibling still owns the same stream.
+pub fn State.release_on_close(s: State) -> Vec<Delivery> {
+    if s.screen is .Showing(a, _) {
+        if a.contacts.keys.is_empty() && a.contacts.gesture is .Idle { return [] }
+        let held = a.contacts.clone()
+        return deliveries(a.id, held.release())
+    }
+    []
+}

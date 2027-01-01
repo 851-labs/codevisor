@@ -1030,6 +1030,25 @@ test "native menu commands cannot open settings behind startup" {
     assert d.page.state.settings is .Some(_)
 }
 
+test "a simulator tab and split use the workspace machine and unmount on close" {
+    for command in [Command.NewTab, .SplitRight] {
+        let d = open_window(1440.0, client.samples.snapshot())
+        open_workspace(mut d, "Chart token spend per model")
+        press(mut d, command)
+        rest(mut d)
+        d.type_text("simulator")
+        d.key(.Enter)
+        rest(mut d)
+        let mounts = d.page.state.take_simulators()
+        assert mounts.len() == 1 && mounts[0].visible
+        assert mounts[0].state.manager.machine.text == "laptop"
+        d.page.state.put_simulators(move mounts)
+        press(mut d, .Close)
+        rest(mut d)
+        assert d.page.state.take_simulators().is_empty()
+    }
+}
+
 test "a desktop opens on its workspace machine in a tab or split, and closing the pane ends its route" {
     for command in [Command.NewTab, .SplitRight] {
         let d = open_window(1440.0, client.samples.snapshot())

@@ -1,16 +1,18 @@
 /// The search at the center of an empty pane.
 namespace client.new_tab
 
-@derive(Copy, Eq, Show, std.Variants) pub enum Choice { Chat, Browser, Terminal, File, Changes, Desktop }
+@derive(Copy, Eq, Show, std.Variants) pub enum Choice { Chat, Browser, Terminal, File, Changes, Desktop, Simulator }
 fn Choice.title(c: Choice) -> str {
     match c {
         .Desktop => "Desktop"
+        .Simulator => "Simulator"
         .Chat => "Side Chat", .Browser => "Browser", .Terminal => "Terminal", .File => "File", .Changes => "Changes"
     }
 }
 priv fn Choice.words(c: Choice) -> str {
     match c {
         .Desktop => "desktop screen sharing vnc mac"
+        .Simulator => "apple simulator iphone ipad watch tv"
         .Chat => "side chat new chat", .Browser => "new browser", .Terminal => "new terminal"
         .File => "open file", .Changes => "review changes"
     }
@@ -18,6 +20,7 @@ priv fn Choice.words(c: Choice) -> str {
 fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
     match c {
         .Desktop => .Desktop { display: .None }
+        .Simulator => .Simulator { udid: .None }
         .Chat => .NewChat, .Terminal => .Terminal, .Browser => .Browser { address: "" }
         .File => .File { path: path.clone() }, .Changes => .Changes
     }

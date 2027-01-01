@@ -120,7 +120,7 @@ enum Activation { Active, Away }
 struct App {
     activation: Activation = .Active
     screen: ScreenSession = .Idle
-    streams: simulators.Streams = simulators.Streams.new()
+    devices: Devices = Devices {}
     output: playback.Output = playback.Output.new()
     transition: Transition = .Idle
     window: window.State
@@ -206,52 +206,4 @@ priv layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts, sandboxes
     fn wake_requests() -> Vec<str> { [] }
     fn reconnected(box: str) {}
     fn say(update: workspaces.MachineUpdate) {}
-}
-
-priv fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
-    simulators.Simulators, simulators.Video, simulators.Screenshots, ui.WindowHost
-} {
-    let .Some(s) = move std.mem.take(mut a.window.simulator) else { return }
-    let pane = simulators.PaneId { number: 1 }
-    if s.update() { w.invalidate() }
-    if s.save_screenshot() { w.invalidate() }
-    for result in move simulators.Screenshots.results() { if s.saved(result) { w.invalidate() } }
-    for delivery in move s.take_inputs() {
-        if a.streams.accepts(pane, delivery.stream) { simulators.Video.send(delivery.input) }
-    }
-    let changes = a.streams.show(pane, s.visible_target())
-    a.window.simulator = .Some(move s)
-    for effect in move changes {
-        match move effect {
-            .Release(_, _) => {}
-            .Close(_) => simulators.Video.close()
-            .Open(id, target) => {
-                simulators.Video.open(target)
-                a.send(mut w, .Simulator(.Screen(.Attach(move target, id))))
-            }
-        }
-    }
-    let id = a.streams.stream_for(pane) ?? return
-    for event in move simulators.Video.updates() {
-        let msg: simulator.ScreenEvent = match move event {
-            .Geometry(g) => .Geometry(id, move g)
-            .Failed(why) => .Lost(id, move why)
-            .Picture(frame) => {
-                let slot = ui.ExternalSlot { raw: 43 }
-                let width = frame.width.to_u64()
-                let height = frame.height.to_u64()
-                if sh.upload_external(slot, frame.rgba, width, height, .Rgba8) {
-                    let _ = a.streams.update(id, .Streaming)
-                    .Picture(id, kit.video.Surface { image: ui.ImageId.external(slot), width, height })
-                } else { .Lost(id, "Can’t display the simulator picture.") }
-            }
-        }
-        if msg is .Lost(_, why) {
-            let _ = a.streams.update(id, .Failed(why.clone()))
-            simulators.Video.close()
-            a.send(mut w, .Simulator(.Screen(move msg)))
-            break
-        }
-        a.send(mut w, .Simulator(.Screen(move msg)))
-    }
 }

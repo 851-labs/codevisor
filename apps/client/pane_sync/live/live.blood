@@ -23,6 +23,10 @@ fn record(title: str, content: client.workspaces.TabContent, resource: str) -> a
             pane.metadata = .Some(std.json.encode(prefs))
         }
         .Changes => pane.pane_type = "review"
+        .Simulator { udid } => {
+            pane.pane_type = "simulator"
+            pane.metadata = .Some(std.json.encode(client.simulators.Preferences { udid: udid.clone() }))
+        }
         .File { path } => {
             pane.pane_type = "file"
             pane.resource_kind = .Some("file")
@@ -47,6 +51,9 @@ impl client.calls.Question<client.pane_sync.Answer> for Question {
             })
             .Position(key) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
                 position: .Some(key.clone())
+            })
+            .Simulator(udid) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
+                metadata: .Some(.Some(std.json.encode(client.simulators.Preferences { udid: udid.clone() })))
             })
             .Close => api.post_workspace_pane_close(w, pane)
         }

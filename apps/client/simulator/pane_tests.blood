@@ -8,7 +8,12 @@ impl ui.App<Msg> for PageUnderTest {
     fn on(mut a: PageUnderTest, m: Msg, mut c: ui.Cmds<Msg>) {
         provide { client.samples.simulators.Host } {
             a.pane.on(m.clone(), mut c)
-            let _ = a.pane.update()
+            let _ = a.pane.advance([])
+            for _ in 0..3 {
+                let replies = client.simulators.Simulators.take_events()
+                if replies.is_empty() { break }
+                let _ = a.pane.advance(replies)
+            }
             a.delivered.append_move(a.pane.take_inputs())
         }
     }

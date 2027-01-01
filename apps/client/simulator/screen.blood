@@ -2,7 +2,7 @@ namespace client.simulator
 
 pub enum ScreenEvent {
     Hardware(client.simulators.StreamId, str)
-    Focused(client.simulators.StreamId, Responder)
+    Focused(client.simulators.StreamId, ui.Id, Responder)
     Attach(client.simulators.Target, client.simulators.StreamId)
     Picture(client.simulators.StreamId, kit.video.Surface)
     Geometry(client.simulators.StreamId, client.simulators.DeviceState)
@@ -20,10 +20,11 @@ struct Access {
     geometry: Option<client.simulators.DeviceState> = .None
     contacts: Contacts = Contacts {}
     bezel: Frame = .Plain
+    surface: ui.Id = ui.Id.none()
     responder: Responder = .Away
 }
 
-priv fn deliveries(id: client.simulators.StreamId, move batch: Vec<client.simulators.Input>) -> Vec<Delivery> {
+fn deliveries(id: client.simulators.StreamId, move batch: Vec<client.simulators.Input>) -> Vec<Delivery> {
     let out: Vec<Delivery> = []
     for input in move batch { out.push(Delivery { stream: id, input: move input }) }
     move out
@@ -67,7 +68,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
                 messages = [.Hardware(name.clone(), true), .Hardware(name.clone(), false)]
             }
         }
-        .Focused(id, responder) if id == a.id => a.responder = responder
+        .Focused(id, surface, responder) if id == a.id => { a.surface = surface; a.responder = responder }
         .Lost(id, reason) if a.id == id => {
             s.screen = .Failed(reason.clone())
             return deliveries(a.id, a.contacts.release())
@@ -86,7 +87,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         .Posture(id, name) if a.id == id && frame is .Some(_) => {
             if a.geometry is .Some(g) && g.postures.contains(name) { messages.push(.Posture(name.clone())) }
         }
-        .Hardware(_, _) | .Focused(_, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _) | .Lost(_, _)
+        .Hardware(_, _) | .Focused(_, _, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _) | .Lost(_, _)
         | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
     }
     let id = a.id
@@ -120,7 +121,7 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
             v.always_tab()
             let surface = v.last_id()
             let focus: Responder = if v.is_focused(surface) { .Screen } else { .Away }
-            if focus != a.responder { v.tell(.Screen(.Focused(a.id, focus))) }
+            if focus != a.responder || surface != a.surface { v.tell(.Screen(.Focused(a.id, surface, focus))) }
             let cmd = ui.Mods { cmd: true }
             if !shot.busy() { v.on_key(.Char('s'), cmd, .Screenshot(a.id)) }
             v.on_key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Screen(.Press(a.id, .Home)))
@@ -194,4 +195,9 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
         let more = client.icons.Icon.DeviceActions.symbol()
         kit.icon_button(mut v, "actions", "Manage Simulator", more, kit.IconButton { opens_menu: true }, p, .Manage)
     }
+}
+
+pub fn State.surface_id(s: State) -> ui.Id {
+    if s.screen is .Showing(a, _) { return a.surface }
+    s.field
 }

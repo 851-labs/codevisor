@@ -45,6 +45,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 part.on(move m, mut c)
             }
             s.simulator = .Some(move part)
+        } else if s.page_index() is .Some(i) {
+            let action = s.pages[i].simulator_action(move m) ?? return
+            let id = s.pages[i].id().to_owned()
+            s.handle(.Page(move id, move action), mut cmds)
         }
         .Desktop(m) => if s.desktop is .Some(.Viewing(_)) {
             let .Some(.Viewing(part)) = move std.mem.take(mut s.desktop) else { return }

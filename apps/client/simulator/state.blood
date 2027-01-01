@@ -9,6 +9,7 @@ pub enum Msg {
     Retry, New, Rename, Edit(str), Save, Cancel
 }
 pub struct State {
+    priv binding: Option<client.simulators.PaneId> = .None
     pub manager: client.simulators.Manager
     priv settings: client.simulators.Settings = .Closed
     priv shot: Screenshot = .Idle
@@ -56,7 +57,7 @@ priv fn State.open(mut s: State, move page: Page) {
 
 pub fn State.take_inputs(mut s: State) -> Vec<Delivery> { std.mem.take(mut s.outgoing) }
 
-pub fn State.update(mut s: State) -> bool needs { client.simulators.Simulators } {
+fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs { client.simulators.Simulators } {
     let changed = !s.pending.is_empty()
     for action in move std.mem.take(mut s.pending) {
         if s.screen is .Failed(_) { s.screen = .Detached }
@@ -65,23 +66,18 @@ pub fn State.update(mut s: State) -> bool needs { client.simulators.Simulators }
         if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
     }
     if s.manager.target() is .Some(target) { s.settings.submit(target) }
-    // A successful edit can also return the refreshed catalog in the same turn in samples.
-    for _ in 0..3 {
-        if s.screen is .Waiting(_) | .Showing(_, _) { s.refresh_frame() }
-        let replies = client.simulators.Simulators.take_events()
-        if replies.is_empty() { break }
-        for event in move replies {
-            if s.frame_event(event) { changed = true; continue }
-            if s.settings.receive(event) {
-                if s.manager.target() is .Some(target) { s.settings.submit(target) }
-                changed = true
-                continue
-            }
-            if !s.manager.awaits(event) { continue }
-            s.manager.on(.Answer(move event))
-            if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
+    if s.screen is .Waiting(_) | .Showing(_, _) { s.refresh_frame() }
+    for event in replies {
+        if s.frame_event(event) { changed = true; continue }
+        if s.settings.receive(event) {
+            if s.manager.target() is .Some(target) { s.settings.submit(target) }
             changed = true
+            continue
         }
+        if !s.manager.awaits(event) { continue }
+        s.manager.on(.Answer(event.clone()))
+        if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
+        changed = true
     }
     if s.screen is .Waiting(a) | .Showing(a, _) {
         if !(s.page is .Devices) || !(s.manager.operation is .Idle)

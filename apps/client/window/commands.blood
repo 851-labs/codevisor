@@ -291,6 +291,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 priv fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
     if s.preview.is_open() || s.settings.is_some() { return .None }
     if s.simulator is .Some(part) { return part.commands() }
+    if s.controls_workspace() && s.page_index() is .Some(i) { return s.pages[i].simulator_commands() }
     .None
 }
 fn State.refresh_menu_bar(mut s: State, mut cmds: ui.Cmds<Msg>) {

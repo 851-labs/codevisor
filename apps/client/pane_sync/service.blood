@@ -3,7 +3,7 @@ namespace client.pane_sync
 /// Each write changes just one pane, even when it moves between two others.
 @derive(Eq, Show) pub enum Write {
     Open { title: str, content: client.workspaces.TabContent, resource: str }
-    Rename(str), Position(str), Close
+    Rename(str), Position(str), Simulator(Option<str>), Close
 }
 pub struct Change {
     pub workspace: client.workspaces.WorkspaceId, pub pane: str, pub write: Write
