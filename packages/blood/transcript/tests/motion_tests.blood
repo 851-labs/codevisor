@@ -176,3 +176,32 @@ test "closing earlier output holds the reply at the same line throughout the fol
         plan.release(mut d.scene.slab.v)
     }
 }
+
+test "opening full output while writing holds its button through a late end signal and 42 lines" {
+    let s = State.new()
+    s.sync(while_working(35), 0)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.advance_ms(1000)
+    let plan = plan_of(mut d)
+    let from = plan.anchor_by_id(d.page.view)
+    plan.release(mut d.scene.slab.v)
+    let y = top_of(mut d, 35) ?? return assert false
+    let line = d.page.view.rows[35].line_id(0)
+    d.send_msg(.ToggleStep { line, from })
+    d.send_msg(.ReachedEnd)
+    d.advance_ms(500)
+    assert !d.page.view.is_at_end()
+    let full = while_working(35)
+    let step = WorkStep { id: .Some(.from_key(44)), title: "Ran command 34", detail: std.text.repeat("output\n", 42) }
+    full[35] = .Changed(Row.work(step).with_id(.from_key(44)))
+    d.page.view.sync(move full, d.scene.now_ns)
+    d.scene.invalidate()
+    for _ in 0..50 {
+        d.draw_frames(1)
+        assert top_of(mut d, 35) is .Some(at) && (at - y).abs() < 0.5
+    }
+    d.page.view.scroll_to_end(d.scene.now_ns)
+    d.advance_ms(1000)
+    assert d.page.view.is_at_end()
+}
