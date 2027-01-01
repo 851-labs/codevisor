@@ -5,8 +5,7 @@ namespace client.window
 enum AlertLink { Idle, Directory(client.notifications.Target, Destination) }
 struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 struct History {
-    choices: client.composer.Defaults = .Protected
-    choice_revision: u64 = 0
+    choices: client.composer.ChoiceWrites = client.composer.ChoiceWrites {}
     unsent: client.composer.DraftBook = client.composer.DraftBook.new([])
     layouts: client.pages.Layouts = client.pages.Layouts.read([], .None)
     alert_link: AlertLink = .Idle

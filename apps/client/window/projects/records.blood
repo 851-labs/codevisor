@@ -87,8 +87,8 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     }
     if s.sidebar.pending_setup(s.draft.pending_row()) { s.sidebar.show(s.known, s.shown, cmds.now()) }
     if plan || pending != s.draft.delivery() { s.chosen.project_disk.changed() }
-    if starting { s.draft.use_defaults(s.history.choices, switching) }
-    if picked { s.draft.store_choice(mut s.history.choices) }
+    if starting { s.draft.use_defaults(s.history.choices.current, switching) }
+    if picked { s.draft.store_choice(mut s.history.choices.current) }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
         s.chosen.project_disk.changed()
     }

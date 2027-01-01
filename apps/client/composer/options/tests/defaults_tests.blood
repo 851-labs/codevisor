@@ -75,3 +75,14 @@ test "returning to a different model after restart restores its own effort" {
     s.choose(.Config("model"), "b")
     assert s.selection() is .Some(c) && c.config_selections.get("reasoning_effort")? == "low"
 }
+
+test "the first save receipt cannot reject a newer save in flight" {
+    let w = ChoiceWrites { current: .Changed("first") }
+    let (a, _) = w.take() ?? return assert false
+    w.current = .Changed("next")
+    let (b, _) = w.take() ?? return assert false
+    assert w.finish(a, .Failed("Busy")) is .None
+    assert w.current is .Saving("next")
+    assert w.finish(b, .Done) is .None
+    assert w.current is .Saved("next")
+}
