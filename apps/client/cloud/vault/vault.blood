@@ -1,0 +1,64 @@
+/// Only the account worker opens the vault. The window never receives the token or device secret.
+namespace client.cloud.vault
+
+pub enum Scope { Installed, Development(str) }
+pub enum Problem { Unavailable, Invalid }
+pub enum Item { Session, Device, Secret, Pins, Roster }
+
+pub shareable service Items {
+    fn read(scope: str, name: str) -> Option<str> fails { Problem }
+    fn write(scope: str, name: str, value: Option<str>) fails { Problem }
+}
+
+fn service_name(scope: Scope) -> str fails { Problem } {
+    let base = "com.851labs.Codevisor.cloud-session"
+    match scope {
+        .Installed => base
+        .Development(instance) => {
+            let id = std.text.trim(instance)
+            if id.is_empty() { fail Problem.Invalid }
+            "${base}.development.$id"
+        }
+    }
+}
+
+priv fn account(item: Item) -> str {
+    match item {
+        .Session => "session-token"
+        .Device => "app-device-id"
+        .Secret => "app-device-secret-key"
+        .Pins => "machine-key-pins"
+        // A cached roster goes to defaults, never to a generic password.
+        .Roster => ""
+    }
+}
+
+pub fn Scope.read(s: Scope, item: Item) -> Option<str> needs { Items } fails { Problem } {
+    Items.read(service_name(s)?, account(item))?
+}
+pub fn Scope.write(s: Scope, item: Item, value: Option<str>) needs { Items } fails { Problem } {
+    Items.write(service_name(s)?, account(item), value)?
+}
+pub fn Scope.sign_out(s: Scope) needs { Items } fails { Problem } {
+    s.write(.Session, .None)?
+    s.write(.Roster, .None)?
+}
+
+/// Only a missing pin list starts empty. An unreadable one must never enable first-use trust.
+pub fn Scope.pins(s: Scope) -> Map<str, str> needs { Items } fails { Problem } {
+    let raw = s.read(.Pins)? ?? "{}"
+    std.json.decode<Map<str, str>>(raw) ?? fail Problem.Invalid
+}
+
+pub struct Identity { pub id: str, pub secret: Vec<u8> }
+pub fn Scope.identity(s: Scope) -> Option<Identity> needs { Items } fails { Problem } {
+    decode(s.read(.Device)?, s.read(.Secret)?)?
+}
+fn decode(id: Option<str>, key: Option<str>) -> Option<Identity> fails { Problem } {
+    if id is .None && key is .None { return .None }
+    let device = id ?? fail Problem.Invalid
+    let encoded = key ?? fail Problem.Invalid
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard) ?? fail Problem.Invalid
+    if device.is_empty() || bytes.len() != 32 { fail Problem.Invalid }
+    .Some(Identity { id: device.clone(), secret: move bytes })
+}

@@ -1,0 +1,68 @@
+namespace client.cloud.vault
+
+priv layer Fake: Items {
+    let rows: std.sync.Mutex<Vec<(str, str, str)>> = std.sync.Mutex.new([])
+    fn read(scope: str, name: str) -> Option<str> fails { Problem } {
+        rows.with { mut all =>
+            for (s, n, v) in all { if s == scope && n == name { return .Some(v.clone()) } }
+            .None
+        }
+    }
+    fn write(scope: str, name: str, value: Option<str>) fails { Problem } {
+        rows.with { mut all =>
+            all.retain { row => row.0 != scope || row.1 != name }
+            if value is .Some(v) { all.push((scope.clone(), name.clone(), v.clone())) }
+        }
+    }
+}
+
+test "Swift credentials stay in their instance and signing out keeps the device and trust decisions" {
+    provide { Fake } {
+        let s = Scope.Development(" scratch ")
+        let key = "com.851labs.Codevisor.cloud-session.development.scratch"
+        assert (try service_name(.Installed)) is .Ok("com.851labs.Codevisor.cloud-session")
+        assert (try service_name(.Development(" "))) is .Err(.Invalid)
+        assert (try Items.write(key, "session-token", .Some("sample"))) is .Ok(_)
+        assert (try Items.write(key, "app-device-id", .Some("device"))) is .Ok(_)
+        let secret = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        assert (try Items.write(key, "app-device-secret-key", .Some(secret))) is .Ok(_)
+        assert (try Items.write(key, "machine-key-pins", .Some(r#"{"remote":"first"}"#))) is .Ok(_)
+        assert (try s.write(.Roster, .Some("saved"))) is .Ok(_)
+        assert (try s.read(.Session)) is .Ok(.Some("sample"))
+        assert (try Scope.Development("another").read(.Session)) is .Ok(.None)
+        assert (try s.sign_out()) is .Ok(_)
+        assert (try s.read(.Session)) is .Ok(.None)
+        assert (try s.read(.Roster)) is .Ok(.None)
+        assert (try s.identity()) is .Ok(.Some(device)) && device.id == "device" && device.secret.len() == 32
+        assert (try s.pins()) is .Ok(pins) && pins.lookup("remote") == .Some("first")
+    }
+}
+test "damaged trust records and partial identities are distinct from a fresh install" {
+    provide { Fake } {
+        let s = Scope.Development("empty")
+        assert (try s.identity()) is .Ok(.None)
+        assert (try s.pins()) is .Ok(pins) && pins.is_empty()
+        assert (try s.write(.Pins, .Some("{"))) is .Ok(_)
+        assert (try s.pins()) is .Err(.Invalid)
+        assert (try s.write(.Device, .Some("original"))) is .Ok(_)
+        assert (try s.identity()) is .Err(.Invalid)
+        assert (try s.write(.Secret, .Some("AA=="))) is .Ok(_)
+        assert (try s.identity()) is .Err(.Invalid)
+    }
+}
+
+test "finishing an interrupted identity keeps the stored half and writes Swift base64" {
+    provide { Fake } {
+        let s = Scope.Development("restore")
+        let bytes: [u8; 48] = [0; 48]
+        assert (try s.write(.Device, .Some("kept"))) is .Ok(_)
+        assert (try complete(s, .Some("kept"), .None, bytes)) is .Ok(first) && first.id == "kept"
+        assert (try s.read(.Secret)) is .Ok(.Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="))
+        assert (try s.write(.Device, .None)) is .Ok(_)
+        let key = s.read(.Secret) ?? return assert false
+        let other: [u8; 48] = [1; 48]
+        assert (try complete(s, .None, key, other)) is .Ok(next)
+            && next.id == "01010101-0101-4101-8101-010101010101"
+            && next.secret[0] == 0
+    }
+}

@@ -1,0 +1,26 @@
+namespace client.cloud.vault
+
+pub shareable extern service Native {
+    fn read(scope: [u8], name: [u8], mut out: [u8]) -> i64 = "cv_cloud_item_read"
+    fn write(scope: [u8], name: [u8], value: [u8], remove: i32) -> i32 = "cv_cloud_item_write"
+}
+pub layer Keychain: Items needs { Native } {
+    fn read(scope: str, name: str) -> Option<str> fails { Problem } {
+        let bytes = Vec.filled(4096, 0u8)
+        loop {
+            let size = Native.read(std.bytes.of_str(scope), std.bytes.of_str(name), mut bytes)
+            if size == -1 { return .None }
+            if size < 0 || size > 16777216 { fail Problem.Unavailable }
+            if size.to_u64() <= bytes.len() {
+                return .Some(std.bytes.to_str(bytes[0..size.to_u64()]) ?? fail Problem.Invalid)
+            }
+            bytes = Vec.filled(size.to_u64(), 0u8)
+        }
+    }
+    fn write(scope: str, name: str, value: Option<str>) fails { Problem } {
+        let remove: i32 = if value is .None { 1 } else { 0 }
+        if Native.write(std.bytes.of_str(scope), std.bytes.of_str(name), std.bytes.of_str(value ?? ""), remove) != 0 {
+            fail Problem.Unavailable
+        }
+    }
+}
