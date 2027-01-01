@@ -104,6 +104,11 @@ pub fn State.set_items(mut s: State, move items: Vec<Item>, now: u64 = 0) {
     s.rows.set_layout_animated(.of(heights), move folds, .None, now) { i => places.lookup(old[i].id) }
 }
 
+/// The room needed to show every item without scrolling, including section headers and padding.
+pub fn State.content_height(s: State) -> f32 {
+    s.rows.final_height()
+}
+
 /// The ids of what is selected, from the top. Ask after `Out.SelectionChanged`.
 pub fn State.selected_ids(s: State) -> Vec<str> {
     [s.items[i].id.clone() for i in s.rows.selection.rows() if s.items[i].kind is .Item]
@@ -257,11 +262,14 @@ fn draw_item<M>(mut v: ui.View<M>, p: kit.Palette, item: Item, r: RowView) {
         x += ICON_SLOT
     }
     if !item.detail.is_empty() {
-        let wide = std.f32.ceil(v.measure_text(item.detail, small)) + 1.0
+        // A long parent path must leave the filename readable. Its nearest folder is at the end.
+        let room = std.num.max(0.0, (end - x - kit.SPACE_S) / 2.0)
+        let detail = kit.truncate(mut v, item.detail, small, room, .Head)
+        let wide = std.num.min(room, std.f32.ceil(v.measure_text(detail, small)) + 1.0)
         end -= wide
         let line = p.line_height(.Subheadline)
         kit.place_decorative_text(
-            mut v, "detail", item.detail, ui.Rect.new(end, middle - line / 2.0, wide, line), small, r.color(p, faint)
+            mut v, "detail", detail, ui.Rect.new(end, middle - line / 2.0, wide, line), small, r.color(p, faint)
         )
         end -= kit.SPACE_S
     }

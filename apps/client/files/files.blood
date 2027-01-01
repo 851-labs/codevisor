@@ -1,6 +1,7 @@
 namespace client.files
 
 enum Load {
+    Typing(str)
     Waiting(client.workspaces.Listing), Loading(client.workspaces.Listing, client.workspaces.Wait)
     Offline(client.workspaces.Listing, str), Ready(client.workspaces.Coverage)
     Failed(client.workspaces.Listing, str), NoFolder
@@ -70,14 +71,16 @@ fn State.listed(
                 nodes.push(kit.tree.Node { id: e.path, name: e.name, is_folder: e.is_folder, detail })
             }
             match what {
-                .Directory(parent) => s.tree.set_children(parent.clone(), move nodes, now)
+                .Directory(parent) | .IncludingHidden(parent) => {
+                    s.tree.set_children(parent.clone(), move nodes, now)
+                }
                 .Search(_) => s.matches.set_children(.None, move nodes, now)
             }
             if s.marks is .Known(changes) {
-                if what is .Directory(_) { paint(mut s.tree, changes, .Apply) }
+                if !(what is .Search(_)) { paint(mut s.tree, changes, .Apply) }
                 else { paint(mut s.matches, changes, .Apply) }
             }
-            let directory = what is .Directory(_)
+            let directory = !(what is .Search(_))
             s.load = .Ready(coverage)
             if directory {
                 while !s.reopen.is_empty() {
@@ -202,7 +205,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 fn State.status(s: State) -> str { s.load.status() }
 fn Load.status(load: Load) -> str {
     match load {
-        .Waiting(_) | .Loading(_, .Quiet(_)) => ""
+        .Typing(_) | .Waiting(_) | .Loading(_, .Quiet(_)) => ""
         .Loading(.Search(_), _) => "Searching…", .Loading(_, _) => "Loading…"
         .Failed(_, reason) => reason.clone(), .Offline(_, reason) => "Offline · $reason"
         .NoFolder => "No Folder", .Ready(.Complete) => "", .Ready(.Partial) => "Some folders unreadable"
@@ -250,6 +253,10 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             let button = kit.IconButton { role: .Ghost }
             kit.icon_button(mut v, "upload", "Upload", client.icons.Icon.Upload.symbol(), button, p, .Upload)
         }
+    }
+    if v.is_focused(s.visible().focus_id()) {
+        let command = ui.Mods { cmd: true }
+        v.key_first(.Char('o'), command, .Tree(.Rows(.Key { key: .Down, mods: command })))
     }
     v.on_menu(.Menu)
     v.on_drop { move event =>

@@ -15,7 +15,7 @@ test "File in New Tab browses a folder by keyboard before opening a document in 
         d.key(.Enter, ui.Mods {})
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         rest(mut d)
-        assert d.shows("picker.ts")
+        assert d.shows("picker.ts, src")
         d.key(.Enter, ui.Mods {})
         rest(mut d)
         assert d.page.state.title() == "picker.ts"
