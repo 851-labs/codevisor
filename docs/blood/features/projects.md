@@ -34,3 +34,13 @@ Related Swift tests include [RemoteDirectoryBrowserModel](../../../packages/swif
 - Additional sources — [SessionImporter.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/SessionImporter.swift)
 
 [All areas](README.md)
+
+## New Chat in Blood
+
+The editor takes focus as soon as New Chat opens. Typing can begin while the machine is listing projects. If Return arrives first, the prompt waits for that lookup. A removed project leaves the words in the editor and asks for a new selection. Automatically picking the first project in this case could send the prompt to an unrelated checkout.
+
+Option 1, 2 and 3 open the machine, project and run-location searches where those choices are available. Choose with Return or close with Escape. No project means a scratch folder and hides the checkout choice. A machine switch matches a project by ID or by an unambiguous repository key. A similar name alone is insufficient.
+
+The pending prompt uses the conversation transcript. Retrying session creation reuses both IDs. A sandbox that starts its own agent receives the first prompt as part of that request, so opening the resulting chat must not send it again.
+
+In Add Project, Go to Folder and New Folder keep the exact input on error. Use Edit to correct it or Try Again to repeat the operation. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.

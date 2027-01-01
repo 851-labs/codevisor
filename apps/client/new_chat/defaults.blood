@@ -1,0 +1,73 @@
+namespace client.new_chat
+
+struct Choice {
+    machine: client.workspaces.MachineId
+    project: str
+    save: Save
+}
+enum Save {
+    Changed(Location, Location)
+    Saving(core.RequestId, Location, Location)
+    Saved(Location)
+    Refused(Location, str)
+}
+fn Save.location(save: Save) -> Location {
+    match save {
+        .Changed(_, to) | .Saving(_, _, to) | .Saved(to) | .Refused(to, _) => to
+    }
+}
+fn State.choice(s: State, project: str) -> Option<u64> {
+    let machine = s.machine?
+    s.choices.find_index({ one => one.machine == machine && one.project == project })
+}
+fn State.pick(mut s: State, to: Location) {
+    let .Some(machine) = s.machine else { return }
+    let .Project { id, location } = s.target else { return }
+    if location == to { return }
+    if s.choice(id) is .Some(i) {
+        let old = match s.choices[i].save {
+            .Changed(before, _) | .Saving(_, before, _) => before
+            .Saved(previous) | .Refused(previous, _) => previous
+        }
+        s.choices[i].save = .Changed(old, to)
+    } else {
+        s.choices.push(Choice { machine: machine.clone(), project: id.clone(), save: .Changed(location, to) })
+    }
+    s.target = .Project { id: id.clone(), location: to }
+}
+pub fn State.save(s: State) -> Option<Msg> needs { client.projects.Projects } {
+    for i in 0..s.choices.len() {
+        let choice = s.choices[i]
+        let .Changed(_, location) = choice.save else { continue }
+        let value: api.ProjectRunLocation = if location is .Worktree { .NewWorktree } else { .ProjectDirectory }
+        let id = client.projects.Projects.ask(choice.machine, .Default(choice.project.clone(), value))
+        return .Some(.Saving(i, id))
+    }
+    .None
+}
+fn State.saved(mut s: State, id: core.RequestId, result: Result<(), api.Failure>) {
+    for i in 0..s.choices.len() {
+        let .Saving(request, old, to) = s.choices[i].save else { continue }
+        if request != id { continue }
+        if result is .Err(why) {
+            s.choices[i].save = .Refused(old, why.message())
+            if s.progress is .Editing && s.target is .Project { id: project, .. } && s.choice(project) == .Some(i) {
+                s.target = .Project { id: project.clone(), location: old }
+            }
+        } else { s.choices[i].save = .Saved(to) }
+    }
+}
+
+pub fn State.remembered(s: State) -> Option<client.projects.LastTarget> {
+    let machine = s.machine?
+    let project: Option<str> = match s.target {
+        .Scratch => .None
+        .Project { id, .. } | .Remembered(id) => .Some(id.clone())
+        .Default | .Missing(_) => return .None
+    }
+    .Some(client.projects.LastTarget { machine: machine.text.clone(), project })
+}
+pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
+    s.machine = .Some(client.workspaces.MachineId { text: move choice.machine })
+    s.target = if move choice.project is .Some(id) { .Remembered(move id) } else { .Scratch }
+}

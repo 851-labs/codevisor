@@ -1,0 +1,111 @@
+namespace client.add_project
+
+pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added> {
+    if m is .Focus(id) { c.focus(id); return .None }
+    if m is .Open { s = .Choosing; return .None }
+    if m is .Host(host) { s = .Open(host.clone(), .Queued(.Recent)); return .None }
+    if m is .Cancel { s = .Closed; return .None }
+    if m is .Event(e) {
+        if s is .Open(machine, .Git(.Waiting(r, _, id))) && e.id == id && e.answer is .Git(answer) {
+            if answer is .Clone(.Ok(.Done(p))) {
+                let result = Added { machine: machine.clone(), project: p.clone() }
+                s = .Closed
+                return .Some(result)
+            }
+            s = .Open(machine.clone(), .Git(r.receive(answer, mut c)))
+            return .None
+        }
+        let .Open(machine, .Waiting(task, id)) = s else { return .None }
+        if id != e.id { return .None }
+        if e.answer is .Added(.Ok(p)) {
+            let added = Added { machine: machine.clone(), project: p.clone() }
+            s = .Closed
+            return .Some(added)
+        }
+        s = .Open(machine.clone(), task.answer(e.answer.clone()))
+        return .None
+    }
+    if s is .Open(_, _) {
+        let old = std.mem.replace(mut s, .Closed)
+        if move old is .Open(machine, page) { s = .Open(move machine, next_page(move page, move m, mut c)) }
+    }
+    .None
+}
+fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
+    match move answer {
+        .Recent(.Ok(all)) => {
+            let items = [kit.ComboOption {
+                id: r.path.clone(), title: r.name.clone(), detail: r.path.clone()
+                symbol: client.icons.Icon.Project.symbol()
+            } for r in all]
+            .Recent(kit.ComboMenu { options: items }, kit.ComboPanelState.new())
+        }
+        .Folder(.Ok(folder)) => {
+            let hidden = match task { .List(_, h) => h, .Go(f, _) => f.hidden
+                .Recent | .Add(_) | .Create(_, _) => false }
+            let items = [kit.ComboOption {
+                id: e.path.clone(), title: e.name.clone(), detail: if e.is_git_repo { "Git" } else { "" }
+                symbol: client.icons.Icon.Project.symbol()
+            } for e in folder.entries]
+            .Browse(Folder {
+                path: move folder.path, parent: move folder.parent, hidden, menu: kit.ComboMenu { options: items }
+            }, kit.ComboPanelState.new())
+        }
+        .Created(.Ok(folder)) => {
+            let hidden = task is .Create(f, _) && f.hidden
+            .Queued(.List(move folder.path, hidden))
+        }
+        .Added(.Err(why)) | .Recent(.Err(why)) | .Created(.Err(why)) | .Folder(.Err(why)) =>
+            .Failed(task.clone(), why.message())
+        .Profiles(_) | .Sandbox(_) |
+        .Saved(_) | .Git(_) | .Added(.Ok(_)) | .Listed(_) | .Scratch(_) | .Worktree(_) | .Started(_) =>
+            .Failed(task.clone(), "The machine returned an unexpected answer.")
+    }
+}
+priv fn browse(f: Folder) -> Page { .Browse(f.clone(), kit.ComboPanelState.new()) }
+priv fn next_page(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
+    match (move page, move m) {
+        (_, .Clone) => .Git(.Editing(Repository {}))
+        (.Git(state), .Git(m)) => .Git(clone_step(state.clone(), m.clone(), mut c))
+        (.Git(.Queued(r, g)), .Asked(id)) => .Git(.Waiting(move r, move g, id))
+        (.Queued(task), .Asked(id)) => .Waiting(move task, id)
+        (.Failed(task, _), .Retry) => .Queued(move task)
+        (.Failed(.Go(f, text), _), .Back) => .Enter(move f, .Path(move text))
+        (.Failed(.Create(f, text), _), .Back) => .Enter(move f, .Name(move text))
+        (.Failed(.Add(path), _), .Back) => .Selected(move path)
+        (_, .Recent) | (.Selected(_), .Back) => .Queued(.Recent)
+        (_, .Browse) => .Queued(.List("~", false))
+        (.Recent(menu, panel), .Pick(m)) => {
+            if panel.on(move m, menu, mut c) is .Some(choice) { menu.selected = choice.id.clone() }
+            .Recent(move menu, move panel)
+        }
+        (.Recent(menu, panel), .Submit) => {
+            if menu.selected.is_empty() { return .Recent(move menu, move panel) }
+            .Queued(.Add(move menu.selected))
+        }
+        (.Browse(f, panel), .Pick(m)) => {
+            if panel.on(move m, f.menu, mut c) is .Some(choice) { return .Queued(.List(choice.id.clone(), f.hidden)) }
+            .Browse(move f, move panel)
+        }
+        (.Browse(f, _), .Choose) => .Selected(move f.path)
+        (.Browse(f, _), .Home) => .Queued(.List("~", f.hidden))
+        (.Browse(f, _), .Parent) => {
+            if f.parent is .Some(path) { .Queued(.List(path.clone(), f.hidden)) } else { browse(f) }
+        }
+        (.Browse(f, _), .Hidden) => .Queued(.List(move f.path, !f.hidden))
+        (.Browse(f, _), .Go) => .Enter(move f, .Path(""))
+        (.Browse(f, _), .New) => .Enter(move f, .Name(""))
+        (.Enter(f, _), .Back) => browse(f)
+        (.Enter(f, .Name(_)), .Type(t)) => .Enter(move f, .Name(move t))
+        (.Enter(f, .Path(_)), .Type(t)) => .Enter(move f, .Path(move t))
+        (.Enter(f, input), .Submit) => {
+            if !valid(input) { return .Enter(move f, move input) }
+            match move input {
+                .Path(t) => .Queued(.Go(move f, move t))
+                .Name(t) => .Queued(.Create(move f, move t))
+            }
+        }
+        (.Selected(path), .Submit) => .Queued(.Add(move path))
+        (other, _) => move other
+    }
+}

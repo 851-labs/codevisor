@@ -26,6 +26,12 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         if !s.preview.is_open() {
             s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         }
+        if !(s.adding is .Closed) {
+            v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
+                s.adding.draw(s.known, ui.Size { w, h }, p, mut v)
+            }
+            return
+        }
         if s.settings is .Some(settings) {
             v.scope("settings", { (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut v =>
                 settings.draw(ui.Size { w, h }, p, mut v)
@@ -76,6 +82,11 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 /// What lies over the page, and over the settings as well.
 priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.side is .Code && s.shown is .NewChat && s.settings is .None {
+        v.scope("draft menus", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
+            s.draft.menus(s.known, p, mut v)
+        }
+    }
     let look = kit.CommandPaletteStyle { prompt: "Search commands" }
     kit.command_palette(
         mut v, "palette", s.commands.palette, s.commands.items, look, size, p
@@ -124,8 +135,9 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
                 s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
         } else {
-            let page = kit.EmptyState { symbol: client.icons.Icon.NewChat.symbol(), title: "What should we work on?" }
-            kit.empty_state(mut v, "new chat", page, p, .None, .None)
+            v.scope("draft", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
+                s.draft.draw(s.known, ui.Size { w: room.w, h: room.h }, p, mut v)
+            }
         }
     }
 }

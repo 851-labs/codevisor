@@ -1,0 +1,78 @@
+namespace client.projects.live
+
+pub struct Question { priv request: client.projects.Request }
+impl client.calls.Question<client.projects.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.request {
+            .Default(id, location) => api.patch_project(id, api.UpdateProjectRequest {
+                default_run_location: .Some(.Some(location.clone()))
+            })
+            .Profiles => api.get_sandbox_profiles()
+            .Sandbox(body) => api.post_sandboxes(body)
+            .Retry(id) => api.post_sandbox_retry(id)
+            .Wait(id) => api.post_sandbox_wait(id, api.WaitForSandboxRequest { timeout_ms: .Some(10000) })
+            .Git(g) => git_request(g)
+            .List => api.get_projects()
+            .Recent => api.get_projects_recommendations()
+            .ListFolder(path, hidden) => {
+                let request = api.get_fs_list()
+                request.add_query("path", path)
+                if hidden { request.add_query("showHidden", "true") }
+                request
+            }
+            .NewFolder(path) => {
+                let request = api.post_fs_mkdir()
+                request.body = std.json.encode(api.FsMkdirRequest { path: path.clone() })
+                request
+            }
+            .Add(path) => api.post_projects(api.CreateProjectRequest { folder_path: path.clone() })
+            .Scratch => api.post_projects_scratch()
+            .Worktree(project) => api.post_project_worktrees(project, api.CreateWorktreeRequest {})
+            .Start(s) => api.post_sessions(s.body.clone())
+            .Mode(chat, mode) => api.post_session_mode(chat, api.SetModeRequest { mode_id: mode.clone() })
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.projects.Event {
+        let answer: client.projects.Answer = match q.request {
+            .Default(_, _) => .Saved(reply.done())
+            .Profiles => .Profiles(reply.read())
+            .Sandbox(_) | .Wait(_) | .Retry(_) => .Sandbox(reply.read())
+            .Git(g) => .Git(git_answer(g, reply))
+            .List => .Listed(reply.read())
+            .Recent => .Recent(reply.read())
+            .ListFolder(_, _) => .Folder(reply.read())
+            .NewFolder(_) => .Created(reply.read())
+            .Add(_) => .Added(reply.read())
+            .Scratch => .Scratch(reply.read())
+            .Worktree(_) => .Worktree(reply.read())
+            .Mode(_, mode) => .Started(match move reply.read<api.PostSessionModeAnswer>() {
+                .Ok(answer) => if answer.mode_id == mode { .Ok(()) }
+                    else { .Err(.Unreadable { reason: "The machine selected a different mode." }) }
+                .Err(why) => .Err(move why)
+            })
+            .Start(s) => .Started(started(s, reply))
+        }
+        client.projects.Event { id, answer }
+    }
+}
+priv fn started(s: client.projects.Start, reply: api.Reply) -> Result<(), api.Failure> {
+    let result: Result<api.SessionSummary, api.Failure> = reply.read()
+    match move result {
+        .Err(reason) => .Err(move reason)
+        .Ok(session) => {
+            if session.id != s.chat.text || session.workspace_id != .Some(s.workspace.text.clone())
+                || session.project_id != s.body.project_id || session.worktree_name != s.body.worktree_name {
+                return .Err(.Unreadable { reason: "The machine opened a different checkout." })
+            }
+            .Ok(())
+        }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.projects.Event>>): client.projects.Projects
+    needs { std.sys.Random } {
+    fn identity() -> Option<str> { .Some(std.Uuid.text(std.Uuid.v4() ?? return .None)) }
+    fn ask(machine: client.workspaces.MachineId, request: client.projects.Request) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { request: request.clone() }) }
+    }
+    fn take_events() -> Vec<client.projects.Event> { line.with { mut l => l.take_events() } }
+}
