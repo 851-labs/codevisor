@@ -10,7 +10,7 @@ work="$root/build/headers"
 mkdir -p "$work/headers"
 rsync -a --delete --delete-excluded --exclude '*_tests.blood' --exclude '*.png' --exclude docs --exclude tools \
     --exclude scripts packages/blood "$work/packages/"
-find "$work/packages" -name package.blood -exec sed -i '' -e '/^ *c_sources: \[$/,/^ *\]$/d' -e '/^ *c_sources:/d' -e 's/c_sources: \[[^]]*\],* *//' -e '/^ *test_deps: \[.*\]$/d' {} +
+find "$work/packages" -name package.blood -exec sed -i.bak -e '/^ *c_sources: \[$/,/^ *\]$/d' -e '/^ *c_sources:/d' -e 's/c_sources: \[[^]]*\],* *//' -e '/^ *test_deps: \[.*\]$/d' {} +
 sed 's|^    members: \[.*|    members: ["headers", "packages/blood/**"]|' workspace.blood >"$work/workspace.blood"
 cat >"$work/headers/package.blood" <<'END'
 Package {

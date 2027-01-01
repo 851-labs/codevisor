@@ -149,8 +149,10 @@ pub fn LogState.on(mut s: LogState, move msg: LogMsg, mut cmds: ui.Cmds<LogMsg>)
             )
             cmds.after(AUTOSCROLL_INTERVAL, .AutoScroll(turn))
         }
-        .Release(spot) => if s.selection_drag.release() && s.link_at(spot) is .Some(link) {
-            return .Some(.Open(link.to))
+        .Release(spot) => {
+            let is_click = s.selection_drag.release()
+            cmds.select_text { => s.selected_text() }
+            if is_click && s.link_at(spot) is .Some(link) { return .Some(.Open(link.to)) }
         }
         .Drop => {
             let _ = s.selection_drag.release()
@@ -177,6 +179,7 @@ pub fn LogState.on(mut s: LogState, move msg: LogMsg, mut cmds: ui.Cmds<LogMsg>)
             let from = terminal.Place { line: s.log.first(), col: 0 }
             let to = terminal.Place { line: last, col: s.log.cols(last) }
             s.selection_drag.selection = .Some(Selection { from, to, head: to })
+            cmds.select_text { => s.selected_text() }
         }
         .OpenLink(link) => return .Some(.Open(move link))
         .CopyLink(link) => cmds.copy_text(move link)

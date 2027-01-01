@@ -59,6 +59,7 @@ fn State.on_pointer(mut s: State, m: Pointer, mut cmds: ui.Cmds<Msg>) -> Option<
         .Release { link } => {
             let .Down { key, place, .. } = s.press else {
                 s.press = .None
+                cmds.select_text { => s.selected_words() }
                 return .None
             }
             s.press = .None

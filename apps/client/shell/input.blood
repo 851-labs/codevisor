@@ -43,6 +43,10 @@ fn State.selected(s: State) -> Option<terminal.Range> {
     if a == b { return .None }
     if a.before(b) { .Some(terminal.Range { from: a, to: b }) } else { .Some(terminal.Range { from: b, to: a }) }
 }
+fn State.selected_text(s: State) -> str {
+    let r = s.selected() ?? return ""
+    s.screen.text_between(r.from, r.to)
+}
 fn State.pointer(mut s: State, kind: terminal.MouseKind, at: terminal.Place, mods: ui.Mods) {
     if !mods.shift && !(s.screen.modes().mouse is .None) {
         let data = s.screen.mouse(kind, at.col, at.line.saturating_sub(s.screen.top()), kit.terminal.program_mods(mods))

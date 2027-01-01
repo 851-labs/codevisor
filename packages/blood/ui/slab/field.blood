@@ -783,7 +783,9 @@ fn field_undo<Msg>(mut w: ui.Scene<Msg>, field: ui.Id, redo: bool) -> Option<Pen
     field_change(mut w, field, op, "")
 }
 
-fn field_selection_text<Msg>(w: ui.Scene<Msg>, field: ui.Id) -> Option<str> {
+/// Where the selected text of a field is among the bytes of the frame.
+@budget(max_heap_allocs: 0)
+fn field_selection_span<Msg>(w: ui.Scene<Msg>, field: ui.Id) -> Option<(u64, u64)> {
     let .Some(f) = current_field(w, field) else { return .None }
     let sel = input_selection(w, field, f)
     let .Some(span) = current_span(w, field) else { return .None }
@@ -794,7 +796,13 @@ fn field_selection_text<Msg>(w: ui.Scene<Msg>, field: ui.Id) -> Option<str> {
     let hi = if a < b { b } else { a }
     if hi <= lo { return .None }
     let base = span.0.to_u64()
-    .Some(std.text.from_utf8_lossy(bytes[base + lo..base + hi]))
+    .Some((base + lo, base + hi))
+}
+
+fn field_selection_text<Msg>(w: ui.Scene<Msg>, field: ui.Id) -> Option<str> {
+    let (from, to) = field_selection_span(w, field)?
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    .Some(std.text.from_utf8_lossy(bytes[from..to]))
 }
 
 /// Upper bound on a single `host_clipboard_read` allocation (64 MiB, matching
@@ -804,7 +812,7 @@ fn field_selection_text<Msg>(w: ui.Scene<Msg>, field: ui.Id) -> Option<str> {
 priv const MAX_CLIPBOARD_TEXT_BYTES: u64 = 67_108_864u64
 priv const CLIPBOARD_READ_ATTEMPTS: u64 = 3u64
 
-priv service ClipboardReadHost {
+service ClipboardReadHost {
     fn read(host: u64, mut out: [u8]) -> u64
 }
 
@@ -814,7 +822,12 @@ priv layer ClipboardReadHost.Live: ClipboardReadHost needs { ui.WindowHost } {
     }
 }
 
-priv fn read_clipboard_text(host: u64) -> Option<str> needs { ClipboardReadHost } {
+/// The same for what was selected last.
+layer ClipboardReadHost.Selected: ClipboardReadHost needs { ui.WindowHost } {
+    fn read(host: u64, mut out: [u8]) -> u64 { ui.WindowHost.selected_read(host, mut out) }
+}
+
+fn read_clipboard_text(host: u64) -> Option<str> needs { ClipboardReadHost } {
     if host == 0u64 { return .None }
     let empty_buf: buf<u8> = std.buf.filled<u8>(0u64, 0u8)
     for _attempt in 0u64..CLIPBOARD_READ_ATTEMPTS {

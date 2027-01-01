@@ -367,6 +367,21 @@ static void test_clipboard(uint64_t host) {
     const ParcelHead p = parcel_from(host, UI_PARCELS_CLIPBOARD, source, sizeof source);
     assert(p.kind == UI_PARCEL_FOLDER && p.state == UI_PARCEL_READY && !strcmp(source, "file:/etc"));
 }
+static void test_selected(uint64_t host) {
+    Settings *const now = (Settings *)settings();
+    uint8_t text[16];
+    assert(blood_ui_clipboard_write(host, (const uint8_t *)"copied", 6u) && blood_ui_selected_write(host, (const uint8_t *)"own", 3u));
+    assert(blood_ui_selected_read(host, NULL, 0u) == 3u && blood_ui_selected_read(host, text, sizeof text) == 3u && !memcmp(text, "own", 3u));
+    assert(blood_ui_clipboard_read(host, NULL, 0u) == 6u);
+    board_keep(BOARD_SELECTION, NULL);
+    other_app = (typeof(other_app)){ "STRING", "theirs" };
+    assert(blood_ui_selected_read(host, NULL, 0u) == 6u);
+    now->middle_in_text = MIDDLE_DOES_NOTHING;
+    assert(!blood_ui_selected_read(host, NULL, 0u) && blood_ui_selected_write(host, (const uint8_t *)"still told", 10u));
+    now->middle_in_text = MIDDLE_PASTES;
+    assert(blood_ui_selected_read(host, NULL, 0u) == 10u);
+    board_keep(BOARD_SELECTION, NULL);
+}
 static uint32_t drop_seen(uint64_t host) { return last_of(host, UI_EV_DROP).mods; }
 static void test_drops(uint64_t host) {
     char source[256];
@@ -424,6 +439,7 @@ int main(void) {
     test_uris();
     test_cargo(getenv("HOME"));
     test_clipboard(host);
+    test_selected(host);
     test_drops(host);
     test_lending(host);
     {

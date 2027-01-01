@@ -228,7 +228,10 @@ pub fn Rows.close<M>(
     v.on_input { move e =>
         with_send(r.reply(ui.InputEvent { y: e.y - rows_view.top_inset, ..e }, rows_view, now), send)
     }
-    if rows_view.cells is .Some(c) { v.text_input(ui.Rect.zero(), 0, 0, c.copied_text, 0) }
+    if rows_view.cells is .Some(c) {
+        v.text_input(ui.Rect.zero(), 0, 0, c.copied_text, 0)
+        v.text_cells()
+    }
     v.always_tab()
     let shows = ui.Rect.new(0.0, rows_view.top_inset, rows_view.w, rows_view.h)
     if r.scroll.vertical_scroller(shows, r.current_height(now), offset, now, v.scrollers_take_room) is .Some(k) {

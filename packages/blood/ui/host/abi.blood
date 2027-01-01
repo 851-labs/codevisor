@@ -186,6 +186,8 @@ pub const CAP_QUAD_FROST: u64 = 262144
 /// The system has no menus, or no alerts, that a program can ask for, and the window draws them (`menu_drawn.blood`).
 pub const CAP_DRAWN_MENUS: u64 = 524288
 pub const CAP_DRAWN_ALERTS: u64 = 1048576
+/// Text only has to be selected for the middle button to paste it, in this app and in all others (`field/selected.blood`).
+pub const CAP_SELECTED_TEXT: u64 = 2097152
 
 /// Full capability mask reported by the macOS Metal host (`bits 0..=14` and `18`, skipping reserved `15..=17`).
 pub const CAP_MAC_ALL: u64 = 0x47FFF
@@ -509,6 +511,10 @@ pub extern service WindowHost {
     fn field_offsets(host: u64, text: [u8], size_pt: f32, face: u64, bytes: [u64], mut out: [f32]) -> u64 = "blood_ui_field_offsets"
     fn clipboard_read(host: u64, mut out: [u8]) -> u64 = "blood_ui_clipboard_read"
     fn clipboard_write(host: u64, text: [u8]) -> u64 = "blood_ui_clipboard_write"
+    /// The same for what was selected last in any app, where that is enough to paste it (`CAP_SELECTED_TEXT`). There is
+    /// nothing to read if the person switched it off.
+    fn selected_read(host: u64, mut out: [u8]) -> u64 = "blood_ui_selected_read"
+    fn selected_write(host: u64, text: [u8]) -> u64 = "blood_ui_selected_write"
     fn measure_text(host: u64, text: [u8], size_pt: f32, weight: u64, family: [u8]) -> f32 = "blood_ui_measure_text"
     /// Fills `out` with `ui.FONT_METRICS_LEN` points (ascent, descent, leading, cap height) of
     /// slot `face` at `size_pt`; returns how many it wrote, zero when the host has no metrics.

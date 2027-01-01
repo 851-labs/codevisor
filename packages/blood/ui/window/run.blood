@@ -85,6 +85,7 @@ struct RunDriver {
     rested: u64 = 0u64
     woken: u64 = 0u64
     ended_by: EndedBy = .Nothing
+    middle: MiddlePress = .None
     timed: bool = false
     marks: RunMarks = RunMarks {}
 }
@@ -121,6 +122,12 @@ priv fn run_present<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>, kind: FrameKin
     if !(kind is FrameKind.Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
         let _ = ui.present_with_anim(mut sh, mut w, kind, active, w.wants_frame_now())
     }
+    sync_selected_out(mut w, sh.host_handle())
+}
+
+priv fn RunDriver.settle_middle<Msg>(mut d: RunDriver, sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let host = sh.host_handle()
+    d.middle.settle(mut w, { => read_selected(host) is .Some(_) })
 }
 
 /// How long to wait for events: `wait_ms`, or less when a timer is due before then. Not at all for a frame that an app
@@ -177,6 +184,12 @@ priv fn run_advance<Msg: std.Clone>(
             run_present(mut sh, mut w, kind)
             do_step = false
         }
+        d.settle_middle(sh, mut w)
+        if d.poll_i >= d.poll_n && d.middle.next() is .Some(part) {
+            d.ev.set(0, HostEvent { t_ns: w.now_ns, ..part })
+            d.poll_i = 0
+            d.poll_n = 1
+        }
         if w.quit {
             d.stage = .Done
             return (move d, .Done)
@@ -202,6 +215,8 @@ priv fn run_advance<Msg: std.Clone>(
         while d.poll_i < d.poll_n {
             let cur_ev = d.ev.get(d.poll_i)
             d.poll_i = d.poll_i + 1u64
+            d.settle_middle(sh, mut w)
+            d.middle.begin(w, cur_ev)
             if cur_ev.kind == EV_LOOK { sync_look(mut sh, mut w) }
             if cur_ev.kind == EV_GLASS { w.glass_seen(cur_ev.a.to_u32(), cur_ev.b != 0) }
             let (rd, pump) = RouteDriver.begin_step_measured(mut sh, cur_ev, mut w)

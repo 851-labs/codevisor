@@ -291,6 +291,7 @@
 #define UI_CAP_QUAD_FROST        (1uLL << 18)
 #define UI_CAP_DRAWN_MENUS       (1uLL << 19)
 #define UI_CAP_DRAWN_ALERTS      (1uLL << 20)
+#define UI_CAP_SELECTED_TEXT     (1uLL << 21)
 #endif
 
 // Prototype contracts for ui_host_abi_gen.h (59 WindowHost functions + Blood-side callback
