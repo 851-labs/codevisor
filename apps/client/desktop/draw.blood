@@ -4,11 +4,18 @@ priv const BAR: f32 = 52.0
 priv enum Actions { Primary, WithDisplay, Separate }
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (left, right) = v.look().caption_insets()
+    s.draw_content(size, left, right, p, mut v)
+}
+
+fn State.draw_content(s: State, size: ui.Size, left: f32, right: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let first = ui.Insets { left: std.num.max(kit.SPACE_M, left), right: std.num.max(kit.SPACE_M, right) }
+    let width = size.w - first.left - first.right + 2.0 * kit.SPACE_M
     let live = s.connection is .Live { .. }
-    let mac_row = s.transport is .Native(_) && live && size.w < 1420.0
+    let mac_row = s.transport is .Native(_) && live && width < 1420.0
     let actions = if mac_row && size.w >= 980.0 { Actions.WithDisplay }
         else if mac_row { Actions.Separate }
-        else if live && size.w < 940.0 && (s.connection.accepts_input() || s.clipboard is .Some(_)) { Actions.Separate }
+        else if live && width < 940.0 && (s.connection.accepts_input() || s.clipboard is .Some(_)) { Actions.Separate }
         else { Actions.Primary }
     let bars = BAR + (if mac_row { BAR } else { 0.0 }) + (if actions is .Separate { BAR } else { 0.0 })
     let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - bars) }
@@ -21,8 +28,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
         let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
         let gap = if s.transport is .Native(_) { kit.SPACE_S } else { kit.SPACE_M }
-        v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap }) { mut v =>
-            if size.w >= 500.0 { v.text("title", "Desktop", label) }
+        v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad: first, gap }) { mut v =>
+            if width >= 500.0 { v.text("title", "Desktop", label) }
             let button = kit.Button { size: .Small }
             match s.connection {
                 .Off => kit.button(mut v, "open", "Connect", button, p, .Connect)
