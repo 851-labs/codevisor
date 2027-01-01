@@ -25,6 +25,32 @@ Create without projects, edit just the name, remove the last project and fork wi
 
 Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/BotEditorModelTests.swift), [BotPages](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/BotPagesTests.swift), [BotThreadsModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/BotThreadsModelTests.swift).
 
+## Left
+
+- [ ] (M) Reopen Bots on my last bot, step through bots with the keyboard and return to Code without losing my place.
+- [ ] (M) Pin, group, drag and reorder bots, then see the same order and folded sections after reopening. Undo a refused move.
+- [ ] (M) See unread previews, working faces, questions, approvals and failures change as messages arrive, including an empty chat and a still face with reduced motion.
+- [ ] (M) Read and send messages, stop or retry a turn, and scroll into older history without a duplicate as new messages arrive.
+- [ ] (M) Follow a thread from its participants, return to the conversation and remember the open thread for each bot.
+- [ ] (S) See the bot’s face and name in the toolbar when the sidebar is hidden, with the same spacing and shadow as on Mac.
+- [ ] (M) Open New Bot from the toolbar or menu, name it and create it without a project, with clear feedback while saving or retrying.
+- [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
+- [ ] (M) Set and change the instructions my bot follows.
+- [ ] (M) Rename my bot even when its harness is offline and keep my edits if saving fails.
+- [ ] (M) Preview and change the face, hat, glasses and their colors, remove accessories or cancel without losing other edits.
+- [ ] (M) Fork a bot with a different model and choose whether to move its agents.
+- [ ] (S) Archive from the keyboard or menu, reopen Archived and restore a bot, including when either change is refused.
+- [ ] (S) See what deleting a bot loses, including unpushed work, and recover if deletion fails.
+- [ ] (M) Split, move and resize my bot chat and get my layout back after opening a thread or agent.
+- [ ] (M) Inspect a hosted agent while its project loads and return safely if the agent disappears or is archived.
+- [ ] (M) Open Full Transcript in a separate window and see when history is unavailable.
+- [ ] (M) Attach an existing Git project, create or clone one and remove the last project. Explain blocked removals and incompatible folders.
+- [ ] (L) Use bots on another machine, keep cached bots while offline and catch up on changes when it reconnects.
+- [ ] (L) Fork across machines and find or clone missing repositories on the destination.
+- [ ] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
+
+Bot screen comparisons in both appearances wait for Pictures of the Swift app to compare with.
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/BotList` — [BotListSidebar.swift](../../../apps/macos/Codevisor/Features/BotList/BotListSidebar.swift), [BotConversationRows.swift](../../../apps/macos/Codevisor/Features/BotList/BotConversationRows.swift), [BotSidebarRowActions.swift](../../../apps/macos/Codevisor/Features/BotList/BotSidebarRowActions.swift), [BotThreadScreen.swift](../../../apps/macos/Codevisor/Features/BotList/BotThreadScreen.swift), [BotTranscriptWindows.swift](../../../apps/macos/Codevisor/Features/BotList/BotTranscriptWindows.swift)
@@ -44,13 +70,13 @@ The editor shows a live preview above the identity choices. Renaming needs no mo
 
 Open a row menu with Shift+F10 or Control+Enter. Pinning moves a bot to a shared Pinned group above custom groups. Unpinning or ungrouping returns it to its machine. The same section and member records work in Swift. Empty groups stay available as move destinations in the menu. A folded section shows its count. An offline machine keeps its cached rows with an Offline label and disappears if it has none.
 
-The docked sidebar identifies the current bot. With the sidebar hidden, the avatar and name sit in the toolbar. Threads, the reserved call button and More share one toolbar group. More and the row menu both open the editor. Projects is a shortcut to that same sheet. The mascot picker keeps a separate draft so Cancel restores the previous appearance without losing a typed name.
+The docked sidebar identifies the current bot. With the sidebar hidden, the avatar and name sit in the toolbar. Threads, the call button and More share one toolbar group. More and the row menu both open the editor. Projects is a shortcut to that same sheet. The mascot picker keeps a separate draft so Cancel restores the previous appearance without losing a typed name.
 
 Project changes take effect immediately. A new folder or clone must be a Git repository on the destination before attachment. If setup succeeds and the checkout fails, retry attaches the existing project again. Removing the last checkout leaves the bot available.
 
 Drag a bot within a section to reorder it or choose Move Up or Move Down from the row menu. Navigation supplies the bot workspace’s position and revision. The client patches just its sidebar order. Dragging a bot between groups changes membership too. Switching machines requires a fork, so a drop on another machine leaves the bot where it was.
 
-The conversation and its full session view share the ordinary chat component. A bot’s public history comes from its conversation endpoint. Sending, retrying a refused message and stopping a turn use the ordinary session service. The bot messages endpoint posts as the bot and is never used to submit a user prompt. Full Transcript opens a separate read-only view in the bot pane, keeping the draft in place. Threads are read-only too. A hosted agent uses its own chat session. The call control is reserved for voice.
+The conversation and its full session view share the ordinary chat component. A bot’s public history comes from its conversation endpoint. Sending, retrying a refused message and stopping a turn use the ordinary session service. The bot messages endpoint posts as the bot and is never used to submit a user prompt. Full Transcript opens a separate read-only view in the bot pane, keeping the draft in place. Threads are read-only too. A hosted agent uses its own chat session. The phone belongs to the conversation and hides during a call with this bot.
 
 Each opened bot keeps its page while switching. The list cache includes up to 100 recent conversation messages per bot. An earlier page uses the oldest sequence as its cursor and merges with live arrivals by sequence. The server remains the source for full transcripts and thread history.
 

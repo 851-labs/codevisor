@@ -14,9 +14,19 @@ Voice choice and credential state come from `voice` sync. User defaults `voice.c
 
 ## Left
 
-- [ ] (S) Paste, replace or remove my OpenAI key for voice in Settings, and see that it is saved or why it isn't. There is no page yet.
+- [ ] (S) Paste, replace or remove my OpenAI key for voice in Settings, and see that it is saved or why it isn't.
 - [ ] (S) Choose the voice and hear it, stop it, and hear it again after it ended. Say when it can't be played.
 - [ ] (S) Have the page only while the Voice experiment is on, and go back to another page when it is switched off.
+
+- [ ] (M) Start a call from the bot, see it connect, mute and unmute, then hang up. Hide the phone in threads, hosted agents and during that bot’s call.
+- [ ] (M) Hear the bot and see listening, speaking, sound levels, captions and elapsed time during a real conversation.
+- [ ] (M) Move to a different page during a call, drag the controls and return to the bot without restarting the timer.
+- [ ] (M) Recover from an offline machine, a timeout, a lost connection or the provider ending the call.
+- [ ] (M) Grant microphone access on first use or open system settings after refusing. Get a clear error if audio is unavailable. Mac verification waits for client-mac.
+- [ ] (M) Cancel while connecting or switch bots, even when the next call fails, without leaving the previous call running.
+- [ ] (M) Take over a call on another device and see the first device release the microphone.
+- [ ] (M) Keep hearing the call when I change audio devices.
+- [ ] (M) Keep the call controls visible outside the window and restore their position after changing displays.
 
 ## Parity check
 
