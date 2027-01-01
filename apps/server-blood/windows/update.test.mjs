@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -178,14 +179,19 @@ test(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           command:
-            "Write-Output 'Windows ✓'; Write-Output (Get-Location).Path; [Console]::Error.WriteLine('diagnostic'); exit 3",
+            "Write-Output 'Windows ✓'; Write-Output ('cwd=' + (Get-Location).Path); [Console]::Error.WriteLine('diagnostic'); exit 3",
           cwd: home,
           timeout: 45000
         })
       })
       assert.equal(result.timedOut, false)
       assert.equal(result.exitCode, 3)
-      assert.ok(result.output.includes(home))
+      const location = /^cwd=(.+)$/m.exec(result.output)?.[1]
+      assert.ok(location, "PowerShell did not print its working directory")
+      const expected = statSync(home, { bigint: true })
+      const actual = statSync(location, { bigint: true })
+      assert.equal(actual.dev, expected.dev)
+      assert.equal(actual.ino, expected.ino)
       assert.ok(result.output.includes("Windows ✓"))
       assert.ok(result.output.includes("diagnostic"))
       for (const dir of ["bin", "libexec"]) {
@@ -193,6 +199,13 @@ test(
         assert.deepEqual(readFileSync(join(root, dir, runtime)), readFileSync(join(bin, runtime)))
       }
       assert.equal(read(join(root, "bin/ffmpeg.exe")), "video stand-in")
+      const pageTool = join(root, "runtime/draw-page")
+      for (const file of [
+        "draw-page.mjs",
+        "node_modules/pdfjs-dist/legacy/build/pdf.mjs",
+        "node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node"
+      ])
+        assert.ok(existsSync(join(pageTool, file)), file)
       const script = {
         method: "run",
         params: { kind: "execute", code: "async () => 6 * 7", budgetMs: 2000 }

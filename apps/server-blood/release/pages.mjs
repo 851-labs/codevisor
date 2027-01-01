@@ -18,16 +18,21 @@ exec "$here/../../bin/node" --max-old-space-size=${MOST_MEMORY_MB} "$here/draw-p
 `
 
 export function stagePageTool(repo, server, root) {
-  const folder = join(root, "libexec/draw-page")
+  const windows = process.platform === "win32"
+  const folder = join(root, windows ? "runtime/draw-page" : "libexec/draw-page")
   const paper = packageFolder(join(repo, "packages/files"), "pdfjs-dist/package.json")
   const canvas = packageFolder(join(repo, "packages/files"), "@napi-rs/canvas")
-  const drawing = `@napi-rs/canvas-linux-${process.arch}-gnu`
+  const drawing = windows
+    ? `@napi-rs/canvas-win32-${process.arch}-msvc`
+    : `@napi-rs/canvas-linux-${process.arch}-gnu`
   const engine = packageFolder(canvas, drawing)
 
   mkdirSync(folder, { recursive: true })
   copyFileSync(join(server, "previews/pages/draw-page.mjs"), join(folder, "draw-page.mjs"))
-  writeFileSync(join(folder, "draw-page"), LAUNCHER)
-  chmodSync(join(folder, "draw-page"), 0o755)
+  if (!windows) {
+    writeFileSync(join(folder, "draw-page"), LAUNCHER)
+    chmodSync(join(folder, "draw-page"), 0o755)
+  }
   for (const part of PAPER_PARTS) addPackage(join(paper, part), folder, join("pdfjs-dist", part))
   addPackage(canvas, folder, "@napi-rs/canvas")
   addPackage(engine, folder, drawing)

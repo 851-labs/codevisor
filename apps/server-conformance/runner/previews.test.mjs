@@ -5,8 +5,10 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, describe, it } from "node:test"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
+import { stagePageTool } from "../../server-blood/release/pages.mjs"
 import { startBloodRunner, startNodeRunner } from "./blood-runner.mjs"
 
 const requireFromFiles = createRequire(
@@ -16,8 +18,17 @@ const sharp = requireFromFiles("sharp")
 const ffmpeg = requireFromFiles("ffmpeg-static")
 
 const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "previews-")))
+function windowsPageTool() {
+  if (process.platform !== "win32" || process.env.CODEVISOR_PAGE_TOOL) return undefined
+  const repo = fileURLToPath(new URL("../../../", import.meta.url))
+  fs.mkdirSync(join(root, "runtime/node"), { recursive: true })
+  fs.copyFileSync(process.execPath, join(root, "runtime/node/node.exe"))
+  stagePageTool(repo, join(repo, "apps/server-blood"), root)
+  return join(root, "runtime/draw-page/draw-page.mjs")
+}
+
 const node = startNodeRunner(join(root, "node"))
-const blood = startBloodRunner(join(root, "blood"))
+const blood = startBloodRunner(join(root, "blood"), { pageTool: windowsPageTool() })
 after(async () => {
   node.close()
   blood.close()

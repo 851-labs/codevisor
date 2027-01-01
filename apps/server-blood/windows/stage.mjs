@@ -10,6 +10,8 @@ import {
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { stagePageTool } from "../release/pages.mjs"
+
 const repo = fileURLToPath(new URL("../../../", import.meta.url))
 
 export function stageWindowsBlood(root, bin, development = false) {
@@ -46,6 +48,7 @@ export function stageWindowsBlood(root, bin, development = false) {
   }
   for (const folder of ["bin", "libexec"]) mkdirSync(join(root, folder), { recursive: true })
   for (const [source, file] of programs) copyFileSync(join(bin, source), join(root, file))
+  stagePageTool(repo, join(repo, "apps/server-blood"), root)
   renameSync(video, join(root, "bin/ffmpeg.exe"))
   cpSync(join(repo, "packages/terminal/resources"), join(root, "terminal"), { recursive: true })
   copyFileSync(manifest, join(root, "BUILD.json"))

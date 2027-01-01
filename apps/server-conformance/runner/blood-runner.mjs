@@ -11,18 +11,22 @@ const { framedTransport } = await runnerPart("wire-frames")
 const pathOf = (relative) => fileURLToPath(new URL(relative, import.meta.url))
 const nodeRunner = pathOf("../../../packages/runner/dist/main.js")
 const terminalResources = pathOf("../../../packages/terminal/resources")
-const videoTool = pathOf("../../../packages/files/node_modules/ffmpeg-static/ffmpeg")
+const videoTool =
+  process.env.FFMPEG_BIN ??
+  pathOf(
+    "../../../packages/files/node_modules/ffmpeg-static/ffmpeg" +
+      (process.platform === "win32" ? ".exe" : "")
+  )
 
-const bloodCommand = (dataDir) => {
+const bloodCommand = (dataDir, pageTool) => {
   const program = process.env.CODEVISOR_BLOOD_RUNNER
   if (program === undefined) throw new Error("Set CODEVISOR_BLOOD_RUNNER to the Blood runner")
 
   const folders = ["--data-dir", dataDir, "--terminal-resources", terminalResources]
-  return [program, ...folders, "--video-tool", videoTool, ...pageToolWords()]
+  return [program, ...folders, "--video-tool", videoTool, ...pageToolWords(pageTool)]
 }
 
-const pageToolWords = () => {
-  const pageTool = process.env.CODEVISOR_PAGE_TOOL
+const pageToolWords = (pageTool = process.env.CODEVISOR_PAGE_TOOL) => {
   return pageTool === undefined ? [] : ["--page-tool", pageTool]
 }
 
@@ -81,6 +85,6 @@ const startRunner = (command, options) => {
 }
 
 export const startBloodRunner = (dataDir, options = {}) =>
-  startRunner(bloodCommand(dataDir), options)
+  startRunner(bloodCommand(dataDir, options.pageTool), options)
 
 export const startNodeRunner = (dataDir, options = {}) => startRunner(nodeCommand(dataDir), options)

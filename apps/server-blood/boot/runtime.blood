@@ -29,7 +29,7 @@ pub fn Runtime.video_tool(runtime: Runtime, env: server.environment.Environment)
 
 priv fn Runtime.page_tool(runtime: Runtime, env: server.environment.Environment) -> Option<str> needs { std.sys.Fs } {
     if env.filled("CODEVISOR_PAGE_TOOL") is .Some(given) { return .Some(given) }
-    let own = server.files.join(runtime.root, "libexec/draw-page/draw-page")
+    let own = server.files.join(runtime.root, if std.os.target() == .Windows { "runtime/draw-page/draw-page.mjs" } else { "libexec/draw-page/draw-page" })
     if server.files.exists(own) { .Some(own) } else { .None }
 }
 
