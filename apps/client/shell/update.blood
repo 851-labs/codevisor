@@ -179,6 +179,7 @@ priv fn State.panel_reset(mut s: State) {
     s.display = .Current
     s.position = .Bottom
     s.marked = ""
+    s.input_epoch += 1
 }
 priv fn State.paste(mut s: State, move value: str) {
     if s.access is .ReadOnly || !(s.prompt is .None) { return }
