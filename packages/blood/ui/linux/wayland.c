@@ -60,7 +60,10 @@ static void top_configure(void *window, struct xdg_toplevel *top, int32_t width,
     n->next = (typeof(n->next)){ width, height, fill };
 }
 static void top_close(void *window, struct xdg_toplevel *top) { (void)top; window_push(window, (HostEvent){ .kind = UI_INBOX_EV_QUIT, .t_ns = host_now() }); }
-static void top_bounds(void *window, struct xdg_toplevel *top, int32_t width, int32_t height) { (void)window; (void)top; (void)width; (void)height; }
+static void top_bounds(void *window, struct xdg_toplevel *top, int32_t width, int32_t height) {
+    (void)top;
+    native_of(window)->room = (typeof(((Native *)0)->room)){ width, height };
+}
 static void top_capabilities(void *window, struct xdg_toplevel *top, struct wl_array *all) {
     (void)top;
     Window *w = window;
@@ -80,10 +83,15 @@ static void shell_configure(void *window, struct xdg_surface *shell, uint32_t se
     Window *w = window;
     Native *n = native_of(w);
     xdg_surface_ack_configure(shell, serial);
-    n->configure = CONFIGURE_ACKED;
     const float zoom = window_zoom(w);
-    // Without a size it is for us to say.
-    window_lies(w, n->next.width > 0 ? (float)n->next.width : (float)w->free_w_16 * zoom / 16.0f, n->next.height > 0 ? (float)n->next.height : (float)w->free_h_16 * zoom / 16.0f, n->next.fill);
+    // Without a size it is for us to say. The screen may be smaller than the one the window was on before, and a person who
+    // makes the window larger than the screen later gets that.
+    float width = (float)w->free_w_16 * zoom / 16.0f, height = (float)w->free_h_16 * zoom / 16.0f;
+    const bool anew = n->configure == CONFIGURE_NONE || w->fill != n->next.fill;
+    if (anew && n->room.width > 0) width = fminf(width, fmaxf((float)n->room.width, w->min_w * zoom));
+    if (anew && n->room.height > 0) height = fminf(height, fmaxf((float)n->room.height, w->min_h * zoom));
+    n->configure = CONFIGURE_ACKED;
+    window_lies(w, n->next.width > 0 ? (float)n->next.width : width, n->next.height > 0 ? (float)n->next.height : height, n->next.fill);
 }
 static const struct xdg_surface_listener xdg_surface_listener_ = { .configure = shell_configure };
 

@@ -293,6 +293,13 @@ uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t le
             return 0;
         }
         if (all[i].width < 100 || all[i].height < 100 || all[i].width > 16384 || all[i].height > 16384) continue;
+        // The screen may be smaller than the one the window was on.
+        DisplayMetrics on = { 0 };
+        const float zoom = window_zoom(w);
+        if (w->desktop->display(w, false, &on)) {
+            all[i].width = (int)fminf((float)all[i].width, on.visible[2] / zoom);
+            all[i].height = (int)fminf((float)all[i].height, on.visible[3] / zoom);
+        }
         (void)window_resize(w, all[i].width * 16, all[i].height * 16);
         w->free_w_16 = w->w_16;
         w->free_h_16 = w->h_16;

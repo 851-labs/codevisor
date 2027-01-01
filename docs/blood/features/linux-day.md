@@ -14,6 +14,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Open at login, on every desktop that starts programs then. Switched off in the desktop's settings, it is off in ours too.
 - [x] Hebrew and Arabic, alone and in one line with English: names, buttons, fields, the caret and the selection.
 - [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
+- [x] A window that was on a larger screen before, and a first one, fit a small screen with their top in sight.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
 - [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
 - [x] The app updates itself: it fetches a newer version, ends, and is back with everything in its place, or with the old version when the new one crashes. App and server change together. A server that the person installed stays as it is then, and takes its own newer versions the same way. Another device can ask for both. Tried with a made-up feed, as nothing is published yet.
