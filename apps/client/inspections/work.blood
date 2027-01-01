@@ -10,5 +10,5 @@ namespace client.inspections
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SessionTasks {
     pub background_tasks: Vec<api.BackgroundTask> = []
 }
-@derive(std.Json) pub struct RemoteTasks { pub items: Vec<api.RemoteExecTask> }
-@derive(std.Json) pub struct Mirrors { pub items: Vec<api.WorkspaceMirrorStatus> }
+@derive(Eq, std.Json) pub struct RemoteTasks { pub items: Vec<api.RemoteExecTask> }
+@derive(Eq, std.Json) pub struct Mirrors { pub items: Vec<api.WorkspaceMirrorStatus> }

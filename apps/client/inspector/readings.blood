@@ -172,3 +172,47 @@ fn Readings.retry(mut r: Readings, part: Retry) {
         .Context => r.context.retry()
     }
 }
+
+
+// A poll wakes the service loop. Only a change to the card should wake the renderer.
+enum Poll { Paused, At(u64) }
+
+pub fn State.poll_activity(mut s: State, space: client.workspaces.Workspace, now: u64)
+    needs { client.inspections.Inspections } {
+    if !(s.section is .Info) { return }
+    if s.readings.activity.poll is .At(due) {
+        if now < due { return }
+        s.readings.activity.remote.poll(space.machine, .Remote(space.id.text.clone()))
+        s.readings.activity.mirrors.poll(space.machine, .Mirrors(space.id.text.clone()))
+    }
+    s.readings.activity.poll = .At(now + 5000)
+}
+
+pub fn State.activity_wait(s: State, now: u64) -> u64 {
+    if s.section is .Info && s.readings.activity.poll is .At(due) && due > now { due - now } else { 0 }
+}
+
+priv fn Reading.poll<T: std.Storable>(
+    mut r: Reading<T>, machine: client.workspaces.MachineId, move query: client.inspections.Request
+) needs { client.inspections.Inspections } {
+    if r is .Ready(_, _) {
+        r.refresh()
+        r.begin(client.inspections.Inspections.ask(machine, query))
+    } else if r.problem() {
+        // Retrying a failed read changes the notice. Let the usual request show it.
+        r.refresh()
+    }
+}
+
+priv fn Reading.unchanged<T: std.Storable + std.Eq>(mut r: Reading<T>, id: core.RequestId, value: T) -> bool {
+    if !(r is .Refreshing(want, old) && want == id && old == value) { return false }
+    let .Refreshing(_, saved) = std.mem.replace(mut r, .Needed) else { return false }
+    r = .Ready(id, move saved)
+    true
+}
+
+pub fn State.unchanged_activity(mut s: State, event: client.inspections.Event) -> bool {
+    if event.answer is .Remote(.Ok(value)) { return s.readings.activity.remote.unchanged(event.id, value) }
+    if event.answer is .Mirrors(.Ok(value)) { return s.readings.activity.mirrors.unchanged(event.id, value) }
+    false
+}

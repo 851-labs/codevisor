@@ -39,19 +39,17 @@ test "missing tasks and completed tasks are distinct" {
     assert a.task_status(task) == "finished"
 }
 
-test "a remote poll cannot restart work for a different workspace or interrupt an active request" {
-    let a = Activity {}
-    let c = ui.Cmds.new<Msg>()
+test "a silent refresh only consumes the matching reply when the task list stays the same" {
+    let a = State {}
     let old = core.RequestId.new(10)
     let id = core.RequestId.new(11)
-    a.remote = .Ready(id, client.inspections.RemoteTasks { items: [] })
-    let _ = a.on(.PollRemote(old), mut c)
-    assert a.remote is .Ready(_, _)
-    let _ = a.on(.PollRemote(id), mut c)
-    assert a.remote is .Due(rows) && rows.items.is_empty()
-    a.start(.Remote, old)
-    let _ = a.on(.PollRemote(id), mut c)
-    assert a.remote is .Refreshing(active, _) && active == old
+    let empty = client.inspections.RemoteTasks { items: [] }
+    a.readings.activity.remote = .Refreshing(id, empty.clone())
+    let answer = client.inspections.Answer.Remote(.Ok(empty))
+    assert !a.unchanged_activity(client.inspections.Event { id: old, answer: answer.clone() })
+    assert a.readings.activity.remote is .Refreshing(active, _) && active == id
+    assert a.unchanged_activity(client.inspections.Event { id, answer })
+    assert a.readings.activity.remote is .Ready(active, _) && active == id
 }
 
 test "archiving a child rolls back on refusal and keeps siblings visible through refresh" {

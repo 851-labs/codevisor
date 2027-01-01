@@ -37,6 +37,7 @@ fn Detail.update(mut d: Detail, m: kit.PopoverMsg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 struct Activity {
+    poll: Poll = .Paused
     local: Reading<client.inspections.SessionTasks> = .Needed
     remote: Reading<client.inspections.RemoteTasks> = .Needed
     subscriptions: Reading<api.PluginEventSubscriptionsResponse> = .Needed
@@ -64,7 +65,7 @@ pub enum Intent {
     Cancel
     Copy(str)
     Visit(client.workspaces.MachineId, client.workspaces.ChatId)
-    Follow(core.RequestId), PollRemote(core.RequestId)
+    Follow(core.RequestId)
 }
 /// Child and automation actions belong to the selected chat. Tasks and mirrors belong to the checkout.
 fn Activity.leave_chat(mut a: Activity) {
@@ -176,7 +177,6 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
             cmds.copy_text(std.text.join(output.lines, "\n"))
         }
         .RetryOutput => a.detail.refresh()
-        .PollRemote(id) => if a.remote.completed(id) { a.remote.refresh() }
         .Follow(id) => if a.detail is .Output(_, _, data) && data is .Ready(old, _) && old == id {
             a.detail.refresh()
         }
