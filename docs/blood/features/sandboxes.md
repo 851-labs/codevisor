@@ -34,3 +34,16 @@ Related Swift tests include [SandboxFailedSend](../../../packages/swift/Codeviso
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [RoutedSandboxClient.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/RoutedSandboxClient.swift), [CloudSandboxClient.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CloudSandboxClient.swift), [CodevisorServerClient+Sandboxes.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Sandboxes.swift)
 
 [All areas](README.md)
+
+## Trying setup in Blood
+
+In `./b client --samples`, open the machine menu in New Chat. Orchard is an in-memory provider.
+Linux prepares when selected. The other sample profiles wait for Send so a test can reach each
+recovery screen directly. Private repository fails during clone, Interrupted setup stops the machine,
+Offline never connects, and Unconfirmed start loses the acknowledgement. Paused waits for Wake.
+The capacity and missing-host examples reject the request before allocating a machine.
+
+The primary action names the operation because another start could rent a second machine.
+After a lost acknowledgement, Check Status reads the existing allocation. Retry Setup resumes it.
+Reconnect waits for that machine. Only a rejected request goes back to profile selection.
+Failure opens the log, with the recovery buttons above it so long output cannot hide them.

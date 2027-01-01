@@ -3,7 +3,7 @@ namespace client.window
 priv fn settle_setup(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
     for _ in 0..18 {
         let messages = d.page.state.take_news()
-        if messages.is_empty() { return }
+        if messages.is_empty() { rest(mut d); d.redraw(); return }
         for m in move messages { d.send_msg(m) }
     }
     assert false
@@ -13,8 +13,11 @@ test "a sandbox clone failure retries in place and opens the original prompt onc
     provide { client.samples.Everything } {
         settle_setup(mut d)
         d.click("Machine")
+        rest(mut d)
         d.click("Linux · Private repository")
+        rest(mut d)
         d.click("Message")
+        assert d.focused_name().starts_with("Message")
         d.type_text("Check emoji search")
         d.key(.Enter)
         settle_setup(mut d)
@@ -32,8 +35,11 @@ test "no capacity returns to the editable prompt without a new machine" {
     provide { client.samples.Everything } {
         settle_setup(mut d)
         d.click("Machine")
+        rest(mut d)
         d.click("GPU · At capacity")
+        rest(mut d)
         d.click("Message")
+        assert d.focused_name().starts_with("Message")
         d.type_text("Check emoji search")
         d.key(.Enter)
         settle_setup(mut d)
