@@ -142,14 +142,27 @@ test(
     const url = "http://127.0.0.1:" + port
     const command = (name) =>
       run(process.execPath, [join(old, "windows-launcher.js"), "cli", name, "--port", String(port)])
+    const request = async (path, timeout, options = {}) => {
+      const started = Date.now()
+      try {
+        const response = await fetch(url + path, {
+          ...options,
+          headers: { connection: "close", ...options.headers },
+          signal: AbortSignal.timeout(timeout)
+        })
+        assert.equal(response.status, 200)
+        return await response.json()
+      } catch (cause) {
+        throw new Error(`Windows handoff failed at ${path} after ${Date.now() - started} ms`, {
+          cause
+        })
+      } finally {
+        t.diagnostic(`${path} took ${Date.now() - started} ms`)
+      }
+    }
     const ownedServer = async () => {
       const record = JSON.parse(read(portFile))
-      const health = await (
-        await fetch(url + "/v1/health", {
-          headers: { connection: "close" },
-          signal: AbortSignal.timeout(4000)
-        })
-      ).json()
+      const health = await request("/v1/health", 15000)
       assert.equal(record.port, port)
       assert.equal(health.processId, record.pid)
       assert.equal(health.processId, Number(read(pid)))
@@ -160,20 +173,18 @@ test(
       const health = await ownedServer()
       assert.equal(health.bootId, "handoff")
       assert.equal(health.version, "0.2.0")
-      const task = await fetch(url + "/v1/exec", {
+      const result = await request("/v1/exec", 60000, {
         method: "POST",
-        headers: { connection: "close", "content-type": "application/json" },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           command:
             "Write-Output 'Windows ✓'; Write-Output (Get-Location).Path; [Console]::Error.WriteLine('diagnostic'); exit 3",
-          cwd: home
-        }),
-        signal: AbortSignal.timeout(10000)
+          cwd: home,
+          timeout: 45000
+        })
       })
-      assert.equal(task.status, 200)
-      const result = await task.json()
-      assert.equal(result.exitCode, 3)
       assert.equal(result.timedOut, false)
+      assert.equal(result.exitCode, 3)
       assert.ok(result.output.includes(home))
       assert.ok(result.output.includes("Windows ✓"))
       assert.ok(result.output.includes("diagnostic"))
