@@ -73,6 +73,7 @@ priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry
     }
 }
 priv struct PluginQueue {
+    chrome: client.workspaces.Chrome = .Install(.Store)
     serial: u64 = 0
     pending: Vec<client.workspaces.PluginEvent> = []
     accounts: Vec<api.PluginAccount> = []
@@ -121,6 +122,11 @@ priv fn PluginQueue.answer(
             server_id: id.clone(), server_name: id.clone(), name: "search", input_schema: api.Json { text: "{}" }
             description: .Some("Find matching documents.")
         }]))
+        .Chrome(_) => return .Ok(.Chrome(p.chrome))
+        .InstallChrome(_, _) => {
+            p.chrome = .Connected
+            return .Ok(.Opened)
+        }
         .Visit(_) => return .Ok(.Opened)
         .Guide(_) => return .Ok(.Guide(api.ResolvedPluginAccountGuide {
             account_id: "sample-${p.serial}", title: "Connect Notebook", summary: "Choose a workspace."
