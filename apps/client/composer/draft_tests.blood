@@ -35,3 +35,21 @@ test "a draft remembers each harness choice locally and ignores replies from a p
     assert left.harness_account_id == .Some("second") && left.config_selections.get("model")? == "b"
     assert s.text() == "keep this"
 }
+
+test "recheck the model on the new machine and leave the old account behind" {
+    let s = State.new()
+    let a = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    let b = Target { machine: client.workspaces.MachineId { text: "studio" } }
+    s.start_draft(a, core.RequestId.new(1))
+    s.hear(client.models.Event { id: core.RequestId.new(1), answer: .Catalog(.Ok([example("left")])) })
+    s.pick_draft(.Account("left", "second"))
+    s.choose(.Config("model"), "b")
+    s.start_draft(b, core.RequestId.new(2))
+    assert s.selection() is .None
+    s.hear(client.models.Event {
+        id: core.RequestId.new(2), answer: .Catalog(.Ok([example("right"), example("left")]))
+    })
+    let .Some(choice) = s.selection() else { assert false; return }
+    assert choice.harness_id == "left" && choice.harness_account_id == .Some("first")
+    assert choice.config_selections.get("model")? == "b"
+}
