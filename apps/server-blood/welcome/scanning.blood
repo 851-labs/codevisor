@@ -26,23 +26,21 @@ pub fn scan_chats(chats: Vec<server.values.Value>, places: Places, rules: Rules,
     Scan { recommended: recommended[..std.num.min(recommended.len(), most)].to_vec(), held }
 }
 
-fn places_for(app: server.app.App) -> Places needs { server.app.AppHost } { Places { managed: app.settings.worktrees.clone(), temporary: std.path.normalize(server.files.temporary_folder()) } }
+fn places_for(app: server.app.App) -> Places needs { server.app.AppHost } { Places { managed: app.settings.worktrees.clone(), temporary: server.files.normalized(server.files.temporary_folder()) } }
 
 priv fn Found.shown(found: Found) -> server.values.Value {
     server.values.object().with_text("path", found.path).with_text("name", server.files.name_of(found.path)).with_number("sessionCount", found.count).with_some_text("lastActivity", found.at)
 }
 
 priv fn place_of(cwd: str, places: Places, rules: Rules) -> Option<Found> needs { std.sys.Fs } {
-    if !cwd.starts_with("/") { return .None }
-    let path = std.path.normalize(cwd)
-    if path == "/" { return .None }
+    let .Some(path) = chat_folder(cwd) else { return .None }
     if rules.access(path) is .Open {} else { return unread_place(path, places, rules) }
     let linked = linked_worktree(path, rules)
     let is_lost = linked.root is .None && (linked.is_linked || is_inside(path, places.managed))
     if is_lost { return .None }
     let root = linked.root ?? path
     if rules.access(root) is .Open {} else { return unread_place(root, places, rules) }
-    if root == "/" || is_inside(root, places.managed) || is_excluded(root, places.temporary) || !server.files.is_folder(root) { return .None }
+    if std.path.is_root_in(std.path.host_flavor(), root) || is_inside(root, places.managed) || is_excluded(root, places.temporary) || !server.files.is_folder(root) { return .None }
     .Some(place_at(root, .None))
 }
 
@@ -57,7 +55,7 @@ priv fn unread_place(path: str, places: Places, rules: Rules) -> Option<Found> {
 priv fn place_at(path: str, folder: Option<server.values.Value>) -> Found { Found { path: path.clone(), count: 0, at: .None, at_ms: NEVER_ACTIVE, folder: folder.clone() } }
 
 priv fn is_excluded(path: str, temporary: str) -> bool {
-    let parts = [part.clone() for part in path.split("/") if part != ""]
+    let parts = [part.clone() for part in folder_key(path).split("/") if part != ""]
     if parts.contains(".codevisor") || is_inside(path, temporary) || TEMPORARY.to_vec().any({ root => is_inside(path, root) }) { return true }
     for at in 1..parts.len() { if parts[at] == "folders" && parts[at - 1] == "var" { return at + 3 < parts.len() && parts[at + 3] == "T" } }
     false
@@ -65,7 +63,7 @@ priv fn is_excluded(path: str, temporary: str) -> bool {
 
 priv fn note_chat(mut found: Vec<Found>, place: Found, at: Option<str>) {
     let at_ms = server.text.moment_of(at ?? "") ?? NEVER_ACTIVE
-    let index = found.find_index({ known => known.path == place.path && (known.folder is .None) == (place.folder is .None) }) ?? found.len()
+    let index = found.find_index({ known => folder_key(known.path) == folder_key(place.path) && (known.folder is .None) == (place.folder is .None) }) ?? found.len()
     if index == found.len() { found.push(place.clone()) }
     found[index].count += 1
     if at_ms <= found[index].at_ms { return }
@@ -89,7 +87,7 @@ priv fn worktree_root(checkout: str, marker: str, rules: Rules) -> Option<str> n
     if rules.access(folder) is .Open {} else { return .Some(server.text.first_match(folder, WORKTREE_FOLDER)?.said(1)) }
     let common = std.text.trim(first_text("$folder/commondir")?).clone()
     if common == "" { return .None }
-    let shared = std.path.normalize(server.files.resolved(folder, common))
+    let shared = server.files.normalized(server.files.resolved(folder, common))
     let root = server.files.folder_of(shared)
     if server.files.name_of(shared) != ".git" || !server.files.is_folder(root) { return .None }
     .Some(root)

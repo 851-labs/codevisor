@@ -1,0 +1,25 @@
+namespace server.welcome
+
+fn folder_key(path: str) -> str {
+    if std.os.target() != .Windows || path == "" { return path.clone() }
+    std.text.lower(std.text.replace(server.files.normalized(path), "\\", "/"))
+}
+
+fn chat_folder(cwd: str) -> Option<str> {
+    if std.os.target() == .Windows && !std.path.is_fully_qualified_win(cwd) { return .None }
+    if !server.files.is_absolute(cwd) { return .None }
+    let path = server.files.normalized(cwd)
+    if std.path.is_root_in(std.path.host_flavor(), path) { return .None }
+    .Some(path)
+}
+
+test "Windows imports drive projects and recognizes excluded folders with either separator" {
+    if std.os.target() != .Windows { return }
+    assert (chat_folder("C:/work/App") ?? "") == "C:\\work\\App"
+    assert chat_folder("relative") is .None
+    assert chat_folder("C:work") is .None
+    assert chat_folder("C:\\") is .None
+    assert chat_folder("\\windows") is .None
+    assert is_inside("C:\\Work\\sub", "c:/work")
+    assert !is_inside("C:\\Workroom", "c:/work")
+}

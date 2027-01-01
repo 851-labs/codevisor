@@ -132,6 +132,7 @@ priv fn project_values(id: str, request: server.values.Value, at: str, claimed: 
 }
 
 priv fn folder_name(folder: str) -> str {
+    if std.os.target() == .Windows { return std.path.file_name_in(std.path.host_flavor(), folder) ?? folder.clone() }
     let name = folder.clone()
     for part in folder.split("/") { if part != "" { name = part.clone() } }
     name
