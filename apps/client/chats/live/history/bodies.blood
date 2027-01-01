@@ -1,11 +1,15 @@
 namespace client.chats.live
 
-pub struct BodyQuestion { priv chat: str, priv body: client.chats.Body, priv at: i64 }
+pub struct BodyQuestion { priv chat: str, priv body: client.chats.Body, priv at: client.chats.BodyPosition }
 
 impl client.calls.Question<client.chats.BodyEvent> for BodyQuestion {
     fn request(q: Self) -> api.Request {
-        api.get_session_transcript_body(q.chat, q.body.item, q.body.key, q.body.field,
-            api.GetSessionTranscriptBodyQuery { position: .Some(q.at) })
+        match q.at {
+            .Page(position) => api.get_session_transcript_body(q.chat, q.body.item, q.body.key, q.body.field,
+                api.GetSessionTranscriptBodyQuery { position: .Some(position) })
+            .Details(after) => api.get_session_transcript_details(q.chat, q.body.item,
+                api.GetSessionTranscriptDetailsQuery { after: after.clone() })
+        }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.chats.BodyEvent {
         client.chats.BodyEvent { id, answer: q.page(reply) }
@@ -15,31 +19,39 @@ impl client.calls.Question<client.chats.BodyEvent> for BodyQuestion {
 priv fn BodyQuestion.page(
     q: BodyQuestion, reply: api.Reply
 ) -> Result<client.chats.BodyPage, client.chats.BodyFailure> {
+    let at = match q.at {
+        .Details(after) => return q.detail_page(reply, after)
+        .Page(position) => position
+    }
     let page = match move reply.read<api.TranscriptBodyPage>() {
         .Err(reason) => return .Err(.Request(move reason))
         .Ok(page) => move page
     }
     if page.revision != q.body.revision { return .Err(.Changed) }
-    if page.position != q.at || page.next_position is .Some(next) && next <= q.at {
+    if page.position != at || page.next_position is .Some(next) && next <= at {
         return .Err(.OutOfOrder)
     }
-    .Ok(client.chats.BodyPage { text: move page.text, next: page.next_position })
+    .Ok(client.chats.BodyPage { text: move page.text,
+        next: if page.next_position is .Some(n) { .Some(.Page(n)) } else { .None } })
 }
 
 pub layer LiveBodies(line: view Mutex<client.calls.Line<BodyQuestion, client.chats.BodyEvent>>): client.chats.Bodies {
-    fn ask(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, body: client.chats.Body, at: i64)
+    fn ask(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, body: client.chats.Body,
+        at: client.chats.BodyPosition)
         -> core.RequestId {
-        line.with { mut l => l.ask(machine, BodyQuestion { chat: chat.text.clone(), body: body.clone(), at }) }
+        line.with { mut l =>
+            l.ask(machine, BodyQuestion { chat: chat.text.clone(), body: body.clone(), at: at.clone() })
+        }
     }
     fn take_events() -> Vec<client.chats.BodyEvent> { line.with { mut l => l.take_events() } }
 }
 
 test "long output must belong to this revision and page, and make progress" {
-    let q = BodyQuestion { chat: "c", at: 1, body: client.chats.Body {
+    let q = BodyQuestion { chat: "c", at: .Page(1), body: client.chats.Body {
         item: "t", key: "tool:run", field: "rawOutput", revision: 7, bytes: 42
     } }
     let page = api.TranscriptBodyPage { revision: 7, encoding: .Text, position: 1, text: "ok", next_position: .Some(2) }
-    assert q.page(.Answered(api.Json.of(page))) is .Ok(p) && p.next == .Some(2)
+    assert q.page(.Answered(api.Json.of(page))) is .Ok(p) && p.next == .Some(.Page(2))
     page.revision = 8
     assert q.page(.Answered(api.Json.of(page))) is .Err(_)
     page.revision = 7
@@ -71,4 +83,29 @@ test "text resources count UTF-16, even for a four-byte emoji" {
     ] }
     assert remaining_text("👋é", .Some(source.clone())) is .None
     assert remaining_text("👋", .Some(source)) is .Some(body) && body.revision == 0
+}
+
+test "inline outputs stay small on the turn and expand by key and revision across detail pages" {
+    let output = std.text.repeat("match ", 100)
+    let said = Said { tool_call_id: .Some("run"), raw_output: .Some(api.Json.of(output)), state_revision: .Some(8) }
+    let turn = client.chats.Turn { id: "turn", progress: .Running(.Thinking) }
+    assert said.apply_tool(mut turn)
+    let .Did(step) = turn.parts[0] else { assert false; return }
+    assert step.output.len() < output.len() && step.bodies.len() == 1
+    let body = step.bodies[0]
+    assert body.location is .Details && body.key == "tool:run"
+    let question = BodyQuestion { chat: "chat", body: body.clone(), at: .Details(.None) }
+    let page = api.TranscriptItemDetails {
+        item_id: "turn", revision: 12, event_cursor: 9, entries: [], next_after: .Some("next")
+    }
+    assert question.page(.Answered(api.Json.of(page))) is .Ok(p) && p.next == .Some(.Details(.Some("next")))
+    question.at = .Details(.Some("next"))
+    assert question.page(.Answered(api.Json.of(page))) is .Err(.OutOfOrder)
+    page.next_after = .None
+    page.entries.push(api.TranscriptItemDetailsEntry {
+        key: "tool:run", position: 2, revision: 8, payload: api.Json.of(said)
+    })
+    assert question.page(.Answered(api.Json.of(page))) is .Ok(p) && p.text == output && p.next is .None
+    page.entries[0].revision = 9
+    assert question.page(.Answered(api.Json.of(page))) is .Err(.Changed)
 }

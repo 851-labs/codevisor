@@ -238,12 +238,13 @@ priv struct ModelDesk { serial: u64 = 0, events: Vec<client.models.Event> = [] }
 
 pub layer Bodies: client.chats.Bodies {
     let desk: std.sync.Mutex<BodyDesk> = std.sync.Mutex.new(BodyDesk {})
-    fn ask(_machine: client.workspaces.MachineId, _chat: client.workspaces.ChatId, _body: client.chats.Body, at: i64)
+    fn ask(_machine: client.workspaces.MachineId, _chat: client.workspaces.ChatId, _body: client.chats.Body,
+        at: client.chats.BodyPosition)
         -> core.RequestId {
         desk.with { mut d =>
             d.serial += 1
             let id = core.RequestId.new(d.serial)
-            let page = if at == 0 { client.chats.BodyPage { text: "Cache miss. ", next: .Some(1) } }
+            let page = if at is .Page(0) { client.chats.BodyPage { text: "Cache miss. ", next: .Some(.Page(1)) } }
                 else { client.chats.BodyPage { text: "Expected a cache hit on the second request.", next: .None } }
             d.events.push(client.chats.BodyEvent { id, answer: .Ok(move page) })
             id

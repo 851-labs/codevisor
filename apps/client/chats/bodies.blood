@@ -2,11 +2,13 @@
 namespace client.chats
 
 pub service Bodies {
-    fn ask(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, body: Body, at: i64) -> core.RequestId
+    fn ask(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, body: Body, at: BodyPosition)
+        -> core.RequestId
     fn take_events() -> Vec<BodyEvent>
 }
 pub struct BodyEvent { pub id: core.RequestId, pub answer: Result<BodyPage, BodyFailure> }
-pub struct BodyPage { pub text: str, pub next: Option<i64> }
+@derive(Eq) pub enum BodyPosition { Page(i64), Details(Option<str>) }
+pub struct BodyPage { pub text: str, pub next: Option<BodyPosition> }
 pub enum BodyFailure { Request(api.Failure), Changed, OutOfOrder }
 pub fn BodyFailure.message(f: BodyFailure) -> str {
     match f {

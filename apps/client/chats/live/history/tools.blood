@@ -3,12 +3,13 @@ namespace client.chats.live
 
 fn Said.apply_tool(s: Said, mut turn: client.chats.Turn) -> bool {
     let id = s.tool_call_id ?? return false
+    let item = turn.id.clone()
     if s.parent_tool_call_id is .Some(parent) {
         if id == parent { return false }
         for i in 0..turn.parts.len() {
             if turn.parts[i] is .Did(root) {
                 let step = root.clone()
-                if s.nest(mut step, parent, id) {
+                if s.nest(mut step, parent, id, item) {
                     if step == root { return false }
                     turn.parts[i] = .Did(move step)
                     return true
@@ -16,7 +17,7 @@ fn Said.apply_tool(s: Said, mut turn: client.chats.Turn) -> bool {
             }
         }
         let root = client.chats.Step { id: parent.clone(), title: "Agent", kind: .Agent, stage: .Running }
-        let _ = s.nest(mut root, parent, id)
+        let _ = s.nest(mut root, parent, id, item)
         turn.parts.push(.Did(move root))
         return true
     }
@@ -25,7 +26,7 @@ fn Said.apply_tool(s: Said, mut turn: client.chats.Turn) -> bool {
         id: id.clone(), kind: .Other(""), stage: .Running, title: "Working"
     }
     if at is .Some(i) && turn.parts[i] is .Did(old) { step = old.clone() }
-    if !s.update_step(mut step) { return false }
+    if !s.update_step(mut step, item) { return false }
     if at is .Some(i) {
         if turn.parts[i] is .Did(old) && old == step { return false }
         turn.parts[i] = .Did(move step)
@@ -33,16 +34,16 @@ fn Said.apply_tool(s: Said, mut turn: client.chats.Turn) -> bool {
     true
 }
 
-priv fn Said.nest(s: Said, mut root: client.chats.Step, parent: str, id: str) -> bool {
+priv fn Said.nest(s: Said, mut root: client.chats.Step, parent: str, id: str, item: str) -> bool {
     if root.id == parent {
         let at = root.children.find_index({ c => c.id == id })
-        if at is .Some(i) { let _ = s.update_step(mut root.children[i]); return true }
+        if at is .Some(i) { let _ = s.update_step(mut root.children[i], item); return true }
         let child = client.chats.Step { id: id.clone(), kind: .Other(""), stage: .Running, title: "Working" }
-        let _ = s.update_step(mut child)
+        let _ = s.update_step(mut child, item)
         root.children.push(move child)
         return true
     }
-    for child in mut root.children { if s.nest(mut child, parent, id) { return true } }
+    for child in mut root.children { if s.nest(mut child, parent, id, item) { return true } }
     false
 }
 
@@ -55,7 +56,7 @@ fn active_tool(t: client.chats.Turn) -> Option<str> {
     .None
 }
 
-priv fn Said.update_step(s: Said, mut step: client.chats.Step) -> bool {
+priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> bool {
     if s.state_revision is .Some(revision) {
         if revision < step.revision { return false }
         step.revision = revision
@@ -75,6 +76,7 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step) -> bool {
             "cancelled" => .Cancelled, "blocked" => .Blocked(brief(s.message ?? "")), _ => .Running
         }
     }
+    let previous = step.bodies.clone()
     if s.raw_input is .Some(input) {
         let command = std.json.Cursor.new(input.text).str_or("command", "") ?? ""
         step.summary = if command.is_empty() { preview(input) } else { brief(command) }
@@ -86,17 +88,22 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step) -> bool {
             revision: field.revision, bytes: field.size_bytes
         } for field in resource.fields]
     }
+    s.inline_fields(mut step, item, previous)
     true
 }
 
 priv fn preview(value: api.Json) -> str {
-    if value.text.starts_with("\"") && (try value.read<str>()) is .Ok(text) { return brief(text) }
+    brief(field_text(value))
+}
+
+fn field_text(value: api.Json) -> str {
+    if value.text.starts_with("\"") && (try value.read<str>()) is .Ok(text) { return text }
     let text = std.json.Cursor.new(value.text).str_or("text", "") ?? ""
-    brief(if text.is_empty() { value.text } else { text })
+    if text.is_empty() { value.text.clone() } else { text.clone() }
 }
 
 /// A short preview can travel with every change of the turn.
-priv const PREVIEW_BYTES: u64 = 512
+const PREVIEW_BYTES: u64 = 512
 priv fn brief(text: str) -> str {
     if text.len() <= PREVIEW_BYTES { return text.clone() }
     let end = PREVIEW_BYTES
