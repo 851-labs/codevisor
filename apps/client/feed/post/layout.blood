@@ -35,7 +35,8 @@ pub fn column_in(w: f32) -> (f32, f32) {
     Delivered
     /// No machine is there that can take it.
     Waiting
-    Sending
+    /// With how much of its files has gone up, in hundredths, when that takes a while.
+    Sending(Option<u64>)
     Failed(str)
 }
 /// What a post shows.

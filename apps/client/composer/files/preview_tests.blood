@@ -38,7 +38,7 @@ test "moving a draft never submits a file id or a late completion from the old m
     let c = ui.Cmds.new<Msg>()
     let _ = s.on(.File(.Connect(client.workspaces.MachineId { text: "two" })), .Ready, mut c)
     assert s.files[0].stage is .Elsewhere(_, _) && s.files[1].stage is .Local
-    s.uploaded(client.uploads.Event { id: job, result: .Err(.Unreadable { reason: "Too late" }) })
+    s.uploaded(client.uploads.Event { id: job, news: .Done(.Err(.Unreadable { reason: "Too late" })) })
     assert s.files[1].stage is .Local && s.submission(.Ready) is .OtherMachine
     assert s.on(.File(.Preview(1)), .Ready, mut c) is .None
 }

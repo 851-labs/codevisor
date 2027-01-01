@@ -52,7 +52,7 @@ fn Sheet.draw_tiles(
             match f.upload {
                 .Wanted | .There { .. } => {}
                 .Sending { since, .. } => if v.now_ns.saturating_sub(since) >= LATE_MS * 1_000_000 {
-                    draw_sending(mut v, ui.Rect.new(ROUND_MARGIN, low, ROUND, ROUND), p)
+                    draw_sending(mut v, f.share(), ui.Rect.new(ROUND_MARGIN, low, ROUND, ROUND), p)
                 }
                 .Failed { why, .. } => {
                     let corner = ui.Rect.new(ROUND_MARGIN, low, ROUND, ROUND)
@@ -87,14 +87,20 @@ priv fn Sheet.draw_round(s: Sheet, b: Round, at: ui.Rect, p: kit.Palette, mut v:
     }
 }
 priv fn dark(is_hovered: bool) -> ui.Color { ui.Color.from_rgb(0x000000, if is_hovered { 0.8 } else { 0.65 }) }
-priv fn draw_sending(mut v: ui.View<Msg>, at: ui.Rect, p: kit.Palette) {
+/// A ring once it is known how much has gone up, and rays until then.
+priv fn draw_sending(mut v: ui.View<Msg>, share: Option<f32>, at: ui.Rect, p: kit.Palette) {
     let round = ui.Style { radius: ROUND / 2.0, bg: .Some(dark(false)), fade_enter: !p.reduce_motion }
     kit.decoration(mut v, "sending", at, round) { mut v =>
         let side: f32 = 16.0
         let middle = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }
         // The rays have the color of the words, which are white on every picture.
-        let light = kit.Palette { foreground: kit.white(1.0), ..p }
-        v.col("middle", middle) { mut v => kit.spinner(mut v, "rays", "Uploading", side, light) }
+        let white = kit.white(1.0)
+        let light = kit.Palette { foreground: white, accent: white, inactive_progress: white, ..p }
+        v.col("middle", middle) { mut v =>
+            if share is .Some(_) {
+                kit.progress_ring(mut v, "ring", "Uploading", share, kit.ProgressRing { side, line_width: 2.5 }, light)
+            } else { kit.spinner(mut v, "rays", "Uploading", side, light) }
+        }
     }
 }
 

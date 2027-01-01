@@ -8,10 +8,14 @@ pub layer Uploads: client.uploads.Uploads {
         desk.with { mut d =>
             d.serial += 1
             let id = core.RequestId.new(d.serial)
-            if name.contains(UNANSWERED) { return id }
+            if name.contains(UNANSWERED) {
+                // As far as it gets.
+                d.events.push(client.uploads.Event { id, news: .Part { sent: 42, of: 100 } })
+                return id
+            }
             if name.contains(REFUSED) {
                 let why: api.Failure = .Refused { status: 422, message: "This is how a ${REFUSED} looks." }
-                d.events.push(client.uploads.Event { id, result: .Err(why) })
+                d.events.push(client.uploads.Event { id, news: .Done(.Err(why)) })
                 return id
             }
             // The feed of the samples knows a file again by the name in its id.
@@ -19,7 +23,7 @@ pub layer Uploads: client.uploads.Uploads {
                 file_id: "file-${d.serial}/$name", name: name.clone(), mime_type: "application/octet-stream"
                 size_bytes: 12, kind: .File
             }
-            d.events.push(client.uploads.Event { id, result: .Ok(move file) })
+            d.events.push(client.uploads.Event { id, news: .Done(.Ok(move file)) })
             id
         }
     }

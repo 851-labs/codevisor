@@ -496,7 +496,7 @@ test "upload failure blocks text submission, removal ignores the late retry and 
         let .Some(m) = d.page.state.ask_upload(machine) else { assert false; return }
         d.send_msg(m)
         let e = client.uploads.Uploads.take_events()[0].clone()
-        e.result = .Err(.Unreadable { reason: "Missing file" })
+        e.news = .Done(.Err(.Unreadable { reason: "Missing file" }))
         d.send_msg(.Composer(.Uploaded(e)))
         d.advance_ms(600)
         d.key(.Enter)
