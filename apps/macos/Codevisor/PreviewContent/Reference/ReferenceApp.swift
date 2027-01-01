@@ -19,7 +19,7 @@
       .defaultSize(width: 1280, height: 820)
       .windowResizability(.contentMinSize)
       Settings {
-        SettingsView()
+        ReferenceSettings()
           .themedRoot()
           .environment(environment)
           .modifier(ReferenceLook())

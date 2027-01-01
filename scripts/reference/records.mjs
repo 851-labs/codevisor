@@ -216,7 +216,10 @@ const authRecord = {
 }
 
 const harnessRecord = (harness, machine) => {
-  const installed = outdatedHarnesses[machine.deviceId]?.[harness.id] ?? harness.version
+  const version = machine.fleet && harness.id === "claude-code" ? "2.4.1" : harness.version
+  const installed = machine.fleet
+    ? version
+    : (outdatedHarnesses[machine.deviceId]?.[harness.id] ?? harness.version)
   return {
     id: harness.id,
     name: harness.name,
@@ -228,8 +231,8 @@ const harnessRecord = (harness, machine) => {
     auth: authRecord,
     updateInfo: {
       installedVersion: installed,
-      latestVersion: harness.version,
-      updateAvailable: installed !== harness.version
+      latestVersion: version,
+      updateAvailable: installed !== version
     }
   }
 }

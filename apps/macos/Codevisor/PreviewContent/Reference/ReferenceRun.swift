@@ -21,6 +21,7 @@
     let readyFile: String
     let appVersion: String
     let latestAppVersion: String?
+    let localMachine: Bool?
     let completedOnboarding: Bool
 
     static let current: ReferenceRun? = {

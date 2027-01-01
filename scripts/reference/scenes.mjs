@@ -1,4 +1,4 @@
-import { chatNamed } from "./world.mjs"
+import { chatNamed, machines } from "./world.mjs"
 
 const machineOf = (chat) => `cloud:${chat.project.machine}`
 const open = (title) => {
@@ -18,7 +18,6 @@ const settingsTabs = [
   "machines",
   "projects",
   "sandboxes",
-  "general",
   "updates",
   "notifications",
   "shortcuts",
@@ -28,6 +27,33 @@ const settingsTabs = [
   "voice",
   "developer"
 ]
+
+const sheets = {
+  "machine-edit": ["machines", "machine"],
+  "harness-detail": ["agents", "harness"],
+  "skill-create": ["skills", "skill"],
+  "skill-edit": ["skills", "editSkill"],
+  "skill-import": ["skills", "importSkill"],
+  "mcp-editor": ["plugins", "mcp"],
+  "cloud-email": ["account", "email"],
+  "plugin-install": ["plugins", "pluginInstall"],
+  "plugin-account": ["plugins", "pluginAccount"],
+  "plugin-account-edit": ["plugins", "pluginEdit"]
+}
+const settingsPages = (tabs) =>
+  Object.fromEntries(
+    tabs.map((tab) => [`settings-${tab === "agents" ? "harnesses" : tab}`, [settings(tab)]])
+  )
+const sheetTours = Object.fromEntries(
+  Object.entries(sheets).map(([name, [tab, sheet]]) => [
+    `settings-${name}`,
+    {
+      window: "second",
+      fleet: tab === "agents",
+      shots: { [`settings-${name}`]: [settings(tab), ["say", `sheet ${sheet}`]] }
+    }
+  ])
+)
 
 export const tours = {
   chats: {
@@ -57,6 +83,50 @@ export const tours = {
   },
   settings: {
     window: "second",
-    shots: Object.fromEntries(settingsTabs.map((tab) => [`settings-${tab}`, [settings(tab)]]))
-  }
+    independent: true,
+    shots: settingsPages(settingsTabs)
+  },
+  "settings-general": {
+    window: "second",
+    size: [1280, 925],
+    shots: settingsPages(["general"])
+  },
+  "settings-empty": {
+    window: "second",
+    independent: true,
+    machines: Object.fromEntries(
+      machines.map(({ deviceId }) => [deviceId, { emptySettings: true }])
+    ),
+    shots: Object.fromEntries(
+      Object.entries(settingsPages(["skills", "plugins", "sandboxes"])).map(([name, steps]) => [
+        name + "-empty",
+        steps
+      ])
+    )
+  },
+  "settings-details": {
+    window: "second",
+    independent: true,
+    shots: {
+      "settings-plugin-catalog": [settings("plugins"), ["say", "catalog"]],
+      "settings-plugin-notebook": [settings("plugins"), ["say", "plugin Notebook"]],
+      "settings-sandbox-profile": [settings("sandboxes"), ["say", "profile small"]]
+    }
+  },
+  "settings-harness-accounts": {
+    window: "second",
+    fleet: true,
+    shots: {
+      "settings-harness-accounts": [settings("agents"), ["say", "accounts codex"]]
+    }
+  },
+  "settings-sandbox-new": {
+    window: "second",
+    shots: { "settings-sandbox-new": [settings("sandboxes"), ["press", "Add Profile…"]] }
+  },
+  "settings-provider-new": {
+    window: "second",
+    shots: { "settings-provider-new": [settings("sandboxes"), ["press", "Add Provider"]] }
+  },
+  ...sheetTours
 }
