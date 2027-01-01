@@ -39,6 +39,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    RetryFiles(str), DiscardFiles(str)
     ShowFind, Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
     InitialSelection(client.models.Selection)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
@@ -113,3 +114,10 @@ pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.compose
 pub fn State.initial_selection(mut s: State, selection: client.models.Selection) {
     s.composer.initial_selection(selection)
 }
+pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs {
+    client.uploads.Uploads
+} {
+    let m = s.composer.ask_upload(machine) ?? return .None
+    .Some(.Composer(move m))
+}
+pub fn State.accepts_upload(s: State, e: client.uploads.Event) -> bool { s.composer.accepts_upload(e) }

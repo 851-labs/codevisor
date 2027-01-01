@@ -54,6 +54,7 @@ pub fn main() -> u8 {
                     checkout.LiveFiles(workers.files, workers.transfers)
                     console.LiveTerminals(workers.terminals)
                     models.live.Live(workers.models)
+                    uploads.live.Live(workers.uploads, folders.cache.clone())
                     library.LiveSkills(workers.skills)
                     projects.live.Live(workers.starts)
                     library.LivePlugins(workers.plugins)

@@ -323,3 +323,79 @@ test "the work and the command have independent disclosures" {
         assert !d.page.state.transcript.visible_ids().contains(row_id("result", "tool command"))
     }
 }
+
+test "pasted files block Return until the current machine has them and can be sent without text" {
+    provide { client.samples.Chats, client.samples.Uploads } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        let item = ui.Parcel { source: "file:example.txt", name: "example.txt", kind: .Text }
+        d.send_msg(.Composer(.Edit(ui.AreaMsg { act: .Items { items: [item] } })))
+        d.key(.Enter)
+        assert d.page.state.asks.is_empty()
+        let first = client.workspaces.MachineId { text: "first" }
+        let second = client.workspaces.MachineId { text: "second" }
+        let .Some(first_msg) = d.page.state.ask_upload(first) else { assert false; return }
+        d.send_msg(first_msg)
+        assert d.page.state.ask_upload(first) is .None
+        let .Some(second_msg) = d.page.state.ask_upload(second) else { assert false; return }
+        d.send_msg(second_msg)
+        let events = client.uploads.Uploads.take_events()
+        assert events.len() == 2 && !d.page.state.accepts_upload(events[0])
+        d.send_msg(.Composer(.Uploaded(events[0].clone())))
+        d.key(.Enter)
+        assert d.page.state.asks.is_empty()
+        assert d.page.state.accepts_upload(events[1])
+        d.send_msg(.Composer(.Uploaded(events[1].clone())))
+        d.key(.Enter)
+        assert d.page.state.asks[0] is .Send { text, attachments, .. }
+            && text.is_empty() && attachments.len() == 1 && attachments[0].file_id == "file-2"
+        turn(mut d)
+        assert d.page.state.known.items.any({ i => i is .Prompt(p) && p.attachments.len() == 1 })
+    }
+}
+
+test "a refused file stays at the field and retry does not disturb the next draft" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("ab")
+        d.key(.Left)
+        let file = client.chats.Attachment {
+            file_id: "one", name: "notes.txt", mime_type: "text/plain", kind: .File, size_bytes: 5
+        }
+        let prompt = client.chats.Prompt { id: "original", text: "Read this", attachments: [file] }
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt, stage: .Refused { reason: "Busy" } }]))
+        d.advance_ms(600)
+        d.type_text("é")
+        assert d.page.state.composer.text() == "aéb"
+        d.click("Retry notes.txt")
+        assert d.page.state.asks[0] is .Retry("original")
+        assert d.page.state.composer.text() == "aéb"
+    }
+}
+
+test "upload failure blocks text submission, removal ignores the late retry and keeps text" {
+    provide { client.samples.Chats, client.samples.Uploads } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("words")
+        let item = ui.Parcel { source: "file:example.txt", name: "example.txt", kind: .Text }
+        d.send_msg(.Composer(.File(.Dropped([item]))))
+        let machine = client.workspaces.MachineId { text: "test" }
+        let .Some(m) = d.page.state.ask_upload(machine) else { assert false; return }
+        d.send_msg(m)
+        let e = client.uploads.Uploads.take_events()[0].clone()
+        e.result = .Err(.Unreadable { reason: "Missing file" })
+        d.send_msg(.Composer(.Uploaded(e)))
+        d.advance_ms(600)
+        d.key(.Enter)
+        assert d.page.state.asks.is_empty()
+        d.click("Retry Upload")
+        let .Some(retry) = d.page.state.ask_upload(machine) else { assert false; return }
+        d.send_msg(retry)
+        let events = client.uploads.Uploads.take_events()
+        d.click("Remove example.txt")
+        assert !d.page.state.accepts_upload(events[0])
+        assert d.page.state.composer.text() == "words"
+    }
+}
