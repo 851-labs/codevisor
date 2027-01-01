@@ -1,0 +1,65 @@
+namespace relay_channel
+
+pub shareable service Locks {
+    fn public_key(secret: [u8], mut out: [u8]) -> i32
+    fn shared_secret(secret: [u8], public: [u8], mut out: [u8]) -> i32
+    fn derive(material: [u8], salt: [u8], about: [u8], mut out: [u8]) -> i32
+    fn seal(key: [u8], nonce: [u8], about: [u8], text: [u8], mut out: [u8]) -> i32
+    fn unseal(key: [u8], nonce: [u8], about: [u8], hidden: [u8], mut out: [u8]) -> i32
+}
+
+pub bundle Crypto = { Locks, std.sys.Random }
+
+pub struct Broken { pub message: str }
+
+pub struct KeyPair { pub public_key: str, pub secret_key: str }
+
+const KEY_BYTES: u64 = 32
+pub const DONE: i32 = 1
+priv const NO_RANDOM: str = "This machine could not make a random number"
+priv const NOT_A_KEY: str = "invalid device key"
+
+pub fn new_key_pair() -> KeyPair needs { Crypto } fails { Broken } {
+    let secret = new_secret()?
+    KeyPair { public_key: encoded(public_key_of(secret)?), secret_key: encoded(secret) }
+}
+
+pub fn public_key_for(secret_key: str) -> str needs { Locks } fails { Broken } {
+    encoded(public_key_of(decoded(secret_key)?)?)
+}
+
+pub fn encoded(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+
+pub fn decoded(text: str) -> Vec<u8> fails { Broken } {
+    let is_whole = text.len % 4 != 1 && valid_alphabet(text)
+    if !is_whole { fail Broken { message: "invalid base64url input" } }
+    std.enc.base64_decode_vec_with(std.bytes.of_str(text), .UrlNoPad, .Lenient) catch {
+        _ => fail Broken { message: "invalid base64url input" }
+    }
+}
+
+pub fn new_secret() -> Vec<u8> needs { std.sys.Random } fails { Broken } { random_bytes(KEY_BYTES)? }
+
+pub fn random_bytes(count: u64) -> Vec<u8> needs { std.sys.Random } fails { Broken } {
+    std.sys.Random.bytes(count) catch { _ => fail Broken { message: NO_RANDOM.clone() } }
+}
+
+fn public_key_of(secret: Vec<u8>) -> Vec<u8> needs { Locks } fails { Broken } {
+    let out: Vec<u8> = Vec.filled(KEY_BYTES, 0)
+    if Locks.public_key(secret, mut out) != DONE { fail Broken { message: NOT_A_KEY.clone() } }
+    out
+}
+
+fn shared_secret(secret: Vec<u8>, public: Vec<u8>) -> Vec<u8> needs { Locks } fails { Broken } {
+    let out: Vec<u8> = Vec.filled(KEY_BYTES, 0)
+    if Locks.shared_secret(secret, public, mut out) != DONE { fail Broken { message: NOT_A_KEY.clone() } }
+    out
+}
+
+priv fn valid_alphabet(text: str) -> bool {
+    for c in std.bytes.of_str(text) {
+        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95 || c == 45 { continue }
+        return false
+    }
+    true
+}

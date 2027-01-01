@@ -1,0 +1,2 @@
+/// Tool: authenticated channels for the relay and direct machine connections.
+Package { name: "relay_channel", caps: [.Random] }

@@ -44,7 +44,7 @@ priv fn Passage.asked_text(passage: Passage) -> AskedText {
     }
 }
 
-priv fn Passage.is_over(passage: Passage) -> bool needs { server.crypto.Locks, std.sys.Clock } {
+priv fn Passage.is_over(passage: Passage) -> bool needs { relay_channel.Locks, std.sys.Clock } {
     loop {
         match passage.inbox.try_recv() {
             .Ok(.Value { value, cost }) => if value.is_text("kind", "probe") { passage.voice.send(said("working")) },

@@ -20,7 +20,7 @@ priv const INVITE_TOKEN: str = "^[A-Za-z0-9_-]{20,200}$"
 priv const NOT_AN_INVITE: str = "not a Codevisor machine invite code"
 priv const NOT_JOINED: str = "This machine is not connected to a Codevisor Cloud account"
 
-pub bundle Reach = { std.sys.Fs, std.sys.ProcSys, server.https.Https, server.crypto.Crypto }
+pub bundle Reach = { std.sys.Fs, std.sys.ProcSys, server.https.Https, relay_channel.Crypto }
 
 pub fn provision(data: str, address: str, session_token: str, name: str) -> Identity needs { Reach } fails { ApiFailure } {
     let fresh = fresh_identity(address)?
@@ -101,8 +101,8 @@ priv fn joined_identity(data: str) -> Identity needs { std.sys.Stdio, std.sys.Fs
 
 priv fn key_header(identity: Identity) -> server.https.Header { server.https.Header { name: "x-api-key", value: identity.api_key.clone() } }
 
-priv fn fresh_identity(address: str) -> Identity needs { server.crypto.Crypto } fails { ApiFailure } {
-    let keys = server.crypto.new_key_pair() catch { broken => fail ApiFailure { message: broken.message, status: 0 } }
+priv fn fresh_identity(address: str) -> Identity needs { relay_channel.Crypto } fails { ApiFailure } {
+    let keys = relay_channel.new_key_pair() catch { broken => fail ApiFailure { message: broken.message, status: 0 } }
     Identity { address: without_slashes(address), device: server.db.new_id(), public_key: keys.public_key.clone(), secret_key: keys.secret_key.clone(), api_key: "", is_managed_by_app: false, name: .None }
 }
 

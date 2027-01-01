@@ -12,7 +12,7 @@ linear struct Live {
     kind: str,
     peer: str,
     channel: str,
-    cipher: server.crypto.Cipher,
+    cipher: relay_channel.Cipher,
     next_receive: u64,
     next_send: u64,
     limits_arrivals: bool,
@@ -77,17 +77,22 @@ fn Live.release(move live: Live) {
     if move listener is .Some(outbox) { server.http.Outbox.release(move outbox) }
 }
 
-fn Live.cost_of(body: Vec<u8>) -> u64 { body.len() + server.crypto.SEAL_BYTES }
+fn Live.cost_of(body: Vec<u8>) -> u64 { body.len() + relay_channel.SEAL_BYTES }
 
-fn Live.seal(mut live: Live, carrier: Carrier, body: Vec<u8>) needs { server.crypto.Locks, std.sys.Clock } {
+fn Live.seal(mut live: Live, carrier: Carrier, body: Vec<u8>) -> bool needs { relay_channel.Locks, std.sys.Clock } {
     let seq = live.next_send
+    let .Ok(hidden) = try live.cipher.seal(live.channel, .FromResponder, seq, body) else {
+        live.ending = .Some("crypto-error")
+        return false
+    }
     live.next_send += 1
-    carrier.answer(live.peer, Frame { channel: live.channel.clone(), seq, kind: .Data }, live.cipher.seal(live.channel, .FromResponder, seq, body))
+    carrier.answer(live.peer, Frame { channel: live.channel.clone(), seq, kind: .Data }, hidden)
+    true
 }
 
 fn Live.say_closing(live: Live, carrier: Carrier, reason: str) needs { std.sys.Clock } { carrier.answer(live.peer, close_frame(live.channel, live.next_send, reason), []) }
 
-fn Live.take_credit(mut live: Live, carrier: Carrier, bytes: u64) -> bool needs { server.crypto.Locks, std.sys.Clock } {
+fn Live.take_credit(mut live: Live, carrier: Carrier, bytes: u64) -> bool needs { relay_channel.Locks, std.sys.Clock } {
     if live.credit.to_f64() + bytes.to_f64() > MOST_SAFE { return false }
     live.credit += bytes
     if live.is_flow_controlled { live.send_waiting(carrier) }
@@ -97,14 +102,17 @@ fn Live.take_credit(mut live: Live, carrier: Carrier, bytes: u64) -> bool needs 
 
 fn Live.is_drained(live: Live) -> bool { live.waiting.len() == 0 }
 
-priv fn Live.send_waiting(mut live: Live, carrier: Carrier) needs { server.crypto.Locks, std.sys.Clock } {
+priv fn Live.send_waiting(mut live: Live, carrier: Carrier) needs { relay_channel.Locks, std.sys.Clock } {
     let sent: u64 = 0
     let waiting = std.mem.replace(mut live.waiting, [])
     for body in waiting {
         if Live.cost_of(body) > live.credit { break }
         live.credit -= Live.cost_of(body)
         live.waiting_bytes -= body.len()
-        live.seal(carrier, body)
+        if !live.seal(carrier, body) {
+            live.waiting_bytes = 0
+            return
+        }
         sent += 1
     }
     live.waiting = [body.clone() for body in waiting[sent..]]

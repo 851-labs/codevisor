@@ -10,6 +10,7 @@ on:
       - apps/server-conformance/sandbox/**
       - apps/server-conformance/app/serve.test.ts
       - packages/blood/relay_wire/**
+      - packages/blood/relay_channel/**
       - workspace.blood
       - package.lock
       - packages/devtools/src/blood-*.ts
@@ -23,6 +24,7 @@ on:
       - apps/server-blood/release/**
       - apps/server-blood/updates/**
       - packages/blood/relay_wire/**
+      - packages/blood/relay_channel/**
       - workspace.blood
       - package.lock
       - packages/devtools/src/blood-*.ts

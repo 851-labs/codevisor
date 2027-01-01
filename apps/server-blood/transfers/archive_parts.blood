@@ -92,7 +92,7 @@ priv fn usable_parts(cache: server.values.Value, available: Vec<str>) -> server.
     usable
 }
 
-priv fn kept_parts(place: str, identity: server.cloud.Identity) -> server.values.Value needs { std.sys.Fs, server.crypto.Locks } {
+priv fn kept_parts(place: str, identity: server.cloud.Identity) -> server.values.Value needs { std.sys.Fs, relay_channel.Locks } {
     let text = server.files.text_of(place) ?? return server.values.object()
     let sealed = server.crypto.package_in(text) ?? return server.values.object()
     let raw = server.crypto.open_package(identity.secret_key, identity.device, identity.public_key, sealed) ?? return server.values.object()

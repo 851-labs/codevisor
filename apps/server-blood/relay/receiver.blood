@@ -69,7 +69,7 @@ priv fn Receiver.settle(receiver: Receiver, taken: Taken, key: str, peer: str, c
     }
 }
 
-priv fn Receiver.take_credit(receiver: Receiver, key: str, peer: str, frame: Frame, bytes: u64) needs { server.wire.SocketControl, std.os.Libc, server.crypto.Locks, std.sys.Clock } {
+priv fn Receiver.take_credit(receiver: Receiver, key: str, peer: str, frame: Frame, bytes: u64) needs { server.wire.SocketControl, std.os.Libc, relay_channel.Locks, std.sys.Clock } {
     let taken = receiver.channels.with_mutex({ mut channels =>
         let .Some(at) = channels.at(key) else { return Taken.Unknown }
         if frame.seq != channels.live[at].next_receive { return Taken.Wrong { reason: "protocol-error" } }
@@ -81,7 +81,7 @@ priv fn Receiver.take_credit(receiver: Receiver, key: str, peer: str, frame: Fra
     receiver.settle(taken, key, peer, frame.channel)
 }
 
-priv fn Receiver.take_data(receiver: Receiver, key: str, peer: str, frame: Frame, payload: Vec<u8>) needs { server.wire.SocketControl, std.os.Libc, server.crypto.Locks, std.sys.Clock } {
+priv fn Receiver.take_data(receiver: Receiver, key: str, peer: str, frame: Frame, payload: Vec<u8>) needs { server.wire.SocketControl, std.os.Libc, relay_channel.Locks, std.sys.Clock } {
     let taken = receiver.channels.with_mutex({ mut channels =>
         let .Some(at) = channels.at(key) else { return Taken.Unknown }
         if frame.seq != channels.live[at].next_receive { return Taken.Wrong { reason: "protocol-error" } }
@@ -102,19 +102,19 @@ priv fn Receiver.take_data(receiver: Receiver, key: str, peer: str, frame: Frame
     receiver.settle(taken, key, peer, frame.channel)
 }
 
-priv fn Live.opened(live: Live, seq: u64, payload: Vec<u8>) -> Arrival needs { server.crypto.Locks } fails { server.crypto.Broken } {
+priv fn Live.opened(live: Live, seq: u64, payload: Vec<u8>) -> Arrival needs { relay_channel.Locks } fails { relay_channel.Broken } {
     let text = live.cipher.open(live.channel, .FromOpener, seq, payload)?
     let plain = if live.is_compressed { unframed(text)? } else { text }
     if live.takes_bytes { return .Bytes { bytes: plain, cost: payload.len() } }
-    let value = server.values.parse_json(plain) ?? fail server.crypto.Broken { message: "malformed channel message" }
+    let value = server.values.parse_json(plain) ?? fail relay_channel.Broken { message: "malformed channel message" }
     .Value { value, cost: payload.len() }
 }
 
-priv fn unframed(text: Vec<u8>) -> Vec<u8> fails { server.crypto.Broken } {
-    if text.len() == 0 { fail server.crypto.Broken { message: "missing plaintext framing byte" } }
+priv fn unframed(text: Vec<u8>) -> Vec<u8> fails { relay_channel.Broken } {
+    if text.len() == 0 { fail relay_channel.Broken { message: "missing plaintext framing byte" } }
     if text[0] == RAW { return text[1..].to_vec() }
-    if text[0] != DEFLATED { fail server.crypto.Broken { message: "unsupported plaintext framing" } }
-    std.compress.deflate.inflate_raw(text[1..], MOST_INFLATED_BYTES) catch { _ => fail server.crypto.Broken { message: "unsupported plaintext framing" } }
+    if text[0] != DEFLATED { fail relay_channel.Broken { message: "unsupported plaintext framing" } }
+    std.compress.deflate.inflate_raw(text[1..], MOST_INFLATED_BYTES) catch { _ => fail relay_channel.Broken { message: "unsupported plaintext framing" } }
 }
 
 priv fn Receiver.open(receiver: Receiver, app: server.app.App, key: str, peer: str, caller: Option<Peer>, channel: str, ephemeral_key: str, payload: Vec<u8>) needs { server.app.AppHost } {
@@ -125,7 +125,7 @@ priv fn Receiver.open(receiver: Receiver, app: server.app.App, key: str, peer: s
     receiver.refuse(peer, channel, refusal.reason)
 }
 
-priv struct Admitted { caller: Peer, cipher: server.crypto.Cipher, opening: server.values.Value, kind: str }
+priv struct Admitted { caller: Peer, cipher: relay_channel.Cipher, opening: server.values.Value, kind: str }
 
 priv struct Turned { reason: str }
 
@@ -136,8 +136,8 @@ priv fn Receiver.admitted(receiver: Receiver, key: str, caller: Option<Peer>, ch
     let checks_key = caller.kind != .Some("connected-agent")
     if checks_key && caller.device is .Some(device) { if receiver.pins.differs(device, caller.public_key) { fail receiver.mismatch(device, caller.public_key) } }
 
-    let cipher = server.crypto.accept_channel(receiver.secret, caller.public_key, ephemeral_key) catch { _ => fail Turned { reason: "crypto-error" } }
-    let opening = cipher.open_value(channel, .FromOpener, 0, payload) catch { _ => fail Turned { reason: "crypto-error" } }
+    let cipher = relay_channel.accept_channel(receiver.secret, caller.public_key, ephemeral_key) catch { _ => fail Turned { reason: "crypto-error" } }
+    let opening = server.crypto.open_value(cipher, channel, .FromOpener, 0, payload) catch { _ => fail Turned { reason: "crypto-error" } }
     let kind = opening.owned("channelType") ?? fail Turned { reason: "protocol-error" }
     let is_app = caller.kind is .None || caller.kind == .Some("app")
     if !is_app && kind != GATEWAY { fail Turned { reason: "rejected" } }

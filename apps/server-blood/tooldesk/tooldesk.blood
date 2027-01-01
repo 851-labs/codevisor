@@ -20,7 +20,7 @@ pub fn main() -> u8 {
         server.processes.ChildHost,
         server.terminals.PtyDevice,
         server.secrets.Sealing,
-        server.crypto.Locks,
+        server.crypto.Locks, server.crypto.Backend,
         server.http.Dialler,
         server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
         server.https.Https,

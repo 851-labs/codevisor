@@ -1,4 +1,4 @@
-namespace server.crypto
+namespace relay_channel
 
 pub struct Cipher { priv key: Vec<u8> }
 
@@ -7,7 +7,6 @@ pub struct OpenedChannel { pub ephemeral_key: str, pub cipher: Cipher }
 @derive(Copy, Eq) pub enum Direction { FromOpener, FromResponder }
 
 pub const SEAL_BYTES: u64 = 16
-const NONCE_BYTES: u64 = 12
 priv const CHANNEL_KEY: str = "codevisor-cloud-channel-v1"
 priv const WRONG_SEAL: str = "invalid tag"
 
@@ -17,10 +16,12 @@ pub fn open_channel(opener_secret: str, responder_public: str) -> OpenedChannel 
     let responder = decoded(responder_public)?
     let material = shared_secret(ephemeral, responder)?
     material.append_copy(shared_secret(decoded(opener_secret)?, responder)?)
-    OpenedChannel { ephemeral_key: encoded(ephemeral_public), cipher: Cipher { key: channel_key(material, ephemeral_public)? } }
+    let key = channel_key(material, ephemeral_public)?
+    OpenedChannel { ephemeral_key: encoded(ephemeral_public), cipher: Cipher { key } }
 }
 
-pub fn accept_channel(responder_secret: str, opener_public: str, ephemeral_key: str) -> Cipher needs { Locks } fails { Broken } {
+pub fn accept_channel(responder_secret: str, opener_public: str, ephemeral_key: str) -> Cipher
+    needs { Locks } fails { Broken } {
     let secret = decoded(responder_secret)?
     let ephemeral = decoded(ephemeral_key)?
     let material = shared_secret(secret, ephemeral)?
@@ -30,26 +31,32 @@ pub fn accept_channel(responder_secret: str, opener_public: str, ephemeral_key: 
 
 pub fn cipher_of(key: Vec<u8>) -> Cipher { Cipher { key: key.clone() } }
 
-pub fn Cipher.seal(cipher: Cipher, channel: str, direction: Direction, seq: u64, text: [u8]) -> Vec<u8> needs { Locks } {
+pub fn Cipher.seal(cipher: Cipher, channel: str, direction: Direction, seq: u64, text: [u8]) -> Vec<u8>
+    needs { Locks } fails { Broken } {
     let hidden: Vec<u8> = Vec.filled(text.len + SEAL_BYTES, 0)
-    let _ = Locks.seal(cipher.key, nonce_for(direction, seq), about(channel, direction, seq), text, mut hidden)
+    let nonce = nonce_for(direction, seq)
+    if Locks.seal(cipher.key, nonce, about(channel, direction, seq), text, mut hidden) != DONE {
+        fail Broken { message: "could not seal channel message" }
+    }
     hidden
 }
 
-pub fn Cipher.open(cipher: Cipher, channel: str, direction: Direction, seq: u64, hidden: [u8]) -> Vec<u8> needs { Locks } fails { Broken } {
+pub fn Cipher.open(cipher: Cipher, channel: str, direction: Direction, seq: u64, hidden: [u8]) -> Vec<u8>
+    needs { Locks } fails { Broken } {
     if hidden.len < SEAL_BYTES { fail Broken { message: WRONG_SEAL.clone() } }
     let text: Vec<u8> = Vec.filled(hidden.len - SEAL_BYTES, 0)
-    if Locks.unseal(cipher.key, nonce_for(direction, seq), about(channel, direction, seq), hidden, mut text) != DONE { fail Broken { message: WRONG_SEAL.clone() } }
+    let nonce = nonce_for(direction, seq)
+    if Locks.unseal(cipher.key, nonce, about(channel, direction, seq), hidden, mut text) != DONE {
+        fail Broken { message: WRONG_SEAL.clone() }
+    }
     text
-}
-
-pub fn Cipher.open_value(cipher: Cipher, channel: str, direction: Direction, seq: u64, hidden: [u8]) -> server.values.Value needs { Locks } fails { Broken } {
-    server.values.parse_json(cipher.open(channel, direction, seq, hidden)?) ?? fail Broken { message: "malformed channel message" }
 }
 
 priv fn channel_key(material: Vec<u8>, ephemeral_public: Vec<u8>) -> Vec<u8> needs { Locks } fails { Broken } {
     let key: Vec<u8> = Vec.filled(KEY_BYTES, 0)
-    if Locks.derive(material, ephemeral_public, std.bytes.of_str(CHANNEL_KEY), mut key) != DONE { fail Broken { message: "invalid channel key" } }
+    if Locks.derive(material, ephemeral_public, std.bytes.of_str(CHANNEL_KEY), mut key) != DONE {
+        fail Broken { message: "invalid channel key" }
+    }
     key
 }
 

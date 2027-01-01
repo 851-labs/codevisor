@@ -1,0 +1,29 @@
+namespace relay_channel
+
+@tag("live") test "a desktop opens a channel and receives a response including an empty half close" {
+    provide { std.sys.Host, Standard } {
+        let peer = new_key_pair()?
+        let app = new_key_pair()?
+        let opening = open_channel(app.secret_key, peer.public_key)?
+        let accepted = accept_channel(peer.secret_key, app.public_key, opening.ephemeral_key)?
+        let bytes: Vec<u8> = [1, 2, 3, 255]
+        let hidden = opening.cipher.seal("stream", .FromOpener, 1, bytes)?
+        assert hidden.len() == bytes.len() + SEAL_BYTES
+        assert accepted.open("stream", .FromOpener, 1, hidden)? == bytes
+        assert (try accepted.open("other", .FromOpener, 1, hidden)) is .Err(_)
+        assert (try accepted.open("stream", .FromResponder, 1, hidden)) is .Err(_)
+        assert (try accepted.open("stream", .FromOpener, 2, hidden)) is .Err(_)
+        let end = accepted.seal("stream", .FromResponder, 2, [])?
+        assert end.len() == SEAL_BYTES
+        assert opening.cipher.open("stream", .FromResponder, 2, end)?.is_empty()
+    }
+}
+
+@tag("live") test "invalid encodings and malformed keys fail before a channel opens" {
+    provide { std.sys.Host, Standard } {
+        for bad in ["AA==", "A", "not valid!", "++//"] { assert (try decoded(bad)) is .Err(_) }
+        let app = new_key_pair()?
+        assert (try open_channel(app.secret_key, "AA")) is .Err(_)
+        assert (try open_channel(app.secret_key, encoded(Vec.filled(32, 0u8)))) is .Err(_)
+    }
+}

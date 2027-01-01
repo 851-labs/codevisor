@@ -35,7 +35,7 @@ priv fn claimed_work(data: str, assignment: Assignment, archive: str) -> server.
     saved
 }
 
-priv fn opened_work(assignment: Assignment, sealed: str) -> Vec<u8> needs { server.app.AppHost } fails { server.crypto.Broken } {
+priv fn opened_work(assignment: Assignment, sealed: str) -> Vec<u8> needs { server.app.AppHost } fails { relay_channel.Broken } {
     let envelope = server.crypto.package_in(sealed)?
     server.crypto.open_package(assignment.secret_key, assignment.device, envelope.said("sender"), envelope)?
 }

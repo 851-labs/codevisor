@@ -14,7 +14,7 @@ pub bundle AppHost = {
     server.terminals.PtyDevice,
     server.conpty.Host, server.clocks.WindowsZones,
     server.secrets.Sealing,
-    server.crypto.Locks,
+    server.crypto.Locks, relay_channel.Locks,
     server.http.Dialler,
     server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
 }

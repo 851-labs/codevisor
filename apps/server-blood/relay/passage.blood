@@ -27,22 +27,23 @@ fn Passage.release(move passage: Passage) {
 
 fn Voice.is_open(voice: Voice) -> bool { voice.channels.with_mutex({ mut channels => channels.at(voice.key) is .Some(_) }) }
 
-fn Voice.send(voice: Voice, value: server.values.Value) needs { server.crypto.Locks, std.sys.Clock } {
+fn Voice.send(voice: Voice, value: server.values.Value) needs { relay_channel.Locks, std.sys.Clock } {
     let body = voice.framed(std.bytes.of_str(value.to_json()))
-    voice.channels.with_mutex({ mut channels =>
-        let .Some(at) = channels.at(voice.key) else { return }
-        if !voice.carrier.is_ready() || channels.live[at].ending is .Some(_) { return }
+    let sent = voice.channels.with_mutex({ mut channels =>
+        let .Some(at) = channels.at(voice.key) else { return true }
+        if !voice.carrier.is_ready() || channels.live[at].ending is .Some(_) { return true }
         let cost = Live.cost_of(body)
         if channels.live[at].is_flow_controlled {
             if !channels.live[at].is_drained() || cost > channels.live[at].credit {
                 channels.live[at].waiting_bytes += body.len()
                 channels.live[at].waiting.push(body.clone())
-                return
+                return true
             }
             channels.live[at].credit -= cost
         }
         channels.live[at].seal(voice.carrier, body)
     })
+    if !sent { voice.close("crypto-error") }
 }
 
 fn Voice.grant(voice: Voice, bytes: u64) needs { std.sys.Clock } {
@@ -110,28 +111,31 @@ fn Voice.make_room(voice: Voice, bell: std.sync.Channel<()>) needs { std.sys.Clo
     while voice.is_crowded() { let _ = bell.recv_timeout(BELL_NS) }
 }
 
-fn Voice.send_bytes(voice: Voice, bell: std.sync.Channel<()>, bytes: Vec<u8>) -> bool needs { server.crypto.Locks, std.sys.Clock } {
+fn Voice.send_bytes(voice: Voice, bell: std.sync.Channel<()>, bytes: Vec<u8>) -> bool needs { relay_channel.Locks, std.sys.Clock } {
     voice.carrier.ease()
     loop {
         match voice.try_bytes(bytes) {
             .Sent => return true,
             .Over => return false,
+            .Broken => {
+                voice.close("crypto-error")
+                return false
+            },
             .Short => { let _ = bell.recv_timeout(BELL_NS) },
         }
     }
 }
 
-priv enum Tried { Sent, Over, Short }
+priv enum Tried { Sent, Over, Short, Broken }
 
-priv fn Voice.try_bytes(voice: Voice, bytes: Vec<u8>) -> Tried needs { server.crypto.Locks, std.sys.Clock } {
+priv fn Voice.try_bytes(voice: Voice, bytes: Vec<u8>) -> Tried needs { relay_channel.Locks, std.sys.Clock } {
     voice.channels.with_mutex({ mut channels =>
         let .Some(at) = channels.at(voice.key) else { return Tried.Over }
         if !voice.carrier.is_ready() { return Tried.Over }
         let cost = Live.cost_of(bytes)
         if cost > channels.live[at].credit { return Tried.Short }
         channels.live[at].credit -= cost
-        channels.live[at].seal(voice.carrier, bytes)
-        Tried.Sent
+        if channels.live[at].seal(voice.carrier, bytes) { Tried.Sent } else { Tried.Broken }
     })
 }
 
