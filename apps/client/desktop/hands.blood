@@ -69,8 +69,10 @@ fn Hands.release(mut h: Hands, mut out: Vec<client.desktops.Request>) {
 priv fn Hands.key(
     mut h: Hands, key: ui.KeyIn, physical_code: u32, down: bool, again: bool, mut out: Vec<client.desktops.Request>
 ) {
-    // Code 0 is the letter A on a Mac. Other systems number keys their own way, so there the letter says which it is.
-    let code = if ui.key_style() is .Mac { physical_code.to_u16() }
+    // Code 0 is the letter A on a Mac. With any other letter it means that nobody said the code, as in a script. Other
+    // systems number keys their own way, so there the letter says which it is too.
+    let is_known = ui.key_style() is .Mac && (physical_code != 0 || key == .Char { ch: 97 } || key == .Char { ch: 65 })
+    let code = if is_known { physical_code.to_u16() }
         else { client.desktops.mac_key(symbol(key) ?? return) ?? return }
     if code > 126 { return }
     if !down && !h.keys.contains(code) { return }

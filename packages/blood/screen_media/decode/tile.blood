@@ -7,6 +7,8 @@ pub shareable extern service Native {
     fn open(avc: bool) -> u64 = "cv_tile_open"
     fn hardware(handle: u64) -> bool = "cv_tile_hardware"
     fn close(handle: u64) = "cv_tile_close"
+    /// Keeps what was found, or says what was kept before when it is 0.
+    fn support(found: u64) -> u64 = "cv_tile_support"
     /// The image, or 0. It waits for the decoder, so every strip has a thread of its own.
     fn decode(handle: u64, bytes: [u8], width: u64, height: u64) -> u64 = "cv_tile_decode"
     /// Strips of the same width, one below the other. They stay with the caller.

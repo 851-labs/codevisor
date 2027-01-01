@@ -2,11 +2,11 @@ namespace client.mac_viewer.live
 
 @derive(std.Json) struct Decoders { hardware: Vec<str> = [], software: Vec<str> = [] }
 
-fn decoders() -> Decoders needs { screen_media.decode.Native } {
+fn decoders(formats: screen_media.decode.Formats) -> Decoders {
     let offered = Decoders {}
-    for name in ["hevc", "h264"] {
-        let codec: screen_media.Codec = if name == "hevc" { .Hevc } else { .H264 }
-        match screen_media.decode.probe(codec) {
+    let codecs: [(str, screen_media.decode.Support); 2] = [("hevc", formats.hevc), ("h264", formats.h264)]
+    for (name, support) in codecs {
+        match support {
             .Hardware => offered.hardware.push(name.clone())
             .Software => offered.software.push(name.clone())
             .Missing => {}

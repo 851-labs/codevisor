@@ -70,6 +70,8 @@ fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Offer {
     host_key: str, nonce: str, viewer_id: str, display_id: str
     intent: str = "open"
+    /// "444" asks for the full color of each pixel, for which the host needs a fast link too.
+    chroma: str = "420"
     @std.Json(omit_empty: true) video_decoders: Option<Decoders>
 }
 
@@ -104,13 +106,15 @@ fn Owner.start(mut o: Owner, handle: u64, intent: str, progress: client.desktops
     }
     let offer_codecs = (host.abilities ?? []).contains("video-codecs")
     progress(.StartingHost)
-    let available = decoders()
+    let formats = screen_media.decode.formats()
+    let available = decoders(formats)
     if available.refusal(offer_codecs) is .Some(reason) { return .Some(reason.clone()) }
     for _ in 0..3 {
         let c = host.challenge ?? return .Some(.UpdateNeeded)
         let offer = Offer {
             host_key: c.host_key, nonce: c.nonce, viewer_id: o.id.clone(), display_id: o.display.clone()
             intent: intent.clone(), video_decoders: if offer_codecs { .Some(available.clone()) } else { .None }
+            chroma: if formats.full_color { "444" } else { "420" }
         }
         let input = std.bytes.of_str(std.json.encode(offer))
         let bytes = screen_media.channel.call(handle, 2, input) ?? return .Some(.UpdateNeeded)

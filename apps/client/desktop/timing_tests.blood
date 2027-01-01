@@ -42,3 +42,18 @@ test "Presented rate counts submissions and ignores intervening skipped pictures
     t.rate(2500000000)
     assert t.fps == .Some(0)
 }
+
+test "a sharper copy of the same frame shows without counting, and keeps what was counted" {
+    let t = Timing {}
+    for i in 1..4 {
+        t.upload(i)
+        t.submit(i * 1000000)
+    }
+    t.key_down(5000000)
+    t.upload(3)
+    t.submit(6000000)
+    assert t.received == 3 && t.submitted == 3 && t.dropped() == 0 && t.last_ms is .None
+    t.upload(4)
+    t.submit(9000000)
+    assert t.submitted == 4 && t.last_ms == .Some(4)
+}
