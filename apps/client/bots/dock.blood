@@ -70,3 +70,7 @@ pub fn State.focus_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<M
 pub fn State.dock_owner(s: State, workspace: client.workspaces.WorkspaceId) -> Option<str> {
     s.pages.dock_owner(workspace)
 }
+
+pub fn State.docks(mut s: State, visit: (client.workspaces.Workspace, mut client.pages.State) -> ()) {
+    s.pages.docks(s.homes, visit)
+}

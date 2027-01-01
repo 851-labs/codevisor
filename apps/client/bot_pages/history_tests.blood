@@ -125,3 +125,27 @@ test "a saved question is a sidebar preview before the first reply and after res
     restored.restore(pages.cache(machine))
     assert restored.previews().lookup("row") == .Some("What changed?")
 }
+
+test "the shared dock stays mounted behind a thread, an agent and the full transcript" {
+    let machine = client.workspaces.MachineId { text: "local" }
+    let s = State { machine: machine.clone(), bot: "helper", session: "main" }
+    s.start()
+    let chat = client.workspaces.ChatId { text: "main" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "bot" }, title: "Scratch", machine, main_chat: .Some(chat.clone())
+    }
+    let page = client.pages.State.hosted(w, "Scratch", chat)
+    let c = ui.Cmds.new<client.pages.Msg>()
+    let _ = page.run(.SplitRight, mut c)
+    s.deck = .Mounted(move w, move page)
+    let before = s.layout_snapshot() ?? return assert false
+    let covers: Vec<Page> = [.Thread("topic"), .Agent("agent"), .Full]
+    for cover in covers {
+        s.page = cover.clone()
+        assert s.layout_snapshot() is .None
+        s.page = .Conversation
+        let after = s.layout_snapshot() ?? return assert false
+        assert after.tabs[0].active_leaf_id == before.tabs[0].active_leaf_id
+        assert after.tabs[0].splits[0].fractions == before.tabs[0].splits[0].fractions
+    }
+}

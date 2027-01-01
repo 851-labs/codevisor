@@ -148,3 +148,16 @@ pub fn Pages.dock_owner(p: Pages, workspace: client.workspaces.WorkspaceId) -> O
     }
     .None
 }
+
+/// Wait for navigation before restoring a bot. A cached directory alone cannot identify its shared panes.
+pub fn Pages.docks(
+    mut p: Pages, homes: Map<str, client.workspaces.BotSession>
+    visit: (client.workspaces.Workspace, mut client.pages.State) -> ()
+) {
+    for item in mut p.pages {
+        if !homes.contains(item.key) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        visit(w, mut page)
+        item.state.deck = .Mounted(move w, move page)
+    }
+}

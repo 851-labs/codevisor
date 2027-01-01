@@ -57,7 +57,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             alert.cancel("Keep Open")
             cmds.alert(move alert)
         }
-        .RetryLayouts => for page in mut s.pages { page.retry_layout() }
+        .RetryLayouts => {
+            for page in mut s.pages { page.retry_layout() }
+            s.bots.docks { _, mut page => page.retry_layout() }
+        }
         .SaveDrafts(revision) => s.history.kept.unsent.elapsed(revision)
         .Recorded(receipt) => {
             s.chosen.records.disk.receive(receipt)
