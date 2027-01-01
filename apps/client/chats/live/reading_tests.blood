@@ -227,3 +227,16 @@ test "the history distinguishes event and fork labels and resource text from typ
     let _ = h.hear("session.output", r#"{"role":"user","messageId":"p","text":"Update","origin":"event"}"#)
     assert h.shown.items[4] is .Prompt(p) && p.source == .Event
 }
+
+test "reopening a waiting chat and receiving a later release leave the queue alone" {
+    let data = r#","updateGate":{"harnessId":"codevisor-server","harnessName":"Codevisor"}"#
+    let h = hearing(page(0, [], data))?
+    assert h.shown.gate == .Some(.Updating("Codevisor"))
+    let event = "session.updateGate.updated"
+    let _ = h.hear(event, r#"{"state":"waiting","harnessId":"demo","harnessName":"Demo","reason":"installing"}"#)
+    assert h.shown.gate == .Some(.Installing("Demo"))
+    let _ = h.hear(event, r#"{"state":"released","harnessId":"codevisor-server"}"#)
+    assert h.shown.gate == .Some(.Installing("Demo"))
+    let _ = h.hear(event, r#"{"state":"released","harnessId":"demo"}"#)
+    assert h.shown.gate is .None
+}

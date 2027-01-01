@@ -63,9 +63,13 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
     Refused { reason: str }
 }
 
+/// A machine can hold several queued messages for the same operation.
+@derive(Eq, Show) pub enum Gate { Installing(str), Updating(str) }
+
 /// What is known of a chat.
 // Independent: the history cursor, goal and current request change separately on the session socket.
 @derive(Eq, Show) pub struct Chat {
+    pub gate: Option<Gate> = .None
     pub request: Option<Request> = .None
     pub goal: Option<Goal> = .None
     /// Oldest first.
