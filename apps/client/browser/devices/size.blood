@@ -10,7 +10,7 @@ struct Device {
 @derive(Copy) pub enum Preset { Responsive, Phone, Tablet, Desktop }
 pub enum SizeMsg { Menu, Select(Preset), Width(str), Height(str), Ratio(str), Mobile, Touch, Rotate, Apply, Reset }
 
-priv fn Device.metrics(d: Device) -> Option<webview.Metrics> {
+fn Device.metrics(d: Device) -> Option<webview.Metrics> {
     let width = std.num.parse_u64(d.width) ?? return .None
     let height = std.num.parse_u64(d.height) ?? return .None
     let ratio = std.num.parse_f64(d.ratio) ?? return .None

@@ -116,3 +116,9 @@ Give each plugin installation and account its own isolated request context and s
 Use [client.sh](../../../packages/blood/scripts/browser/client.sh) and [embed.sh](../../../packages/blood/scripts/browser/embed.sh) as the development bundle reference. The release bundle needs the signed `WebPage.dylib` alongside the pinned Chromium framework and helper apps in its private Frameworks directory. The client loads the adapter before AppKit startup and starts Chromium only on the first page.
 
 The client itself chooses a fresh disposable root and mock keychain by default. Packaging needs no test-profile flag. Keep that default until a migration using only synthetic profiles has demonstrated that the Swift and Blood clients preserve sign-in and keep machines isolated. Never point a development or migration test at a person's profile.
+
+### Chat-owned pages
+
+The browser host must match the chat in the channel's open frame with the chat in the connect request. Bind it to the authenticated machine and a new connection number on each reconnect. After permission, call `client.pages.State.authorize_browser` with that `client.web.Channel`. Route only that channel's typed actions through `browser_control`. Call `disconnect_browser` on channel close or socket loss. A layout ID never grants access. The person can take over a page, including by editing its address. Closing the chat also ends control.
+
+The page code alone does not register a host or grant any remote access. Keep the host unregistered until the connection checks and permission UI are wired up. Never forward unrestricted browser protocol messages.

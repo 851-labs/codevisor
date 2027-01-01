@@ -1,0 +1,91 @@
+namespace client.pages
+
+priv fn connection() -> client.web.Channel {
+    client.web.Channel {
+        machine: client.workspaces.MachineId { text: "local" }, chat: client.workspaces.ChatId { text: "chat" }
+        connection: 1, channel: "first"
+    }
+}
+
+priv fn workspace_for(channel: client.web.Channel) -> State {
+    State.new(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "example" }, title: "Scratch", machine: channel.machine.clone()
+        tabs: [
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "chat" }, title: "Chat"
+                content: .Chat { id: channel.chat.clone(), attention: .None }
+            }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "target-1" }, title: "Personal"
+                content: .Browser { address: "https://example.test/" }
+            }
+        ]
+    })
+}
+
+test "a connected chat can only list, activate and close its own pages" {
+    let ch = connection()
+    let s = workspace_for(ch)
+    let c = ui.Cmds.new<Msg>()
+    assert s.browser_control(ch, .Open("https://example.org/"), mut c) is .Refused(_)
+    assert s.authorize_browser(ch)
+    assert s.browser_control(ch, .List, mut c) is .Targets(ids) && ids.is_empty()
+    assert s.browser_control(ch, .Close("target-1"), mut c) is .Refused(_)
+    assert s.browser_control(ch, .Open("file:///local"), mut c) is .Refused(_)
+    let .Created(id) = s.browser_control(ch, .Open("https://example.org/"), mut c) else { return assert false }
+    assert s.browser_control(ch, .List, mut c) is .Targets(ids) && ids == [id.clone()]
+    let other = ch.clone()
+    other.channel = "next"
+    assert s.authorize_browser(other)
+    assert s.browser_control(other, .Attach(id.clone()), mut c) is .Refused(_)
+    other = ch.clone()
+    other.machine.text = "other"
+    assert !s.authorize_browser(other)
+    assert s.browser_control(other, .Activate(id.clone()), mut c) is .Refused(_)
+    other = ch.clone()
+    other.chat.text = "missing"
+    assert s.browser_control(other, .Open("https://example.org/"), mut c) is .Refused(_)
+    assert s.browser_control(ch, .Quit, mut c) is .Refused(_)
+    assert s.browser_control(ch, .Activate(id.clone()), mut c) is .Done
+    assert s.selected == 1
+    assert s.browser_control(ch, .Close(id.clone()), mut c) is .Done
+    assert s.tabs.len() == 2 && s.tabs[1].id.text == "target-1"
+    assert s.browser_control(ch, .Close(id.clone()), mut c) is .Refused(_)
+}
+
+test "detachment, disconnection and replacing the socket invalidate browser sessions" {
+    let ch = connection()
+    let s = workspace_for(ch)
+    let c = ui.Cmds.new<Msg>()
+    assert s.authorize_browser(ch)
+    let .Created(id) = s.browser_control(ch, .Open("https://example.org/"), mut c) else { return assert false }
+    let .Attached(key) = s.browser_control(ch, .Attach(id.clone()), mut c) else { return assert false }
+    let size = client.web.Size { width: 390, height: 844, ratio: 2.0, mobile: true, touch: true }
+    assert s.browser_control(ch, .Resize(key.clone(), size.clone()), mut c) is .Done
+    size.width = 0
+    assert s.browser_control(ch, .Resize(key.clone(), size.clone()), mut c) is .Refused(_)
+    assert s.browser_control(ch, .Navigate(key.clone(), "file:///local"), mut c) is .Refused(_)
+    let next = ch.clone()
+    next.connection += 1
+    assert s.browser_control(next, .Reset(key.clone()), mut c) is .Refused(_)
+    assert s.browser_control(ch, .Detach(key.clone()), mut c) is .Done
+    assert s.browser_control(ch, .Downloads(key.clone()), mut c) is .Refused(_)
+    let .Attached(again) = s.browser_control(ch, .Attach(id.clone()), mut c) else { return assert false }
+    assert again != key
+    s.disconnect_browser(ch)
+    assert s.browser_control(ch, .Open("https://example.org/"), mut c) is .Refused(_)
+    assert s.browser_control(ch, .Reset(again.clone()), mut c) is .Refused(_)
+    assert s.browser_control(ch, .Attach(id.clone()), mut c) is .Refused(_)
+}
+
+test "closing the authorized chat revokes control even if that tab reopens" {
+    let ch = connection()
+    let s = workspace_for(ch)
+    let c = ui.Cmds.new<Msg>()
+    assert s.authorize_browser(ch)
+    let .Created(id) = s.browser_control(ch, .Open("about:blank"), mut c) else { return assert false }
+    let _ = s.on(.Tab(.Close("chat")), mut c)
+    assert s.grants.is_empty()
+    let _ = s.on(.Reopen, mut c)
+    assert s.browser_control(ch, .Close(id.clone()), mut c) is .Refused(_)
+}
