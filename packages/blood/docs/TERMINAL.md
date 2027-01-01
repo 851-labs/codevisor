@@ -15,3 +15,16 @@ Ghostty would reduce parser maintenance. It would also require another native bi
 ## Ownership
 
 The machine owns the PTY, working directory, output sequence and the high-water mark of input accepted for each writer. A pane owns its viewport, IME composition and selection. Reattaching names an existing identity. It never silently creates a replacement. Starting over is an explicit command. Replayed bytes may rebuild the grid but may never issue terminal replies, touch the clipboard or execute a first command.
+
+## First measurements
+
+Run `sh packages/blood/scripts/tool.sh terminal_speed` through the build queue. At 120 columns by 36 rows, send 200 chunks of 256 lines each, then time 1,000 individual key echoes. The Blood probe includes encoding and reading the cursor row. The comparison uses the bundled Ghostty VT WebAssembly module through `createVtTerminal`, with the same chunks, followed by writing one character and reading terminal state. Times include contention on a shared Apple silicon Mac.
+
+| Work | Blood, two runs | Bundled Ghostty VT, one run |
+| --- | --- | --- |
+| Plain text, 3,481,600 bytes | 46–111 ms | 167 ms |
+| Colored log, 2,508,800 bytes | 39–89 ms | 276 ms |
+| Key echo, median / p95 | 0.8 / 1.3 μs | 2.2 / 15.3 μs |
+| Peak resident process size | 30 MB | 93 MB including Bun |
+
+Blood retained 10,036 rows after each flood. Process sizes include different runtimes. These probes measure engine work only. Native GhosttyKit, frame presentation, input methods and remote echo latency still need separate comparisons.

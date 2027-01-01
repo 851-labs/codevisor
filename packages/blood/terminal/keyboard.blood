@@ -12,7 +12,7 @@ fn shell_mark(body: [u8]) -> Option<ShellMark> {
             let status: Option<u64> = .None
             if body.len() > 2 {
                 let code = std.text.from_utf8_lossy(body[2..std.num.min(body.len(), 18)])
-                if (try std.text.parse_u64(code.split(";")[0])) is .Ok(n) { status = .Some(n) }
+                status = try std.text.parse_u64(code.split(";")[0])
             }
             .Some(.Finished(status))
         }
@@ -78,7 +78,10 @@ fn Keyboard.encode(k: Keyboard, key: Key, mods: KeyMods, phase: KeyPhase, text: 
     let action = if events { match phase { .Press => "", .Repeat => ":2", .Release => ":3" } } else { "" }
     let content = ""
     if all && k.flags & 16 != 0 && !(phase is .Release) {
-        for ch in text.chars() { content.push(if content.is_empty() { ";$ch" } else { ":$ch" }) }
+        for ch in text.chars() {
+            let point = ch.to_u64()
+            content.push(if content.is_empty() { ";$point" } else { ":$point" })
+        }
     }
     let modifier = mods.number()
     if modifier == 1 && action.is_empty() && content.is_empty() {

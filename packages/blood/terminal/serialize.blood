@@ -62,7 +62,7 @@ priv fn Writer.write_saved_cursor(mut w: Writer, saved: SavedCursor, at: Point, 
 fn serialize(s: Screen, unfinished_input: std.bytes.Bytes) -> std.bytes.Bytes {
     let w = Writer {}
     if s.main_screen is .Some(main) {
-        w.write(s.main_keyboard.sequence())
+        w.write(main.keyboard.sequence())
         w.write_rows(main.grid, s.cols, s.pool)
         w.write_saved_cursor(main.saved, main.cursor, "\u{1b}[?1049h")
         w.write("\u{1b}[H")
