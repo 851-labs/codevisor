@@ -13,7 +13,7 @@ static inline double outline_weight(uint8_t weight) {
 
 /// How much larger than at the medium scale a symbol is, and how much heavier. Strokes grow less than symbols do.
 typedef struct { double size, weight; } OutlineScale;
-static inline OutlineScale outline_scale(bool large, bool small) {
+static inline OutlineScale outline_scale(bool large, bool is_small) {
     if (large) return (OutlineScale){ 1.29, -0.135 };
-    return small ? (OutlineScale){ 0.79, 0.105 } : (OutlineScale){ 1.0, 0.0 };
+    return is_small ? (OutlineScale){ 0.79, 0.105 } : (OutlineScale){ 1.0, 0.0 };
 }

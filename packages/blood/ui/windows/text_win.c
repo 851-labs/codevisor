@@ -1207,15 +1207,7 @@ static float edge_share(int a, int b) {
     return (float)(step * (a < b ? a : 255 - a)) / (255 - step);
 }
 
-static const GlyphEntry *raster_glyph(
-    UiText *t, IDWriteFontFace *face, uint16_t face_id,
-    uint32_t em_q4, uint16_t gid, uint32_t subbin, bool is_icon, uint32_t ink
-) {
-    if (!t || !face || face_id == 0u) return NULL;
-    // Key layout (64 bits): ink (2) | icon (1, bit 50) | face_id (16) | em_q4 (16) | gid (16) | subbin (2).
-    uint64_t key = ((uint64_t)ink << 51) | ((uint64_t)(is_icon ? 1u : 0u) << 50) | ((uint64_t)face_id << 34) |
-                   ((uint64_t)(em_q4 & 0xFFFFu) << 18) |
-                   ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
+static GlyphEntry *glyph_slot(UiText *t, uint64_t key) {
     uint32_t home = (uint32_t)((key * 0x9E3779B97F4A7C15uLL) >> (64u - GLYPH_BITS));
     uint32_t ix = GLYPH_CAP;
     for (uint32_t probe = 0u; probe < 64u; probe++) {
@@ -1227,7 +1219,41 @@ static const GlyphEntry *raster_glyph(
         t->atlas_full = true;
         return NULL;
     }
-    GlyphEntry *e = &t->glyphs[ix];
+    return &t->glyphs[ix];
+}
+
+static bool atlas_space(UiText *t, uint32_t uw, uint32_t uh) {
+    if (t->shelf_x + uw + 1u >= UI_ATLAS_DIM) {
+        t->shelf_x = 1u;
+        t->shelf_y += t->shelf_h + 1u;
+        t->shelf_h = 0u;
+    }
+    if (t->shelf_y + uh + 1u >= UI_ATLAS_DIM) {
+        t->atlas_full = true;
+        return false;
+    }
+    return true;
+}
+
+static void atlas_commit(UiText *t, uint32_t uw, uint32_t uh) {
+    uint32_t ay = t->shelf_y;
+    t->shelf_x += uw + 1u;
+    if (uh > t->shelf_h) t->shelf_h = uh;
+    if (ay < t->dirty_y0) t->dirty_y0 = ay;
+    if (ay + uh > t->dirty_y1) t->dirty_y1 = ay + uh;
+}
+
+static const GlyphEntry *raster_glyph(
+    UiText *t, IDWriteFontFace *face, uint16_t face_id,
+    uint32_t em_q4, uint16_t gid, uint32_t subbin, bool is_icon, uint32_t ink
+) {
+    if (!t || !face || face_id == 0u) return NULL;
+    // Key layout (64 bits): ink (2) | icon (1, bit 50) | face_id (16) | em_q4 (16) | gid (16) | subbin (2).
+    uint64_t key = ((uint64_t)ink << 51) | ((uint64_t)(is_icon ? 1u : 0u) << 50) | ((uint64_t)face_id << 34) |
+                   ((uint64_t)(em_q4 & 0xFFFFu) << 18) |
+                   ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
+    GlyphEntry *e = glyph_slot(t, key);
+    if (!e || e->used) return e;
 
     float em_px = (float)em_q4 * 0.25f;
     UINT16 indices[1] = { gid };
@@ -1349,15 +1375,7 @@ static const GlyphEntry *raster_glyph(
     uint32_t uw = (uint32_t)(u_right - u_left);
     uint32_t uh = (uint32_t)(u_bottom - u_top);
 
-    if (t->shelf_x + uw + 1u >= UI_ATLAS_DIM) {
-        t->shelf_x = 1u;
-        t->shelf_y += t->shelf_h + 1u;
-        t->shelf_h = 0u;
-    }
-    if (t->shelf_y + uh + 1u >= UI_ATLAS_DIM) {
-        t->atlas_full = true;
-        return NULL;
-    }
+    if (!atlas_space(t, uw, uh)) return NULL;
     uint32_t ax = t->shelf_x, ay = t->shelf_y;
     uint32_t dx_g = (uint32_t)(bounds.left - u_left);
     uint32_t dy_g = (uint32_t)(bounds.top - u_top);
@@ -1418,10 +1436,7 @@ static const GlyphEntry *raster_glyph(
         if (ay < t->ct_dirty_y0) t->ct_dirty_y0 = ay;
         if (ay + uh > t->ct_dirty_y1) t->ct_dirty_y1 = ay + uh;
     }
-    t->shelf_x += uw + 1u;
-    if (uh > t->shelf_h) t->shelf_h = uh;
-    if (ay < t->dirty_y0) t->dirty_y0 = ay;
-    if (ay + uh > t->dirty_y1) t->dirty_y1 = ay + uh;
+    atlas_commit(t, uw, uh);
     *e = (GlyphEntry){
         .key = key,
         .x = (uint16_t)ax,
@@ -2079,6 +2094,8 @@ static uint32_t emit_wrapped(
     return line_idx;
 }
 
+#include "own_icons.inc"
+
 static uint32_t text_shape_impl(
     UiText *t,
     const TextRun *runs, uint32_t run_count,
@@ -2212,7 +2229,7 @@ static uint32_t text_shape_impl(
         float em_px = size_pt * t->scale;
 
         const uint8_t *utf8 = text_bytes + tr->byte_off;
-        bool wrapped = !trim_cap && tr->rect[3] > size_pt * 2.2f;
+        bool wrapped = tr->face != UI_FACE_OUTLINE && !trim_cap && tr->rect[3] > size_pt * 2.2f;
         bool has_fade_y = ui_run_has_fade_y(tr, clip_indexed, has_ref, ref_clip);
         UiVclipPlan vp = {
             .defer = defer_vclip, .has_ref = has_ref, .has_clip = has_clip,
@@ -2253,7 +2270,8 @@ static uint32_t text_shape_impl(
 
         uint32_t g_start = em.n;
         uint32_t drawn = 0u;
-        if (wrapped) drawn = emit_wrapped(t, &em, fslot, utf8, tr->byte_len, em_px, tr);
+        if (tr->face == UI_FACE_OUTLINE) emit_outline(t, &em, tr, utf8);
+        else if (wrapped) drawn = emit_wrapped(t, &em, fslot, utf8, tr->byte_len, em_px, tr);
         else emit_line(t, &em, fslot, utf8, tr->byte_len, em_px, tr);
         if (!ui_vclip_finish(&vp, em.n != g_start, drawn, &want_clip)) {
             em.n = g_start;
