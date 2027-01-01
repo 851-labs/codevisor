@@ -55,23 +55,20 @@ priv fn Place.finding(place: Place, name: str, entry: Entry, managed: std.Set<st
     let identity = identity_of(entry.raw)
     let is_writable = place.is_global && place.spec.is_on("writable")
     let is_managed = identity != "" && managed.contains(identity)
-    let row = server.values.object()
+    let names = entry.transport.fields().names().to_vec()
+    let row = entry.transport.shown()
         .with_flag("alreadyManaged", is_managed)
-        .with("args", server.values.texts(entry.args))
-        .with_some_text("command", entry.command)
         .with_text("configPath", place.path)
         .with_some_flag("enabled", entry.enabled)
-        .with("envNames", server.values.texts(entry.env.names().to_vec()))
+        .with("envNames", server.values.texts(if entry.transport is .Stdio { .. } { names.clone() } else { [] }))
         .with_text("harnessId", place.harness.said("id"))
         .with_text("harnessName", place.harness.said("name"))
-        .with("headerNames", server.values.texts(entry.headers.names().to_vec()))
+        .with("headerNames", server.values.texts(if entry.transport is .Http { .. } { names.clone() } else { [] }))
         .with_text("identity", identity)
         .with_text("scope", if place.is_global { "global" } else { "project" })
         .with_text("serverName", name)
         .with_flag("supportsDisable", is_writable && place.spec.object_of("disableField") is .Some(_))
         .with_flag("supportsRemove", is_writable)
-        .with_text("transport", entry.transport())
-        .with_some_text("url", entry.url)
     Finding { harness: place.harness.said("id"), name: name.clone(), is_global: place.is_global, identity, is_managed, entry: entry.clone(), row }
 }
 
@@ -105,16 +102,11 @@ priv fn candidates(findings: Vec<Finding>) -> Vec<server.values.Value> {
 }
 
 priv fn candidate_of(finding: Finding) -> server.values.Value {
-    let entry = finding.entry.clone()
-    server.values.object()
+    finding.entry.transport.shown()
         .with_flag("alreadyManaged", finding.is_managed)
-        .with("args", server.values.texts(entry.args))
-        .with_some_text("command", entry.command)
         .with("foundIn", server.values.texts([finding.harness.clone()]))
         .with_text("identity", finding.identity)
         .with_text("name", finding.name)
-        .with_text("transport", entry.transport())
-        .with_some_text("url", entry.url)
 }
 
 priv fn managed_identities(app: server.app.App) -> std.Set<str> needs { server.app.AppHost } fails { server.db.Failure } {

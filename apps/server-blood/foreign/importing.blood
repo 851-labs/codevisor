@@ -47,8 +47,8 @@ priv fn free_name(name: str, source: Finding, names: Vec<str>) -> Option<str> {
 priv fn is_taken(name: str, names: Vec<str>) -> bool { names.any({ known => std.text.lower(known) == std.text.lower(name) }) }
 
 priv fn auth_for(entry: Entry, mut warnings: Vec<str>) -> str needs { server.app.AppHost } {
-    let .Some(url) = entry.url else { return "none" }
-    if entry.headers.names().len > 0 { return "none" }
+    let .Http { url, headers } = entry.transport else { return "none" }
+    if headers.names().len > 0 { return "none" }
     let .Ok(found) = try server.upstream.detected_auth(url) else {
         warnings.push(NOT_PROBED.clone())
         return "none"
@@ -57,23 +57,18 @@ priv fn auth_for(entry: Entry, mut warnings: Vec<str>) -> str needs { server.app
 }
 
 priv fn creation(entry: Entry, name: str, auth: str) -> server.values.Value {
-    let request = server.values.object()
-        .with("args", server.values.texts(entry.args))
-        .with_text("authType", auth)
-        .with_some_text("command", entry.command.clone())
-        .with_flag("enabled", true)
-        .with_text("name", name)
-        .with_text("transport", entry.transport())
-        .with_some_text("url", entry.url.clone())
-    if entry.env.names().len > 0 { request.put("env", entry.env.clone()) }
-    if entry.headers.names().len > 0 { request.put("headers", entry.headers.clone()) }
+    let request = entry.transport.shown().with_text("authType", auth).with_flag("enabled", true).with_text("name", name)
+    match entry.transport {
+        .Http { headers, .. } => if headers.names().len > 0 { request.put("headers", headers.clone()) },
+        .Stdio { env, .. } => if env.names().len > 0 { request.put("env", env.clone()) },
+    }
     request
 }
 
 priv fn variable_warnings(entry: Entry) -> Vec<str> {
     let warnings: Vec<str> = []
-    for values in [entry.env.clone(), entry.headers.clone()] {
-        for (name, value) in values.pairs_of_text() { if server.text.first_match(value, VARIABLE) is .Some(_) { warnings.push("$name $VARIABLE_KEPT") } }
+    for (name, value) in entry.transport.fields().pairs_of_text() {
+        if server.text.first_match(value, VARIABLE) is .Some(_) { warnings.push("$name $VARIABLE_KEPT") }
     }
     warnings
 }
