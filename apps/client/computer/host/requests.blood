@@ -5,6 +5,7 @@ struct Pending { peer: u64, ticket: u64, until: u64, reply: Await }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Message {
     type: str
     session_id: str = ""
+    agent_label: str = ""
     tool: str = ""
     arguments: api.Json = api.Json { text: "{}" }
 }
@@ -52,6 +53,7 @@ priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { cl
             h.recordings.reserve(session, "capture-${h.now}-${ticket}", options)?
             let i = h.recordings.entries.len() - 1
             h.recordings.entries[i].peer = peer
+            h.recordings.entries[i].agent = m.agent_label.clone()
             h.recordings.entries[i].ticket = ticket
             h.wait(peer, ticket, .Start)
             let choice = match options.source {

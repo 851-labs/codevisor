@@ -1,0 +1,74 @@
+namespace client.computer.host
+
+enum Use { Recording, Control }
+struct Activity {
+    peer: u64, session: str, agent: str, ticket: u64, pid: u64, name: str, color: u64, use: Use
+}
+@derive(std.Json) priv struct Item {
+    id: u64, pid: u64, app: str, agent: str, color: u64, recording: bool
+}
+struct Revoked { session: str, pid: u64 }
+
+fn Host.allowed(h: Host, session: str, pid: u64) -> bool {
+    for entry in h.stopped {
+        if entry.session == session && entry.pid == pid { return false }
+    }
+    true
+}
+
+fn Host.color(h: Host, session: str) -> u64 {
+    let used: Vec<u64> = []
+    for entry in h.active {
+        if entry.session == session { return entry.color }
+        used.push(entry.color)
+    }
+    let hash: u32 = 2166136261
+    for byte in std.bytes.of_str(session) { hash = (hash ^ byte.to_u32()).wrapping_mul(16777619) }
+    let preferred = hash.to_u64() % 8
+    for i in 0..8 {
+        let candidate = (preferred + i) % 8
+        if !used.contains(candidate) { return candidate }
+    }
+    preferred
+}
+
+fn Host.menu(mut h: Host) {
+    let items: Vec<Item> = []
+    for active in h.active {
+        items.push(Item {
+            id: active.ticket, pid: active.pid, app: active.name.clone(), agent: active.agent.clone()
+            color: active.color, recording: active.use is .Recording
+        })
+    }
+    h.effects.push(.Device(108, 0, std.json.encode(items)))
+}
+
+fn Host.retire(mut h: Host, ticket: u64) {
+    for i in 0..h.active.len() {
+        if h.active[i].ticket == ticket {
+            let _ = h.active.remove(i) catch { std.NotFound => return }
+            h.menu()
+            return
+        }
+    }
+}
+
+fn Host.control_ended(mut h: Host, ticket: u64, terminated: bool) {
+    for i in 0..h.active.len() {
+        if h.active[i].ticket != ticket { continue }
+        let entry = h.active.remove(i) catch { std.NotFound => return }
+        h.menu()
+        match entry.use {
+            .Recording => {
+                if terminated { h.failure(ticket, "The recording window is unavailable."); return }
+                for j in 0..h.recordings.entries.len() {
+                    if h.recordings.entries[j].ticket == ticket { h.stop(j, .User); return }
+                }
+            }
+            .Control => {
+                if !terminated { h.stopped.push(Revoked { session: entry.session.clone(), pid: entry.pid }) }
+            }
+        }
+        return
+    }
+}

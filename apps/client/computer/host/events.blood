@@ -1,12 +1,16 @@
 namespace client.computer.host
 
-@derive(std.Json) priv struct Source { title: str, width: f64, height: f64, scale: f64, pid: u64 }
+@derive(std.Json) priv struct Source { title: str, width: f64, height: f64, scale: f64, pid: u64, app: str = "" }
 @derive(std.Json) priv struct Output { folder: str, width: u64, height: u64, fps: u64, cursor: bool }
 @derive(std.Json) priv struct Error { message: str }
 @derive(std.Json) priv struct Size { bytes: u64 }
 @derive(std.Json) priv struct Movie { path: str, bytes: u64, seconds: f64 }
 
 fn Host.update(mut h: Host, c: Callback) {
+    if c.kind == "stopped" || c.kind == "terminated" {
+        h.control_ended(c.ticket, c.kind == "terminated")
+        return
+    }
     if c.kind == "failed" {
         let .Ok(e) = try c.value.read<Error>() else { h.failure(c.ticket, "Capture failed."); return }
         h.failure(c.ticket, e.message)
@@ -50,6 +54,11 @@ fn Host.update(mut h: Host, c: Callback) {
 priv fn Host.start(mut h: Host, i: u64, s: Source) {
     let options = h.recordings.entries[i].options
     let ticket = h.recordings.entries[i].ticket
+    let session = h.recordings.entries[i].session.clone()
+    if !h.allowed(session, s.pid) {
+        h.failure(ticket, "Computer Use for this app was stopped from the Codevisor menu bar.")
+        return
+    }
     if !h.recordings.entries[i].begin() { return }
     let size = options.size(s.width, s.height, s.scale) catch { e => { h.failure(ticket, e.message); return } }
     h.recordings.entries[i].width = size.0
@@ -58,6 +67,13 @@ priv fn Host.start(mut h: Host, i: u64, s: Source) {
     let output = Output {
         folder: h.folder.clone(), width: size.0, height: size.1, fps: options.fps, cursor: options.cursor
     }
+    let color = h.color(session)
+    h.active.push(Activity {
+        peer: h.recordings.entries[i].peer, session, ticket, pid: s.pid
+        agent: h.recordings.entries[i].agent.clone(), color, use: .Recording
+        name: if s.app == "" { s.title.clone() } else { s.app.clone() }
+    })
+    h.menu()
     h.effects.push(.Device(103, ticket, std.json.encode(output)))
 }
 
@@ -93,6 +109,7 @@ fn Host.stop(mut h: Host, i: u64, reason: client.computer.Stop) {
 priv fn Host.answer(mut h: Host, index: u64) {
     let ticket = h.recordings.entries[index].ticket
     let ended = h.recordings.entries[index].capture.ended()
+    if ended { h.retire(ticket) }
     let i: u64 = 0
     while i < h.pending.len() {
         let ready = match h.pending[i].reply {

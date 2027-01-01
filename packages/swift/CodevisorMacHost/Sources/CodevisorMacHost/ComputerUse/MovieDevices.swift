@@ -18,8 +18,10 @@ final class MovieDevices {
         streams[ticket]?.stop(duration: duration)
       case 105: clear(ticket)
       case 106:
+        ComputerUseControlStatusItem.shared.apply([])
         for key in Set(loading.keys).union(sources.keys).union(streams.keys) { clear(key) }
       case 107: streams[ticket]?.measure()
+      case 108: ComputerUseControlStatusItem.shared.apply(try JSONDecoder().decode([ControlItem].self, from: bytes))
       default: break
       }
     } catch { failed(ticket, error) }
@@ -60,7 +62,7 @@ final class MovieDevices {
           ticket, "source",
           [
             "width": source.size.width, "height": source.size.height, "scale": source.filter.pointPixelScale,
-            "title": source.title, "pid": source.pid ?? 0,
+            "title": source.title, "pid": source.pid ?? 0, "app": source.app,
           ])
       } catch {
         if !Task.isCancelled { failed(ticket, error) }

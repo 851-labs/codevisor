@@ -37,7 +37,7 @@ func computerUseCall(
 ) -> UInt64 {
   guard count <= 8 * 1024 * 1024, capacity <= 8 * 1024 * 1024, input != nil || count == 0 else { return 0 }
   if op == 100 { return responses.take(output, capacity) }
-  guard (101...107).contains(op) else { return 0 }
+  guard (101...108).contains(op) else { return 0 }
   let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
   DispatchQueue.main.async {
     MovieDevices.shared.receive(op, ticket, bytes)
