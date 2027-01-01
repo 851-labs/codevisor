@@ -80,7 +80,10 @@ priv fn path_in_home(home: str, folder: str) -> Option<str> {
     if is_safe_relative(path) { .Some(path.clone()) } else { .None }
 }
 
-priv fn is_inside(path: str, folder: str) -> bool { "$path/".starts_with("$folder/") }
+priv fn is_inside(path: str, folder: str) -> bool {
+    if std.path.host_flavor() == .Windows { return "$path\\".starts_with("$folder\\") }
+    "$path/".starts_with("$folder/")
+}
 
 priv fn create_private(path: str, contents: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
     let fd = server.files.create_file(path, PRIVATE_MODE)?

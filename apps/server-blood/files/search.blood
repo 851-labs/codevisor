@@ -62,7 +62,7 @@ pub fn aborted() -> server.thrown.Thrown {
     server.thrown.Thrown { name: "AbortError", message: "This operation was aborted", fields: [] }
 }
 
-priv fn below(folder: str, name: str) -> str { if folder == "" { name.clone() } else { "$folder/$name" } }
+priv fn below(folder: str, name: str) -> str { if folder == "" { name.clone() } else { join(folder, name) } }
 
 priv fn leads_to_file(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
     if kind != .Symlink { return kind == .File }
