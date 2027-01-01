@@ -1,0 +1,88 @@
+/// Plan and implementation have separate clocks. The time waiting for approval belongs to neither.
+namespace client.conversation
+
+fn split_at_plan(t: client.chats.Turn) -> Option<u64> {
+    if !(t.details is .Here) { return .None }
+    match t.progress {
+        .Running(_) | .Ended { .. } => {}
+        .Stopped | .Declined(_) | .NotInstalled(_) | .Failed { .. } | .Retryable(_) => return .None
+    }
+    let .Some(plan) = t.proposal else { return .None }
+    let end = split_end(t)
+    match plan.boundary {
+        .Unknown => .None
+        .After(n) => .Some(std.num.min(n, end))
+        .Revision(revision) => {
+            let at: u64 = 0
+            while at < end {
+                let position = match t.parts[at] {
+                    .Said(m) => m.position, .Did(step) => step.position, .Asked(a) => a.position
+                }
+                if position <= 0 || position > revision { break }
+                at += 1
+            }
+            .Some(at)
+        }
+    }
+}
+
+fn split_end(t: client.chats.Turn) -> u64 {
+    if !(t.proposal is .Some(p) && !(p.boundary is .Unknown) && t.details is .Here
+        && t.progress is .Running(_) | .Ended { .. }) { return timeline_end(t) }
+    let n = t.parts.len()
+    if n > 0 && t.parts[n - 1] is .Said(_) { n - 1 } else { n }
+}
+
+fn working_id(t: client.chats.Turn) -> transcript.RowId {
+    row_id(t.id, if split_at_plan(t) is .Some(_) { "implementing" } else { "working" })
+}
+
+fn implementation_seconds(t: client.chats.Turn, total: u64) -> u64 {
+    if t.proposal is .Some(p) && p.timing is .Resumed { offset, .. } && split_at_plan(t) is .Some(_) {
+        return total - std.num.min(total, offset)
+    }
+    total
+}
+
+fn split_rows(
+    mut out: Vec<transcript.RowUpdate>, t: client.chats.Turn, cut: u64, fresh: bool, bodies: Vec<Reading>
+) {
+    let .Some(plan) = t.proposal else { return }
+    let end = split_end(t)
+    let before: Option<u64> = match plan.timing {
+        .Unknown => .None, .Proposed(n) | .Resumed { planning: n, .. } => .Some(n)
+    }
+    if cut > 0 {
+        settled_section(mut out, t, fresh, bodies, 0, cut, "work", before)
+    }
+    if fresh {
+        let rows: Vec<transcript.Row> = []
+        proposal_rows(mut rows, t, bodies)
+        for row in move rows { out.push(.Changed(move row)) }
+    } else { keep_proposal(mut out, t) }
+    if end <= cut && !(plan.timing is .Resumed { .. }) { return }
+    if t.progress is .Ended { seconds } {
+        let after: Option<u64> = if plan.timing is .Resumed { .. } {
+            .Some(implementation_seconds(t, seconds))
+        } else { .None }
+        settled_section(mut out, t, fresh, bodies, cut, end, "implementation", after)
+    } else if fresh { out.push(.Changed(working_row(t, end, bodies, cut))) }
+    else { out.push(.Unchanged(working_id(t))) }
+}
+
+priv fn settled_section(
+    mut out: Vec<transcript.RowUpdate>, t: client.chats.Turn, fresh: bool, bodies: Vec<Reading>
+    start: u64, end: u64, key: str, duration: Option<u64>
+) {
+    let id = row_id(t.id, key)
+    if !fresh { out.push(.Unchanged(id)); return }
+    let notes: Vec<transcript.WorkStep> = []
+    add_steps(mut notes, t, end, bodies, start)
+    let title = match duration {
+        .None => "Worked", .Some(0) => "Worked for a moment", .Some(n) => "Worked for ${transcript.work_duration(n)}"
+    }
+    if notes.is_empty() { out.push(.Changed(transcript.Row.note(title).with_id(id))); return }
+    let step = transcript.WorkStep { id: .Some(id), title, children: move notes }
+    let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
+    out.push(.Changed(transcript.Row.work_with_assets(step, assets).with_id(id)))
+}

@@ -48,7 +48,6 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (M) Retry an interrupted answer with the original attachments and open those files after the retry.
 - [ ] (S) Check the proposed plan after choosing Implement Plan on a connected agent.
 - [ ] (S) Remember whether I opened Progress after I restart the app.
-- [ ] (M) Separate work before a plan from work after implementation starts within one turn.
 - [ ] (S) Keep very wide numbering and deeply nested checklists aligned as each line streams in.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
 - [ ] (S) Copy a whole sent, pending or bot message from its menu without copying controls or hidden markup.
@@ -65,8 +64,7 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
 - [ ] (M) See who sent a message and its quoted text, and whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
 - [ ] (M) Open file references and recognize a machine that went offline before a preview loaded. The offline preview check waits for a Swift reference.
-- [ ] (M) Open earlier steps and implementation independently of the turn, and see the elapsed time where I expect it.
-- [ ] (L) Inspect nested calls, full input and output, pending edits and blocked or cancelled steps without losing my place.
+- [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [ ] (S) Read changed lines with the same space between the signs and the code as in the Mac app.
 - [ ] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [ ] (M) Open a child agent from its parent step and return to the same place in the parent chat.

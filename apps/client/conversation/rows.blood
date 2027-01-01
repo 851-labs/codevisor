@@ -30,7 +30,11 @@ fn rows_of(
     let retry = retry_prompt(c, access)
     let progress = has_tasks(c)
     for item in c.items {
-        if progress && item is .Turn(t) && t.progress is .Running(.Writing | .Thinking)
+        if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
+            let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
+            split_rows(mut out, t, cut, fresh, bodies)
+            if !fresh { keep_rows(mut out, item); continue }
+        } else if progress && item is .Turn(t) && t.progress is .Running(.Writing | .Thinking)
             && timeline_end(t) == 0 && c.items[c.items.len() - 1].id() == t.id {
             out.push(.Changed(working_row(t, 0, bodies)))
         }
@@ -69,8 +73,10 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     }
     let .Turn(t) = item else { return }
     if t.progress is .Ended { seconds } {
-        if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
-        keep_proposal(mut out, t)
+        if split_at_plan(t) is .None {
+            if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
+            keep_proposal(mut out, t)
+        }
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
                 out.push(.Unchanged(row_id(t.id, "tool ${step.id}")))
@@ -87,12 +93,14 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         return
     }
     if has_saved_work(t) { out.push(.Unchanged(row_id(t.id, "work"))) }
-    let end = timeline_end(t)
-    if end > 0 || t.progress is .Running(.Reasoning) { out.push(.Unchanged(row_id(t.id, "working"))) }
-    keep_proposal(mut out, t)
+    let end = split_end(t)
+    if split_at_plan(t) is .None {
+        if end > 0 || t.progress is .Running(.Reasoning) { out.push(.Unchanged(row_id(t.id, "working"))) }
+        keep_proposal(mut out, t)
+    }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
-        if i < end && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
+        if i < end && !(part is .Asked(_)) && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
         let id = match part {
             .Said(m) => {
                 if m.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
@@ -140,8 +148,10 @@ priv fn turn_rows(
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
-        if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
-        proposal_rows(mut out, t, bodies)
+        if split_at_plan(t) is .None {
+            if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
+            proposal_rows(mut out, t, bodies)
+        }
         for part in t.parts {
             if part is .Asked(a) { out.push(question_row(t.id, a)) }
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
@@ -173,12 +183,14 @@ priv fn turn_rows(
         out.push(transcript.Row.work(step).with_id(id))
     }
     let is_writing = t.progress is .Running(.Writing)
-    let end = timeline_end(t)
-    if end > 0 || t.progress is .Running(.Reasoning) { out.push(working_row(t, end, bodies)) }
-    proposal_rows(mut out, t, bodies)
+    let end = split_end(t)
+    if split_at_plan(t) is .None {
+        if end > 0 || t.progress is .Running(.Reasoning) { out.push(working_row(t, end, bodies)) }
+        proposal_rows(mut out, t, bodies)
+    }
     for i in 0..n {
-        if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
+        if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Did(step) {
             if step.stage is .Generated(_) { continue }
             if generation(step, t.progress) is .Some(state) {

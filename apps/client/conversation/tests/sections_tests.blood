@@ -1,0 +1,59 @@
+namespace client.conversation
+
+test "planning and implementation have independent disclosures and leave out approval time" {
+    let turn = client.chats.Turn {
+        id: "split", progress: .Ended { seconds: 99 }
+        proposal: .Some(client.chats.Proposal {
+            markdown: "Make the change", boundary: .Revision(4), timing: .Resumed { planning: 12, offset: 75 }
+        })
+        parts: [
+            .Did(client.chats.Step { id: "read", title: "Inspect", kind: .Read, position: 2, stage: .Running })
+            .Did(client.chats.Step { id: "edit", title: "Change", kind: .Write, position: 6, stage: .Running })
+            .Said(client.chats.Message { id: "answer", text: "Done", position: 8 })
+        ]
+    }
+    let chat = client.chats.Chat { items: [.Turn(turn.clone())] }
+    let made = rows_of(chat, .All, [])
+    let kept = rows_of(chat, .Items(Set.new()), [])
+    assert made.len() == 5 && kept.len() == 5
+    for i in 0..made.len() {
+        assert made[i] is .Changed(r) && kept[i] is .Unchanged(id) && r.id == id
+    }
+    assert made[0] is .Changed(a) && a.text == "Worked for 12s" && a.id == row_id("split", "work")
+    assert made[2] is .Changed(b) && b.text == "Worked for 24s" && b.id == row_id("split", "implementation")
+}
+
+test "earlier work folds at the third most recent note with calls counted in groups" {
+    let t = client.chats.Turn { id: "run", progress: .Running(.Writing) }
+    for id in ["one", "two"] {
+        t.parts.push(.Did(client.chats.Step { id: id.clone(), kind: .Read, title: "Read", stage: .Running }))
+    }
+    for id in ["a", "b", "c"] { t.parts.push(.Said(client.chats.Message { id: id.clone(), text: id.clone() })) }
+    let steps: Vec<transcript.WorkStep> = []
+    add_steps(mut steps, t, t.parts.len(), [])
+    assert steps.len() == 4 && steps[0].title == "Show 1 earlier step"
+    assert steps[0].children[0].children.len() == 2 && steps[1].note == "a"
+}
+
+test "the full input and output of a nested call each appear once and have separate targets" {
+    let source = client.chats.Body { item: "turn", key: "tool:x", field: "rawInput", revision: 1, bytes: 42 }
+    let output = source.clone()
+    output.field = "rawOutput"
+    let step = client.chats.Step {
+        id: "child", title: "Check", kind: .Command, stage: .Done { exit: .Some(0) }
+        summary: "first…", output: "last", bodies: [source.clone(), output.clone()]
+    }
+    let parent = client.chats.Step {
+        id: "root", title: "Investigate", kind: .Agent, stage: .Running, children: [step.clone()]
+    }
+    let bodies: Vec<Reading> = [
+        Reading { owner: "turn", line: body_id(source), source: source.clone(), progress: .Here("first and second") }
+        Reading { owner: "turn", line: body_id(output), source: output.clone(), progress: .Here("last\r\nresult") }
+    ]
+    let tree = tool_step("turn", parent, bodies)
+    let child = tree.children[0]
+    assert child.detail == "first…\nlast"
+    assert child.children[0].detail == " and second" && child.children[0].title == "Show less input"
+    assert child.children[1].detail == "result" && child.children[1].title == "Show less output"
+    assert child.children[0].id != child.children[1].id
+}

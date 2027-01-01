@@ -49,12 +49,16 @@ fn timeline_end(t: client.chats.Turn) -> u64 {
     if work { n } else { 0 }
 }
 
-fn add_steps(mut notes: Vec<transcript.WorkStep>, t: client.chats.Turn, end: u64, bodies: Vec<Reading>) {
-    let i: u64 = 0
+fn add_steps(
+    mut notes: Vec<transcript.WorkStep>, t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0
+) {
+    let i = start
+    let recent: Vec<u64> = []
     while i < end {
         let part = t.parts[i]
         i += 1
         if part is .Said(m) {
+            if !m.text.trim().is_empty() || m.more is .Some(_) { recent.push(notes.len()) }
             if m.more is .Some(source) { notes.push(message_disclosure(source, bodies)) }
             let text = message_text(m.text, m.more, bodies).to_owned()
             if !text.trim().is_empty() {
@@ -82,15 +86,35 @@ fn add_steps(mut notes: Vec<transcript.WorkStep>, t: client.chats.Turn, end: u64
             id: .Some(row_id(t.id, "group ${first.id}")), title: describe(order), symbol, children: move calls
         })
     }
+    // Swift keeps the last three notes and the groups between them in sight.
+    if recent.len() >= 3 && recent[recent.len() - 3] > 0 {
+        let until = recent[recent.len() - 3]
+        let earlier: Vec<transcript.WorkStep> = []
+        let later: Vec<transcript.WorkStep> = []
+        let count: u64 = 0
+        for one in move std.mem.replace(mut notes, []) {
+            if earlier.len() < until {
+                if !one.opens_message { count += 1 }
+                earlier.push(move one)
+            } else { later.push(move one) }
+        }
+        let key = if start == 0 { "earlier" } else { "implementation earlier" }
+        notes.push(transcript.WorkStep {
+            id: .Some(row_id(t.id, key)), symbol: client.icons.Icon.Working.symbol(), children: move earlier
+            title: if count == 1 { "Show 1 earlier step" } else { "Show $count earlier steps" }
+        })
+        notes.append_move(move later)
+    }
 }
 
-fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>) -> transcript.Row {
+fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0) -> transcript.Row {
     let notes: Vec<transcript.WorkStep> = []
-    add_steps(mut notes, t, end, bodies)
-    let id = row_id(t.id, "working")
+    add_steps(mut notes, t, end, bodies, start)
+    let id = working_id(t)
     let seconds = match t.elapsed { .Live(n) | .Fixed(n) => n }
     let step = transcript.WorkStep {
-        id: .Some(id), title: transcript.working_title(seconds), is_timeline: true, open: true, children: move notes
+        id: .Some(id), title: transcript.working_title(implementation_seconds(t, seconds))
+        is_timeline: true, open: true, children: move notes
     }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
     let row = transcript.Row.work_with_assets(step, assets).with_id(id)
@@ -103,6 +127,6 @@ fn State.observe_timer(mut s: State, now: u64) {
     if n > 0 && s.known.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.elapsed is .Live(initial) {
         let timed = t.progress is .Running(.Reasoning) || timeline_end(t) > 0
             || has_tasks(s.known) && t.progress is .Running(.Writing | .Thinking)
-        s.transcript.watch_work(row_id(t.id, "working"), now, initial, timed)
+        s.transcript.watch_work(working_id(t), now, implementation_seconds(t, initial), timed)
     } else { s.transcript.stop_clock() }
 }
