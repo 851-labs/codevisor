@@ -51,7 +51,7 @@ pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
             .Goal(goal) => .Goal(move goal)
             .Gate(gate) => .Gate(move gate)
             .Stop(stop) => .Stop(stop)
-            .Problem(why) => .Problem(move why)
+            .Problem(why) => .Problem(move why), .Resume(resume) => .Resume(resume)
         }
     }
 }

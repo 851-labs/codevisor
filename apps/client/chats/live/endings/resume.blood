@@ -1,0 +1,69 @@
+/// The agent goes on by itself when the usage limit resets, unless the person says no.
+namespace client.chats.live
+
+/// A server that is too old to go on by itself says nothing.
+fn resume_of(said: Option<api.SessionAutoResume>) -> client.chats.Resume {
+    let .Some(resume) = said else { return .Never }
+    match resume.state {
+        .None | .Some(.Scheduled) => .Scheduled { at_ms: reset_ms(resume.resumes_at) }
+        .Some(.Resuming) => .Now
+        .Some(.Failed) => .Failed
+        // A state of a newer server. That nothing happens is what the person can rely on.
+        .Some(.Unrecognized(_)) => .Never
+    }
+}
+priv fn reset_ms(time: Option<str>) -> Option<i64> {
+    let ms = milliseconds(time?)
+    if ms == 0 { .None } else { .Some(ms) }
+}
+fn Record.take_resume(mut r: Record, payload: api.Json, mut changes: Vec<client.chats.Change>) {
+    // One that can't be read is of a newer server.
+    let update = payload.read<api.SessionAutoResumeUpdate>() ?? return
+    let next: client.chats.Resume = match update.state {
+        .Scheduled => .Scheduled { at_ms: reset_ms(update.resumes_at) }
+        .Resuming => .Now
+        .Failed => .Failed
+        .Cleared | .Unrecognized(_) => .Never
+    }
+    if next == r.resume { return }
+    r.resume = next
+    changes.push(.Resume(next))
+}
+
+/// Shows that it doesn't go on. Gives the number of its chat when the machine has to be told.
+fn want_no_resume(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, chat: client.workspaces.ChatId
+) -> Option<u64> needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of_chat(chat) ?? return .None
+        let before = l.state.followed[i].set_resume(.Never)
+        if before is .Never { return .None }
+        l.state.followed[i].dropped_resume = before
+        l.state.followed[i].problem = .None
+        post(l, chat, [.Resume(.Never), .Problem(.None)])
+        .Some(l.state.followed[i].number)
+    }
+}
+/// Gives what was known before.
+priv fn Followed.set_resume(mut f: Followed, next: client.chats.Resume) -> client.chats.Resume {
+    let .Some(r) = std.mem.replace(mut f.record, .None) else { return .Never }
+    let before = r.resume
+    r.resume = next
+    f.record = .Some(move r)
+    before
+}
+fn cancel_resume(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Random
+} {
+    let (machine, chat, _) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return
+    let .No(why) = ask_machine(machine, api.delete_session_auto_resume(chat.text)) else { return }
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of(number) ?? return
+        // The machine can have said something newer meanwhile.
+        if !(l.state.followed[i].record is .Some(r) && r.resume is .Never) { return }
+        let before = l.state.followed[i].dropped_resume
+        let _ = l.state.followed[i].set_resume(before)
+        l.state.followed[i].problem = .Some(why.clone())
+        post(l, chat, [.Resume(before), .Problem(.Some(why.clone()))])
+    }
+}

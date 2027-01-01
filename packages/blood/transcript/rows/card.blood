@@ -1,7 +1,9 @@
 /// The card under a turn that waits for a person: an approval, a question, or a turn that failed.
 namespace transcript
 
-@derive(Copy, Eq) pub enum Recovery { Retry, Account }
+/// What the button does. The quiet one beside `Account` tries again, and the one beside `Limit` keeps the agent from
+/// going on by itself.
+@derive(Copy, Eq) pub enum Recovery { Retry, Account, Limit }
 @derive(Copy, Eq) pub enum CardStyle { Standard, SignIn, Failure(Recovery) }
 
 @derive(Eq) pub struct Card {
@@ -217,13 +219,16 @@ priv fn draw_failure(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card
                 let quiet = kit.Button {
                     role: .Plain, w: width, h: 24.0, state: kit.ControlState { is_enabled: c.can_decline }
                 }
-                kit.button(mut v, "decline", c.decline_title, quiet, g.p, .RetryAnswer(r.row.id))
+                let action: Msg = match recovery {
+                    .Limit => .CancelResume(r.row.id), .Retry | .Account => .RetryAnswer(r.row.id)
+                }
+                kit.button(mut v, "decline", c.decline_title, quiet, g.p, move action)
             }
             let look = kit.Button {
                 role: .Primary, w: width, h: 24.0, state: kit.ControlState { is_enabled: c.can_accept }
             }
             let action: Msg = match recovery {
-                .Retry => .RetryAnswer(r.row.id), .Account => .AccountSettings(r.row.id)
+                .Retry => .RetryAnswer(r.row.id), .Account | .Limit => .AccountSettings(r.row.id)
             }
             kit.button(mut v, "accept", c.accept_title, look, g.p, move action)
         }

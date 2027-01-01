@@ -2,7 +2,7 @@
 namespace client.conversation
 
 priv fn offers_retry(progress: client.chats.Progress) -> bool {
-    progress is .Retryable(_) | .Account(.ForbiddenWithRetry, _)
+    progress is .Interrupted | .Retryable(_) | .Account(.ForbiddenWithRetry, _)
 }
 
 fn retry_prompt(c: client.chats.Chat, access: Access) -> Option<(transcript.RowId, u64)> {
@@ -39,10 +39,11 @@ fn State.retry_answer(mut s: State, row: transcript.RowId) {
     })
 }
 
-/// Only the last failure can gain or lose its button when a neighbour or the queue changes.
+/// Only the last failure can gain or lose a button when a neighbour, the queue or the plan to go on changes.
 fn mark_failure(c: client.chats.Chat, mut ids: Set<str>) {
     let n = c.items.len()
     if n > 0 && c.items[n - 1] is .Turn(t) && offers_retry(t.progress) {
         let _ = ids.insert(t.id.clone())
     }
+    if limited_turn(c) is .Some(turn) { let _ = ids.insert(turn) }
 }

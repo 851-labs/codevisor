@@ -8,6 +8,7 @@ struct Record {
     resolved: Set<str> = Set.new()
     plan: Plan = .None
     todo: Vec<client.chats.Task> = []
+    resume: client.chats.Resume = .Never
     gate: Option<api.SessionUpdateGate> = .None
     goal: Option<client.chats.Goal> = .None
     items: Vec<client.chats.Item> = []
@@ -23,6 +24,7 @@ fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
     let r = Record { items: items_of(page, wall_ms), before: page.next_before.clone(), cursor: page.event_cursor }
     r.usage = page.usage.clone() ?? api.SessionUsage {}
     r.gate = page.update_gate.clone()
+    r.resume = resume_of(page.auto_resume)
     r.load_requests(page)
     if page.session_plan is .Some(plan) { r.todo = tasks(plan.entries) }
     for i in page.items {
@@ -36,6 +38,7 @@ fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
     client.chats.Chat {
         items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_)
         context: r.context(), todo: r.todo.clone(), request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
+        resume: r.resume
     }
 }
 priv fn Record.context(r: Record) -> Option<client.chats.ContextUsage> {
@@ -144,6 +147,10 @@ fn Record.take(
         r.take_gate(event.payload, mut changes)
         return
     }
+    if event.kind is .SessionAutoResumeUpdated {
+        r.take_resume(event.payload, mut changes)
+        return
+    }
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
     if event.kind is .SessionUpdated && said.parent_tool_call_id is .None && said.session_update is .Some("usage_update") {
@@ -176,7 +183,9 @@ fn Record.take(
     }
     if event.kind is .SessionUpdated | .SessionAttentionUpdated { r.receive_status(event.payload, mut changes) }
     match event.kind {
-        .SessionOutput if said.role is .Some("user") => r.take_prompt(said, mut outgoing, mut changes)
+        .SessionOutput if said.role is .Some("user") => {
+            r.take_prompt(said, milliseconds(event.created_at), mut outgoing, mut changes)
+        }
         .SessionOutput => r.take_output(said, event.created_at, mut changes)
         .SessionUpdated => r.take_turn(said, milliseconds(event.created_at), mut changes)
         .SessionError => if r.turn_index(said) is .Some(i) {
@@ -207,13 +216,16 @@ priv fn Record.begin_turn(mut r: Record, id: str) {
     r.growing = []
     r.items.push(.Turn(client.chats.Turn { id: id.clone(), progress: .Running(.Thinking) }))
 }
+/// A question of a turn that the server will go on with can still be answered.
 priv fn Record.end_turn(
     mut r: Record, i: u64, move end: client.chats.Progress, mut changes: Vec<client.chats.Change>
+    kind: Option<api.TurnStopKind> = .None
 ) {
+    let keeps_question = kind is .Some(.Interrupted | .PausedForUpdate)
     let .Turn(turn) = r.items[i] else { return }
     let finished = turn.clone()
     for j in 0..finished.parts.len() {
-        if finished.parts[j] is .Asked(a) && a.outcome is .Waiting {
+        if finished.parts[j] is .Asked(a) && a.outcome is .Waiting && !keeps_question {
             if r.question is .Some(q) && q.id == a.request.id {
                 r.question = .None
                 changes.push(.Request(r.request()))
@@ -230,7 +242,7 @@ priv fn Record.end_turn(
     changes.push(.Item(r.items[i].clone()))
 }
 priv fn Record.take_prompt(
-    mut r: Record, said: Said, mut outgoing: Vec<Outgoing>, mut changes: Vec<client.chats.Change>
+    mut r: Record, said: Said, at: i64, mut outgoing: Vec<Outgoing>, mut changes: Vec<client.chats.Change>
 ) {
     let id = said.message_id ?? said.chat_item_id ?? return
     if r.items.any({ i => i.id() == id }) { return }
@@ -238,7 +250,10 @@ priv fn Record.take_prompt(
     let next = said.assistant_item_id ?? ""
     let n = r.items.len()
     let splits = !next.is_empty() && n > 0 && r.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.id != next
-    if splits { r.end_turn(n - 1, .Ended { seconds: 0 }, mut changes) }
+    if splits {
+        r.end_turn(n - 1, .Ended { seconds: seconds_between(r.began, at) }, mut changes)
+        r.began = at
+    }
     let attachments = client.chats.files_of(said.attachments)
     if said.attachments is .None && index_in(outgoing, id) is .Some(i) {
         attachments = outgoing[i].prompt.attachments.clone()
@@ -284,7 +299,7 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
             let end = end_of(
                 said.stop_reason ?? "", said.stop_kind, detail, seconds, said.retryable ?? false
             )
-            r.end_turn(i, move end, mut changes)
+            r.end_turn(i, move end, mut changes, said.stop_kind)
         }
         _ => {}
     }

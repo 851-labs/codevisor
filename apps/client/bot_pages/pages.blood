@@ -14,7 +14,9 @@ pub fn Pages.show(mut p: Pages, key: str, machine: client.workspaces.MachineId, 
 pub fn Pages.retain(mut p: Pages, present: Map<str, (u64, u64)>) {
     p.pages.retain { item => present.contains(item.key) }
 }
-pub fn Pages.ask(p: Pages, key: str) -> Vec<Msg> needs { client.workspaces.Bots, client.chats.Chats } {
+pub fn Pages.ask(p: Pages, key: str) -> Vec<Msg> needs {
+    client.workspaces.Bots, client.chats.Chats, client.local_time.LocalTime
+} {
     for item in p.pages { if item.key == key { return item.state.ask() } }
     []
 }

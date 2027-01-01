@@ -28,6 +28,10 @@ struct Followed {
     changes: Vec<client.chats.QueueChange> = []
     stop: client.chats.Stop = .None
     problem: Option<str> = .None
+    /// What the person doesn't want, in case the machine refuses.
+    dropped_resume: client.chats.Resume = .Never
+    /// When its agent was heard last, on the clock of the worker.
+    heard_ms: u64 = 0
     /// Whether a task sends what is unsent.
     is_sending: bool = false
 }

@@ -48,11 +48,33 @@ const turnWithCommand = (commandMs) => [
   ...streamed("$turn-last", "final_answer", answer),
   done()
 ]
+const limitResetMs = 2 * 60 * 60 * 1000
+const usedUp = {
+  rateLimits: {
+    primary: {
+      usedPercent: 100,
+      windowDurationMins: 300,
+      resetsAt: Math.floor((Date.now() + limitResetMs) / 1000)
+    }
+  }
+}
+const turnAtLimit = [
+  ...streamed("$turn-first", "commentary", firstWords),
+  notify("account/rateLimits/updated", usedUp),
+  done({
+    status: "failed",
+    error: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" }
+  })
+]
 const account = { type: "chatgpt", email: "someone@example.com", planType: "plus" }
 const script = {
   uniqueIds: true,
   models,
-  turns: { "": turnWithCommand(1500), "Take your time": turnWithCommand(30_000) },
+  turns: {
+    "": turnWithCommand(1500),
+    "Take your time": turnWithCommand(30_000),
+    "Reach the limit": turnAtLimit
+  },
   title: [],
   responses: {
     "account/read": { result: { account, requiresOpenaiAuth: true } },

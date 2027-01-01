@@ -1,0 +1,77 @@
+namespace client.conversation
+
+priv fn stop_at_limit(
+    mut d: kit.testing.TestWindow<Page, Msg>, resume: client.chats.Resume
+) needs { client.chats.Chats } {
+    let t = client.chats.Turn { id: "t", progress: .Account(.UsageLimit, "Limit reached. Resets 7pm (UTC)") }
+    let p = client.chats.Prompt { id: "p", text: "Go on" }
+    say(mut d, .Whole(client.chats.Chat { items: [.Prompt(p), .Turn(t)], resume }))
+    d.advance_ms(500)
+}
+test "a usage limit says when the chat goes on, and the person can say no" {
+    provide { client.samples.Chats, client.samples.SampleTime } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let now = client.local_time.LocalTime.clock().now_ms
+        stop_at_limit(mut d, .Scheduled { at_ms: .Some(now + 60_000) })
+        assert d.says("Resumes automatically when your limit resets.")
+        let .Some(clock) = d.page.state.ask_clock() else { assert false; return }
+        d.send_msg(clock)
+        assert d.page.state.ask_clock() is .None
+        let time = client.local_time.LocalTime.clock().time_of_day(now + 60_000)
+        assert d.says("Resumes automatically at $time.") && !d.says("Limit reached. Resets 7pm (UTC)")
+        assert !d.shows("Retry")
+        // The time comes, and the words change without anybody touching anything.
+        d.advance_ms(61_000)
+        assert d.page.state.ask_clock() is .Some(_)
+        d.press_with_keyboard("Switch Account")
+        assert d.page.out == .Some(.AccountSettings(d.page.state.chat.clone(), .UsageLimit))
+        // What speaks the name of the control knows only ASCII.
+        d.press_with_keyboard("Don")
+        d.send_msg(.Transcript(.CancelResume(row_id("t", "end"))))
+        assert d.page.state.asks.len() == 1
+        turn(mut d)
+        d.advance_ms(500)
+        assert d.says("Won’t resume automatically.") && !d.shows("Don’t Resume") && d.shows("Switch Account")
+        d.send_msg(.Transcript(.CancelResume(row_id("t", "end"))))
+        assert d.page.state.asks.is_empty()
+    }
+}
+test "only the turn that stopped last goes on, and it says so when that fails" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        stop_at_limit(mut d, .Scheduled { at_ms: .None })
+        assert d.shows("Don’t Resume")
+        say(mut d, .Resume(.Now))
+        d.advance_ms(500)
+        assert d.page.state.transcript.row_texts() == ["Go on", "Resuming…"] && !d.shows("Switch Account")
+        say(mut d, .Resume(.Failed))
+        d.advance_ms(500)
+        assert d.says("Couldn’t resume.") && !d.shows("Don’t Resume")
+        say(mut d, .Resume(.Scheduled { at_ms: .None }))
+        say(mut d, .Item(.Turn(client.chats.Turn { id: "next", progress: .Running(.Thinking) })))
+        d.advance_ms(500)
+        assert d.says("Limit reached. Resets 7pm (UTC)") && !d.says("Won’t resume automatically.")
+        assert !d.shows("Don’t Resume") && !d.shows("Switch Account")
+    }
+}
+test "an answer that was interrupted can be sent again, and a read-only chat offers nothing" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let p = client.chats.Prompt { id: "p", text: "Check the trail" }
+        let t = client.chats.Turn { id: "t", progress: .Interrupted, parts: [
+            .Said(client.chats.Message { id: "m", text: "I’ll start" })
+        ] }
+        let chat = client.chats.Chat { items: [.Prompt(p), .Turn(t)] }
+        say(mut d, .Whole(chat.clone()))
+        d.advance_ms(500)
+        assert d.says("The answer was interrupted")
+        d.press_with_keyboard("Retry")
+        assert d.page.state.asks[0] is .Send { text, .. } && text == "Check the trail"
+        d.page.state.access = .ReadOnly
+        say(mut d, .Whole(chat))
+        d.advance_ms(500)
+        assert d.says("The answer was interrupted") && !d.shows("Retry")
+        stop_at_limit(mut d, .Scheduled { at_ms: .None })
+        assert d.says("Usage limit reached") && !d.shows("Switch Account") && !d.shows("Don’t Resume")
+    }
+}

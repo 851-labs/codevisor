@@ -58,7 +58,7 @@ pub fn State.shows_feed(s: State) -> bool {
 fn State.is_feed(s: State, id: str) -> bool { s.new_posts.is_some() && id == client.filing.FEED_ROW }
 
 pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Vec<Msg>
-    needs { client.workspaces.Bots, client.chats.Chats } {
+    needs { client.workspaces.Bots, client.chats.Chats, client.local_time.LocalTime } {
     let out: Vec<Msg> = []
     if s.editor is .Target {
         for m in known.machines {

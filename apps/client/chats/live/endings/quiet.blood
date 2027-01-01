@@ -1,0 +1,45 @@
+/// An agent that says nothing for long may have ended without a word. Then the server is asked what it knows.
+namespace client.chats.live
+
+/// A command can be as quiet as this for good reason, so nothing is said to the person.
+priv const QUIET_MS: u64 = 300_000
+
+priv fn Followed.is_quiet(f: Followed, now_ms: u64) -> bool {
+    f.is_running() && !(f.record is .Some(r) && r.question is .Some(_)) && now_ms - f.heard_ms >= QUIET_MS
+}
+/// Whether it is time to ask. The next time is as long after this one.
+fn take_quiet(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, number: u64, now_ms: u64
+) -> bool needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of(number) ?? return false
+        let is_quiet = l.state.followed[i].is_quiet(now_ms)
+        if is_quiet { l.state.followed[i].heard_ms = now_ms }
+        is_quiet
+    }
+}
+/// Reads the chat anew, and shows that when its turn is over.
+fn look_again(
+    at: api.Address, number: u64, chat: client.workspaces.ChatId
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, cache: str
+) needs { api.Transport, worker.Wake, std.sys.Clock, std.sys.Fs } {
+    // While the server doesn't answer, the connection is about to end and the chat is read again after that.
+    let .Ok(page) = load_last(at, chat, cache) else { return }
+    let r = Record.of(page, std.sys.Clock.wall().ns / 1_000_000)
+    if r.is_running() { return }
+    worker.shared_lock(state).with { mut l => take_record(mut l, number, move r) }
+}
+
+test "only a turn that runs and asks nothing gets quiet" {
+    let running = client.chats.Turn { id: "t", progress: .Running(.Thinking) }
+    let f = Followed {
+        number: 1, machine: client.workspaces.MachineId { text: "m" }, chat: client.workspaces.ChatId { text: "c" }
+        heard_ms: 1000, record: .Some(Record { items: [.Turn(running.clone())] })
+    }
+    assert !f.is_quiet(1000 + QUIET_MS - 1) && f.is_quiet(1000 + QUIET_MS)
+    let asked = client.chats.Questionnaire { id: "q", message: "", questions: [] }
+    f.record = .Some(Record { items: [.Turn(running)], question: .Some(asked) })
+    assert !f.is_quiet(1000 + QUIET_MS)
+    f.record = .Some(Record { items: [.Turn(client.chats.Turn { id: "t", progress: .Ended { seconds: 1 } })] })
+    assert !f.is_quiet(1000 + QUIET_MS)
+}

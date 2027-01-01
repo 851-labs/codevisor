@@ -55,6 +55,10 @@ test "a stopped answer can open saved steps without losing the partial reply" {
         assert d.page.state.transcript.row_texts() == ["Show work", "Checking", "Stopped"]
         d.press_with_keyboard("Show work")
         assert d.page.state.asks[0] is .Details("stop")
+        // The chat is read anew before the steps came.
+        d.page.state.asks.clear()
+        say(mut d, .Whole(client.chats.Chat { items: [.Turn(t.clone())] }))
+        assert d.page.state.asks[0] is .Details("stop")
         t.details = .Here
         say(mut d, .Item(.Turn(t)))
         assert d.page.state.transcript.row_texts() == ["Checking", "Stopped"]

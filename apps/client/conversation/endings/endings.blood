@@ -1,0 +1,82 @@
+/// The last row of a turn that didn't end by itself: why, and what the person can do about it.
+namespace client.conversation
+
+/// What the row depends on beside its turn.
+// Independent: a failed turn can be sent again, and one whose agent isn't there can have a button that installs it.
+struct EndingContext {
+    access: Access = .Interactive
+    offers_retry: bool = false
+    has_installer: bool = false
+    /// For a usage limit that the chat hasn't gone on from.
+    resume: Option<client.chats.Resume> = .None
+    clock: ResumeClock = .Unread
+}
+
+fn has_ending(t: client.chats.Turn) -> bool {
+    match t.progress {
+        .Running(_) | .Ended { .. } => false
+        .Stopped | .Interrupted | .Declined(_) | .NotInstalled(_) | .Failed { .. } | .Retryable(_)
+        | .Account(_, _) => true
+    }
+}
+
+fn ending_row(t: client.chats.Turn, c: EndingContext) -> Option<transcript.Row> {
+    let retry = if c.offers_retry { "Retry" } else { "" }
+    let warning = client.icons.Icon.Warning.symbol()
+    let row = match t.progress {
+        .Running(_) | .Ended { .. } => return .None
+        .Stopped => transcript.Row.note("Stopped")
+        .Interrupted => transcript.Row.card(transcript.Card {
+            style: .Failure(.Retry), symbol: warning, title: "The answer was interrupted"
+            detail: "Codevisor restarted while the agent was working.", accept_title: retry
+        })
+        .Declined(detail) => transcript.Row.card(transcript.Card {
+            symbol: client.icons.Icon.Chat.symbol(), title: "The agent declined this message"
+            detail: detail.clone(), accept_title: ""
+        })
+        .NotInstalled(detail) => transcript.Row.card(transcript.Card {
+            symbol: client.icons.Icon.Harness.symbol(), title: "Agent not installed"
+            detail: if c.has_installer {
+                detail.replace(" Install it in Settings, then send your message again.", "")
+            } else { detail.clone() }
+            accept_title: ""
+        })
+        .Account(.UsageLimit, reason) => limit_row(reason, c)
+        .Account(issue, reason) => {
+            let is_sign_in = issue is .SignIn
+            let action = if is_sign_in { "Sign In" } else { "Switch Account" }
+            transcript.Row.card(transcript.Card {
+                style: if is_sign_in { .SignIn } else { .Failure(.Account) }, symbol: warning
+                title: if is_sign_in { "Sign in to continue" } else { "The agent refused the request" }
+                detail: reason.clone(), accept_title: if c.access is .Interactive { action } else { "" }
+                decline_title: retry
+            })
+        }
+        .Failed { reason } | .Retryable(reason) => transcript.Row.card(transcript.Card {
+            style: .Failure(.Retry), symbol: warning, title: "Agent stopped with an error"
+            detail: reason.clone(), accept_title: retry
+        })
+    }
+    .Some(row.with_id(row_id(t.id, "end")))
+}
+/// The words of the provider show only later. They often have a time too, of another time zone.
+priv fn limit_row(reason: str, c: EndingContext) -> transcript.Row {
+    let card = transcript.Card {
+        style: .Failure(.Limit), symbol: .None, title: "Usage limit reached", detail: reason.clone(), accept_title: ""
+    }
+    let .Some(resume) = c.resume else { return transcript.Row.card(card) }
+    let words = resume_words(resume, c.clock)
+    if resume is .Now { return transcript.Row.status(words) }
+    card.detail = move words
+    if resume is .Failed { card.symbol = client.icons.Icon.Warning.symbol() }
+    if c.access is .Interactive {
+        card.accept_title = "Switch Account"
+        if resume is .Scheduled { .. } { card.decline_title = "Don’t Resume" }
+    }
+    transcript.Row.card(card)
+}
+fn State.cancel_resume(mut s: State, row: transcript.RowId) {
+    if s.access is .ReadOnly || !(s.stage is .Open) || !(s.known.resume is .Scheduled { .. }) { return }
+    if s.asks.any({ a => a is .CancelResume }) { return }
+    if limited_turn(s.known) is .Some(turn) && row == row_id(turn, "end") { s.asks.push(.CancelResume) }
+}

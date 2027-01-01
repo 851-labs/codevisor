@@ -29,11 +29,14 @@ priv fn outcome(reason: str, kind: Option<api.TurnStopKind>, detail: str, second
         if reason == "error" { return .Failed { reason: STOPPED_WITH_ERROR.clone() } }
         return .Ended { seconds }
     }
+    if why is .Interrupted { return .Interrupted }
+    // The server goes on with it by itself.
+    if why is .PausedForUpdate { return .Ended { seconds } }
     .Failed { reason: match why {
         .UsageLimit => "The usage limit is reached.", .AuthRequired => "The agent has to be signed in again."
-        .Forbidden => "The account can’t do this.", .Interrupted => "The turn was interrupted.", .Refused => "The provider declined this message."
-        .PausedForUpdate => "It goes on after the update.", .NotInstalled => "The agent isn’t installed on this machine."
-        .HarnessFailed | .Unrecognized(_) => STOPPED_WITH_ERROR.clone()
+        .Forbidden => "The account can’t do this."
+        .HarnessFailed | .Unrecognized(_) | .Interrupted | .PausedForUpdate | .Refused | .NotInstalled =>
+            STOPPED_WITH_ERROR.clone()
     } }
 }
 priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."

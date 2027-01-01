@@ -67,7 +67,7 @@ priv fn ids_in(folder: str) -> Vec<str> needs { sqlite.Native, std.sys.Fs } {
         provide { LiveChats(one), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(one_end, folder) }
+                let work = fork { run_worker(one_end, folder, "") }
                 client.chats.Chats.open(machine, chat)
                 refused = client.chats.Chats.send(chat, "Refused", [])
                 let _ = wait_for(mut shown, { c => c.waiting.any({ w => w.stage is .Refused { .. } }) })
@@ -89,7 +89,7 @@ priv fn ids_in(folder: str) -> Vec<str> needs { sqlite.Native, std.sys.Fs } {
         provide { LiveChats(two), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(two_end, folder) }
+                let work = fork { run_worker(two_end, folder, "") }
                 // Nobody has opened the chat.
                 let sent = wait_for(mut again, { c => c.waiting.any({ w => w.stage is .Queued }) })
                 let saved = two.flush(worker.now_ms() + 5000, { id => .Flush(id) })

@@ -82,7 +82,7 @@ pub enum Msg {
     /// The answer being read aloud has left the page.
     SpeechLeft
     /// The buttons of the card.
-    RetryAnswer(RowId)
+    RetryAnswer(RowId), CancelResume(RowId)
     AccountSettings(RowId)
     Accept
     Decline
@@ -136,7 +136,7 @@ pub enum Msg {
     StopSpeaking
     /// One of the `extra_actions` of a row was chosen.
     RunRowAction { row: RowId, key: str }
-    RetryAnswer(RowId)
+    RetryAnswer(RowId), CancelResume(RowId)
     AccountSettings(RowId)
     Accept
     Decline
