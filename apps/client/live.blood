@@ -109,7 +109,7 @@ fn Workers.open() -> Workers {
 }
 /// Runs them while `body` runs, which is the loop of the window.
 @inline
-fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
+fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, body: () -> ()) needs {
     saving.Image, api.Transport, calls.Addresses, connection.AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
@@ -153,7 +153,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         defer std.tasks.Task.cancel(move review)
         let documents = fork { calls.run_worker<checkout.DocumentQuestion, workspaces.DocumentEvent>(k.docs_end) }
         defer std.tasks.Task.cancel(move documents)
-        let directing = fork { control.live.run(k.control_end, servers[0].id) }
+        let directing = fork { if controls_workspace { control.live.run(k.control_end, servers[0].id) } }
         defer std.tasks.Task.cancel(move directing)
         let sharing = fork { desktops.live.run(k.desktop_end) }
         defer std.tasks.Task.cancel(move sharing)

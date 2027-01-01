@@ -1,0 +1,43 @@
+namespace client.control.native
+
+priv fn normal() -> Observation {
+    Observation {
+        window: api.ClientWindowContext {
+            x: 90.5, y: 30.0, width: 900.5, height: 600.0
+            is_minimized: false, is_fullscreen: false, sidebar_visible: true
+        }
+        active: false, sheet: false, moving: false
+    }
+}
+
+test "restoring is distinct from gaining key focus" {
+    let o = normal()
+    assert o.matches(.Restore)
+    assert !o.matches(.Focus)
+    o.active = true
+    assert o.matches(.Focus)
+    o.window.is_minimized = true
+    assert !o.matches(.Focus)
+    assert !o.matches(.Restore)
+    assert o.matches(.Minimize)
+}
+
+test "the fullscreen style alone cannot acknowledge an animation" {
+    let o = normal()
+    o.moving = true
+    o.window.is_fullscreen = true
+    assert !o.matches(.Fullscreen(true))
+    o.moving = false
+    assert o.matches(.Fullscreen(true))
+    assert !o.matches(.Fullscreen(false))
+}
+
+test "a resize and a move must both arrive before observing a new frame" {
+    let o = normal()
+    let target = client.control.Window.Frame(client.control.Frame { x: 75.0, y: 30.0, width: 925.5, height: 600.0 })
+    assert !o.matches(target)
+    o.window.width = 926.0
+    assert !o.matches(target)
+    o.window.x = 75.0
+    assert o.matches(target)
+}

@@ -1,0 +1,114 @@
+namespace client
+
+enum Transition {
+    Idle
+    Reading(control.Request, u64, u64)
+    Waiting(control.Ticket, control.Window, u64, u64, Stability)
+}
+enum Stability { First, Settling(api.ClientWindowContext, u64) }
+
+fn report(
+    ticket: control.Ticket, result: Result<api.ClientContext, control.Refusal>,
+    state: Option<control.native.Observation>, sidebar: bool
+)
+    needs { control.Control } {
+    let reply = result.clone()
+    if state is .Some(o) && reply is .Ok(base) {
+        let context = base.clone()
+        let frame = o.window.clone()
+        frame.sidebar_visible = sidebar
+        context.window = .Some(frame)
+        context.is_active = o.active
+        if context.capabilities is .Some(original) {
+            let caps = original.clone()
+            caps.window_actions = ["focus", "minimize", "restore", "frame", "fullscreen", "sidebar"]
+            context.capabilities = .Some(caps)
+        }
+        reply = .Ok(context)
+    }
+    control.Control.answer(ticket, reply)
+}
+
+fn App.direct_window(mut a: App, mut w: ui.Scene<window.Msg>, host: u64, active: bool)
+    needs { control.native.Native, control.Control, std.sys.Clock } {
+    let now = worker.now_ms()
+    for request in move control.Control.take_requests() {
+        if a.transition is .Idle {
+            a.transition = .Reading(move request, control.native.Native.query(host), now + 500)
+        } else {
+            control.Control.answer(request.ticket, .Err(control.Refusal { message: "Window is changing" }))
+        }
+    }
+    match move std.mem.replace(mut a.transition, .Idle) {
+        .Idle => {}
+        .Reading(request, cookie, deadline) => {
+            if now >= deadline {
+                control.native.Native.cancel(cookie)
+                control.Control.answer(request.ticket, .Err(control.Refusal { message: "Window did not answer" }))
+                return
+            }
+            let .Ready(state) = move control.native.observe(host, cookie, a.window.sidebar_visible()) else {
+                a.transition = .Reading(move request, cookie, deadline)
+                return
+            }
+            a.dispatch_request(mut w, host, active, request, state)
+        }
+        .Waiting(ticket, goal, deadline, cookie, stability) => {
+            if now >= deadline {
+                control.native.Native.cancel(cookie)
+                control.Control.answer(ticket, .Err(control.Refusal {
+                    message: "Window did not finish the transition. Read context before retrying."
+                }))
+                return
+            }
+            let .Ready(state) = move control.native.observe(host, cookie, a.window.sidebar_visible()) else {
+                a.transition = .Waiting(move ticket, move goal, deadline, cookie, move stability)
+                return
+            }
+            let next = Stability.First
+            if state is .Some(o) && o.matches(goal) {
+                // A window manager may send the style before it sends the restored frame.
+                if !(goal is .Fullscreen(_)) ||
+                    (stability is .Settling(previous, at) && previous == o.window && now >= at + 32) {
+                    report(ticket, .Ok(a.window.context(ticket.machine, o.active)), state, a.window.sidebar_visible())
+                    return
+                }
+                next = if stability is .Settling(previous, _) && previous == o.window { stability.clone() }
+                    else { .Settling(o.window.clone(), now) }
+            }
+            a.transition = .Waiting(move ticket, move goal, deadline, control.native.Native.query(host), move next)
+        }
+    }
+}
+
+priv fn App.dispatch_request(
+    mut a: App, mut w: ui.Scene<window.Msg>, host: u64, active: bool, request: control.Request,
+    state: Option<control.native.Observation>
+) needs { control.native.Native, control.Control, std.sys.Clock } {
+    if !(request.command is .Context) && (w.waiting_alert() is .Some(_) || (state is .Some(o) && o.sheet)) {
+        control.Control.answer(request.ticket, .Err(control.Refusal { message: "Dismiss the window’s sheet first" }))
+        return
+    }
+    match move (try a.window.direct(request)) {
+        .Err(reason) => control.Control.answer(request.ticket, .Err(move reason))
+        .Ok(changes) => {
+            if request.command is .Window(goal) && !(goal is .Sidebar(_)) {
+                let .Some(o) = state else {
+                    control.Control.answer(request.ticket, .Err(control.Refusal { message: "Window is unavailable" }))
+                    return
+                }
+                match move (try o.begin(host, goal)) {
+                    .Err(reason) => control.Control.answer(request.ticket, .Err(move reason))
+                    .Ok(target) => {
+                        a.transition = .Waiting(request.ticket.clone(), move target, worker.now_ms() + 2500,
+                            control.native.Native.query(host), .First)
+                    }
+                }
+                return
+            }
+            for change in move changes { a.send(mut w, move change) }
+            let observed = a.window.reached(request, active)
+            report(request.ticket, observed, state, a.window.sidebar_visible())
+        }
+    }
+}

@@ -19,12 +19,12 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
             if visible == s.sidebar_visible() { return [] }
             [Msg.Run("sidebar")]
         }
-        .Window(_) => fail refused("Window control is unavailable")
+        .Window(_) => []
     }
 }
 
 fn refused(message: str) -> client.control.Refusal { client.control.Refusal { message: message.clone() } }
-fn State.sidebar_visible(s: State) -> bool { !(s.panes.placement(.Sidebar) is .Hidden) }
+pub fn State.sidebar_visible(s: State) -> bool { !(s.panes.placement(.Sidebar) is .Hidden) }
 
 priv fn State.direct_page(s: State, host: client.workspaces.Machine, page: api.ClientPageRequest) -> Vec<Msg>
     fails { client.control.Refusal } {

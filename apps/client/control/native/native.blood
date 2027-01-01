@@ -1,0 +1,75 @@
+namespace client.control.native
+
+pub extern service Native {
+    fn query(host: u64) -> u64 = "cv_control_query"
+    fn cancel(cookie: u64) = "cv_control_cancel"
+    fn read(host: u64, cookie: u64, mut out: [f64]) -> u64 = "cv_control_read"
+    fn apply(host: u64, action: u64, mut frame: [f64]) -> u64 = "cv_control_apply"
+}
+
+// Independent: the key window can have a sheet during or outside a fullscreen animation.
+pub struct Observation {
+    pub window: api.ClientWindowContext
+    pub active: bool
+    pub sheet: bool
+    pub moving: bool
+}
+
+pub enum Reading { Pending, Ready(Option<Observation>) }
+
+pub fn observe(host: u64, cookie: u64, sidebar: bool) -> Reading needs { Native } {
+    let v: [f64; 9] = [0.0; 9]
+    let status = Native.read(host, cookie, mut v)
+    if status == 3 { return .Pending }
+    if status != 1 { return .Ready(.None) }
+    .Ready(.Some(Observation {
+        active: v[4] != 0.0, sheet: v[7] != 0.0, moving: v[8] != 0.0
+        window: api.ClientWindowContext {
+            x: v[0], y: v[1], width: v[2], height: v[3]
+            is_minimized: v[5] != 0.0, is_fullscreen: v[6] != 0.0, sidebar_visible: sidebar
+        }
+    }))
+}
+
+pub fn Observation.matches(o: Observation, goal: client.control.Window) -> bool {
+    if o.moving { return false }
+    match goal {
+        .Focus => o.active && !o.window.is_minimized
+        .Minimize => o.window.is_minimized
+        .Restore => !o.window.is_minimized
+        .Fullscreen(on) => o.window.is_fullscreen == on
+        .Sidebar(on) => o.window.sidebar_visible == on
+        .Frame(f) => std.f64.abs(o.window.x - f.x) < 1.0 && std.f64.abs(o.window.y - f.y) < 1.0 &&
+            std.f64.abs(o.window.width - f.width) < 1.0 &&
+            std.f64.abs(o.window.height - f.height) < 1.0
+    }
+}
+
+pub fn Observation.begin(o: Observation, host: u64, goal: client.control.Window) -> client.control.Window
+    needs { Native } fails { client.control.Refusal } {
+    if o.moving { fail client.control.Refusal { message: "Window is changing fullscreen state" } }
+    if o.window.is_fullscreen && (goal is .Minimize || goal is .Frame(_)) {
+        fail client.control.Refusal { message: "Exit fullscreen before minimizing or changing the window frame" }
+    }
+    let frame: [f64; 4] = [0.0; 4]
+    let action: u64 = match goal {
+        .Focus => 1, .Minimize => 2, .Restore => 3, .Fullscreen(on) => if on { 4 } else { 5 }
+        .Sidebar(_) => return goal.clone()
+        .Frame(f) => {
+            if !std.f64.is_finite(f.x) || !std.f64.is_finite(f.y) || !std.f64.is_finite(f.width) ||
+                !std.f64.is_finite(f.height) || f.width <= 0.0 || f.height <= 0.0 {
+                fail client.control.Refusal { message: "A finite frame with positive dimensions is required" }
+            }
+            frame = [f.x, f.y, f.width, f.height]
+            6
+        }
+    }
+    if !(goal is .Frame(_)) && o.matches(goal) { return goal.clone() }
+    match Native.apply(host, action, mut frame) {
+        1 => if goal is .Frame(_) {
+            .Frame(client.control.Frame { x: frame[0], y: frame[1], width: frame[2], height: frame[3] })
+        } else { goal.clone() }
+        2 => fail client.control.Refusal { message: "Window frame must fit within a screen’s visible bounds" }
+        _ => fail client.control.Refusal { message: "Window is unavailable" }
+    }
+}
