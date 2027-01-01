@@ -39,3 +39,13 @@ A terminal event carries the input ID observed when it arrived. Ignore it if tha
 | ClosedAfterLoss | Ignore                                                        | Ignore                                                        | Report the failure           |
 
 Only Lost and ClosedAfterLoss count as an unexpected exit.
+
+## OpenCode child routing
+
+| State      | Creation or first matching child event | Explicit resume input        | Result with session ID       |
+| ---------- | -------------------------------------- | ---------------------------- | ---------------------------- |
+| Unassigned | Created with the child ID              | Resumed with the supplied ID | Created with the reported ID |
+| Created    | Route by existing child mapping        | Resumed with the supplied ID | Created with the reported ID |
+| Resumed    | Route by existing child mapping        | Resumed with the supplied ID | Resumed with the reported ID |
+
+An agent tool starts Unassigned. Ordinary input can supply a description in any state. Adoption prefers a title match among unassigned calls from the parent and otherwise takes the first. Status updates keep the link. Only Resumed emits continues. Replacing a link removes its old route only if the call still owns it.

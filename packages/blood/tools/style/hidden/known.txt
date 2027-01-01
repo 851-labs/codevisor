@@ -18,7 +18,6 @@ opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/opencode/subagents.blood AgentCall
 switches apps/server-blood/pi/state.blood State
 switches apps/server-blood/processes/trees.blood Tree
 switches apps/server-blood/restarts/board.blood State
