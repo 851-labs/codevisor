@@ -28,7 +28,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
     Retry(client.preferences.Setting)
     Begin(client.device.Task)
     SetOpenAtLogin
-    /// Asks first, because it can't be taken back or starts the app again.
+    /// Asks first, because it can't be taken back.
     Ask(Question), Confirm(Question)
     AskForSound, AddChosenSound
     Go(client.settings.places.Link)
@@ -36,7 +36,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
     SetKeys(str)
     Harness(client.harnesses.settings.Msg)
 }
-@derive(Copy, Eq) pub enum Question { TurnMenuBarModeOn, TurnMenuBarModeOff, DeleteAppData, ResetAllKeys }
+@derive(Copy, Eq) pub enum Question { DeleteAppData, ResetAllKeys }
 /// For the window.
 @derive(Eq) pub enum Out {
     Project(ProjectAction)
@@ -184,16 +184,7 @@ priv fn chosen(setting: client.preferences.Setting, given: client.settings.rows.
 
 priv fn Question.ask(q: Question, mut cmds: ui.Cmds<Msg>) {
     let computer = client.settings.rows.this_computer()
-    let place = client.device.this_system().icon_place() ?? "background"
     let (title, text, button) = match q {
-        .TurnMenuBarModeOn => (
-            "Turn on $place mode?",
-            "Codevisor starts again in the $place and sends no more notifications on $computer. Your chats go on.",
-            "Restart"
-        )
-        .TurnMenuBarModeOff => (
-            "Turn off $place mode?", "Codevisor starts again as an app with windows. Your chats go on.", "Restart"
-        )
         .DeleteAppData => (
             "Delete Codevisor’s data on $computer?",
             "This can’t be undone. Codevisor starts again signed out, with the settings it had at first. Projects and chats stay, and so does everything on your other machines.",
@@ -210,8 +201,6 @@ priv fn Question.ask(q: Question, mut cmds: ui.Cmds<Msg>) {
 }
 priv fn Question.confirmed(q: Question) -> Vec<Out> {
     match q {
-        .TurnMenuBarModeOn => [.Choose(.MenuBarMode, .On(true)), .Begin(.RestartInMenuBar(true))]
-        .TurnMenuBarModeOff => [.Choose(.MenuBarMode, .On(false)), .Begin(.RestartInMenuBar(false))]
         .DeleteAppData => [.Begin(.DeleteAppData)]
         .ResetAllKeys => [.ResetKeys(.None)]
     }

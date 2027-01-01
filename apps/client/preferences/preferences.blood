@@ -44,6 +44,8 @@ pub fn Preferences.text(p: Preferences, setting: Setting) -> str {
 pub fn Preferences.save_of(p: Preferences, setting: Setting) -> Save {
     if p.entry(setting) is .Some(i) { p.entries[i].save.clone() } else { .Saved }
 }
+/// Whether the store has yet to answer for one of them.
+pub fn Preferences.is_saving(p: Preferences) -> bool { p.entries.any { e => e.save is .Saving { .. } } }
 /// The person chose this.
 pub fn Preferences.choose(mut p: Preferences, setting: Setting, move value: Value) {
     let before = p.value(setting)

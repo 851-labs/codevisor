@@ -1,0 +1,103 @@
+/// The app around its window: closed, in the menu bar, and asked whether it should quit.
+namespace client.window
+
+/// What the app would be without a window now, by the titles in the menu of its item.
+priv fn item_titles(s: State) -> Vec<str> {
+    let .MenuBar { item, menu } = s.life() else { return [] }
+    assert item.label == "Codevisor"
+    let out: Vec<str> = []
+    for one in ui.decode_menu(menu.encode_bytes().view_of()) ?? [] {
+        if one is .Item { label, .. } { out.push(label.clone()) }
+    }
+    out
+}
+/// A store that never answers.
+priv layer SlowStore: client.preferences.Store {
+    fn take_changes() -> Vec<client.preferences.Update> { [] }
+    fn save(
+        id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value
+    ) -> client.preferences.Answer { .Pending }
+}
+test "closing the window keeps the app and what was open in it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    d.send_msg(.Run("window.close"))
+    assert d.page.state.windows.main == .Closed && !d.scene.is_quitting()
+    // Only what opens it again can be done now.
+    d.send_msg(.Run("tab.new"))
+    assert d.page.state.windows.main == .Closed
+    d.send_msg(.Run("window.show"))
+    assert d.page.state.windows.main == .Open && d.page.state.title() == "Add skin tones to the picker"
+}
+test "a new chat and the settings open the window" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    for id in ["chat.new", "settings"] {
+        d.send_msg(.Run("window.close"))
+        d.send_msg(.Run(id.clone()))
+        assert d.page.state.windows.main == .Open
+    }
+    assert d.page.state.settings is .Some(_)
+}
+test "nobody reads in a closed window, and a banner opens it at its chat" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    let chat = d.page.state.visible_chat() ?? return assert false
+    d.send_msg(.Run("window.close"))
+    assert d.page.state.visible_chat() is .None
+    d.send_msg(.OpenAlert(chat.clone()))
+    assert d.page.state.is_open() && d.page.state.visible_chat() == .Some(chat)
+}
+test "the viewer of a desktop ends with its window, also in menu bar mode" {
+    let s = State.new(client.samples.snapshot())
+    s.start_in_menu_bar()
+    assert s.life() is .MenuBar { .. }
+    s.desktop = .Some(.Viewing(client.desktop.State.new()))
+    assert s.life() is .Windows && !s.runs_in_menu_bar()
+}
+test "quitting asks, and a tick in the box is for the next time" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Run("quit"))
+    assert d.alert() is .Some(.Alert { title, .. }) && title == "Are you sure you want to quit?"
+    d.answer_alert("Cancel", true)
+    assert !d.scene.is_quitting() && d.page.state.chosen.preferences.is_on(.AskBeforeQuitting)
+    d.send_msg(.Run("quit"))
+    d.answer_alert("Quit", true)
+    // Not before it is saved.
+    assert !d.scene.is_quitting() && d.page.state.quitting == .SavingSettings
+    let all = provide { client.samples.Preferences } { d.page.state.chosen.preferences.take_updates() }
+    for u in move all { d.send_msg(.Learned(.Preference(move u))) }
+    assert d.scene.is_quitting() && !d.page.state.chosen.preferences.is_on(.AskBeforeQuitting)
+}
+test "quitting doesn't ask when the person doesn't want it, and never when the system quits" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Quitting(.Begin))
+    assert d.scene.is_quitting()
+    let e = open_window(1280.0, client.samples.snapshot())
+    e.send_msg(.Learned(.Preference(.Loaded([(.AskBeforeQuitting, .On(false))]))))
+    e.send_msg(.Run("quit"))
+    assert e.scene.is_quitting()
+}
+test "a store that doesn't answer keeps the app only for a while" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.page.state.choose(.Sounds, .On(false))
+    d.send_msg(.Quitting(.Begin))
+    let all = provide { SlowStore } { d.page.state.chosen.preferences.take_updates() }
+    for u in move all { d.send_msg(.Learned(.Preference(move u))) }
+    d.advance_ms(1000)
+    assert !d.scene.is_quitting()
+    d.advance_ms(2500)
+    assert d.scene.is_quitting()
+}
+test "in menu bar mode the app starts without its window, and its item has what opens one" {
+    let s = State.new(client.samples.snapshot())
+    s.start_in_menu_bar()
+    assert s.windows.main == .Closed && item_titles(s) == ["Open Codevisor", "Settings…", "Quit Codevisor"]
+}
+test "menu bar mode begins and ends at once" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert d.page.state.life() is .Dock
+    d.page.state.choose(.MenuBarMode, .On(true))
+    assert item_titles(d.page.state).len() == 3 && d.page.state.windows.main == .Open
+    d.page.state.choose(.MenuBarMode, .On(false))
+    assert d.page.state.life() is .Dock
+}

@@ -305,7 +305,7 @@ priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: c
 }
 
 fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
-    if s.launch.covered() || s.settings is .Some(_) || !s.controls_workspace() { return .None }
+    if s.launch.covered() || s.settings is .Some(_) || !s.is_open() || !s.controls_workspace() { return .None }
     if s.side is .Bots {
         if s.bots.sheet_open() { return .None }
         let (machine, chat) = s.bots.visible_chat() ?? return .None

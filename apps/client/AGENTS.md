@@ -33,7 +33,10 @@ An area is done when `./b compare` shows that it matches its picture of the Swif
 | Folder                                       | What it is                                                                            |
 | -------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `main.blood`, `args.blood`, `pictures.blood` | The program: its layers, its options, the pictures to compare                         |
+| `flows/without_window.blood`                 | What the app goes on doing while its main window is closed                            |
 | `window`                                     | The window: joins the parts, the toolbar, the commands with their keys and menus      |
+| `window/quitting.blood`                      | How the app ends: who is asked, and what is saved before                              |
+| `window/menus.blood`                         | The menu bar, and what keeps the app going without its window                         |
 | `pages`                                      | An open workspace: its tabs, and the panes of each                                    |
 | `contents`                                   | What can be in a pane. One case for each kind of tab                                  |
 | `conversation`, `chats`                      | An open chat, and the service for what is said in it. The example to copy             |

@@ -2,6 +2,8 @@ namespace client
 
 enum Transition {
     Idle
+    /// It came while there was no window. That opens now, and goes on with it.
+    Opening(control.Request)
     Reading(control.Request, u64, u64)
     Waiting(control.Ticket, control.Window, u64, u64, Stability)
 }
@@ -41,6 +43,9 @@ fn App.direct_window(mut a: App, mut w: ui.Scene<window.Msg>, host: u64, active:
     }
     match move std.mem.replace(mut a.transition, .Idle) {
         .Idle => {}
+        .Opening(request) => {
+            a.transition = .Reading(move request, control.native.Native.query(host), now + 500)
+        }
         .Reading(request, cookie, deadline) => {
             if now >= deadline {
                 control.native.Native.cancel(cookie)

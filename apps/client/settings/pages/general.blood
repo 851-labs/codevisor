@@ -11,12 +11,10 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
         )
     }
     if k.device.facts.system.icon_place() is .Some(place) {
-        let is_hidden = k.preferences.is_on(.MenuBarMode)
-        let question: Question = if is_hidden { .TurnMenuBarModeOff } else { .TurnMenuBarModeOn }
+        let about = "Codevisor stays in the $place, starts without a window and sends no notifications."
         start.push(
-            row("menu-bar-mode", menu_bar_mode(place), .Switch { is_on: is_hidden, msg: .Ask(question) })
-                .about("Codevisor runs in the $place, without a window or notifications. For a computer that you leave on.")
-                .found_by("background headless hide icon tray").in_state(k.save_state(.MenuBarMode))
+            k.switch("menu-bar-mode", menu_bar_mode(place), .MenuBarMode)
+                .about("$about For a computer that you leave on.").found_by("background headless hide icon tray")
         )
     }
     let closing: Vec<client.settings.rows.Row<Msg>> = [

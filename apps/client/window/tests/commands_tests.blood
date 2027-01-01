@@ -1,0 +1,63 @@
+/// The menus of the app, and the commands in them.
+namespace client.window
+
+/// Everything in the menu bar, a line for each: "File: New Chat", and "View/Split: Split Left" in a submenu.
+priv fn menu_lines(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    let path: Vec<str> = []
+    for one in ui.decode_menu(s.menu_bar().encode_bytes().view_of()) ?? [] {
+        match one {
+            .Item { label, enabled, .. } => {
+                out.push("${std.text.join(path, "/")}: $label${if enabled { "" } else { " (off)" }}")
+            }
+            .SubmenuStart { label, .. } => path.push(label.clone())
+            .SubmenuEnd => { let _ = path.pop() ?? "" }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn keys(d: kit.testing.TestWindow<Page, Msg>, c: Command) -> str { d.page.state.commands.keymap.label(c.id()) }
+
+test "every command is in the menu bar once, and on the page of shortcuts once" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    let lines = menu_lines(d.page.state)
+    for c in Command.values() {
+        // macOS has its own Undo and Redo where the app has none.
+        if c is .Undo | .Redo { continue }
+        // Two that have the same keys, each at its place, take turns.
+        let turns = Command.values()
+        turns.retain { one => one == c || !keys(d, c).is_empty() && keys(d, one) == keys(d, c) }
+        let shown = 0
+        for one in turns {
+            let title = d.page.state.command_now(one).title
+            shown += lines.count({ line => line.ends_with(": $title") || line.ends_with(": $title (off)") })
+        }
+        assert (c, shown) == (c, 1)
+    }
+    let listed: Vec<Command> = []
+    for (_, all) in command_groups() { for c in all { listed.push(c) } }
+    for c in Command.values() { assert listed.count({ one => one == c }) == 1 }
+}
+test "the menus stand where people look for them" {
+    let menus: Vec<str> = []
+    for line in menu_lines(State.new(client.samples.snapshot())) {
+        let menu = line.split(":")[0]
+        if !menu.contains("/") && !menus.contains(menu) { menus.push(menu.clone()) }
+    }
+    assert menus == ["Codevisor", "File", "Edit", "View", "Go", "Changes", "Window", "Help"]
+}
+test "a menu says what its command would do now" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert menu_lines(d.page.state).contains("View: Show Inspector (off)")
+    open_workspace(mut d, "Add skin tones to the picker")
+    assert menu_lines(d.page.state).contains("View: Hide Sidebar") && menu_lines(d.page.state).contains("View: Hide Inspector")
+    d.send_msg(.Run("sidebar"))
+    assert menu_lines(d.page.state).contains("View: Show Sidebar")
+    d.send_msg(.Run("window.close"))
+    let lines = menu_lines(d.page.state)
+    for off in ["File: New Tab (off)", "File: Close Window (off)", "View: Show Sidebar (off)"] { assert lines.contains(off) }
+    for on in ["File: New Chat", "View: Search…", "Window: Open Codevisor", "Help: Keyboard Shortcuts"] { assert lines.contains(on) }
+}

@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "kit", allow_ffi: true }, Dep { name: "client.settings.places" }, Dep { name: "client.workspaces" }
+        Dep { name: "codevisor_mark", allow_ffi: true }
         Dep { name: "codevisor_icons", allow_ffi: true }, Dep { name: "harness_logos", allow_ffi: true }
     ]
 }

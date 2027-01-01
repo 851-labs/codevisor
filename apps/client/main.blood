@@ -13,6 +13,7 @@ Usage: client
 --samples shows machines and workspaces that are made up. So do --shot, --script, --pictures and ./b drive.
 --many shows as many of them as after months of work, for ./b speed.
 --open NAME opens a workspace, as in --open $EXAMPLE, and --open feed the feed.
+--menu-bar starts in menu bar mode, so without a window.
 --light, --dark, --hud, --size, --shot, --script and --pictures are explained in packages/blood/docs/TOOLS.md.
 """
 priv const EXAMPLE: str = "add-skin-tones-to-the-picker"
@@ -22,6 +23,7 @@ pub fn main() -> u8 {
     provide {
         errors.live.Symbols, errors.live.Native, errors.live.Live
         installed.Native, installed.ThisComputer
+        profile.Database
         playback.Native, control.native.Native, ui.MacUnsafeHost
         mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
@@ -40,6 +42,9 @@ pub fn main() -> u8 {
         let a = App.from_args(args) catch { ArgumentError { reason } =>
             return dev_tools.start.print_start_error("client", reason)
         }
+        // The viewers of desktops and simulators have a process of their own beside the app.
+        if a.source is .Machines(folders) && a.window.controls_workspace()
+            && profile.starts_in_menu_bar(folders.profile) { a.window.start_in_menu_bar() }
         if a.window.tools.pictures.is_on { a.window.tools.pictures.begin() }
         if a.window.tools.open_headless(dev_tools.start.temp_folder()) is .Some(reason) {
             return dev_tools.start.print_start_error("client", reason)
@@ -51,10 +56,7 @@ pub fn main() -> u8 {
                 if args.any({ arg => arg == "review-the-palette" }) { samples.SampleDevice.use_system(.Mac) }
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(id, mut sh, mut w, t)
-                }, { (mut a, app, mut w) -> u64 =>
-                    a.output.close()
-                    dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
-                }) {
+                }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
                     a.window.tools.look(r)
                 }
             }
@@ -104,7 +106,7 @@ pub fn main() -> u8 {
                     links.live.Live(workers.browser)
                     kit.MacCalendar, local_time.live.LiveTime, feed.live.LiveFeed(workers.feed)
                     saving.Image, saving.Live(workers.saves)
-                    profile.Database, profile.Local(workers.local), profile.Store(workers.local)
+                    profile.Local(workers.local), profile.Store(workers.local)
                     profile.LiveDrafts(workers.local)
                     media.live.Live(workers.downloads), notifications.live.Live, MachineHarnesses(workers.agents)
                     computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio)
@@ -144,10 +146,7 @@ pub fn main() -> u8 {
                                 }
                                 result
                             }
-                        }, { (mut a, app, mut w) -> u64 =>
-                            a.output.close()
-                            dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
-                        }) {
+                        }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
                             a.window.tools.look(r)
                         }
                         a.window.record_projects()
@@ -193,6 +192,7 @@ priv fn App.run_turn(
         window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
+    if a.window.listens(id) { let _ = a.hear_without_main(sh.host_handle(), mut w) }
     if id is .Pane(_) { return (true, 0) }
     if id is .Viewer(_) {
         if a.window.screen_window() == id { a.update_screen(mut sh, mut w, t) }
@@ -204,12 +204,7 @@ priv fn App.run_turn(
     a.window.remember_bots()
     let devices = a.update_simulator(mut sh, mut w)
     if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
-    let news = a.window.take_news()
-    if a.source is .Machines(_) {
-        notifications.Desktop.attach(sh.host_handle())
-        let clicks = a.window.notifications(sh.host_handle(), sh.panel_has_key_focus(), news)
-        news.append_move(move clicks)
-    }
+    let news = a.take_news(sh.host_handle(), sh.panel_has_key_focus())
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
         if a.recorder is .Waiting && m is .Learned(.Preference(.Loaded(_))) | .Launch(.Problem(_)) {
@@ -238,7 +233,7 @@ fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
     ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(.Main, a, mut v) }, on)
 }
 
-priv layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
+layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
     fn take_workspace() -> Option<workspaces.WorkspaceId> {
         let .Some(id) = ui.engine.activation(host) else { return .None }
         .Some(workspaces.WorkspaceId { text: move id })

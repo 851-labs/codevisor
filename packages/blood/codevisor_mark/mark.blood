@@ -1,0 +1,4 @@
+namespace codevisor_mark
+
+/// What mark.c calls it. It is as high as wide.
+pub const SYMBOL: str = "codevisor.mark"

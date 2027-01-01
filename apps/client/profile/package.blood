@@ -9,7 +9,9 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["cv_profile_*"]
-        macos: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"] }
+        macos: Link {
+            c_sources: ["linux/settings.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"]
+        }
         linux: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"], libs: ["dl"] }
         windows: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"] }
     }

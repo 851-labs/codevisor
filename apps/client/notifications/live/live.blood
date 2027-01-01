@@ -10,7 +10,8 @@ priv const PLAY: u64 = 14
 priv const SENT: u64 = 15
 
 @derive(Eq) enum Purpose { Chat(client.notifications.Target), Test }
-struct Ticket { id: u64, purpose: Purpose }
+/// `host` showed the banner, and only it hears what becomes of it. It may be a window that is closed by now.
+struct Ticket { id: u64, host: u64, purpose: Purpose }
 pub struct Desk {
     priv host: u64 = 0
     priv trial: Option<(u64, client.notifications.Trial)> = .None
@@ -27,8 +28,7 @@ pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
     fn test_banner(id: u64) -> client.notifications.Trial {
         desk.with { mut d =>
             if d.trial is .Some(previous) && previous.0 == id {
-                let host = d.host
-                d.poll(host)
+                d.poll()
                 if d.trial is .Some(current) { return current.1.clone() }
             }
             let host = d.host
@@ -48,7 +48,7 @@ pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
         desk.with { mut d => let host = d.host; d.send(host, request) }
     }
     fn take_events() -> Vec<client.notifications.Event> {
-        desk.with { mut d => let host = d.host; d.receive(host) }
+        desk.with { mut d => d.receive() }
     }
 }
 priv fn Desk.forget(mut d: Desk, id: u64) -> Option<Purpose> {
@@ -56,10 +56,10 @@ priv fn Desk.forget(mut d: Desk, id: u64) -> Option<Purpose> {
     let ticket = d.tickets.remove(i) catch { std.NotFound => return .None }
     .Some(ticket.purpose)
 }
-priv fn Desk.clear(mut d: Desk, host: u64, purpose: Purpose) needs { ui.WindowHost } {
+priv fn Desk.clear(mut d: Desk, purpose: Purpose) needs { ui.WindowHost } {
     let i = d.tickets.find_index({ t => t.purpose == purpose }) ?? return
     let ticket = d.tickets.remove(i) catch { std.NotFound => return }
-    let _ = ui.WindowHost.ask(host, WITHDRAW, ticket.id, [])
+    let _ = ui.WindowHost.ask(ticket.host, WITHDRAW, ticket.id, [])
 }
 priv fn Desk.banner(
     mut d: Desk, host: u64, move purpose: Purpose, content: client.notifications.Content, sound: Option<str>
@@ -74,7 +74,7 @@ priv fn Desk.banner(
         d.failure()
         return
     }
-    d.tickets.push(Ticket { id: d.last, purpose: move purpose })
+    d.tickets.push(Ticket { id: d.last, host, purpose: move purpose })
 }
 priv fn Desk.failure(mut d: Desk) {
     if !d.events.any({ e => e is .Failed(_) }) { d.events.push(.Failed("Couldn’t send the notification.")) }
@@ -86,14 +86,14 @@ priv fn Desk.play(mut d: Desk, host: u64, path: str) needs { ui.WindowHost } {
 }
 priv fn Desk.send(mut d: Desk, host: u64, request: client.notifications.Request) needs { ui.WindowHost } {
     match request {
-        .Clear(t) => d.clear(host, .Chat(t.clone()))
+        .Clear(t) => d.clear(.Chat(t.clone()))
         .Preview(path) => d.play(host, path)
         .Test(content) => {
-            d.clear(host, .Test)
+            d.clear(.Test)
             d.banner(host, .Test, content, .None)
         }
         .Replace { target, content, delivery } => {
-            d.clear(host, .Chat(target.clone()))
+            d.clear(.Chat(target.clone()))
             match delivery {
                 .Silent => {}
                 .Sound(path) => d.play(host, path)
@@ -102,32 +102,35 @@ priv fn Desk.send(mut d: Desk, host: u64, request: client.notifications.Request)
         }
     }
 }
-priv fn Desk.receive(mut d: Desk, host: u64) -> Vec<client.notifications.Event> needs { ui.WindowHost } {
-    d.poll(host)
+priv fn Desk.receive(mut d: Desk) -> Vec<client.notifications.Event> needs { ui.WindowHost } {
+    d.poll()
     std.mem.take(mut d.events)
 }
-priv fn Desk.poll(mut d: Desk, host: u64) needs { ui.WindowHost } {
-    if !d.tickets.is_empty() {
-        for kind in [SENT, OPENED, CLOSED, FAILED] {
-            while true {
-                let id = ui.WindowHost.ask(host, kind, 0, [])
-                if id == 0 { break }
-                if kind == SENT {
-                    if d.tickets.any({ t => t.id == id && t.purpose == .Test }) {
-                        d.events.push(.TestSent)
-                        if d.trial is .Some(attempt) { d.trial = .Some((attempt.0, .Sent)) }
-                    }
-                    continue
+priv fn Desk.poll(mut d: Desk) needs { ui.WindowHost } {
+    let hosts: Vec<u64> = []
+    for t in d.tickets { if !hosts.contains(t.host) { hosts.push(t.host) } }
+    for host in hosts { d.hear(host) }
+}
+priv fn Desk.hear(mut d: Desk, host: u64) needs { ui.WindowHost } {
+    for kind in [SENT, OPENED, CLOSED, FAILED] {
+        while true {
+            let id = ui.WindowHost.ask(host, kind, 0, [])
+            if id == 0 { break }
+            if kind == SENT {
+                if d.tickets.any({ t => t.id == id && t.purpose == .Test }) {
+                    d.events.push(.TestSent)
+                    if d.trial is .Some(attempt) { d.trial = .Some((attempt.0, .Sent)) }
                 }
-                let purpose = d.forget(id) ?? continue
-                if kind == FAILED {
-                    if purpose == .Test && d.trial is .Some(attempt) {
-                        d.trial = .Some((attempt.0, .Failed("Check notification permission in system settings.")))
-                    }
-                    d.failure()
-                }
-                if kind == OPENED && move purpose is .Chat(target) { d.events.push(.Open(move target)) }
+                continue
             }
+            let purpose = d.forget(id) ?? continue
+            if kind == FAILED {
+                if purpose == .Test && d.trial is .Some(attempt) {
+                    d.trial = .Some((attempt.0, .Failed("Check notification permission in system settings.")))
+                }
+                d.failure()
+            }
+            if kind == OPENED && move purpose is .Chat(target) { d.events.push(.Open(move target)) }
         }
     }
 }

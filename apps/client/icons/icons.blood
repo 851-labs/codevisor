@@ -3,6 +3,9 @@
 /// controls from `kit.Symbol`, whose `info` is the same place for those.
 namespace client.icons
 
+/// The app itself in one color, for the menu bar. It is a logo, and no icon of the set.
+pub const MARK: str = codevisor_mark.SYMBOL
+
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
     BotCall, BotThreads, BotActions, ConversationBack
     NewChat, Search, ShowSidebar, ShowInspector, NewTab

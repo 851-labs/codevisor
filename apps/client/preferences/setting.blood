@@ -24,7 +24,7 @@ namespace client.preferences
     SettingsField(str)
     /// A row of the table `client_preferences` of client.sqlite, whose value is JSON.
     PreferenceRow(str)
-    /// The preferences that macOS keeps for the app.
+    /// The preferences that macOS keeps for the installed app. Any other has a `PreferenceRow` of that name.
     SystemDefault(str)
     /// A file in ~/.codevisor/data with nothing but the value.
     DataFile(str)

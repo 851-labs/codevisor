@@ -9,6 +9,7 @@ What the client in `apps/client` and other programs in Blood share. All of it is
 | `text`, `text_rules`, `terminal`, `charts` | Markdown and highlighting, small rules about text, the screen of a terminal, charts |
 | `api` | The server's API: a type for each schema, a function for each call, and a server for tests in `api/testing` |
 | `core`, `worker`, `window_wake` | Work in the background, and how its answers get to the window |
+| `codevisor_mark` | Codevisor’s mark as a symbol |
 | `dev_tools` | Runs, drives, captures and measures an app without a window |
 | `random_tests`, `appkit` | Only for tests |
 | `tools`, `scripts` | What `./b` does |

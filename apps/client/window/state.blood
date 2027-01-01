@@ -9,6 +9,15 @@ pub enum Desktop {
     Viewing(client.desktop.State)
     Managing(client.desktop_setup.flow.State, Vec<client.desktop_setup.flow.Msg>)
 }
+/// The app goes on without its window. What was open in it is there again when it opens.
+@derive(Copy, Eq) enum MainWindow { Open, Closed }
+struct Windows {
+    main: MainWindow = .Open
+    /// Counts how often the main one was asked to come to the front.
+    raised: u64 = 0
+    viewers: Vec<ViewerWindow> = []
+    next_viewer: u64 = 0
+}
 pub enum Msg {
     Recorded(client.projects.Receipt), RetryProjectSave
     Launch(client.launch.Msg)
@@ -49,8 +58,9 @@ pub enum Msg {
     OpenSettings(client.settings.places.Link)
     /// The store of the settings or this computer has something to say.
     Learned(Learned)
-    /// The person said so.
-    QuitNow, SkipWorkingWarning
+    Quitting(QuitMsg)
+    /// The box beside the question about a working chat was ticked.
+    SkipWorkingWarning
 }
 /// As a click on its row in the sidebar.
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }
@@ -68,8 +78,8 @@ struct DesktopShell {
 pub struct State {
     pub launch: client.welcome.State = client.welcome.State.new()
     priv receipt: Receipt = .None
-    priv viewers: Vec<ViewerWindow> = []
-    priv next_viewer: u64 = 0
+    /// Those of panes belong to their pages.
+    priv windows: Windows = Windows {}
     pub simulator: Option<client.simulator.State> = .None
     pub computer: client.live_view.State = client.live_view.State.new()
     pub computer_setup: client.computer_setup.State = client.computer_setup.State.new()
@@ -100,6 +110,7 @@ pub struct State {
     priv chosen: Chosen = Chosen.new()
     /// They are open over everything else until a window of their own can have them.
     priv settings: Option<client.settings.State> = .None
+    priv quitting: Quitting = .No
 }
 /// `known` is what was seen last, so that the first frame has it. Posts after `read_until_ms` are new.
 pub fn State.new(move known: client.workspaces.Snapshot, read_until_ms: i64 = 0) -> State {
@@ -118,6 +129,13 @@ fn State.page_index(s: State) -> Option<u64> {
     let .Workspace(id) = s.shown else { return .None }
     s.pages.find_index({ page => page.id() == id })
 }
+/// Opens the window, or brings it to the front.
+fn State.show_window(mut s: State) {
+    s.windows.main = .Open
+    s.windows.raised += 1
+}
+pub fn State.is_open(s: State) -> bool { s.windows.main is .Open }
+pub fn Msg.show_window() -> Msg { .Run(Command.ShowWindow.id()) }
 /// What the window is called.
 pub fn State.title(s: State) -> str {
     if s.simulator is .Some(_) { return "Simulator" }

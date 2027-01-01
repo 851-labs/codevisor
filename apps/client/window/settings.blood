@@ -188,6 +188,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             for i in 0..before.len() {
                 if s.chosen.preferences.value(APPLIED_HERE[i]) != before[i] { s.apply_preference(APPLIED_HERE[i]) }
             }
+            s.go_on_quitting(mut cmds)
         }
     }
     s.refresh_settings(cmds.now())
@@ -196,6 +197,12 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
         s.open_settings(.Some(link), mut cmds)
     }
 }
+/// Before the first frame: the app starts without its window.
+pub fn State.start_in_menu_bar(mut s: State) {
+    s.chosen.preferences.on(.Loaded([(.MenuBarMode, .On(true))]))
+    s.windows.main = .Closed
+}
+fn State.runs_in_menu_bar(s: State) -> bool { s.controls_workspace() && s.chosen.preferences.is_on(.MenuBarMode) }
 /// Asks the store and this computer once a turn, for what came in and for what they were asked to do.
 fn State.learned(mut s: State) -> Vec<Msg> needs {
     client.preferences.Store, client.device.Host, client.workspaces.Skills, client.workspaces.Plugins
@@ -216,14 +223,6 @@ fn State.learned(mut s: State) -> Vec<Msg> needs {
     let open = s.settings is .Some(page) && page.place() is .Skills
     for u in move s.chosen.skills.news(open, s.known.machines) { out.push(.Learned(.Skill(move u))) }
     out
-}
-/// Quitting asks first, unless the person doesn't want that. A tool that ends its run is no person.
-fn State.quit(s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.tools.is_ending || !s.chosen.preferences.is_on(.AskBeforeQuitting) { return cmds.quit() }
-    let alert = ui.Alert.new<Msg>("Quit Codevisor?", "Your agents go on working on their machines.")
-    alert.button("Quit", .Normal, .QuitNow)
-    alert.cancel("Cancel")
-    cmds.alert(move alert)
 }
 /// While the settings are open: the machines whose harnesses can be different now.
 fn State.machines_to_ask_again(

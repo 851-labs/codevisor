@@ -87,6 +87,7 @@ fn State.open_chat(mut s: State, target: client.notifications.Target, mut cmds: 
         } else if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.chat }) { continue }
         let workspace = w.id.clone()
         s.settings = .None
+        s.show_window()
         s.open(workspace, cmds.now())
         let i = s.page_index() ?? return false
         let (tab, pane) = s.pages[i].locate_chat(target.chat) ?? return false
