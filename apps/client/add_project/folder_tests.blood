@@ -46,7 +46,8 @@ test "setup reads only environment files the person selected on the source machi
     let c = ui.Cmds.new<Msg>()
     let wanted = api.ProjectEnvFileContent { path: ".env", contents: "TINT=blue" }
     let extra = api.ProjectEnvFileContent { path: ".env.local", contents: "PAPER=cream" }
-    for files in [[], [extra.clone()], [wanted.clone(), extra.clone()]] {
+    let none: Vec<api.ProjectEnvFileContent> = []
+    for files in [none, [extra.clone()], [wanted.clone(), extra.clone()]] {
         let reply = api.ReadProjectEnvFilesResponse { files: files.clone() }
         let failure = selected.receive(.Files(.Ok(reply)), mut c)
         assert failure is .Failed(_, why) && !why.contains("PAPER") && !why.contains("TINT")

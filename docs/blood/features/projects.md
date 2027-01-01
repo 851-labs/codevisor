@@ -47,6 +47,8 @@ Each machine remembers its most recent project or No project. When the selected 
 
 The pending prompt uses the conversation transcript. When a connection drops during checkout, New Chat shows the prompt and waits for that machine. It repeats the same setup request or checks the existing worktree ID. Retrying session creation reuses both IDs. Edit Message cancels the pending retry. A refusal from the server still needs an explicit choice. A sandbox that starts its own agent receives the first prompt as part of that request, so opening the resulting chat must not send it again.
 
+When Send needs a checkout on another machine, the message stays in the chat while setup runs. Edit Message returns to the draft. Choosing a different folder cancels the pending send so the message cannot go to that folder by accident. The clone form suggests a name until the first manual edit. A matching checkout can be reused. If an unrelated directory occupies the destination, the server chooses a numbered sibling and preserves the existing files.
+
 In Add Project, Go to Folder and New Folder keep the exact input on error. Use Edit to correct it or Try Again to repeat the operation. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.
 
 Adding a project starts a background check for earlier chats from ready harnesses. The import offer stays above the editor so that discovery never interrupts typing. Only sessions in the selected folder qualify. The machine, harness and agent session ID identify an existing chat. Importing is optional, and retrying an interrupted write uses the same chat ID.
@@ -92,16 +94,13 @@ New Chat remembers the sandbox profile together with its machine and project. A 
 - [ ] (S) See the last recent folders while suggestions refresh, without mixing folders from two machines.
 - [ ] (S) Correct a path in the Go to Folder bar while keeping the columns visible.
 - [ ] (M) Offer to import earlier chats from the folder I added and check that retrying an import skips chats already there.
-- [ ] (S) Suggest a folder name from the repository link and keep any name I type instead.
 - [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
 - [ ] (S) Check the correction and retry steps for an invalid repository link or denied access.
-- [ ] (S) Check that I can add the existing folder when the clone destination is taken.
 - [ ] (S) Check that I can retry a clone after freeing disk space.
 - [ ] (M) Check that an interrupted background clone resumes its progress without starting a second clone.
 - [ ] (L) Send to a project missing on the chosen machine and follow setup in the chat with my message already visible.
 - [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
 - [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
-- [ ] (M) Check copying only the environment files I select without showing their contents or credentials in progress or errors.
 - [ ] (S) Remember which machine I was adding to when I open Add Project again. waits for client-desktops
 - [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with
 - [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move. waits for a second scratch disk

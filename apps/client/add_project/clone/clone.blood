@@ -9,7 +9,7 @@ fn Repository.folder(r: Repository) -> str {
     let url = std.text.trim(r.url)
     let end = url.len()
     while end > 0 && url.byte(end - 1) == 47 { end -= 1 }
-    let parts = url[..end].split("/")
+    let parts = url[..end].clone().split("/")
     let leaf = parts[parts.len() - 1]
     let name = leaf.strip_suffix(".git") ?? leaf
     for i in 0..name.len() {
