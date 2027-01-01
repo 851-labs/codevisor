@@ -4,7 +4,7 @@
 
 - [ ] (L) Quit, update or restart and find each workspace on the same tab, with the same splits, sizes, focus, drafts, floating panes and separate windows. Keep the last change even if I quit immediately. waits for client-settings
 - [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. waits for client-settings
-- [ ] (M) Open New Tab in a short split, search by keyboard, reach every result and see “No matching options” when nothing matches.
+- [ ] (S) Match Swift’s New Tab spacing and selection in short splits, including the last choice and “No matching options”. waits for swift-reference
 - [ ] (M) Show Side Chat, Desktop and Simulator only where I can use them. waits for client-foundation
 - [ ] (L) Start a Side Chat in this pane, send the first message here and keep my draft if sending fails. waits for client-projects
 - [ ] (M) Open File at my workspace folder and browse to a file without typing its full path. Keep a preview open when I edit it. waits for client-files
@@ -33,6 +33,8 @@
 - [ ] (S) Hear a beep as well as an accessible explanation when I try to close a protected pane. waits for app-life
 
 ## Open and arrange
+
+New Tab scrolls inside a short split with 20 points of space around the picker. Arrow keys reveal the selected row. Wrapping to the first result brings the search field back into view. Checked on Linux against the scratch server at 1280 × 620, including empty results and opening Changes.
 
 The toolbar shows the active title. Workspace tabs are nested rows in the sidebar. Each split keeps its compact pane header. Moving a row into a split places the whole tab beside the focused pane, including any nested splits. For the active row, the title menu names the destination before moving. It uses the previously selected tab or a neighbor if that tab is gone. This keeps the action available with the sidebar hidden.
 
