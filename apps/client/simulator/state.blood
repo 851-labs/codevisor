@@ -9,6 +9,7 @@ pub enum Msg {
     Retry, New, Rename, Edit(str), Save, Cancel
 }
 pub struct State {
+    priv refresh: Refresh = .Paused
     priv binding: Option<client.simulators.PaneId> = .None
     pub manager: client.simulators.Manager
     priv settings: client.simulators.Settings = .Closed
@@ -31,6 +32,10 @@ priv fn State.open(mut s: State, move page: Page) {
     s.page = move page
     s.field = ui.Id.none()
     s.panel = kit.ComboPanelState.new()
+    s.populate()
+}
+
+fn State.populate(mut s: State) {
     s.menu.options.clear()
     let .Ready(list) = s.manager.catalog else { return }
     match s.page {
@@ -68,6 +73,7 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
     if s.manager.target() is .Some(target) { s.settings.submit(target) }
     if s.screen is .Waiting(_) | .Showing(_, _) { s.refresh_frame() }
     for event in replies {
+        if s.refreshed(event) { changed = true; continue }
         if s.frame_event(event) { changed = true; continue }
         if s.settings.receive(event) {
             if s.manager.target() is .Some(target) { s.settings.submit(target) }

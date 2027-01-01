@@ -73,12 +73,13 @@ priv fn Devices.connect(mut d: Devices, mut mounts: Vec<simulator.Mount>) -> boo
     changed
 }
 
-fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
+fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) -> u64 needs {
     simulators.Simulators, simulators.Video, simulators.Screenshots, ui.WindowHost
 } {
     let mounts = a.window.take_simulators()
-    if mounts.is_empty() && a.devices.panes.is_empty() { return }
-    let changed = simulator.poll(mut mounts)
+    if mounts.is_empty() && a.devices.panes.is_empty() { return 0 }
+    let now = ui.WindowHost.now_ns() / 1000000
+    let changed = simulator.poll(mut mounts, now)
     if a.devices.connect(mut mounts) { changed = true }
     let lost: Vec<simulators.StreamId> = []
     for v in mut a.devices.viewers {
@@ -117,6 +118,8 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
             if a.devices.streams.stream_for(pane) is .Some(id) && lost.contains(id) { a.devices.show(pane, .None) }
         }
     }
+    let delay = simulator.next_check(mut mounts, now)
     a.window.put_simulators(move mounts)
     if changed { w.invalidate(); a.send(mut w, .Start) }
+    delay
 }
