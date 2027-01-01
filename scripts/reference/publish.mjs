@@ -63,7 +63,10 @@ function push(tree, parent, count) {
     tree,
     ...parents,
     "-m",
-    `Show ${count} pictures of the Swift app`
+    `Show ${count} pictures of the Swift app`,
+    ...(process.env.REFERENCE_COAUTHOR
+      ? ["-m", "Co-Authored-By: " + process.env.REFERENCE_COAUTHOR]
+      : [])
   )
   git("push", "--quiet", "--no-verify", "origin", `${commit}:refs/heads/${branch}`)
   console.log(`${branch} is at ${commit}`)

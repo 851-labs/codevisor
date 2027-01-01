@@ -57,7 +57,12 @@ const references = git("ls-tree", "--name-only", fetched)
   .map((file) => file.slice(0, -".png".length))
 
 if (options.list) {
-  console.log(references.join("\n"))
+  const names = new Set(references.map((file) => file.replace(/-(light|dark)$/, "")))
+  for (const name of names) {
+    const looks = ["light", "dark"].filter((look) => references.includes(`${name}-${look}`))
+    const availability = looks.length === 2 ? "" : " (" + looks.join(", ") + " only)"
+    console.log(name + availability + (steps[name] ? "" : "  [Swift only]"))
+  }
   process.exit(0)
 }
 
@@ -74,7 +79,7 @@ for (const look of looks) await compareAll(look)
 
 function refuseUnknown(name) {
   const isDrawn = options.picture || steps[name]
-  if (isDrawn && references.some((reference) => reference.startsWith(`${name}-`))) return
+  if (isDrawn && looks.every((look) => references.includes(`${name}-${look}`))) return
   throw new Error(
     `"${name}" needs a picture in ${branch} and its steps in apps/client/reference.json`
   )

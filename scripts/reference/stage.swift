@@ -76,7 +76,7 @@ func capture(pid: pid_t, to path: String, isSecondWindow: Bool, scale: CGFloat) 
   let own = content.windows.filter { $0.owningApplication?.processID == pid && $0.frame.width > 20 }
   let wallpaper = content.windows.filter { $0.title == wallpaperTitle }
   let large = own.filter { $0.frame.width > otherWindowWidth }.sorted { $0.windowID < $1.windowID }
-  guard let main = isSecondWindow ? large.dropFirst().last : large.first,
+  guard let main = isSecondWindow ? large.dropFirst().first : large.first,
     let display = content.displays.first(where: { $0.frame.intersects(main.frame) })
   else { throw StageError(description: "there is no window to take a picture of") }
   let isOtherWindow = { (window: SCWindow) in

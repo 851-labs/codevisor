@@ -26,7 +26,9 @@
     }
 
     private static func lower(_ window: AnyObject) {
-      (window as? NSWindow)?.level = .normal
+      guard let window = window as? NSWindow else { return }
+      window.ignoresMouseEvents = true
+      window.level = .normal
     }
 
     private static func lowerBefore(_ name: String) {
@@ -89,7 +91,7 @@
 
     static func placeMainWindow() {
       guard let run = ReferenceRun.current, let window = mainWindow, let screen = NSScreen.screens.first else { return }
-      for window in NSApp.windows { window.level = .normal }
+      for window in NSApp.windows { lower(window) }
       let size = NSSize(width: run.width, height: run.height)
       let origin = NSPoint(
         x: (screen.frame.midX - size.width / 2).rounded(), y: (screen.frame.midY - size.height / 2).rounded())
@@ -101,6 +103,15 @@
       let top = window.frame.maxY
       window.setFrame(
         NSRect(x: window.frame.minX, y: top - size.height, width: size.width, height: size.height), display: true)
+    }
+
+    static func checkWindows() {
+      guard let run = ReferenceRun.current else { return }
+      let visible = NSApp.windows.filter(\.isVisible)
+      guard !visible.isEmpty,
+        visible.allSatisfy({ $0.ignoresMouseEvents && $0.level.rawValue < NSWindow.Level.normal.rawValue })
+      else { return }
+      try? "\(visible.count)".write(toFile: run.readyFile + ".checked", atomically: true, encoding: .utf8)
     }
 
     static func announce() {
