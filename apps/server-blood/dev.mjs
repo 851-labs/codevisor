@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
-import { copyFileSync, mkdirSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { copyFileSync, existsSync, mkdirSync } from "node:fs"
+import { delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { ensureBlood } from "../../packages/devtools/src/blood-artifact.ts"
@@ -89,10 +89,21 @@ function buildProgram(name, isRelease) {
 }
 
 function refuseHiddenStates() {
-  if (process.platform === "win32") return
-  const style = spawnSync("sh", ["b", "style", "--server"], { cwd: repo, stdio: "inherit" })
+  const style = spawnSync(shell(), ["b", "style", "--server"], { cwd: repo, stdio: "inherit" })
   if (style.error) throw style.error
   if (style.status !== 0) process.exit(style.status ?? 1)
+}
+
+function shell() {
+  if (process.platform !== "win32") return "sh"
+  const besideGit = (process.env.PATH ?? "").split(delimiter).flatMap((folder) => {
+    if (!existsSync(join(folder, "git.exe"))) return []
+    return [join(folder, "../bin/sh.exe"), join(folder, "../../bin/sh.exe")]
+  })
+  const usual = join(process.env.ProgramFiles ?? "C:/Program Files", "Git/bin/sh.exe")
+  const found = [...besideGit, usual].find((path) => existsSync(path))
+  if (found === undefined) throw new Error("dev.mjs check needs Git for Windows: its sh runs ./b")
+  return found
 }
 
 function blood(words) {
