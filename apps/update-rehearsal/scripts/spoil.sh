@@ -12,9 +12,16 @@ source "$(dirname "$0")/looking.sh"
 
 damage_of() {
   case "$1" in
-    damages-first-page) echo "the first page" ;;
-    damages-middle) echo "in the middle" ;;
+    damages-first-page | damages-own-first-page) echo "the first page" ;;
+    damages-middle | damages-own-middle) echo "in the middle" ;;
     cuts-off-data) echo "cut off" ;;
+  esac
+}
+
+database_of() {
+  case "$1" in
+    damages-own-*) echo "$HOME/Library/Application Support/Codevisor/client.sqlite" ;;
+    *) echo "$HOME/.codevisor/data/codevisor-server.sqlite" ;;
   esac
 }
 
@@ -47,7 +54,7 @@ while ((SECONDS < ends)); do
       damages-* | cuts-*)
         kill -STOP "$process"
         until [[ "$(state)" == *starting* ]]; do sleep 0.02; done
-        DAMAGED_DATABASE="$HOME/.codevisor/data/codevisor-server.sqlite" DAMAGE="$(damage_of "$behavior")" \
+        DAMAGED_DATABASE="$(database_of "$behavior")" DAMAGE="$(damage_of "$behavior")" \
           node "$(dirname "$0")/damage.mjs"
         kill -CONT "$process"
         ;;

@@ -98,12 +98,12 @@ Values in `client.sqlite` are Swift `JSONEncoder` output. Dates are seconds sinc
 
 ## First launch of the Blood version
 
-For everyone building the client. `apps/client/installed` does steps 1, 2, 7 and 9 today, and its tests show how. [What is missing](#what-the-client-doesnt-do-yet) is below. In this order:
+For everyone building the client. `apps/client/installed` does steps 1, 2, 4, 7 and 9 today, and its tests show how. [What is missing](#what-the-client-doesnt-do-yet) is below. In this order:
 
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
 2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data`, for at most 30 seconds. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
    Until `healthy`, catch a crash yourself: write its stack to `crash.txt` beside the report and end at once. Otherwise macOS puts "quit unexpectedly" in front of the old app, which is back by then. Error reports may put their own handler in place only after that, and can send `crash.txt` later.
-3. **Check the data's age.** The last Swift version leaves a mark in `client.sqlite`. If the file exists without the mark, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats.
+3. **Check the data's age.** Every Swift version that has the guard in it writes its build number into `client_metadata` in `client.sqlite`, as `update_guard.opened_by_build`. If the file exists without it, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats.
 4. **Open `client.sqlite`.** Don't change its tables. Read all of it once with `quick_check` and say `checking` meanwhile. If it is damaged and the kept copy isn't, report `damaged_data`. If it can't be read for another reason, report `failed`. Touch nothing in both cases.
 5. **Read preferences and the Keychain** in the main program, without showing a prompt. A refused item means "sign in again" for that item only. Never delete it.
 6. **Start as before**: menu bar mode without a window if it was on, otherwise the main window at its old place with its tabs, selection and drafts.
@@ -120,16 +120,16 @@ While the way back is open: no server migrations, no new formats, no removed fil
 
 The rehearsal shows that these things survive, because nothing touches them. The client has to read them before people can cross:
 
-| Missing                                                                                     | Step | Who builds it, in [the areas](features/README.md) |
-| ------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
-| The mark of the last Swift version, and a full read of `client.sqlite`                      | 3, 4 | Updates                                           |
-| Settings out of `client.sqlite` and the preferences                                         | 4, 5 | Settings                                          |
-| Sign-in and this device's key out of the Keychain                                           | 5    | Cloud account                                     |
-| Menu bar mode                                                                               | 6    | Menu bar, Dock and app lifetime                   |
-| Window place, tabs, selection and drafts of the Swift app                                   | 6    | Layout, composer, window                          |
-| Asking for a permission, and showing which ones are there                                   | -    | Launch, onboarding and permissions                |
-| Checking for updates with the Blood updater, "Go back to the previous version", and step 10 | 10   | Updates                                           |
-| Ending without a question when macOS or the guard asks, as today's app does                 | -    | Menu bar, Dock and app lifetime                   |
+| Missing                                                                                                | Step | Who builds it, in [the areas](features/README.md) |
+| ------------------------------------------------------------------------------------------------------ | ---- | ------------------------------------------------- |
+| Taking the last Swift version first when its mark is missing                                           | 3    | Updates                                           |
+| The rest of the settings. Notifications, sidebar, inspector and the last workspace come across already | 5    | Settings                                          |
+| Sign-in and this device's key out of the Keychain                                                      | 5    | Cloud account                                     |
+| Menu bar mode                                                                                          | 6    | Menu bar, Dock and app lifetime                   |
+| Window place, the open tabs and message drafts. Splits come across already                             | 6    | Layout, composer, window                          |
+| Asking for a permission, and showing which ones are there                                              | -    | Launch, onboarding and permissions                |
+| Checking for updates with the Blood updater, "Go back to the previous version", and step 10            | 10   | Updates                                           |
+| Ending without a question when macOS or the guard asks, as today's app does                            | -    | Menu bar, Dock and app lifetime                   |
 
 ## The way back
 
@@ -248,16 +248,17 @@ Before and after are compared by database rows, stored values, preferences, file
 
 **The real Blood client**, with its server inside, went through the same cases. Before the update the Swift app was signed in to a test cloud and had workspaces, a bot and a draft. Again nothing was lost, and the workspaces and the bot were there in the new window.
 
-| Case                                         | What happened                                                                                     |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Works                                        | Healthy 8 seconds after asking, one second after it opened                                        |
-| Crashes, twice                               | Old app back one second later, without a dialog                                                   |
-| Crashes before it can say anything           | Old app back after 22 seconds. The guard waits 20 seconds for a version that says nothing         |
-| Each of the three kinds of damage            | Old app back 1 to 2 seconds later                                                                 |
-| Hangs                                        | Old app back after 63 seconds                                                                     |
-| Hangs before it can say anything             | Old app back after 126 seconds, because it gets a second start                                    |
-| Power cut while it starts for the first time | After the restart the change finished by itself. Healthy when the desktop was there               |
-| Going back from a healthy version            | Old app back after 12 seconds. 10 of them are the question whether to quit, which nobody answered |
+| Case                                                       | What happened                                                                                     |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Works                                                      | Healthy 8 seconds after asking, one second after it opened                                        |
+| Crashes, twice                                             | Old app back one second later, without a dialog                                                   |
+| Crashes before it can say anything                         | Old app back after 22 seconds. The guard waits 20 seconds for a version that says nothing         |
+| Each of the three kinds of damage to the server's database | Old app back 1 to 2 seconds later                                                                 |
+| Two kinds of damage to what the app itself keeps           | Old app back 1 to 2 seconds later. The new version ended before it opened a window                |
+| Hangs                                                      | Old app back after 63 seconds                                                                     |
+| Hangs before it can say anything                           | Old app back after 126 seconds, because it gets a second start                                    |
+| Power cut while it starts for the first time               | After the restart the change finished by itself. Healthy when the desktop was there               |
+| Going back from a healthy version                          | Old app back after 12 seconds. 10 of them are the question whether to quit, which nobody answered |
 
 Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, local network, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 

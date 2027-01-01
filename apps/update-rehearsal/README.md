@@ -30,7 +30,8 @@ script and the stand-in itself refuse to start anywhere else. Only the test for 
 - `scripts/go-back.sh <results>`: goes back by choice from a version that works.
 - `scripts/spoil.sh <case>`: the real client has no behavior to choose, so this spoils its first launch from outside.
   `case.sh` starts it when `REAL_CLIENT` is set. It knows `crashes` and `hangs`, which begin after the first report,
-  `crashes-at-once` and `hangs-at-once`, and the three kinds of damage.
+  `crashes-at-once` and `hangs-at-once`, and the three kinds of damage to the server's database. `damages-own-first-page`
+  and `damages-own-middle` damage what the app itself keeps.
 
 ## Power cut
 
