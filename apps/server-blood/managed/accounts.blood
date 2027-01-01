@@ -1,7 +1,5 @@
 namespace server.managed
 
-priv const PROJECT: str = "project"
-priv const CHAT_PURPOSE: str = "chat:"
 priv const TOKEN_MS: u64 = 30000
 priv const SHARED_ACCOUNT: str = "^shared-[a-zA-Z0-9-]+$$"
 priv const MOVED: str = "This chat assignment changed"
@@ -18,20 +16,21 @@ pub fn account_for(app: server.app.App, chat: str, binding: server.values.Value)
     let account = current.said("accountId")
     if !server.text.matches(account, SHARED_ACCOUNT) { fail trouble(403, "Invalid subagent account") }
     install_harness(app, CODEX)?
-    codex_account(app, "codex-agents/$account", account, "$CHAT_PURPOSE$chat", current)?
+    codex_account(app, "codex-agents/$account", account, .Chat { id: chat.clone() }, current)?
 }
 
 pub fn project_account(app: server.app.App, binding: server.values.Value) -> server.link.Account needs { server.app.AppHost } fails { Trouble } {
     let project = assignment_of(app).project
     let is_foreign = !binding.is_missing() && (!binding.is_text("harnessId", project.harness) || !binding.is_text("cwd", project.folder))
     if is_foreign || project.harness != CODEX { fail trouble(403, FOREIGN_CHAT) }
-    codex_account(app, "codex", project.account, PROJECT, project_token(app, .None)?)?
+    codex_account(app, "codex", project.account, .Project, project_token(app, .None)?)?
 }
 
-pub fn answer_account(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
-    let id = (about.number_of("id") ?? 0.0).to_u64()
-    if !about.is_text("method", "oauthToken") { return app.runner.reply(id, .Ok(server.values.null())) }
-    match try account_token(app, about.said("purpose"), about.said("account"), about.owned("rejectedAccessToken")) {
+pub fn answer_account(app: server.app.App, ask: server.link.Ask) needs { server.app.AppHost } {
+    let id = ask.id
+    if ask.method != "oauthToken" { return app.runner.reply(id, .Ok(server.values.null())) }
+    let .Some(link) = ask.account else { return app.runner.reply(id, .Err(MOVED)) }
+    match try account_token(app, link.purpose, link.id, ask.params.owned("rejectedAccessToken")) {
         .Ok(answer) => app.runner.reply(id, .Ok(answer.clone())),
         .Err(problem) => app.runner.reply(id, .Err(problem.message.clone())),
     }
@@ -70,7 +69,7 @@ pub fn is_token(given: server.values.Value) -> bool {
     given.filled("accessToken") is .Some(_) && is_managed_harness(given.said("harnessId")) && (!given.has("authMethod") || given.is_text("authMethod", "apiKey"))
 }
 
-priv fn codex_account(app: server.app.App, folder: str, account: str, purpose: str, first: server.values.Value) -> server.link.Account needs { server.app.AppHost } fails { Trouble } {
+priv fn codex_account(app: server.app.App, folder: str, account: str, purpose: server.link.Purpose, first: server.values.Value) -> server.link.Account needs { server.app.AppHost } fails { Trouble } {
     let path = server.files.join(app.settings.data, folder)
     checked(try server.files.create_private_folder(path))?
     let env = server.values.object().with_text("CODEX_HOME", path)
@@ -79,18 +78,20 @@ priv fn codex_account(app: server.app.App, folder: str, account: str, purpose: s
         link.env = .Some(env.with_copy_as("OPENAI_API_KEY", first, "accessToken"))
         return link
     }
-    app.managed.facts.put("first token:$purpose", codex_answer(first)?)
+    app.managed.first.keep(purpose, codex_answer(first)?)
     link.env = .Some(env)
     link.mode = .OAuth { profile: .Managed }
     link
 }
 
-priv fn account_token(app: server.app.App, purpose: str, account: str, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
-    let first = app.managed.facts.take("first token:$purpose")
+priv fn account_token(app: server.app.App, purpose: server.link.Purpose, account: str, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let first = app.managed.first.take(purpose)
     if rejected is .None && first is .Some(known) { return known.clone() }
-    if purpose == PROJECT { return codex_answer(project_token(app, rejected)?)? }
-    if !purpose.starts_with(CHAT_PURPOSE) { fail trouble(403, MOVED) }
-    let chat = purpose[CHAT_PURPOSE.len..].clone()
+    let chat = match purpose {
+        .Project => return codex_answer(project_token(app, rejected)?)?,
+        .Unspecified => fail trouble(403, MOVED),
+        .Chat { id } => id.clone(),
+    }
     let binding = app.managed.records.binding(chat) ?? fail trouble(403, MOVED)
     let current = chat_access(app, chat, binding, rejected)?
     if !current.is_text("kind", "agent") || !current.is_text("harnessId", CODEX) || !current.is_text("accountId", account) { fail trouble(403, "Agent account changed") }

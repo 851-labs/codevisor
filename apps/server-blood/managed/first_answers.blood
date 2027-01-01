@@ -1,0 +1,49 @@
+namespace server.managed
+
+linear struct FirstAnswers { state: std.sync.Shared<std.sync.Mutex<Answers>> }
+
+struct Answers { project: Option<server.values.Value>, chats: Map<str, server.values.Value> }
+
+fn FirstAnswers.new() -> FirstAnswers {
+    FirstAnswers { state: std.sync.Shared.new_mutex(Answers { project: .None, chats: Map.new<str, server.values.Value>() }) }
+}
+
+fn FirstAnswers.share(first: FirstAnswers) -> FirstAnswers { FirstAnswers { state: first.state.share() } }
+
+fn FirstAnswers.release(move first: FirstAnswers) {
+    let FirstAnswers { state } = move first
+    std.sync.Shared.release_mutex(move state)
+}
+
+fn FirstAnswers.keep(first: FirstAnswers, purpose: server.link.Purpose, answer: server.values.Value) {
+    first.state.with_mutex({ mut answers =>
+        match purpose {
+            .Unspecified => {},
+            .Project => answers.project = .Some(answer.clone()),
+            .Chat { id } => { answers.chats.insert(id.clone(), answer.clone()) },
+        }
+    })
+}
+
+fn FirstAnswers.take(first: FirstAnswers, purpose: server.link.Purpose) -> Option<server.values.Value> {
+    first.state.with_mutex({ mut answers =>
+        match purpose {
+            .Unspecified => Option<server.values.Value>.None,
+            .Project => std.mem.replace(mut answers.project, .None),
+            .Chat { id } => answers.chats.remove(id),
+        }
+    })
+}
+
+test "first answers belong to a project or a specific chat and are consumed once" {
+    let first = FirstAnswers.new()
+    defer FirstAnswers.release(move first)
+    first.keep(.Project, server.values.text("one"))
+    first.keep(.Chat { id: "project" }, server.values.text("two"))
+    assert first.take(.Unspecified) is .None
+    assert first.take(.Chat { id: "other" }) is .None
+    assert first.take(.Chat { id: "project" }) is .Some(chat) && chat.as_text() == .Some("two")
+    assert first.take(.Chat { id: "project" }) is .None
+    assert first.take(.Project) is .Some(project) && project.as_text() == .Some("one")
+    assert first.take(.Project) is .None
+}

@@ -10,13 +10,15 @@ pub enum Heard {
     Cancelled { stream: u64 },
 }
 
+pub enum Purpose { Unspecified, Project, Chat { id: str } }
+
 pub struct Account {
     pub id: str,
     pub harness_id: str,
     pub mode: server.harness.AccountMode,
     pub env: Option<server.values.Value> = .None,
     pub unset: Vec<str> = [],
-    pub purpose: str = "",
+    pub purpose: Purpose = .Unspecified,
 }
 
 pub struct Request {

@@ -1,0 +1,21 @@
+namespace server.app
+
+priv linear struct AccountRequest { app: App, ask: server.link.Ask }
+
+fn App.answer_later(app: App, ask: server.link.Ask) needs { AppHost } {
+    let request = AccountRequest { app: app.share(), ask: ask.clone() }
+    app.crew.keep(std.sys.Thread.spawn<AccountRequest, ()>(move request, std.sys.Thread.Options {}, |move request| {
+        request.app.answer_account(request.ask)
+        AccountRequest.end(move request)
+    }), { move refused => AccountRequest.refused(move refused) })
+}
+
+priv fn AccountRequest.refused(move request: AccountRequest) needs { AppHost } {
+    request.app.runner.reply(request.ask.id, .Err("Couldn't start the account request"))
+    AccountRequest.end(move request)
+}
+
+priv fn AccountRequest.end(move request: AccountRequest) needs { AppHost } {
+    let AccountRequest { app, ask } = move request
+    App.release(move app)
+}

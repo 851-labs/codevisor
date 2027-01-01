@@ -156,12 +156,7 @@ priv fn App.answer_ask(app: App, ask: server.link.Ask) needs { AppHost } {
             if ask.params.said("action") == "kill" { server.installs.stop_operation(app, ask.params.said("terminalId")) }
             app.runner.reply(ask.id, .Ok(server.values.null()))
         },
-        "beforeTurn" | "oauthToken" => app.later(.AnswerAccount, server.values.object()
-            .with_number("id", ask.id)
-            .with_text("method", ask.method)
-            .with_text("account", if ask.account is .Some(account) { account.id.clone() } else { "" })
-            .with_text("purpose", if ask.account is .Some(account) { account.purpose.clone() } else { "" })
-            .with_copy("rejectedAccessToken", ask.params)),
+        "beforeTurn" | "oauthToken" => app.answer_later(ask),
         _ => app.runner.reply(ask.id, .Err("This server doesn't answer ${ask.method}")),
     }
 }
@@ -174,10 +169,11 @@ priv fn App.answer_launch(app: App, ask: server.link.Ask) needs { AppHost } {
     app.runner.reply(ask.id, .Ok(if ask.method == "desktopResumed" { server.values.null() } else { ask.params.record("env") }))
 }
 
-fn App.answer_account(app: App, about: server.values.Value) needs { AppHost } {
-    if server.managed.is_managed(app) { return server.managed.answer_account(app, about) }
-    let id = (about.number_of("id") ?? 0.0).to_u64()
-    let answered = if about.is_text("method", "oauthToken") { try server.shared.oauth_answer(app, about.said("account"), about.owned("rejectedAccessToken")) } else { try app.prepared_turn(about.said("account")) }
+fn App.answer_account(app: App, ask: server.link.Ask) needs { AppHost } {
+    let id = ask.id
+    let account = if ask.account is .Some(link) { link.id.clone() } else { "" }
+    if server.managed.is_managed(app) { return server.managed.answer_account(app, ask) }
+    let answered = if ask.method == "oauthToken" { try server.shared.oauth_answer(app, account, ask.params.owned("rejectedAccessToken")) } else { try app.prepared_turn(account) }
     match answered {
         .Ok(value) => app.runner.reply(id, .Ok(value.clone())),
         .Err(refusal) => app.runner.reply(id, .Err(refusal.message.clone())),
