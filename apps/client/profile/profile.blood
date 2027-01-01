@@ -85,6 +85,13 @@ priv fn save(folder: str, patch: str) -> bool needs { Database } {
     let none = std.buf.filled<u8>(1, 0)
     Database.settings(std.bytes.of_str(folder), std.bytes.of_str(patch), mut std.buf.slice_mut<u8>(mut none, 0, 0)) == 1
 }
+/// The standalone viewer skips onboarding, including its creation of the local profile folder.
+priv fn viewer_choices(folder: str) -> client.preferences.Value needs { Database, std.sys.Fs } {
+    let key = client.preferences.Setting.DesktopChoices
+    std.sys.Fs.make_dir_all(folder) catch { _ => return key.default_value() }
+    return read_preference(folder, key) ?? key.default_value()
+}
+
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str)
     needs { Database, worker.Wake, std.sys.Fs, std.sys.Process } {
     let line = end.recv() ?? return
@@ -92,9 +99,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
     while line.next() is .Some(job) {
         match job {
             .Viewer => {
-                let key = client.preferences.Setting.DesktopChoices
-                let value = read_preference(folder, key) ?? key.default_value()
-                line.post(.Preference(.Changed(key, move value)))
+                line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(folder))))
             }
             .Flush(id) => line.mark_flushed(id)
             .Local(.Open) => match load(folder) {
