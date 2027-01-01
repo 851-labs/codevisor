@@ -2,6 +2,17 @@ namespace server.wire
 
 pub shareable extern service SocketControl {
     @target(os: "windows")
+    fn open_pipe(name: [u16]) -> u64 = "codevisor_pipe_open"
+    @target(os: "windows")
+    fn close_pipe(handle: u64) = "codevisor_pipe_close"
+    @target(os: "windows")
+    fn next_message(handle: u64, mut out: [u8]) -> u64 = "codevisor_pipe_next"
+    @target(os: "windows")
+    fn reply_to_pipe(handle: u64, response: [u8]) = "codevisor_pipe_reply"
+    @target(os: "windows")
+    fn call_pipe(name: [u16], message: [u8], mut out: [u8]) -> u64 = "codevisor_pipe_call"
+
+    @target(os: "windows")
     fn peer(socket: u64, mut address: std.os.SockAddrIn, mut length: std.os.SockLen) -> i32 = "getpeername"
 
     @target(os: "windows")

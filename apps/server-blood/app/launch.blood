@@ -31,6 +31,7 @@ pub fn main() -> u8 {
         if (std.sys.Env.arg(0) ?? "") == server.sandbox.COMMAND { return server.sandbox.serve_code() }
         if (std.sys.Env.arg(0) ?? "") == server.chrome.HOST_COMMAND { return server.chrome.relay_native(std.sys.Env.arg(1) ?? "") }
         if (std.sys.Env.arg(0) ?? "") == server.mascots.COMMAND { return draw_mascot() }
+        if std.os.target() == .Windows && (std.sys.Env.arg(0) ?? "") == server.managed.GIT_COMMAND { return server.managed.ask_git_helper(std.sys.Env.arg(1) ?? "") }
         let words = words_given()
         if !words.is_empty() && words[0] == server.storage.COMMAND { return server.storage.run_copy_command(words[1..].to_vec()) }
         if !words.is_empty() && words[0] == server.dbhome.COMMAND { return server.dbhome.run_save_command(words[1..].to_vec()) }

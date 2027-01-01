@@ -43,7 +43,7 @@ priv fn clone_environment(config: str) -> server.environment.Environment needs {
     env
 }
 
-priv fn CloneHelper.end(move serving: CloneHelper) needs { std.os.Libc } {
+priv fn CloneHelper.end(move serving: CloneHelper) needs { std.os.Libc, server.wire.SocketControl } {
     let CloneHelper { helper, token, is_done } = move serving
     GitHelper.release(move helper)
     std.sync.Shared.release_atomic(move is_done)

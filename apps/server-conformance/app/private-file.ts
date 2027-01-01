@@ -23,7 +23,8 @@ if ($rules[0].AccessControlType -ne "Allow" -or $rules[0].FileSystemRights -ne "
 
 export function expectPrivateFile(file: string) {
   if (process.platform !== "win32") {
-    expect(statSync(file).mode & 0o777).toBe(0o600)
+    const info = statSync(file)
+    expect(info.mode & 0o777).toBe(info.isDirectory() ? 0o700 : 0o600)
     return
   }
   run(file, checkAccess)
