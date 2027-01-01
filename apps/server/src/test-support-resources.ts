@@ -25,7 +25,13 @@ export const closeTestResources = async (): Promise<void> => {
     ...(await attempt(() => promptRunsSettled(...databases))),
     ...(await closeEach(mcpManagers, (mcp) => mcp.close())),
     ...(await closeEach(databases, (database) => Effect.runPromise(database.close))),
-    ...(await closeEach(tempDirs, (dir) => rmSync(dir, { force: true, recursive: true }))),
+    ...(await closeEach(tempDirs, (dir) =>
+      rmSync(dir, {
+        force: true,
+        recursive: true,
+        maxRetries: process.platform === "win32" ? 5 : 0
+      })
+    )),
     ...(await attempt(() => vi.unstubAllGlobals()))
   ]
   if (failures.length > 0) throw new AggregateError(failures, "Cleaning up test resources failed")
