@@ -12,6 +12,24 @@ priv layer Memory: client.cloud.vault.Items {
         }
     }
 }
+test "machines are counted once the account has answered, without those made for a while" {
+    let box = client.cloud.Machine { device: "box", name: "Box", reach: .Connecting }
+    let trial = client.cloud.Machine {
+        device: "trial", name: "Trial", reach: .Connecting
+        sandbox: .Some(client.workspaces.SandboxOrigin { provider: "trial", owner: "box" })
+    }
+    let own = client.cloud.Machine { device: "own", name: "Own", reach: .Connecting }
+    let a = client.cloud.Account { session: .Checking, machines: [move box, move trial, move own] }
+    assert a.count(.Some("own")).is_none()
+    a.session = .SignedIn(client.cloud.User { id: "u" })
+    assert a.count(.Some("own")) == .Some(2) && a.count(.None).is_none()
+    a.session = .Offline(.None)
+    a.machines.clear()
+    assert a.count(.Some("own")).is_none()
+    a.session = .SignedOut
+    assert a.count(.None) == .Some(1)
+}
+
 priv const ROW: str = r#"{"deviceId":"one","name":"Box","publicKey":"first","online":true,"lastSeenAt":"","ephemeral":{"provider":"trial","ownerDeviceId":"two"}}"#
 priv layer Replies: Web {
     fn get(path: str, token: str) -> Option<Answer> {

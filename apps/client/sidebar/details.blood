@@ -181,12 +181,17 @@ fn State.set_grouping(mut s: State, choice: Grouping) {
     s.choice = choice
 }
 
+/// With two or more, the list shows by itself which work is where.
+pub fn State.count_machines(mut s: State, n: u64) { s.account_machines = n }
+
 fn State.toggle_detail(mut s: State, one: Property) {
     let shown = !s.details.contains(one)
     s.preferences.set("sidebar.rowDetail.${one.key()}", .Some(api.Json.of(shown)))
     if shown { s.details.push(one) } else { s.details.retain { p => p != one } }
 }
 
+/// What shows until somebody chooses. The handle of a worktree mostly says what its branch says.
+fn starts_shown(one: Property) -> bool { one != .Branch }
 priv fn shown(p: client.filing.Preferences, one: Property) -> bool {
     if p.get("sidebar.rowDetail.${one.key()}") is .Some(value) && (try value.read<bool>()) is .Ok(on) {
         return on
@@ -196,7 +201,7 @@ priv fn shown(p: client.filing.Preferences, one: Property) -> bool {
     if p.get("sidebar.rowDetails") is .Some(value) && (try value.read<Vec<str>>()) is .Ok(keys) {
         return keys.contains(one.key()) || one == .Handle && keys.contains("worktree")
     }
-    true
+    starts_shown(one)
 }
 
 fn State.read_choices(mut s: State) {
@@ -206,6 +211,17 @@ fn State.read_choices(mut s: State) {
         "flat" => .None, "machine" => .Machine, "project" => .Project, _ => .Automatic
     }
     s.details = [one for one in Property.values() if shown(s.preferences, one)]
+}
+
+test "two machines group by machine until somebody chooses, and the branch waits to be chosen" {
+    let s = State.new()
+    s.read_choices()
+    assert s.grouping() == .None && !s.details.contains(.Branch) && s.details.len() == 5
+    s.count_machines(2)
+    assert s.grouping() == .Machine
+    s.set_grouping(.None)
+    s.read_choices()
+    assert s.grouping() == .None
 }
 
 test "individual properties override legacy details and the old worktree setting" {

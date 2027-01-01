@@ -248,6 +248,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     if rows { s.feed.people_changed() }
     let machines = updates.any({ u => u is .Machines(_) })
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
+    let front = s.machine_in_front()
     let back: Vec<client.workspaces.MachineId> = []
     for update in move updates {
         s.inspector.remember(update)
@@ -312,13 +313,13 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     s.refresh_settings(now)
     if changed && s.side is .Bots { s.bots.show(s.known, now) }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }
-    let is_gone = s.shown is .Workspace(id) && s.known.workspace(id) is .None
+    let next = s.instead_of_gone(front)
     if rows {
         if s.page_index() is .Some(i) { s.pages[i].observe_children(s.known.workspaces) }
         s.sidebar.show(s.known, s.shown, now)
         s.resume_sidebar(answered, now)
     }
-    if is_gone { s.show(.NewChat, now) }
+    if move next is .Some(to) { s.show_instead(to, now) }
     if s.shown is .Archived(id) && client.sidebar.archived(s.known, id).is_none() {
         let key = id.clone()
         if s.known.workspace(key).is_some() { s.open(key, now) } else { s.show(.NewChat, now) }

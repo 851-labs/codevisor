@@ -128,6 +128,11 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
                 s.chosen.preferences.is_on(.SidebarPinned))
             s.sidebar.show(s.known, s.shown, 0)
         }
+        .AccountMachines => {
+            // Nobody has counted them where the store has something else.
+            s.sidebar.count_machines(std.json.decode<u64>(s.chosen.preferences.text(setting)) ?? 0)
+            s.sidebar.show(s.known, s.shown, 0)
+        }
         .DesktopChoices => {}
         .OpenProgress => for page in mut s.pages { page.restore_progress(s.chosen.preferences) }
         .InspectorPresented => s.panes.restore_inspector(s.chosen.preferences.is_on(setting))
@@ -146,10 +151,10 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
         | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 16] = [
+priv const APPLIED_HERE: [client.preferences.Setting; 17] = [
     .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
     .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
-    .SidebarArchive, .SidebarList, .SidebarPinned, .FavoriteModels, .OpenProgress, .PaletteUsage
+    .SidebarArchive, .SidebarList, .SidebarPinned, .AccountMachines, .FavoriteModels, .OpenProgress, .PaletteUsage
 ]
 fn State.refresh_settings(mut s: State, now: u64) {
     let visible = s.settings is .Some(page) && page.place() is .Sandboxes

@@ -324,7 +324,7 @@ test "archive from an open sandbox checks the backup, cancels and then saves the
         d.click("Archive Sandbox")
         settle_setup(mut d)
         assert d.page.state.known.machines.len() == 3
-        assert d.page.state.shown is .NewChat
+        assert d.page.state.shown is .Workspace(_) && d.page.state.title() != "Compare invoices"
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
         settle_setup(mut d)
         assert d.says("Compare invoices")

@@ -179,9 +179,10 @@ pub fn main() -> u8 {
                                     let refresh = a.window.computer_setup.take_refresh()
                                     open_callbacks(account_line)
                                     let resumed = active && a.activation is .Away
-                                    for e in move account_line.take_events_if({ e => e is .Peers(_) }) {
-                                        if move e is .Peers(rows) {
+                                    for e in move account_line.take_events_if({ e => e is .Peers(_, _) }) {
+                                        if move e is .Peers(rows, count) {
                                             workers.machines.send_latest(.Roster(move rows), { j => j is .Roster(_) })
+                                            if count is .Some(n) { a.send(id, mut w, window.Msg.count_machines(n)) }
                                         }
                                     }
                                     if resumed { account_line.send_latest(.Resume, { job => job is .Resume }) }

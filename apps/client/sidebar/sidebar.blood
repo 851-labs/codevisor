@@ -51,6 +51,8 @@ pub struct State {
     priv list: kit.navigation.State
     priv groups: client.filing.Groups = client.filing.Groups.new()
     priv choice: Grouping = .Automatic
+    /// How many machines the account has, as far as anybody knows. Nobody has counted them yet at 0.
+    priv account_machines: u64 = 0
     priv footer: Footer = .Hidden
     priv folded: Vec<Group> = []
     /// How many posts are new, for somebody who has the feed.
@@ -63,7 +65,7 @@ pub fn State.new() -> State {
     let list = kit.navigation.State.new("Workspaces", options)
     list.subtitle_style = .CaptionStrong
     list.title_face = ui.FACE_MEDIUM
-    State { list, details: Property.values() }
+    State { list, details: [one for one in Property.values() if starts_shown(one)] }
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
@@ -250,11 +252,7 @@ pub fn State.on(
             s.show(known, selection, cmds.now())
             return .None
         }
-        .Edit(change) => {
-            s.begin(known, move change)
-            s.show(known, selection, cmds.now())
-            return .None
-        }
+        .Edit(change) => return s.edit_row(move change, known, selection, cmds.now())
         .Sent(c, id) => {
             for one in mut s.saving {
                 if one.change() != c { continue }
@@ -366,7 +364,9 @@ pub fn State.on(
             if s.list.item(id) is .Some(h) && h.role is .Group && h.actions.any({ a => a.label == action }) {
                 return s.on(.StartIn(id.clone()), known, selection, mut cmds)
             }
-            s.press_control(id, action, known)
+            if s.press_control(id, action, known) is .Some(change) {
+                return s.edit_row(move change, known, selection, cmds.now())
+            }
             s.show(known, selection, cmds.now())
         }
         .Some(.Dropped { id, group, before }) => {

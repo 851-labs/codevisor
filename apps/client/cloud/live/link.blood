@@ -126,7 +126,7 @@ priv fn State.follow(
                                     url: move at, tunnel: .Some(choice.tunnel.clone())
                                 })
                             }
-                            end.post_latest(.Peers(s.peers()), { e => e is .Peers(_) })
+                            end.post_latest(.Peers(s.peers(), s.account.count(s.device)), { e => e is .Peers(_, _) })
                         }
                     }
                     .Refresh | .Expired => refresh = true
@@ -186,7 +186,7 @@ priv fn State.follow(
                     let task = fork { try_local(id, pending, events) }
                     running.push_linear(Trying { dial: d.clone(), task: move task })
                 }
-                end.post_latest(.Peers(s.peers()), { e => e is .Peers(_) })
+                end.post_latest(.Peers(s.peers(), s.account.count(s.device)), { e => e is .Peers(_, _) })
             }
             publish = false
             let delay: Option<u64> = if s.account.session is .SignedIn(_) | .Offline(_) {

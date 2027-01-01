@@ -44,7 +44,14 @@ pub enum MachineUpdate {
     /// Events of a machine are lost. Whoever shows something else than its workspaces asks again.
     Missed { machine: MachineId }
 }
-/// Takes an update in. Gives it back when it is for others.
+/// Times without a server's answer are from just now.
+priv fn latest_first(a: Option<str>, b: Option<str>) -> std.Ordering {
+    match a {
+        .Some(one) => match b { .Some(other) => other.cmp(one), .None => .Greater }
+        .None => if b is .Some(_) { .Less } else { .Equal }
+    }
+}
+/// Takes an update in. What went to the archive last is first there. Gives it back when it is for others.
 pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<MachineUpdate> {
     let relink = !(update is .Sessions { .. })
     match move update {
@@ -63,6 +70,7 @@ pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<Mac
         .Workspaces { machine, workspaces, archived } => {
             s.archived.retain { w => w.machine != machine }
             s.archived.append_move(move archived)
+            s.archived.sort_by({ a, b => latest_first(a.archived_at, b.archived_at) })
             s.workspaces.retain { w => w.machine != machine }
             s.workspaces.append_move(move workspaces)
         }
@@ -78,6 +86,16 @@ priv fn sample(id: str, machine: str) -> Workspace {
 }
 priv fn sample_machine(id: str, reach: Reach) -> Machine {
     Machine { id: MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: reach.clone() }
+}
+test "the archive of all machines begins with what went there last" {
+    let old = Workspace { archived_at: .Some("2027-01-01T10:00:00.000Z"), ..sample("old", "a") }
+    let new = Workspace { archived_at: .Some("2027-01-03T10:00:00.000Z"), ..sample("new", "a") }
+    let between = Workspace { archived_at: .Some("2027-01-02T10:00:00.000Z"), ..sample("between", "b") }
+    let s = Snapshot { archived: [sample("now", "b"), sample("before", "b")] }
+    let _ = s.apply(.Workspaces { machine: MachineId { text: "a" }, workspaces: [], archived: [old, new] })
+    assert [w.id.text.clone() for w in s.archived] == ["now", "before", "new", "old"]
+    let _ = s.apply(.Workspaces { machine: MachineId { text: "b" }, workspaces: [], archived: [between] })
+    assert [w.id.text.clone() for w in s.archived] == ["new", "between", "old"]
 }
 test "an update of one machine leaves the others as they were" {
     let s = Snapshot {

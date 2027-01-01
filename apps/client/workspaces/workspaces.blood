@@ -149,6 +149,8 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
     pub repository: Option<str> = .None
     pub harness: str = ""
     pub main_chat: Option<ChatId> = .None
+    /// When it went to the archive, as the server writes it. The server hasn't said it yet for the last ones.
+    pub archived_at: Option<str> = .None
     pub tabs: Vec<Tab> = []
 }
 /// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.
