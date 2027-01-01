@@ -270,7 +270,6 @@ static PFN_GetDpiForMonitor g_get_dpi_for_monitor = NULL;
 static PFN_RegGetValueW     g_reg_get_value_w = NULL;
 typedef LSTATUS (WINAPI *PFN_RegSetKeyValueW)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPCVOID, DWORD);
 static PFN_RegSetKeyValueW g_reg_set_key_value_w;
-static const WCHAR panel_places[] = L"Software\\Codevisor\\Panels";
 #ifdef UI_WIN_TEST
 static int                  g_test_backdrop_override = -1; // -1 = live probe, 0 = off, 1 = on
 static bool                 g_test_force_no_dcomp = false;
@@ -583,7 +582,8 @@ typedef struct WinShell {
     bool              pending_activate;
     bool              suppress_dpi_suggested;
     bool              is_panel;
-    WCHAR             panel_place[64];
+    WCHAR             place_name[64];
+    int               first_show; // How it shows for the first time, if its place says so.
     bool              is_overlay;
     bool              unified_toolbar;
     bool              no_key;
@@ -1983,6 +1983,7 @@ static void send_touch(WinShell *s, UINT message, Contact contact) {
 #include "menu.inc"
 #include "drop.inc"
 #include "outgoing.inc"
+#include "places.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -2450,6 +2451,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
 
         case WM_DISPLAYCHANGE:
+            keep_panel_in_reach(s);
             (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
             signal_wake(s);
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
@@ -4042,13 +4044,7 @@ uint64_t blood_ui_close(uint64_t host) {
         BORROW_SHELL(s, host);
         if (!s) return 0uLL;
         wrong_thread = ui_win_wrong_owner_thread(s->headless, (uint32_t)s->owner_tid, (uint32_t)GetCurrentThreadId());
-        if (!wrong_thread && s->panel_place[0] && g_reg_set_key_value_w && !IsIconic(s->hwnd)) {
-            RECT rect;
-            if (GetWindowRect(s->hwnd, &rect)) {
-                const POINT origin = { rect.left, rect.top };
-                g_reg_set_key_value_w(HKEY_CURRENT_USER, panel_places, s->panel_place, REG_BINARY, &origin, sizeof origin);
-            }
-        }
+        if (!wrong_thread) keep_place(s);
     }
     if (wrong_thread) {
         // Windowed shells stay owner-thread affine: DestroyWindow, UnregisterHotKey, and STA
@@ -4238,7 +4234,8 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
         }
         if (was_hidden) UpdateWindow(s->hwnd);
     } else {
-        ShowWindow(show_hwnd, IsIconic(show_hwnd) ? SW_RESTORE : SW_SHOW);
+        ShowWindow(show_hwnd, s->first_show ? s->first_show : IsIconic(show_hwnd) ? SW_RESTORE : SW_SHOW);
+        s->first_show = 0;
         if (!win_shell_alive(s)) return 0uLL;
         if (was_hidden) {
             UpdateWindow(s->hwnd);
@@ -6281,29 +6278,4 @@ uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
 uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }
-// A floating panel's content determines its size. Only restore the corner, within a current work area.
-uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name_ptr, uint64_t name_len, const uint8_t *former_ptr, uint64_t former_len) {
-    (void)former_ptr;
-    (void)former_len;
-    BORROW_SHELL(s, host);
-    if (!s || !s->hwnd || !s->is_panel || s->is_overlay || !name_ptr || !name_len || name_len >= ARRAYSIZE(s->panel_place)) return 0;
-    PFN_RegGetValueW read_value = win_reg_get_value_w();
-    if (!read_value) return 0;
-    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)name_ptr, (int)name_len, s->panel_place, ARRAYSIZE(s->panel_place) - 1);
-    s->panel_place[count] = 0;
-    POINT pos;
-    DWORD bytes = sizeof pos;
-    if (!count || read_value(HKEY_CURRENT_USER, panel_places, s->panel_place, RRF_RT_REG_BINARY, NULL, &pos, &bytes) != ERROR_SUCCESS || bytes != sizeof pos) return 0;
-    MONITORINFO info = { .cbSize = sizeof info };
-    RECT r;
-    if (!GetMonitorInfoW(MonitorFromPoint(pos, MONITOR_DEFAULTTONEAREST), &info) || !GetWindowRect(s->hwnd, &r)) return 0;
-    const LONG right = info.rcWork.right - (r.right - r.left);
-    const LONG bottom = info.rcWork.bottom - (r.bottom - r.top);
-    if (pos.x > right) pos.x = right;
-    if (pos.y > bottom) pos.y = bottom;
-    if (pos.x < info.rcWork.left) pos.x = info.rcWork.left;
-    if (pos.y < info.rcWork.top) pos.y = info.rcWork.top;
-    SetWindowPos(s->hwnd, NULL, pos.x, pos.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    return 0;
-}
 uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots_ptr, uint64_t slots_len, const float *geometry_ptr, uint64_t geometry_len) { return 0; }
