@@ -17,6 +17,11 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 ## Verified on Mac
 
+On macOS 26.6.2, a disposable Swift-format profile kept its notification grant through a packaged Blood update. Testing a signed Swift-to-Blood upgrade is still open.
+
+- [x] Launch before the server is ready, then retry when it starts. Typing and ⌘, stayed out of the covered window. After setup, the first keystroke reached New Chat.
+- [x] Allow two recent projects together in Documents. Not Now skipped Downloads and Desktop. The answers survived a server restart.
+
 - [x] Open a Swift-format client database with completed onboarding directly in the workspace, and skip setup again after restarting.
 
 - [x] See the native Mac window buttons on the first launch screen and open New Chat with Get Started on a fresh profile.
@@ -52,8 +57,7 @@ Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise th
 ## Left
 
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
-- [ ] (M) Open the app with a fast or delayed server and see one startup screen until my workspace is ready. Keep typing and shortcuts out of covered windows and keep focus when setup closes. (waits for app-life)
-- [ ] (M) See which projects need the same folder, allow access or choose Not Now, wait for the Mac prompt and keep the answer after restart, including denial. (waits for client-mac)
+- [ ] (M) Wait for a macOS folder prompt and retry after macOS denies access. The development server already had access. (waits for client-mac)
 - [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)
 - [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)

@@ -23,6 +23,11 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [x] Return from System Settings after disabling and enabling alerts. Notifications showed Off and General showed Allowed without a retry.
 - [x] Compare the sound controls with Swift in both themes. The Mac uses circular play icons and a muted empty list.
 - [x] Import two files with the same name. Both notification copies matched after relaunch. Removing one reset only its picker to Glass and removed only its copy.
+- [x] After relaunch on macOS 26.6.2, Chat finished prepared Hero and Action required prepared Ping. Both files matched the selected sounds byte for byte. The second alert opened the approval and answering cleared its badge.
+
+![Separate sounds retained after relaunch](screens/notification-choices.png)
+
+![The approval alert names the same chat](screens/notification-approval.png)
 
 ![A finished chat names its destination](screens/notification-chat.png)
 
@@ -32,7 +37,7 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 - [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry. (waits for client-windows)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test. (waits for client-windows)
-- [ ] (M) Listen to both Mac alerts after relaunch. The sorted pickers, separate saved choices and notification files were checked on a silent remote desktop. (waits for client-mac-2)
+- [ ] (M) Listen to both Mac alerts after relaunch. The Mac used for the file checks had no audio output device. (waits for client-mac-2)
 - [ ] (S) Listen to each imported sound on Windows with an audio output. (waits for client-windows)
 - [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)
 
