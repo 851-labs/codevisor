@@ -12,7 +12,7 @@ pub extern service Native {
     fn report(code: u8) = "cv_report_fault"
 }
 
-@derive(std.Json) struct Packaged { version: str, number: str, system: str }
+@derive(std.Json) struct Packaged { version: str, number: str, system: str, reportingChannel: str = "" }
 
 /// The package identifies the client. A trial can choose its receiver but cannot change that identity.
 pub fn package_build(mut b: Build) needs { Native } {
@@ -27,6 +27,7 @@ pub fn package_build(mut b: Build) needs { Native } {
     b.number = std.num.parse_u64(p.number) ?? return
     b.version = p.version.clone()
     b.system = p.system.clone()
+    if !p.reportingChannel.is_empty() { b.channel = p.reportingChannel.clone() }
 }
 
 pub shareable extern service Symbols {

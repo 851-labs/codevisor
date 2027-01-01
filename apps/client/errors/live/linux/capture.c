@@ -34,6 +34,37 @@ static _Atomic uint64_t steps;
 static _Atomic uint8_t flags;
 static _Atomic uint64_t server;
 static uint64_t build;
+#include <sys/utsname.h>
+extern uint32_t ui_renderer_vendor(void) __attribute__((weak));
+static unsigned graphics;
+static uint64_t kernel;
+static uint64_t kernel_version(void) {
+    struct utsname system;
+    if (uname(&system)) return 0;
+    const char *p = system.release;
+    uint64_t version = 0;
+    for (int i = 0; i < 3; i++) {
+        if (i && *p++ != '.') return 0;
+        if (*p < '0' || *p > '9') return 0;
+        unsigned n = 0;
+        while (*p >= '0' && *p <= '9') {
+            n = n * 10 + (*p++ - '0');
+            if (n >= 1000000) return 0;
+        }
+        version = version * 1000000 + n;
+    }
+    return version + 1;
+}
+static unsigned adapter(void) {
+    switch (ui_renderer_vendor ? ui_renderer_vendor() : 0) {
+        case 0x1002: return 1;
+        case 0x8086: return 2;
+        case 0x10de: return 3;
+        case UINT32_MAX: return 4;
+        default: return 0;
+    }
+}
+#define CV_LINUX_CONTEXT
 #include "record.h"
 #include "traps.h"
 #include "unwind.h"
@@ -171,6 +202,8 @@ int cv_report_start(const unsigned char *path, size_t length, uint64_t number) {
     int fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return 0;
     build = number;
+    kernel = kernel_version();
+    graphics = adapter();
     prepare_unwind();
     if (fd > 2) start_observer(fd);
     atomic_store(&pending, fd);

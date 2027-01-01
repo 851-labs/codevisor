@@ -22,6 +22,12 @@ static size_t encode(char record[1024], unsigned kind, uint64_t build, uint64_t 
     decimal(&p, flags);
     put(&p, ",\"server\":");
     decimal(&p, server);
+#ifdef CV_LINUX_CONTEXT
+    put(&p, ",\"kernel\":");
+    decimal(&p, kernel);
+    put(&p, ",\"adapter\":");
+    decimal(&p, graphics);
+#endif
     put(&p, ",\"steps\":[");
     int count = 0;
     for (int shift = 56; shift >= 0; shift -= 8) {

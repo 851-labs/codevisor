@@ -2,6 +2,8 @@ namespace client.errors.live
 
 /// The values in a pending file are untrusted. Only numbers and closed vocabularies survive decoding.
 @derive(std.Json) struct Record {
+    kernel: u64 = 0
+    adapter: u8 = 0
     server: u64 = 0
     flags: u8 = 0
     kind: u8
@@ -80,6 +82,10 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     if !["AMD", "Intel", "NVIDIA", "Apple", "Software", "Unknown"].any({ name => name == b.graphics }) { return .None }
     if r.steps.len() > 8 || r.frames.len() > 64 { return .None }
     if r.server > 1000000000000000000 || r.flags > 63 { return .None }
+    if r.kernel > 1000000000000000000 || r.adapter > 4 { return .None }
+    let vendors: [str; 5] = ["Unknown", "AMD", "Intel", "NVIDIA", "Software"]
+    let revision = if r.kernel == 0 { b.revision.clone() } else { server_name(r.kernel) }
+    let graphics = if r.kernel == 0 { b.graphics.clone() } else { vendors[r.adapter.to_u64()].clone() }
     let names: [str; 6] = ["connectedAgents", "developerMode", "feed", "iosDistribution", "sentryIntegrationPlugin", "voice"]
     let enabled: Vec<str> = []
     for i in 0..6 {
@@ -107,8 +113,8 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     event.push("\"feature_flags\":\"${std.text.join(enabled, ",")}\"")
     for flag in enabled { event.push(",\"flag_$flag\":\"true\"") }
     event.push("},")
-    event.push("\"contexts\":{\"os\":{\"name\":\"${b.system}\",\"version\":\"${b.revision}\"},")
-    event.push("\"gpu\":{\"name\":\"${b.graphics}\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
+    event.push("\"contexts\":{\"os\":{\"name\":\"${b.system}\",\"version\":\"$revision\"},")
+    event.push("\"gpu\":{\"name\":\"$graphics\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
     event.push("\"exception\":{\"values\":[{\"type\":\"$kind\",\"stacktrace\":{\"frames\":[${std.text.join(frames, ",")}]}}]}}")
     .Some("$head$event")
 }
