@@ -849,3 +849,26 @@ test "canceling project selection returns typing to the same draft" {
     }
     assert d.page.state.title() == "Check search"
 }
+
+test "a covered file and review make no requests until their tab is selected" {
+    let space = client.samples.snapshot().workspaces[0].clone()
+    space.tabs = [
+        client.workspaces.Tab { id: client.workspaces.TabId { text: "blank" }, title: "Blank", content: .Empty }
+        client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "file" }, title: "Readme", content: .File { path: "README.md" }
+        }
+        client.workspaces.Tab { id: client.workspaces.TabId { text: "diff" }, title: "Changes", content: .Changes }
+    ]
+    let page = client.pages.State.new(space)
+    let cmds = ui.Cmds.new<client.pages.Msg>()
+    provide { client.samples.Everything } {
+        assert page.ask(space).is_empty()
+        let _ = page.run(.NextTab, mut cmds)
+        assert page.ask(space, false).is_empty()
+        let work = page.ask(space)
+        assert work.len() == 1 && work[0] is .Content { tab, .. } && tab == "file"
+        let _ = page.run(.NextTab, mut cmds)
+        let changes = page.ask(space)
+        assert changes.len() == 1 && changes[0] is .Content { tab, .. } && tab == "diff"
+    }
+}
