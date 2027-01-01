@@ -9,7 +9,7 @@ import { parseArgs, promisify } from "node:util"
 import { delay, waitForExit } from "../../packages/devtools/src/child-processes.ts"
 import { developmentLayout } from "../../packages/devtools/src/dev-layout.ts"
 import { tours } from "./scenes.mjs"
-import { serveMachine } from "./server.mjs"
+import { interruptSessions, serveMachine } from "./server.mjs"
 import { openStage } from "./stage.mjs"
 import { appVersion, latestAppVersion, machines } from "./world.mjs"
 
@@ -113,6 +113,8 @@ async function takeTour(name, appearance) {
 async function take(app, servers, world, steps) {
   for (const step of steps) {
     if (step[0] === "cut") await cutOff(step[1], servers, world)
+    else if (step[0] === "interrupt")
+      interruptSessions(world.find((machine) => machine.deviceId === step[1]))
     else if (step[0] === "await") {
       const deadline = Date.now() + visibleTimeoutMilliseconds
       while (!(await stage.tree(app.pid)).includes(step[1])) {

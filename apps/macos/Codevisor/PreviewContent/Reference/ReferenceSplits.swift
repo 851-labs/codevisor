@@ -26,15 +26,6 @@
       func leaf(_ pane: PaneDescriptorState) -> SplitNode {
         .leaf(PaneGroupState(panes: [pane], selectedPaneId: pane.id))
       }
-      if kind == "removed" {
-        var missing = chat
-        missing.chatSessionId = UUID()
-        let tab = WorkspaceTab(root: leaf(missing))
-        workspace.centerTabs = [tab]
-        workspace.selectedCenterTabId = tab.id
-        repository.save(workspace)
-        return
-      }
       let right: SplitNode =
         kind == "three"
         ? .split(

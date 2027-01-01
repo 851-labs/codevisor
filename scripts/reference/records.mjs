@@ -137,6 +137,8 @@ const chatPaneRecord = (chat) => ({
 
 const tabFields = (tab, chat) => {
   switch (tab.kind) {
+    case "chat":
+      return { title: "Removed chat", resourceKind: "session", resourceId: demoId(9999) }
     case "terminal":
       return { title: "Terminal", resourceKind: "terminal", resourceId: `${chat.id}-terminal` }
     case "browser":
@@ -172,6 +174,8 @@ export const chatsOn = (machine) =>
             return { ...chat, backgroundTasks: [indexTask] }
           if (machine.family && chat.title === "Chart token spend per model")
             return { ...chat, relationship: fork }
+          if (machine.recovery === "removed" && chat.title === "Add skin tones to the picker")
+            return { ...chat, tabs: [{ kind: "chat" }] }
           if (machine.recovery && chat.title === "Add skin tones to the picker")
             return { ...chat, state: "idle", recovery: machine.recovery }
           if (machine.panes && chat.title === "Add skin tones to the picker")

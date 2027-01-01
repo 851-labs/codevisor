@@ -21,7 +21,7 @@ import {
   workspaceGit
 } from "./records.mjs"
 import { settingsRoutes, syncedSettings } from "./settings.mjs"
-import { newSandbox, sandboxLog } from "./setup.mjs"
+import { githubAnswer, newSandbox, sandboxLog } from "./setup.mjs"
 import { detailsOf, transcriptOf } from "./transcripts.mjs"
 import { account, ago, appVersion, latestAppVersion, projects } from "./world.mjs"
 
@@ -170,6 +170,10 @@ const answer = async (machine, url, request) => {
       '<!doctype html><meta name="color-scheme" content="light dark"><title>Emoji picker</title><main style="font:20px system-ui;max-width:540px;margin:15% auto"><h1>Emoji picker</h1><p>Find a symbol by name.</p><p>👋 🖐 ✋ 👍 👏</p></main>',
       { headers: { "content-type": "text/html; charset=utf-8" } }
     )
+  if (machine.github) {
+    const auth = githubAnswer(path)
+    if (auth) return auth
+  }
   const pane = inspectionAnswer(machine, url) ?? paneAnswer(url)
   if (pane !== undefined) return pane
   if (machine.sandbox && path === "/v1/sandboxes") {
@@ -275,13 +279,22 @@ function sendSetup(socket) {
   }
 }
 
+export const interruptSessions = (machine) => {
+  machine.interrupted = true
+  for (const socket of machine.sessionSockets ?? []) socket.close()
+}
+
 const sockets = {
   open(socket) {
     if (socket.data.terminal) socket.send(JSON.stringify(terminalReplay))
     if (!socket.data.isEventStream) return
     if (socket.data.sessionId && socket.data.machine.recovery === "reconnecting") {
-      socket.close()
-      return
+      if (socket.data.machine.interrupted) {
+        socket.close()
+        return
+      }
+      const sessions = (socket.data.machine.sessionSockets ??= new Set())
+      sessions.add(socket)
     }
     if (socket.data.sessionId && socket.data.machine.recovery === "syncing") {
       socket.send(
@@ -304,6 +317,7 @@ const sockets = {
   },
   message() {},
   close(socket) {
+    socket.data.machine.sessionSockets?.delete(socket)
     socket.data.machine.listeners?.delete(socket)
     clearInterval(socket.data.timer)
   }
@@ -330,7 +344,8 @@ export const serveMachine = (machine, missingLog) =>
       }
 
       if (machine.recovery === "older" && url.searchParams.get("before") === "previous") {
-        await Bun.sleep(30000)
+        server.timeout(request, 60)
+        await new Promise((resolve) => setTimeout(resolve, 45000).unref())
         return Response.json({
           items: [],
           hasMore: false,

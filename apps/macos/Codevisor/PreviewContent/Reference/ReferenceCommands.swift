@@ -36,10 +36,8 @@
       return nil
     }
 
-    private func run(_ command: String) {
-      let words = command.split(separator: " ", maxSplits: 1).map(String.init)
-      let value = words.count > 1 ? words[1] : ""
-      switch words.first {
+    private func transcript(_ command: String, value: String) {
+      switch command {
       case "find":
         guard let model = visibleView(VirtualizedTranscriptScrollView.self)?.find.model else { return }
         model.present()
@@ -54,6 +52,25 @@
         let focused = NSApp.windows.filter(\.isVisible).compactMap { $0.firstResponder as? SubmittingTextView }.first
         guard let composer = focused ?? visibleView(SubmittingTextView.self) else { return }
         composer.replaceAsUndoableEdit(NSRange(location: 0, length: composer.string.utf16.count), with: value)
+      default: break
+      }
+    }
+
+    private func run(_ command: String) {
+      let words = command.split(separator: " ", maxSplits: 1).map(String.init)
+      let value = words.count > 1 ? words[1] : ""
+      switch words.first {
+      case "find", "older", "draft": transcript(words[0], value: value)
+      case "prompt": ReferenceSheetState.shared.prompt = ReferencePrompt(rawValue: value)
+      case "palette":
+        let root = RootSidebarActions(newChat: {}, newBot: {}, editBot: { _ in })
+        let catalog = CommandPaletteCatalog(root: root, openSettings: {})
+        ReferenceSheetState.shared.palette.toggle(catalog.sections, in: nil)
+      case "mention": environment.feed.draft().text = "@"
+      case "post":
+        if let thread = environment.feed.threads.first(where: { $0.root.media.count == 2 }) {
+          environment.feed.openThread = FeedThreadTarget(thread)
+        }
       case "split": ReferenceSplits.prepare(value, in: environment)
       case "computeruse": ReferenceSheetState.shared.computerUse = true
       case "boteditor":

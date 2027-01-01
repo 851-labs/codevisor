@@ -39,11 +39,15 @@
           ReferenceSimulator(machine: machine)
         } else if let device = ReferenceRun.current?.device, device.hasPrefix("viewer") {
           ReferenceViewer(details: device == "viewer-details")
+        } else if let device = ReferenceRun.current?.device, device.hasPrefix("launch-") {
+          ReferenceLaunch(stage: device)
         } else {
           RootView()
         }
       }
       .frame(minWidth: 480, minHeight: 600)
+      .overlay { CommandPaletteOverlay(palette: sheets.palette, store: nil) }
+      .sheet(item: $sheets.prompt) { prompt in prompt.body(in: environment) }
       .sheet(isPresented: $sheets.showNewProject) {
         NewProjectSheet(serverId: "cloud:mac-studio") { _ in }
       }

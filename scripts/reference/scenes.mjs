@@ -1,6 +1,7 @@
 import { chatScenes, doneChat, open } from "./chat-scenes.mjs"
 import { readUntil } from "./feed.mjs"
 import { simulatorTours } from "./panes.mjs"
+import { launchTours } from "./setup.mjs"
 import { machines } from "./world.mjs"
 
 const prefer = (key, value) => ["say", `prefer ${key} ${JSON.stringify(value)}`]
@@ -83,6 +84,8 @@ const worktreeTour = (mode) => ({
 
 export const tours = {
   ...chatScenes,
+  ...launchTours,
+  "command-palette": { shots: { "command-palette": [["say", "palette"]] } },
   chats: {
     preferences: { "workspace.inspectorPresented": true },
     shots: {
@@ -354,6 +357,26 @@ export const tours = {
       "sidebar-feed": [],
       feed: [["press", "Feed"]],
       "feed-thread": [["press", "Show 2 more replies"]]
+    }
+  },
+  "feed-details": {
+    preferences: feedPreferences,
+    independent: true,
+    shots: {
+      "feed-post": [
+        ["press", "Feed"],
+        ["await", "New Post"],
+        ["say", "post"]
+      ],
+      "feed-mentions": [
+        ["press", "Feed"],
+        ["say", "mention"],
+        ["press", "New Post"]
+      ],
+      "feed-compose": [
+        ["press", "Feed"],
+        ["press", "New Post"]
+      ]
     }
   },
   "empty-feed": {
