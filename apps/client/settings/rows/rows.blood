@@ -12,6 +12,9 @@ pub struct Page<M> {
     /// Over the sections: what is true for all of them, such as that a machine doesn’t answer.
     pub notices: Vec<Notice<M>> = []
     pub body: Body<M>
+    pub row_height: Option<f32> = .None
+    /// An action next to the title for adding to this list.
+    pub add: Option<Button<M>> = .None
 }
 pub enum Body<M> {
     Sections(Vec<Section<M>>)
@@ -127,6 +130,7 @@ pub struct Button<M> {
     pub title: str, pub msg: M, pub kind: ButtonKind = .Plain
     /// Only this is drawn, and the title is what a screen reader and the tooltip say.
     pub icon: Option<client.icons.Icon> = .None
+    pub opens_menu: bool = false
     pub is_enabled: bool = true
 }
 pub fn Button.new<M>(title: str, move msg: M) -> Button<M> { Button { title: title.clone(), msg } }

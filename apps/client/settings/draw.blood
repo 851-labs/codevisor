@@ -80,6 +80,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
                 let room = ui.Size { w, h: std.num.max(size.h - kit.TOOLBAR_HEIGHT - PAGE_TOP - PAGE_BOTTOM, 1.0) }
                 let look = p
                 if s.place is .Projects { look.metrics.form_row_height += kit.SPACE_XXS }
+                if s.page.row_height is .Some(height) { look.metrics.form_row_height = height }
                 if s.place.in_list() is .Sandboxes { look.metrics.form_row_height = 37.0 }
                 if s.sandbox is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
                 else { s.form.draw(s.page, room, look, mut v) }
@@ -120,6 +121,18 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             let name = "Add Project"
             kit.toolbar_button(mut v, "add", name, client.icons.Icon.Add.symbol(), kit.ControlState {}, p, move add)
             kit.tooltip(mut v, "add", s.tooltips, name) { move m => .Tooltip(move m) }
+        }
+        if s.page.add is .Some(add) {
+            v.stack("add", ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
+                let action = kit.ToolbarAction {
+                    label: add.title.clone(), symbol: client.icons.Icon.Add.symbol(), is_enabled: add.is_enabled
+                    opens_menu: add.opens_menu, hides_menu_arrow: true
+                }
+                kit.toolbar_group(mut v, "button", "Library", [move action], kit.ToolbarGroup { w: h }, p) { _ =>
+                    .Form(.Send(add.msg.clone(), .Press))
+                }
+                kit.group_tooltips(mut v, "button", s.tooltips, [add.title.clone()]) { move m => .Tooltip(move m) }
+            }
         }
         v.stack("close", ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
             let name = kit.tooltip_text("Close Settings", kit.key_symbols("escape"))

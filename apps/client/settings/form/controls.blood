@@ -120,7 +120,8 @@ fn State.draw_button<M: std.Clone + std.Storable>(
         kit.button(mut v, key, b.title, kit.Button { role, state }, p, move send)
         return
     }
-    kit.icon_button(mut v, key, b.title, icon.symbol(), kit.IconButton { role: .Ghost, state }, p, move send)
+    let look = kit.IconButton { role: .Ghost, opens_menu: b.opens_menu, state }
+    kit.icon_button(mut v, key, b.title, icon.symbol(), look, p, move send)
     kit.tooltip(mut v, key, s.tooltips, b.title) { move m => .Tooltip(move m) }
 }
 /// A few words, no wider than `w`.

@@ -66,8 +66,9 @@ pub fn Page.row<M>(p: Page<M>, id: str) -> Option<view Row<M>> {
 
 /// The same page for the owner of the one that made it, whose messages are its own in `wrap`.
 pub fn Page.map<A, B>(move p: Page<A>, wrap: (move A) -> B) -> Page<B> {
-    let Page { notices, body } = move p
+    let Page { notices, body, add, row_height } = move p
     Page {
+        row_height, add: map_optional_button(move add, wrap)
         notices: [map_notice(move n, wrap) for n in move notices]
         body: match move body {
             .Sections(all) => .Sections([map_section(move s, wrap) for s in move all])
@@ -87,8 +88,8 @@ priv fn map_optional_button<A, B>(move b: Option<Button<A>>, wrap: (move A) -> B
     match move b { .Some(b) => .Some(map_button(move b, wrap)), .None => .None }
 }
 priv fn map_button<A, B>(move b: Button<A>, wrap: (move A) -> B) -> Button<B> {
-    let Button { title, msg, kind, icon, is_enabled } = move b
-    Button { title, msg: wrap(move msg), kind, icon, is_enabled }
+    let Button { title, msg, kind, icon, opens_menu, is_enabled } = move b
+    Button { title, msg: wrap(move msg), kind, icon, opens_menu, is_enabled }
 }
 priv fn map_section<A, B>(move s: Section<A>, wrap: (move A) -> B) -> Section<B> {
     let Section { title, rows, scope, note, buttons, off_reason } = move s

@@ -43,3 +43,25 @@ test "a rejected edit keeps the draft and a stale answer cannot replace it" {
     s.on(.Cancel)
     assert s.load is .Queued(_)
 }
+
+test "the Skills list keeps descriptions searchable and addresses actions by directory" {
+    let s = Skills.new()
+    s.items = [
+        api.Skill { name: "Review", directory_name: "review-copy", path: "", description: .Some("Check labels") }
+    ]
+    let list = skill_section(s)
+    assert list.title.is_empty() && list.buttons.is_empty()
+    assert list.rows.len() == 1
+    let entry = list.rows[0]
+    assert entry.title == "Review" && entry.detail.is_empty() && entry.words == "Check labels"
+    assert entry.symbol == client.icons.Icon.SkillBook.symbol()
+    let .Buttons { buttons, .. } = entry.control else { assert false; return }
+    assert buttons.len() == 1 && buttons[0].opens_menu
+    assert buttons[0].msg is .Skill(.Actions("review-copy"))
+}
+
+test "an empty Skills list has a single message and no row actions" {
+    let list = skill_section(Skills.new())
+    assert list.rows.len() == 1 && list.rows[0].title == "No skills yet."
+    assert list.rows[0].control is .Buttons { buttons, .. } && buttons.is_empty()
+}
