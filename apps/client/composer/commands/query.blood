@@ -32,7 +32,10 @@ enum SessionStart { New, Sent, Existing }
 pub fn State.sent(mut s: State) {
     if s.session is .New { s.session = .Sent }
 }
+@derive(Copy, Eq) pub enum Location { IdleMain, Other }
+enum Fork { Idle, Pending, Waiting(core.RequestId), Failed(str) }
 enum Action {
+    Fork
     Goal
     Compact
     Insert(str)

@@ -10,6 +10,8 @@ pub struct State {
     priv suggestions: Suggestions = .Closed
     priv previous_effort: Map<str, str> = Map.new()
     priv skills: Skills = .Unknown
+    priv fork: Fork = .Idle
+    priv location: Location = .Other
     priv session: SessionStart = .New
     priv editor: ui.TextArea = ui.TextArea {}
     priv host: UploadHost = .Detached
@@ -29,6 +31,7 @@ pub struct State {
 }
 @derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
 pub enum Msg {
+    Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
@@ -52,6 +55,13 @@ pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Located(place) => {
+            s.location = place
+            if place == .Other && s.fork is .Pending { s.fork = .Failed("Wait for the chat to finish") }
+            s.find_suggestions()
+        }
+        .ForkStarted(id) => s.fork = .Waiting(id)
+        .CloseFailure => if s.fork is .Failed(_) { s.fork = .Idle }
         .Goal(msg) => s.goal_msg(msg, availability, mut cmds)
         .AskedGoal(id) => if s.goal is .Pending(change) { s.goal = .Saving(id, change.clone()) }
         .Suggest(action) => return s.suggest(move action, availability, mut cmds)

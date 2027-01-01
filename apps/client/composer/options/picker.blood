@@ -14,9 +14,17 @@ enum Picker {
 }
 struct Pick { option: client.models.OptionId, previous: str, value: str }
 
-pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) -> Option<Msg> needs {
+pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
+    main: Option<client.workspaces.ChatId>, a: Availability
+) -> Option<Msg> needs {
     client.models.Models
 } {
+    let side = main is .Some(id) && id != chat
+    let place: Location = if !side && a == .Ready { .IdleMain } else { .Other }
+    if place != s.location { return .Some(.Located(place)) }
+    if s.fork is .Pending {
+        return .Some(.ForkStarted(client.models.Models.ask(machine, .Fork(machine.clone(), chat.clone()))))
+    }
     if s.goal is .Pending(change) {
         let request = client.models.Request.Goal(chat.text.clone(), change.action.clone())
         return .Some(.AskedGoal(client.models.Models.ask(machine, request)))
@@ -36,6 +44,7 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
     .Some(.Asked(client.models.Models.ask(machine, request)))
 }
 pub fn State.accepts(s: State, e: client.models.Event) -> bool {
+    if s.fork is .Waiting(id) && id == e.id { return true }
     if s.goal is .Saving(id, _) && e.id == id { return true }
     if s.skills is .Fetching(id) && e.id == id { return true }
     match s.picker {
@@ -78,6 +87,9 @@ fn State.hear(mut s: State, move e: client.models.Event) {
         return
     }
     match move e.answer {
+        .Forked(_, _, reply) => s.fork = match move reply {
+            .Ok(_) => .Idle, .Err(why) => .Failed(why.message())
+        }
         .Goal(_) | .Skills(_) => {}
         .Session(.Ok(session)) => {
             if session.agent_session_id is .Some(id) && !id.is_empty() { s.session = .Existing }

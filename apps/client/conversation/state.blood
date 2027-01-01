@@ -121,11 +121,11 @@ fn State.refused_prompt(s: State) -> Option<str> {
     .None
 }
 
-pub fn State.ask_models(s: State, machine: client.workspaces.MachineId, shows: bool) -> Option<Msg> needs {
+pub fn State.ask_models(s: State, space: client.workspaces.Workspace, shows: bool) -> Option<Msg> needs {
     client.models.Models
 } {
     if !shows || !(s.stage is .Open) { return .None }
-    let m = s.composer.ask(machine, s.chat) ?? return .None
+    let m = s.composer.ask(space.machine, s.chat, space.main_chat, s.availability()) ?? return .None
     .Some(.Composer(move m))
 }
 pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.composer.accepts(e) }
