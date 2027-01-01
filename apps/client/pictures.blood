@@ -78,11 +78,34 @@ fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { Argume
     let pages: dev_tools.pictures.Pages = if names.is_empty() { .Every } else { .Named }
     a.window.tools.pictures = dev_tools.pictures.PictureCheck.new("client", pages, approve)
 }
+/// How far the picture is that comes next.
+enum NextPicture {
+    Ready
+    /// Its steps come one after the other, and the next one after so many turns.
+    Stepping { name: str, turns: u64 }
+}
+/// Made-up answers to a step are there before the next one.
+priv const TURNS_A_STEP: u64 = 4
+fn App.next_step(mut a: App, mut w: ui.Scene<window.Msg>) {
+    let .Stepping { name, turns } = a.next else { return }
+    if turns > 0 {
+        a.next = .Stepping { name: name.clone(), turns: turns - 1 }
+        return
+    }
+    if a.first.is_empty() {
+        a.window.tools.take_picture(name, ui.key("window"))
+        a.next = .Ready
+        return
+    }
+    let step = a.first.remove(0) catch { std.NotFound {} => return }
+    a.next = .Stepping { name: name.clone(), turns: TURNS_A_STEP }
+    a.send(mut w, move step)
+}
 /// Goes on to the next picture when one is taken. False after the last.
 fn App.next_picture(
     mut a: App, sh: ui.Window, mut w: ui.Scene<window.Msg>
 ) -> bool needs { ui.WindowHost, ui.ProbeHost } {
-    if !a.window.tools.is_picture_done() { return true }
+    if a.next is .Stepping { .. } || !a.window.tools.is_picture_done() { return true }
     let (picture, look) = a.pictures.pop() ?? return false
     // With nothing drawn, the focus and all motion of the last one are gone. So its place in the row doesn't matter.
     ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }, on)
@@ -93,6 +116,6 @@ fn App.next_picture(
     // They come with the next turn, when the window has its size.
     a.first = [.SetAppearance(look)]
     for m in move picture.steps() { a.first.push(move m) }
-    a.window.tools.take_picture("${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", ui.key("window"))
+    a.next = .Stepping { name: "${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", turns: 0 }
     true
 }

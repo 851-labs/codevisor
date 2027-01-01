@@ -13,8 +13,12 @@ fn Known.add_accounts(k: Known, id: str, mut out: Vec<client.settings.rows.Secti
         if k.harnesses.sign_in_of(m.id, id) is .Some(run) {
             out.push(sign_in_section(run, one, m, "Sign in to ${one.name}$place"))
         }
-        let accounts = k.accounts(one, m, "Accounts$place")
-        out.push(if is_shared { accounts.counts_for(.Account) } else { move accounts })
+        // With one account and nobody in it, the row of the machine has its button already.
+        let has_more = one.accounts.len() > 1 || one.accounts.any({ a => !(a.sign_in is .SignedOut | .Expired) })
+        if has_more {
+            let accounts = k.accounts(one, m, "Accounts$place")
+            out.push(if is_shared { accounts.counts_for(.Account) } else { move accounts })
+        }
         if is_shared { return }
     }
 }

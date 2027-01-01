@@ -75,6 +75,7 @@ struct App {
     source: Source
     first: Vec<window.Msg> = []
     pictures: Vec<(Picture, ui.Appearance)> = []
+    next: NextPicture = .Ready
 }
 
 priv fn windows(a: App, mut sh: ui.app.Shell<window.WindowId, window.Msg>) { window.windows(a.window, mut sh) }
@@ -92,8 +93,10 @@ priv fn App.run_turn(
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
-    let first = std.mem.take(mut a.first)
-    for m in move first { a.send(mut w, move m) }
+    if a.window.tools.pictures.is_on { a.next_step(mut w) } else {
+        let first = std.mem.take(mut a.first)
+        for m in move first { a.send(mut w, move m) }
+    }
     let news = a.window.take_news()
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
