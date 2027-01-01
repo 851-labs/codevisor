@@ -1,7 +1,7 @@
 namespace server.muse
 
 pub fn State.hear(mut state: State, method: str, event: server.values.Value) -> Option<Aside> needs { server.harness.EmitHost } {
-    if event.owned("sessionId") is .Some(session) && state.key != "" && session != state.key { return .None }
+    if event.owned("sessionId") is .Some(session) && state.attachment.key() is .Some(key) && key != "" && session != key { return .None }
     if edge_of(method) is .Some(edge) {
         state.hear_item(event, edge)
         return .None
@@ -22,8 +22,7 @@ pub fn State.hear(mut state: State, method: str, event: server.values.Value) -> 
         "session/modelChanged" => state.hear_model(event.filled("modelId")),
         "session/reasoningEffortChanged" => state.hear_effort(event.filled("reasoningEffort")),
         "skill/changed" => {
-            state.skill_changes += 1
-            return .Some(.ListSkills { change: state.skill_changes })
+            return .Some(.ListSkills { change: state.attachment.changed() })
         },
         "approval/resolved" => state.settled_elsewhere(event.owned("approvalId")),
         "userInput/settled" => state.settled_elsewhere(event.owned("userInputId")),

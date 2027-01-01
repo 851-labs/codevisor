@@ -1,12 +1,9 @@
 namespace server.muse
 
 pub linear struct State {
-    pub key: str,
-    pub is_attached: bool,
+    attachment: Attachment,
     pub emitter: server.harness.Emitter,
     pub choices: Choices,
-    pub skills: Option<server.values.Value>,
-    pub skill_changes: u64,
     pub turn: Option<Turn>,
     pub questions: Vec<HeldQuestion>,
     pub mapper: Mapper,
@@ -32,24 +29,21 @@ pub linear struct Turn {
     source: Initiator,
 }
 
-pub fn State.new(key: str, emitter: server.harness.Emitter, move errands: std.sync.Sink<Errand>) -> State {
+pub fn State.new(key: Option<str>, emitter: server.harness.Emitter, move errands: std.sync.Sink<Errand>) -> State {
     State {
-        key: key.clone(),
-        is_attached: false,
+        attachment: .Preparing { key: key.clone(), change: 0 },
         emitter: emitter.share(),
         choices: Choices {},
-        skills: .None,
-        skill_changes: 0,
         turn: .None,
         questions: [],
-        mapper: Mapper.new(key),
+        mapper: Mapper.new(key ?? ""),
         children: [],
         errands: move errands,
     }
 }
 
 pub fn State.release(move state: State) {
-    let State { key, is_attached, emitter, choices, skills, skill_changes, turn, questions, mapper, children, errands } = move state
+    let State { attachment, emitter, choices, turn, questions, mapper, children, errands } = move state
     server.harness.Emitter.release(move emitter)
     std.sync.Sink.release(move errands)
     release_turn(move turn)
