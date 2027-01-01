@@ -1,0 +1,59 @@
+#!/bin/sh
+# Installs what `./b package` made on a fresh system and looks at it there: every library is found, a window opens, and
+# the pictures are those that we approved. It is for a container that gives root and has nothing on it yet:
+#
+#   docker run --rm -v "$PWD:/repo:ro" fedora:latest sh /repo/packages/blood/scripts/linux/try-package.sh
+#
+# With TRY_KEEP it leaves what it saw in that folder.
+set -eu
+repo=$(cd "$(dirname "$0")/../../../.." && pwd)
+packages=$repo/build/packages
+echo "On $(. /etc/os-release && echo "$PRETTY_NAME")"
+# With a graphics driver without a GPU, and a screen that nobody sees.
+if command -v apt-get >/dev/null; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -qq update
+    apt-get -qq install -y --no-install-recommends "$packages"/*.deb mesa-vulkan-drivers xvfb >/dev/null
+elif command -v dnf >/dev/null; then
+    dnf -qy install --setopt=install_weak_deps=False "$packages"/*.rpm mesa-vulkan-drivers xorg-x11-server-Xvfb >/dev/null
+elif command -v zypper >/dev/null; then
+    zypper -qn refresh >/dev/null
+    zypper -qn --no-gpg-checks install --no-recommends "$packages"/*.rpm libvulkan_lvp xorg-x11-server-Xvfb >/dev/null
+elif command -v pacman >/dev/null; then
+    pacman -Syu --noconfirm --noprogressbar >/dev/null
+    pacman -U --noconfirm --noprogressbar "$packages"/*.pkg.tar.zst >/dev/null
+    pacman -S --noconfirm --noprogressbar vulkan-swrast xorg-server-xvfb >/dev/null
+else
+    echo "try-package: no package manager that we have a package for" >&2
+    exit 2
+fi
+app=/usr/lib/codevisor/codevisor-app
+if ldd "$app" | grep "not found"; then exit 1; fi
+
+work=$(mktemp -d)
+cd "$work"
+export HOME="$work" XDG_RUNTIME_DIR="$work" UI_GPU=software
+Xvfb :57 -screen 0 1400x900x24 >/dev/null 2>&1 &
+screen=$!
+leave() {
+    kill $screen
+    if [ -n "${TRY_KEEP:-}" ] && [ -d "$work/build" ]; then
+        chmod -R a+rX "$work/build"
+        cp -r "$work/build/." "$TRY_KEEP/"
+    fi
+    rm -rf "$work"
+}
+trap leave EXIT
+tries=0
+until [ -S /tmp/.X11-unix/X57 ]; do
+    tries=$((tries + 1))
+    if [ $tries = 100 ]; then echo "try-package: Xvfb didn't start" >&2; exit 1; fi
+    sleep 0.1
+done
+DISPLAY=:57 timeout 60 codevisor-app --shot window
+if [ ! -s build/shots/window.png ]; then echo "try-package: the window wasn't captured" >&2; exit 1; fi
+
+ln -s "$repo/apps" apps
+. "$repo/packages/blood/scripts/linux/fonts.sh"
+fonts_from "$packages/fonts"
+"$app" --pictures

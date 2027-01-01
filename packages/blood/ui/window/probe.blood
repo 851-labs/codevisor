@@ -36,7 +36,7 @@ pub extern service ProbeHost {
     /// Whether pictures may come after their frame in a window without a screen, as they do in any other. Such a
     /// window waits for them otherwise. Say it before the window opens.
     fn late_pictures(on: u64) = "blood_ui_late_pictures"
-    /// The number that `screencapture -l` takes.
+    /// The number that `screencapture -l` takes, 0 on a system that has no such command.
     fn window_number(host: u64) -> u64 = "blood_ui_window_number"
     fn refresh_hz(host: u64) -> u64 = "blood_ui_refresh_hz"
     /// The room inside the window now, in points: its width times 2^32 and its height.

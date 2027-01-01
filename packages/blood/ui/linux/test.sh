@@ -10,11 +10,11 @@ wgpu=$(find "${BLOOD_PKG_CACHE:-$BLOOD_CACHE_DIR}" -type d -name "$sum" -prune 2
 if [ -z "$wgpu" ]; then echo "desktop: wgpu is not here yet. Run ./b check first." >&2; exit 2; fi
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-clang=${CLANG:-$(command -v clang || command -v clang-20 || command -v clang-19 || command -v clang-18 || echo cc)}
+clang=${CLANG:-$BLOOD_CC}
 # The files and the libraries are those of ../package.blood.
 files=$(sed -n '/linux: Link/,/^        }/p' "$here/../package.blood" | grep -o '"[a-z]*/[a-z_0-9]*\.c"' | tr -d '"' | sed "s#^#$here/../#")
 libraries=$(sed -n '/linux: Link/,/^        }/p' "$here/../package.blood" | grep ' libs:' | grep -o '"[^"]*"' | tr -d '"' | sed 's/^wgpu_static$/:libwgpu_native.a/; s/^/-l/')
-flags="-std=c23 -O1 -g -Wall -Wextra -Werror ${CFLAGS:-} -I$here/compat -I$here/.. -I$wgpu/include -I/usr/include/freetype2 -I/usr/include/harfbuzz -I/usr/include/dbus-1.0"
+flags="-std=c23 -O1 -g -Wall -Wextra -Werror ${CFLAGS:-} -I$here/.. -I$wgpu/include"
 # shellcheck disable=SC2086
 (cd "$folder" && "$clang" $flags -c $files)
 for test in desktop ibus a11y; do

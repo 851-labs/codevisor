@@ -1,0 +1,23 @@
+{
+  "freetype": {
+    "version": "2.15.0",
+    "places": [
+      "https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz",
+      "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz"
+    ],
+    "sha256": "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"
+  },
+  "harfbuzz": {
+    "version": "15.2.0",
+    "places": ["https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"],
+    "sha256": "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
+  },
+  "emoji": {
+    "version": "v2.047",
+    "places": [
+      "https://github.com/googlefonts/noto-emoji/raw/v2.047/fonts/NotoColorEmoji.ttf",
+      "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@v2.047/fonts/NotoColorEmoji.ttf"
+    ],
+    "sha256": "39ee3c587e10e89669b9ff32703261d10d5f9c4dd5ad147b6b5a1c5200591817"
+  }
+}
