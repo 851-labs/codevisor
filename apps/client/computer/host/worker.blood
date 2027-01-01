@@ -1,0 +1,66 @@
+namespace client.computer.host
+
+enum Effect { Device(u64, u64, str), Answer(u64, client.mac_host.Reply) }
+struct Host {
+    folder: str
+    now: u64 = 0
+    next: u64 = 0
+    recordings: client.computer.Recordings = client.computer.Recordings {}
+    pending: Vec<Pending> = []
+    effects: Vec<Effect> = []
+}
+
+pub fn run(folder: str) needs { client.mac_host.Native, std.tasks.Tasks, std.sys.Clock } {
+    let host = Host { folder: folder.clone() }
+    defer clear()
+    loop {
+        host.now = worker.now_ms()
+        let request = client.mac_host.take(.ComputerUse)
+        let event = receive()
+        if request is .Some(message) { host.handle(message) }
+        if event is .Some(callback) { host.update(callback) }
+        if host.now >= host.next {
+            host.tick()
+            host.next = host.now + 500
+        }
+        let effects = std.mem.take(mut host.effects)
+        for effect in effects {
+            match effect {
+                .Device(op, ticket, body) => {
+                    let bytes: Vec<u8> = []
+                    if client.mac_host.Native.call(op, ticket, std.bytes.of_str(body), mut bytes) == 0 {
+                        host.failure(ticket, "Native Computer Use is unavailable.")
+                    }
+                }
+                .Answer(ticket, reply) => { let _ = client.mac_host.respond(ticket, reply.clone()) }
+            }
+        }
+        if request is .None && event is .None { std.tasks.sleep(std.time.millis(20)) ?? return }
+    }
+}
+
+priv fn clear() needs { client.mac_host.Native } {
+    let bytes: Vec<u8> = []
+    let _ = client.mac_host.Native.call(106, 0, [], mut bytes)
+}
+
+@derive(std.Json) struct Callback { ticket: u64, kind: str, value: api.Json }
+priv fn receive() -> Option<Callback> needs { client.mac_host.Native } {
+    let bytes: Vec<u8> = []
+    let size = client.mac_host.Native.call(100, 0, [], mut bytes)
+    if size == 0 || size > 8388608 { return .None }
+    bytes.resize_u8(size, 0)
+    if client.mac_host.Native.call(100, 0, [], mut bytes) != size { return .None }
+    let text = std.bytes.to_str(bytes) ?? return .None
+    (try std.json.decode<Callback>(text)).ok()
+}
+
+fn Host.reject(mut h: Host, ticket: u64, message: str) {
+    h.effects.push(.Answer(ticket, .Failure { message: message.clone(), code: "" }))
+}
+
+fn Host.text(mut h: Host, ticket: u64, text: str) {
+    let value = std.json.encode(text)
+    let json = "{\"content\":[{\"type\":\"text\",\"text\":${value}}]}"
+    h.effects.push(.Answer(ticket, .Result(json)))
+}

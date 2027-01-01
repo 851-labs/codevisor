@@ -53,3 +53,16 @@ Use `./b client --samples --open review-the-palette` to try the sheet without re
 Blood reserves one recording per session before asking macOS for a target. Always look up a callback by its original session and recording ID. Starting a new recording never reuses a cancelled request. Closing during preparation cancels without starting a stream. Closing during startup also asks macOS to tear down that stream.
 
 A running capture can stop at its time limit or 100 MiB. Stopping waits for the encoder to finish. Only finished output carries a file. A late encoder callback after a failure or cancellation cannot publish a video. Keep the latest twenty records per session without deleting completed files.
+
+### Local Mac recording worker
+
+The Computer Use lane of the shared Mac host carries the same JSON requests as the Swift client. The worker keeps one ticket for a native stream and a separate reply ticket for each caller. Recording targets come from ScreenCaptureKit. Window filters hold the selected window across sizing, and display filters exclude protected applications. The writer only acknowledges start after the first frame. The server handles publication after the writer closes the file.
+
+Use a dedicated Mac login with disposable windows and a fake server. Run `./b server --fake-agent` and use the printed scratch data directory for `scratch`. Use a fresh client profile.
+
+```sh
+profile=$(mktemp -d)
+./b client --server-data "$scratch" --client-data "$profile/client" --cache "$profile/cache"
+```
+
+A separate profile isolates the client and the server. It does not isolate macOS permissions. Check a short window recording and a display recording with the cursor disabled. Close the window while recording and check that no attachment is returned. Disconnect during startup and verify that the recording never appears.

@@ -1,0 +1,86 @@
+namespace client.computer.host
+
+priv fn requested() -> Host {
+    let h = Host { folder: "demo", now: 5 }
+    let json = r#"{"type":"tool","sessionId":"a","tool":"start_recording","arguments":{"window_id":2}}"#
+    h.handle(.Request { peer: 3, ticket: 6, json })
+    assert h.effects.len() == 1 && h.effects[0] is .Device(102, 6, _)
+    h.effects = []
+    move h
+}
+
+priv fn source() -> Callback {
+    Callback { ticket: 6, kind: "source", value: api.Json { text: r#"{"width":1280,"height":800,"scale":2,"title":"Test","pid":14}"# } }
+}
+
+test "disconnect cancels only the matching reservation before starting" {
+    let h = requested()
+    h.handle(.Disconnected(4))
+    assert h.pending.len() == 1
+    h.handle(.Disconnected(3))
+    assert h.pending.is_empty()
+    h.update(source())
+    assert h.recordings.entries[0].capture is .Cancelled(.SessionClosed)
+    assert h.effects[0] is .Device(105, 6, _)
+    h.now = 15000
+    h.tick()
+    assert h.effects.len() == 1
+}
+
+test "the movie is returned to the stop ticket only after the writer finishes" {
+    let h = requested()
+    h.update(source())
+    assert h.effects[0] is .Device(103, 6, _)
+    h.update(Callback { ticket: 6, kind: "started", value: api.Json { text: "{}" } })
+    assert h.effects[1] is .Answer(6, .Result(_))
+    assert h.recordings.entries[0].width == 1920
+    let json = r#"{"type":"tool","sessionId":"a","tool":"stop_recording","arguments":{"recording_id":"capture-5-6"}}"#
+    h.handle(.Request { peer: 3, ticket: 7, json: json.clone() })
+    assert h.effects[2] is .Device(104, 6, _)
+    h.handle(.Request { peer: 3, ticket: 8, json })
+    assert h.effects.len() == 3
+    let movie = api.Json { text: r#"{"path":"demo/movie.mp4","bytes":123,"seconds":4}"# }
+    h.update(Callback { ticket: 6, kind: "finished", value: movie })
+    assert h.effects[3] is .Answer(7, .Result(_))
+    assert h.effects[4] is .Answer(8, .Result(_))
+    let text = metadata(h.recordings.entries[0], h.now).text
+    assert std.text.contains(text, r#""name":"movie.mp4""#)
+    assert std.text.contains(text, r#""status":"stopped""#)
+}
+
+test "a capture timeout retires the native request and refuses late callbacks" {
+    let h = requested()
+    h.now = 15000
+    h.tick()
+    assert h.pending.is_empty()
+    assert h.effects[0] is .Device(105, 6, _)
+    assert h.effects[1] is .Answer(6, .Failure { .. })
+    h.update(source())
+    assert h.effects.len() == 2
+}
+
+test "the target list goes to the requesting ticket and a different session cannot stop the take" {
+    let h = requested()
+    let list = r#"{"type":"tool","sessionId":"b","tool":"list_recording_targets"}"#
+    h.handle(.Request { peer: 5, ticket: 7, json: list })
+    h.update(Callback { ticket: 7, kind: "targets", value: api.Json { text: r#"{"windows":[],"displays":[]}"# } })
+    assert h.effects[1] is .Answer(7, .Result(_))
+    let stop = r#"{"type":"tool","sessionId":"b","tool":"stop_recording","arguments":{"recording_id":"capture-5-6"}}"#
+    h.handle(.Request { peer: 5, ticket: 8, json: stop })
+    assert h.effects[2] is .Answer(8, .Failure { .. })
+    assert h.recordings.entries[0].capture is .Preparing
+}
+
+test "disconnect while finishing sends no reply to the vanished peer" {
+    let h = requested()
+    h.update(source())
+    h.update(Callback { ticket: 6, kind: "started", value: api.Json { text: "{}" } })
+    let stop = r#"{"type":"tool","sessionId":"a","tool":"stop_recording","arguments":{"recording_id":"capture-5-6"}}"#
+    h.handle(.Request { peer: 3, ticket: 7, json: stop })
+    h.handle(.Disconnected(3))
+    assert h.pending.is_empty()
+    h.effects = []
+    let movie = api.Json { text: r#"{"path":"demo/movie.mp4","bytes":123,"seconds":4}"# }
+    h.update(Callback { ticket: 6, kind: "finished", value: movie })
+    assert h.effects.is_empty()
+}
