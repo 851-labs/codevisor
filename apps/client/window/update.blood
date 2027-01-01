@@ -225,7 +225,17 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
     let now = cmds.now()
     match move target {
         .Archived(id) => {
-            if client.sidebar.archived(s.known, id).is_some() { s.side = .Code; s.show(.Archived(move id), now) }
+            if client.sidebar.archived(s.known, id) is .Some(w) && s.sidebar.preview_tab(w, .None) {
+                s.side = .Code
+                s.show(.Archived(move id), now)
+            }
+        }
+        .ArchivedTab(tab) => {
+            if client.sidebar.archived(s.known, tab.workspace) is .Some(w)
+                && s.sidebar.preview_tab(w, .Some(tab.id.clone())) {
+                s.side = .Code
+                s.show(.Archived(tab.workspace.clone()), now)
+            }
         }
         .Saved(change) => {
             client.sidebar.apply_change(mut s.known, change)

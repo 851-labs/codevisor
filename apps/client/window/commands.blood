@@ -233,7 +233,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         return s.perform(if c is .NextRow { .NextTab } else { .PreviousTab }, mut cmds)
     }
     if s.side is .Code && s.shown is .Archived(_) && (c is .NextTab | .PreviousTab) {
-        return s.sidebar.cycle(s.known, c is .PreviousTab)
+        return s.sidebar.cycle(s.known, c is .PreviousTab, now)
     }
     if c.page_action() is .Some(action) && s.page_index() is .Some(i) { return s.run_in_page(i, action, mut cmds) }
     match c {

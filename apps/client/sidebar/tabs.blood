@@ -11,7 +11,7 @@ struct Strip {
     active: str
 }
 
-priv fn main_index(w: client.workspaces.Workspace) -> u64 {
+fn main_index(w: client.workspaces.Workspace) -> u64 {
     w.tabs.find_index({ t => t.content is .Chat { id, .. } && w.main_chat == .Some(id.clone()) }) ?? 0
 }
 
@@ -56,7 +56,7 @@ fn State.append_workspace(
     }
 }
 
-priv fn nested(
+fn nested(
     workspace: client.workspaces.WorkspaceId, id: str, title: str, symbol: kit.Symbol, owner: str, indent: f32,
     can_close: bool
 ) -> kit.navigation.Item {
@@ -72,11 +72,16 @@ priv fn nested(
     row
 }
 
-fn State.tab(s: State, id: str) -> Option<Tab> {
+fn State.tab(s: State, id: str) -> Option<Tab> { s.tab_under(id, false) }
+fn State.tab_under(s: State, id: str, archived: bool) -> Option<Tab> {
     if !id.starts_with("tab:") { return .None }
     let item = s.list.item(id) ?? return .None
     let parent = item.parent.clone() ?? return .None
-    let .Some(.Workspace(workspace)) = Selection.of_row(parent) else { return .None }
+    let workspace = match Selection.of_row(parent) {
+        .Some(.Workspace(w)) => if archived { return .None } else { w.clone() }
+        .Some(.Archived(w)) => if archived { w.clone() } else { return .None }
+        .Some(.NewChat) | .None => return .None
+    }
     let prefix = "tab:${workspace.text.len()}:${workspace.text}:"
     if !id.starts_with(prefix) { return .None }
     .Some(Tab { workspace: workspace.clone(), id: id[prefix.len()..].clone() })
@@ -104,6 +109,7 @@ pub fn State.follow(
 
 fn State.target(s: State, id: str, shown: Selection) -> Option<Out> {
     if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Open)) }
+    if s.tab_under(id, true) is .Some(tab) { return .Some(.ArchivedTab(tab.clone())) }
     if shown is .Workspace(key) && shown.row_id() == id
         && (try s.strips.get(key)) is .Ok(strip) && strip.items.len() > 1 {
         let main = strip.items[strip.main()]

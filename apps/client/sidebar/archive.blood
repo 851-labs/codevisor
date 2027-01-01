@@ -36,7 +36,18 @@ fn State.append_archive(
         if !s.busy(w.id) {
             row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Again.symbol(), label: "Restore" }]
         }
+        let owner = row.id.clone()
+        let indent = row.indentation + 8.0
         rows.push(move row)
+        let main = main_index(w)
+        for i in 0..w.tabs.len() {
+            if i == main { continue }
+            let t = w.tabs[i]
+            let item = nested(w.id, t.id.text, t.title, client.icons.for_tab(t.content).symbol(), owner, indent, false)
+            item.accessibility_label = "${t.title}, archived tab"
+            item.is_fixed = true
+            rows.push(move item)
+        }
     }
 }
 
@@ -73,21 +84,21 @@ fn State.read(mut s: State, w: client.workspaces.Workspace, tab: u64) {
     s.reader = .Some(Reader { id: w.id.clone(), machine: w.machine.clone(), tab, content: content(w, tab) })
 }
 
-pub fn State.cycle(mut s: State, known: client.workspaces.Snapshot, back: bool) {
+pub fn State.cycle(mut s: State, known: client.workspaces.Snapshot, back: bool, now: u64) {
     let .Some(r) = s.reader else { return }
     let w = archived(known, r.id) ?? return
     let n = w.tabs.len()
     if n < 2 { return }
     let next = (r.tab + if back { n - 1 } else { 1 }) % n
     s.read(w, next)
+    s.list.select(s.archive_row(w), now)
 }
 
 fn State.reveal_archive(mut s: State, known: client.workspaces.Snapshot, key: client.workspaces.WorkspaceId, now: u64) {
     let i = known.archived.find_index({ w => w.id == key }) ?? return
     let w = known.archived[i]
     if !(s.reader is .Some(r) && r.id == key && r.tab < w.tabs.len()) {
-        let main = w.tabs.find_index({ t => t.content is .Chat { id, .. } && w.main_chat == .Some(id.clone()) }) ?? 0
-        s.read(w, main)
+        s.read(w, main_index(w))
     }
     let selection = Selection.Archived(key.clone())
     let at = 0u64
@@ -96,7 +107,7 @@ fn State.reveal_archive(mut s: State, known: client.workspaces.Snapshot, key: cl
         s.archive = .Open((at / 10 + 1) * 10)
         s.show(known, selection, now)
     } else if s.family.revealed.is_some() { s.show(known, selection, now) }
-    else { s.list.select(selection.row_id(), now) }
+    else { s.list.select(s.archive_row(w), now) }
 }
 
 pub fn State.ask_reader(s: State) -> Option<Msg> needs { client.chats.Chats } {
@@ -214,4 +225,46 @@ test "archived quiet work does not take a place in a page and folding keeps the 
     assert s.list.item("archived:10").is_some() && s.list.item("archived:1").is_none()
     s.select(known, .NewChat, 0)
     assert s.list.item("archived:10").is_none()
+}
+
+fn State.archive_row(s: State, w: client.workspaces.Workspace) -> str {
+    if s.reader is .Some(r) && r.id == w.id && r.tab < w.tabs.len() && r.tab != main_index(w) {
+        return Tab { workspace: w.id.clone(), id: w.tabs[r.tab].id.text.clone() }.key()
+    }
+    Selection.Archived(w.id.clone()).row_id()
+}
+
+pub fn State.preview_tab(mut s: State, w: client.workspaces.Workspace, tab: Option<str>) -> bool {
+    let next = if tab is .Some(id) {
+        w.tabs.find_index({ t => t.id.text == id }) ?? return false
+    } else { main_index(w) }
+    if !(s.reader is .Some(r) && r.id == w.id && r.tab == next) { s.read(w, next) }
+    true
+}
+
+test "the archived main chat is drawn once and the other tabs cannot be dragged, renamed or closed" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "saved" }, title: "Archive"
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(client.workspaces.ChatId { text: "chat" })
+        tabs: [
+            client.workspaces.Tab { id: client.workspaces.TabId { text: "shell" }, title: "Shell", content: .Terminal }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "main" }, title: "Archive"
+                content: .Chat { id: client.workspaces.ChatId { text: "chat" }, attention: .None }
+            }
+        ]
+    }
+    let known = client.workspaces.Snapshot { archived: [w.clone()] }
+    let s = State.new()
+    let owner = Selection.Archived(w.id.clone())
+    s.select(known, owner, 0)
+    assert s.list.items().len == 4 && s.list.selected() == .Some("archived:saved")
+    let tab = Tab { workspace: w.id.clone(), id: "shell" }
+    assert s.list.item(tab.key()) is .Some(row) && row.is_fixed && row.actions.is_empty()
+    assert s.tab(tab.key()).is_none()
+    assert s.step(owner, false, false) is .Some(.ArchivedTab(t)) && t == tab
+    s.cycle(known, false, 1)
+    assert s.list.selected() == .Some(tab.key())
+    s.show(known, owner, 2)
+    assert s.list.selected() == .Some(tab.key())
 }
