@@ -4,6 +4,7 @@ namespace client.composer
 enum Preview { Small, Large }
 
 pub struct State {
+    priv search: Search = .Closed
     priv restored: Option<SavedSelection> = .None
     priv purpose: Purpose = .Message
     priv goal: GoalState = .Known(.None)
@@ -31,6 +32,7 @@ pub struct State {
 }
 @derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
 pub enum Msg {
+    Search(SearchMsg)
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
@@ -63,11 +65,13 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         }
         .ForkStarted(id) => s.fork = .Waiting(id)
         .CloseFailure => if s.fork is .Failed(_) { s.fork = .Idle }
+        .Search(m) => s.search_models(move m, mut cmds)
         .Goal(msg) => s.goal_msg(msg, availability, mut cmds)
         .AskedGoal(id) => if s.goal is .Pending(change) { s.goal = .Saving(id, change.clone()) }
         .Suggest(action) => return s.suggest(move action, availability, mut cmds)
         .AskedSkills(id) => s.skills = .Fetching(id)
         .DraftStarted(target, id) => {
+            s.search = .Closed
             s.start_draft(move target, id)
             s.picker_title = s.picker.title()
         }
@@ -103,6 +107,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
                 s.editor.on(move m, mut c)
             }
+            if s.editor.focused { s.search = .Closed }
             if out is .Edited { s.recall = .Writing; s.quotes.refresh(s.editor.text) }
             s.insert_quotes(mut cmds)
             s.find_suggestions()
@@ -132,6 +137,7 @@ priv fn State.submit(mut s: State, availability: Availability) -> Option<Out> {
 }
 /// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
 pub fn State.accepted(mut s: State) {
+    s.search = .Closed
     s.suggestions = .Closed
     s.recall = .Writing; s.editor.reset(""); s.files.clear(); s.quotes = Quotes {}
 }
