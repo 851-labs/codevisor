@@ -36,7 +36,7 @@ The last column names the agent that builds an area in the new client. Ask the l
 | [Computer Use controls, live view and recording](computer-use.md) | L    | Permissions, machines, sessions, screen sharing       | client-control                                       |
 | [Agent-directed window and workspace control](client-control.md)  | M    | Layout, sidebar, settings, machines                   | client-control                                       |
 | [Sandboxes, profiles, backups and restore](sandboxes.md)          | XL   | Machines, cloud account, projects, harnesses, updates | client-sandboxes (started by client-settings)        |
-| [Harness installation, profiles and sign-in](harnesses.md)        | L    | Machines, sync, updates, composer                     | client-settings                                      |
+| [Harness installation, profiles and sign-in](harnesses.md)        | L    | Machines, sync, updates, composer                     | client-sandboxes (started by client-settings)        |
 | [Plugin catalog, accounts, MCP and events](plugins.md)            | XL   | Machines, sync, account, permissions                  | client-plugins                                       |
 | [Skills library and remote import](skills.md)                     | M    | Machines, sync, composer                              | client-plugins                                       |
 | [Attention, notifications and sounds](notifications.md)           | M    | Sessions, sidebar, settings, menu bar                 | client-welcome                                       |

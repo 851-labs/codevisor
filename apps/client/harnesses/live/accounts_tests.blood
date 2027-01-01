@@ -1,0 +1,54 @@
+namespace client.harnesses.live
+
+priv fn answered(text: str) -> api.Reply { .Answered(api.Json { text: text.clone() }) }
+
+test "keys and returned codes only travel in the request body for the right account" {
+    let q = AccountCall.Login("test/agent", "a/b", "apiKey", "example")
+    let r = q.request()
+    assert r.method is .Post && r.path == "/v1/harnesses/test%2Fagent/accounts/a%2Fb/login"
+    assert r.body.contains(r#""apiKey":"example""#)
+    let answer = AccountCall.Answer("test", "two", "a/b", "answer").request()
+    assert answer.path == "/v1/harnesses/test/accounts/two/login/a%2Fb/answer"
+    assert answer.body == r#"{"code":"answer"}"#
+    let cancel = AccountCall.Cancel("test", "two", "a/b").request()
+    assert cancel.method is .Delete && cancel.path == "/v1/harnesses/test/accounts/two/login/a%2Fb"
+}
+
+test "browser, device code, paste and completion are distinct steps for the same account" {
+    let q = AccountCall.Login("demo", "two", "page", "")
+    let id = core.RequestId.new(1)
+    let key = r#""id":"flow","accountId":"two""#
+    let page = r#""url":"https://example.test/""#
+    let device = r#""verificationUrl":"https://example.test/","userCode":"ABCD""#
+    let browser = q.event(id, answered("{$key,$page,\"kind\":\"browser\"}"))
+    assert browser is .SignIn(_, .Ok(f)) && f.step is .Browser { url } && url == "https://example.test/"
+    let code = q.event(id, answered("{$key,$device,\"kind\":\"deviceCode\"}"))
+    assert code is .SignIn(_, .Ok(f)) && f.step is .ShowCode { code: value, .. } && value == "ABCD"
+    let paste = q.event(id, answered("{$key,$page,\"kind\":\"pasteCode\"}"))
+    assert paste is .SignIn(_, .Ok(f)) && f.step is .EnterCode { .. }
+    let complete = answered("{$key,\"kind\":\"complete\"}")
+    assert q.event(id, complete) is .SignIn(_, .Ok(f)) && f.step is .Done
+    assert AccountCall.Login("demo", "other", "page", "").event(id, complete) is .SignIn(_, .Err(_))
+}
+
+test "management actions stay on the selected account and preserve refusals" {
+    let name = AccountCall.Rename("demo", "two", "Work").request()
+    assert name.method is .Patch && name.body == r#"{"label":"Work"}"#
+    assert AccountCall.Use("demo", "two").request().path == "/v1/harnesses/demo/accounts/two/activate"
+    assert AccountCall.SignOut("demo", "two").request().path == "/v1/harnesses/demo/accounts/two/logout"
+    let remove = AccountCall.Remove("demo", "two")
+    assert remove.request().method is .Delete
+    let reason = api.Failure.Refused { status: 409, message: "Still active" }
+    assert remove.event(core.RequestId.new(1), .Failed(reason.clone())) is .Done(_, .Err(why)) && reason == why
+}
+
+test "the temporary OAuth profile is not the saved shared account" {
+    let q = AccountCall.Login("codex", "shared-demo", "chatgpt", "")
+    let request = q.request()
+    assert request.path == "/v1/harnesses/codex/shared-accounts"
+    assert request.body.contains(r#""accountId":"shared-demo""#)
+    let reply = answered(r#"{"flow":{"id":"f","accountId":"temp","kind":"browser","url":"https://example.test/"}}"#)
+    let event = q.event(core.RequestId.new(1), reply)
+    assert event is .SignIn(_, .Ok(f)) && f.account == "shared-demo" && f.id == "f"
+    assert AccountCall.Use("codex", "local").request().path == "/v1/harnesses/codex/accounts/local/activate"
+}

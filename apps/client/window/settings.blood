@@ -244,6 +244,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
                 if turn.page is .Some(url) { s.chosen.device.begin(.OpenWebPage(url.clone())) }
                 next = .Some(client.settings.pages.sign_in_row(turn.harness))
             }
+            if s.chosen.harnesses.schedule() { cmds.after(std.time.millis(2000), .Learned(.Harness(.Poll))) }
         }
         .Preference(u) => {
             let before = [s.chosen.preferences.value(one) for one in APPLIED_HERE]

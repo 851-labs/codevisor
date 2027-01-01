@@ -1,0 +1,56 @@
+/// Harness requests run on the machine worker, including every leg of sign-in.
+namespace client
+
+priv fn not_yet() -> api.Failure { .Unreachable { reason: "This doesn’t work with a real machine yet." } }
+layer MachineHarnesses(
+    line: view Mutex<calls.Line<harnesses.live.Operation, harnesses.Event>>
+): harnesses.HarnessService {
+    let answers: std.sync.Mutex<Vec<harnesses.Event>> = std.sync.Mutex.new([])
+    fn list(machine: workspaces.MachineId) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .List) }
+    }
+    fn choose(_harness: str, _name: str, _wanted: harnesses.Wanted) -> core.RequestId {
+        let id = line.with { mut l => l.next_id() }
+        answers.with { mut a => a.push(.Done(id, .Err(not_yet()))) }
+        id
+    }
+    fn act(machine: workspaces.MachineId, harness: str, deed: harnesses.Deed) -> core.RequestId {
+        let op: harnesses.live.Operation = match deed {
+            .Install(_) => .Install(harness.clone())
+            .Check => .Rescan
+            .Update => .Update(harness.clone())
+            .Rename(id, name) => .Account(.Rename(harness.clone(), id.clone(), name.clone()))
+            .Use(id) => .Account(.Use(harness.clone(), id.clone()))
+            .SignOut(id) => .Account(.SignOut(harness.clone(), id.clone()))
+            .Remove(id) => .Account(.Remove(harness.clone(), id.clone()))
+        }
+        line.with { mut l => l.ask(machine, op.clone()) }
+    }
+    fn begin_sign_in(
+        machine: workspaces.MachineId, harness: str, account: Option<str>, method: str, key: str
+    ) -> core.RequestId {
+        line.with { mut l =>
+            if account is .Some(id) {
+                return l.ask(machine, .Account(.Login(harness.clone(), id.clone(), method.clone(), key.clone())))
+            }
+            l.ask(machine, .Account(.Create(harness.clone())))
+        }
+    }
+    fn answer_sign_in(
+        machine: workspaces.MachineId, harness: str, flow: harnesses.Flow, code: str
+    ) -> core.RequestId {
+        line.with { mut l =>
+            l.ask(machine, .Account(.Answer(harness.clone(), flow.account.clone(), flow.id.clone(), code.clone())))
+        }
+    }
+    fn cancel_sign_in(machine: workspaces.MachineId, harness: str, flow: harnesses.Flow) {
+        let _ = line.with { mut l =>
+            l.ask(machine, .Account(.Cancel(harness.clone(), flow.account.clone(), flow.id.clone())))
+        }
+    }
+    fn take_events() -> Vec<harnesses.Event> {
+        let events = line.with { mut l => l.take_events() }
+        events.append_move(answers.with { mut a => std.mem.take(mut a) })
+        events
+    }
+}

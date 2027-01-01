@@ -1,11 +1,16 @@
 namespace client.harnesses.live
 
-pub enum Operation { List, Install(str) }
+pub enum Operation { List, Install(str), Account(AccountCall), Rescan, Update(str) }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Started { accepted: bool, terminal_id: str }
 
 impl client.calls.Question<client.harnesses.Event> for Operation {
     fn request(q: Self) -> api.Request {
         match q {
+            .Account(a) => a.request()
+            .Rescan => api.post_harnesses_rescan()
+            .Update(harness) => api.Request {
+                method: .Post, path: "/v1/harnesses/${api.segment(harness)}/update", body: "{}"
+            }
             .List => {
                 let r = api.get_harnesses()
                 r.add_query("include", "lifecycle")
@@ -18,6 +23,8 @@ impl client.calls.Question<client.harnesses.Event> for Operation {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.harnesses.Event {
         match q {
+            .Account(a) => a.event(id, reply)
+            .Rescan | .Update(_) => .Done(id, reply.done())
             .List => .Listed(id, match reply.read<Vec<api.Harness>>() {
                 .Ok(all) => .Ok([agent(h) for h in all])
                 .Err(why) => .Err(why)
@@ -38,10 +45,17 @@ priv fn agent(h: api.Harness) -> client.harnesses.Harness {
         wanted: if h.desired_enabled ?? h.enabled { .On } else if h.readiness.state is .Ready { .Off } else { .No }
     }
     if h.auth is .Some(auth) {
-        a.sign_in = match auth.state {
-            .Authenticated => .SignedIn, .NotRequired => .NotNeeded, .Checking => .Checking
-            .Unauthenticated => .SignedOut, .Expired => .Expired
-            .Unavailable | .Error | .Unrecognized(_) => .Unclear((auth.detail ?? "Account unavailable").clone())
+        a.sign_in = status(auth.state, auth.detail)
+        a.capacity = if auth.supports_multiple_accounts { .Several } else { .Single }
+        a.new_scope = if fleet(h.id) { .AllMachines } else { .ThisMachine }
+        for item in auth.accounts { a.accounts.push(account(item)) }
+        for method in auth.login_methods {
+            let kind: client.harnesses.MethodKind = match method.kind {
+                .ApiKey => .Key
+                .Browser | .DeviceCode | .Agent => .Browser
+                .Terminal | .Unrecognized(_) => continue
+            }
+            a.methods.push(client.harnesses.Method { id: method.id.clone(), name: method.name.clone(), kind })
         }
         if auth.notice is .Some(n) {
             a.notice = .Some(client.harnesses.Notice { id: n.id.clone(), message: n.message.clone() })
