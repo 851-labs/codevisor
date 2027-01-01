@@ -88,12 +88,13 @@ test "turning off LAN preserves the fact that permission was asked for" {
 
 /// The primary server owns its registration. Leave an existing external registration alone.
 fn State.register(mut s: State) needs { client.cloud.vault.Items, api.Transport, client.calls.Addresses } {
-    if !(s.account.session is .SignedIn(_)) { return }
+    if s.account.session is .Checking | .SignedOut | .Expired(_) | .Locked | .Offline(.None) { return }
     let info = status() ?? return
     if info.connected {
         if info.server_url == .Some(s.origin.clone()) { s.device = info.device_id.clone() }
         return
     }
+    if !(s.account.session is .SignedIn(_)) { return }
     let .Ok(token) = move s.token() else { return }
     let reply = local(api.Request {
         method: .Post, path: "/v1/cloud/connect"

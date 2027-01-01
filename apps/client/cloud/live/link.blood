@@ -34,7 +34,7 @@ priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
         let endpoint: Option<api.Address> = .None
         if m.reach is .Connecting {
             for route in s.routes {
-                if route.id == m.id.text && s.account.machines.any({ one =>
+                if client.cloud.machine_id(route.id) == m.id && s.account.machines.any({ one =>
                     one.device == route.id && one.trusted_key is .Some(key) && key == route.key
                 }) {
                     endpoint = .Some(api.Address { url: route.url.clone() })
@@ -136,6 +136,8 @@ priv fn State.follow(
                 changed(end)
             }
             if applied != s.revision {
+                // Show an offline launch immediately. A later cloud outage must not withdraw working streams.
+                if applied == 0 { publish = true }
                 applied = s.revision
                 if !(s.account.session is .Offline(_)) {
                     match move s.plan() {
