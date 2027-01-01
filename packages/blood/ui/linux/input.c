@@ -46,7 +46,7 @@ void input_move(Window *w, float x, float y) {
             return;
         case PRESS_TITLE_DONE:
             return;
-        case PRESS_NONE: case PRESS_APP: case PRESS_APP_TWICE:
+        case PRESS_NONE: case PRESS_APP: case PRESS_APP_TWICE: case PRESS_TWICE_OVER:
             break;
     }
     // What the app holds stays with it, wherever the pointer goes.
@@ -71,7 +71,7 @@ void input_button(Window *w, uint32_t button, bool down) {
     if (!down) {
         const WindowPress press = w->press;
         w->held &= ~bit;
-        if (button == UI_BUTTON_LEFT) w->press.state = PRESS_NONE;
+        if (button == UI_BUTTON_LEFT) w->press.state = press.state == PRESS_APP_TWICE ? PRESS_TWICE_OVER : PRESS_NONE;
         if (button == UI_BUTTON_LEFT && press.state == PRESS_BUTTON) {
             if (w->hover == press.button) frame_press(w, (FramePart)press.button);
             window_repaint(w);
@@ -105,14 +105,19 @@ void input_button(Window *w, uint32_t button, bool down) {
 // The app says that the press it just heard of was on nothing, in its toolbar.
 uint64_t blood_ui_move_window(uint64_t host) {
     BORROW(w, host);
-    if (!w || !w->desktop || (w->press.state != PRESS_APP && w->press.state != PRESS_APP_TWICE) || w->fill == FILLS_SCREEN) return 0;
-    if (w->press.state == PRESS_APP_TWICE) {
-        w->press.state = PRESS_TITLE_DONE;
-        w->desktop->fill(w, w->fill == FILLS_WORKSPACE ? FILLS_NOTHING : FILLS_WORKSPACE);
-    } else {
-        w->press.state = PRESS_TITLE;
+    if (!w || !w->desktop || w->fill == FILLS_SCREEN) return 0;
+    switch (w->press.state) {
+        case PRESS_APP:
+            w->press.state = PRESS_TITLE;
+            return 1;
+        case PRESS_APP_TWICE: case PRESS_TWICE_OVER:
+            w->press.state = w->press.state == PRESS_APP_TWICE ? PRESS_TITLE_DONE : PRESS_NONE;
+            w->desktop->fill(w, w->fill == FILLS_WORKSPACE ? FILLS_NOTHING : FILLS_WORKSPACE);
+            return 1;
+        case PRESS_NONE: case PRESS_BUTTON: case PRESS_TITLE: case PRESS_TITLE_DONE:
+            return 0;
     }
-    return 1;
+    return 0;
 }
 
 // ---- Scrolling

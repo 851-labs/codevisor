@@ -131,7 +131,21 @@ static void top_configure(void *window, struct xdg_toplevel *top, int32_t width,
     n->next = (typeof(n->next)){ width, height, fill };
 }
 static void top_close(void *window, struct xdg_toplevel *top) { (void)top; window_push(window, (HostEvent){ .kind = UI_INBOX_EV_QUIT, .t_ns = host_now() }); }
-static const struct xdg_toplevel_listener top_listener = { .configure = top_configure, .close = top_close };
+static void top_bounds(void *window, struct xdg_toplevel *top, int32_t width, int32_t height) { (void)window; (void)top; (void)width; (void)height; }
+static void top_capabilities(void *window, struct xdg_toplevel *top, struct wl_array *all) {
+    (void)top;
+    Window *w = window;
+    w->lacks = LACKS_MINIMIZE | LACKS_MAXIMIZE;
+    const uint32_t *can;
+    wl_array_for_each(can, all) {
+        if (*can == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE) w->lacks &= ~LACKS_MINIMIZE;
+        if (*can == XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE) w->lacks &= ~LACKS_MAXIMIZE;
+    }
+    window_push(w, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
+}
+static const struct xdg_toplevel_listener top_listener = {
+    .configure = top_configure, .close = top_close, .configure_bounds = top_bounds, .wm_capabilities = top_capabilities,
+};
 
 static void shell_configure(void *window, struct xdg_surface *shell, uint32_t serial) {
     Window *w = window;

@@ -125,7 +125,9 @@ priv fn State.draw_drawer(s: State, f: client.panes.Frame, size: ui.Size, p: kit
             let at = ui.Rect.new(size.w - right * f.inspector, 0.0, f.inspector, size.h)
             kit.place_styled(mut v, "inspector", at, panel) { mut v =>
                 s.draw_inspector(f.inspector, p, mut v)
-                s.draw_drawer_button(.ToggleInspector, .ShowInspector, f.inspector, p, mut v)
+                // The buttons of the window lie over the drawer where they are on this side.
+                let (_, buttons) = v.look().caption_insets()
+                s.draw_drawer_button(.ToggleInspector, .ShowInspector, f.inspector - buttons, p, mut v)
             }
         }
     }

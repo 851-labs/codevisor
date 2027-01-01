@@ -27,6 +27,7 @@ The time and the memory are the driver's. wgpu also draws with OpenGL where ther
 - Draw returns CPU encode and submit microseconds, at least one on success, zero on failure. Do not wait for GPU completion on each draw. Pending takes a prior token or zero for the most recent submission. Return zero when complete or a stable nonzero token to check again. Read synchronizes and writes tight top-down BGRA8 bytes for the current extent. Fail without writing if capacity is too small. `ui_renderer_wait` returns when the GPU has drawn all it got. With a stopped clock, as for pictures and films, the host calls it in `blood_ui_gpu_fence` and before it waits for events, so that a slow GPU takes the same steps as a fast one.
 
 - The renderer finds out what lies under watched glass, and tells it later: while `ui_renderer_pending` isn't zero, ask `ui_renderer_glass` again soon, also while no frame is due, or the glass of a window at rest keeps the wrong look, and turn each answer into `UI_EV_GLASS`. Nothing calls back from another thread.
+- A window that draws its own frame, as on Linux, gives `UiExtent.margin_px` for the room of its shadow around it, and `corner_radius`, `shadow` and `dark_frame` with each frame. The surface is larger by the margin on each side, and everything else, reading pixels too, stays the size of the window. All are 0 where the system makes the frame.
 - The caret blinks in the host: it scales the fill of the quad with `QUAD_CARET` before draw. Display P3 stays on the Mac: the host turns such pictures into sRGB.
 
 ## Text and images

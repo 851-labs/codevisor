@@ -37,6 +37,8 @@ typedef struct {
     } state;
     uint64_t since; // PACE_WAITS
 } WindowPace;
+// What the system can't do with a window, so there is no button for it.
+enum { LACKS_MINIMIZE = 1, LACKS_MAXIMIZE = 2 };
 // Whether the app wants to draw each time the screen can show something new.
 typedef enum { TICKS_REST, TICKS_RUN } WindowTicks;
 typedef struct {
@@ -44,6 +46,7 @@ typedef struct {
         PRESS_NONE,
         PRESS_APP,
         PRESS_APP_TWICE, // Soon after and close to one before.
+        PRESS_TWICE_OVER, // It is up again, and the app hasn't said yet what was there.
         PRESS_BUTTON, // On a button of the frame.
         PRESS_TITLE,  // On what moves the window. It does once the pointer has gone a little way.
         PRESS_TITLE_DONE, // The system took it, or a double click did something.
@@ -91,6 +94,7 @@ typedef struct Window {
     void *native;
     char *title;
     char place_name[64]; // Under which its size is kept, or empty.
+    uint32_t lacks;
     WindowFill fill;
     int32_t free_w_16, free_h_16; // Its size while it fills nothing.
     WindowPace pace;

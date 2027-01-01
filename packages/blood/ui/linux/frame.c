@@ -55,7 +55,10 @@ float frame_margin(const Window *w) {
 
 static bool has_buttons(const Window *w) { return w->desktop && w->fill != FILLS_SCREEN && w->role != WINDOW_PANEL && w->role != WINDOW_OVERLAY; }
 // An auxiliary window can only be closed.
-static bool offers(const Window *w, FramePart part) { return part == PART_CLOSE || (part != PART_APP && w->role != WINDOW_AUXILIARY); }
+static bool offers(const Window *w, FramePart part) {
+    if (part == PART_CLOSE) return true;
+    return w->role != WINDOW_AUXILIARY && ((part == PART_MINIMIZE && !(w->lacks & LACKS_MINIMIZE)) || (part == PART_MAXIMIZE && !(w->lacks & LACKS_MAXIMIZE)));
+}
 static uint32_t count(const Window *w, const FramePart side[3]) {
     uint32_t n = 0u;
     for (uint32_t i = 0; i < 3u; i++) n += offers(w, side[i]);
