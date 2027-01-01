@@ -13,6 +13,9 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
         let entries = s.preferences.entries(uuid, now)
         return .Some(.Syncing(client.workspaces.Filing.ask(machine, .SavePreferences(move entries))))
     }
+    if s.preferences.transfer is .Ready && s.groups.sync is .Ready && !s.filed_archives.is_empty() {
+        return .Some(.ForgetArchived(s.filed_archives[0].clone()))
+    }
     match s.groups.sync {
         .Needed => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Sections))))
         .Preparing(_) => {
@@ -26,6 +29,12 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
 
 pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
     if update is .Workspaces { machine, workspaces, archived } {
+        for one in s.saving {
+            let c = one.change()
+            if c.machine == machine && c.edit is .Archive && archived.any({ w => w.id == c.workspace }) {
+                s.filed_archives.push(c.workspace.clone())
+            }
+        }
         s.saving.retain { one =>
             let c = one.change()
             c.machine != machine || (!confirmed(c, workspaces) && (workspaces.any({ w => w.id == c.workspace })
@@ -185,4 +194,34 @@ test "pinning a workspace preserves its section, storing the Swift spelling of i
     assert s.groups.parent("a1") == .Some("section:${client.filing.PINNED}")
     s.arrange(.Move("a1", ""))
     assert s.groups.parent("a1") == .Some("section:today")
+}
+
+/// Cleanup follows confirmation, so a denied archive never loses the pin or section.
+fn State.forget_archived(mut s: State, key: client.workspaces.WorkspaceId, known: client.workspaces.Snapshot) {
+    if !(s.preferences.transfer is .Ready && s.groups.sync is .Ready) { return }
+    s.filed_archives.retain { id => id != key }
+    if archived(known, key).is_none() { return }
+    if s.groups.parent(key.text) == .Some("section:${client.filing.PINNED}") { s.pin(key.text, false) }
+    if s.groups.parent(key.text).is_some() { s.groups.on(.Move(key.text.clone(), "")) }
+}
+
+test "archiving forgets filing only after confirmation, even when navigation beats the reply" {
+    let s = State.new()
+    s.groups.sync = .Ready
+    s.preferences.transfer = .Ready
+    let w = client.workspaces.Workspace {
+        title: "Work", id: client.workspaces.WorkspaceId { text: "w" }
+        machine: client.workspaces.MachineId { text: "m" }
+    }
+    s.arrange(.Pin("w"))
+    let ticket = core.RequestId.new(1)
+    s.saving.push(.Writing(edit(w, .Archive), ticket))
+    let _ = s.changed(ticket, .Err(.Refused { status: 409, message: "Busy" }))
+    assert s.filed_archives.is_empty() && s.pins() == ["W"]
+    s.saving = [.Writing(edit(w, .Archive), ticket)]
+    s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [w.clone()] })
+    assert s.filed_archives.len() == 1
+    s.forget_archived(w.id, client.workspaces.Snapshot { archived: [w.clone()] })
+    assert s.pins().is_empty() && s.filed_archives.is_empty()
+    assert s.changed(ticket, .Ok(())) is .None
 }

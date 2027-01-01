@@ -39,7 +39,10 @@ fn State.changed(
     let i = s.saving.find_index({ one => one is .Writing(_, ticket) && ticket == id }) ?? return .None
     let .Writing(change, _) = move (s.saving.remove(i) ?? return .None) else { return .None }
     match move result {
-        .Ok(_) => return .Some(.Saved(move change))
+        .Ok(_) => {
+            if change.edit is .Archive { s.filed_archives.push(change.workspace.clone()) }
+            return .Some(.Saved(move change))
+        }
         .Err(reason) => s.saving.push(.Refused(move change, reason.message()))
     }
     .None
