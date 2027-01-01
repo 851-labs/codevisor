@@ -2,7 +2,8 @@
 /// from the same memory.
 namespace client
 
-/// Each desktop has two slots for external pictures: the screen, and the pointer after it. Simulators have some before.
+/// Each desktop has two slots for external pictures: the screen, and the pointer after it. Those before are for a file,
+/// the preview of Computer Use and the simulators.
 priv const FIRST_SLOT: u32 = 47
 struct Desks { all: Vec<LiveDesk> = [], serial: u64 = 0 }
 struct LiveDesk {
@@ -75,6 +76,7 @@ priv fn LiveDesk.listen(mut d: LiveDesk) needs {
                 d.pictures += 1
             }
             .Cursor { shape, x, y } => { d.pointer = .Some(Pointer { shape: move shape, x, y }); d.pointers += 1 }
+            .Sizing(sizing) => d.desk.hear_sizing(sizing)
             .CopiesUnavailable => d.desk.hear(.Tell(.CopiesUnavailable))
             .Notice(text) => d.desk.hear(.Tell(.Notice(move text)))
             .Copied(copy, purpose) => d.desk.hear(.Copied(move copy, purpose))

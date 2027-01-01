@@ -73,20 +73,3 @@ priv fn State.front_width(s: State, side: f32, width: f32, middle: f32) -> f32 {
     let after = display + 150.0 + GAP * 4.0
     std.num.max(0.0, std.num.min(side, width - middle - after))
 }
-
-/// What the clipboard button opens.
-fn State.clipboard_menu(s: State) -> ui.Menu<Msg> {
-    let menu = ui.Menu.new<Msg>()
-    let can = s.connection.accepts_input()
-    let is_mac = s.transport is .Native(_)
-    menu.item("Use Shared Clipboard", .Copies)
-    menu.checked(!(s.copies is .Off))
-    menu.line()
-    // A Mac has everything already while the clipboard is shared.
-    let by_hand = can && !(is_mac && s.copies is .Sharing(_, _))
-    menu.item("Send Clipboard", .Send)
-    menu.enabled(by_hand)
-    menu.item("Get Clipboard", .Get)
-    menu.enabled(if is_mac { by_hand } else { s.clipboard is .Some(_) })
-    move menu
-}

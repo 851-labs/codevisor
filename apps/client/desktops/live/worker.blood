@@ -102,6 +102,7 @@ priv fn Viewer.follow(
     line: worker.WorkerEnd<client.desktops.Request, client.desktops.Event>
 ) needs { worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { End } {
     let number = 0u64
+    let size = (0u16, 0u16)
     line.post(.Connection(v.connection.clone()))
     loop {
         let turn = if number == 0 { Turn.Read } else { wait(v, jobs) }
@@ -122,10 +123,8 @@ priv fn Viewer.follow(
                         if rfb.clipboard(copy.text) is .Some(bytes) { v.input(bytes)? }
                         else { line.post(.Notice("The clipboard exceeds 64 KiB.")) }
                     }
-                    .Resize(w, h) => if v.connection.accepts_input() {
-                        if v.decoder.display is .Some(id) { v.input(rfb.resize(id, w, h))? }
-                        else { line.post(.Notice("This VNC server doesn’t support changing display size.")) }
-                    }
+                    .Resize(w, h) => v.resize(w, h, line)?
+                    .OriginalSize => v.resize(size.0, size.1, line)?
                 }
                 if job is .Control | .Release { line.post(.Connection(v.connection.clone())) }
             }
@@ -137,7 +136,10 @@ priv fn Viewer.follow(
                     .Ok(.Control) => line.post(.Connection(v.connection.clone()))
                     .Ok(.Picture) => {
                         number += 1
-                        if number == 1 { line.post(.Connection(v.connection.clone())) }
+                        if number == 1 {
+                            line.post(.Connection(v.connection.clone()))
+                            size = (v.decoder.picture.width, v.decoder.picture.height)
+                        }
                         let frame = client.desktops.Frame.Pixels(v.decoder.picture.clone())
                         let picture = client.desktops.Event.Picture { frame, number }
                         line.post_latest(move picture, { old => old is .Picture { .. } })
@@ -146,10 +148,17 @@ priv fn Viewer.follow(
                         line.post_latest(.Cursor { x, y, shape: move shape }, { old => old is .Cursor { .. } })
                     }
                     .Ok(.Clipboard(text)) => line.post_latest(.Clipboard(move text), { old => old is .Clipboard(_) })
-                    .Ok(.ResizeRefused(_)) => line.post(.Notice("The display could not change size."))
+                    .Ok(.ResizeRefused(_)) => line.post(.Sizing(.Refused(.None)))
                     .Ok(.Bell) => {}
                 }
             }
         }
     }
+}
+
+priv fn Viewer.resize(
+    mut v: Viewer, w: u16, h: u16, line: worker.WorkerEnd<client.desktops.Request, client.desktops.Event>
+) needs { worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { End } {
+    if !v.connection.accepts_input() || w == 0 || h == 0 { return }
+    if v.decoder.display is .Some(id) { v.input(rfb.resize(id, w, h))? } else { line.post(.Sizing(.Refused(.None))) }
 }

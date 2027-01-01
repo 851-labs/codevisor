@@ -1,0 +1,71 @@
+/// The clipboard that this computer and the desktop share, and the button for it.
+namespace client.desktop
+
+/// The clipboard is shared while this viewer controls the desktop. Until then it waits.
+enum CopyMode { Off, OnGrant, Sharing(u64, Watch) }
+/// Up to which change the clipboard here has gone over. `Baseline` starts with the next one.
+enum Watch { Baseline, Ready(u64), Sent(u64, str) }
+pub enum BoardChange { Blur, Seen(u64), Sending(u64, str) }
+pub enum Subscription { Off, Baseline, Watching(u64) }
+
+priv fn State.shares(s: State, id: u64) -> bool {
+    s.copies is .Sharing(token, _) && token == id && s.connection.accepts_input()
+}
+fn State.keep_watching(s: State, id: u64, mut c: ui.Cmds<Msg>) {
+    if s.shares(id) { c.after(std.time.millis(250), .Watch(id)) }
+}
+/// What the window found on the clipboard here.
+fn State.on_board(mut s: State, move change: BoardChange) {
+    let .Sharing(id, _) = s.copies else { return }
+    if !s.connection.accepts_input() { return }
+    let watch: Watch = match move change {
+        // What is copied in another app here goes over too, once this window has the keyboard again.
+        .Blur => if s.transport is .Native(_) { return } else { .Baseline }
+        .Seen(version) => .Ready(version)
+        .Sending(version, text) => .Sent(version, move text)
+    }
+    s.copies = .Sharing(id, move watch)
+}
+/// A Linux desktop also says what it has just got from here.
+fn State.on_remote_copy(mut s: State, move text: str, mut c: ui.Cmds<Msg>) {
+    let .Sharing(id, watch) = s.copies else { return }
+    if !s.connection.accepts_input() { return }
+    if watch is .Sent(version, last) && last == text { s.copies = .Sharing(id, .Ready(version)) }
+    else if !(watch is .Baseline) {
+        s.copies = .Sharing(id, .Baseline)
+        c.copy_text(text.clone())
+    }
+    s.clipboard = .Some(move text)
+}
+fn State.switch_sharing(mut s: State, mut c: ui.Cmds<Msg>) {
+    let is_on = s.copies is .Off
+    if s.copies is .Sharing(_, _) && s.transport is .Native(_) { s.requests.push(.ReceiveCopies(false)) }
+    s.copies = if is_on { .OnGrant } else { .Off }
+    if is_on && s.connection.accepts_input() { s.share(mut c) }
+    s.edits.push(.ShareClipboard(is_on))
+}
+/// A Mac gets what is on the clipboard here right away. A Linux desktop gets what is copied from now on.
+fn State.share(mut s: State, mut c: ui.Cmds<Msg>) {
+    let token = std.sync.next_unique_id()
+    s.copies = .Sharing(token, if s.transport is .Vnc { .Baseline } else { .Ready(0) })
+    if s.transport is .Native(_) { s.requests.push(.ReceiveCopies(true)) }
+    c.after(std.time.millis(250), .Watch(token))
+}
+fn State.pause_copies(mut s: State) { if s.copies is .Sharing(_, _) { s.copies = .OnGrant } }
+
+/// What the clipboard button opens.
+fn State.clipboard_menu(s: State) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    let can = s.connection.accepts_input()
+    let is_mac = s.transport is .Native(_)
+    menu.item("Use Shared Clipboard", .Copies)
+    menu.checked(!(s.copies is .Off))
+    menu.line()
+    // A Mac has everything already while the clipboard is shared.
+    let by_hand = can && !(is_mac && s.copies is .Sharing(_, _))
+    menu.item("Send Clipboard", .Send)
+    menu.enabled(by_hand)
+    menu.item("Get Clipboard", .Get)
+    menu.enabled(if is_mac { by_hand } else { s.clipboard is .Some(_) })
+    move menu
+}

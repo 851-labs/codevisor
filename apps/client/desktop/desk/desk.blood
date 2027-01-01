@@ -30,6 +30,7 @@ pub struct Desk<R> {
     priv connection: client.desktops.Connection = .Off
     priv presence: Presence = .Seen
     priv displays: Option<client.mac_viewer.Update> = .None
+    priv sizing: client.desktops.Sizing = .Possible
     /// As the person set it, and as the connection has it: a desktop that only a preview shows is silent.
     priv volume: u8
     priv heard: u8 = 100
@@ -63,6 +64,7 @@ priv fn Desk.tell<R: std.Eq>(mut d: Desk<R>, i: u64) {
 priv fn Desk.open<R: std.Eq>(mut d: Desk<R>, mut out: Vec<Order>) {
     d.controller = .Nobody
     d.heard = 100
+    d.sizing = .Possible
     d.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
     out.push(.Open(if d.transport is .Native(display) { display.clone() } else { "" }))
     for i in 0..d.seats.len() { d.tell(i) }
@@ -76,7 +78,9 @@ pub fn Desk.join<R: std.Eq + std.Clone>(mut d: Desk<R>, route: R, showing: Showi
     }
     d.presence = .Seen
     if d.displays is .Some(known) { d.seats[i].news.push(.Tell(.Mac(.Update(known.clone())))) }
-    if d.connection is .Off | .Failed(_) { d.open(mut out) } else { d.tell(i) }
+    if d.connection is .Off | .Failed(_) { d.open(mut out); return }
+    if d.sizing is .Refused(_) { d.seats[i].news.push(.Tell(.Sizing(d.sizing.clone()))) }
+    d.tell(i)
 }
 pub fn Desk.leave<R: std.Eq>(mut d: Desk<R>, route: R, mut out: Vec<Order>) {
     if d.is_led_by(route) {
@@ -155,6 +159,10 @@ pub fn Desk.hear_update<R>(mut d: Desk<R>, update: client.mac_viewer.Update) {
     // The silence of a preview isn't what the person set.
     if update is .Volume(level) && level != d.volume { return }
     for s in mut d.seats { s.news.push(.Tell(.Mac(.Update(update.clone())))) }
+}
+pub fn Desk.hear_sizing<R>(mut d: Desk<R>, sizing: client.desktops.Sizing) {
+    d.sizing = sizing.clone()
+    for s in mut d.seats { s.news.push(.Tell(.Sizing(sizing.clone()))) }
 }
 pub fn Desk.hear_connection<R: std.Eq + std.Clone>(mut d: Desk<R>, next: client.desktops.Connection) {
     d.connection = next.clone()

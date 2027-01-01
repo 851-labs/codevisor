@@ -9,7 +9,7 @@ pub enum Msg {
     System(client.desktops.SystemKey)
     Around(Around), StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
-    Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
+    Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16), Sizing(client.desktops.Sizing)
 }
 /// What the window knows and the desktop has words for.
 @derive(Eq) pub struct Around {
@@ -21,12 +21,6 @@ pub enum Msg {
 /// `RestoreControl` asks as soon as the person sees a live picture: after they opened the desktop or came back to its
 /// tab, or when the connection came back.
 enum ModeIntent { None, RestoreControl, Asking }
-/// The clipboard is shared while this viewer controls the desktop. Until then it waits.
-enum CopyMode { Off, OnGrant, Sharing(u64, Watch) }
-/// Up to which change the clipboard here has gone over. `Baseline` starts with the next one.
-enum Watch { Baseline, Ready(u64), Sent(u64, str) }
-pub enum BoardChange { Blur, Seen(u64), Sending(u64, str) }
-pub enum Subscription { Off, Baseline, Watching(u64) }
 enum Tap { Idle, AwaitingControl(client.desktops.SystemKey) }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
@@ -54,6 +48,7 @@ pub struct State {
     priv timing: Timing = Timing {}
     priv local_screenshots: bool = true
     priv resolution: Resolution = .Fixed
+    priv sizing: client.desktops.Sizing = .Possible
     priv edits: Vec<Edit> = []
     priv mode: ModeIntent = .None
     priv preferred_size: Option<PictureSize> = .None
@@ -87,6 +82,7 @@ priv fn State.connect(mut s: State) {
     s.pointer = .Away
     s.pause_copies()
     s.timing = Timing {}
+    s.sizing = .Possible
     s.requests.push(.Open(s.machine.clone()))
 }
 fn State.name(s: State) -> str { if s.around.machine.is_empty() { "this machine" } else { s.around.machine.clone() } }
@@ -128,9 +124,18 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.local_screenshots = !s.local_screenshots
             s.edits.push(.LocalScreenshots(s.local_screenshots))
         }
-        .Dynamic => if s.connection.accepts_input() {
-            s.resolution = if s.resolution.follows() { .Fixed } else { .Following }
-            s.edits.push(.Dynamic(s.resolution.follows()))
+        .Dynamic => {
+            let follows = !s.resolution.follows()
+            s.resolution = if follows { .Following } else { .Fixed }
+            s.edits.push(.Dynamic(follows))
+            if !follows && s.connection.accepts_input() { s.requests.push(.OriginalSize) }
+        }
+        .Sizing(sizing) => {
+            s.sizing = move sizing
+            if s.sizing is .Refused(why) && s.resolution.follows() && s.connection.accepts_input() {
+                let text = why.clone() ?? SIZE_REFUSED
+                s.toasts.show(kit.Toast { text }, mut c) { m => .Toast(m) }
+            }
         }
         .Room(w, h) => s.follow(w, h, mut c)
         .Resized(w, h) => s.settled(w, h)
@@ -157,34 +162,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
         }
         .Details(m) => s.details.on(m, mut c)
-        .Watch(id) => if s.copies is .Sharing(token, _) && token == id && s.connection.accepts_input() {
-            c.after(std.time.millis(250), .Watch(id))
-        }
-        .Board(change) => if s.copies is .Sharing(id, _) && s.connection.accepts_input() {
-            let watch: Watch = match move change {
-                // What is copied in another app here goes over too, once this window has the keyboard again.
-                .Blur => if s.transport is .Native(_) { return } else { .Baseline }
-                .Seen(version) => .Ready(version)
-                .Sending(version, text) => .Sent(version, move text)
-            }
-            s.copies = .Sharing(id, move watch)
-        }
-        .RemoteCopy(text) => if s.connection.accepts_input() && s.copies is .Sharing(id, watch) {
-            if watch is .Sent(version, last) && last == text {
-                s.copies = .Sharing(id, .Ready(version))
-            } else if !(watch is .Baseline) {
-                s.copies = .Sharing(id, .Baseline)
-                c.copy_text(text.clone())
-            }
-            s.clipboard = .Some(move text)
-        }
-        .Copies => {
-            let is_on = s.copies is .Off
-            if s.copies is .Sharing(_, _) && s.transport is .Native(_) { s.requests.push(.ReceiveCopies(false)) }
-            s.copies = if is_on { .OnGrant } else { .Off }
-            if is_on && s.connection.accepts_input() { s.share(mut c) }
-            s.edits.push(.ShareClipboard(is_on))
-        }
+        .Watch(id) => s.keep_watching(id, mut c)
+        .Board(change) => s.on_board(move change)
+        .RemoteCopy(text) => s.on_remote_copy(move text, mut c)
+        .Copies => s.switch_sharing(mut c)
         .CopiesUnavailable => if s.copies is .Sharing(_, _) {
             s.copies = .OnGrant
             let text = "Can’t share the clipboard. Try reconnecting."
@@ -263,14 +244,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
 }
 
-/// A Mac gets what is on the clipboard here right away. A Linux desktop gets what is copied from now on.
-priv fn State.share(mut s: State, mut c: ui.Cmds<Msg>) {
-    let token = std.sync.next_unique_id()
-    s.copies = .Sharing(token, if s.transport is .Vnc { .Baseline } else { .Ready(0) })
-    if s.transport is .Native(_) { s.requests.push(.ReceiveCopies(true)) }
-    c.after(std.time.millis(250), .Watch(token))
-}
-priv fn State.pause_copies(mut s: State) { if s.copies is .Sharing(_, _) { s.copies = .OnGrant } }
 priv fn State.remember_session(mut s: State, next: client.desktops.Connection, mut c: ui.Cmds<Msg>) {
     if next is .Live { .. } && !(s.connection is .Live { .. }) { s.edits.push(.Connected) }
     if next is .Off | .Failed(_) { s.mode = .None }

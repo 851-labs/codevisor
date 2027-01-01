@@ -57,9 +57,11 @@ pub fn State.draw_settings(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             let note = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
             let switch = kit.CheckboxStyle {}
             v.col("display", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
-                kit.checkbox(mut v, "resolution", "Dynamic Resolution", checked(draft.follows_window), switch, p, .Resolution)
-                let words = "Resizes this machine’s screen to fit your window as you resize it."
-                v.text_box("about", words, .Fill, .Hug, note)
+                let can = !(s.sizing is .Refused(_))
+                let style = kit.CheckboxStyle { state: kit.ControlState { is_enabled: can } }
+                let name = "Dynamic Resolution"
+                kit.checkbox(mut v, "resolution", name, checked(draft.follows_window && can), style, p, .Resolution)
+                v.text_box("about", s.size_words(), .Fill, .Hug, note)
             }
             if s.transport is .Native(_) {
                 v.col("sound", ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
@@ -79,5 +81,11 @@ pub fn State.draw_settings(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+priv fn State.size_words(s: State) -> str {
+    if s.sizing is .Refused(_) { return SIZE_REFUSED }
+    let words = "Resizes this machine’s screen to fit your window as you resize it."
+    if s.transport is .Vnc { return words }
+    "$words While you’re connected, its own display mirrors the new size."
 }
 priv fn checked(is_on: bool) -> kit.CheckState { if is_on { .On } else { .Off } }

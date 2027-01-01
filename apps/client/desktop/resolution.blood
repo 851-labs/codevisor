@@ -13,9 +13,11 @@ fn Resolution.matches(r: Resolution, w: u16, h: u16) -> bool {
     if r is .Waiting(x, y) | .Sent(x, y) { return x == w && y == h }
     false
 }
+const SIZE_REFUSED: str = "This machine can’t change its resolution over this connection."
+
 fn State.follow(mut s: State, w: u16, h: u16, mut c: ui.Cmds<Msg>) {
-    if !s.connection.accepts_input() || !s.resolution.follows() || s.resolution.matches(w, h) { return }
-    if w < 1 || h < 1 { return }
+    if s.sizing is .Refused(_) || !s.connection.accepts_input() || !s.resolution.follows() { return }
+    if w < 1 || h < 1 || s.resolution.matches(w, h) { return }
     s.resolution = .Waiting(w, h)
     c.after(std.time.millis(250), .Resized(w, h))
 }
@@ -42,10 +44,26 @@ test "Dynamic resolution coalesces drags, never resizes after release and can be
     s.on(.Room(950, 600), mut c)
     s.on(.Dynamic, mut c)
     s.on(.Resized(950, 600), mut c)
-    assert s.take_requests().is_empty()
+    let back = s.take_requests()
+    assert back.len() == 1 && back[0] is .OriginalSize
     s.on(.Dynamic, mut c)
     s.on(.Room(960, 600), mut c)
     s.on(.Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }), mut c)
     s.on(.Resized(960, 600), mut c)
+    assert s.take_requests().is_empty()
+}
+
+test "a machine that refuses a size says so once and is not asked again" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }), mut c)
+    s.on(.Dynamic, mut c)
+    s.on(.Room(800, 600), mut c)
+    s.on(.Resized(800, 600), mut c)
+    let _ = s.take_requests()
+    s.on(.Sizing(.Refused(.Some("The Mac couldn't change the display size."))), mut c)
+    assert s.sizing is .Refused(_)
+    s.on(.Room(900, 600), mut c)
+    s.on(.Resized(900, 600), mut c)
     assert s.take_requests().is_empty()
 }

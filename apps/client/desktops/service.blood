@@ -31,7 +31,7 @@ pub enum Request {
     Mac(MacAction, u8)
     SendClipboard, ReadClipboard, ReceiveCopies(bool), Open(client.workspaces.MachineId), Close, Control, Release
     System(SystemKey)
-    Pointer(u8, u16, u16), Key(u32, bool), Resize(u16, u16)
+    Pointer(u8, u16, u16), Key(u32, bool), Resize(u16, u16), OriginalSize
 }
 /// Where the pixels of a picture are.
 pub enum Frame {
@@ -39,7 +39,14 @@ pub enum Frame {
     /// With the decoder, which keeps the newest one of this viewer for the window.
     Shared { viewer: u64, width: u64, height: u64 }
 }
+/// Whether the other computer lets a viewer change the size of its desktop, as far as it has said.
+@derive(Eq, Show) pub enum Sizing {
+    Possible
+    /// With its own words for why, if it has any.
+    Refused(Option<str>)
+}
 pub enum Event {
+    Sizing(Sizing)
     Connection(Connection)
     Picture { frame: Frame, number: u64 }
     Cursor { shape: rfb.Bitmap, x: u16, y: u16 }

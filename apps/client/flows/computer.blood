@@ -1,7 +1,7 @@
 namespace client
 
-priv const PREVIEW_FRAME: u32 = 45
-priv const PREVIEW_POINTER: u32 = 46
+priv const PREVIEW_FRAME: u32 = 41
+priv const PREVIEW_POINTER: u32 = 42
 
 fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
     computer.Preview, mac_host.Native, ui.WindowHost
@@ -25,7 +25,7 @@ fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) 
             .Waiting => .Waiting
             .Starting(title) => .Starting(move title)
             .Desktop(e) => match move e {
-                .Copied(_, _) | .CopiesUnavailable | .Clipboard(_) => continue
+                .Copied(_, _) | .CopiesUnavailable | .Clipboard(_) | .Sizing(_) => continue
                 .Connection(.Live { .. }) | .Connection(.Connecting { .. }) => continue
                 .Connection(.Reconnecting { .. }) => .Starting("Reconnecting…")
                 .Connection(.Off) => .Ended

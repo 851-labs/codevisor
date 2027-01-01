@@ -106,7 +106,7 @@ priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Requ
         .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
         .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
         .Share(copy, _) => q.push(.Clipboard(copy.text.clone()))
-        .Resize(_, _) => q.push(.Notice("The sample display has a fixed size."))
+        .Resize(_, _) | .OriginalSize => q.push(.Sizing(.Refused(.Some("The sample display has a fixed size."))))
         .Pointer(_, _, _) | .Key(_, _) | .System(_) | .ReceiveCopies(_) | .ReadClipboard | .SendClipboard
             | .Mac(_, _) => {}
     }
@@ -182,8 +182,8 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
                         one.events.push(.Copied(client.desktops.Copy { text: "Sample clipboard text" }, .Asked))
                     }
                     .Control | .Release => respond(mut one.events, request)
-                    .Open(_) | .Close | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .System(_) | .SendClipboard
-                        | .ReceiveCopies(_) | .Mac(_, _) => {}
+                    .Open(_) | .Close | .Resize(_, _) | .OriginalSize | .Pointer(_, _, _) | .Key(_, _) | .System(_)
+                        | .SendClipboard | .ReceiveCopies(_) | .Mac(_, _) => {}
                 }
             }
         }
