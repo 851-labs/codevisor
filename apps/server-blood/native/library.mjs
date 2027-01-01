@@ -34,7 +34,6 @@ const OWN_SOURCES = [
   "engine_host_unix.c",
   process.platform === "darwin" ? "confinement_macos.c" : "confinement_linux.c",
   "seal.c",
-  "dialer.c",
   "lan.c"
 ]
 const OWN_HEADERS = ["confinement.h", "engine_host.h", "launching.h"]
@@ -48,6 +47,7 @@ export async function nativeLibrary({ cwd, repo, output, compiler, ghostty, net,
   const texts = [
     readFileSync(join(https, "authorities.c")),
     readFileSync(join(https, "https_client.c")),
+    readFileSync(join(https, "dialer.c")),
     readFileSync(join(sqlite.folder, "sqlite3.c")),
     readFileSync(join(quickjs, "quickjs-amalgam.c")),
     ...OWN_SOURCES.map((name) => readFileSync(native(name))),

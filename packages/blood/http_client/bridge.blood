@@ -1,0 +1,46 @@
+namespace http_client
+
+/// The loopback port is visible to other processes. Each side proves it has its own half of a random ticket
+/// before opening a remote stream or sending a request. The ticket stays out of the HTTP headers.
+pub struct Ticket { priv proof: str, priv reply: str }
+priv const HALF: u64 = 64
+pub fn Ticket.new() -> Ticket needs { std.sys.Random } fails { HttpFailure } {
+    let bytes = std.sys.Random.bytes(64) ?? fail HttpFailure.Unreachable
+    Ticket { proof: std.enc.hex_str(bytes[0..32]), reply: std.enc.hex_str(bytes[32..]) }
+}
+
+pub fn Ticket.url(t: Ticket, port: u16) -> str { "bridge://$port/${t.proof}${t.reply}" }
+
+fn bridge(path: str, timeout_ms: u64) -> Connection needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    let parts = std.text.split(path, "/")
+    if parts.len() != 2 || parts[1].len != 2 * HALF { fail HttpFailure.Malformed }
+    let port = std.num.parse_u16(parts[0]) ?? fail HttpFailure.Malformed
+    let c = Connection.open("http://127.0.0.1:$port", timeout_ms)?
+    c.limit(timeout_ms)
+    let halves = std.bytes.of_str(parts[1])
+    if (try c.send(halves[0..HALF])) is .Ok(_) && (try c.read_count(HALF)) is .Ok(response)
+        && response.view_of().to_vec() == halves[HALF..].to_vec() {
+        return move c
+    }
+    c.close()
+    fail HttpFailure.Unreachable
+}
+
+/// Read only the ticket. Leave any subsequent bytes in the socket for the stream.
+pub fn Ticket.accepts(t: Ticket, socket: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let slot = std.sync.IoSlot.new()
+    // No descriptor watches remain after the proof.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let news = slot.io(socket.borrow(), std.sys.Interest.of(.Readable)) ?? return false
+    let deadline = std.sync.wait_clock_ns() + 2000000000
+    let proof = std.bytes.Bytes.new()
+    while proof.len() < HALF {
+        if (std.sync.wait_any(mut slot, [news], .Some(deadline)) ?? return false) is .Some(_) {
+            let remaining = HALF - proof.len()
+            let .Ok(count) = try std.sys.Net.recv_upto(socket, mut proof, remaining) else { return false }
+            if count == 0 { return false }
+        } else { return false }
+    }
+    if proof.view_of().to_vec() != std.bytes.of_str(t.proof) { return false }
+    (try std.sys.Net.send(socket, std.bytes.of_str(t.reply))) is .Ok(_)
+}

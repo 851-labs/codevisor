@@ -13,3 +13,7 @@ int32_t codevisor_https_send(uint64_t handle, const uint8_t *url, uint64_t n, co
 uint64_t codevisor_https_answer_header(uint64_t handle, const uint8_t *name, uint64_t n, uint8_t *out, uint64_t cap) {
     return 0;
 }
+
+int32_t codevisor_dial_open(const uint8_t *address, uint64_t length, int32_t local, uint64_t timeout) {
+    return -1;
+}

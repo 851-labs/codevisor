@@ -1,0 +1,34 @@
+namespace http_client
+
+@tag("live") test "only a matching loopback ticket lets the application send its question" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let ticket = Ticket.new()?
+        let stale = Ticket.new()?
+        let expected = ticket.url(port)
+        let partial = Ticket { proof: ticket.proof.clone(), reply: stale.reply.clone() }
+        scope {
+            let serve = fork {
+                let results: Vec<bool> = []
+                for _ in 0..3 {
+                    let socket = std.sys.Net.accept(listener) ?? break
+                    results.push(ticket.accepts(socket))
+                    std.sys.Net.close_quiet(move socket)
+                }
+                results
+            }
+            for url in [stale.url(port), partial.url(port), expected.clone()] {
+                match move try Connection.open(url, 2000) {
+                    .Err(_) => assert url != expected
+                    .Ok(c) => {
+                        c.close()
+                        assert url == expected
+                    }
+                }
+            }
+            assert std.tasks.Task.join_ok(move serve) == [false, true, true].to_vec()
+        }
+    }
+}
