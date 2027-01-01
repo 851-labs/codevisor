@@ -43,3 +43,13 @@ test "a filter that is too large or unknown is refused before it runs" {
         assert (try passes("event.title ==")) is .Err(_)
     }
 }
+
+test "first and last search keep the CEL index contract" {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
+        assert passes("'aba'.indexOf('a') == 0 && 'aba'.lastIndexOf('a') == 2")?
+        assert passes("'aba'.indexOf('x') == -1 && 'ab'.lastIndexOf('abc') == -1")?
+        assert passes("'aba'.indexOf('a', 1) == 2 && 'aba'.lastIndexOf('a', 1) == 0")?
+        assert passes("'aba'.indexOf('', 4) == 4")?
+        assert (try passes("'aba'.indexOf('a', 4) == 0")) is .Err(_)
+    }
+}

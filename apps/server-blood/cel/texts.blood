@@ -13,8 +13,8 @@ fn text_part(name: str, text: str, given: Vec<Datum>) -> Datum fails { Problem }
         "string.trim" => .Text { text: std.text.trim(text) },
         "string.matches" => .Flag { on: server.text.matches(text, other) },
         "string.split" => .List { items: [Datum.Text { text: part.clone() } for part in split_up(text, other, given)] },
-        "string.indexOf" => .Whole { number: found_at(text, other, given, false)? },
-        "string.lastIndexOf" => .Whole { number: found_at(text, other, given, true)? },
+        "string.indexOf" => found_at(text, other, given, .First)?.datum(),
+        "string.lastIndexOf" => found_at(text, other, given, .Last)?.datum(),
         _ => .Text { text: part_of(text, given)? },
     }
 }
@@ -30,19 +30,35 @@ priv fn split_up(text: str, mark: str, given: Vec<Datum>) -> Vec<str> {
     kept
 }
 
-priv fn found_at(text: str, other: str, given: Vec<Datum>, is_last: bool) -> i64 fails { Problem } {
+priv enum Direction { First, Last }
+priv enum Search { Missing, Found { at: i64 } }
+
+priv fn Search.datum(search: Search) -> Datum {
+    match search {
+        .Missing => .Whole { number: -1 },
+        .Found { at } => .Whole { number: at },
+    }
+}
+
+priv fn found_at(text: str, other: str, given: Vec<Datum>, direction: Direction) -> Search fails { Problem } {
     let units = server.text.code_units(text)
     let wanted = server.text.code_units(other)
-    let from = if given.len() > 2 { number_in(given[2]) } else { if is_last { units.len().to_i64() } else { 0 } }
+    let from = if given.len() > 2 { number_in(given[2]) } else { match direction { .First => 0, .Last => units.len().to_i64() } }
     if given.len() > 2 {
-        if other == "" { return from }
+        if other == "" { return .Found { at: from } }
         if from < 0 || from.to_u64() >= units.len() { fail trouble(OUT_OF_RANGE) }
     }
-    if wanted.len() > units.len() { return -1 }
+    if wanted.len() > units.len() { return .Missing }
     let last = units.len() - wanted.len()
-    let starts = if is_last { [std.num.min(last, from.to_u64()) - step for step in 0..std.num.min(last, from.to_u64()) + 1] } else { [at for at in from.to_u64()..last + 1] }
-    for at in starts { if begins_at(units, wanted, at) { return at.to_i64() } }
-    -1
+    let starts = match direction {
+        .First => [at for at in from.to_u64()..last + 1],
+        .Last => {
+            let end = std.num.min(last, from.to_u64())
+            [end - step for step in 0..end + 1]
+        },
+    }
+    for at in starts { if begins_at(units, wanted, at) { return .Found { at: at.to_i64() } } }
+    .Missing
 }
 
 priv fn begins_at(units: Vec<u32>, wanted: Vec<u32>, at: u64) -> bool {
