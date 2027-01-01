@@ -74,6 +74,8 @@ pub enum Msg {
     /// The strip of images that `line` is, which is `at` along and shows `room` points.
     ImageStripInput { line: LineId, what: kit.images.StripMsg, at: f32, room: f32 }
     /// The image that the keyboard goes to is in view.
+    WorkInView(RowId)
+    WorkTick(RowId)
     ImageInView(ui.Id)
     /// How to get to the footnote that was asked for, if it is out of sight.
     FootnoteLocated(Option<ScrollTarget>)

@@ -85,6 +85,7 @@ pub fn State.new(chat: client.workspaces.ChatId) -> State {
     let s = State { chat: chat.clone() }
     s.transcript.assets.workspace_files = true
     s.transcript.assets.presentation = .Conversation
+    s.transcript.page.top = 28.0
     s.transcript.page.side_margins = 48.0
     s.transcript.page.column_width = 832.0
     s.transcript.bottom_margin = 33.0

@@ -79,7 +79,10 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>) -> 
     let progress: client.chats.Progress = if i.is_generating {
         .Running(if i.text.is_empty() { .Thinking } else { .Writing })
     } else { end_of(i.stop_reason ?? "", i.stop_kind, i.stop_detail ?? "", seconds) }
-    .Turn(client.chats.Turn { id: i.id.clone(), parts, progress
+    let elapsed = if i.is_generating {
+        seconds_between(milliseconds(i.started_at ?? i.created_at), milliseconds(i.updated_at))
+    } else { 0 }
+    .Turn(client.chats.Turn { id: i.id.clone(), parts, progress, elapsed: .Live(elapsed)
         details: if i.has_details { .OnServer } else { .Here }
     })
 }
@@ -171,7 +174,7 @@ fn Record.take(
     if event.kind is .SessionUpdated | .SessionAttentionUpdated { r.receive_status(event.payload, mut changes) }
     match event.kind {
         .SessionOutput if said.role is .Some("user") => r.take_prompt(said, mut outgoing, mut changes)
-        .SessionOutput => r.take_output(said, mut changes)
+        .SessionOutput => r.take_output(said, event.created_at, mut changes)
         .SessionUpdated => r.take_turn(said, milliseconds(event.created_at), mut changes)
         .SessionError => if r.turn_index(said) is .Some(i) {
             let detail = said.message ?? STOPPED_WITH_ERROR
@@ -270,13 +273,14 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
     }
 }
 /// Something that the agent says or does.
-priv fn Record.take_output(mut r: Record, said: Said, mut changes: Vec<client.chats.Change>) {
+priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: Vec<client.chats.Change>) {
     let tool = said.session_update is .Some("tool_call" | "tool_call_update")
     if tool {
         let i = r.turn_index(said) ?? return
         let .Turn(turn) = r.items[i] else { return }
         let next = turn.clone()
         if !said.apply_tool(mut next) { return }
+        if next.progress is .Running(_) { next.elapsed = .Live(seconds_between(r.began, milliseconds(stamp))) }
         if next.progress is .Running(activity) && said.parent_tool_call_id is .None {
             let active = active_tool(next)
             if active is .Some(title) { next.progress = .Running(.Working(title)) }

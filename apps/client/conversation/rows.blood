@@ -76,7 +76,11 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         }
         return
     }
-    for part in t.parts {
+    let end = timeline_end(t)
+    if end > 0 { out.push(.Unchanged(row_id(t.id, "working"))) }
+    for i in 0..t.parts.len() {
+        let part = t.parts[i]
+        if i < end && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
         let id = match part {
             .Said(m) => {
                 if m.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
@@ -136,7 +140,10 @@ priv fn turn_rows(
         return out
     }
     let is_writing = t.progress is .Running(.Writing)
+    let end = timeline_end(t)
+    if end > 0 { out.push(working_row(t, end, bodies)) }
     for i in 0..n {
+        if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
         if t.parts[i] is .Did(step) {
             if step.stage is .Generated(_) { continue }
@@ -181,7 +188,7 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
     let n = t.parts.len()
     let earlier = if n > 0 && t.parts[n - 1] is .Said(_) { n - 1 } else { n }
     if !shows_work(t, seconds) { return .None }
-    let title = if seconds == 0 { "Worked" } else { "Worked for ${duration(seconds)}" }
+    let title = if seconds == 0 { "Worked" } else { "Worked for ${transcript.work_duration(seconds)}" }
     let id = row_id(t.id, "work")
     if earlier == 0 && t.details is .Here { return .Some(transcript.Row.note(title).with_id(id)) }
     let notes: Vec<transcript.WorkStep> = []
@@ -190,25 +197,11 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
         .OnServer | .Loading(_) => notes.push(transcript.WorkStep { note: "Loading steps…" })
         .Failed(reason) => notes.push(transcript.WorkStep { detail: "$reason\nReopen to try again." })
     }
-    for part in t.parts[..earlier] {
-        if part is .Did(step) && !(step.kind is .ImageGeneration) {
-            notes.push(tool_step(t.id, step, bodies))
-        }
-        if part is .Said(m) {
-            if m.more is .Some(source) { notes.push(message_disclosure(source, bodies)) }
-            let text = message_text(m.text, m.more, bodies).to_owned()
-            notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: move text })
-        }
-    }
+    add_steps(mut notes, t, earlier, bodies)
     if notes.is_empty() { return .Some(transcript.Row.note(title).with_id(id)) }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
     .Some(transcript.Row.work_with_assets(step, assets).with_id(id))
-}
-priv fn duration(seconds: u64) -> str {
-    if seconds < 60 { return "${seconds}s" }
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-    if h > 0 { "${h}h ${m}m" } else if s == 0 { "${m}m" } else { "${m}m ${s}s" }
 }
 /// The line under a turn that runs. Words that arrive say enough by themselves.
 priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
@@ -243,7 +236,7 @@ priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile
 
 test "how long a turn took reads short" {
     let all: Vec<u64> = [7, 60, 75, 3600, 5000]
-    assert std.text.join([duration(s) for s in all], ", ") == "7s, 1m, 1m 15s, 1h 0m, 1h 23m"
+    assert std.text.join([transcript.work_duration(s) for s in all], ", ") == "7s, 1m, 1m 15s, 1h 0m, 1h 23m"
 }
 
 test "a queued message that already arrived has one prompt and a queue label" {

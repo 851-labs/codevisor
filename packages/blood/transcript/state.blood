@@ -22,6 +22,7 @@ pub struct State {
     pub assets: kit.markdown.Assets = kit.markdown.Assets {}
     /// What opened the last file or image. It gets the keyboard back.
     pub focus_on_return: ui.Id = ui.Id.none()
+    priv clock: WorkClock = .Idle
     priv speaking: SpokenRow = .Nothing
     /// The keys that turn pages are its own wherever the keyboard is in the window, as in a preview.
     pub has_window_page_keys: bool = false
