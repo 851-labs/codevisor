@@ -1,0 +1,20 @@
+namespace server.githosts
+
+@tag("live")
+test "Windows installs a Git CLI on PATH without replacing an existing executable" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access } {
+        let root = server.files.make_temporary_folder("git tools-")?
+        defer server.files.remove_tree_quietly(root)
+        let bin = server.files.join(root, "bin")
+        server.files.create_folders(bin)?
+        let source = server.files.join(root, "source.exe")
+        let target = server.files.join(bin, cli_file("gh"))
+        server.files.write_text(source, "one")?
+        copy_windows_cli(source, target)?
+        server.files.write_text(source, "two")?
+        copy_windows_cli(source, target)?
+        assert server.files.text_of(target)? == "one"
+        assert locate_cli("gh", server.environment.Environment.of(["PATH=$bin"]), root) == .Some(target.clone())
+    }
+}

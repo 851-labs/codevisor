@@ -13,25 +13,24 @@ pub fn user_home(env: server.environment.Environment, home: str) -> str {
     if said == "" { home.clone() } else { std.path.normalize(said) }
 }
 
-fn share_claude_history(node: str, folder: str, profiles: Vec<str>, skills: str) needs { Disk, server.processes.StopHost } fails { server.thrown.Thrown } {
+fn share_claude_history(folder: str, profiles: Vec<str>, skills: str) needs { Disk } fails { server.thrown.Thrown } {
     let history = "$folder/projects"
     if !server.files.exists(history) { server.files.create_private_folder(history)? }
     server.files.create_folders(skills)?
     let ordered = profiles.clone()
     ordered.sort()
     for profile in ordered {
-        link_history(node, profile, history)?
-        if "$profile/skills" != skills { link_folder(node, skills, "$profile/skills")? }
+        link_history(profile, history)?
+        if "$profile/skills" != skills { server.files.link_unless_there(skills, "$profile/skills", .Directory)? }
     }
 }
 
-priv fn link_history(node: str, profile: str, history: str) needs { Disk, server.processes.StopHost } fails { server.thrown.Thrown } {
+priv fn link_history(profile: str, history: str) needs { Disk } fails { server.thrown.Thrown } {
     let own = "$profile/projects"
     if own == history { return }
 
     server.files.create_private_folder(profile)?
-    if std.os.target() == .Windows && windows_history_linked(node, own, history)? { return }
-    if server.files.link_target(own) == .Some(history.clone()) { return }
+    if server.files.link_target(own) == .Some(server.files.normalized(history)) { return }
 
     let staging = "$profile/.projects.${server.files.unique_name()}"
     let has_own = server.files.exists_itself(own)
@@ -40,15 +39,10 @@ priv fn link_history(node: str, profile: str, history: str) needs { Disk, server
         merge_history(own, history)?
     }
 
-    link_folder(node, history, "$staging.link")?
+    server.files.create_link(history, "$staging.link", .Directory)?
     defer server.files.remove_quietly("$staging.link")
     if !has_own { return server.files.rename("$staging.link", own)? }
     swap_in(own, staging)?
-}
-
-priv fn link_folder(node: str, target: str, path: str) needs { std.sys.Fs, server.processes.StopHost } fails { server.thrown.Thrown } {
-    if std.os.target() == .Windows { return windows_link_folder(node, target, path)? }
-    server.files.link_unless_there(target, path)?
 }
 
 priv fn swap_in(own: str, staging: str) needs { Disk } fails { server.thrown.Thrown } {

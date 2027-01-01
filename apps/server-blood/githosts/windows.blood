@@ -1,0 +1,14 @@
+namespace server.githosts
+
+fn cli_file(command: str) -> str {
+    if std.os.target() == .Windows && !command.ends_with(".exe") { return "$command.exe" }
+    command.clone()
+}
+
+fn copy_windows_cli(program: str, path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let options = std.sys.CopyOptions { overwrite: .FailIfExists }
+    try { let _ = std.sys.Fs.copy_file_with(program, path, options)? } catch {
+        std.sys.IoError { kind: .Exists, .. } => {},
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.between(kind, "copyfile", program, path),
+    }
+}

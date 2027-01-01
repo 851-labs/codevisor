@@ -50,5 +50,7 @@ priv fn put_on_path(command: str, program: str, env: server.environment.Environm
     let home = env.get("HOME") ?? server.environment.account_home() ?? return
     let folder = server.files.join(home, ".local/bin")
     server.files.create_folders(folder)?
-    server.files.link_unless_there(program, server.files.join(folder, command))?
+    let path = server.files.join(folder, cli_file(command))
+    if std.os.target() == .Windows { return copy_windows_cli(program, path)? }
+    server.files.link_unless_there(program, path)?
 }

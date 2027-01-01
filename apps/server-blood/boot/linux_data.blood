@@ -86,7 +86,7 @@ priv fn is_resuming(journal: str, source: str, target: str) -> bool needs { std.
     text == .Some(journal_text(source, target))
 }
 
-priv fn link(target: str, path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } { server.files.link_unless_there(target, path)? }
+priv fn link(target: str, path: str) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } { server.files.link_unless_there(target, path)? }
 
 priv fn update_service(source: str, database: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let .Ok(original) = try server.files.text_of(SERVICE) else { return }

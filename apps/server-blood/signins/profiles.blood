@@ -62,7 +62,7 @@ pub fn share_claude_storage(app: server.app.App) needs { server.app.AppHost } fa
     let env = app.environments.latest_of_shell()
     let home = app.settings.home
     app.in_lane("claude-history", { =>
-        server.http.allowed(try share_claude_history(app.settings.plugins.program, claude_folder(env, home), profiles, "${user_home(env, home)}/.claude/skills"))?
+        server.http.allowed(try share_claude_history(claude_folder(env, home), profiles, "${user_home(env, home)}/.claude/skills"))?
     })?
 }
 

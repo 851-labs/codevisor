@@ -64,6 +64,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
     join(native, "windows/account.c"),
     join(native, "windows/dialer.c"),
     join(native, "windows/disk.c"),
+    join(native, "windows/links.c"),
     join(native, "windows/machine.c"),
     join(native, "windows/processes.c"),
     join(native, "windows/privacy.c"),
