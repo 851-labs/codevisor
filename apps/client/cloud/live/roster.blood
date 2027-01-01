@@ -1,0 +1,87 @@
+namespace client.cloud.live
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Origin { provider: str, owner_device_id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Entry {
+    device_id: str
+    name: str
+    icon: Option<str> = .None
+    os: Option<str> = .None
+    app_version: Option<str> = .None
+    public_key: str
+    tunnel: Option<std.json.Value> = .None
+    ephemeral: Option<Origin> = .None
+    online: bool
+    last_seen_at: str
+}
+@derive(std.Json) struct Listing { machines: Vec<Entry> }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Cache {
+    @std.Json(rename: "serverURL") server_url: str
+    user_id: Option<str> = .None
+    user_email: Option<str> = .None
+    machines: Vec<Entry>
+}
+
+fn Entry.machine(e: Entry, reach: client.workspaces.Reach) -> client.cloud.Machine {
+    let sandbox: Option<client.workspaces.SandboxOrigin> = .None
+    if e.ephemeral is .Some(origin) {
+        sandbox = .Some(client.workspaces.SandboxOrigin {
+            provider: origin.provider.clone(), owner: origin.owner_device_id.clone()
+        })
+    }
+    client.cloud.Machine {
+        device: e.device_id.clone(), name: e.name.clone(), icon: e.icon.clone(), system: e.os.clone()
+        sandbox, reach: reach.clone(), version: e.app_version.clone()
+        changed_key: if reach is .KeyChanged { .Some(e.public_key.clone()) } else { .None }
+    }
+}
+
+/// Duplicates with conflicting keys invalidate the answer before a single new pin is written.
+fn unique(entries: Vec<Entry>) -> Option<Vec<Entry>> {
+    let indices = Map.new<str, u64>()
+    let out: Vec<Entry> = []
+    for e in entries {
+        if e.device_id.is_empty() { return .None }
+        if indices.lookup(e.device_id) is .Some(i) {
+            if out[i].public_key != e.public_key { return .None }
+            out[i] = e.clone()
+        } else {
+            let _ = indices.insert(e.device_id.clone(), out.len())
+            out.push(e.clone())
+        }
+    }
+    .Some(move out)
+}
+
+fn reconcile(
+    scope: client.cloud.vault.Scope, entries: Vec<Entry>, decision: Option<(str, str)>
+) -> Vec<client.cloud.Machine> needs { client.cloud.vault.Items } fails { client.cloud.vault.Problem } {
+    let pins = scope.pins()?
+    let changed = false
+    let rows: Vec<client.cloud.Machine> = []
+    for e in entries {
+        if e.public_key.is_empty() {
+            rows.push(e.machine(e.away("Machine key unavailable")))
+            continue
+        }
+        if pins.lookup(e.device_id) is .Some(old) {
+            if old != e.public_key {
+                if decision != .Some((e.device_id.clone(), e.public_key.clone())) {
+                    rows.push(e.machine(.KeyChanged))
+                    continue
+                }
+                let _ = pins.insert(e.device_id.clone(), e.public_key.clone())
+                changed = true
+            }
+        } else {
+            let _ = pins.insert(e.device_id.clone(), e.public_key.clone())
+            changed = true
+        }
+        rows.push(e.machine(if e.online { .Connecting } else { e.away("Offline") }))
+    }
+    if changed { scope.write(.Pins, .Some(std.json.encode(pins)))? }
+    move rows
+}
+
+fn Entry.away(e: Entry, why: str) -> client.workspaces.Reach {
+    .Offline { reason: why.clone(), last_seen: .Some(e.last_seen_at.clone()) }
+}

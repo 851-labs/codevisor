@@ -1,0 +1,78 @@
+namespace client.cloud.live
+
+priv layer Memory: client.cloud.vault.Items {
+    let rows: std.sync.Mutex<Map<str, str>> = std.sync.Mutex.new(Map.new())
+    fn read(_scope: str, name: str) -> Option<str> fails { client.cloud.vault.Problem } {
+        rows.with { mut all => all.lookup(name) }
+    }
+    fn write(_scope: str, name: str, value: Option<str>) fails { client.cloud.vault.Problem } {
+        rows.with { mut all =>
+            if value is .Some(v) { let _ = all.insert(name.clone(), v.clone()) }
+            else { let _ = all.remove(name) }
+        }
+    }
+}
+priv const ROW: str = r#"{"deviceId":"one","name":"Box","publicKey":"first","online":true,"lastSeenAt":"","ephemeral":{"provider":"trial","ownerDeviceId":"two"}}"#
+priv layer Replies: Web {
+    fn get(path: str, token: str) -> Option<Answer> {
+        if token == "offline" { return .None }
+        if token == "expired" { return .Some(Answer { status: 200, body: "null" }) }
+        if token == "broken" { return .Some(Answer { status: 502, body: "" }) }
+        if path == "/api/machines" {
+            return .Some(Answer { status: 200, body: "{\"machines\":[$ROW,$ROW]}" })
+        }
+        .Some(Answer { status: 200, body: r#"{"user":{"id":"sample"}}"# })
+    }
+}
+
+test "the roster survives an outage but cannot authorize access and expires with the session" {
+    provide { Replies, Memory } {
+        let s = client.cloud.vault.Scope.Development("trial")
+        assert (try refresh(s, "test")) is .Ok(empty) && empty.session is .SignedOut
+        assert (try s.write(.Session, .Some("valid"))) is .Ok(_)
+        assert (try refresh(s, "test")) is .Ok(a) && a.session is .SignedIn(_) && a.machines.len() == 1
+            && a.machines[0].sandbox is .Some(box) && box.owner == "two"
+        for token in ["offline", "broken"] {
+            assert (try s.write(.Session, .Some(token.clone()))) is .Ok(_)
+            assert (try refresh(s, "test")) is .Ok(b) && b.session is .Offline(.Some(_))
+                && b.machines.len() == 1 && b.machines[0].reach is .Offline { .. }
+            assert (try refresh(s, "other")) is .Ok(c) && c.machines.is_empty()
+        }
+        assert (try s.write(.Session, .Some("expired"))) is .Ok(_)
+        assert (try refresh(s, "test")) is .Ok(end) && end.session is .Expired(_) && end.machines.is_empty()
+        assert (try s.read(.Session)) is .Ok(.None)
+        assert (try s.read(.Roster)) is .Ok(.None)
+    }
+}
+
+test "a stale review cannot authorize another replacement or a conflicting duplicate" {
+    provide { Memory } {
+        let s = client.cloud.vault.Scope.Development("trial")
+        let entry = std.json.decode<Entry>(ROW) ?? return assert false
+        assert (try reconcile(s, [entry.clone()], .None)) is .Ok(rows) && rows[0].reach is .Connecting
+        let new = Entry { public_key: "third", ..entry.clone() }
+        assert unique([entry.clone(), new.clone()]) is .None
+        assert (try reconcile(s, [new.clone()], .Some(("one", "second")))) is .Ok(blocked)
+            && blocked[0].reach is .KeyChanged
+        assert (try reconcile(s, [new], .Some(("one", "third")))) is .Ok(accepted)
+            && accepted[0].reach is .Connecting
+        assert (try reconcile(s, [entry.clone()], .None)) is .Ok(old) && old[0].reach is .KeyChanged
+    }
+}
+
+test "a local account row enriches the local machine and never creates a second target" {
+    provide { Replies, Memory } {
+        let s = client.cloud.vault.Scope.Development("trial")
+        assert (try s.write(.Session, .Some("valid"))) is .Ok(_)
+        let account = refresh(s, "test") ?? return assert false
+        let local = client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: "local" }, name: "Here", kind: .IMac, reach: .Online(.ThisComputer)
+        }
+        let list = account.roster(local, .Some("one"), .Off, { _ => .IMac })
+        assert list.all.len() == 1 && list.all[0].machine.id == local.id && list.all[0].origin is .ThisComputer
+        let other = account.roster(local, .Some("two"), .On, { _ => .IMac })
+        assert other.all.len() == 2 && other.all[1].origin is .Sandbox(box) && box.owner == "two"
+        let saved = restore(s, "test") ?? return assert false
+        assert saved.session is .Offline(.Some(user)) && user.id == "sample"
+    }
+}

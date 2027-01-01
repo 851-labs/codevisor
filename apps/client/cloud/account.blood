@@ -1,0 +1,55 @@
+namespace client.cloud
+
+@derive(Eq, std.Json) pub struct User {
+    pub id: str
+    pub email: Option<str> = .None
+    pub name: Option<str> = .None
+}
+pub enum Session {
+    Checking
+    SignedOut
+    SignedIn(User)
+    Offline(Option<User>)
+    Expired(Option<User>)
+    Locked
+}
+pub struct Machine {
+    pub device: str
+    pub name: str
+    pub icon: Option<str> = .None
+    pub system: Option<str> = .None
+    pub version: Option<str> = .None
+    pub sandbox: Option<client.workspaces.SandboxOrigin> = .None
+    pub reach: client.workspaces.Reach
+    pub changed_key: Option<str> = .None
+}
+pub struct Account {
+    pub session: Session = .Checking
+    pub machines: Vec<Machine> = []
+}
+
+/// Always keep the local navigation id, including when the cloud lists this computer under a device id.
+pub fn Account.roster(
+    a: Account, local: client.workspaces.Machine, device: Option<str>, lan: client.machines.Lan
+    kind: Option<str> -> client.workspaces.MachineKind
+) -> client.machines.Roster {
+    let all: Vec<client.machines.Details> = [client.machines.Details { machine: local.clone(), origin: .ThisComputer }]
+    for m in a.machines {
+        if device is .Some(id) && m.device == id {
+            all[0].system = m.system.clone() ?? ""
+            all[0].version = m.version.clone() ?? ""
+            continue
+        }
+        if m.device == local.id.text { continue }
+        let origin: client.machines.Origin = if m.sandbox is .Some(box) { .Sandbox(box.clone()) } else { .Account }
+        let machine = client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: m.device.clone() }, name: m.name.clone()
+            kind: if m.sandbox is .Some(_) { .Sandbox } else { kind(m.icon) }
+            reach: m.reach.clone(), sandbox: m.sandbox.clone()
+        }
+        all.push(client.machines.Details {
+            machine: move machine, origin: move origin, system: m.system.clone() ?? "", version: m.version.clone() ?? ""
+        })
+    }
+    client.machines.Roster { all: move all, lan: lan.clone() }
+}

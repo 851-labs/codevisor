@@ -1,0 +1,11 @@
+/// Adapter: the account worker, its roster and the connections it owns.
+Package {
+    name: "client.cloud.live"
+    caps: [.Random]
+    deps: [
+        Dep { name: "client.cloud" }
+        Dep { name: "client.machines" }
+        Dep { name: "client.cloud.vault", caps: [.Random], allow_ffi: true }
+        Dep { name: "client.workspaces" }
+    ]
+}
