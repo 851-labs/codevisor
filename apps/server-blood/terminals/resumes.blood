@@ -3,7 +3,7 @@ namespace server.terminals
 priv const OWNER_EXIT_GRACE_NS: u64 = 2000000000
 priv const MOST_RESUMES: u64 = 16
 
-pub struct ResumeRecord { pub argv: Vec<str>, pub folder: Option<str>, pub is_reported: bool, priv owner: server.processes.Process }
+pub struct ResumeRecord { pub argv: Vec<str>, folder: ResumeFolder, priv owner: server.processes.Process }
 
 pub enum Resumes { Disabled, Watching { watch: ResumeWatch } }
 
@@ -69,8 +69,10 @@ priv fn ResumeWatch.apply(mut resumes: ResumeWatch, report: ResumeReport, trees:
             resumes.remember(ResumeRecord {
                 owner,
                 argv: argv.clone(),
-                folder: match folder { .Some(known) => .Some(known.clone()), .None => server.processes.folder_of(owner.pid) },
-                is_reported: folder is .Some(_),
+                folder: match folder {
+                    .Some(path) => .Reported { path: path.clone() },
+                    .None => inferred_folder(server.processes.folder_of(owner.pid)),
+                },
             })
             true
         },

@@ -76,3 +76,14 @@ A Windows cursor position controls the terminal display independently. The store
 | Watching                    | Valid record                                      | Replace that owner's record and retain up to 16 records                               |
 | Watching                    | Clear, rejection or invalid owner                 | Remove that owner's record under the existing ordering rules                          |
 | Watching                    | Save                                              | Select the latest live or recently exited owner without consuming its record          |
+
+## Folder for resuming a program
+
+| State         | Source                                          | On restart                                             |
+| ------------- | ----------------------------------------------- | ------------------------------------------------------ |
+| Reported      | Shell supplied a path                           | Use it if present. Otherwise skip program restoration  |
+| Inferred      | Process lookup supplied a path                  | Use it if present. Otherwise try the last shell folder |
+| Unknown       | No report or observed path                      | Try the last shell folder                              |
+| MissingReport | Saved record marked reported but without a path | Skip program restoration as before                     |
+
+New reports replace older records for the same owner. Only the snapshot reader and writer translate between these cases and the existing cwd and cwdFromReport fields.

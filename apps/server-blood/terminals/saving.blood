@@ -106,10 +106,10 @@ priv fn Terminals.saved(terminals: Terminals, terminal: Terminal) -> SavedTermin
 }
 
 priv fn Terminals.saved_resume(terminals: Terminals, terminal: Terminal) -> Option<SavedResume> needs { std.sys.Clock } {
-    let .Some(key) = terminal.shell_key() else { return terminal.life.resume() }
+    let .Some(key) = terminal.shell_key() else { return if terminal.life.resume() is .Some(program) { .Some(program.saved()) } else { .None } }
     let shell = terminals.shell_position(key)?
     let record = terminal.resumes.latest(terminals.trees, terminals.shells[shell].tree)?
-    .Some(SavedResume { argv: record.argv, cwd: record.folder, cwd_from_report: record.is_reported, uid: terminals.launcher.user })
+    .Some(ResumeProgram { argv: record.argv, folder: record.folder, uid: terminals.launcher.user }.saved())
 }
 
 priv fn Launch.saved(launch: Launch) -> SavedLaunch {

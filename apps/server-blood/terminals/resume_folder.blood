@@ -1,0 +1,38 @@
+namespace server.terminals
+
+struct ResumeProgram { argv: Vec<str>, folder: ResumeFolder, uid: u32 }
+
+enum ResumeFolder { Unknown, Inferred { path: str }, Reported { path: str }, MissingReport }
+
+fn inferred_folder(path: Option<str>) -> ResumeFolder {
+    if path is .Some(known) { .Inferred { path: known.clone() } } else { .Unknown }
+}
+
+fn resume_program(saved: Option<SavedResume>) -> Option<ResumeProgram> {
+    let record = saved?
+    let folder: ResumeFolder = if record.cwd_from_report {
+        if record.cwd is .Some(path) { .Reported { path: path.clone() } } else { .MissingReport }
+    } else { inferred_folder(record.cwd) }
+    .Some(ResumeProgram { argv: record.argv.clone(), folder, uid: record.uid })
+}
+
+fn ResumeProgram.saved(program: ResumeProgram) -> SavedResume {
+    let (cwd, reported) = match program.folder {
+        .Unknown => (Option<str>.None, false),
+        .Inferred { path } => (Option<str>.Some(path.clone()), false),
+        .Reported { path } => (Option<str>.Some(path.clone()), true),
+        .MissingReport => (Option<str>.None, true),
+    }
+    SavedResume { argv: program.argv.clone(), cwd, cwd_from_report: reported, uid: program.uid }
+}
+
+test "all saved resume folder choices round trip including an incomplete report" {
+    for reported in [true, false] {
+        for cwd in [Option<str>.None, Option<str>.Some("example")] {
+            let input = SavedResume { argv: ["example"], uid: 7, cwd: cwd.clone(), cwd_from_report: reported }
+            let .Some(program) = resume_program(.Some(input)) else { assert false; return }
+            let output = program.saved()
+            assert output.cwd == cwd && output.cwd_from_report == reported
+        }
+    }
+}

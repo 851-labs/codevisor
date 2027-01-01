@@ -97,9 +97,13 @@ priv fn Terminals.restart_request(terminals: Terminals, at: u64, folder: str, re
     }
 }
 
-priv fn Terminals.program_folder(terminals: Terminals, at: u64, saved: SavedResume) -> Option<str> needs { TerminalHost } {
-    if saved.cwd is .Some(folder) { if server.files.exists(folder) { return .Some(folder.clone()) } }
-    if saved.cwd_from_report { .None } else { .Some(terminals.last_folder(at)) }
+priv fn Terminals.program_folder(terminals: Terminals, at: u64, saved: ResumeProgram) -> Option<str> needs { TerminalHost } {
+    match saved.folder {
+        .Reported { path } => if server.files.exists(path) { .Some(path.clone()) } else { .None },
+        .MissingReport => .None,
+        .Inferred { path } => if server.files.exists(path) { .Some(path.clone()) } else { .Some(terminals.last_folder(at)) },
+        .Unknown => .Some(terminals.last_folder(at)),
+    }
 }
 
 priv fn Terminals.last_folder(terminals: Terminals, at: u64) -> str needs { TerminalHost } {
@@ -124,7 +128,7 @@ priv fn SavedTerminal.life(entry: SavedTerminal) -> Life {
     let exit = ExitMark { code: entry.exit_code }
     if entry.external { return .Archived { exit, launch } }
     if !entry.closed && launch is .Some(known) {
-        return .Queued { local: Local { launch: known.clone() }, typed: "", resume: entry.resume.clone() }
+        return .Queued { local: Local { launch: known.clone() }, typed: "", resume: resume_program(entry.resume) }
     }
     .Closed { exit }
 }
