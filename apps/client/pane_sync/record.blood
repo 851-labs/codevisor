@@ -34,7 +34,9 @@ pub fn record(title: str, content: client.workspaces.TabContent, resource: str) 
         }
         .Browser { address } => {
             pane.pane_type = "browser"
-            pane.metadata = .Some(std.json.encode(Address { url: address.clone() }))
+            let url = client.web.shared(address) ?? ""
+            if url.is_empty() && !address.is_empty() { pane.title = "Browser" }
+            pane.metadata = .Some(std.json.encode(Address { url }))
         }
     }
     pane
@@ -53,7 +55,7 @@ pub fn pending_content(pane: api.UpsertWorkspacePaneRequest) -> Option<client.wo
         "terminal" => .Some(.Terminal)
         "browser" => {
             let a = std.json.decode<Address>(pane.metadata ?? "") ?? return .None
-            .Some(.Browser { address: a.url.clone() })
+            .Some(.Browser { address: client.web.shared(a.url) ?? "" })
         }
         "screen-sharing" => {
             let d = std.json.decode<DesktopPreferences>(pane.metadata ?? "") ?? return .None

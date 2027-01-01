@@ -4,6 +4,7 @@ namespace client.contents
 
 /// One case for each kind, with the state of its part.
 pub enum State {
+    Web(client.browser.State)
     Side(client.new_chat.Side)
     Picker(client.files.Picker)
     Simulator(client.simulator.State)
@@ -14,6 +15,7 @@ pub enum State {
     Placeholder(client.workspaces.TabContent)
 }
 pub enum Msg {
+    Web(client.browser.Msg)
     Side(client.new_chat.SideMsg)
     Picker(client.files.Pick)
     Simulator(client.simulator.Msg)
@@ -23,6 +25,8 @@ pub enum Msg {
 }
 /// What a service says about what a pane shows.
 pub enum PaneEvent {
+    WebPicture(core.RequestId, kit.web.Snapshot)
+    Web(client.web.Event)
     Files(client.workspaces.FileEvent)
     Found(client.find.Answer)
     Browser(client.links.Answer)
@@ -57,13 +61,15 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .Terminal => .Shell(client.shell.State.new())
         .Chat { id, .. } => .Chat(client.conversation.State.new(id))
         .NewChat => .Side(client.new_chat.Side.new())
-        .Browser { .. } | .Simulator { .. } => .Placeholder(content.clone())
+        .Browser { address } => .Web(client.browser.State.new(address))
+        .Simulator { .. } => .Placeholder(content.clone())
     }
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
         .Editor(part) => return client.icons.for_file(part.path())
         .Placeholder(content) => return client.icons.for_tab(content)
+        .Web(_) => client.icons.Icon.Browser
         .Desktop(_) => client.icons.Icon.Desktop
         .Simulator(_) => client.icons.Icon.Simulator
         .Side(_) | .Chat(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
@@ -165,6 +171,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             s = .Editor(move part)
             .None
         }
+        (.Web(part), .Web(m)) => {
+            cmds.scope({ (move m: client.browser.Msg) -> Msg => .Web(move m) }) { mut c => part.on(move m, mut c) }
+            s = .Web(move part)
+            .None
+        }
         (.Review(part), .Review(m)) => {
             cmds.scope({ (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut c => part.on(move m, mut c) }
             s = .Review(move part)
@@ -180,6 +191,8 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
         if event is .Model(e) { return part.draft.accepts(e) }
     }
     match event {
+        .WebPicture(id, _) => s is .Web(part) && part.accepts(id)
+        .Web(e) => s is .Web(part) && part.accepts(e.id)
         .Files(e) => s is .Picker(part) && part.accepts(e.id())
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e) || s is .Editor(ed) && ed.opening(e.id())
@@ -196,6 +209,8 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
 }
 pub fn Msg.event(move event: PaneEvent) -> Msg {
     match move event {
+        .WebPicture(id, image) => .Web(.Snapshot(id, image))
+        .Web(e) => .Web(.Event(move e))
         .Files(e) => .Picker(.Answer(move e))
         .Found(e) => .Chat(.Found(move e))
         .Browser(e) => .Chat(.BrowserAnswer(e))
@@ -221,11 +236,12 @@ pub fn State.ask(
 ) -> Option<Msg> needs {
     client.pane_sync.Panes, client.local_time.LocalTime
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies, client.uploads.Uploads
-    client.answers.Answers, client.workspaces.Files
+    client.answers.Answers, client.workspaces.Files, client.web.Pages
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     if s is .Side(part) { return .Some(.Side(part.ask(space, shows)?)) }
     if shows && s is .NewTab(part) && part.options != options { return .Some(.NewTab(.Options(options))) }
+    if shows && s is .Web(part) { return .Some(.Web(part.ask(space.machine)?)) }
     if shows && s is .Picker(part) {
         let m = part.ask(space) ?? return .None
         return .Some(.Picker(move m))
@@ -299,6 +315,11 @@ pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
 pub fn Msg.comment() -> Msg { .Review(.Comment) }
 
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if s is .Web(_) {
+        let .Web(part) = std.mem.replace(mut s, .Placeholder(.Empty)) else { return }
+        part.recover()
+        s = .Web(move part)
+    }
     if s is .Picker(_) {
         let .Picker(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         part.recover(why)

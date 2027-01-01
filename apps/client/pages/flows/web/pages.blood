@@ -1,0 +1,9 @@
+namespace client.pages
+
+pub fn State.open_pages(s: State, mut ids: Vec<u64>) {
+    for t in s.tabs {
+        for leaf in t.leaves {
+            if leaf.content is .Web(page) && page.page_id() is .Some(id) { ids.push(id) }
+        }
+    }
+}

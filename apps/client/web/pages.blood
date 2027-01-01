@@ -1,0 +1,20 @@
+namespace client.web
+
+pub enum Command { Visit(str), Back, Forward, Reload, ReloadFresh, Stop, Focus }
+@derive(Copy) pub enum Activity { Loading, Ready }
+pub enum Body { Native, Sample(Vec<str>) }
+// Independent: a page in the middle of its history can go both back and forward.
+pub struct Page {
+    pub address: str, pub title: str, pub activity: Activity
+    pub body: Body = .Native
+    pub back: bool, pub forward: bool
+}
+pub enum Update { Changed(Page), Failed(str), Offline(str) }
+pub struct Event { pub id: core.RequestId, pub update: Update }
+
+/// The request ID belongs to the page for its entire lifetime. Moving a pane preserves it.
+pub service Pages {
+    fn open(machine: client.workspaces.MachineId, address: str) -> core.RequestId
+    fn send(id: core.RequestId, command: Command)
+    fn take_events() -> Vec<Event>
+}

@@ -1,0 +1,94 @@
+namespace client.browser
+
+pub fn State.controls(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let show = size.w >= 260.0
+    let width = std.num.clamp(size.w - (if show { 90.0 } else { 16.0 }), 70.0, 720.0)
+    let pad = ui.Insets { left: 8.0, right: 8.0 }
+    let box = ui.Box { w: .Fill, h: .Fixed(size.h), pad, gap: 6.0, align: .Center, justify: .Center }
+    v.row("bar", box) { mut v =>
+        if show {
+            let back = kit.ToolbarAction {
+                label: "Back", symbol: client.icons.Icon.PreviousItem.symbol()
+                is_enabled: s.life is .Open(_, page) && page.back
+            }
+            let forward = kit.ToolbarAction {
+                label: "Forward", symbol: client.icons.Icon.NextItem.symbol()
+                is_enabled: s.life is .Open(_, page) && page.forward
+            }
+            let group = kit.ToolbarGroup { w: 68.0, h: 32.0, has_dividers: true }
+            kit.toolbar_group(mut v, "navigation", "Navigation", [back, forward], group, p) { i =>
+                if i == 0 { .Command(.Back) } else { .Command(.Forward) }
+            }
+        }
+        let capsule = ui.Box { w: .Fixed(width), h: .Fixed(32.0) }
+        v.glass_box("location", p.glass(16.0), capsule) { mut v =>
+            v.row("row", ui.Box { align: .Center, pad: ui.Insets { left: 14.0 } }) { mut v =>
+                let field = kit.field_id(v.scope_id().child("address"))
+                if s.field != field { v.tell_first(.Mounted(field)) }
+                let text = match s.location {
+                    .Display => if client.web.navigation(s.address) is .Some(url) {
+                        client.web.display(url)
+                    } else { "" }
+                    .Editing(t) | .Invalid(t, _) => t.clone()
+                }
+                let error = if s.location is .Invalid(_, reason) { reason.clone() } else { "" }
+                let look = kit.TextField {
+                    w: width - 48.0, h: 32.0, is_plain: true, prompt: "Search or enter website", error
+                    plain_alignment: if s.location is .Display { .Center } else { .Left }
+                }
+                kit.text_field(mut v, "address", "Address", text, look, p) { move t => .Type(move t) }
+                if v.is_focused(field) {
+                    if s.location is .Display { v.tell_first(.Edit) }
+                    v.key_first(.Enter, ui.Mods {}, .Submit)
+                    v.key_first(.Escape, ui.Mods {}, .Cancel)
+                }
+                let busy = s.life is .Open(_, page) && page.activity is .Loading
+                let name = if busy { "Stop" } else { "Reload" }
+                let icon = if busy { client.icons.Icon.Dismiss } else { client.icons.Icon.Again }
+                let button = kit.IconButton { role: .Ghost, side: 32.0 }
+                let action: Msg = if busy { .Command(.Stop) } else if s.life is .Open(_, _) { .Command(.Reload) }
+                    else { .Retry }
+                kit.icon_button(mut v, "refresh", name, icon.symbol(), button, p, move action)
+            }
+        }
+    }
+}
+
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, bar: client.workspaces.PaneBar,
+    selected: bool) {
+    if selected {
+        v.key_first(.Char('l'), ui.Mods { cmd: true }, .Edit)
+        v.key_first(.Char('r'), ui.Mods { cmd: true }, .Command(.Reload))
+        v.key_first(.Char('r'), ui.Mods { cmd: true, shift: true }, .Command(.ReloadFresh))
+    }
+    v.col("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if bar is .Pane { s.controls(ui.Size { w: size.w, h: 44.0 }, p, mut v) }
+        if s.location is .Invalid(_, why) {
+            v.text("problem", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.red) }))
+        }
+        match s.life {
+            .Open(id, page) => match page.body {
+                .Native => kit.web.surface(mut v, "page", id.number.to_u32() + 10000u32, s.snapshot, p.content_background)
+                .Sample(lines) => {
+                    let margin = std.num.max((size.w - 540.0) / 2.0, 12.0)
+                    let pad = ui.Insets { top: size.w * 0.15, left: margin, right: margin }
+                    v.col("sample", ui.Box { pad, gap: 20.0 }) { mut v =>
+                        for i in 0..lines.len() {
+                            let font = if i == 0 { p.font(.Headline) } else { p.font(.Body) }
+                            font.size_pt = if i == 0 { 40.0 } else { 20.0 }
+                            v.text("line-$i", lines[i], v.style(ui.Style { font, color: .Some(p.label) }))
+                        }
+                    }
+                }
+            }
+            .Start | .Opening(.Quiet(_)) => {}
+            .Opening(.Visible(_)) => v.text("progress", "Opening…", v.style(ui.Style { font: p.font(.Body) }))
+            .Failed(why) | .Offline(why) => {
+                v.col("failure", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_S }) { mut v =>
+                    v.text("message", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+                    kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
+                }
+            }
+        }
+    }
+}

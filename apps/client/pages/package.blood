@@ -3,6 +3,7 @@ Package {
     name: "client.pages"
     caps: []
     deps: [
+        Dep { name: "client.web" }
         Dep { name: "client.new_chat", allow_ffi: true }
         Dep { name: "client.composer", allow_ffi: true }
         Dep { name: "client.preferences" }

@@ -172,7 +172,7 @@ pub fn State.place(s: State) -> Place {
     match t.leaves[t.focused_leaf()].content {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
         .Chat(_) => .Chat
-        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
+        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Web(_) | .Simulator(_) => .Other
     }
 }
 /// The chats that a person can read now, one in each pane at most.

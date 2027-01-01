@@ -56,7 +56,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     let page = s.pages[i]
     let placement = page.pane_bar(w - f.left - f.right)
     let title = if placement is .Window(limit) { std.num.min(limit, room - 100.0) } else { room }
-    kit.toolbar_title(mut v, "title", page.title().to_owned(), x, title, p, .Some(move menu))
+    if title > 0.0 { kit.toolbar_title(mut v, "title", page.title().to_owned(), x, title, p, .Some(move menu)) }
     if placement is .Window(_) {
         let bounds = ui.Rect.new(x + title, y, room - title, side)
         kit.place(mut v, "comparison", bounds) { mut v =>

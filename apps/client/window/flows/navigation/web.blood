@@ -1,0 +1,14 @@
+namespace client.window
+
+pub fn State.open_pages(s: State) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for page in s.pages { page.open_pages(mut ids) }
+    move ids
+}
+
+pub fn State.web_picture(s: State, id: u64, image: kit.web.Snapshot) -> Vec<Msg> {
+    let events: Vec<client.contents.PaneEvent> = [.WebPicture(core.RequestId.new(id), image)]
+    let out: Vec<Msg> = []
+    s.deliver(mut events, mut out)
+    out
+}

@@ -1,0 +1,30 @@
+namespace client.samples
+
+priv struct Browsing { count: u64 = 0, pending: Vec<client.web.Event> = [] }
+
+fn Browsing.visit(mut s: Browsing, id: core.RequestId, url: str) {
+    let lines: Vec<str> = if url == "http://localhost:3000/" {
+        ["Emoji picker", "Find a symbol by name.", "👋 🖐 ✋ 👍 👏"]
+    } else { ["Sample page", url.clone()] }
+    let page = client.web.Page {
+        address: url.clone(), title: lines[0].clone(), back: false, forward: false, activity: .Ready
+        body: .Sample(move lines)
+    }
+    s.pending.push(client.web.Event { id, update: .Changed(page) })
+}
+
+pub layer Pages: client.web.Pages {
+    let queue: std.sync.Mutex<Browsing> = std.sync.Mutex.new(Browsing {})
+    fn open(machine: client.workspaces.MachineId, address: str) -> core.RequestId {
+        queue.with { mut s =>
+            s.count += 1
+            let id = core.RequestId.new(s.count)
+            s.visit(id, address)
+            id
+        }
+    }
+    fn send(id: core.RequestId, command: client.web.Command) {
+        if command is .Visit(url) { queue.with { mut s => s.visit(id, url) } }
+    }
+    fn take_events() -> Vec<client.web.Event> { queue.with { mut s => std.mem.take(mut s.pending) } }
+}

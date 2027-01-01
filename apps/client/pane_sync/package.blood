@@ -3,6 +3,7 @@ Package {
     name: "client.pane_sync"
     caps: []
     deps: [
+        Dep { name: "client.web" }
         Dep { name: "client.simulators" }
         Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "api" }
     ]
