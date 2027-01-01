@@ -165,9 +165,13 @@ const answer = async (machine, url, request) => {
   const path = url.pathname
   if (path === "/v1/terminals")
     return { terminalId: "picker", websocketPath: "/v1/terminals/picker/ws", nextOutputSeq: 2 }
+  if (machine.panes && path === "/v1/browser/proxy-session")
+    return { username: "demo", password: "sample" }
+  if (machine.panes && path === "/v1/browser/state/cookies") return { revision: 0, entries: [] }
+  if (machine.panes && path.startsWith("/v1/browser/state/panes/")) return { navigation: null }
   if (path === "/reference/browser")
     return new Response(
-      '<!doctype html><meta name="color-scheme" content="light dark"><title>Emoji picker</title><main style="font:20px system-ui;max-width:540px;margin:15% auto"><h1>Emoji picker</h1><p>Find a symbol by name.</p><p>👋 🖐 ✋ 👍 👏</p></main>',
+      `<!doctype html><meta name="color-scheme" content="${machine.appearance}"><title>Emoji picker</title><main style="font:20px system-ui;max-width:540px;margin:15% auto"><h1>Emoji picker</h1><p>Find a symbol by name.</p><p>👋 🖐 ✋ 👍 👏</p></main>`,
       { headers: { "content-type": "text/html; charset=utf-8" } }
     )
   if (machine.github) {
