@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { decode, StartedSandboxAgent } from "@codevisor/api"
 import { scratchWorkspacesRoot } from "@codevisor/db"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { readyHarness, sandboxHarness } from "../infra/sandbox-test-support.js"
 import { jsonRequest, run, startWithApp, tempDirs } from "../test-support.js"
@@ -63,6 +63,30 @@ const callerIn = async (
 }
 
 describe("POST /v1/agents with a sandbox profile", () => {
+  it("times a failed sandbox step without logging the request or error", async () => {
+    const { harness, startAgent } = await sandboxServer()
+    let now = 0
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now)
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const create = vi.spyOn(harness.machines, "create").mockImplementation(async () => {
+      now += 2500
+      throw new Error("private failure")
+    })
+    try {
+      await startAgent({ sandbox: "profile-1" })
+      const lines = log.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes("agents.start:"))
+      expect(lines).toEqual([
+        expect.stringMatching(/^\S+ \[.*\] agents.start: local sandbox took 2500 ms$/)
+      ])
+    } finally {
+      clock.mockRestore()
+      log.mockRestore()
+      create.mockRestore()
+    }
+  })
+
   it("returns one sandbox for concurrent starts and a retry after the answer was lost", async () => {
     const { harness, startAgent } = await sandboxServer()
     const start = () => startAgent({ sandbox: "profile-1", clientActionId: "first" })

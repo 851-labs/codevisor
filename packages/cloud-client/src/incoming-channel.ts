@@ -30,6 +30,7 @@ export interface IncomingChannel {
 export type ChannelHandler = (channel: IncomingChannel) => void
 
 export interface LiveChannel {
+  operation?: string
   cipher: ChannelCipher
   channel: IncomingChannel
   nextReceiveSeq: number

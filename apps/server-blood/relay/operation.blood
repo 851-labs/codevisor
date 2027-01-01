@@ -1,0 +1,12 @@
+namespace server.relay
+
+priv const OPERATIONS: [str; 23] = ["fleet.sandbox_agent", "codevisor.agents.list", "fleet.sandbox_chats", "fleet.session_event", "fleet.thread_message", "fleet.agents_archived", "fleet.agents_moved", "fleet.bots", "fleet.feed", "fleet.feed_media", "fleet.bot_import", "fleet.exec_task", "fleet.exec_control", "fleet.mirror", "fleet.upload_files", "fleet.sandbox_action", "codevisor.agents.start", "codevisor.agents.message", "codevisor.agents.status", "codevisor.agents.debug.search", "codevisor.agents.debug.item", "codevisor.agents.debug.state", "codevisor.agents.debug.branch_diff"]
+
+fn gateway_operation(first: server.values.Value) -> str {
+    if !first.is_text("kind", "chunk") { return GATEWAY }
+    let chunk = first.text_of("data") ?? return GATEWAY
+    for name in OPERATIONS {
+        if chunk.starts_with("{\"path\":\"$name\"") { return name.clone() }
+    }
+    GATEWAY
+}

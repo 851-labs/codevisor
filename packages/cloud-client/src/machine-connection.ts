@@ -1,26 +1,19 @@
 import {
   CLOUD_PROTOCOL_VERSION,
   encodeCloudFrame,
-  parseHubToAppRelayHeader,
-  parseHubToMachineRelayHeader,
   ROLES_FEATURE,
   type CloudMachinePresence,
   type CloudTunnelInfo,
   type MachineToHub,
-  type RelayFrameHeader,
-  type WireRelayEnvelope
+  type RelayFrameHeader
 } from "@codevisor/api"
 
 import type { OutgoingChannel } from "./channel-opener.js"
 import { ChannelReceiver, RECEIVER_FEATURES } from "./channel-receiver.js"
-import {
-  decodeRelayBatch,
-  tunnelConfigOf,
-  type HubFrame,
-  type WelcomeResume
-} from "./hub-frames.js"
+import { tunnelConfigOf, type HubFrame, type WelcomeResume } from "./hub-frames.js"
 import { machineDevice, type MachineConnectionOptions } from "./machine-connection-options.js"
 import { MachinePeers } from "./machine-peers.js"
+import { receiveMachineBatch } from "./machine-relay.js"
 import { roleAvailabilityForIcon } from "./machine-roles.js"
 import {
   decodeHubFrame,
@@ -36,6 +29,7 @@ import {
   type MachineDisconnectReason
 } from "./machine-socket.js"
 import { relayDeadline, relayRecoveryMs, socketProgress } from "./relay-deadline.js"
+import { RelayTraffic } from "./relay-traffic.js"
 
 const RESUME_RETAIN_CAP_BYTES = 256 * 1024
 
@@ -51,6 +45,7 @@ export class CloudMachineConnection {
   #cancelWelcomeTimeout: CancelTimeout | undefined
   #cancelHeartbeat: CancelTimeout | undefined
   #cancelPongTimeout: CancelTimeout | undefined
+  readonly #traffic: RelayTraffic | undefined
   readonly #receiver: ChannelReceiver
   readonly #peers: MachinePeers
   #resumeToken: string | undefined
@@ -59,6 +54,8 @@ export class CloudMachineConnection {
   #retainedBytes = 0
 
   constructor(private readonly options: MachineConnectionOptions) {
+    if (options.onTraffic !== undefined)
+      this.#traffic = new RelayTraffic(() => this.machines(), options.onTraffic)
     this.#receiver = new ChannelReceiver({
       secretKey: options.credentials.secretKey,
       channelHandlers: options.channelHandlers,
@@ -118,6 +115,7 @@ export class CloudMachineConnection {
   }
 
   stop(): void {
+    this.#traffic?.stop()
     this.#stopped = true
     this.#reconnectGeneration += 1
     this.#setState("stopped")
@@ -194,11 +192,14 @@ export class CloudMachineConnection {
 
   #onMessage(socket: CloudSocket, data: string | Uint8Array): void {
     if (this.#socket !== socket) return
-    if (typeof data !== "string") return this.#onRelayBatch(data)
+    if (typeof data !== "string")
+      return receiveMachineBatch(data, this.#receiver, this.#peers, this.#traffic)
 
     const frame = decodeHubFrame(data)
     if (frame === undefined) return
 
+    if (this.#traffic !== undefined)
+      this.#traffic.record("relay", frame.t, new TextEncoder().encode(data).byteLength)
     switch (frame.t) {
       case "welcome":
         this.#onWelcome(frame, socket)
@@ -230,32 +231,6 @@ export class CloudMachineConnection {
         this.options.roles?.receive(frame)
         return
     }
-  }
-
-  #onRelayBatch(data: Uint8Array): void {
-    const envelopes = decodeRelayBatch(data)
-    if (envelopes === undefined) return
-
-    for (const envelope of envelopes) this.#routeRelay(envelope)
-  }
-
-  #routeRelay(envelope: WireRelayEnvelope): void {
-    const header = parseHubToMachineRelayHeader(envelope.header)
-    if (header !== undefined) {
-      return this.#receiver.handleRelay(
-        header.peerId,
-        header.frame,
-        envelope.payload,
-        header.peerPublicKey,
-        header.peerDeviceId,
-        header.peerKind
-      )
-    }
-
-    const answer = parseHubToAppRelayHeader(envelope.header)
-    if (answer === undefined) return
-
-    this.#peers.handleRelay(answer.machineId, answer.frame, envelope.payload)
   }
 
   #onWelcome(frame: HubFrame<"welcome">, socket: CloudSocket): void {

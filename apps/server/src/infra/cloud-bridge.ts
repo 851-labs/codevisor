@@ -243,6 +243,7 @@ const makeBridge = async (
     onInboxItem: inboxFrameHandler(options.inbox, credentials.secretKey, (itemIds, results) =>
       connection?.ackInboxItems(itemIds, results)
     ),
+    onTraffic: (line) => log(`Cloud: ${line}`),
     onDelay: (line) => log(`Cloud: ${line}`),
     onMachinesChanged: () => options.onMachinesChanged?.(),
     onWelcome: ({ resumed, replayedFrames }) => {

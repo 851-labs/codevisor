@@ -5,6 +5,8 @@ pub enum Undo { Project { project: server.values.Value }, Worktree { folder: str
 priv const NO_PROJECT: str = "or checkout: \"none\" for a chat in a fresh empty folder with no project"
 
 fn agent_project(app: server.app.App, request: server.values.Value, inherited: Option<str>, mut undos: Vec<Undo>) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let started = std.sys.Clock.now()
+    defer log_step(app, "resolve project", started)
     let asked = request.owned("project")
     if request.said("checkout") == "none" {
         if asked is .Some(_) { fail server.http.refused(422, "Pass either project or checkout: \"none\", not both") }
@@ -21,6 +23,8 @@ fn agent_project(app: server.app.App, request: server.values.Value, inherited: O
 }
 
 fn rolled_back(app: server.app.App, problem: server.http.Refused, undos: Vec<Undo>) -> server.http.Refused needs { server.app.AppHost } {
+    let started = std.sys.Clock.now()
+    defer log_step(app, "rollback", started)
     let failures: Vec<str> = []
     for back in 1..=undos.len() { if undo_problem(app, undos[undos.len() - back]) is .Some(failure) { failures.push(failure) } }
     if failures.len() == 0 { return problem.clone() }

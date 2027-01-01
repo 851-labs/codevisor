@@ -97,6 +97,10 @@ export class MachinePeers {
     this.#opener.handleHubError(machineId, channelId)
   }
 
+  operation(machineId: string, channelId: string): string {
+    return this.#opener.operation(machineId, channelId)
+  }
+
   handleRelay(machineId: string, frame: RelayFrameHeader, payload: Uint8Array): void {
     this.#opener.handleRelay(machineId, frame, payload)
   }

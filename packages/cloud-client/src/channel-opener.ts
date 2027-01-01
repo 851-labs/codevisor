@@ -3,6 +3,7 @@ import { openChannel, openJson, sealJson, type ChannelCipher } from "@codevisor/
 
 import type { PeerKeyPinStore } from "./peer-pins.js"
 import type { RelayProgress } from "./relay-deadline.js"
+import { gatewayOperation } from "./relay-traffic.js"
 
 export type OutgoingChannelEnd =
   | { readonly kind: "peer-closed"; readonly reason: ChannelCloseReason }
@@ -39,6 +40,7 @@ export interface ChannelOpenerOptions {
 }
 
 interface LiveOutgoing {
+  operation: string
   readonly channel: OutgoingChannel
   readonly cipher: ChannelCipher
   readonly target: OpenTarget
@@ -71,6 +73,7 @@ export class ChannelOpener {
         const live = this.#channels.get(key)
         if (live === undefined) return
         const seq = live.nextSendSeq++
+        if (seq === 1 && channelType === "gateway") live.operation = gatewayOperation(value)
         this.options.sendEnvelope(
           target.deviceId,
           { t: "data", channelId, seq },
@@ -93,6 +96,7 @@ export class ChannelOpener {
     }
     this.#channels.set(key, {
       channel,
+      operation: "gateway",
       cipher: opened.cipher,
       target,
       nextSendSeq: 1,
@@ -107,6 +111,10 @@ export class ChannelOpener {
       })
     )
     return channel
+  }
+
+  operation(machineId: string, channelId: string): string {
+    return this.#channels.get(`${machineId}/${channelId}`)?.operation ?? "gateway"
   }
 
   handleRelay(machineId: string, frame: RelayFrameHeader, payload: Uint8Array): void {

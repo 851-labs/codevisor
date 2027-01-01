@@ -17,6 +17,7 @@ import {
   type LiveChannel
 } from "./incoming-channel.js"
 import type { PeerKeyPinStore } from "./peer-pins.js"
+import { gatewayOperation } from "./relay-traffic.js"
 
 const utf8Decoder = new TextDecoder()
 
@@ -43,6 +44,16 @@ export class ChannelReceiver {
   #channels = new Map<string, LiveChannel>()
 
   constructor(private readonly options: ChannelReceiverOptions) {}
+
+  source(peerId: string, channelId: string) {
+    const live = this.#channels.get(`${peerId}/${channelId}`)
+    if (live === undefined) return undefined
+    const { channel } = live
+    return {
+      device: channel.peer.deviceId ?? channel.peer.kind ?? "unknown",
+      kind: live.operation ?? channel.channelType
+    }
+  }
 
   handleRelay(
     peerId: string,
@@ -94,6 +105,8 @@ export class ChannelReceiver {
       this.#abort(key, peerId, frame.channelId, live, "crypto-error")
       return
     }
+    if (frame.seq === 1 && live.channel.channelType === GATEWAY_CHANNEL_TYPE)
+      live.operation = gatewayOperation(value)
     const sealedBytes = payload.byteLength
     if (live.flowControlled) {
       if (sealedBytes > live.inboundCredit) {

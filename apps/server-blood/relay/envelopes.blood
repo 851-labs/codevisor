@@ -1,6 +1,6 @@
 namespace server.relay
 
-pub struct Envelope { pub header: server.values.Value, pub payload: Vec<u8> }
+pub struct Envelope { pub wire_bytes: u64 = 0, pub header: server.values.Value, pub payload: Vec<u8> }
 
 pub struct Frame { pub channel: str, pub seq: u64, pub kind: FrameKind }
 
@@ -28,7 +28,7 @@ pub fn envelopes_in(message: Vec<u8>) -> Option<Vec<Envelope>> {
     while at < message.len() {
         let header = piece_at(message, at)?
         let payload = piece_at(message, header.end)?
-        envelopes.push(Envelope { header: server.values.parse_json(message[header.start..header.end])?, payload: message[payload.start..payload.end].to_vec() })
+        envelopes.push(Envelope { wire_bytes: payload.end - at, header: server.values.parse_json(message[header.start..header.end])?, payload: message[payload.start..payload.end].to_vec() })
         at = payload.end
     }
     if envelopes.len() == 0 { .None } else { .Some(envelopes) }
@@ -63,7 +63,7 @@ pub fn whole_number(value: server.values.Value, name: str) -> Option<u64> {
     if number >= 0.0 && number <= MOST_SAFE && number.trunc() == number { .Some(number.to_u64()) } else { .None }
 }
 
-priv fn Frame.name(frame: Frame) -> str {
+pub fn Frame.name(frame: Frame) -> str {
     match frame.kind {
         .Open { .. } => "open",
         .Data => "data",

@@ -1,0 +1,16 @@
+namespace server.delegates
+
+fn start_step<R: ?Discard>(app: server.app.App, step: str, work: () -> R fails E) -> R needs { server.app.AppHost } fails E {
+    let started = std.sys.Clock.now()
+    defer log_step(app, step, started)
+    work()?
+}
+
+pub fn log_step(app: server.app.App, step: str, started: u64) needs { server.app.AppHost } {
+    if slow_step(step, std.sys.Clock.now() - started) is .Some(line) { server.cloud.log_connection(app, line) }
+}
+
+fn slow_step(step: str, elapsed: u64) -> Option<str> {
+    if elapsed <= 2000000000 { return .None }
+    .Some("agents.start: $step took ${elapsed / 1000000} ms")
+}

@@ -30,6 +30,13 @@ pub fn Receiver.hear(receiver: Receiver, app: server.app.App, peer: str, caller:
     }
 }
 
+pub fn Receiver.source(receiver: Receiver, peer: str, channel: str) -> Option<(str, str)> {
+    receiver.channels.with_mutex({ mut channels =>
+        let at = channels.at("$peer/$channel")?
+        .Some((channels.live[at].device.clone(), channels.live[at].kind.clone()))
+    })
+}
+
 pub fn Receiver.drop_peer(receiver: Receiver, peer: str) needs { server.wire.SocketControl, std.os.Libc } { for key in receiver.keys(.Some(peer.clone())) { receiver.end(key, GONE) } }
 
 pub fn Receiver.drop_all(receiver: Receiver) needs { server.wire.SocketControl, std.os.Libc } { for key in receiver.keys(.None) { receiver.end(key, GONE) } }
@@ -80,6 +87,9 @@ priv fn Receiver.take_data(receiver: Receiver, key: str, peer: str, frame: Frame
         if frame.seq != channels.live[at].next_receive { return Taken.Wrong { reason: "protocol-error" } }
         let cost = payload.len()
         let .Ok(arrival) = try channels.live[at].opened(frame.seq, payload) else { return Taken.Wrong { reason: "crypto-error" } }
+        if frame.seq == 1 && channels.live[at].kind == GATEWAY {
+            if arrival is .Value { value, .. } { channels.live[at].kind = gateway_operation(value) }
+        }
         if channels.live[at].limits_arrivals {
             if cost > channels.live[at].arrival_credit { return Taken.Wrong { reason: "protocol-error" } }
             channels.live[at].arrival_credit -= cost
@@ -150,6 +160,8 @@ priv fn Receiver.begin(receiver: Receiver, app: server.app.App, key: str, peer: 
     receiver.channels.with_mutex({ mut channels =>
         channels.add(Live {
             key: key.clone(),
+            device: admitted.caller.device.clone() ?? "unknown",
+            kind: admitted.kind.clone(),
             peer: peer.clone(),
             channel: channel.clone(),
             cipher: admitted.cipher.clone(),

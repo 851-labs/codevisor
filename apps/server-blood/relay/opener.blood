@@ -12,7 +12,7 @@ pub linear struct Opener { priv calls: std.sync.Shared<std.sync.Mutex<Vec<Outgoi
 
 pub linear struct Call { priv opener: Opener, priv key: str, priv heard: std.sync.Channel<Heard> }
 
-priv linear struct Outgoing { key: str, target: Target, channel: str, cipher: server.crypto.Cipher, next_send: u64, next_receive: u64, heard: std.sync.Sink<Heard> }
+priv linear struct Outgoing { key: str, operation: str, target: Target, channel: str, cipher: server.crypto.Cipher, next_send: u64, next_receive: u64, heard: std.sync.Sink<Heard> }
 
 pub fn Opener.new(move carrier: Carrier, pins: Pins, secret: str) -> Opener { Opener { calls: std.sync.Shared.new_mutex(Vec.new_linear<Outgoing>()), carrier: move carrier, pins: pins.share(), secret: secret.clone() } }
 
@@ -37,10 +37,18 @@ pub fn Opener.open(opener: Opener, target: Target, kind: str, params: Option<ser
     let opening = server.values.object().with_text("channelType", kind).with_some("params", params.clone())
     let sealed = opened.cipher.seal(channel, .FromOpener, 0, std.bytes.of_str(opening.to_json()))
     opener.calls.with_mutex({ mut calls =>
-        calls.push_linear(Outgoing { key: key.clone(), target: target.clone(), channel: channel.clone(), cipher: opened.cipher.clone(), next_send: 1, next_receive: 0, heard: heard.sink() })
+        calls.push_linear(Outgoing { key: key.clone(), operation: kind.clone(), target: target.clone(), channel: channel.clone(), cipher: opened.cipher.clone(), next_send: 1, next_receive: 0, heard: heard.sink() })
         opener.carrier.ask(target.device, Frame { channel: channel.clone(), seq: 0, kind: .Open { ephemeral_key: opened.ephemeral_key.clone() } }, sealed)
     })
     Call { opener: opener.share(), key, heard: move heard }
+}
+
+pub fn Opener.operation(opener: Opener, machine: str, channel: str) -> str {
+    let key = key_of(machine, channel)
+    opener.calls.with_mutex({ mut calls =>
+        let .Some(at) = calls.find_index({ known => known.key == key }) else { return GATEWAY }
+        calls[at].operation.clone()
+    })
 }
 
 pub fn Opener.hear(opener: Opener, machine: str, frame: Frame, payload: Vec<u8>) needs { std.sys.Stdio, server.crypto.Locks, std.sys.Clock, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {
@@ -76,6 +84,7 @@ pub fn Call.send(call: Call, value: server.values.Value) needs { server.crypto.L
     call.opener.calls.with_mutex({ mut calls =>
         let .Some(at) = calls.find_index({ known => known.key == call.key }) else { return }
         let seq = calls[at].next_send
+        if seq == 1 && calls[at].operation == GATEWAY { calls[at].operation = gateway_operation(value) }
         calls[at].next_send += 1
         let sealed = calls[at].cipher.seal(calls[at].channel, .FromOpener, seq, std.bytes.of_str(value.to_json()))
         call.opener.carrier.ask(calls[at].target.device, Frame { channel: calls[at].channel.clone(), seq, kind: .Data }, sealed)
@@ -128,7 +137,7 @@ priv fn Opener.end_all(opener: Opener, machine: Option<str>, ending: Ending) {
 }
 
 priv fn Outgoing.end(move outgoing: Outgoing, ending: Ending) {
-    let Outgoing { key, target, channel, cipher, next_send, next_receive, heard } = move outgoing
+    let Outgoing { key, operation, target, channel, cipher, next_send, next_receive, heard } = move outgoing
     let _ = heard.try_send(.Ended { ending: ending.clone() })
     std.sync.Sink.release(move heard)
 }

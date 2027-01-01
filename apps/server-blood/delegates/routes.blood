@@ -2,7 +2,10 @@ namespace server.delegates
 
 pub fn delegate_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if request.is("GET", "/v1/agents") { return .Some(server.http.ok(listed_agents(app, request)?)) }
-    if request.is("POST", "/v1/agents") { return .Some(shown_start(started_agent(app, connection.shaped("StartAgentRequest")?, server.fleet.caller_agent(app, request))?)) }
+    if request.is("POST", "/v1/agents") {
+        let body = start_request(app, mut connection)?
+        return .Some(shown_start(started_agent(app, body, server.fleet.caller_agent(app, request))?))
+    }
     if request.is("POST", "/v1/agents/wait") { return .Some(server.http.ok(waited_agents(app, mut connection)?)) }
     if request.id_at("POST", "/v1/agents/:id/archive")? is .Some(id) {
         return .Some(server.http.ok(archived_agent(app, id, connection.shaped("ArchiveAgentRequest")?)?))
@@ -31,3 +34,10 @@ priv fn agent_status(app: server.app.App, agent: server.values.Value) -> server.
 }
 
 priv fn shown_start(started: Started) -> server.http.Reply { server.http.json(started.status, started.body.clone()) }
+
+
+priv fn start_request(app: server.app.App, mut connection: server.http.Connection) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let started = std.sys.Clock.now()
+    defer log_step(app, "read request", started)
+    connection.shaped("StartAgentRequest")?
+}

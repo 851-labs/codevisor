@@ -41,11 +41,13 @@ export const makePeer = (
   options: {
     handle?: Parameters<typeof gatewayChannelHandler>[0]
     pins?: ReturnType<typeof makePeerKeyPinStore>
+    onTraffic?: (line: string) => void
     handlers?: Record<string, (channel: IncomingChannel) => void>
   } = {}
 ): Peer => {
   const keys = generateDeviceKeyPair()
   const h = harness({
+    ...(options.onTraffic === undefined ? {} : { onTraffic: options.onTraffic }),
     credentials: {
       serverUrl: "https://cloud.example",
       deviceId,
