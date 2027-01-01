@@ -46,6 +46,7 @@ struct Node {
 
 pub struct Tree {
     priv root: Node
+    priv projection: Projection = .All
     priv next: u64
     priv focus: PaneId
     priv zoom: Option<PaneId> = .None
@@ -129,6 +130,7 @@ pub fn Tree.open(mut t: Tree, at: PanePosition, f: NewPane) -> Option<PaneId> {
     let id = t.new_id()
     if !t.insert(at, Node { id, min_size: f.min_size }, f.size) { return .None }
     t.zoom = .None
+    t.refresh_projection()
     t.focus = PaneId { n: id }
     .Some(t.focus)
 }
@@ -141,6 +143,7 @@ pub fn Tree.close(mut t: Tree, id: PaneId) -> bool {
     let next_focus = t.root.next_focus(path, 0)
     let _ = t.root.remove(path, 0)
     t.normalize()
+    t.refresh_projection()
     if t.focus == id { t.focus = next_focus }
     if t.zoom == .Some(id) { t.zoom = .None }
     true
@@ -157,6 +160,7 @@ fn Tree.move_to(mut t: Tree, id: PaneId, to: PanePosition) -> bool {
     let stays = to is .Edge(side) && side.axis() == axis && !gone.size.is_share()
     let size = if stays { Option.Some(gone.size) } else { Option<Size>.None }
     let _ = t.insert(to, move gone, size)
+    t.refresh_projection()
     t.zoom = .None
     t.focus = id
     true
@@ -362,6 +366,7 @@ priv fn merged(kid: Size, whole: Size, all: f32, fixed: f32) -> Size {
 /// Gives all shares of a split the same size, in every split. Side panels get their default one.
 fn Tree.equalize(mut t: Tree) {
     t.root.equalize()
+    t.refresh_projection()
     t.normalize()
 }
 priv fn Node.equalize(mut n: Node) {
@@ -376,7 +381,15 @@ priv fn Size.default(s: Size) -> Size {
 }
 
 /// What a double-click on a divider does: a side panel gets its default size, and two shares become the same.
-fn Tree.reset(mut t: Tree, g: DividerId) -> bool { t.root.reset(g) }
+fn Tree.reset(mut t: Tree, g: DividerId) -> bool {
+    if std.mem.replace(mut t.projection, .All) is .Part { hidden, visible } {
+        let changed = visible.reset(g)
+        if changed { t.root.apply_sizes(visible) }
+        t.projection = .Part { hidden, visible }
+        return changed
+    }
+    t.root.reset(g)
+}
 priv fn Node.reset(mut n: Node, g: DividerId) -> bool {
     if n.id != g.split {
         for part in mut n.parts { if part.reset(g) { return true } }

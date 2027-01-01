@@ -45,23 +45,25 @@ priv fn Node.min_len(n: Node, along: Axis, gap: f32) -> f32 {
 /// The smallest window in which no pane gets less than its smallest size.
 @budget(max_heap_allocs: 0)
 fn Tree.min_size(t: Tree, gap: f32) -> ui.Size {
-    ui.Size { w: t.root.min_len(.Row, gap), h: t.root.min_len(.Column, gap) }
+    ui.Size { w: t.visible().min_len(.Row, gap), h: t.visible().min_len(.Column, gap) }
 }
 
 /// Every pane and divider. While a pane is zoomed, the others stay where they would be.
 fn Tree.layout(t: Tree, area: DockArea) -> PaneLayout {
     let out = PaneLayout {}
-    t.root.layout(area.rect, area.gap, mut out)
+    t.visible().layout(area.rect, area.gap, mut out)
     move out
 }
 
 /// The gap in a split. One with less room than its gaps has nothing but those.
 @budget(max_heap_allocs: 0)
 priv fn Node.gap(n: Node, area: ui.Rect, gap: f32) -> f32 {
+    if n.parts.len() <= 1 { return 0.0 }
     std.num.min(gap, (if n.axis is .Row { area.w } else { area.h }) / (n.parts.len() - 1).to_f32())
 }
 priv fn Node.lengths(n: Node, area: ui.Rect, gap: f32) -> Vec<f32> {
     let whole = if n.axis is .Row { area.w } else { area.h }
+    if n.parts.len() == 1 { return [whole] }
     solve_lengths([SizeRequest { size: part.size, min: part.min_len(n.axis, gap) } for part in n.parts], whole, gap)
 }
 /// The part of `rect` from `from` on, `lengths` points of it.
@@ -102,7 +104,15 @@ priv fn Node.limits(n: Node, i: u64, lengths: [f32], gap: f32) -> (f32, f32) {
 }
 
 /// Moves a divider until the part before it is `to` long, or as far as the two parts beside it allow.
-fn Tree.resize(mut t: Tree, g: DividerId, to: f32, area: DockArea) -> bool { t.root.resize(g, to, area.rect, area.gap) }
+fn Tree.resize(mut t: Tree, g: DividerId, to: f32, area: DockArea) -> bool {
+    if std.mem.replace(mut t.projection, .All) is .Part { hidden, visible } {
+        let changed = visible.resize(g, to, area.rect, area.gap)
+        if changed { t.root.apply_sizes(visible) }
+        t.projection = .Part { hidden, visible }
+        return changed
+    }
+    t.root.resize(g, to, area.rect, area.gap)
+}
 priv fn Node.resize(mut n: Node, g: DividerId, to: f32, area: ui.Rect, gap: f32) -> bool {
     if n.is_pane() { return false }
     let gap = n.gap(area, gap)

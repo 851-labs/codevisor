@@ -9,13 +9,14 @@ priv fn Tree.fits(t: Tree, area: DockArea) -> bool {
 
 /// Also works before the first frame, when there is no measurement yet.
 pub fn State.can_split(s: State, side: Side) -> bool {
+    if s.tree.is_hidden(s.focused()) { return false }
     if s.area.rect.w <= 0.0 || s.area.rect.h <= 0.0 { return true }
     let trial = s.tree.clone()
     trial.split(s.focused(), side) is .Some(_) && trial.fits(s.area)
 }
 
 priv fn Tree.insert_beside(mut t: Tree, area: DockArea, own: PaneId, to: DropPosition) -> bool {
-    if to.pane == own { return false }
+    if to.pane == own || t.is_hidden(own) || t.is_hidden(to.pane) { return false }
     let .Split(side) = to.zone else { return false }
     t.move_to(own, .Beside(to.pane, side)) && t.fits(area)
 }

@@ -52,6 +52,13 @@ fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
         menu.enabled(s.tabs[i].panes.can_split(side))
     }
     menu.line()
+    let tree = s.tabs[i].panes.tree
+    let pane = tree.focused()
+    if tree.is_hidden(pane) {
+        menu.item("Return to Workspace", .Card(id.clone(), pane, .Return))
+    } else if tree.docked_count() > 1 {
+        menu.item("Float Pane", .Card(id.clone(), pane, .Float))
+    }
     menu.item("Close Tab", .Tab(.Close(id.clone())))
     menu.enabled(s.tabs.len() == 1 || s.strip[i].can_close)
     if !s.recent.is_empty() {

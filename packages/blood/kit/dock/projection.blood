@@ -1,0 +1,61 @@
+/// A pane shown outside the dock still has its original place in the tree. Cache the
+/// visible branches only when that set changes. Ordinary layouts have no second tree.
+namespace kit.dock
+
+enum Projection { All, Part { hidden: Vec<PaneId>, visible: Node } }
+
+fn Tree.visible(t: Tree) -> view Node {
+    match t.projection { .All => t.root, .Part { visible, .. } => visible }
+}
+pub fn Tree.is_hidden(t: Tree, pane: PaneId) -> bool {
+    t.projection is .Part { hidden, .. } && hidden.contains(pane)
+}
+pub fn Tree.docked_count(t: Tree) -> u64 { t.visible().count_leaves() }
+priv fn Node.count_leaves(n: Node) -> u64 {
+    if n.parts.is_empty() { return 1 }
+    let count: u64 = 0
+    for part in n.parts { count += part.count_leaves() }
+    count
+}
+priv fn Node.project(mut n: Node, hidden: Vec<PaneId>) -> bool {
+    if n.parts.is_empty() { return !hidden.contains(PaneId { n: n.id }) }
+    let parts = std.mem.take(mut n.parts)
+    for part in move parts { if part.project(hidden) { n.parts.push(move part) } }
+    !n.parts.is_empty()
+}
+
+/// Invalid flags are dropped, including a stale set that would leave the tab empty.
+pub fn Tree.hide(mut t: Tree, panes: Vec<PaneId>) {
+    let hidden = [p for p in t.panes() if panes.contains(p)]
+    if hidden.is_empty() { t.projection = .All; return }
+    let visible = t.root.clone()
+    t.projection = if visible.project(hidden) { .Part { hidden, visible } } else { .All }
+    t.zoom = .None
+}
+fn Tree.refresh_projection(mut t: Tree) {
+    if t.projection is .Part { hidden, .. } {
+        let ids = hidden.clone()
+        t.hide(ids)
+    }
+}
+
+/// Keep hidden shares intact while resizing the remaining children.
+fn Node.apply_sizes(mut n: Node, shown: Node) {
+    if shown.parts.is_empty() { return }
+    let kept: f32 = 0.0
+    let total: f32 = 0.0
+    for child in shown.parts {
+        let i = n.parts.find_index({ one => one.id == child.id }) ?? continue
+        kept += n.parts[i].size.share()
+        total += child.size.share()
+    }
+    for child in shown.parts {
+        let i = n.parts.find_index({ one => one.id == child.id }) ?? continue
+        n.parts[i].size = if child.size.is_share() && total > 0.0 { child.size.scaled(kept / total) } else { child.size }
+        n.parts[i].apply_sizes(child)
+    }
+}
+
+pub fn State.dimensions(s: State) -> ui.Size {
+    ui.Size { w: s.area.rect.w, h: s.area.rect.h }
+}

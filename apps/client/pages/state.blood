@@ -12,6 +12,8 @@ namespace client.pages
 /// Shared by the sidebar and the tab strip. A stale ID never acts on the current tab.
 pub enum TabAction { Select(str), Close(str), Rename { id: str, title: str }, Move { id: str, to: u64 } }
 pub enum Msg {
+    FloatFocused
+    Card(str, kit.dock.PaneId, CardAction)
     Drop(kit.dock.DropPosition)
     TabMenu(str), Reopen, Split(str, kit.dock.Side)
     Tab(TabAction), ClosePane(str, kit.dock.PaneId), Confirm(Close), Stopped
@@ -38,6 +40,7 @@ pub struct State {
     priv id: client.workspaces.WorkspaceId
     /// There is always one.
     priv tabs: Vec<Tab>
+    priv cards: Vec<Card> = []
     priv selected: u64 = 0
     /// The tabs as the bar shows them, made again when one changes.
     priv strip: Vec<kit.tab_bar.Tab> = []
@@ -85,6 +88,7 @@ fn Tab.focused_leaf(t: Tab) -> u64 {
     t.leaves.find_index({ l => l.pane == own }) ?? 0
 }
 fn State.refresh_strip(mut s: State) {
+    s.clean_cards()
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
         let can_close = s.tabs.len() > 1 && !t.leaves.any({ l => l.is_main(s.main_chat) })

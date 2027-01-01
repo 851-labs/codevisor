@@ -104,11 +104,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         }
                         for i in 0..choices.len() {
                             let c = choices[i]
-                            let look = kit.Button {
-                                symbol: client.icons.for_tab(c.content("")).symbol(), w: inner, size: .Large
-                                role: if keys && i == selected { .Primary } else { .Ghost }
-                            }
-                            kit.button(mut v, c.title(), c.title(), look, p, .Choose(c))
+                            c.row(keys && i == selected, inner, p, mut v)
                         }
                     }
                     .File(path) => {
@@ -128,4 +124,23 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             }
         }
     }
+}
+
+/// Keep the action and its icon together even when the picker is much wider than the title.
+priv fn Choice.row(c: Choice, selected: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let colors = p.ghost_colors(true)
+    if selected {
+        colors.label = p.on_accent
+        colors.hover_label = p.on_accent
+        colors.fill = p.accent
+        colors.hover_fill = p.accent
+        colors.pressed_fill = p.accent.mix_srgb(p.label, 0.18)
+    } else { colors.label = p.label }
+    let h = p.height(.Large)
+    let title = c.title()
+    kit.ghost_button(mut v, title, w, h, colors) { mut v, style =>
+        let content = kit.GhostLabel { icon_width: 20.0, metrics: p.metrics }
+        content.draw(mut v, client.icons.for_tab(c.content("")).symbol(), title, w, h, style)
+    }
+    kit.ghost_button_action(mut v, title, true, .Choose(c))
 }

@@ -4,6 +4,13 @@ namespace client.pages
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out: Option<Out> = .None
     match move m {
+        .FloatFocused => {
+            let id = s.selected_id().to_owned()
+            let pane = s.tabs[s.selected].panes.focused()
+            s.card(id, pane, .Float, mut cmds)
+            return .None
+        }
+        .Card(id, pane, a) => { s.card(id, pane, a, mut cmds); return .None }
         .Drop(to) => {
             let i = s.selected
             if s.tabs[i].panes.drop_at_edge(mut s.drag, to, mut cmds) is .Some(.Focused(_)) { s.enter(mut cmds) }
@@ -234,7 +241,8 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs
     for i in 0..s.tabs.len() {
         let tab = s.tabs[i]
         for l in tab.leaves {
-            if move l.content.ask(space, tab.id.text, l.pane.n, i == s.selected) is .Some(m) {
+            let visible = i == s.selected || tab.panes.tree.is_hidden(l.pane)
+            if move l.content.ask(space, tab.id.text, l.pane.n, visible) is .Some(m) {
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move m })
             }
         }
