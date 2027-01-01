@@ -6,12 +6,7 @@
   "sidebar-feed": ["press New Chat", "move 620 110"],
   "feed": [],
   "feed-thread": ["press Show 2 more replies", "move 620 110"],
-  "feed-post": [
-    "move 620 500",
-    "wheel 0 -700 0.2",
-    "click 700 165",
-    "move 620 700"
-  ],
+  "feed-post": ["move 620 500", "wheel 0 -700 0.2", "click 700 165", "move 620 700"],
   "feed-empty": ["move 620 700"],
   "feed-compose": ["press New Post", "move 620 700"],
   "feed-mentions": ["press New Post", "type @", "move 620 700"],
