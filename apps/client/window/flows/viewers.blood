@@ -93,10 +93,10 @@ fn State.viewer_batch(mut s: State, id: u64) -> Option<client.desktop.Batch> {
 }
 fn State.viewer_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     for v in s.windows.viewers {
-        let spec = dev_tools.window.spec("Desktop", DEFAULT_SIZE, s.appearance)
-        spec.least = ui.Size { w: 480.0, h: 400.0 }
+        let spec = dev_tools.window.spec("Desktop", ui.Size { w: 1100.0, h: 720.0 }, s.appearance)
+        spec.least = ui.Size { w: 640.0, h: 400.0 }
         spec.faces = kit.theme_fonts()
-        sh.window(.Viewer(v.id), "Desktop — ${v.title}", move spec, .Viewer(v.id, .Close))
+        sh.window(.Viewer(v.id), "${v.title} – Desktop", move spec, .Viewer(v.id, .Close))
         sh.raised(v.raised)
     }
 }
