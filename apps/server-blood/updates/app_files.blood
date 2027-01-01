@@ -1,18 +1,12 @@
 namespace server.updates
 
 priv const CHANNEL_FILE: str = "app-update-channel"
-priv const FEED_FILE: str = "app-update-feed"
 priv const STATUS_FILE: str = "app-update-status.json"
 priv const STATUS_LASTS_MS: f64 = 1800000.0
 
 pub fn machine_channel(data: str) -> Option<str> needs { std.sys.Fs } {
     let said = file_text(data, CHANNEL_FILE)?
     .Some(if said == "alpha" { "alpha" } else { "stable" })
-}
-
-pub fn machine_feed(data: str) -> Option<str> needs { std.sys.Fs } {
-    let said = file_text(data, FEED_FILE)?
-    if said.starts_with("http://") || said.starts_with("https://") { .Some(said) } else { .None }
 }
 
 pub fn reported_apply(data: str) -> Option<server.values.Value> needs { std.sys.Fs, std.sys.Clock } {

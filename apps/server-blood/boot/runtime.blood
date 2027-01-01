@@ -47,6 +47,20 @@ pub fn Runtime.node_program(runtime: Runtime, env: server.environment.Environmen
     server.harness.locate("node", env) ?? "node"
 }
 
+/// The program that brings newer versions. A Mac app has it for itself and its server.
+pub fn Runtime.update_program(runtime: Runtime) -> Option<str> needs { std.sys.Fs } {
+    let own = server.files.join(runtime.root, if std.os.target() == .Windows { "libexec/codevisor-update.exe" } else { "libexec/codevisor-update" })
+    for place in [own, server.files.join(runtime.root, "../../../Helpers/codevisor-update")] {
+        if server.files.exists(place) { return .Some(place.clone()) }
+    }
+    .None
+}
+
+/// The key that our feeds are signed for.
+pub fn Runtime.update_key(runtime: Runtime) -> Option<str> needs { std.sys.Fs } {
+    read_state(server.files.join(runtime.root, "BUILD.json"))?.filled("updateKey")
+}
+
 priv fn build_in(root: str) -> server.values.Value needs { std.sys.Fs } {
     let stored = read_state(server.files.join(root, "BUILD.json")) ?? server.values.object()
     server.values.object()

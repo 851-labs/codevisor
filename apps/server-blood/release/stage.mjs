@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path"
 import { rootCertificates } from "node:tls"
 
 import { ensureBlood } from "../../../packages/devtools/src/blood-artifact.ts"
+import { updateKey } from "../../../scripts/release/blood-app/update-key.mjs"
 import { writeLaunchers } from "./launchers.mjs"
 import { writeNotices } from "./notices.mjs"
 import { stagePageTool } from "./pages.mjs"
@@ -129,7 +130,8 @@ function writeBuild(root) {
     version,
     buildNumber: Number(process.env.CODEVISOR_BUILD_NUMBER ?? process.env.GITHUB_RUN_NUMBER ?? 1),
     sourceRevision: process.env.CODEVISOR_SOURCE_REVISION ?? process.env.GITHUB_SHA ?? "unknown",
-    target
+    target,
+    updateKey: updateKey(process.env)
   }
   build.reportingChannel = reportingChannel(build, process.env)
   writeFileSync(join(root, "VERSION"), `${version}\n`)

@@ -129,10 +129,10 @@ fn share_program(from: str, to: str) needs { std.sys.Fs, std.sys.Process } {
 priv fn runs(root: str) -> Runs {
     if is_windows() {
         let start = "require(require('path').dirname(process.execPath) + '/script')"
-        return Runs.Program { path: "program.exe", args: ["-e", start.clone(), root.clone()] }
+        return Runs.Program { path: "program.exe", args: ["-e", start.clone(), root.clone()], log: .None }
     }
     let start = "root=\"$$1\"; me=$$(readlink /proc/$$$$/exe || ps -o comm= -p $$$$); . \"$${me%/program}/script\""
-    Runs.Program { path: "program", args: ["-c", start.clone(), "start", root.clone()] }
+    Runs.Program { path: "program", args: ["-c", start.clone(), "start", root.clone()], log: .None }
 }
 
 /// Build 1 is in place and has data. It writes once more after the first copy. Build 2 waits and does `does`.
@@ -467,6 +467,24 @@ test "of the two copies only the one that counts stays, and then none" {
         assert !std.sys.Fs.exists("${trial.root}/data.kept")?
         attempt.forget_kept()
         assert !std.sys.Fs.exists("${trial.root}/data.kept$AGAIN")?
+    }
+}
+
+/// On Windows the launcher of the server writes the log.
+test "a version starts also when its log has no folder yet, or can't be written" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        if is_windows() { return }
+        for folder in ["new folder/logs", "data"] {
+            let dir = std.r#test.TempDir.with_prefix("updater-log")?
+            defer dir.close_quiet()
+            let trial = trial(dir.path(), WORKS, .InPlace)?
+            defer trial.finish()
+            let log = "${trial.root}/$folder/server.log"
+            let .Program { path, args, .. } = trial.attempt.runs else { continue }
+            trial.attempt.runs = .Program { path: path.clone(), args: args.clone(), log: .Some(log.clone()) }
+            assert trial.ends() == .Healthy
+            assert std.sys.Fs.exists(log)? == (folder != "data")
+        }
     }
 }
 

@@ -13,6 +13,7 @@ import { basename, dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { workspaceDirectories } from "./dev-container-natives.mjs"
+import { updateKey } from "./release/blood-app/update-key.mjs"
 import { installWindowsFfmpeg, installWindowsSqlite } from "./release/windows-natives.mjs"
 import { packedScripts } from "./windows-packed-scripts.mjs"
 
@@ -117,7 +118,8 @@ const releaseFiles = (stage) => {
     version,
     buildNumber: Number(process.env.CODEVISOR_BUILD_NUMBER ?? 1),
     sourceRevision: process.env.CODEVISOR_SOURCE_REVISION ?? "unknown",
-    target: "windows-x64"
+    target: "windows-x64",
+    updateKey: updateKey(process.env)
   }
   const runtime = join(stage, folder)
   mkdirSync(runtime, { recursive: true })

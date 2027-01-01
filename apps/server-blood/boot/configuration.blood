@@ -68,15 +68,15 @@ fn storage_journal(data: str) -> str { server.files.join(data, "storage-move.jso
 
 fn logs_folder(env: server.environment.Environment, home: str) -> str { env.get("CODEVISOR_LOGS_DIR") ?? server.files.join(home, ".codevisor/logs") }
 
-/// The Linux package brings app and server together, so the server must not replace itself. The app can't do it yet either.
-priv fn Given.can_update(given: Given) -> bool { given.runtime.version is .Some(_) && !(std.os.target() == .Linux && given.is_named("APP_HOSTED")) }
+/// Without a version nobody installed it.
+priv fn Given.can_update(given: Given) -> bool { given.runtime.version is .Some(_) }
 
-priv fn Given.updater(given: Given, id: str, plan: Plan) -> server.values.Value {
+priv fn Given.updater(given: Given, id: str, plan: Plan) -> server.values.Value needs { std.sys.Fs } {
     server.values.object()
         .with_flag("appHosted", given.is_named("APP_HOSTED"))
         .with_some_text("requestPath", given.env.get("CODEVISOR_APP_UPDATE_REQUEST_PATH"))
-        .with_some_text("repository", given.env.get("CODEVISOR_GITHUB_REPOSITORY"))
-        .with_some_text("legacyBaseUrl", given.first(["CODEVISOR_LEGACY_RELEASE_BASE_URL", "CODEVISOR_RELEASE_BASE_URL", "HERDMAN_RELEASE_BASE_URL"]))
+        .with_some_text("updateProgram", given.runtime.update_program())
+        .with_some_text("updateKey", given.runtime.update_key())
         .with_text("program", given.runtime.program)
         .with("serveArgs", server.values.texts(given.next_flags(id, plan)))
 }
@@ -92,8 +92,3 @@ priv fn Given.next_flags(given: Given, id: str, plan: Plan) -> Vec<str> {
 }
 
 priv fn Given.is_named(given: Given, name: str) -> bool { (given.env.get("CODEVISOR_$name") ?? "") == "1" || (given.env.get("HERDMAN_$name") ?? "") == "1" }
-
-priv fn Given.first(given: Given, names: Vec<str>) -> Option<str> {
-    for name in names { if given.env.get(name) is .Some(value) { return .Some(value) } }
-    .None
-}

@@ -2,8 +2,8 @@
 # Opens the installed app as several people and removes the package again. Ann has nothing else. Her server comes with the
 # first window, outlives it, and goes with the package. Ben runs a server of his own, which nobody may touch. Dora's app
 # takes a newer version from a made-up feed, and then one that crashes, which gives its place back. Ben's app takes one too,
-# beside his server. The package gets the made-up key of that feed first. With systemd there is Cleo too, whose own server
-# is a unit that isn't running.
+# beside his server, and then that server does both by itself. The package gets the made-up key of that feed first. With
+# systemd there is Cleo too, whose own server is a unit that isn't running. It is updated the same way.
 #
 # Needs root, the package, openssl, a screen in DISPLAY, and a computer where nobody has these names. try-server.mjs and
 # try-update.mjs have the steps.
@@ -46,6 +46,8 @@ step own ben
 if [ -n "$systemd" ]; then step unit cleo; fi
 as dora try-update.mjs update
 as ben try-update.mjs keep-own
+as ben try-update.mjs own-server
+if [ -n "$systemd" ]; then as cleo try-update.mjs own-server; fi
 
 if command -v apt-get >/dev/null; then apt-get -qq remove -y codevisor >/dev/null
 elif command -v dnf >/dev/null; then dnf -qy remove codevisor >/dev/null

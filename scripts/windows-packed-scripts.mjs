@@ -6,6 +6,7 @@ export const packedScripts = [
   "scripts/windows-sandbox-runtime.mjs",
   "scripts/release/prepare-windows.ps1",
   "scripts/release/windows-natives.mjs",
+  "scripts/release/blood-app/update-key.mjs",
   "scripts/WindowsArguments.cs",
   "scripts/build-windows-helpers.mjs",
   "scripts/windows-helper-compiler.mjs",

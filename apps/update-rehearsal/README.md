@@ -43,8 +43,9 @@ is still in memory is lost. Go on with
 ## A server without the app
 
 `server.test.mjs` starts the server that people have today, as it was published. It takes the last TypeScript version
-first and from there the Blood server, goes back, gets three versions that damage the data, each in another way, and one that doesn't start, and
-goes forward again. It has its own folder, port and data, and needs no virtual machine on a Mac. On Linux the server is a
+first and from there the Blood server, goes back, gets three versions that damage the data, each in another way, and one
+that doesn't start, and goes forward again. Then the Blood server updates itself from the feed that is signed, here with a
+made-up key, and comes back from a version that doesn't start. That part doesn't run on Windows yet. It has its own folder, port and data, and needs no virtual machine on a Mac. On Linux the server is a
 service of this account, so it refuses to start where there is a Codevisor already.
 `.github/workflows/rehearse-server-update.yml` shows how to get the published server, build the other two and serve the
 feed it needs.

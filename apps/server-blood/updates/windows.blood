@@ -1,60 +1,21 @@
 namespace server.updates
 
-const WINDOWS_TARGET: str = "windows-x64"
-priv const WINDOWS_ARCHIVE: str = "/codevisor-server-windows-x64.tar.gz"
-priv const WINDOWS_LAUNCHER: str = "apps/server/dist/windows-launcher.js"
-priv const WINDOWS_NODE: str = "runtime/node/node.exe"
-priv const INSTALL_NS: u64 = 300000000000
+const WINDOWS_LAUNCHER: str = "apps/server/dist/windows-launcher.js"
+const WINDOWS_NODE: str = "runtime/node/node.exe"
+priv const LINKS_NS: u64 = 300_000_000_000
 
-fn windows_release(release: Release) -> bool {
-    let .Some(build) = release.build else { return false }
-    let .Some(checksum) = release.checksum else { return false }
-    build > 0 && release.archive.starts_with("https://updates.codevisor.dev/") &&
-        !release.archive.contains("?") && !release.archive.contains("#") &&
-        release.archive.ends_with(WINDOWS_ARCHIVE) && checksum == "${release.archive}.sha256"
-}
-
-fn stage_windows(app: server.app.App, release: Release) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    if !windows_release(release) { fail server.thrown.Thrown.plain("Invalid Windows release") }
-    let build = release.build ?? 0
-    let shelf = shelf_of(app)
-    server.files.create_folders(shelf)?
-    let work = server.files.join(shelf, "staging-${server.files.unique_name()}")
-    server.files.create_folder(work)?
-    defer server.files.remove_tree_quietly(work)
-    let archive = server.files.join(work, "server.tar.gz")
-    download_archive(app, release, archive)?
-    let destination = version_folder(app, "windows-$build")
-    install_windows(archive, destination, build)?
-    destination
-}
-
-fn install_windows(archive: str, root: str, build: u64) needs { std.sys.Process, std.sys.Fs, std.sys.ProcSys } fails { server.thrown.Thrown } {
-    let .Some(system) = server.environment.Environment.inherited().filled("SystemRoot") else { fail server.thrown.Thrown.plain("Windows system folder is unavailable") }
-    server.files.create_folder(root)?
+/// The links inside a version for Windows hold whole paths, so they are made once it is in its own folder.
+fn settle_on_windows(release: Release, versions: str) -> Release needs { std.sys.Process, std.sys.Fs } fails { server.thrown.Thrown } {
+    let root = server.files.join(versions, "windows-${release.build}")
+    server.files.remove_tree_quietly(root)
+    server.files.rename(release.folder, root)?
     errdefer server.files.remove_tree_quietly(root)
-    run_installer(server.files.join(system, "System32/tar.exe"), ["-xzf", archive.clone(), "-C", root.clone()])?
-    let text = server.files.text_of(server.files.join(root, "apps/server/dist/BUILD.json"))?
-    let manifest = server.values.parse_json_text(text) ?? server.values.null()
-    if !manifest.is_text("target", WINDOWS_TARGET) || (manifest.number_of("buildNumber") ?? 0.0) != build.to_f64() {
-        fail server.thrown.Thrown.plain("The Windows server archive doesn't match the published build")
-    }
     let node = server.files.join(root, WINDOWS_NODE)
     if !server.files.exists(node) || !server.files.exists(server.files.join(root, WINDOWS_LAUNCHER)) {
         fail server.thrown.Thrown.plain("The downloaded Windows server is incomplete")
     }
-    run_installer(node, [server.files.join(root, "scripts/windows-links.mjs"), "restore"])?
-}
-
-priv fn run_installer(program: str, args: Vec<str>) needs { std.sys.Process } fails { server.thrown.Thrown } {
-    let launch = server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: INSTALL_NS }
+    let launch = server.processes.Launch { program: node, args: [server.files.join(root, "scripts/windows-links.mjs"), "restore"], timeout_ns: LINKS_NS }
     let output = launch.output()?
     if output.status != .Code(0) { fail server.thrown.Thrown.plain(launch.complaint(output)) }
-}
-
-fn start_windows_update(root: str, data: str, args: Vec<str>) needs { std.sys.Process } fails { server.thrown.Thrown } {
-    let command = std.sys.command(server.files.join(root, WINDOWS_NODE))
-    command.args = [server.files.join(root, WINDOWS_LAUNCHER), "restart", "${std.sys.Process.pid()}", data.clone()]
-    command.args.append_cloned(args)
-    let _ = server.processes.leave_running(command, .Null)?
+    Release { version: release.version.clone(), build: release.build, folder: root }
 }
