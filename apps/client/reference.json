@@ -412,7 +412,12 @@
     "press Add project on Mac Studio",
     "press Clone Repository…"
   ],
-  "bots-edit": ["press Bots", "press Pixel, Working…", "rightclick 85 128", "press Edit Bot"],
+  "bots-edit": [
+    "press Bots",
+    "press Pixel, Working…",
+    "rightclick 85 128",
+    { "menu": "Edit Bot", "index": 3 }
+  ],
   "pane-tree": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",
@@ -425,7 +430,7 @@
     "press Bots",
     "press Pixel, Working…",
     "rightclick 85 128",
-    "press Edit Bot",
+    { "menu": "Edit Bot", "index": 3 },
     "press Edit Mascot"
   ],
   "files-image": [
@@ -442,6 +447,9 @@
     "wheel -81 0 0.3",
     "press Media",
     "press Northern.mp4 · Tool · Video 0:16",
+    "press Pause",
+    "press Position",
+    "key home",
     "move 620 110"
   ],
   "settings-plugin-account": [
