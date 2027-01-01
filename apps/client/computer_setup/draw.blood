@@ -7,9 +7,9 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, device: clie
         if x.chat != t.chat { continue }
         let dialog = x.stage.dialog() ?? return
         let o = kit.Dialog {
-            header: .Setup, title: "Allow Computer Use", confirm_title: "Continue"
-            cancel_title: "Not Now", w: 460.0
-            can_confirm: can_continue(t, device), symbol: client.icons.Icon.Desktop.symbol(), position: .Top
+            header: .Setup, title: "Allow Computer Use", confirm_title: "Continue", cancel_title: "Not Now"
+            w: kit.SETUP_WIDTH
+            can_confirm: can_continue(t, device), symbol: client.icons.Icon.Desktop.symbol()
         }
         let local = t.machine.text == "local"
         if !local { o.text = "Turn on Accessibility for Codevisor on the Mac running this chat." }
@@ -19,14 +19,11 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, device: clie
         let id = x.id.clone()
         kit.dialog(mut v, id, dialog, o, p, { m => .Act(id.clone(), .Sheet(m)) }) { mut v, w =>
             if local && !(device.access(.Accessibility) is .NotNeeded) {
-                let fill = p.quaternary.scale_alpha(0.4)
-                let bg = v.style(ui.Style { bg: .Some(fill), radius: p.clamped_radius(12.0) })
-                let card = ui.Box { w: .Fixed(w), h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: bg }
-                v.col("permissions", card) { mut v =>
-                    let inner = w - 28.0
-                    row(id, .Accessibility, device, inner, p, mut v)
+                let room = w - kit.SETUP_CARD_PADDING * 2.0
+                kit.setup_card(mut v, "steps", w, p) { mut v =>
+                    row(id, .Accessibility, device, room, p, mut v)
                     divider("screen", p, mut v)
-                    row(id, .ScreenRecording, device, inner, p, mut v)
+                    row(id, .ScreenRecording, device, room, p, mut v)
                     if device.access(.ScreenRecording) is .AfterRestart {
                         divider("again", p, mut v)
                         let state = kit.ControlState { is_enabled: device.progress(.Restart) != .Some(.Pending) }
