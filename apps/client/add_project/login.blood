@@ -36,8 +36,11 @@ pub fn State.accepts(s: State, e: client.links.Answer) -> bool {
 fn Login.draw(s: Login, p: kit.Palette, mut v: ui.View<Msg>) {
     note(mut v, "Waiting for sign-in…", p)
     if s.flow.user_code is .Some(code) {
-        note(mut v, code, p)
-        kit.button(mut v, "copy", "Copy Code", kit.Button {}, p, .Git(.Copy))
+        let font = p.font_with_face(.Title, ui.FACE_SEMIBOLD)
+        v.row("verification", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_M }) { mut v =>
+            v.text("code", code, v.style(ui.Style { font, color: .Some(p.label) }))
+            kit.button(mut v, "copy", "Copy Code", kit.Button {}, p, .Git(.Copy))
+        }
     }
     if s.page() is .Some(url) {
         note(mut v, url, p)
