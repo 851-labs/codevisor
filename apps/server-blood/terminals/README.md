@@ -20,3 +20,18 @@
 
 The runner writes the existing version 4 terminal buffer format. A saved external
 has no live owner after restore. Its archived screen remains readable.
+
+## Terminal saving
+
+| State                 | Input                 | Next state and effect                                                                       |
+| --------------------- | --------------------- | ------------------------------------------------------------------------------------------- |
+| New                   | Initialize            | Dirty, schedule the periodic check                                                          |
+| Clean or Resume       | Change                | Dirty or DirtyResume                                                                        |
+| Clean or Dirty        | Request early save    | Resume or DirtyResume, due in one second                                                    |
+| Resume or DirtyResume | Further early request | Keep the first deadline                                                                     |
+| Resume or DirtyResume | Early deadline        | Save and become Clean or Dirty                                                              |
+| Any active state      | Periodic check        | Write if dirty, clear dirty state, retain any pending early save and schedule another check |
+| Any active state      | Final save            | Write once and become Finished                                                              |
+| Finished              | Any event             | No further writes                                                                           |
+
+An early save runs first if both deadlines coincide. The terminal service keeps its periodic wake while finishing.

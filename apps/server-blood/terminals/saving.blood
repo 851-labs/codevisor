@@ -3,35 +3,84 @@ namespace server.terminals
 priv const SAVE_EVERY_NS: u64 = 30000000000
 priv const RESUME_SAVE_DELAY_NS: u64 = 1000000000
 
-pub struct Saving { priv is_finished: bool, priv has_changes: bool, priv periodic: u64, priv soon: Option<u64> }
+pub enum Saving {
+    Clean { periodic: u64 },
+    Dirty { periodic: u64 },
+    Resume { periodic: u64, soon: u64 },
+    DirtyResume { periodic: u64, soon: u64 },
+    Finished { periodic: u64 },
+}
 
-pub fn Saving.new(now: u64) -> Saving { Saving { is_finished: false, has_changes: true, periodic: now + SAVE_EVERY_NS, soon: .None } }
+pub fn Saving.new(now: u64) -> Saving { .Dirty { periodic: now + SAVE_EVERY_NS } }
 
-pub fn Saving.note_change(mut saving: Saving) { saving.has_changes = true }
+pub fn Saving.note_change(mut saving: Saving) {
+    match saving {
+        .Clean { periodic } => { saving = .Dirty { periodic } },
+        .Resume { periodic, soon } => { saving = .DirtyResume { periodic, soon } },
+        .Dirty { .. } | .DirtyResume { .. } | .Finished { .. } => {},
+    }
+}
 
-pub fn Saving.save_soon(mut saving: Saving, now: u64) { if saving.soon is .None { saving.soon = .Some(now + RESUME_SAVE_DELAY_NS) } }
+pub fn Saving.save_soon(mut saving: Saving, now: u64) {
+    match saving {
+        .Clean { periodic } => { saving = .Resume { periodic, soon: now + RESUME_SAVE_DELAY_NS } },
+        .Dirty { periodic } => { saving = .DirtyResume { periodic, soon: now + RESUME_SAVE_DELAY_NS } },
+        .Resume { .. } | .DirtyResume { .. } | .Finished { .. } => {},
+    }
+}
 
-pub fn Saving.next_due(saving: Saving) -> u64 { std.num.min(saving.periodic, saving.soon ?? saving.periodic) }
+priv fn Saving.periodic(saving: Saving) -> u64 {
+    match saving {
+        .Clean { periodic } | .Dirty { periodic } | .Resume { periodic, .. } | .DirtyResume { periodic, .. } | .Finished { periodic } => periodic,
+    }
+}
+
+pub fn Saving.next_due(saving: Saving) -> u64 {
+    match saving {
+        .Resume { periodic, soon } | .DirtyResume { periodic, soon } => std.num.min(periodic, soon),
+        .Clean { periodic } | .Dirty { periodic } | .Finished { periodic } => periodic,
+    }
+}
+
+priv fn Saving.take_resume(mut saving: Saving, now: u64) -> bool {
+    match saving {
+        .Clean { .. } | .Dirty { .. } | .Finished { .. } => return false,
+        .Resume { periodic, soon } => {
+            if soon > now { return false }
+            saving = .Clean { periodic }
+        },
+        .DirtyResume { periodic, soon } => {
+            if soon > now { return false }
+            saving = .Dirty { periodic }
+        },
+    }
+    true
+}
+
+priv fn Saving.take_periodic(mut saving: Saving, now: u64) -> bool {
+    if saving.periodic() > now { return false }
+    let periodic = now + SAVE_EVERY_NS
+    let dirty = saving is .Dirty { .. } || saving is .DirtyResume { .. }
+    saving = match saving {
+        .Clean { .. } | .Dirty { .. } => .Clean { periodic },
+        .Resume { soon, .. } | .DirtyResume { soon, .. } => .Resume { periodic, soon },
+        .Finished { .. } => .Finished { periodic },
+    }
+    dirty
+}
 
 pub fn Terminals.save_if_due(mut terminals: Terminals, now: u64) needs { TerminalHost } {
-    if (terminals.saving.soon ?? now + 1) <= now {
-        terminals.saving.soon = .None
-        terminals.save()
-    }
-    if terminals.saving.periodic > now { return }
-    terminals.saving.periodic = now + SAVE_EVERY_NS
-    if !terminals.saving.has_changes { return }
-    terminals.saving.has_changes = false
-    terminals.save()
+    if terminals.saving.take_resume(now) { terminals.save() }
+    if terminals.saving.take_periodic(now) { terminals.save() }
 }
 
 pub fn Terminals.finish_saving(mut terminals: Terminals) needs { TerminalHost } {
+    if terminals.saving is .Finished { .. } { return }
     terminals.save()
-    terminals.saving.is_finished = true
+    terminals.saving = .Finished { periodic: terminals.saving.periodic() }
 }
 
 priv fn Terminals.save(terminals: Terminals) needs { TerminalHost } {
-    if terminals.saving.is_finished { return }
     let saved: Vec<SavedTerminal> = []
     for terminal in terminals.list { if terminal.life.external() || !terminal.life.closed() { saved.push(terminals.saved(terminal)) } }
     save_terminals(terminals.data, SavedTerminals { version: SAVED_VERSION, terminals: saved })
@@ -65,4 +114,29 @@ priv fn Terminals.saved_resume(terminals: Terminals, terminal: Terminal) -> Opti
 
 priv fn Launch.saved(launch: Launch) -> SavedLaunch {
     SavedLaunch { cwd: launch.folder.clone(), shell: launch.shell.clone(), args: launch.args.clone() }
+}
+
+test "saving a resume does not consume a pending periodic save" {
+    let saving = Saving.new(0)
+    saving.save_soon(0)
+    saving.save_soon(10)
+    assert saving.next_due() == RESUME_SAVE_DELAY_NS
+    assert saving.take_resume(RESUME_SAVE_DELAY_NS)
+    assert !saving.take_resume(RESUME_SAVE_DELAY_NS)
+    assert saving.take_periodic(SAVE_EVERY_NS)
+    assert !saving.take_periodic(2 * SAVE_EVERY_NS)
+}
+
+test "periodic saving keeps a later resume and final saving ignores new work" {
+    let saving = Saving.new(0)
+    saving.save_soon(SAVE_EVERY_NS)
+    assert saving.take_periodic(SAVE_EVERY_NS)
+    assert saving is .Resume { .. }
+    saving.note_change()
+    assert saving is .DirtyResume { .. }
+    saving = .Finished { periodic: 5 }
+    saving.note_change()
+    saving.save_soon(0)
+    assert !saving.take_periodic(10)
+    assert !saving.take_resume(RESUME_SAVE_DELAY_NS)
 }
