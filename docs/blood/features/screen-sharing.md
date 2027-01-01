@@ -3,9 +3,15 @@
 ## Verified on Mac
 
 - [x] View a live 1280 × 800 Mac desktop on Mac with hardware HEVC. Connection Details showed 57–59 fps with the viewer and host on the same Mac.
-- [x] Take control, click and type in a disposable draft, return to View Only and verify another keystroke leaves the draft unchanged.
+- [x] Take control, click, type, scroll and drag a disposable window, return to View Only and verify another keystroke leaves the draft unchanged.
 - [x] Send and get plain text with the manual clipboard buttons on a Mac with one shared pasteboard.
 - [x] See Sharing change to Controlled on the host and end the session from Stop Sharing. The viewer stays stopped.
+- [x] From View Only, request control through Apps, Mission Control and Show Desktop and see each open on the host.
+- [x] Fit a Mac to the viewer and resize it with Auto Fit. The 1200 × 720 and 1100 × 700 views received 2400 × 1440 and 2200 × 1400 pictures. Disconnect restored the original display.
+- [x] Reopen the viewer with the same profile. Keep the screenshot destination and Auto Fit and start in View Only.
+- [x] Take over between two viewers on the same Mac. The old picture rejected input, View Here restored viewing, and the new controller typed lowercase after the previous viewer held Shift.
+- [x] Read the route, engine, round trip, recovery, connection time, stream count, resolution, frame counts and timings in Connection Details. Key to picture showed a dash before input and a median and p95 after typing.
+- [x] Show the missing Screen Recording message and the unavailable sound state on a Mac without audio devices.
 
 ## Left
 
@@ -18,19 +24,18 @@
 - [ ] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. waits for client-mac
 - [ ] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. waits for client-mac
 - [ ] (M) Remember my picture size, last connection, viewing mode and clipboard choice separately for each machine, without restoring an old control grant.
-- [ ] (S) Check remembered display, volume, screenshot and Auto Fit choices after reopening a real Mac session. waits for client-mac
+- [ ] (S) Check remembered display and volume choices after reopening a real Mac session. waits for client-mac
 - [ ] (M) Copy text both ways automatically when I enable Shared Clipboard. Today Receive Copies only listens for Mac changes. Keep private items out and stop on loss of control.
 - [ ] (M) Send and get text between separate machines, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
 - [ ] (L) Copy images and formatted content as well as text up to 32 MiB, without copying local file references. Check a large transfer with a Mac. waits for client-mac
-- [ ] (M) Fit a Mac display to my window, follow window resizes and tell me why resizing is unavailable or refused. waits for client-mac
-- [ ] (S) Use Apps, Mission Control and Show Desktop on a real Mac, including when I first need to request control. waits for client-mac
+- [ ] (M) Explain why resizing a Mac display is unavailable or refused. waits for client-mac
 - [ ] (M) Honor my customized screenshot shortcuts and check local and remote capture on Mac and Windows. waits for client-mac and client-windows
 - [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it.
 - [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
 - [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
 - [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-mac
 - [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-mac
-- [ ] (M) Read Connection Details on a real session, including route, engine, round trip, recovery, connection time, streams, dimensions, received, shown and skipped pictures, key delay and capture, encode and decode timings. Leave unknown values blank. waits for client-mac
+- [ ] (M) Check that unavailable timings stay blank in Connection Details. The live capture p95 showed 0.0 ms. waits for client-mac
 - [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation on a disposable machine.
 - [ ] (M) Enable and remember HDR only on displays and machines that support it. waits for client-mac
 - [ ] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator. waits for client-mac
