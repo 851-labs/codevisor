@@ -116,7 +116,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             if event.phase is .Land { return .Send(.Drop(move event.items)) }
             .Take
         }
-        v.text_input(caret, 0, 0, s.marked, s.epoch.to_u32())
+        v.text_input(caret, 0, 0, s.marked, s.input_epoch)
         v.text_copies()
         v.text_terminal()
     }
@@ -200,4 +200,32 @@ test "after the shell has ended, Tab finds what can be done and Return starts an
     assert d.focused_name().starts_with("Terminal")
     d.key(.Enter)
     assert d.page.shell.connection is .Opening(.Open)
+}
+
+test "echo and heartbeat keep the next Korean syllable marked until it commits" {
+    let shell = State.new()
+    shell.connection = .Live(Session { id: "sample", sequence: 0, next: 1 })
+    let d = kit.testing.TestWindow.open(600.0, 300.0, Alone { shell: move shell })
+    let target = client.workspaces.Target {
+        machine: client.workspaces.MachineId { text: "local" }
+        workspace: client.workspaces.WorkspaceId { text: "test" }, tab: "tab", pane: 1
+    }
+    d.send_input(.Commit { text: "한", composed: true })
+    d.send_input(.Preedit { text: "ㄱ", cursor_start: 3, cursor_end: 3 })
+    d.redraw()
+    let caret = d.scene.slab.shown.ime_cursor
+    assert caret.active != 0 && d.page.shell.marked == "ㄱ"
+    d.send_msg(.Event(.Stream { target: target.clone(), session: "sample", update: .Batch(1, "한") }))
+    d.redraw()
+    assert d.scene.slab.shown.ime_cursor.pad == caret.pad
+    d.send_msg(.Event(.Stream { target, session: "sample", update: .Pong }))
+    d.redraw()
+    assert d.scene.slab.shown.ime_cursor.pad == caret.pad && d.page.shell.marked == "ㄱ"
+    d.send_input(.Commit { text: "글", composed: true })
+    assert d.page.shell.marked.is_empty()
+    assert d.page.shell.connection is .Live(v) && v.pending.len() == 2 && v.pending[0] == "한" && v.pending[1] == "글"
+    d.send_input(.Preedit { text: "ㄱ", cursor_start: 3, cursor_end: 3 })
+    d.send_msg(.Clear)
+    d.redraw()
+    assert d.scene.slab.shown.ime_cursor.pad != caret.pad && d.page.shell.marked.is_empty()
 }

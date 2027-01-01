@@ -2,8 +2,8 @@
 
 ## Left
 
-- [ ] (S) Check composing text with a system input method in Vim and switching back to the shell. waits for client-mac
-- [ ] (S) Check dragging files from Finder and text from another app into a live split, including canceling a multiline drop. waits for client-mac
+- [ ] (S) Repeat the Korean 2-Set check on macOS after the fix. In Vim, type 한글, pause through a heartbeat while composing the second syllable, then save and quit. Check the file from the shell. waits for client-mac
+- [x] (S) On macOS, a live split quoted a Finder path with spaces. It accepted a single line from another app and kept that line intact when a two-line drop was dismissed.
 
 ## Use a shell
 
@@ -14,6 +14,8 @@
 The setup button says **Run in Terminal** because it sends a command after the first output. The inspector passes the command only to the new pane. A machine can provide a custom installer command, so the shell shows that command for confirmation before sending it. A restored pane never receives another copy. Commands containing control characters are refused.
 
 File drops quote each path separately. Text drops use the paste checks. A pending question cannot be replaced by another paste. The input limit applies before showing a large paste for confirmation.
+
+Terminal output, acknowledgments and heartbeats leave the input method's marked text alone. Clearing, resetting or restarting the terminal discards it.
 
 ## Relaunch and wire
 

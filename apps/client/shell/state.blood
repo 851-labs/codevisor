@@ -22,6 +22,8 @@ pub struct State {
     priv access: Access = .Interactive
     priv search: Search = .Closed
     priv marked: str = ""
+    // A change tells the system to discard marked text. Even a pong advances the session epoch.
+    priv input_epoch: u32 = 0
     priv title: str = "Terminal"
     priv folder: str = ""
     priv shell: Option<terminal.ShellMark> = .None
