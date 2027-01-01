@@ -55,10 +55,7 @@ fn Form.reply(f: Form) -> Option<client.answers.Reply> {
     if f.purpose is .Plan(_) { return .Some(.ClearPlan) }
     let entries = Map.new<str, api.QuestionAnswerEntry>()
     for page in f.pages {
-        let .Some(answer) = page.entry() else {
-            if page.other() { return .None }
-            continue
-        }
+        let answer = page.entry()?
         let _ = entries.insert(page.spec.id.clone(), move answer)
     }
     if entries.is_empty() { return .None }

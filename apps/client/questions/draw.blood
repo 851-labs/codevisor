@@ -78,7 +78,7 @@ pub fn State.draw(
                 v.key_first(.Up, ui.Mods {}, .Up)
                 v.key_first(.Left, ui.Mods {}, .Previous)
                 v.key_first(.Right, ui.Mods {}, .Next)
-                v.key_first(.Space, ui.Mods {}, .Toggle)
+                v.key_first(.Space, ui.Mods {}, .Choose(page.highlight))
                 for n in 0..std.num.min<u64>(9, page.count()) {
                     v.key_first(.Char('1' + n.to_u32()), ui.Mods {}, .Choose(n))
                 }
