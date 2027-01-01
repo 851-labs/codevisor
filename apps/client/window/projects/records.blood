@@ -69,7 +69,8 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     }
     move out
 }
-fn State.project_news(mut s: State, mut out: Vec<Msg>) needs { client.projects.ProjectStore, client.projects.Projects } {
+fn State.project_news(mut s: State, mut out: Vec<Msg>)
+    needs { client.projects.ProjectStore, client.projects.Projects } {
     s.record_projects()
     for r in move client.projects.ProjectStore.receipts() { out.push(.Recorded(move r)) }
     let stored = s.chosen.project_disk is .Saved(_)
