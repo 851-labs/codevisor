@@ -1,7 +1,7 @@
 /// Adapter: bot identities on a machine.
 Package {
     name: "client.bot_server"
-    caps: [.Clock, .Scheduler]
+    caps: [.Clock, .Random, .Scheduler]
     deps: [
         Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }

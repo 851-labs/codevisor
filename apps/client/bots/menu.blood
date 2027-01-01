@@ -1,0 +1,53 @@
+namespace client.bots
+
+fn State.menu(s: State, key: Option<str>, mut cmds: ui.Cmds<Msg>) {
+    let menu = ui.Menu.new<Msg>()
+    let enabled = s.groups.sync is .Ready
+    if key is .Some(row) && s.find(row) is .Some(b) {
+        for a in [Action.Edit, .Fork, if b.is_archived { Action.Restore } else { Action.Archive }, .Delete] {
+            menu.item(a.title(), .For(row.clone(), a))
+        }
+        if enabled && !b.is_archived {
+            menu.line()
+            let current = s.groups.parent(b.id)
+            if current == .Some("section:$PINNED") {
+                menu.item("Unpin", .Arrange(.Move(b.id.clone(), "")))
+            } else { menu.item("Pin", .Arrange(.Pin(b.id.clone()))) }
+            if current is .Some(_) && current != .Some("section:$PINNED") {
+                menu.item("Remove from Group", .Arrange(.Move(b.id.clone(), "")))
+            }
+            for (_, id, name) in s.groups.names {
+                if id == PINNED || current == .Some("section:$id") { continue }
+                menu.item("Move to $name", .Arrange(.Move(b.id.clone(), id.clone())))
+            }
+            menu.item("New Group…", .Arrange(.New(.Some(b.id.clone()))))
+        }
+    } else {
+        if enabled && key is .Some(row) && row.starts_with("section:") && row != "section:$PINNED" {
+            menu.item("Rename Group…", .Arrange(.Rename(row[8..].clone())))
+            menu.item("Ungroup Bots", .Arrange(.Dissolve(row[8..].clone())))
+            menu.line()
+        }
+        menu.item("New Bot", .Editor(.Begin(.New)))
+        if enabled { menu.item("New Group…", .Arrange(.New(.None))) }
+    }
+    cmds.context_menu_at(s.list.menu_id(key), move menu)
+}
+fn Groups.draw(g: Groups, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
+    if g.prompt is .Name { draft, target } {
+        let action = if target is .Create(_) { "Create Group" } else { "Rename Group" }
+        if !std.text.trim(draft).is_empty() { v.key(.Enter, ui.Mods {}, .Arrange(.Confirm)) }
+        v.key(.Escape, ui.Mods {}, .Arrange(.Cancel))
+        let look = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
+        v.col("group", look) { mut v =>
+            kit.text_field(mut v, "name", "Group name", draft, kit.TextField { w: 284.0, prompt: "Group name" }, p) { move t =>
+                .Arrange(.Name(move t))
+            }
+            let state = kit.ControlState { is_enabled: !std.text.trim(draft).is_empty() && g.sync is .Ready }
+            kit.button(mut v, "create", action, kit.Button { role: .Primary, w: 284.0, state }, p, .Arrange(.Confirm))
+            kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Arrange(.Cancel))
+        }
+        return true
+    }
+    false
+}

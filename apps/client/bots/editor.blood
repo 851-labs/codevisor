@@ -34,6 +34,7 @@ pub fn State.can_archive(s: State) -> bool {
 }
 pub fn State.begin(mut s: State, action: Action) {
     if s.editor is .Queued(_) | .Saving(_, _) { return }
+    s.groups.prompt = .Closed
     if action is .New { s.editor = .Target; return }
     let key = s.selected.clone() ?? return
     let (i, j) = s.index.lookup(key) ?? return

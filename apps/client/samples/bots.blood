@@ -1,6 +1,7 @@
 namespace client.samples
 
 priv struct BotQueue {
+    groups: Vec<api.SyncEntry> = []
     serial: u64 = 0, pending: Vec<client.workspaces.BotEvent> = []
     laptop: Vec<api.Bot>, studio: Vec<api.Bot>
 }
@@ -8,12 +9,25 @@ pub layer Bots: client.workspaces.Bots {
     let queue: std.sync.Mutex<BotQueue> = std.sync.Mutex.new(BotQueue {
         laptop: bots("laptop"), studio: bots("studio")
     })
+    fn stamp() -> (str, i64) {
+        queue.with { mut q => ("00000000-0000-4000-8000-10000000000${q.serial}", 1000) }
+    }
     fn ask(machine: client.workspaces.MachineId, question: client.workspaces.BotRequest) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let serial = q.serial
-            let answer = if machine.text == "laptop" {
+            if question is .Put(entries) {
+                for e in entries {
+                    q.groups.retain { prior => prior.key != e.key }
+                    q.groups.push(e.clone())
+                }
+            }
+            let answer = if question is .Sections | .Put(_) {
+                client.workspaces.BotAnswer.Sections(.Ok(api.SyncDocument {
+                    namespace_: "bot-sections", entries: q.groups.clone()
+                }))
+            } else if machine.text == "laptop" {
                 sample_answer(mut q.laptop, question, serial)
             } else { sample_answer(mut q.studio, question, serial) }
             q.pending.push(client.workspaces.BotEvent { id, answer })
@@ -85,6 +99,7 @@ priv fn patch(mut b: api.Bot, mascot: Option<api.BotMascotPatch>) {
 priv fn sample_answer(
     mut records: Vec<api.Bot>, q: client.workspaces.BotRequest, serial: u64) -> client.workspaces.BotAnswer {
     match q {
+        .Sections | .Put(_) => return .Sections(.Err(.Unreachable { reason: "Missing groups" }))
         .Options => return .Options(.Ok(choices()))
         .Models => return .Models(.Ok([
             client.workspaces.BotModel { harness: "codex", option: "model", value: "quick", title: "Codex · Quick" }

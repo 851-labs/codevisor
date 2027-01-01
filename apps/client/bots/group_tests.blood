@@ -1,0 +1,43 @@
+namespace client.bots
+
+test "a rejected pin restores the prior group and ignores a late reply" {
+    let g = Groups { sync: .Ready }
+    g.on(.New(.Some("Test")))
+    g.on(.Name("  Studio  "))
+    g.on(.Confirm)
+    g.on(.Stamp("test", 17))
+    assert g.parent("Test") == .Some("section:test")
+    let .Pending(entries) = g.sync else { return assert false }
+    let doc = api.SyncDocument { namespace_: "bot-sections", entries: entries.clone() }
+    g.on(.Sent(core.RequestId.new(1)))
+    g.answer(core.RequestId.new(1), .Ok(doc))
+    g.on(.Pin("Test"))
+    g.on(.Stamp("other", 16))
+    assert g.parent("Test") == .Some("section:$PINNED")
+    g.on(.Sent(core.RequestId.new(2)))
+    for n in [1u64, 2] {
+        g.answer(core.RequestId.new(n), .Err(.Refused { status: 409, message: "Try again" }))
+        if n == 1 { assert g.sync is .Writing(_, _) }
+    }
+    assert g.parent("Test") == .Some("section:test")
+    assert g.sync is .Refused("Try again")
+}
+test "wire sync documents use the namespace field" {
+    let doc = std.json.decode<api.SyncDocument>("{\"namespace\":\"bot-sections\",\"entries\":[]}") ?? return assert false
+    assert doc.namespace_ == "bot-sections"
+}
+
+test "ungrouping returns members to their machines" {
+    let g = Groups { sync: .Ready }
+    g.on(.New(.Some("Test")))
+    g.on(.Name("Studio"))
+    g.on(.Confirm)
+    g.on(.Stamp("test", 17))
+    let .Pending(entries) = g.sync else { return assert false }
+    let doc = api.SyncDocument { namespace_: "bot-sections", entries: entries.clone() }
+    g.on(.Sent(core.RequestId.new(1)))
+    g.answer(core.RequestId.new(1), .Ok(doc))
+    g.on(.Dissolve("test"))
+    g.on(.Stamp("other", 18))
+    assert g.names.is_empty() && g.parent("Test") is .None
+}
