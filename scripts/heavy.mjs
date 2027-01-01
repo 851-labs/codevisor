@@ -1,6 +1,22 @@
+import { spawn } from "node:child_process"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { paceOf, runHeavy } from "../packages/devtools/src/cpu-queue.ts"
+import { isTimeToLook } from "../packages/devtools/src/unused-builds.ts"
+
+const looked = join(homedir(), ".codevisor-development", "unused-builds-looked")
+
+async function removeUnusedBuildsNowAndThen() {
+  if (process.env.CI || !(await isTimeToLook(looked))) return
+
+  const script = fileURLToPath(new URL("remove-unused-builds.mjs", import.meta.url))
+  const cleanup = spawn(process.execPath, [script], { detached: true, stdio: "ignore" })
+  cleanup.on("error", () => {})
+  cleanup.unref()
+}
 
 const given = process.argv.slice(2)
 const optionNames = new Set(["--short", "--gigabytes"])
@@ -22,4 +38,5 @@ if (command === undefined) {
   const pace = values.short ? "short" : paceOf(command, args)
   const gigabytes = values.gigabytes === undefined ? {} : { gigabytes: Number(values.gigabytes) }
   process.exitCode = await runHeavy(command, args, { pace, ...gigabytes })
+  await removeUnusedBuildsNowAndThen().catch(() => {})
 }
