@@ -1,0 +1,134 @@
+namespace screen_media
+
+/// A display or encoder switch starts a new assembly. Callers discard the old
+/// assembly together with its tile decoders so late callbacks cannot populate it.
+@derive(Copy, Eq) pub struct Layout {
+    pub width: u64, pub height: u64, pub stripe: u64, pub count: u8, pub encoder: Option<u32>
+}
+
+pub fn Frame.layout(f: Frame) -> Option<Layout> {
+    let width = f.width.to_u64()
+    let height = f.height.to_u64()
+    let stripe = f.tile_height.to_u64()
+    if width == 0 || height == 0 || stripe == 0 || width * height > 33554432 || f.count == 0 || f.count > 8 {
+        return .None
+    }
+    let count = std.num.min(f.count.to_u64(), (height + stripe - 1) / stripe).to_u8()
+    .Some(Layout { width, height, stripe, count, encoder: f.encoder })
+}
+
+pub fn Layout.rows(l: Layout, stream: u8) -> u64 {
+    if stream >= l.count { return 0 }
+    let start = stream.to_u64() * l.stripe
+    if stream + 1 == l.count { l.height - start } else { l.stripe }
+}
+
+struct Stripe { stream: u8, rgba: Vec<u8> }
+struct Group {
+    id: u32, mask: u8, waiting: u8
+    decoded: Vec<Stripe> = []
+}
+pub struct Assembly {
+    priv layout: Layout
+    priv pending: Vec<Group> = []
+    priv last: Option<u32> = .None
+    priv known: u8 = 0
+    priv pixels: Vec<u8> = []
+    priv pending_bytes: u64 = 0
+    pub missing: u64 = 0
+    pub released: u64 = 0
+}
+pub enum Outcome { Waiting, Picture, Stale, Invalid }
+
+pub fn Assembly.new(first: Frame) -> Option<Assembly> {
+    let layout = first.layout() ?? return .None
+    .Some(Assembly { layout })
+}
+
+priv fn before(a: u32, b: u32) -> bool { a != b && b.wrapping_sub(a) < 0x80000000 }
+priv fn Layout.mask(l: Layout) -> u8 { ((1u16 << l.count) - 1).to_u8() }
+
+/// Supply decoded strips in per-stream order. Another stream may be several
+/// updates ahead. A newer strip on this stream supersedes an absent older one.
+pub fn Assembly.receive(mut a: Assembly, f: Frame, stream: u8, move rgba: Vec<u8>) -> Outcome {
+    let l = a.layout
+    if f.layout() != .Some(l) || stream >= l.count || rgba.len() != l.width * l.rows(stream) * 4 { return .Invalid }
+    let bit = 1u8 << stream
+    let mask = f.tiles & l.mask()
+    if mask & bit == 0 { return .Invalid }
+    if a.last is .Some(id) && !before(id, f.update) { return .Stale }
+    let at = 0u64
+    while at < a.pending.len() && before(a.pending[at].id, f.update) { at += 1 }
+    if at < a.pending.len() && a.pending[at].id == f.update {
+        if a.pending[at].mask != mask { return .Invalid }
+        if a.pending[at].waiting & bit == 0 { return .Stale }
+    } else {
+        // A faster stream may have delivered the replacement before we even
+        // learned that this update was missing one of its strips.
+        let waiting = mask
+        for i in at..a.pending.len() {
+            for tile in a.pending[i].decoded {
+                let later = 1u8 << tile.stream
+                if later == bit { return .Stale }
+                if waiting & later != 0 { waiting ^= later }
+            }
+        }
+        for i in 0..l.count.to_u64() {
+            if (mask ^ waiting) & (1u8 << i.to_u8()) != 0 { a.missing += 1 }
+        }
+        a.pending.insert(at, Group { id: f.update, mask, waiting }) ?? return .Invalid
+    }
+    for i in 0..at {
+        if a.pending[i].waiting & bit != 0 {
+            a.pending[i].waiting ^= bit
+            a.missing += 1
+        }
+    }
+    a.pending[at].waiting ^= bit
+    a.pending_bytes += rgba.len()
+    a.pending[at].decoded.push(Stripe { stream, rgba: move rgba })
+    a.release()
+}
+
+pub fn Assembly.skipped(mut a: Assembly, stream: u8) -> Outcome {
+    if stream >= a.layout.count { return .Invalid }
+    let bit = 1u8 << stream
+    a.missing += 1
+    for i in 0..a.pending.len() {
+        if a.pending[i].waiting & bit != 0 {
+            a.pending[i].waiting ^= bit
+            break
+        }
+    }
+    a.release()
+}
+
+priv fn Assembly.release(mut a: Assembly) -> Outcome {
+    let changed = Outcome.Waiting
+    while a.pending.len() > 0 {
+        if a.pending[0].waiting != 0 && a.pending.len() <= 8 && a.pending_bytes <= 134217728 { break }
+        let group = a.pending.remove(0) ?? return .Invalid
+        for i in 0..a.layout.count.to_u64() {
+            if group.waiting & (1u8 << i.to_u8()) != 0 { a.missing += 1 }
+        }
+        let l = a.layout
+        if a.pixels.is_empty() { a.pixels.resize_u8(l.width * l.height * 4, 0) }
+        for tile in move group.decoded {
+            let at = tile.stream.to_u64() * l.stripe * l.width * 4
+            std.buf.copy_from_slice(mut a.pixels.items, at, tile.rgba, 0, tile.rgba.len())
+            a.known |= 1u8 << tile.stream
+            a.pending_bytes -= tile.rgba.len()
+        }
+        a.last = .Some(group.id)
+        if a.known == l.mask() {
+            a.released += 1
+            changed = .Picture
+        }
+    }
+    changed
+}
+
+pub fn Assembly.picture(a: Assembly) -> Option<Vec<u8>> {
+    if a.released == 0 { return .None }
+    .Some(a.pixels.clone())
+}
