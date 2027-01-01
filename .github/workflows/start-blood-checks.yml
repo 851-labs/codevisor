@@ -1,0 +1,47 @@
+name: Start Blood checks
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/10 * * * *"
+  push:
+    branches: [main]
+  workflow_run:
+    types: [completed]
+    workflows:
+      - Build
+      - Release alpha
+      - Blood preview
+      - Build the Blood app
+      - Check Blood client on Linux
+      - Check Blood client on Mac
+      - Check Blood client on Windows
+      - Check Blood server on Linux
+      - Check Blood server on Mac
+      - Check Blood server on Windows
+      - Check Blood updater
+      - Check client pictures
+      - Rehearse a server's change to Blood
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: start-blood-checks
+  cancel-in-progress: false
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - run: node scripts/blood-queue.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

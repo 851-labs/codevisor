@@ -1,33 +1,30 @@
 name: Check Blood server on Mac
+run-name: Check Blood server on Mac (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 10 * * *"
-  push:
-    branches: [main]
-    paths:
-      - apps/server-blood/native/*macos*
-      - apps/server-blood/native/machine_load.c
-      - apps/server-blood/shared/keychain*.blood
-      - apps/server-blood/companion/**
-      - apps/server-blood/hands/**
-      - apps/server-blood/vms/tart*.blood
-      - .github/workflows/check-server-blood-mac.yml
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: check-server-blood-mac-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: check-server-blood-mac-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   turn:
+    if: inputs.scope == 'all'
     uses: ./.github/workflows/_wait-for-macs.yml
   check:
     needs: turn
+    if: ${{ !failure() && !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:

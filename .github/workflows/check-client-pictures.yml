@@ -1,36 +1,30 @@
 name: Check client pictures
+run-name: Check client pictures (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - apps/client/**
-      - packages/blood/**
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - workspace.blood
-      - package.lock
-      - b
-      - b.cmd
-      - .gitattributes
-      - .github/actions/check-client-blood/**
-      - .github/actions/set-up-blood-linux/**
-      - .github/workflows/check-client-pictures.yml
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: check-client-pictures-${{ github.ref }}
-  cancel-in-progress: false
+  group: check-client-pictures-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   turn:
+    if: inputs.scope == 'all'
     uses: ./.github/workflows/_wait-for-macs.yml
   mac:
     needs: turn
+    if: ${{ !failure() && !cancelled() }}
     runs-on: xcode-27
     timeout-minutes: 45
     steps:

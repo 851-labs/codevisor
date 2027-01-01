@@ -1,47 +1,45 @@
 name: Check Blood server on Windows
+run-name: Check Blood server on Windows (${{ inputs.scope }})
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - apps/server-blood/**
-      - apps/server-conformance/runner/**
-      - apps/server-conformance/sandbox/**
-      - apps/server-conformance/app/serve.test.ts
-      - apps/server-conformance/app/windows-logs.test.ts
-      - packages/blood/relay_wire/**
-      - packages/blood/relay_channel/**
-      - workspace.blood
-      - package.lock
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - .github/workflows/check-server-blood-windows.yml
-  pull_request:
-    paths:
-      - apps/server-blood/dev.mjs
-      - apps/server-blood/**/package.blood
-      - apps/server-blood/native/**
-      - apps/server-blood/release/**
-      - apps/server-blood/updates/**
-      - packages/blood/relay_wire/**
-      - packages/blood/relay_channel/**
-      - workspace.blood
-      - package.lock
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - .github/workflows/check-server-blood-windows.yml
+    inputs:
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: check-server-blood-windows-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: check-server-blood-windows-${{ github.ref }}-${{ inputs.scope }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      differs: ${{ steps.plan.outputs.differs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - id: since
+        uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-server-blood-windows.yml
+      - id: plan
+        run: scripts/blood-checks.sh server-differs windows
+        env:
+          BASE_COMMIT: ${{ steps.since.outputs.base }}
   check:
+    needs: plan
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -52,21 +50,27 @@ jobs:
         with:
           node-version-file: .node-version
       - run: node apps/server-blood/dev.mjs check .
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - if: needs.plan.outputs.differs == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun x tsc -b apps/server/tsconfig.json
-      - name: Build the Windows server, runner and database desk
+      - if: needs.plan.outputs.differs == 'true'
+        run: bun install --frozen-lockfile --ignore-scripts
+      - if: needs.plan.outputs.differs == 'true'
+        run: bun x tsc -b apps/server/tsconfig.json
+      - if: needs.plan.outputs.differs == 'true'
+        name: Build the Windows server, runner and database desk
         shell: cmd
         run: |
           for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk codevisor-server
-      - name: Rehearse the Windows update from TypeScript to Blood
+      - if: needs.plan.outputs.differs == 'true'
+        name: Rehearse the Windows update from TypeScript to Blood
         run: node --test apps/server-blood/windows/update.test.mjs
-      - name: Check script isolation and the Blood executor
+      - if: needs.plan.outputs.differs == 'true'
+        name: Check script isolation and the Blood executor
         env:
           HOME: ${{ runner.temp }}\sandbox-home
           USERPROFILE: ${{ runner.temp }}\sandbox-home
@@ -75,13 +79,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA
           node apps/server-conformance/run.mjs sandbox confinement.test.ts code-executor.test.ts
-      - name: Exercise a terminal and restart the runner
+      - if: needs.plan.outputs.differs == 'true'
+        name: Exercise a terminal and restart the runner
         run: node apps/server-conformance/run.mjs runner windows
-      - name: Compare Codex chats with the TypeScript runner
+      - if: needs.plan.outputs.differs == 'true'
+        name: Compare Codex chats with the TypeScript runner
         run: |
           node scripts/build-windows-helpers.mjs
           node apps/server-conformance/run.mjs runner codex-chats codex-questions codex-work
-      - name: Compare local Git operations with the TypeScript runner
+      - if: needs.plan.outputs.differs == 'true'
+        name: Compare local Git operations with the TypeScript runner
         env:
           GIT_ALLOW_PROTOCOL: file
           GIT_CONFIG_NOSYSTEM: "1"
@@ -91,11 +98,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:HOME
           node apps/server-conformance/run.mjs runner mirrors repositories worktrees
-      - name: Serve, stop and restart on Windows
+      - if: needs.plan.outputs.differs == 'true'
+        name: Serve, stop and restart on Windows
         run: node apps/server-conformance/run.mjs app serve.test.ts windows-logs.test.ts -t "starts from an empty|keeps its identity|refuses a second|moves to the next|leaves with its app|connects the Windows|verifies the Windows|follows Windows logs|exits when another|answers health and shows|explains wrong flags"
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
-    needs: [check]
+    needs: [plan, check]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

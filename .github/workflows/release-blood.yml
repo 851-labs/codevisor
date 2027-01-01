@@ -1,18 +1,7 @@
 name: Blood preview
+run-name: Blood preview (${{ inputs.scope }})
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/release-blood.yml
-      - .node-version
-      - LICENSE
-      - scripts/release/codesign-with-timestamp-retry.sh
-      - apps/blood/**
-      - packages/devtools/src/blood-release.ts
-      - scripts/blood.lock.json
-      - packages/swift/CodeHighlighter/**
-      - packages/swift/CodevisorTheming/Sources/CodevisorTheming/Resources/Themes/**
   workflow_dispatch:
     inputs:
       publish:
@@ -20,14 +9,19 @@ on:
         type: boolean
         required: true
         default: false
+      scope:
+        description: What it covers. The queue starts the other two on main.
+        type: choice
+        options: [all, merges, daily]
+        default: all
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: blood-preview-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: release-blood-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.publish }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   GIT_CONFIG_COUNT: "1"
@@ -36,12 +30,12 @@ env:
 
 jobs:
   turn:
-    if: github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main'
+    if: inputs.scope == 'all' && github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/_wait-for-macs.yml
 
   mac:
     needs: turn
-    if: github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main'
+    if: ${{ !failure() && !cancelled() && github.repository == '851-labs/codevisor' && github.ref == 'refs/heads/main' }}
     runs-on: macos-26
     timeout-minutes: 45
     outputs:

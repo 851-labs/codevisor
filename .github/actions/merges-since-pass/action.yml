@@ -1,8 +1,8 @@
 name: Merges since the last pass
 description: >-
   Finds the last commit of main that passed a check, and lists the merges since
-  then that the check is about. A nightly run has no such commit and looks at
-  everything. On a branch it is where the branch left main. Needs a checkout
+  then that the check is about. A run that covers everything has no such commit,
+  and lists the merges since the last daily one that passed. On a branch it is where the branch left main. Needs a checkout
   with the whole history.
 inputs:
   workflow:
@@ -21,3 +21,4 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         WORKFLOW: ${{ inputs.workflow }}
+        SCOPE: ${{ github.event.inputs.scope }}

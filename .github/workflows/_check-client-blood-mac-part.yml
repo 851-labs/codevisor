@@ -12,6 +12,10 @@ on:
       runner:
         type: string
         required: true
+      waits:
+        description: Whether it waits for a Mac itself, as the queue didn't start it
+        type: boolean
+        required: true
       tests:
         type: string
         required: true
@@ -25,9 +29,11 @@ permissions:
 
 jobs:
   turn:
+    if: inputs.waits
     uses: ./.github/workflows/_wait-for-macs.yml
   mac:
     needs: turn
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     env:
