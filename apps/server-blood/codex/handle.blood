@@ -28,15 +28,9 @@ pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool ne
 }
 
 pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    if !server.harness.is_one_of(id, ["model", "effort", "speed"]) { fail server.harness.failed("Unknown config option: $id") }
+    let .Some(choice) = Choice.setting(id, value) else { fail server.harness.failed("Unknown config option: $id") }
     session.change { mut state =>
-        if id == "model" {
-            state.choices.change(.Pick { model: value.clone() })
-        } else if id == "effort" {
-            state.choices.change(.Effort { value: value.clone() })
-        } else {
-            state.choices.change(.Speed { value: if value == "fast" { .Fast } else { .Standard } })
-        }
+        state.choices.change(choice)
         let options = state.choices.options()
         state.emitter.update(server.values.object().with_text("configId", id).with("configOptions", options.clone()).with_text("value", value))
         options

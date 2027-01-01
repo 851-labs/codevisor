@@ -3,7 +3,6 @@ namespace server.managed
 pub struct Loading { pub resumes: bool = false, pub clears_goal: bool = false }
 
 priv const OTHER_RUNNER: str = "This chat moved to a different runner"
-priv const CODEX_SETTINGS: [str; 3] = ["model", "effort", "speed"]
 priv const FIRST_RESUME_MS: i64 = 1000
 priv const LONGEST_RESUME_MS: i64 = 30000
 
@@ -82,11 +81,6 @@ priv fn interrupted_turn(binding: server.values.Value) -> server.values.Value {
 }
 
 pub fn restore_settings(app: server.app.App, binding: server.values.Value, agent: str, clears_goal: bool) needs { server.app.AppHost } fails { Trouble } {
-    if binding.is_text("harnessId", CODEX) {
-        for setting in CODEX_SETTINGS {
-            if binding.record("configSelections").filled(setting) is .Some(value) { let _ = ask_agent(app, "setConfigOption", agent, server.values.object().with_text("configId", setting).with_text("value", value))? }
-        }
-    }
     if binding.filled("modeId") is .Some(mode) { let _ = ask_agent(app, "setMode", agent, server.values.object().with_text("modeId", mode))? }
     let goal = binding.record("goal")
     if clears_goal || goal.filled("status") is .None || goal.is_text("status", "complete") { return }

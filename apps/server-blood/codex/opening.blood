@@ -66,7 +66,7 @@ priv fn Session.prepare(session: Session, steps: server.harness.Steps, opening: 
     }
 
     steps.enter("model/list")
-    let listed = try session.list_models()
+    let listed = try session.list_models(opening.options.selections)
     if listed is .Err(failure) && steps.is_tracked() { fail failure.clone() }
     steps.enter("skills/list")
     session.refresh_skills(false)
@@ -90,11 +90,12 @@ priv fn Session.open_thread(session: Session, opening: server.harness.Opening, c
     }
 }
 
-priv fn Session.list_models(session: Session) fails { server.harness.Failure } {
+priv fn Session.list_models(session: Session, saved: Option<server.values.Value>) fails { server.harness.Failure } {
     let models = models_from(session.request("model/list", server.values.object())?)
     if models.len() == 0 { fail server.harness.failed("Codex model/list returned no visible models") }
     session.change { mut state =>
         state.choices.change(.Listed { models: models.clone() })
+        if saved is .Some(selections) { state.choices.restore(selections) }
     }
 }
 
