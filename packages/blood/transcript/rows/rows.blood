@@ -1,7 +1,9 @@
 /// The rows of a conversation, and what a person opened, wrapped or selected in them.
 namespace transcript
 
+@derive(Copy, Eq, Show) pub enum HistoryHeader { Loading, Reserved }
 @derive(Copy, Eq, Show) pub enum RowKind {
+    History(HistoryHeader)
     Prompt, Reply, Work, Actions
     /// The line that says the agent is working.
     Status
@@ -70,6 +72,7 @@ pub fn Row.reply(markdown: str) -> Row { Row { shape: .Reply, text: markdown.clo
 /// The buttons under a reply. `copies` is what they copy and read aloud.
 pub fn Row.actions(copies: str) -> Row { Row { shape: .Actions, text: copies.clone() } }
 /// What goes on now, such as "Thinking…". A spinner turns beside it, so take it away when that is over.
+pub fn Row.history(header: HistoryHeader) -> Row { Row { shape: .History(header) } }
 pub fn Row.status(words: str) -> Row { Row { shape: .Status, text: words.clone() } }
 /// A line under the turn that has nothing to say for now. It keeps its room, so that nothing moves when it comes back.
 pub fn Row.hidden(move row: Row) -> Row {
@@ -98,12 +101,12 @@ fn Row.parse_doc(row: Row, assets: kit.markdown.Assets) -> kit.markdown.Doc {
         .Note => kit.markdown.Doc.status_note(row.text)
         .Code => kit.markdown.Doc.code_file(row.title, row.text)
         // Work brings the document it was made with.
-        .Work | .Actions | .Status | .Generation(_) | .Card => kit.markdown.Doc {}
+        .History(_) | .Work | .Actions | .Status | .Generation(_) | .Card => kit.markdown.Doc {}
     }
 }
 /// Whether a selection takes the row's words, and Copy puts them on the clipboard.
 fn RowKind.is_text(s: RowKind) -> bool {
-    match s { .Prompt | .Reply | .Work | .Note | .Code => true, .Actions | .Status | .Generation(_) | .Card => false }
+    match s { .Prompt | .Reply | .Work | .Note | .Code => true, .History(_) | .Actions | .Status | .Generation(_) | .Card => false }
 }
 fn Row.prepare(mut row: Row, assets: kit.markdown.Assets) {
     if row.doc is .None { row.doc = .Some(row.parse_doc(assets)) }
@@ -118,6 +121,7 @@ fn Row.estimate_height(row: Row) -> f32 {
         .Work => 38.0
         .Actions => 33.0
         .Generation(_) => IMAGE_ACTIVITY_HEIGHT + 15.0
+        .History(_) => HISTORY_HEIGHT
         .Status => 43.0
         .Note => 38.0
         .Code => 77.0 + std.text.count(row.text, "\n").to_f32() * kit.markdown.CODE_LINE_HEIGHT

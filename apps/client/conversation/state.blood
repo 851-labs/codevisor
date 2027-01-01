@@ -18,6 +18,7 @@ pub struct State {
     priv browser: Browser = .Idle
     priv chat: client.workspaces.ChatId
     priv stage: Stage = .Closed
+    priv connection: ConnectionNotice = .Hidden
     priv known: client.chats.Chat = client.chats.Chat {}
     priv earlier: Earlier = .Resting
     priv transcript: transcript.State = transcript.State.new()
@@ -42,6 +43,8 @@ pub struct State {
     Resting
     /// They come, or the machine is away. Then they are asked for when the person gets there again.
     Asked { height: f32 }
+    /// Keep the space above the first message until this presentation is replaced.
+    Complete
 }
 enum Ask {
     Send {
@@ -54,7 +57,7 @@ enum Ask {
 pub enum Msg {
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
-    ShowTool(str)
+    ShowTool(str), RevealConnection(u64)
     Questions(client.questions.Msg), CardInput(u64, client.questions.Msg)
     AddToChat
     Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)

@@ -39,13 +39,21 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     v.stack("chat", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
         if s.draw_notice(p, mut v) { return }
         s.watch_first(mut v)
+        let recovery = s.connection_position(column, p, mut v)
+        let extra = if recovery is .Above { 36.0 } else { 0.0 }
         let scroller: Option<transcript.Thumb> = .None
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
             scroller = s.transcript.draw_under_bars(
-                p, mut v, size.w, size.h, h + above + COMPOSER_BOTTOM + GAP, 0.0, kit.video.Player.new(), .Quote
+                p, mut v, size.w, size.h, h + above + extra + COMPOSER_BOTTOM + GAP, 0.0
+                kit.video.Player.new(), .Quote
             )
         }
-        draw_fade(y - above, size, p, mut v)
+        draw_fade(y - above - extra, size, p, mut v)
+        match recovery {
+            .Hidden => {}
+            .Above => s.draw_connection(x, y - above, column, p, mut v)
+            .Beside(dx) => s.draw_connection(x + dx, y - above_questions, column - dx, p, mut v)
+        }
         s.draw_browser(x, y, column, p, mut v)
         s.draw_original(x, y, column, p, mut v)
         if s.known.gate is .Some(gate) {
@@ -103,6 +111,11 @@ priv fn State.watch_first(s: State, mut v: ui.View<Msg>) {
 /// What stands in place of the chat while there is none. Whether it did.
 priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
     if !s.known.items.is_empty() || !s.known.waiting.is_empty() { return false }
+    if s.connection is .Offline {
+        let offline = kit.EmptyState { symbol: client.icons.Icon.Disconnected.symbol(), title: "Machine offline" }
+        kit.empty_state(mut v, "offline", offline, p, .None, .None)
+        return true
+    }
     match s.stage {
         .Failed { reason } => {
             let page = kit.EmptyState {
@@ -157,6 +170,7 @@ pub fn State.read_only(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
     v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
         s.transcript.draw(p, mut v, size.w, size.h)
     }
+    s.draw_connection(kit.SPACE_L, size.h, size.w - 2.0 * kit.SPACE_L, p, mut v)
 }
 
 /// Keep a refused upload with the field, separate from whatever is being typed now.

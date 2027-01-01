@@ -19,6 +19,7 @@ struct Followed {
     chat: client.workspaces.ChatId
     /// There once its server has answered.
     record: Option<Record> = .None
+    connection: client.chats.Connection = .Current
     outgoing: Vec<Outgoing> = []
     /// Whether a task sends what is unsent.
     is_sending: bool = false

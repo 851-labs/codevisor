@@ -23,9 +23,15 @@ pub service Chats {
 /// Oldest change first.
 @derive(Eq) pub struct ChatEvent {
     pub chat: client.workspaces.ChatId, pub changes: Vec<Change>
+    /// An update to the socket can arrive alongside new words, or on its own.
+    pub connection: Option<Connection> = .None
     /// Public messages travel on the session socket alongside the full transcript.
     pub published: Vec<api.BotMessage> = []
 }
+/// Socket progress is independent of the last readable page.
+@derive(Copy, Eq, Show) pub enum Recovery { Reconnecting, Syncing }
+@derive(Copy, Eq, Show) pub enum Connection { Current, Offline, Recovering(Recovery) }
+
 @derive(Eq, Show) pub enum Change {
     Request(Option<Request>), Goal(Option<Goal>), Gate(Option<Gate>)
     /// All that it has, in place of what was known.

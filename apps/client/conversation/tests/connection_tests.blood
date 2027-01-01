@@ -1,0 +1,32 @@
+namespace client.conversation
+
+priv fn report(mut d: kit.testing.TestWindow<Page, Msg>, state: client.chats.Connection) {
+    let chat = d.page.state.chat.clone()
+    d.send_msg(.Event(client.chats.ChatEvent { chat, changes: [], connection: .Some(state) }))
+}
+
+test "a short break stays quiet and a long break keeps the conversation visible through catch-up" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let rows = d.page.state.transcript.row_texts()
+        report(mut d, .Recovering(.Reconnecting))
+        d.advance_ms(250)
+        assert !d.shows("Reconnecting…")
+        report(mut d, .Current)
+        d.advance_ms(100)
+        report(mut d, .Recovering(.Reconnecting))
+        d.advance_ms(250)
+        assert !d.shows("Reconnecting…")
+        d.advance_ms(300)
+        assert d.shows("Reconnecting…")
+        report(mut d, .Recovering(.Syncing))
+        assert d.shows("Syncing…")
+        report(mut d, .Current)
+        assert !d.shows("Syncing…")
+        report(mut d, .Offline)
+        assert d.shows("Machine offline")
+        assert d.page.state.transcript.row_texts() == rows
+        report(mut d, .Current)
+        assert !d.shows("Machine offline")
+    }
+}
