@@ -99,3 +99,11 @@ test "a workspace shows the most urgent of its chats" {
     w.tabs = [Tab { id: TabId { text: "t" }, title: "t", content: .Terminal }]
     assert w.attention() == Attention.None
 }
+
+pub enum FilingRequest { Sections, Put(Vec<api.SyncEntry>) }
+pub struct FilingEvent { pub id: core.RequestId, pub result: Result<api.SyncDocument, api.Failure> }
+pub service Filing {
+    fn stamp() -> (str, i64)
+    fn ask(machine: MachineId, request: FilingRequest) -> core.RequestId
+    fn take_events() -> Vec<FilingEvent>
+}

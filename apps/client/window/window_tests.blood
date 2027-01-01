@@ -233,6 +233,8 @@ test "what the machines say shows at once, and a workspace that is gone closes" 
     let left = [w.clone() for w in d.page.state.known.workspaces if w.machine == laptop]
     left.retain { w => w.title != "Chart token spend per model" }
     provide { client.samples.Everything } {
+        // Finish the initial section read before observing the machine change.
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         client.samples.SampleWorld.say(.Workspaces { machine: laptop, workspaces: move left })
         for m in move d.page.state.take_news() { d.send_msg(m) }
         assert d.page.state.take_news().is_empty()
@@ -548,4 +550,27 @@ test "a working chat is stopped only after confirmation and the checkbox is reme
     press(mut d, .Close)
     d.answer_alert("Close", true)
     assert tabs(d).len() == 1 && !d.page.state.chosen.preferences.is_on(.AskBeforeClosing)
+}
+
+test "a pinned workspace moves to a named section and keeps its open page when folded" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace_by_id(mut d)
+        deliver_bots(mut d)
+        d.send_msg(.Sidebar(.Arrange(.Pin(client.samples.WITH_TABS.clone()))))
+        deliver_bots(mut d)
+        assert d.shows("Pinned")
+        d.send_msg(.Sidebar(.Arrange(.New(.Some(client.samples.WITH_TABS.clone())))))
+        d.send_msg(.Sidebar(.Arrange(.Name("Today"))))
+        d.click("Create Section")
+        deliver_bots(mut d)
+        assert d.shows("Today") && !d.shows("Pinned")
+        d.click("Today")
+        rest(mut d)
+        assert !d.shows("Add skin tones to the picker, unread")
+        assert d.page.state.title() == "Add skin tones to the picker"
+        d.click("Today")
+        rest(mut d)
+        assert d.shows("Add skin tones to the picker, unread")
+    }
 }

@@ -11,7 +11,7 @@ pub enum Msg {
     Talk(str, client.bot_pages.Msg)
     Project(client.bot_projects.Msg)
     Shift(str, bool), Ordered(core.RequestId)
-    Arrange(Arrange), For(str, Action)
+    Arrange(client.filing.Arrange), For(str, Action)
     Editor(Edit), Sent(Purpose, core.RequestId)
     List(kit.navigation.Msg)
     Asked(client.workspaces.MachineId, core.RequestId)
@@ -25,7 +25,7 @@ pub struct State {
     priv homes: Map<str, client.workspaces.BotSession> = Map.new<str, client.workspaces.BotSession>()
     priv projects: client.bot_projects.State = .Closed
     priv pages: client.bot_pages.Pages = client.bot_pages.Pages.new()
-    priv groups: Groups = Groups {}
+    priv groups: client.filing.Groups = client.filing.Groups.new()
     priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
@@ -50,7 +50,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Ve
     }
     if s.placement.ask() is .Some(id) { out.push(.Ordered(id)) }
     if move s.projects.ask() is .Some(m) { out.push(.Project(move m)) }
-    if !s.directories.is_empty() { if move s.groups.ask(known) is .Some(m) { out.push(move m) } }
+    if !s.directories.is_empty() { if move ask_groups(s.groups, known) is .Some(m) { out.push(move m) } }
     for d in s.directories {
         if d.load is .Needed && known.machine(d.machine) is .Some(m) && m.reach is .Online {
             out.push(.Asked(d.machine.clone(), client.workspaces.Bots.ask(d.machine, .List)))

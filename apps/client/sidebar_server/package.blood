@@ -1,0 +1,10 @@
+/// Adapter: workspace filing on a machine.
+Package {
+    name: "client.sidebar_server"
+    caps: [.Clock, .Random, .Scheduler]
+    deps: [
+        Dep { name: "client.filing_stamp", caps: [.Clock, .Random] }
+        Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+}

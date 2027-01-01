@@ -1,0 +1,23 @@
+namespace client.filing
+
+test "moving an empty section keeps its name and members and rolls back on refusal" {
+    let g = Groups { sync: .Ready }
+    for i in [1u64, 2] {
+        let id = core.RequestId.new(i)
+        g.on(.New(.None))
+        g.on(.Name("List $i"))
+        g.on(.Confirm)
+        g.on(.Stamp("00000000-0000-4000-8000-10000000000$i", 10))
+        let .Pending(changes) = g.sync else { return assert false }
+        let doc = api.SyncDocument { namespace_: "workspace-sections", entries: g.entries.clone() }
+        doc.entries.append_move(changes.clone())
+        g.on(.Sent(id))
+        g.answer(id, .Ok(move doc))
+    }
+    g.on(.Before(g.names[1].1.clone(), .Some(g.names[0].1.clone())))
+    g.on(.Stamp("stamp", 13))
+    assert g.names[0].2 == "List 2"
+    g.on(.Sent(core.RequestId.new(3)))
+    g.answer(core.RequestId.new(3), .Err(.Refused { status: 409, message: "Try again" }))
+    assert g.names[0].2 == "List 1" && g.sync is .Refused("Try again")
+}
