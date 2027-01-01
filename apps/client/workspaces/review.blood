@@ -1,7 +1,7 @@
 /// The two sides of a patch share context. A replacement can have different lengths on each side.
 namespace client.workspaces
 
-@derive(Copy) pub enum PaneBar { Pane, Window }
+@derive(Copy) pub enum PaneBar { Pane, Window(f32) }
 @derive(Copy, Eq, std.Variants) pub enum Compare { Branch, Uncommitted, Staged, Unstaged, LastTurn }
 pub struct Hunk {
     pub old: u64

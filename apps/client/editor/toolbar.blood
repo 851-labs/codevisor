@@ -27,13 +27,18 @@ fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
         menu.item(if s.panel is .Preview(_) { "Show Editor" } else { "Show Preview" }, .TogglePreview)
     }
     menu.line()
-    if s.sync is .Conflict(_) | .Inspecting(_, _) {
+    if s.sync is .Conflict(doc) | .Inspecting(doc, _) {
         menu.item(if s.sync is .Conflict(_) { "View Machine Version" } else { "View My Edits" }, .Inspect)
+        if doc.writable { menu.item("Keep My Edits", .Keep) }
+        menu.item("Use Machine Version", .Adopt)
+    } else {
+        menu.item("Find…", .ShowFind)
+        menu.item("Go to Line…", .Jump)
+        menu.line()
+        if s.sync is .Current | .Draft | .Failed(_) | .Offline | .ReadOnly {
+            menu.item("Reload from Machine", .Reload)
+        }
     }
-    menu.item("Find…", .ShowFind)
-    menu.item("Go to Line…", .Jump)
-    menu.line()
-    menu.item("Reload from Machine", .Reload)
     menu.line()
     menu.item("New Tab", .NewTab)
     cmds.pop_up(move menu)

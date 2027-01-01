@@ -82,7 +82,7 @@ priv fn State.save(mut s: State) {
 priv fn State.changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.epoch += 1
     if s.sync is .Saving(_) { s.sync = .Saving(s.history.version()) }
-    if s.sync is .Failed(_) | .Offline && !s.history.is_changed() { s.sync = .Current }
+    if s.sync is .Offline && !s.history.is_changed() { s.sync = .Current }
     if s.sync is .Current | .Draft {
         s.sync = if s.history.is_changed() { .Draft } else { .Current }
         if s.sync is .Draft { cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
@@ -123,14 +123,14 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Actions => s.menu(mut cmds)
         .Inspect => if s.sync is .Conflict(_) | .Inspecting(_, _) {
             s.panel = .Closed
-            let previous = std.mem.replace(mut s.sync, .Current)
-            s.sync = match move previous {
-                .Conflict(doc) => {
-                    let page = kit.markdown.State.code(doc.content, doc.language)
-                    .Inspecting(move doc, move page)
-                }
-                .Inspecting(doc, _) => { cmds.focus(s.source); .Conflict(move doc) }
-                other => move other
+            if s.sync is .Conflict(_) {
+                let .Conflict(doc) = std.mem.replace(mut s.sync, .Current) else { return }
+                let page = kit.markdown.State.code(doc.content, doc.language)
+                s.sync = .Inspecting(move doc, move page)
+            } else {
+                let .Inspecting(doc, _) = std.mem.replace(mut s.sync, .Current) else { return }
+                cmds.focus(s.source)
+                s.sync = .Conflict(move doc)
             }
             return
         }
