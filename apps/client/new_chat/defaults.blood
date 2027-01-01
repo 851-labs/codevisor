@@ -8,11 +8,13 @@ struct Choice {
 enum Save {
     Changed(Location, Location)
     Saving(core.RequestId, Location, Location)
+    Reverting(core.RequestId, Location, Location)
     Saved(Location)
     Refused(Location, str)
 }
 fn Save.location(save: Save) -> Location {
     match save {
+        .Reverting(_, before, _) => before
         .Changed(_, to) | .Saving(_, _, to) | .Saved(to) | .Refused(to, _) => to
     }
 }
@@ -25,11 +27,13 @@ fn State.pick(mut s: State, to: Location) {
     let .Project { id, location } = s.target else { return }
     if location == to { return }
     if s.choice(id) is .Some(i) {
-        let old = match s.choices[i].save {
-            .Changed(before, _) | .Saving(_, before, _) => before
-            .Saved(previous) | .Refused(previous, _) => previous
+        // A second click can undo an outstanding write. Wait for its result before sending the reversal.
+        s.choices[i].save = match s.choices[i].save {
+            .Changed(before, _) => .Saved(before)
+            .Saving(request, before, sent) => .Reverting(request, before, sent)
+            .Reverting(request, before, sent) => .Saving(request, before, sent)
+            .Saved(previous) | .Refused(previous, _) => .Changed(previous, to)
         }
-        s.choices[i].save = .Changed(old, to)
     } else {
         s.choices.push(Choice { machine: machine.clone(), project: id.clone(), save: .Changed(location, to) })
     }
@@ -47,6 +51,10 @@ pub fn State.save(s: State) -> Option<Msg> needs { client.projects.Projects } {
 }
 fn State.saved(mut s: State, id: core.RequestId, result: Result<(), api.Failure>) {
     for i in 0..s.choices.len() {
+        if s.choices[i].save is .Reverting(request, before, sent) && request == id {
+            s.choices[i].save = if result is .Ok(_) { .Changed(sent, before) } else { .Saved(before) }
+            return
+        }
         let .Saving(request, old, to) = s.choices[i].save else { continue }
         if request != id { continue }
         if result is .Err(why) {

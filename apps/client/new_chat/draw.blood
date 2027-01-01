@@ -4,15 +4,21 @@ fn State.machine_menu(s: State, known: client.workspaces.Snapshot) -> kit.ComboM
     let selected = if s.host(known) is .Some(m) { m.id.text.clone() } else { "" }
     let menu = kit.ComboMenu { selected, options: [kit.ComboOption {
         id: m.id.text.clone(), title: m.name.clone(), symbol: client.icons.for_machine(m.kind).symbol()
-        detail: if m.reach is .Online { "" } else { "Offline" }
+        detail: match m.reach {
+            .Online => "", .Connecting => "Connecting…", .CatchingUp => "Updating…", .Offline { .. } => "Offline"
+        }
     } for m in known.machines] }
     s.add_profiles(mut menu)
     menu
 }
-fn State.project_menu(s: State) -> kit.ComboMenu {
-    let menu = kit.ComboMenu { options: [kit.ComboOption { id: "", title: "No project" }] }
+fn State.project_menu(s: State, full: bool) -> kit.ComboMenu {
+    let menu = kit.ComboMenu { options: [kit.ComboOption {
+        id: "", title: "No project", symbol: client.icons.Icon.Project.symbol()
+    }] }
     if s.catalog is .Ready(all) {
         for one in all {
+            let selected = s.target is .Project { id, .. } && id == one.id
+            if !full && !selected { continue }
             menu.options.push(kit.ComboOption {
                 id: one.id.clone(), title: one.name.clone(), symbol: client.icons.Icon.Project.symbol()
             })
@@ -39,12 +45,12 @@ fn State.location_menu(s: State) -> kit.ComboMenu {
 pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if !(s.progress is .Editing) { s.status(size, p, mut v); return }
     let w = std.num.min(720.0, std.num.max(120.0, size.w - 32.0))
-    let top = std.num.max(0.0, (size.h - 164.0) * 0.4)
+    let top = std.num.max(0.0, (size.h - 170.0) * 0.4)
     v.col("draft", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v =>
         let block = ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }
         v.col("card", block) { mut v =>
             let title = ui.Style {
-                font: p.centered(.Title, ui.FACE_SEMIBOLD), color: .Some(p.label), pad: ui.Insets { bottom: 14.0 }
+                font: p.centered(.LargeTitle, ui.FACE_SEMIBOLD), color: .Some(p.label), pad: ui.Insets { bottom: 14.0 }
             }
             v.col("heading", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
                 v.text("title", "What should we build?", v.style(title))
@@ -53,7 +59,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
             let layout = client.composer.Layout.new(s.composer, w, p, mut v)
             let rect = layout.text_rect(layout.height())
             let at = transcript.TypedPosition {
-                x: rect.x, y: top + p.line_height(.Title) + 22.0 + rect.y, width: rect.w
+                x: rect.x, y: top + p.line_height(.LargeTitle) + 22.0 + rect.y, width: rect.w
                 line_height: layout.line_height(), scroll_offset: layout.offset(s.composer), visible_height: rect.h
             }
             if s.typed != .Some(at) { v.tell(.Typed(at)) }
@@ -76,21 +82,26 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
 priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let tree = s.place is .Host && s.project() is .Some(one)
         && one.locations.any({ l => l.is_git_repository ?? false })
-    let host = known.machines.len() > 1 || (s.profiles is .Ready(all) && !all.is_empty())
+    let missing = s.machine is .Some(id) && known.machine(id) is .None
+    let host = known.machines.len() > 1 || missing || (s.profiles is .Ready(all) && !all.is_empty())
     let width = if host && tree { (w - 20.0) / 3.0 } else { (w - 16.0) / 2.0 }
     let b = kit.ComboButton { label: "Machine", is_borderless: true, w: if width < 140.0 { width } else { 0.0 } }
-    v.glass_box("options", p.glass(17.0), ui.Box { w: .Hug, h: .Fixed(34.0) }) { mut v =>
-        let pad = ui.Insets { left: 6.0, right: 6.0, top: 4.0, bottom: 4.0 }
-        v.row("choices", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 4.0, pad }) { mut v =>
+    v.glass_box("options", p.glass(15.0), ui.Box { w: .Hug, h: .Fixed(30.0) }) { mut v =>
+        let pad = ui.Insets { top: 2.0, bottom: 2.0 }
+        v.row("choices", ui.Box { w: .Hug, h: .Fill, align: .Center, pad }) { mut v =>
             if host {
                 shortcut(mut v, '1', "machine", { move m => .Machine(move m) })
                 kit.combo_button(mut v, "machine", s.machines, s.machine_menu(known), b, p) { move m => .Machine(move m) }
             }
             if s.catalog is .Ready(_) {
+                if host { split(mut v, "after machine", p) }
                 shortcut(mut v, '2', "project", { move m => .Project(move m) })
                 let project = kit.ComboButton { label: "Project", ..b.clone() }
-                kit.combo_button(mut v, "project", s.projects, s.project_menu(), project, p) { move m => .Project(move m) }
+                kit.combo_button(mut v, "project", s.projects, s.project_menu(false), project, p) { move m =>
+                    .Project(move m)
+                }
                 if tree {
+                    split(mut v, "after project", p)
                     shortcut(mut v, '3', "location", { move m => .Location(move m) })
                     let location = kit.ComboButton { label: "Run location", ..b }
                     kit.combo_button(mut v, "location", s.locations, s.location_menu(), location, p) { move m =>
@@ -100,23 +111,40 @@ priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: ki
             } else if s.catalog is .Failed(_) {
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Reload)
             } else {
-                v.text("loading", "Loading projects…", v.style(ui.Style { color: .Some(p.secondary) }))
+                let status = if s.host(known) is .Some(m) {
+                    match m.reach {
+                        .Online => "Loading projects…", .Connecting => "Connecting…"
+                        .CatchingUp => "Updating projects…", .Offline { .. } => "Machine offline"
+                    }
+                } else if missing { "Choose another machine" } else { "Connecting…" }
+                v.text("loading", status, v.style(ui.Style { color: .Some(p.secondary) }))
             }
         }
     }
-    if s.catalog is .Failed(reason) { note(mut v, reason, p) }
+    if s.host(known) is .Some(m) && m.reach is .Offline { reason } { note(mut v, reason, p) }
+    else if s.catalog is .Failed(reason) { note(mut v, reason, p) }
 }
 priv fn shortcut(mut v: ui.View<Msg>, key: u32, name: str, send: (move kit.ComboMsg) -> Msg) {
     let toggle = kit.PopoverMsg.Toggle(kit.anchor(v, name))
     v.key(.Char(key), ui.Mods { opt: true }, send(.Popover { to: toggle, list: ui.Id.none() }))
 }
 pub fn State.menus(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
-    let machine = kit.ComboMenuStyle { prompt: "Search machines" }
-    kit.combo_menu(mut v, "machines", s.machines, s.machine_menu(known), machine, p) { move m => .Machine(move m) }
-    let project = kit.ComboMenuStyle { prompt: "Search projects" }
-    kit.combo_menu(mut v, "projects", s.projects, s.project_menu(), project, p) { move m => .Project(move m) }
-    let location = kit.ComboMenuStyle { prompt: "Search run locations" }
-    kit.combo_menu(mut v, "locations", s.locations, s.location_menu(), location, p) { move m => .Location(move m) }
+    if s.machines.is_open() {
+        let o = kit.ComboMenuStyle { prompt: "Search machines" }
+        kit.combo_menu(mut v, "machines", s.machines, s.machine_menu(known), o, p) { move m => .Machine(move m) }
+    }
+    if s.projects.is_open() {
+        let o = kit.ComboMenuStyle { prompt: "Search projects" }
+        kit.combo_menu(mut v, "projects", s.projects, s.project_menu(true), o, p) { move m => .Project(move m) }
+    }
+    if s.locations.is_open() {
+        let o = kit.ComboMenuStyle { prompt: "Search run locations" }
+        kit.combo_menu(mut v, "locations", s.locations, s.location_menu(), o, p) { move m => .Location(move m) }
+    }
+}
+priv fn split(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
+    v.decorative()
 }
 priv fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
     v.text("notice", text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
