@@ -3,12 +3,12 @@ namespace client.bots
 priv fn State.dock_key(
     s: State, machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId
 ) -> Option<str> {
-    let key = s.selected.clone() ?? return .None
+    let key = s.selected ?? return .None
     let (i, j) = s.index.lookup(key) ?? return .None
     let d = s.directories[i]
     let b = d.records[j]
     if d.machine != machine || b.is_archived || std.text.lower(b.workspace_id) != workspace.text { return .None }
-    .Some(key)
+    .Some(key.clone())
 }
 
 pub fn State.layout_snapshot(
@@ -43,8 +43,8 @@ pub fn State.deliver_docks(s: State, mut events: Vec<client.contents.PaneEvent>)
 
 /// Resolve the same page commands the window offers for Code. Tab stepping still visits bots.
 pub fn State.dock_command(s: State, action: client.pages.Action) -> Option<Msg> {
-    if s.sheet.is_open() || !(s.groups.prompt is .Closed) || !(s.editor is .Closed) { return .None }
-    let key = s.selected.clone() ?? return .None
+    if s.sheet.is_open() || s.sheet_open() { return .None }
+    let key = s.selected ?? return .None
     let page = s.pages.current(key) ?? return .None
     if !page.has_dock() { return .None }
     let command = kit.dock.PaneCommand.Next
@@ -54,5 +54,5 @@ pub fn State.dock_command(s: State, action: client.pages.Action) -> Option<Msg> 
     else if action is .Close { command = .Close }
     else if action is .PreviousPane { command = .Previous }
     else if !(action is .NextPane) { return .None }
-    .Some(.Talk(key, .Dock(.Panes(.Command(command)))))
+    .Some(.Talk(key.clone(), .Dock(.Panes(.Command(command)))))
 }
