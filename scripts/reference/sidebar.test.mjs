@@ -25,19 +25,19 @@ test("the three machines expose two server updates and four listed harness updat
   assert.equal(updates.length, 4)
 })
 
-test("only the archived tour moves the blog and certificate workspaces into Archived", () => {
-  const tour = sidebarTours["sidebar-archived"]
-  const archived = machines
-    .flatMap((machine) => chatsOn({ ...machine, ...tour.machines[machine.deviceId] }))
+const archived = (tour) =>
+  machines
+    .flatMap((machine) => chatsOn({ ...machine, ...tour?.machines[machine.deviceId] }))
     .filter((chat) => chat.archived)
-  assert.deepEqual(
-    archived.map((chat) => chat.title),
-    ["Add an RSS feed to the blog", "Rotate the TLS certificates"]
-  )
-  assert.equal(
-    machines.flatMap(chatsOn).some((chat) => chat.archived),
-    false
-  )
+    .map((chat) => chat.title)
+
+test("the archived transcript has one entry and the expanded sidebar has two", () => {
+  assert.deepEqual(archived(), [])
+  assert.deepEqual(archived(sidebarTours["chat-archived"]), ["Add an RSS feed to the blog"])
+  assert.deepEqual(archived(sidebarTours["sidebar-archived"]), [
+    "Add an RSS feed to the blog",
+    "Rotate the TLS certificates"
+  ])
 })
 
 test("Later holds the certificates and Ideas stays empty", () => {

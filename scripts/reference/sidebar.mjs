@@ -20,6 +20,16 @@ export const sidebarTours = {
       ]
     }
   },
+  "chat-archived": {
+    machines: all({ archivedTitles: [archivedTitles[0]] }),
+    shots: {
+      "chat-archived": [
+        ["press", "Expand Archived"],
+        ["press", archivedTitles[0]],
+        ["await", "Retry"]
+      ]
+    }
+  },
   "sidebar-archived": {
     machines: all({ archivedTitles }),
     shots: {
