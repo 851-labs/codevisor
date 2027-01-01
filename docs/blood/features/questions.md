@@ -44,11 +44,12 @@ On Linux, using the scratch server and test agent, refusing the approval kept th
 
 Starting a goal with `/goal` and retrying after a refusal preserved a newer message. Pause, resume, editing and confirming Clear Goal worked. A second client changed the same goal to paused, blocked, usage limited, budget limited and complete. Each change appeared in the open window.
 
+After relaunch, opening the pending transcript entry returned focus to the same question. The text went into its answer, leaving the unsent message alone. Earlier answers expanded under their own question titles. Escape produced a dismissal. A private entry contributes no expandable details.
+
+Starting or resuming a goal waits for confirmation that the harness left plan mode. This happens on submission so cancelling an edit leaves the previous mode alone. Refusing the mode change sent no goal. Retry changed mode and then sent the objective once. Offline, reconnect and update guards are covered by tests. Bot conversations use a separate composer without the model commands.
+
 ## Left
 
-- [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
-- [ ] (S) Expand and collapse earlier answers and notes. Tell an answer from a dismissal or an agent moving on even when folded, and never submit an old answer again.
-- [ ] (S) Keep goal changes disabled offline, while reconnecting and during updates. Keep plan and goal modes mutually exclusive and hide both in bot chats.
 - [ ] (M) Allow or decline Computer Use from the requesting turn, see which permissions are missing and return the actual result to the agent. This waits for client-control.
 - [ ] (M) Connect Chrome from the question, open Extensions, the extension folder or the Web Store, and see how to remove a conflicting extension. Report connection, refusal or unavailability back to the turn. This waits for client-control.
 - [ ] (L) Set up or connect a requested plugin, choose Not Now or see why it’s unavailable. Show an existing connection and send the outcome to the right turn. This waits for client-plugins.

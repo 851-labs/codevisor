@@ -180,3 +180,16 @@ test "the recommended tag changes only the presentation, including after a non-A
     form.pages[0].choose(0)
     assert form.pages[0].entry() is .Some(entry) && entry.answers == [label]
 }
+
+test "a disclosure can return only to the same unanswered request" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.observe(.Some(.Question(example("current"))))
+    assert !s.return_to("earlier")
+    assert s.return_to("current")
+    assert s.state is .Editing(f) && f.pages[f.page].focus is .Requested
+    s.on(.Dismiss, mut c)
+    assert !s.return_to("current")
+    s.observe(.None)
+    assert !s.return_to("current")
+}

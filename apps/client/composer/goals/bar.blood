@@ -21,6 +21,7 @@ fn State.goal_bar(s: State, w: f32, a: Availability, p: kit.Palette, mut v: ui.V
     } else {
         match s.goal {
             .Known(_) => return
+            .LeavingPlan(_) => title = "Leaving plan mode…"
             .Pending(change) | .Saving(_, change) => {
                 title = if change.preview() is .Some(g) { "Saving · ${goal_title(g)}" } else { "Clearing goal…" }
             }
@@ -43,6 +44,7 @@ fn State.goal_bar(s: State, w: f32, a: Availability, p: kit.Palette, mut v: ui.V
     v.row("goal", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0 }) { mut v =>
         let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Callout) })
         v.text_box("objective", text, .Fill, .Fixed(16.0), style)
+        v.describe_help(title, title)
         for (name, action) in actions {
             let enabled = a.can_change_goal() || action is .Cancel | .Back
             let b = kit.Button { role: .Ghost, size: .Small, state: kit.ControlState { is_enabled: enabled } }

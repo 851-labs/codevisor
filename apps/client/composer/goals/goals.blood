@@ -6,6 +6,7 @@ enum Purpose { Message, Queue(Parked), Armed, Goal(ui.TextArea, Quotes, Recall) 
 enum GoalState {
     Known(Option<client.chats.Goal>)
     Confirm(client.chats.Goal)
+    LeavingPlan(ChangeGoal)
     Pending(ChangeGoal)
     Saving(core.RequestId, ChangeGoal)
     Failed(ChangeGoal, str)
@@ -35,14 +36,15 @@ fn ChangeGoal.preview(c: ChangeGoal) -> Option<client.chats.Goal> {
     }
 }
 pub fn State.observe_goal(mut s: State, goal: Option<client.chats.Goal>) {
-    if s.goal is .Saving(_, change) | .Pending(change) && change.original == goal { return }
+    if s.goal is .Saving(_, change) | .LeavingPlan(change) | .Pending(change) && change.original == goal { return }
     if s.goal is .Confirm(g) && goal == .Some(g.clone()) { return }
     if s.goal is .Failed(change, _) && change.original == goal { return }
     s.goal = .Known(goal.clone())
 }
 fn State.editing_goal(s: State) -> bool { s.purpose is .Armed | .Goal(_, _, _) }
 fn State.edit_goal(mut s: State) {
-    if s.composing() || !(s.purpose is .Message) || s.goal is .Saving(_, _) | .Pending(_) | .Confirm(_) { return }
+    if s.composing() || !(s.purpose is .Message) { return }
+    if s.goal is .Saving(_, _) | .LeavingPlan(_) | .Pending(_) | .Confirm(_) { return }
     let text = ""
     if s.goal is .Known(.Some(g)) { text = g.objective.clone() }
     if s.goal is .Failed(change, _) && change.action is .Set(objective) { text = objective.clone() }
@@ -71,7 +73,7 @@ fn State.goal_msg(mut s: State, m: GoalMsg, available: Availability, mut cmds: u
     }
     if !available.can_change_goal() || s.editing_goal() { return }
     if m is .Edit { s.edit_goal(); cmds.focus(s.field); return }
-    if m is .Retry && s.goal is .Failed(change, _) { s.goal = .Pending(change.clone()); return }
+    if m is .Retry && s.goal is .Failed(change, _) { s.prepare_goal(change.clone()); return }
     if m is .Confirm && s.goal is .Confirm(g) {
         s.goal = .Pending(ChangeGoal { original: .Some(g.clone()), action: .Clear })
         return
@@ -80,7 +82,7 @@ fn State.goal_msg(mut s: State, m: GoalMsg, available: Availability, mut cmds: u
     if m is .Clear { s.goal = .Confirm(g.clone()); return }
     if m is .Pause | .Resume {
         let status: api.GoalStatus = if m is .Pause { .Paused } else { .Active }
-        s.goal = .Pending(ChangeGoal { original: .Some(g.clone()), action: .Status(move status) })
+        s.prepare_goal(ChangeGoal { original: .Some(g.clone()), action: .Status(move status) })
     }
 }
 fn State.save_goal(mut s: State, available: Availability) {
@@ -90,9 +92,9 @@ fn State.save_goal(mut s: State, available: Availability) {
     let original = match s.goal {
         .Known(value) => value.clone()
         .Failed(change, _) => change.original.clone()
-        .Pending(_) | .Saving(_, _) | .Confirm(_) => return
+        .LeavingPlan(_) | .Pending(_) | .Saving(_, _) | .Confirm(_) => return
     }
-    s.goal = .Pending(ChangeGoal { original: move original, action: .Set(text.clone()) })
+    s.prepare_goal(ChangeGoal { original: move original, action: .Set(text.clone()) })
     if s.purpose is .Armed { s.editor.reset(""); s.quotes = Quotes {} }
     s.leave_goal()
     s.sync = .Changed
@@ -103,5 +105,40 @@ fn State.goal_result(mut s: State, id: core.RequestId, result: Result<(), api.Fa
             .Ok(_) => .Known(change.preview())
             .Err(e) => .Failed(change.clone(), e.message())
         }
+    }
+}
+
+/// Keep the objective out of the service queue until the agent has acknowledged leaving Plan.
+fn State.prepare_goal(mut s: State, move change: ChangeGoal) {
+    if !(change.action is .Set(_) | .Status(.Active)) {
+        s.goal = .Pending(move change)
+        return
+    }
+    if s.picker is .Pending(_, _) | .Saving(_, _, _) {
+        s.goal = .LeavingPlan(move change)
+        return
+    }
+    if s.picker is .Ready(_) | .Refused(_, _) {
+        match move s.build_mode() {
+            .Failed(why) => { s.goal = .Failed(move change, move why); return }
+            .Waiting => { s.goal = .LeavingPlan(move change); return }
+            .Ready => {}
+        }
+    }
+    s.goal = .Pending(move change)
+}
+
+fn State.goal_after_mode(mut s: State) {
+    let .LeavingPlan(change) = s.goal else { return }
+    let next = change.clone()
+    if s.picker is .Refused(h, why) {
+        s.goal = .Failed(move next, why.clone())
+        s.picker = .Ready(h.clone())
+    } else if s.picker is .Ready(h) {
+        let planning = h.options.any({ o =>
+            (o.id is .Mode | .Config("mode")) && std.text.lower(o.current).starts_with("plan")
+        })
+        if planning { s.goal = .Failed(move next, "Leave plan mode before starting a goal.") }
+        else { s.goal = .Pending(move next) }
     }
 }
