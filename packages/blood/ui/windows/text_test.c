@@ -30,6 +30,43 @@ static uint32_t draw(UiText *text, uint32_t capacity) {
     return n;
 }
 
+// Check the actual atlas and the clip consumed by the renderer. A baseline
+// halfway between pixels rounds down the screen, taking the descender with it.
+static void descenders(UiText *text, float scale) {
+    const uint8_t letters[] = "gjpqy";
+    for (size_t i = 0; i < sizeof(letters)-1; ++i) {
+        TextRun run = {
+            .rect = { 0, 10.5f / scale, 40, 16 }, .rgba = { 255, 255, 255, 255 },
+            .size_milli = 13 * 64, .byte_len = 1
+        };
+        GlyphInst glyph;
+        ClipRect clip;
+        uint32_t count = 0;
+        ui_text_begin_frame(text);
+        assert(ui_text_shape(text, &run, 1, letters+i, 1, false, &glyph, 0, 1, &clip, &count, 1, 0) == 1);
+        assert(count == 1);
+        uint16_t pos[2], size[2];
+        memcpy(pos, &glyph.uv_pos, sizeof(pos));
+        memcpy(size, &glyph.uv_size, sizeof(size));
+        int x = ui_f16_bits_to_f32(pos[0]) * UI_ATLAS_DIM;
+        int y = ui_f16_bits_to_f32(pos[1]) * UI_ATLAS_DIM;
+        int w = ui_f16_bits_to_f32(size[0]) * UI_ATLAS_DIM;
+        int h = ui_f16_bits_to_f32(size[1]) * UI_ATLAS_DIM;
+        const uint8_t *atlas = ui_text_atlas(text);
+        int last = -1;
+        for (int row = 0; row < h; ++row) {
+            for (int col = 0; col < w; ++col) {
+                if (!atlas[(y+row)*UI_ATLAS_DIM+x+col]) continue;
+                assert(row > 0 && row < h-1 && col > 0 && col < w-1);
+                last = row;
+            }
+        }
+        assert(last >= 0);
+        float bottom = (clip.rect[1] + clip.rect[3]) * scale;
+        assert(glyph.pos[1] + last + 1 <= bottom + 0.001f);
+    }
+}
+
 int main(void) {
     UiText *text = ui_text_create(1);
     assert(text);
@@ -37,6 +74,7 @@ int main(void) {
     for (int step = 4; step <= 8; step++) {
         float scale = step / 4.f;
         ui_text_set_scale(text, scale);
+        descenders(text, scale);
         float metrics[4];
         assert(ui_text_font_metrics(text, 13, 0, metrics));
         assert(metrics[0] == 13 && metrics[1] == 3 && metrics[2] == 0);
