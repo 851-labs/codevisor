@@ -1,5 +1,4 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
-minus apps/server-blood/settings/browser_cookies.blood Jar.merge
 minus apps/server-blood/settings/stamps.blood next_stamp
 minus apps/server-blood/signins/screens.blood Screen.read_piece
 minus apps/server-blood/signins/windows.blood Screen.read_windows_piece

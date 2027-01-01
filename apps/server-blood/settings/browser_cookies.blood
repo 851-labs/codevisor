@@ -5,7 +5,35 @@ priv const MOST_CHANGES: u64 = 20000
 priv const LONGEST_KEY: u64 = 8192
 priv const LONGEST_COOKIE: u64 = 16384
 
-struct Jar { revision: f64, entries: std.Map<str, server.values.Value> }
+struct Jar { revision: f64, entries: std.Map<str, CookieEntry> }
+
+struct CookieEntry { key: str, revision: f64, state: Cookie }
+
+enum Cookie { Deleted, Session { value: server.values.Value }, Persistent { value: server.values.Value, expires: f64 } }
+
+priv fn cookie_in(value: server.values.Value) -> Cookie {
+    if value.is_null() { return .Deleted }
+    if value.number_of("expires") is .Some(expires) { return .Persistent { value: value.clone(), expires } }
+    .Session { value: value.clone() }
+}
+
+priv fn Cookie.value(cookie: Cookie) -> server.values.Value {
+    match cookie {
+        .Deleted => server.values.null(),
+        .Session { value } | .Persistent { value, .. } => value.clone(),
+    }
+}
+
+priv fn Cookie.expired(cookie: Cookie, now: f64) -> bool {
+    match cookie {
+        .Deleted | .Session { .. } => false,
+        .Persistent { expires, .. } => expires <= now,
+    }
+}
+
+priv fn CookieEntry.record(entry: CookieEntry) -> server.values.Value {
+    server.values.object().with_text("key", entry.key).with_real("revision", entry.revision).with("cookie", entry.state.value())
+}
 
 pub fn exchange_cookies(mut db: server.db.Database, changes: Vec<server.values.Value>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
     if changes.len() > MOST_CHANGES { fail server.db.failed_with("Too many cookie changes") }
@@ -29,46 +57,44 @@ priv fn exchange(mut db: server.db.Database, changes: Vec<server.values.Value>) 
 }
 
 priv fn read_jar(mut db: server.db.Database) -> Jar needs { server.db.Host } fails { server.db.Failure } {
-    let jar = Jar { revision: 0.0, entries: std.Map.new<str, server.values.Value>() }
+    let jar = Jar { revision: 0.0, entries: std.Map.new<str, CookieEntry>() }
     let .Some(raw) = db.meta(COOKIES_KEY)? else { return jar }
     let stored = server.db.stored("BrowserCookieSnapshot", raw)?
     jar.revision = stored.number_of("revision") ?? 0.0
-    for entry in stored.items_of("entries") { jar.entries.insert(entry.said("key"), entry.clone()) }
+    for entry in stored.items_of("entries") {
+        let key = entry.said("key")
+        let state = cookie_in(entry.get("cookie") ?? server.values.null())
+        jar.entries.insert(key.clone(), CookieEntry { key, revision: entry.number_of("revision") ?? 0.0, state })
+    }
     jar
 }
 
 priv fn Jar.expire(mut jar: Jar, now_seconds: f64) {
-    let expired = [key.clone() for key in jar.entries.keys_view() if jar.expires_at(key) <= now_seconds]
-    for key in expired { jar.put(key, server.values.null()) }
-}
-
-priv fn Jar.expires_at(jar: Jar, key: str) -> f64 {
-    let .Some(entry) = jar.entries.lookup(key) else { return f64.INFINITY }
-    entry.record("cookie").number_of("expires") ?? f64.INFINITY
+    let expired = [entry.key.clone() for entry in jar.entries.values_view() if entry.state.expired(now_seconds)]
+    for key in expired { jar.put(key, .Deleted) }
 }
 
 priv fn Jar.merge(mut jar: Jar, change: server.values.Value) fails { server.db.Failure } {
     let key = change.said("key")
-    let expected = change.number_of("expectedRevision") ?? -1.0
+    let expected = change.number_of("expectedRevision") ?? fail server.db.failed_with("Invalid cookie revision or key")
     let cookie = change.get("cookie") ?? server.values.null()
     if server.text.unit_length(key) > LONGEST_KEY || !is_revision(expected) { fail server.db.failed_with("Invalid cookie revision or key") }
     if cookie.is_object() && !is_valid_cookie(cookie, key) { fail server.db.failed_with("Invalid cookie") }
     let revision = 0.0
     if jar.entries.lookup(key) is .Some(known) {
-        if (known.get("cookie") ?? server.values.null()).same_as(cookie) { return }
-        revision = known.number_of("revision") ?? 0.0
+        if known.state.value().same_as(cookie) { return }
+        revision = known.revision
     }
-    if revision == expected { jar.put(key, cookie) }
+    if revision == expected { jar.put(key, cookie_in(cookie)) }
 }
 
-priv fn Jar.put(mut jar: Jar, key: str, cookie: server.values.Value) {
+priv fn Jar.put(mut jar: Jar, key: str, state: Cookie) {
     jar.revision += 1.0
-    let entry = server.values.object().with_text("key", key).with_real("revision", jar.revision).with("cookie", cookie.clone())
-    jar.entries.insert(key.clone(), entry)
+    jar.entries.insert(key.clone(), CookieEntry { key: key.clone(), revision: jar.revision, state: state.clone() })
 }
 
 priv fn Jar.snapshot(jar: Jar) -> server.values.Value {
-    let entries = [entry.clone() for entry in jar.entries.values_view()]
+    let entries = [entry.record() for entry in jar.entries.values_view()]
     server.values.object().with_real("revision", jar.revision).with("entries", server.values.list(entries))
 }
 
@@ -79,4 +105,23 @@ priv fn is_valid_cookie(cookie: server.values.Value, key: str) -> bool {
     if cookie_key(cookie) != key || domain == "" || !cookie.said("path").starts_with("/") { return false }
     if server.text.unit_length(cookie.said("name")) + server.text.unit_length(cookie.said("value")) > LONGEST_COOKIE { return false }
     !domain.contains("\r") && !domain.contains("\n") && !domain.contains("\0")
+}
+
+test "expiry writes a deletion once and only the current revision can replace it" {
+    let jar = Jar { revision: 0.0, entries: std.Map.new<str, CookieEntry>() }
+    let cookie = server.values.object().with_text("domain", "example.invalid").with_text("path", "/").with_text("name", "color").with_text("value", "red")
+    let key = cookie_key(cookie)
+    let change = server.values.object().with_text("key", key).with("cookie", cookie.clone())
+    assert (try jar.merge(change)) is .Err(_)
+    jar.put(key, cookie_in(cookie.clone().with_real("expires", 10.0)))
+    jar.expire(9.0)
+    assert jar.revision == 1.0
+    jar.expire(10.0)
+    jar.expire(11.0)
+    assert jar.revision == 2.0
+    assert (try jar.merge(change.clone().with_real("expectedRevision", 1.0))) is .Ok(_)
+    assert jar.revision == 2.0
+    assert (try jar.merge(change.clone().with_real("expectedRevision", 2.0))) is .Ok(_)
+    jar.expire(12.0)
+    assert jar.revision == 3.0
 }
