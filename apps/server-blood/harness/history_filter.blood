@@ -2,65 +2,81 @@ namespace server.harness
 
 priv const LONGEST_KEY: u64 = 512
 
-pub struct HistoryFilter {
-    priv stack: Vec<Level> = [],
-    priv in_text: bool = false,
-    priv is_escaped: bool = false,
-    priv is_key: bool = false,
-    priv key: Vec<u8> = [],
-    priv skipped_depth: u64 = 0,
+pub struct HistoryFilter { priv stack: Vec<Level> = [], priv reading: Reading = .Structure }
+
+priv enum Reading {
+    Structure,
+    Key { bytes: Vec<u8> },
+    EscapedKey { bytes: Vec<u8> },
+    Text,
+    EscapedText,
+    Skipping { depth: u64 },
+    SkippedText { depth: u64 },
+    SkippedEscape { depth: u64 },
 }
 
-priv struct Level { path: Vec<str>, is_object: bool, key: str, expects_key: bool }
+priv struct Level { path: Vec<str>, place: Position }
+
+priv enum Position { Array, NextKey, Field { key: str } }
 
 pub fn HistoryFilter.push(mut filter: HistoryFilter, bytes: [u8]) -> Vec<u8> {
     let kept: Vec<u8> = []
-    for byte in bytes {
-        let was_skipping = filter.skipped_depth > 0
-        let is_kept = filter.take(byte)
-        if is_kept { kept.push(byte) }
-        if !was_skipping && filter.skipped_depth > 0 { kept.append_copy(std.bytes.of_str("[]")) }
-    }
+    for byte in bytes { filter.take(byte, mut kept) }
     kept
 }
 
-priv fn HistoryFilter.take(mut filter: HistoryFilter, byte: u8) -> bool {
-    let is_skipping = filter.skipped_depth > 0
-    if filter.in_text {
-        filter.take_quoted(byte)
-        return !is_skipping
+priv fn HistoryFilter.take(mut filter: HistoryFilter, byte: u8, mut kept: Vec<u8>) {
+    match filter.reading {
+        .Structure => {
+            if !filter.take_structure(byte) {
+                kept.append_copy(std.bytes.of_str("[]"))
+                return
+            }
+        },
+        .Text => {
+            if byte == '"' { filter.reading = .Structure }
+            if byte == '\\' { filter.reading = .EscapedText }
+        },
+        .EscapedText => filter.reading = .Text,
+        .Key { .. } | .EscapedKey { .. } => filter.key_byte(byte),
+        .Skipping { depth } => {
+            if byte == '"' { filter.reading = .SkippedText { depth } }
+            if byte == '[' || byte == '{' { filter.reading = .Skipping { depth: depth + 1 } }
+            if byte == ']' || byte == '}' {
+                filter.reading = if depth == 1 { .Structure } else { .Skipping { depth: depth - 1 } }
+            }
+            return
+        },
+        .SkippedText { depth } => {
+            if byte == '"' { filter.reading = .Skipping { depth } }
+            if byte == '\\' { filter.reading = .SkippedEscape { depth } }
+            return
+        },
+        .SkippedEscape { depth } => {
+            filter.reading = .SkippedText { depth }
+            return
+        },
     }
-    if byte == '"' {
-        filter.in_text = true
-        filter.is_key = !is_skipping && filter.expects_key()
-        filter.key.clear()
-        return !is_skipping
-    }
-    if is_skipping {
-        if byte == '[' || byte == '{' { filter.skipped_depth += 1 }
-        if byte == ']' || byte == '}' { filter.skipped_depth -= 1 }
-        return false
-    }
-    filter.take_structure(byte)
+    kept.push(byte)
 }
 
 priv fn HistoryFilter.take_structure(mut filter: HistoryFilter, byte: u8) -> bool {
-    if byte == '{' || byte == '[' { return filter.open(byte) }
+    if byte == '"' {
+        filter.reading = if filter.expects_key() { .Key { bytes: [] } } else { .Text }
+    }
+    if byte == '{' || byte == '[' {
+        let path = filter.next_path()
+        if byte == '[' && is_history(path) {
+            filter.reading = .Skipping { depth: 1 }
+            return false
+        }
+        filter.stack.push(Level { path, place: if byte == '{' { .NextKey } else { .Array } })
+        return true
+    }
     if filter.stack.len() == 0 { return true }
     let top = filter.stack.len() - 1
     if byte == '}' || byte == ']' { let _ = try filter.stack.pop() }
-    if byte == ':' { filter.stack[top].expects_key = false }
-    if byte == ',' { filter.stack[top].expects_key = filter.stack[top].is_object }
-    true
-}
-
-priv fn HistoryFilter.open(mut filter: HistoryFilter, byte: u8) -> bool {
-    let path = filter.next_path()
-    if byte == '[' && is_history(path) {
-        filter.skipped_depth = 1
-        return false
-    }
-    filter.stack.push(Level { path, is_object: byte == '{', key: "", expects_key: byte == '{' })
+    if byte == ',' && !(filter.stack[top].place is .Array) { filter.stack[top].place = .NextKey }
     true
 }
 
@@ -68,32 +84,50 @@ priv fn HistoryFilter.next_path(filter: HistoryFilter) -> Vec<str> {
     if filter.stack.len() == 0 { return [] }
     let top = filter.stack.len() - 1
     let path = filter.stack[top].path.clone()
-    path.push(if filter.stack[top].is_object { filter.stack[top].key.clone() } else { "*" })
+    path.push(match filter.stack[top].place {
+        .Array => "*",
+        .NextKey => "",
+        .Field { key } => key.clone(),
+    })
     path
 }
 
-priv fn HistoryFilter.expects_key(filter: HistoryFilter) -> bool { filter.stack.len() > 0 && filter.stack[filter.stack.len() - 1].expects_key }
-
-priv fn HistoryFilter.take_quoted(mut filter: HistoryFilter, byte: u8) {
-    if filter.is_escaped {
-        filter.is_escaped = false
-    } else if byte == '\\' {
-        filter.is_escaped = true
-    } else if byte == '"' {
-        filter.end_text()
-        return
-    }
-    if filter.is_key && filter.key.len() < LONGEST_KEY { filter.key.push(byte) }
+priv fn HistoryFilter.expects_key(filter: HistoryFilter) -> bool {
+    filter.stack.len() > 0 && filter.stack[filter.stack.len() - 1].place is .NextKey
 }
 
-priv fn HistoryFilter.end_text(mut filter: HistoryFilter) {
-    filter.in_text = false
-    if !filter.is_key { return }
-    filter.is_key = false
-    let top = filter.stack.len() - 1
-    filter.stack[top].key = std.text.from_utf8_lossy(filter.key)
+priv fn HistoryFilter.key_byte(mut filter: HistoryFilter, byte: u8) {
+    let reading = std.mem.replace(mut filter.reading, .Structure)
+    let plain = reading is .Key { .. }
+    let bytes = match move reading {
+        .Key { bytes } | .EscapedKey { bytes } => bytes,
+        .Structure | .Text | .EscapedText | .Skipping { .. } | .SkippedText { .. } | .SkippedEscape { .. } => return,
+    }
+    if plain && byte == '"' {
+        let top = filter.stack.len() - 1
+        filter.stack[top].place = .Field { key: std.text.from_utf8_lossy(bytes) }
+        return
+    }
+    if bytes.len() < LONGEST_KEY { bytes.push(byte) }
+    filter.reading = if plain && byte == '\\' { .EscapedKey { bytes } } else { .Key { bytes } }
 }
 
 priv fn is_history(path: Vec<str>) -> bool {
     path.len() == 3 && (path[0] == "result" || path[0] == "params") && path[1] == "thread" && path[2] == "turns"
+}
+
+test "history is replaced once across every byte boundary including escaped brackets" {
+    let source = r#"{"result":{"thread":{"turns":[{"text":"\"]}"},["["]],"id":"sample"}}}"#
+    let filter = HistoryFilter {}
+    let kept: Vec<u8> = []
+    let bytes = std.bytes.of_str(source)
+    for at in 0..bytes.len() { kept.append_copy(filter.push(bytes[at..at + 1])) }
+    assert std.text.from_utf8_lossy(kept) == r#"{"result":{"thread":{"turns":[],"id":"sample"}}}"#
+}
+
+test "only result and params thread turns arrays are stripped" {
+    let source = r#"{"params":{"thread":{"turns":[1],"tags":["turns"]}},"turns":[2],"other":{"thread":{"turns":[3]}}}"#
+    let filter = HistoryFilter {}
+    let kept = filter.push(std.bytes.of_str(source))
+    assert std.text.from_utf8_lossy(kept) == r#"{"params":{"thread":{"turns":[],"tags":["turns"]}},"turns":[2],"other":{"thread":{"turns":[3]}}}"#
 }
