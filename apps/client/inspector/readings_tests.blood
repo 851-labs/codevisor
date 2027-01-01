@@ -230,3 +230,11 @@ test "long limits show local time at the reset, even after the clock changes" {
     let deficit = Pace.Deficit(12, 86400)
     assert deficit.label(start, c) == "12% in deficit · Runs out Thu 8:05 PM"
 }
+
+test "a malformed pull request never exposes decoder diagnostics in the inspector" {
+    let git: Reading<api.WorkspaceGit> = .Needed
+    let id = core.RequestId.new(10)
+    git.begin(id)
+    git.finish(id, .Err(.Unreadable { reason: "field number expected i64, found Token.Missing" }))
+    assert git.status(true) == "Couldn’t load this information. Try again."
+}

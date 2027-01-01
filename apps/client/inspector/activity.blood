@@ -55,10 +55,17 @@ fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(),
         match move result {
             .Ok(_) => {
                 if op is .Stop(_) { a.detail = .Closed }
-                a.operation = .Idle
                 a.refresh()
+                if op is .Archive(chat) && a.children is .Due(rows) {
+                    let kept: Vec<api.AgentSummary> = []
+                    for row in rows.items {
+                        if row.agent_id != chat { kept.push(row.clone()) }
+                    }
+                    a.children = .Due(api.AgentList { items: move kept })
+                }
+                a.operation = .Idle
             }
-            .Err(why) => a.operation = .Rejected(op.clone(), why.message())
+            .Err(why) => a.operation = .Rejected(op.clone(), read_failure(why))
         }
     }
 }
@@ -94,7 +101,7 @@ priv fn request(
     let id = client.inspections.Inspections.ask(machine, what)
     out.push(.Work(.Started(kind, id)))
 }
-fn Activity.ask(a: Activity, space: client.workspaces.Workspace, mut out: Vec<Msg>)
+fn Activity.ask(a: Activity, space: client.workspaces.Workspace, focus: Focus, mut out: Vec<Msg>)
     needs { client.inspections.Inspections } {
     if a.operation is .Requested(action) { request(mut out, space.machine, .Change, .Change(action.clone())) }
     if a.detail is .Output(task, _, data) && data.needs_read() {
@@ -102,6 +109,8 @@ fn Activity.ask(a: Activity, space: client.workspaces.Workspace, mut out: Vec<Ms
     }
     if space.main_chat is .Some(chat) {
         if a.local.needs_read() { request(mut out, space.machine, .Local, .Local(chat.text.clone())) }
+    }
+    if focus.chat() is .Some(chat) {
         if a.subscriptions.needs_read() {
             request(mut out, space.machine, .Subscriptions, .Subscriptions(chat.text.clone()))
         }
@@ -119,6 +128,11 @@ pub fn State.observe(mut s: State, space: client.workspaces.Workspace, u: client
     if u is .Event { machine, event } && machine == space.machine {
         if event.kind is .PluginSubscriptionsUpdated { s.readings.activity.subscriptions.refresh() }
         if event.kind is .SessionUpdated {
+            if s.focus.chat() is .Some(active) && (active.text == event.subject_id
+                || s.readings.activity.children.data() is .Some(list)
+                    && list.items.any({ child => child.agent_id == event.subject_id })) {
+                s.readings.activity.children.refresh()
+            }
             if s.focus is .Chat(chat) && chat.text == event.subject_id {
                 s.readings.limits.refresh()
                 s.readings.context.refresh()

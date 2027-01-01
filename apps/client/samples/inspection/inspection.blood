@@ -2,9 +2,12 @@ namespace client.samples.inspection
 
 priv enum Job { Running, Stopped }
 priv enum Schedule { Active, Removed }
+priv enum Family { Active, Archived }
+priv enum Mirror { Synced, Removed }
 priv struct Measurements {
     serial: u64 = 0, events: Vec<client.inspections.Event> = []
     job: Job = .Running, schedule: Schedule = .Active
+    family: Family = .Active, mirror: Mirror = .Synced
 }
 pub layer Inspections: client.inspections.Inspections {
     let desk: std.sync.Mutex<Measurements> = std.sync.Mutex.new(Measurements {})
@@ -15,6 +18,12 @@ pub layer Inspections: client.inspections.Inspections {
             let answer: client.inspections.Answer = match request {
                 .Git(space) => .Git(.Ok(api.WorkspaceGit {
                     branch: if space == "add-skin-tones-to-the-picker" { .None } else { .Some("feature/search") }
+                    pull_request: if space == "fix-search-for-flag-emoji" {
+                        .Some(.Some(api.GitPullRequest {
+                            number: 42, title: "Fix flag search", state: .Open, is_draft: false
+                            url: "https://example.org/emojis/pull/42", checks: .Passing
+                        }))
+                    } else { .None }
                 }))
                 .Size(space) => .Size(.Ok(api.WorkspaceSize {
                     bytes: .Some(if space == "add-skin-tones-to-the-picker" { 48200000 } else { 386000000 })
@@ -56,9 +65,17 @@ pub layer Inspections: client.inspections.Inspections {
                     } else { [] }
                 }))
                 .Remote(_) => .Remote(.Ok(client.inspections.RemoteTasks { items: [] }))
-                .Mirrors(_) => .Mirrors(.Ok(client.inspections.Mirrors { items: [] }))
+                .Mirrors(space) => .Mirrors(.Ok(client.inspections.Mirrors {
+                    items: if d.mirror is .Synced && space == "redesign-the-pricing-page" {
+                        [api.WorkspaceMirrorStatus {
+                            workspace_id: space.clone(), state: .Synced, pending_changes: false, skipped: []
+                            machine: api.WorkspaceMirrorStatusMachine { machine_id: "laptop", name: "This Mac" }
+                            path: .Some("/workspace/website")
+                        }]
+                    } else { [] }
+                }))
                 .Subscriptions(chat) => .Subscriptions(.Ok(api.PluginEventSubscriptionsResponse {
-                    subscriptions: if d.schedule is .Active && chat == "cache-prompt-prefixes-between-runs-chat" {
+                    subscriptions: if d.schedule is .Active && chat == "show-fan-speed-in-the-menu-bar-chat" {
                         [api.PluginEventSubscription {
                             id: "digest", session_id: chat.clone(), plugin: "clock", plugin_name: "Clock"
                             event: "timer", explained: "Every weekday at 9 AM", note: .Some("Review the build")
@@ -66,11 +83,21 @@ pub layer Inspections: client.inspections.Inspections {
                         }]
                     } else { [] }
                 }))
-                .Children(_) => .Children(.Ok(api.AgentList { items: [] }))
+                .Children(chat) => .Children(.Ok(api.AgentList {
+                    items: if d.family is .Active && chat == "chart-token-spend-per-model-chat" {
+                        [api.AgentSummary {
+                            agent_id: "compare-token-prices-chat", title: "Compare token prices", state: .Idle
+                            project_id: "ledger", harness: "claude-code", created_by_agent_id: .Some(chat.clone())
+                            created_by_agent_machine_id: .Some("laptop")
+                        }]
+                    } else { [] }
+                }))
                 .Output(_) => .Output(.Ok(api.BackgroundTaskOutput { lines: ["Checking the index…"] }))
                 .Change(action) => {
                     if action is .Stop(.Local(_, _)) { d.job = .Stopped }
                     if action is .RemoveSubscription(_) { d.schedule = .Removed }
+                    if action is .Archive(_) { d.family = .Archived }
+                    if action is .RemoveFiles(_, _) { d.mirror = .Removed }
                     .Changed(.Ok(()))
                 }
                 .Links(_, _) => .Links(.Ok(inspector_links()))

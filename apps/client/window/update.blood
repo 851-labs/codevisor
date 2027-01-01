@@ -256,7 +256,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.handle(.Page(s.pages[i].id().to_owned(), move m), mut cmds)
                 }
             }
-            if out is .Some(.Visit(machine, chat)) { s.visit_chat(machine, chat, mut cmds) }
+            if out is .Some(.Visit(machine, chat)) {
+                s.visit_child(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds)
+            }
             if out is .Some(.Preview(items, at, from)) { s.on_preview(.Open(items.clone(), at, from), mut cmds) }
             if out is .Some(.Open(path, permanent)) && s.page_index() is .Some(i) {
                 if s.known.workspace(s.pages[i].id()) is .Some(w)

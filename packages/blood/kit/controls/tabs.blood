@@ -165,16 +165,12 @@ pub fn tabs<Msg>(
                     let section = look
                     if mask { section.emphasis = emphasis }
                     paint_tab_titles(mut v, items, rects, section, x, by, p)
-                    if mask && lead > 0.0 {
-                        decoration(mut v, "icons", ui.Rect.new(-x, 0.0, w, h), ui.Style {}) { mut v =>
-                            paint_tab_symbols(mut v, items, rects, s, section, lit, p)
-                        }
-                    }
                 }
             }
         }
-        if lead > 0.0 && !mask {
-            paint_tab_symbols(mut v, items, rects, s, look, lit, p)
+        if lead > 0.0 {
+            let cover: Option<ui.Rect> = if mask { .Some(thumb) } else { .None }
+            paint_tab_symbols(mut v, items, rects, s, look, lit, cover, p)
         }
         if lit > 0.0 {
             lens_over(mut v, ui.Size { w, h }, thumb, Lens { radius: ends, shown: lit, part: .Rim }, p)
@@ -238,7 +234,8 @@ priv fn TabEmphasis.lit(e: TabEmphasis, i: u64) -> bool {
     match e { .Selected(index) => i == index, .Under => true, .Outside => false }
 }
 priv fn paint_tab_symbols<Msg>(
-    mut v: ui.View<Msg>, items: [Segment], rects: [ui.Rect], s: Tabs, look: TabTitles, lit: f32, p: Palette
+    mut v: ui.View<Msg>, items: [Segment], rects: [ui.Rect], s: Tabs, look: TabTitles, lit: f32,
+    cover: Option<ui.Rect>, p: Palette
 ) {
     for i in 0..items.len() {
         let r = rects[i]
@@ -250,7 +247,12 @@ priv fn paint_tab_symbols<Msg>(
                 look.symbol_x(mut v, items[i], r, i, p) + s.icon_slot() / 2.0 - mid
             ) * by, (if s.size is .Small { 10.0 } else { TAB_ICON_SIZE }) * by)
         } else { (r.x + look.padding + 9.0, p.size(.Body)) }
-        draw_symbol(mut v, "symbol-${i}", items[i].symbol, x, pt, look.symbol_weight(i), look.color(i, p))
+        // Symbol layout uses nonnegative padding. Keep one icon in the row at its own center while the lens passes.
+        let icon = look
+        if cover is .Some(glass) {
+            icon.emphasis = if x >= glass.x && x < glass.right() { .Under } else { .Outside }
+        }
+        draw_symbol(mut v, "symbol-${i}", items[i].symbol, x, pt, icon.symbol_weight(i), icon.color(i, p))
     }
 }
 

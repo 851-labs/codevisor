@@ -31,7 +31,7 @@ impl client.calls.Question<client.inspections.Event> for Question {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.inspections.Event {
         let answer: client.inspections.Answer = match q.action {
-            .Git(_) => .Git(reply.read())
+            .Git(_) => .Git(read_git(reply))
             .Size(_) => .Size(reply.read())
             .Limits(_) => .Limits(reply.read())
             .Context(_) => .Context(reply.read())

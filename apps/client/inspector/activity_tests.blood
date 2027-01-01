@@ -52,3 +52,23 @@ test "a remote poll cannot restart work for a different workspace or interrupt a
     let _ = a.on(.PollRemote(id), mut c)
     assert a.remote is .Refreshing(active, _) && active == old
 }
+
+test "archiving a child rolls back on refusal and keeps siblings visible through refresh" {
+    let a = Activity {}
+    let id = core.RequestId.new(43)
+    a.children = .Ready(id, api.AgentList { items: [
+        api.AgentSummary { agent_id: "one", title: "First", state: .Idle, project_id: "p", harness: "claude-code" },
+        api.AgentSummary { agent_id: "two", title: "Next", state: .Idle, project_id: "p", harness: "claude-code" }
+    ] })
+    a.operation = .Requested(.Archive("one"))
+    a.start(.Change, id)
+    assert a.operation.pending(.Archive("one"))
+    a.changed(id, .Err(.Unreachable { reason: "Offline" }))
+    assert !a.operation.pending(.Archive("one"))
+    assert a.children is .Ready(_, siblings) && siblings.items.len() == 2
+    let retry = core.RequestId.new(44)
+    a.operation = .Requested(.Archive("one"))
+    a.start(.Change, retry)
+    a.changed(retry, .Ok(()))
+    assert a.children is .Due(rows) && rows.items.len() == 1 && rows.items[0].agent_id == "two"
+}

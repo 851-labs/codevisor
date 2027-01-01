@@ -68,6 +68,11 @@ pub fn snapshot() -> client.workspaces.Snapshot {
     for i in 0..out.workspaces.len() { out.workspaces[i].position = "ffffffffffff${i + 1}8" }
     for w in mut out.workspaces {
         if w.attention() is .Working { w.tabs[0].working_since_ms = .Some(-108_000) }
+        if w.id.text == "chart-token-spend-per-model" {
+            w.tabs[0].parent = .Fork {
+                machine: w.machine.clone(), chat: client.workspaces.ChatId { text: "cache-prompt-prefixes-between-runs-chat" }
+            }
+        }
         if w.id.text == "fix-search-for-flag-emoji" {
             w.tabs.push(client.workspaces.Tab {
                 id: client.workspaces.TabId { text: "review" }, title: "Changes", content: .Changes

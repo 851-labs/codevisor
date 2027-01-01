@@ -2,8 +2,8 @@ namespace client.inspector
 
 fn Card.title(c: Card) -> str {
     match c {
-        .Tasks => "Background Tasks", .Mirrors => "Mirrors", .Children => "Children", .Subscriptions => "Automations"
-        .Desktop => "Desktop"
+        .Tasks => "Background Tasks", .Mirrors => "Mirrors", .Parent => "Parent", .Children => "Children", .Subscriptions => "Automations"
+        .Desktop => "Desktop", .PullRequest => "Pull Request"
         .Details => "Details", .Stats => "Stats", .Usage => "Usage", .Context => "Context" }
 }
 fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>) -> bool {

@@ -16,7 +16,7 @@ fn Section.title(s: Section) -> str {
         .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
 @derive(Copy, Eq, std.Variants) pub enum Card {
-    Desktop, Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions
+    Desktop, PullRequest, Details, Stats, Usage, Context, Tasks, Mirrors, Parent, Children, Subscriptions
 }
 pub enum Msg {
     History(history.Msg)
@@ -171,6 +171,7 @@ pub fn State.change_workspace(mut s: State) {
 // Independent: the viewer can be busy on a different machine regardless of this workspace’s machine.
 @derive(Copy) pub struct Subject {
     pub can_preview: bool = true
+    pub known: Option<view client.workspaces.Snapshot> = .None
     pub workspace: view client.workspaces.Workspace, pub machine: Option<view client.workspaces.Machine>
 }
 /// The pane, `w` wide.

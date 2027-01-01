@@ -197,7 +197,9 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
     v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
         v.scope("sections", { (move m: client.inspector.Msg) -> Msg => .Inspector(m) }) { mut v =>
             let can_preview = !(s.screen() is .Some(.Pane(_, _, _)) | .Some(.Window(_)))
-            let of = client.inspector.Subject { workspace, machine: s.known.machine(workspace.machine), can_preview }
+            let of = client.inspector.Subject {
+                workspace, machine: s.known.machine(workspace.machine), can_preview, known: .Some(s.known)
+            }
             s.inspector.draw(of, w, p, mut v)
         }
     }

@@ -1,0 +1,98 @@
+namespace client.inspector
+
+/// Tasks belong to the main chat. Relatives and automations belong to the chat in front.
+fn Focus.chat(f: Focus) -> Option<view client.workspaces.ChatId> {
+    match f { .Chat(id) | .Awaiting(id, _) => .Some(id), .Other => .None }
+}
+
+fn parent_of(
+    space: client.workspaces.Workspace, chat: client.workspaces.ChatId
+) -> Option<view client.workspaces.Parent> {
+    for tab in space.tabs {
+        if tab.content is .Chat { id, .. } && id == chat { return .Some(tab.parent) }
+    }
+    .None
+}
+priv fn agent_title(
+    of: Subject, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId
+) -> str {
+    if of.known is .Some(known) {
+        for space in known.workspaces {
+            if space.machine != machine { continue }
+            for tab in space.tabs {
+                if tab.content is .Chat { id, .. } && id == chat {
+                    return if tab.title.is_empty() { space.title.clone() } else { tab.title.clone() }
+                }
+            }
+        }
+    }
+    "Open Parent"
+}
+
+priv enum Relative { Parent, Child(kit.Symbol) }
+
+priv fn agent_row(
+    mut v: ui.View<Msg>, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, title: str,
+    move relative: Relative, enabled: bool, w: f32, p: kit.Palette
+) {
+    let parent = relative is .Parent
+    let symbol: kit.Symbol = match move relative { .Parent => .ArrowUp, .Child(icon) => move icon }
+    let h: f32 = 40.0
+    let width = w - if parent { 28.0 } else { 56.0 }
+    let label = kit.GhostLabel { metrics: p.metrics, icon_width: 18.0, leading: 10.0, trailing: 4.0 }
+    let shown = kit.truncate(mut v, title, p.font(.Body), label.title_width(width), .Tail)
+    v.row(chat.text, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center }) { mut v =>
+        let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(true) }
+        kit.ghost_button(mut v, "open", width, h, colors) { mut v, words =>
+            let open = Intent.Visit(machine.clone(), chat.clone())
+            kit.ghost_button_action(mut v, title, true, Msg.Work(move open))
+            v.describe_help(title, if parent { "Open parent chat" } else { "Open child chat" })
+            label.draw(mut v, symbol, shown, width, h, words)
+        }
+        let button = kit.IconButton { role: .Ghost, state: kit.ControlState { is_enabled: enabled } }
+        kit.icon_button(mut v, "read", "Full Transcript", .DocText, button, p, Msg.read(machine, chat, title))
+        if !parent {
+            let action = Intent.Propose(.Archive(chat.text.clone()))
+            kit.icon_button(mut v, "archive", "Archive Agent", client.icons.Icon.Archive.symbol(), button, p, .Work(move action))
+        }
+    }
+}
+
+fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(chat) = s.focus.chat() else { return }
+    let space = of.workspace
+    let b = ui.Box { w: .Fixed(w) }
+    if parent_of(space, chat) is .Some(.Created { chat: target, machine }) | .Some(.Fork { chat: target, machine })
+        && s.heading(.Parent, w, p, mut v) {
+        let title = agent_title(of, machine, target)
+        let reachable = of.known is .Some(known) && known.machine(machine) is .Some(host) && host.reach is .Online
+        kit.group(mut v, "parent", "", "", b, p) { mut v =>
+            agent_row(mut v, machine, target, title, .Parent, reachable, w, p)
+        }
+    }
+    let a = s.readings.activity
+    let status = a.children.status(online)
+    if status.is_empty() && a.children.data() is .Some(rows) && !rows.items.any({ child =>
+        child.archived != .Some(true) && !a.operation.pending(.Archive(child.agent_id.clone()))
+    }) { return }
+    if !s.heading(.Children, w, p, mut v) { return }
+    kit.group(mut v, "children", "", status, b, p) { mut v =>
+        if a.children.data() is .Some(rows) {
+            let count: u64 = 0
+            for child in rows.items {
+                if child.archived == .Some(true) || a.operation.pending(.Archive(child.agent_id.clone())) { continue }
+                if count > 0 { kit.divider(mut v, "line-$count", p) }
+                let target = client.workspaces.ChatId { text: child.agent_id.clone() }
+                let icon = match child.state {
+                    .Working => client.icons.Icon.Running.symbol()
+                    .WaitingForUser => client.icons.Icon.NeedsAnswer.symbol()
+                    .Errored => client.icons.Icon.ChatFailed.symbol()
+                    .Idle | .Unrecognized(_) => client.icons.for_harness(child.harness)
+                }
+                let title = if child.title.is_empty() { "Untitled chat" } else { child.title.clone() }
+                agent_row(mut v, space.machine, target, title, .Child(move icon), online && a.operation is .Idle, w, p)
+                count += 1
+            }
+        }
+    }
+}

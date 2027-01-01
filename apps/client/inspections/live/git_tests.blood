@@ -1,0 +1,22 @@
+namespace client.inspections.live
+
+priv fn checkout(text: str) -> Result<api.WorkspaceGit, api.Failure> {
+    let reply = api.Reply.Answered(api.Json { text: text.clone() })
+    read_git(reply)
+}
+
+test "a checkout distinguishes an omitted lookup from an explicit no pull request" {
+    let missing = checkout(r#"{"branch":"main"}"#)
+    assert missing is .Ok(g) && g.pull_request is .None
+    let none = checkout(r#"{"branch":"main","pullRequest":null}"#)
+    assert none is .Ok(g) && g.pull_request is .Some(.None)
+    let detached = checkout(r#"{"branch":null,"detachedHead":"77bfad1","pullRequest":null}"#)
+    assert detached is .Ok(g) && g.branch is .None && g.pull_request is .Some(.None)
+}
+test "a populated lookup retains the link and status" {
+    let found = checkout(r#"{"branch":"search","pullRequest":{"number":42,"title":"Fix flag search","state":"open","isDraft":false,"url":"https://example.org/emojis/pull/42","checks":"passing"}}"#)
+    assert found is .Ok(g) && g.pull_request is .Some(.Some(pr)) && pr.number == 42 && pr.checks is .Passing
+}
+test "an incomplete pull request is not a successful lookup" {
+    assert checkout(r#"{"branch":"main","pullRequest":{}}"#) is .Err(.Unreadable { .. })
+}
