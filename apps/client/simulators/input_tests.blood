@@ -12,3 +12,11 @@ test "Simulator messages preserve Swift case labels, positional arguments and es
     for _ in 0..4100 { big.push("x") }
     assert Input.Posture(move big).encode() is .None
 }
+
+test "Only the current version of a host state can change orientation and posture" {
+    let pose = r#"{"orientation":"landscapeLeft","postures":["open"],"posture":"open","canRotate":true}"#
+    let payload = "\"message\":{\"state\":{\"_0\":$pose}}"
+    assert device_state("{\"version\":2,$payload}") is .None
+    let .Some(s) = device_state("{\"version\":1,$payload}") else { return assert false }
+    assert s.orientation == .LandscapeLeft && s.can_rotate && s.posture == .Some("open")
+}

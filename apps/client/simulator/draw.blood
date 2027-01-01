@@ -65,13 +65,18 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             return
         }
         if s.page is .Devices && s.manager.device() is .Some(d) {
+            if s.screen is .Showing(access, image) {
+                access.canvas(image, d, size, p, mut v)
+                return
+            }
             v.text("device", d.name, title)
             v.text("runtime", "${d.runtime.name} Simulator", note)
             if client.simulators.power(d) is .Shutdown {
                 kit.button(mut v, "start", "Start", primary, p, .Device(.Start))
                 v.key(.Enter, ui.Mods {}, .Device(.Start))
             } else if client.simulators.power(d) is .Booted {
-                kit.spinner(mut v, "connecting", "Connecting to simulator", 16.0, p)
+                if s.screen is .Failed(why) { v.text("reason", why, note) }
+                else { kit.spinner(mut v, "connecting", "Connecting to simulator", 16.0, p) }
                 kit.button(mut v, "restart", "Restart", button, p, .Device(.Restart))
                 kit.button(mut v, "shutdown", "Shut Down", button, p, .Device(.Shutdown))
             } else { v.text("status", "${d.state}…", note) }

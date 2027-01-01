@@ -2,11 +2,13 @@ namespace client.simulator
 
 enum Page { Devices, Types, Versions(str), Name(str, str, str), Rename(str) }
 pub enum Msg {
+    Screen(ScreenEvent)
     Device(client.simulators.Msg), Pick(kit.ComboPanelMsg), Focus(ui.Id)
     New, Rename, Edit(str), Save, Cancel
 }
 pub struct State {
     pub manager: client.simulators.Manager
+    priv screen: Screen = .Detached
     priv page: Page = .Devices
     priv panel: kit.ComboPanelState = kit.ComboPanelState.new()
     priv menu: kit.ComboMenu = kit.ComboMenu { options: [] }
@@ -45,8 +47,21 @@ priv fn State.open(mut s: State, move page: Page) {
     }
 }
 
-pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { client.simulators.Simulators } {
+pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) -> Vec<Delivery> needs {
+    client.simulators.Simulators
+} {
+    if msg is .Screen(event) { return s.screen_event(event.clone()) }
+    s.manage(move msg, mut c)
+    if s.screen is .Waiting(a) | .Showing(a, _) {
+        if !(s.page is .Devices) || !(s.manager.operation is .Idle)
+            || s.manager.target() != .Some(a.target.clone()) { return s.detach() }
+    }
+    []
+}
+
+priv fn State.manage(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { client.simulators.Simulators } {
     match move msg {
+        .Screen(_) => {}
         .Device(event) => {
             if event is .Answer(e) && !s.manager.awaits(e) { return }
             s.manager.on(move event)

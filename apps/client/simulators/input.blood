@@ -58,3 +58,45 @@ pub fn Input.encode(input: Input) -> Option<str> {
     let wire = "{\"version\":1,\"message\":{\"$tag\":$body}}"
     if wire.len() > 4096 { .None } else { .Some(move wire) }
 }
+
+// Independent: the host reports rotation support, display selection and hinge positions separately.
+pub struct DeviceState {
+    pub orientation: Orientation
+    pub can_rotate: bool
+    pub display: Option<str>
+    pub postures: Vec<str>
+    pub posture: Option<str>
+    pub screen_turns: Option<i64>
+    pub mountings: Option<std.Map<str, i64>>
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct StateBody {
+    orientation: str
+    can_rotate: bool
+    display: Option<str>
+    postures: Vec<str>
+    posture: Option<str>
+    screen_turns: Option<i64>
+    mountings: Option<std.Map<str, i64>>
+}
+@derive(std.Json) priv struct StateValue { _0: StateBody }
+@derive(std.Json) priv struct Message { state: StateValue }
+@derive(std.Json) priv struct Envelope { version: u64, message: Message }
+
+pub fn device_state(text: str) -> Option<DeviceState> {
+    if text.len() > 4096 { return .None }
+    let envelope = std.json.decode<Envelope>(text) ?? return .None
+    if envelope.version != 1 { return .None }
+    let body = move envelope.message.state._0
+    let orientation: Orientation = match body.orientation {
+        "portrait" => .Portrait
+        "landscapeRight" => .LandscapeRight
+        "portraitUpsideDown" => .PortraitUpsideDown
+        "landscapeLeft" => .LandscapeLeft
+        _ => return .None
+    }
+    .Some(DeviceState {
+        orientation, can_rotate: body.can_rotate, display: move body.display, postures: move body.postures
+        posture: move body.posture, screen_turns: body.screen_turns, mountings: move body.mountings
+    })
+}
