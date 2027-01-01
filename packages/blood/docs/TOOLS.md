@@ -167,7 +167,7 @@ With `--bench`, `--script`, `--shot` and `--pictures` the window opens behind th
 
 `./b pictures` draws the states of the window that `apps/client/pictures.blood` lists, light and dark, and compares them with the approved ones in `apps/client/pictures`. It takes seconds and no window. The clock moves by the same step in every frame, so the same code gives the same pixels. For what changed it writes the approved picture, the new one and the changed pixels side by side to `build/pictures`, and ends with 3, or with 1 when one couldn't be drawn. Look at them, then run it with `--approve`. Names limit both.
 
-While many areas change their look at once, the approved pictures of the three systems are renewed together and not by each change. After each merge `Check client pictures` draws them on GitHub's machines, tells which ones differ and keeps them with its run. `packages/blood/scripts/renew-pictures.sh` takes those of the newest run on main as approved. Look at each before you ship them.
+After each merge `Check client pictures` draws them on GitHub's machines, and fails when one differs from the approved one. Its page lists the merges since the last pass, and its run keeps the pictures. If yours is among the merges, look at each picture that differs. When you meant the change, `packages/blood/scripts/renew-pictures.sh` takes those of the newest run on main as approved, for all three systems. Ship them in a pull request of their own. When you didn't mean it, repair it. A picture that is new doesn't fail the check, but approve it too, as nobody notices a change to it before.
 
 ## Speed and size
 
