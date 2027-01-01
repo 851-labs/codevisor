@@ -96,6 +96,10 @@ void web_stop(void) {
 
 @interface WebContainer : NSView
 @property(nonatomic) uint32_t slot;
+@property(nonatomic) NSNumber *opener;
+@property(nonatomic) int openerId;
+@property(nonatomic) int popupId;
+@property(nonatomic, copy) NSDictionary *link;
 @property(nonatomic, copy) NSString *initial;
 @property(nonatomic, copy) NSDictionary *device;
 - (void)changed;
@@ -134,6 +138,7 @@ static NSMutableDictionary<NSNumber *, NSValue *> *browsers;
 // CEF may still be closing a page after AppKit drops its window. Keep its parent alive through on_before_close.
 static NSMutableDictionary<NSNumber *, WebContainer *> *parents;
 static NSMutableSet<NSNumber *> *discarding;
+static NSMutableDictionary<NSNumber *, NSNumber *> *offers;
 static NSString *temporaryRoot;
 static NSString *profileRoot;
 
@@ -238,7 +243,7 @@ static NSMutableDictionary *update(cef_browser_t *browser);
 static void openLink(cef_browser_t *b, const cef_string_t *url, cef_window_open_disposition_t disposition) {
     NSMutableDictionary *change = update(b);
     if (!change[@"links"]) change[@"links"] = [NSMutableArray new];
-    [change[@"links"] addObject:@{@"url":text(url), @"background":@(disposition == CEF_WOD_NEW_BACKGROUND_TAB)}];
+    [change[@"links"] addObject:@{@"url":text(url), @"background":(disposition == CEF_WOD_NEW_BACKGROUND_TAB ? @YES : @NO)}];
 }
 static int openTab(cef_request_handler_t *self, cef_browser_t *b, cef_frame_t *frame, const cef_string_t *url,
                    cef_window_open_disposition_t disposition, int gesture) {
@@ -315,6 +320,7 @@ int32_t web_start(void) {
     browsers = [NSMutableDictionary new];
     parents = [NSMutableDictionary new];
     discarding = [NSMutableSet new];
+    offers = [NSMutableDictionary new];
     slots = [NSMutableDictionary new];
     updates = [NSMutableDictionary new];
     schedule(&process, 0);
@@ -890,6 +896,18 @@ static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
     NSNumber *key = @(b->get_identifier(b));
     NSNumber *slot = slots[key];
     if (slot) {
+        NSNumber *offered = offers[slot];
+        [offers removeObjectForKey:slot];
+        if (offered && [parents[offered].opener isEqual:slot]) {
+            cef_browser_t *orphan = browsers[offered].pointerValue;
+            if (orphan) {
+                cef_browser_host_t *host = orphan->get_host(orphan);
+                [discarding addObject:offered];
+                host->close_browser(host, 1);
+                RELEASE(host);
+            }
+            // An in-flight creation still borrows its parent until created or aborted.
+        }
         clearDialog(slot);
         [activity removeObjectForKey:slot];
         [resizes removeObjectForKey:slot];
@@ -915,15 +933,62 @@ static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
     }
     RELEASE(b);
 }
-// Never let Chromium create a window outside the workspace.
+// Blood reserves the next child slot. Chromium must create the popup itself to retain its opener and POST body.
 static int popup(cef_life_span_handler_t *self, cef_browser_t *b, cef_frame_t *frame, int popupId,
                  const cef_string_t *url, const cef_string_t *name, cef_window_open_disposition_t disposition,
                  int gesture, const cef_popup_features_t *features, cef_window_info_t *info, cef_client_t **client,
                  cef_browser_settings_t *settings, cef_dictionary_value_t **extra, int *noScript) {
-    if (gesture) openLink(b, url, disposition);
+    NSNumber *source = slots[@(b->get_identifier(b))];
+    NSNumber *slot = source ? offers[source] : nil;
+    int cancel = 1;
+    if (gesture && slot && !parents[slot] && ![discarding containsObject:source]) {
+        WebContainer *view = [[WebContainer alloc] initWithFrame:NSMakeRect(0, 0, 960, 600)];
+        view.slot = slot.unsignedIntValue;
+        view.alphaValue = 0;
+        view.opener = source;
+        view.openerId = b->get_identifier(b);
+        view.popupId = popupId;
+        view.link = @{@"url":text(url), @"background":(disposition == CEF_WOD_NEW_BACKGROUND_TAB ? @YES : @NO), @"popup":slot};
+        parents[slot] = view;
+        info->parent_view = (__bridge void *)view;
+        info->runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+        info->bounds = (cef_rect_t){0, 0, 960, 600};
+        cancel = 0;
+    }
     RELEASE(frame);
     RELEASE(b);
-    return 1;
+    return cancel;
+}
+static void aborted(cef_life_span_handler_t *self, cef_browser_t *b, int popupId) {
+    int openerId = b->get_identifier(b);
+    for (NSNumber *slot in parents.allKeys) {
+        WebContainer *view = parents[slot];
+        if (view.opener && view.openerId == openerId && view.popupId == popupId && !browsers[slot])
+            [parents removeObjectForKey:slot];
+    }
+    RELEASE(b);
+}
+static void created(cef_life_span_handler_t *self, cef_browser_t *b) {
+    if (!b->is_popup(b)) { RELEASE(b); return; }
+    cef_browser_host_t *host = b->get_host(b);
+    NSView *child = (__bridge NSView *)host->get_window_handle(host);
+    WebContainer *view = (WebContainer *)child.superview;
+    if ([view isKindOfClass:WebContainer.class] && view.opener && browsers[view.opener] &&
+        [offers[view.opener] isEqual:@(view.slot)] && ![discarding containsObject:view.opener]) {
+        NSNumber *slot = @(view.slot);
+        browsers[slot] = [NSValue valueWithPointer:b];
+        slots[@(b->get_identifier(b))] = slot;
+        child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        updateSlot(slot)[@"started"] = @YES;
+        NSMutableDictionary *change = updateSlot(view.opener);
+        if (!change[@"links"]) change[@"links"] = [NSMutableArray new];
+        [change[@"links"] addObject:view.link];
+    } else {
+        if ([view isKindOfClass:WebContainer.class]) [parents removeObjectForKey:@(view.slot)];
+        host->close_browser(host, 1);
+        RELEASE(b);
+    }
+    RELEASE(host);
 }
 static cef_display_handler_t display = {
     .base = BASE(cef_display_handler_t), .on_title_change = title, .on_address_change = address,
@@ -933,6 +998,7 @@ static cef_load_handler_t load = {
     .base = BASE(cef_load_handler_t), .on_loading_state_change = loading, .on_load_error = failed
 };
 static cef_life_span_handler_t life = {.base = BASE(cef_life_span_handler_t), .on_before_popup = popup,
+    .on_before_popup_aborted = aborted, .on_after_created = created,
     .do_close = detach, .on_before_close = closed};
 static cef_display_handler_t *get_display(cef_client_t *self) { return &display; }
 static cef_load_handler_t *get_load(cef_client_t *self) { return &load; }
@@ -1033,6 +1099,14 @@ static BOOL startPage(WebContainer *view, NSString *value, const uint8_t *bytes,
 }
 
 uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size) {
+    if (!length) {
+        WebContainer *view = parents[@(slot)];
+        if (!view.opener || !browsers[@(slot)]) return 0;
+        [offers removeObjectForKey:view.opener];
+        view.opener = nil;
+        view.link = nil;
+        return (uintptr_t)(__bridge_retained void *)view;
+    }
     if (!registrations) {
         activity = [NSMutableDictionary new];
         resizes = [NSMutableDictionary new];
@@ -1059,7 +1133,13 @@ void web_release(uint64_t view) { CFBridgingRelease((void *)(uintptr_t)view); }
 
 void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length) {
     cef_browser_t *b = browsers[@(slot)].pointerValue;
+    if (action == 29) {
+        NSString *child = [[NSString alloc] initWithBytes:url length:length encoding:NSUTF8StringEncoding];
+        offers[@(slot)] = @(child.longLongValue);
+        return;
+    }
     if (!b && action == 7) {
+        [offers removeObjectForKey:@(slot)];
         for (WebContext *route in contexts.allValues) [route.pending removeObjectForKey:@(slot)];
         [sessions removeObjectForKey:@(slot)];
         [updates removeObjectForKey:@(slot)];

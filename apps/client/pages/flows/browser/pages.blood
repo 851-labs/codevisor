@@ -12,6 +12,7 @@ pub fn State.browser_turn(
     let machine = s.machine.clone()
     for i in s.browser_tabs {
         let opener = s.tabs[i].id.text
+        let can_close = s.tabs.len() > 1 || s.tabs[i].leaves.len() > 1
         for leaf in mut s.tabs[i].leaves {
             if !(leaf.content is .Browser(_)) { continue }
             let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
@@ -27,6 +28,9 @@ pub fn State.browser_turn(
                 && address.is_empty() && part.resume(machine, key) { changed = true }
             if part.turn(mut window, visible, machine, replies, outside) {
                 if part.asks_to_leave() { s.selected = i; rows_changed = true }
+                if part.closed_itself() && can_close {
+                    s.accepted.push(Confirmation { target: .Pane(opener.clone(), leaf.pane), chats: [] })
+                }
                 if part.accepted_close() is .Some(page) {
                     for r in s.leaving {
                         if r.tab == opener && r.pane == leaf.pane && r.page == page {
@@ -53,7 +57,14 @@ pub fn State.browser_turn(
         }
     }
     if rows_changed { s.refresh_strip() }
-    for (source, link) in links { let _ = s.browser_link(source, link.url, link.background) }
+    for (source, link) in links {
+        if link.popup is .Some(slot) {
+            let i = s.index_of(source) ?? continue
+            let child = window.adopt(slot) ?? continue
+            let part = client.browser.State.popup(child, link.url)
+            s.insert_browser(i, link.url, link.background, move part)
+        } else { let _ = s.browser_link(source, link.url, link.background) }
+    }
     changed
 }
 

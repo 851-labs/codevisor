@@ -1,0 +1,25 @@
+namespace webview
+
+/// Reserve an id before Chromium asks synchronously for a parent view. A reservation has no renderer.
+pub fn Window.offer(mut w: Window, opener: Page) needs { Pages } {
+    if w.offers.any({ pair => pair.0 == opener }) { return }
+    w.serial += 1
+    let child = Page { slot: w.serial }
+    w.offers.push((opener, child))
+    Pages.command(opener, .Offer(child))
+}
+
+/// Attach the actual popup without issuing a second navigation. Only consume a live opener's offer once.
+pub fn Window.adopt(mut w: Window, slot: u32) -> Option<Page> needs { Pages } {
+    let i = w.offers.find_index({ pair => pair.1.slot == slot }) ?? return .None
+    let (opener, child) = w.offers[i]
+    if !w.current.contains(opener) { return .None }
+    let _ = w.offers.try_remove(i)
+    // An empty destination tells the adapter to attach the child already created in this slot.
+    let attached = Pages.open(w.host, child, "", "")
+    w.offer(opener)
+    if !attached { return .None }
+    w.parents.push((child, w.host))
+    w.keep(child)
+    .Some(child)
+}

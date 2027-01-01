@@ -89,3 +89,36 @@ test "a cached tab icon is released without opening or closing a page" {
         assert Recorder.read().starts == 0 && Recorder.read().closed.is_empty()
     }
 }
+
+test "a popup reservation is single use and vanishes with its opener" {
+    provide { Mock } {
+        let w = Window.new()
+        w.begin(1)
+        let parent = w.open("https://example.org/") ?? return assert false
+        w.keep(parent)
+        w.offer(parent)
+        w.offer(parent)
+        assert w.offers.len() == 1 && Recorder.read().opened == [parent]
+        let offered = w.offers[0].1
+        assert w.adopt(parent.slot).is_none()
+        assert w.adopt(offered.slot) == .Some(offered)
+        assert w.adopt(offered.slot).is_none()
+        let late = w.offers[0].1
+        w.finish()
+        w.begin(1)
+        w.keep(offered)
+        assert w.adopt(late.slot).is_none()
+        w.finish()
+        assert w.offers.is_empty() && Recorder.read().closed == [parent]
+        assert Recorder.read().opened == [parent, offered]
+    }
+}
+
+test "a browser update distinguishes an adopted popup from a plain link" {
+    let body = r#"{"links":[{"url":"about:blank","background":false,"popup":1026},"#
+    body.push(r#"{"url":"https://example.org/","background":true}]}"#)
+    let change = std.json.decode<Update>(body)?
+    let .Some(rows) = change.links else { return assert false }
+    assert rows[0].popup == .Some(1026) && !rows[0].background
+    assert rows[1].popup.is_none() && rows[1].background
+}

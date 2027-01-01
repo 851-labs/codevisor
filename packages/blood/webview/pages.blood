@@ -6,7 +6,7 @@ namespace webview
 @derive(Copy, Eq, Show) pub enum Zoom { In, Out, Reset }
 @derive(Copy, Eq, Show) pub enum Step { Start, Forward, Backward }
 @derive(Eq, Show) pub enum Command {
-    RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
+    Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str }
@@ -29,7 +29,7 @@ namespace webview
 
 @derive(std.Json) pub struct Icon { pub w: u64, pub h: u64, pub rgba: str }
 
-@derive(std.Json) pub struct Link { pub url: str, pub background: bool }
+@derive(std.Json) pub struct Link { pub url: str, pub background: bool, pub popup: Option<u32> = .None }
 
 pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
 pub enum Change {
@@ -63,6 +63,7 @@ pub struct Window {
     priv runtime: Runtime = .Cold
     priv serial: u32 = 1024
     priv current: Vec<Page> = []
+    priv offers: Vec<(Page, Page)> = []
     priv saved: Vec<Page> = []
     priv icons: Vec<(Page, ui.ImageId)> = []
     priv windows: Vec<(ui.Id, u64)> = []
@@ -127,6 +128,7 @@ pub fn Window.finish(mut w: Window) needs { Pages } {
     w.pictures.retain { pair => w.current.contains(pair.0) }
     for page in w.previous { if !w.current.contains(page) { Pages.close(w.parent(page), page) } }
     w.parents.retain { pair => w.current.contains(pair.0) }
+    w.offers.retain { pair => w.current.contains(pair.0) }
 }
 pub fn Window.stop(mut w: Window) needs { Pages } {
     for pair in move std.mem.take(mut w.icons) { Pages.release(w.host, pair.1) }

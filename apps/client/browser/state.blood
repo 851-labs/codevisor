@@ -131,6 +131,7 @@ pub fn State.turn(
         return true
     }
     let .Some(page) = s.load.page() else { return changed }
+    if s.driver is .Person { window.offer(page) }
     if window.place(page, outside) {
         s.snapshot = .Waiting
         if s.load is .Ready(_) | .Hidden(_, _) { webview.Pages.capture(page) }
@@ -322,7 +323,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
         }
         .Failed(code) => if code != -3 { s.load = .Failed(e.page, code) }
         .Closed => {
-            if s.exit is .Requested(page) { s.exit = .Accepted(page) }
+            if s.exit is .Requested(page) { s.exit = .Accepted(page) } else { s.exit = .SelfClosed }
             s.load = .Closed
             s.snapshot = .Waiting
             s.links.clear()
