@@ -9,6 +9,8 @@ function fileFor(pathname) {
   if (pathname === "/appcast-arm64.xml") return { name: "appcast.xml", type: "application/xml" }
   if (/^\/server\/(stable|alpha)\.json$/.test(pathname))
     return { name: "server.json", type: "application/json" }
+  if (/^\/blood\/(stable|alpha)\.json$/.test(pathname))
+    return { name: "blood.json", type: "application/json" }
   const archive =
     /^\/rehearsal\/(Codevisor-\d+\.zip)$/.exec(pathname) ??
     /^\/rehearsal\/(\d+\/codevisor-server-[a-z0-9-]+\.tar\.gz(?:\.sha256)?)$/.exec(pathname)

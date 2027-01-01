@@ -206,7 +206,14 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
         }
         .Skill(update) => s.chosen.skills.learn(move update)
         .ClearTest(id) => s.chosen.device.clear_test(id)
-        .Updates(news) => s.chosen.updates.learn(move news)
+        .Updates(news) => {
+            let had = s.chosen.updates.overview().notice
+            s.chosen.updates.learn(move news)
+            if had is .None && s.chosen.updates.overview().notice is .CameBack {
+                s.tell(came_back(), mut cmds)
+            }
+            if s.chosen.updates.overview().app is .MustEnd { s.on_quitting(.Begin, mut cmds) }
+        }
         .Device(u) => {
             if s.chosen.device.completed_test(u) is .Some(id) {
                 cmds.after(std.time.millis(3000), .Learned(.ClearTest(id)))
@@ -254,6 +261,14 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     // The keyboard goes on with the sign-in, unless the person is elsewhere by now.
     if next is .Some(link) && s.settings is .Some(settings) && settings.is_at(link.place) {
         s.tell_settings(.Go(link.clone()))
+    }
+}
+/// The guard of an update brought the previous version back.
+priv fn came_back() -> kit.Toast {
+    kit.Toast {
+        text: "The update didn’t work on this computer"
+        detail: "The version you had is back, with your data. Codevisor can update again when a newer version is out."
+        is_persistent: true
     }
 }
 /// Before the first frame: the app starts without its window.

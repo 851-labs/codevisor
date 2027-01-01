@@ -47,6 +47,9 @@ pub struct Launch {
     priv told: std.sync.Mutex<Told>
 }
 
+/// The app that this is a start of, for what runs beside it.
+pub fn Launch.app(l: Launch) -> App { l.app.clone() }
+
 priv const RECORD: str = "update.json"
 priv const REPORT: str = "first-launch.json"
 priv const GUARD: str = "codevisor-update"
@@ -120,7 +123,7 @@ fn Launch.say(l: Launch, progress: Progress) needs { std.sys.Fs, std.sys.Stdio }
 /// `update.json`, as far as the new version needs it. Only the guard writes it.
 @derive(std.Json) struct Change { new_build: u64 = 0, state: std.json.Value = .Null, databases: Vec<Kept> = [] }
 /// A database, and its copy from before the update.
-@derive(std.Json) struct Kept { path: str, copy: str, existed: bool }
+@derive(Eq, std.Json) struct Kept { path: str, copy: str, existed: bool }
 fn Change.read(app: App) -> Change needs { std.sys.Fs } {
     let text = (try std.sys.Fs.read_text(app.update(RECORD))).ok() ?? return Change {}
     (try std.json.decode<Change>(text)).ok() ?? Change {}
@@ -137,6 +140,16 @@ fn Change.is_open_for(c: Change, build: u64) -> bool {
 priv fn Change.copy_of(c: Change, path: str) -> Option<str> {
     for kept in c.databases { if kept.path == path && kept.existed { return .Some(kept.copy.clone()) } }
     .None
+}
+fn Change.outcome(c: Change) -> client.updates.Outcome {
+    if c.is_in("not_installed") { return .NotReplaced }
+    for state in ["reopening", "restored", "restore_failed"] {
+        let .Some(said) = c.state.get_view(state) else { continue }
+        // The person wanted that one back.
+        if said.get_view("why") is .Some(why) && why.as_str_view() == .Some("asked") { return .Nothing }
+        return client.updates.Outcome.CameBack { build: c.new_build }
+    }
+    .Nothing
 }
 fn Change.is_copying(c: Change) -> bool { c.is_in("prepared") || c.is_in("keeping_data") }
 

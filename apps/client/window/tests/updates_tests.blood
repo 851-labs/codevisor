@@ -44,3 +44,23 @@ test "a row says how far its update is, offers Cancel only where that works, and
         assert d.shows("Updating…") && !d.shows("Update failed: No space left on the disk")
     }
 }
+priv fn hear(mut d: kit.testing.TestWindow<Page, Msg>, move overview: client.updates.Overview) {
+    d.send_msg(.Learned(.Updates(client.updates.News { overview, clock: client.local_time.WallClock {} })))
+}
+test "the app ends for its update without a question" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    hear(mut d, client.updates.Overview {})
+    assert !d.scene.is_quitting()
+    hear(mut d, client.updates.Overview { app: .MustEnd })
+    assert d.scene.is_quitting() && d.alert() is .None
+}
+test "a version that came back says so once, until the person closes it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    hear(mut d, client.updates.Overview { notice: .CameBack })
+    d.advance_ms(60_000)
+    assert d.shows("The update didn’t work on this computer")
+    d.click("Dismiss")
+    hear(mut d, client.updates.Overview { notice: .CameBack })
+    d.advance_ms(2_000)
+    assert !d.shows("The update didn’t work on this computer")
+}

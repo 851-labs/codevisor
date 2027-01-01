@@ -24,16 +24,18 @@ priv fn harnesses_json(more: str) -> str {
     let info = r#"{"installedVersion":"0.40.0","latestVersion":"0.41.0","updateAvailable":true}"#
     "[{\"id\":\"codex\",\"name\":\"Codex\",\"symbolName\":\"\",\"source\":\"registry\",\"launchKind\":\"executable\",\"enabled\":true,\"readiness\":{\"state\":\"ready\"},\"updateInfo\":$info$more}]"
 }
-priv const AT_REST: str = r#"{"state":"idle","harnessIds":[],"pausing":0,"startedAt":""}"#
+const AT_REST: str = r#"{"state":"idle","harnessIds":[],"pausing":0,"startedAt":""}"#
 
 /// One line for all that the page would say.
 priv fn line(o: client.updates.Overview) -> str {
     let out: Vec<str> = [o.title()]
     for m in o.machines { for c in m.each() { out.push("${m.name}: ${c.name} ${c.detail()}") } }
+    if o.app is .MustEnd { out.push("ends") }
+    if o.notice is .CameBack { out.push("came back") }
     std.text.join(out, " | ")
 }
 /// Waits until the page says this, and gives what it says at last.
-priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.Clock } {
+fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.Clock } {
     let (now, until) = ("", worker.now_ms() + 10_000)
     while worker.now_ms() < until && now != expected {
         if client.updates.Updates.take_overview() is .Some(o) { now = line(o) }
@@ -44,9 +46,10 @@ priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.C
 
 @tag("live") test "it finds what is newer, updates a server and a harness, and says why one didn't work" {
     let (client_end, worker_end) = worker.open<Job, client.updates.Overview>()
+    let script = scripted(Script { is_possible: false })
     provide {
         std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyStudio, api.testing.FakeServer
-        LiveUpdates(client_end)
+        LiveUpdates(client_end), Scripted(script)
     } {
         api.testing.Server.answer(.Get, "/v1/update", update_json("1.0", ""))
         api.testing.Server.answer(.Get, "/v1/health", health_json("1.0"))
@@ -94,13 +97,15 @@ priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.C
             assert asked.contains("GET /v1/update?refresh=1&channel=stable") && asked.contains("GET /v1/update?channel=stable")
         }
     }
+    std.sync.Shared.release_mutex(move script)
     client_end.close(move worker_end)
 }
 @tag("live") test "Update All sends a machine one request, and one that is away keeps what it had" {
     let (client_end, worker_end) = worker.open<Job, client.updates.Overview>()
+    let script = scripted(Script { is_possible: false })
     provide {
         std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyStudio, api.testing.FakeServer
-        LiveUpdates(client_end)
+        LiveUpdates(client_end), Scripted(script)
     } {
         api.testing.Server.answer(.Get, "/v1/update", update_json("1.0", ""))
         api.testing.Server.answer(.Get, "/v1/health", health_json("1.0"))
@@ -128,5 +133,6 @@ priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.C
             assert posts == ["POST /v1/updates/run"]
         }
     }
+    std.sync.Shared.release_mutex(move script)
     client_end.close(move worker_end)
 }

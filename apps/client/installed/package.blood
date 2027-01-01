@@ -6,7 +6,7 @@
 Package {
     name: "client.installed"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
-    deps: [Dep { name: "ui", allow_ffi: true }]
+    deps: [Dep { name: "client.updates" }, Dep { name: "ui", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["installed_*"]
         linux: Link { c_sources: ["linux/app.c", "linux/data.c", "linux/service.c"], c_flags: ["-std=c23"] }

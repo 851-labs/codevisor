@@ -4,13 +4,15 @@ namespace client.updates.live
 /// Each machine is asked at the same time, and the round is over when the last has answered.
 fn look_around(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
-) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
     loop {
         let (machines, is_new) = worker.shared_lock(state).with { mut l =>
             ([h.machine.id.clone() for h in l.state.hosts if h.is_online()], l.state.round is .New)
         }
         scope {
-            let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+            let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = [fork { look_for_own(state, is_new) }]
             for i in 0..machines.len() { all.push(fork { ask(state, own_jobs, machines[i], is_new) }) }
             for one in move all { std.tasks.Task.join_ok(move one) }
         }
@@ -69,6 +71,10 @@ priv fn ask_about_server(
         if l.state.channel != channel { return }
         l.state.change(machine) { mut h =>
             if h.server is .Updating(_) { return }
+            if h.own.is_here() {
+                if answer is .Ok(info) { h.info = .Some(info.clone()) }
+                return
+            }
             match answer {
                 .Ok(info) => {
                     h.trouble = ""

@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, readFileSync, renameSync, statSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { describePackage, signedFeed } from "../../../scripts/release/blood-app/update-feed.mjs"
 import { signSparkleUpdate } from "../../../scripts/release/sign-sparkle-update.mjs"
 
 const [signed, keyFile, output, lastSwiftBuild] = process.argv.slice(2)
@@ -20,11 +21,10 @@ const plist = (key) =>
 const build = plist("CFBundleVersion")
 const archive = join(output, `Codevisor-${build}.zip`)
 pack()
-const signature = signSparkleUpdate(
-  readFileSync(archive),
-  readFileSync(keyFile, "utf8"),
-  plist("SUPublicEDKey")
-)
+const url = `https://updates.codevisor.dev/rehearsal/Codevisor-${build}.zip`
+const keys = [readFileSync(keyFile, "utf8"), plist("SUPublicEDKey")]
+const signature = signSparkleUpdate(readFileSync(archive), ...keys)
+writeBloodFeed()
 execFileSync(
   process.execPath,
   [
@@ -40,7 +40,7 @@ execFileSync(
     "--build",
     build,
     "--url",
-    `https://updates.codevisor.dev/rehearsal/Codevisor-${build}.zip`,
+    url,
     "--signature",
     signature,
     "--length",
@@ -64,4 +64,13 @@ function pack() {
   } finally {
     renameSync(app, signed)
   }
+}
+
+function writeBloodFeed() {
+  const release = {
+    version: plist("CFBundleShortVersionString"),
+    build: Number(build),
+    packages: [describePackage(`macos-arm64-app=${archive}=${url}`)]
+  }
+  writeFileSync(join(output, "blood.json"), signedFeed(release, ...keys))
 }
