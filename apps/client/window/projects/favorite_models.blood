@@ -1,18 +1,26 @@
 namespace client.window
 
-enum ModelAction { Ignore, Open, Toggle(str) }
+enum ModelAction { Ignore, Open, Toggle(str), Settings(client.settings.places.Link) }
 
 fn Msg.model_action(m: Msg) -> ModelAction {
+    if m is .Page(_, .Content { msg: .Side(.Compose(.DraftAction(.Manage))), .. })
+        | .Page(_, .Content { msg: .Chat(.Composer(.DraftAction(.Manage))), .. }) {
+        return .Settings(client.settings.places.Link { place: .Harnesses })
+    }
+    if m is .Page(_, .Content { msg: .Side(.Compose(.DraftAction(.SignIn(id)))), .. }) {
+        return .Settings(client.settings.pages.sign_in_row(id))
+    }
     let .Draft(.Compose(.Search(action)))
         | .Page(_, .Content { msg: .Side(.Compose(.Search(action))), .. })
         | .Page(_, .Content { msg: .Chat(.Composer(.Search(action))), .. }) = m else { return .Ignore }
-    if action is .Open(.Config("model")) { return .Open }
+    if action is .Open(.Config("model")) | .Popover(.Toggle(_), _) { return .Open }
     if action is .Panel(.Favorite(key)) { return .Toggle(key.clone()) }
     .Ignore
 }
-fn State.model_action(mut s: State, action: ModelAction) {
+fn State.model_action(mut s: State, action: ModelAction, now: u64) {
     match action {
         .Ignore => {}
+        .Settings(link) => s.open_settings(.Some(link.clone()), now)
         .Open => s.show_favorites()
         .Toggle(key) => {
             let saved = s.chosen.preferences.text(.FavoriteModels)

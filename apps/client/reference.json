@@ -13,6 +13,11 @@
     "press File",
     "move 600 120"
   ],
+  "chat-model": [
+    "press Add skin tones to the picker, unread",
+    "press Harness and model",
+    "move 620 110"
+  ],
   "chat-done": ["press Add skin tones to the picker, unread", "move 620 110"],
   "chat-working": ["press Cache prompt prefixes between runs, working", "move 620 110"],
   "chat-media": ["press Show fan speed in the menu bar, working", "move 620 110"],
@@ -270,7 +275,7 @@
     "type timeout",
     "press Linux · Setup timeout",
     "press Harness and model",
-    "press Haiku",
+    "press Haiku 5.5",
     "press Message",
     "type Cache prompt prefixes between runs.",
     "key enter"
@@ -282,7 +287,7 @@
     "type timeout",
     "press Linux · Setup timeout",
     "press Harness and model",
-    "press Haiku",
+    "press Haiku 5.5",
     "press Message",
     "type Cache prompt prefixes between runs.",
     "key enter",

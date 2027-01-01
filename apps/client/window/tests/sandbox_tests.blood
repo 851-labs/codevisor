@@ -263,7 +263,7 @@ test "a silent connection shows a readable log then checks the original reservat
         d.click("Check Status")
         settle_setup(mut d)
         assert d.page.state.title() == "Check connection"
-        assert d.says("Haiku")
+        assert d.says("Haiku 5.5")
         assert d.says("Check logs next") && d.shows("Send")
         assert d.page.state.known.machines.len() == 4
     }
@@ -309,7 +309,7 @@ test "archive from an open sandbox checks the backup, cancels and then saves the
         d.key(.Enter)
         settle_setup(mut d)
         assert d.page.state.title() == "Compare invoices"
-        assert d.says("Haiku")
+        assert d.says("Haiku 5.5")
         d.key(.Char('a'), ui.Mods { cmd: true, shift: true })
         settle_setup(mut d)
         assert d.shows("Archive Sandbox")
@@ -335,7 +335,7 @@ test "archive from an open sandbox checks the backup, cancels and then saves the
         settle_setup(mut d)
         assert d.page.state.front() == .Main
         assert d.page.state.title() == "Compare invoices"
-        assert d.says("Haiku")
+        assert d.says("Haiku 5.5")
     }
 }
 

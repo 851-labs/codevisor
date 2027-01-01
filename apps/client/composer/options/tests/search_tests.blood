@@ -59,3 +59,22 @@ test "the same model value on two harnesses selects the matching account without
     assert s.selection() is .Some(previous) && previous.harness_account_id == .Some("second")
     assert s.editor.text == "Keep this" && s.editor.head == 2 && s.editor.anchor == 6
 }
+
+test "the model button opens a searchable popover and Escape leaves the selection in the message" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    s.picker = .Ready(example("demo"))
+    s.editor.reset("Keep this")
+    s.editor.head = 2
+    s.editor.anchor = 6
+    let button = ui.Id.root().child("model")
+    s.search_options(.Popover(.Toggle(button), ui.Id.none()), mut c)
+    assert s.search is .Open { surface: .Popup(box), menu, .. } && box.is_open() && menu.options[0].section == "demo"
+    s.search_options(.Panel(.Query { text: "B", list: ui.Id.none() }), mut c)
+    s.search_options(.Panel(.Escape), mut c)
+    assert s.search is .Closed && s.editor.text == "Keep this" && s.editor.head == 2 && s.editor.anchor == 6
+    s.search_options(.Popover(.Toggle(button), ui.Id.none()), mut c)
+    s.search_options(.Panel(.Query { text: "B", list: ui.Id.none() }), mut c)
+    s.search_options(.Panel(.Choose), mut c)
+    assert s.search is .Closed && s.picker is .Pending(_, pick) && pick.value == "b"
+}

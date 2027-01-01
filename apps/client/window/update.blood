@@ -9,7 +9,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let before = s.shown.clone()
     let models = m.model_action()
     s.handle(move m, mut cmds)
-    s.model_action(models)
+    s.model_action(models, cmds.now())
     if local && side != s.side {
         s.chosen.preferences.choose(.SidebarMode, .Text(if s.side is .Bots { "chat" } else { "code" }))
     }

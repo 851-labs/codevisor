@@ -103,6 +103,20 @@ test "a harness is added on all machines, and its switch counts at once" {
     }
 }
 
+test "the current model opens over the draft and links to Harnesses" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.click("Add skin tones to the picker, unread")
+        turn(mut d, 8)
+        d.click("Harness and model")
+        d.advance_ms(250)
+        assert d.shows("Haiku 5.5")
+        d.click("Manage Harnesses…")
+        turn(mut d, 4)
+        assert title(d) == "Harnesses"
+    }
+}
+
 test "New Chat links to harness settings without starting a sign in" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())

@@ -234,5 +234,6 @@ priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: 
 
 pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     s.draw_commands(p, mut v)
+    s.draw_models(p, mut v)
     kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
 }

@@ -40,3 +40,26 @@ fn State.pick_model_row(mut s: State, id: str) {
         }
     }
 }
+
+/// Keep action IDs distinct from model values, even when a provider uses the same words.
+@derive(std.Json) enum ModelItem { Model(str), SignIn(str), Manage }
+
+fn Picker.add_actions(picker: Picker, mut menu: kit.ComboMenu) {
+    let selected = std.mem.replace(mut menu.selected, "")
+    for row in mut menu.options {
+        let checked = selected == row.id
+        row.id = std.json.encode(ModelItem.Model(row.id.clone()))
+        if checked { menu.selected = row.id.clone() }
+    }
+    if picker is .Draft(d) {
+        for h in d.sign_ins {
+            menu.options.push(kit.ComboOption {
+                id: std.json.encode(ModelItem.SignIn(h.id.clone())), title: "Sign in to use ${h.title}…"
+                section: h.title.clone(), keywords: h.id.clone()
+            })
+        }
+    }
+    menu.options.push(kit.ComboOption {
+        id: std.json.encode(ModelItem.Manage), title: "Manage Harnesses…", section: kit.COMBO_ACTIONS
+    })
+}

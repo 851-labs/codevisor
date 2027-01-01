@@ -32,9 +32,9 @@ priv fn open_control_menu(h: client.models.Harness, control: Control, mut cmds: 
 fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.model_surface is .Settings || room < 48.0 || s.picker is .Initial { return }
     match s.picker {
-        .Ready(h) => draw_options(h, room, p, mut v)
+        .Ready(h) => s.draw_options(h, room, p, mut v)
         .Draft(d) => if d.catalog is .Ready { all, selected } {
-            draw_options(all[selected], room, p, mut v)
+            s.draw_options(all[selected], room, p, mut v)
         } else { s.notice(room, p, mut v) }
         .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _) | .Saving(_, _, _)
         | .Refused(_, _) | .Initial => s.notice(room, p, mut v)
@@ -51,7 +51,7 @@ priv fn State.notice(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn State.draw_options(s: State, h: client.models.Harness, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let model = h.title.clone()
     let level = ""
     let mode = ""
@@ -82,8 +82,13 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
     if selected { colors.label = p.label }
     kit.place(mut v, "model", ui.Rect.new(0.0, 0.0, w, SIDE)) { mut v =>
         kit.ghost_button(mut v, "models", w, SIDE, colors) { mut v, style =>
-            kit.ghost_button_action(mut v, "Harness and model", true, .OpenPicker)
-            v.describe(0, model)
+            let says = kit.ComboAccessibility {
+                name: "Harness and model", value: model.clone(), help: "Open the context menu for additional options"
+            }
+            if s.search is .Open { surface: .Popup(popup), .. } {
+                kit.make_combo_button(mut v, popup, says, combo_message)
+            } else { kit.make_combo_button(mut v, kit.ComboBox.new(), says, combo_message) }
+            v.on_menu(.OpenPicker)
             label.draw(mut v, icon, model, w, SIDE, style)
         }
     }

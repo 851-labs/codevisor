@@ -107,7 +107,7 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, a: Availability, mut cmds:
     if rows[at].action is .Compact { .Some(.Compact) } else { .None }
 }
 fn State.menu_height<M>(s: State, p: kit.Palette, mut v: ui.View<M>) -> f32 {
-    if s.search is .Open { menu, prompt, .. } {
+    if s.search is .Open { menu, prompt, surface: .Inline(_, _), .. } {
         // Count headings and dividers too. Filtering never moves the editor.
         let look = kit.ComboPanel { prompt: prompt.clone(), max_w: 0.0, max_rows: 6, has_headings: true }
         return kit.combo_panel_size(mut v, menu.options, look, p.metrics).h + 30.0
@@ -115,7 +115,7 @@ fn State.menu_height<M>(s: State, p: kit.Palette, mut v: ui.View<M>) -> f32 {
     if s.fork is .Idle { 0.0 } else { ROW + 6.0 }
 }
 fn State.menu_rows(s: State, width: f32, height: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.search is .Open { .. } { s.draw_search(width, height, p, mut v); return }
+    if s.search is .Open { surface: .Inline(_, _), .. } { s.draw_search(width, height, p, mut v); return }
     match s.fork {
         .Idle => {}
         .Pending | .Waiting(_) => v.text("fork", "Forking chat…", v.style(ui.Style { color: .Some(p.secondary) }))
