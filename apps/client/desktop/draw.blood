@@ -30,13 +30,13 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         .DisplayAsleep => "The display is asleep."
                         .SessionSwitched => "Another user is logged in."
                         .NoDisplay => "There’s no display to share."
-                        .NothingToView(message) => message ?? "There’s nothing to show yet."
+                        .NothingToView(message) => message.clone() ?? "There’s nothing to show yet."
                         .PermissionMissing => "Screen recording permission is missing."
                         .UpdateNeeded => "Update Codevisor on the remote computer."
                         .UnsupportedOnThisDevice => "This device can’t show the desktop."
                         .NetworkBlocked => "Couldn’t open a video connection."
                         .CantReach => "The computer is offline."
-                        .Unclassified(message) => message ?? "Couldn’t connect to the desktop."
+                        .Unclassified(message) => message.clone() ?? "Couldn’t connect to the desktop."
                     }
                     v.text("reason", why, label)
                     kit.button(mut v, "retry", if takeover { "View Here" } else { "Retry" }, button, p, .Connect)
