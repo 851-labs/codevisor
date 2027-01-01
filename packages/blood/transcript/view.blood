@@ -41,7 +41,11 @@ pub fn State.draw_with_end(
     let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })
     v.stack("transcript", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
         if !plan.rows.is_empty() { draw_rows(mut v, g) }
-        if header > 0.0 { kit.scroll.top_edge_effect(mut v, "top edge", header, plan.hidden_above, p, hover) }
+        if header > 0.0 {
+            kit.scroll.top_edge_effect(mut v, "top edge", header, plan.hidden_above, p, hover)
+        } else if s.assets.presentation is .Conversation && plan.hidden_above > 0.0 {
+            kit.scroll.top_rule(mut v, plan.hidden_above, p)
+        }
         draw_scroll_to_end(mut v, g)
         if tools is .Quote { draw_quote(mut v, g) }
     }

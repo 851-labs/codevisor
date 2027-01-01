@@ -132,3 +132,28 @@ test "chat lists keep one 24 point column per level while new items arrive" {
     let full = Doc.from_markdown_with_assets(source, Assets { presentation: .Conversation })
     assert full.blocks.len() == 6
 }
+
+priv fn token_at(spans: Vec<ui.RichSpan>, byte: u32) -> TextColor {
+    for span in spans { if span.end > byte { return text_color_of(span.mark) } }
+    .Label
+}
+
+test "conversation code uses the same GitHub roles across languages and theme changes" {
+    let ts = code_spans("function find(x: Point) { return x }", "ts", true)
+    assert token_at(ts, 0) is .Keyword && token_at(ts, 9) is .Function
+    assert token_at(ts, 14) is .Variable && token_at(ts, 17) is .Type
+    assert token_at(ts, 33) is .Code
+    let swift = code_spans("func find(_ x: Point)", "swift", true)
+    assert token_at(swift, 12) is .Variable
+    assert token_at(swift, 5) is .Function && token_at(swift, 15) is .Type
+    let py = code_spans("print(42) # count", "python", true)
+    assert token_at(code_spans("def find(x):", "python", true), 9) is .Variable
+    assert token_at(py, 6) is .Number && token_at(py, 11) is .Comment
+    for dark in [false, true] {
+        let p = kit.THEMES[0].palette(ui.Look.standard(dark))
+        let violet = ui.Color.from_rgb(if dark { 0xB392F0 } else { 0x6F42C1 }, 1.0)
+        let orange = ui.Color.from_rgb(if dark { 0xFFAB70 } else { 0xE36209 }, 1.0)
+        assert token_at(ts, 9).chat_color(p) == violet && token_at(swift, 15).chat_color(p) == violet
+        assert token_at(ts, 14).chat_color(p) == orange
+    }
+}

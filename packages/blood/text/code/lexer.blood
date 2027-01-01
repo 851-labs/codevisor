@@ -373,7 +373,7 @@ priv fn CodeLexer.name(mut l: CodeLexer, s: [u8], after: After) -> HighlightRole
     if labels && (l.language is .Ruby | .GraphQl || (l.language.is_script() && !l.ends_value)) { return .Property }
     if !word.is_empty() && std.text.is_ascii_upper(word[0]) { .Type } else { .Plain }
 }
-priv fn declares_function(word: [u8]) -> bool {
+fn declares_function(word: [u8]) -> bool {
     std.bytes.eq(word, b"func") || std.bytes.eq(word, b"def") || std.bytes.eq(word, b"function")
         || std.bytes.eq(word, b"fn") || std.bytes.eq(word, b"rpc") || std.bytes.eq(word, b"fun")
 }

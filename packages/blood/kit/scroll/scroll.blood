@@ -179,6 +179,13 @@ priv const EDGE_FADE_HEIGHT: f32 = 16.0
 priv fn edge_color(p: kit.Palette) -> ui.Color {
     p.ink(if p.has_increased_contrast { 0.65 } else if p.dark { 0.07 } else { 0.1 })
 }
+/// The toolbar is outside the viewport. Only its lower edge is inside.
+pub fn top_rule<Msg>(mut v: ui.View<Msg>, above: f32, p: kit.Palette) {
+    let line = edge_color(p).scale_alpha(edge_opacity(above, 0.0))
+    let style = v.style(ui.Style { bg: .Some(line), blocks_input: false })
+    v.rect("top rule", ui.Box { w: .Fill, h: .Fixed(1.0), style })
+}
+
 /// The blur under a bar and the hairline past it. The engine shows both once content is under them.
 priv fn draw_edge_effect<Msg>(
     mut v: ui.View<Msg>, key: str, h: f32, under: ui.Style, p: kit.Palette, top: bool, shown: f32

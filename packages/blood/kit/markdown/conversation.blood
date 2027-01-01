@@ -5,8 +5,26 @@ namespace kit.markdown
 pub const CHAT_CODE_LINE: f32 = 15.0
 const CHAT_HEADER: f32 = 27.0
 pub const CHAT_CODE_FRAME: f32 = CHAT_HEADER + 10.0 + 11.0
-pub const CHAT_CODE_BEFORE: f32 = 14.0
+pub const CHAT_FRAME_BEFORE: f32 = 15.0
 pub const CHAT_CODE_AFTER: f32 = 13.0
+
+/// The GitHub themes bundled with CodevisorTheming. Resolve roles at paint time so a theme
+/// change also recolors code that was parsed before the switch.
+@budget(max_heap_allocs: 0)
+fn TextColor.chat_color(i: TextColor, p: kit.Palette) -> ui.Color {
+    let rgb: u32 = match i {
+        .Code => if p.dark { 0xE1E4E8 } else { 0x24292E }
+        .Comment => 0x6A737D
+        .Keyword => if p.dark { 0xF97583 } else { 0xD73A49 }
+        .Type | .Function => if p.dark { 0xB392F0 } else { 0x6F42C1 }
+        .Variable => if p.dark { 0xFFAB70 } else { 0xE36209 }
+        .Number => if p.dark { 0x79B8FF } else { 0x005CC5 }
+        .Tag => if p.dark { 0x85E89D } else { 0x22863A }
+        .String => if p.dark { 0x9ECBFF } else { 0x032F62 }
+        _ => return i.color(p)
+    }
+    ui.Color.from_rgb(rgb, 1.0)
+}
 
 fn draw_conversation_bar<M: std.Clone>(
     mut v: ui.View<M>, a: DocPainter, panel: CodePanel, send: (move DocAction) -> M

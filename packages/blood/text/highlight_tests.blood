@@ -86,3 +86,12 @@ test "brackets in strings and comments don't count" {
     lexer.line(line, mut spans)
     assert [b.mark for b in brackets_of(line, spans)] == ['(', '[', ']', ')']
 }
+
+test "only declaration parameters take the variable color across lines, defaults and nested calls" {
+    let source = "function mix(\n  café = pair(a, b),\n  tone: Tone\n) { return mix(café, tone) }"
+    let names: Vec<str> = []
+    for token in painted(source, highlight(source, "ts", true)) {
+        if token.starts_with("Variable ") { names.push(token.clone()) }
+    }
+    assert names == ["Variable café", "Variable tone"]
+}
