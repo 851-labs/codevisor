@@ -60,3 +60,25 @@ namespace relay_link
 
 @derive(std.Json) priv struct Opening { frame: Key }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Key { ephemeral_key: str }
+
+@tag("live") test "a direct welcome can open only the selected peer and cannot refresh the roster" {
+    provide { std.sys.Host, relay_channel.Standard, https.Native, https.Live } {
+        let app = relay_channel.new_key_pair()?
+        let target = Target { id: "peer", key: "trusted" }
+        let login = Login { origin: "", device: "client", secret: app.secret_key.clone(), token: "credential" }
+        let l = Link.new(Plan { login, trusted: [target.clone()] })
+        defer Link.close(move l)
+        let tunnel = Tunnel { endpoint_id: "endpoint" }
+        let c = Choice { target, tunnel, generation: 1 }
+        l.direct = .Some(c.clone())
+        let events = std.sync.Channel.unbounded<Notice>()
+        defer std.sync.Channel.release(move events)
+        assert l.hello() is .Some(text) && !text.contains("credential")
+        assert l.welcome(Control { t: "welcome", connection_id: .Some("one") }, events)
+        assert events.try_recv() is .Ok(.Local(choice, .Some(_))) && choice == c
+        let other = Presence { device_id: "other", public_key: "other", online: true }
+        l.control(Control { t: "presence", machine: .Some(other) }, events)
+        assert l.machines.len() == 1 && l.machines[0].device_id == "peer"
+        assert events.try_recv() is .Err(_)
+    }
+}

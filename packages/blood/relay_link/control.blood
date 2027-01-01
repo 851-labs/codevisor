@@ -1,7 +1,7 @@
 namespace relay_link
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Presence {
-    device_id: str, public_key: str, online: bool
+    device_id: str, public_key: str, online: bool, tunnel: Option<Tunnel> = .None
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Control {
     t: str
@@ -18,12 +18,19 @@ fn Link.hello(l: Link) -> Option<str> needs { relay_channel.Locks } {
     let key = (try relay_channel.public_key_for(l.plan.login.secret)).ok()?
     let device = std.json.encode(l.plan.login.device)
     let resume = if l.resume is .Some(r) { ",\"resume\":${std.json.encode(r.token)}" } else { "" }
-    let who = "{\"deviceId\":$device,\"kind\":\"app\",\"name\":\"Codevisor\",\"publicKey\":\"$key\"}"
+    let endpoint = tunnel_id(l.plan.login.secret) ?? return .None
+    let extra = ",\"tunnelOnly\":true,\"tunnelEndpointId\":\"$endpoint\""
+    let who = "{\"deviceId\":$device,\"kind\":\"app\",\"name\":\"Codevisor\",\"publicKey\":\"$key\"$extra}"
     .Some("{\"t\":\"hello\",\"protocol\":2,\"device\":$who$resume}")
 }
 fn Link.welcome(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) -> bool needs { Host } {
     let id = frame.connection_id.clone() ?? return false
     if frame.t != "welcome" || id.is_empty() { return false }
+    if l.direct is .Some(c) {
+        l.machines = [Presence { device_id: c.target.id.clone(), public_key: c.target.key.clone(), online: true }]
+        l.sync(notices)
+        return !l.doors.is_empty()
+    }
     let machines = frame.machines.clone() ?? return false
     if l.resume is .Some(previous) {
         if frame.resumed == .Some(true) && id == previous.id {
@@ -42,7 +49,7 @@ fn Link.welcome(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) 
     true
 }
 fn Link.control(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) needs { Host } {
-    if frame.t == "presence" && frame.machine is .Some(m) {
+    if l.direct is .None && frame.t == "presence" && frame.machine is .Some(m) {
         if l.machines.find_index({ old => old.device_id == m.device_id }) is .Some(i) {
             let _ = l.machines.swap_remove(i) ?? return
         }

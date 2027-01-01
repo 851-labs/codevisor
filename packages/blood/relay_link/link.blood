@@ -5,14 +5,16 @@ namespace relay_link
 @derive(Eq) pub struct Login { pub origin: str, pub device: str, pub secret: str, pub token: str }
 pub struct Plan { pub login: Login, pub trusted: Vec<Target> }
 pub enum Job { Connect(Plan), Disconnect, Wake }
-pub enum Notice { Refresh, Routes(Vec<Route>), Expired }
-@derive(Eq) pub struct Route { pub id: str, pub key: str, pub url: str }
+pub enum Notice { Refresh, Routes(Vec<Route>), Local(Choice, Option<str>), Expired }
+@derive(Eq) pub struct Route { pub id: str, pub key: str, pub url: str, pub tunnel: Option<Tunnel> = .None }
 pub bundle Host = {
     std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio
     relay_channel.Locks, https.Native, https.Client
 }
 linear struct Link {
     plan: Plan
+    direct: Option<Choice> = .None
+    published: Vec<Route> = []
     resume: Option<Resume> = .None
     doors: Vec<Door>
     pipes: Vec<Pipe>
@@ -41,7 +43,6 @@ fn Link.drop_pipes(mut l: Link, machine: Option<str>) needs { std.sys.Net } {
     }
 }
 fn Link.sync(mut l: Link, notices: std.sync.Channel<Notice>) needs { std.sys.Net, std.sys.Random } {
-    let changed = false
     let i: u64 = 0
     while i < l.doors.len() {
         let t = l.doors[i].target.clone()
@@ -49,7 +50,6 @@ fn Link.sync(mut l: Link, notices: std.sync.Channel<Notice>) needs { std.sys.Net
         l.drop_pipes(.Some(t.id.clone()))
         let d = l.doors.swap_remove(i) ?? return
         d.close()
-        changed = true
     }
     for t in l.plan.trusted {
         if !l.has(t) || l.doors.any({ d => d.target == t }) { continue }
@@ -59,12 +59,15 @@ fn Link.sync(mut l: Link, notices: std.sync.Channel<Notice>) needs { std.sys.Net
         let .Ok(port) = try std.sys.Net.local_port(socket) else { std.sys.Net.close_quiet(move socket); continue }
         let url = ticket.url(port)
         l.doors.push_linear(Door { target: t.clone(), socket: move socket, ticket, url })
-        changed = true
     }
-    if changed {
+    if l.direct is .Some(c) {
+        if !l.doors.is_empty() { let _ = notices.try_send(.Local(c.clone(), .Some(l.doors[0].url.clone()))) }
+    } else {
         let routes = [Route {
-            id: d.target.id.clone(), key: d.target.key.clone(), url: d.url.clone()
+            id: d.target.id.clone(), key: d.target.key.clone(), url: d.url.clone(), tunnel: l.advice(d.target)
         } for d in l.doors]
+        if routes == l.published { return }
+        l.published = routes.clone()
         let _ = notices.try_send(.Routes(move routes))
     }
 }
