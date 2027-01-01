@@ -65,7 +65,7 @@ priv fn take_back_unlinked(root: str, destination: str) needs { std.sys.Fs } fai
 
 priv fn outgoing_folder(root: str) -> str { "$root.moved" }
 
-priv fn target_of(path: str) -> Option<str> needs { std.sys.Fs } { .Some(std.path.normalize(server.files.link_target(path)?)) }
+priv fn target_of(path: str) -> Option<str> needs { std.sys.Fs } { .Some(server.files.normalized(server.files.link_target(path)?)) }
 
 priv fn replace_with_link(path: str, target: str) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } {
     let replacement = "$path.link"
