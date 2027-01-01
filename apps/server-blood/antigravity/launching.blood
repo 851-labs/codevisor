@@ -4,11 +4,26 @@ priv const HEADLESS: [str; 4] = ["--input-format=stream-json", "--output-format=
 priv const START_PATIENCE_NS: u64 = 60000000000
 
 pub fn Session.launch(session: Session) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    let (args, number) = session.change { mut state =>
+    let request: Option<(Vec<str>, u64)> = session.change { mut state =>
+        if !(state.process is .Dormant) { return .None }
         state.launches += 1
-        (session.arguments(state), state.launches)
+        state.process.on(.Launch { number: state.launches })
+        .Some((session.arguments(state), state.launches))
     }
-    let launch = server.processes.Launch { program: session.start.program.clone(), args, folder: session.start.folder.clone(), env: .Some(session.start.env.clone()) }
+    let .Some((args, number)) = request else { return }
+    match try session.start_process(args, number) {
+        .Ok(_) => {},
+        .Err(failure) => {
+            session.change { mut state =>
+                if state.process.options_for(number) is .Some(_) { state.process.on(.Disconnect) }
+            }
+            fail failure.clone()
+        },
+    }
+}
+
+priv fn Session.start_process(session: Session, args: Vec<str>, number: u64) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let launch = server.processes.Launch { program: session.start.program.clone(), args: args.clone(), folder: session.start.folder.clone(), env: .Some(session.start.env.clone()) }
     let (client, incoming) = server.harness.connect(session.host, launch, dialect())?
     match try await_introduction(incoming) {
         .Ok(key) => {
@@ -26,8 +41,8 @@ pub fn Session.launch(session: Session) needs { server.harness.HarnessHost } fai
 
 pub fn Session.renew_if_needed(session: Session) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let is_ready = session.change { mut state =>
-        let is_ready = state.running is .Some(_) && !state.is_stale
-        if !is_ready { state.stop_running(session.host) }
+        let is_ready = state.process is .Live { options: .Current, .. }
+        if !is_ready && !state.process.closed() { state.stop_running(session.host) }
         is_ready
     }
     if !is_ready { session.launch()? }
@@ -35,11 +50,9 @@ pub fn Session.renew_if_needed(session: Session) needs { server.harness.HarnessH
 
 priv fn Session.adopt(session: Session, move client: server.harness.Client, number: u64, key: Option<str>) needs { server.harness.HarnessHost } {
     session.change { mut state =>
-        if key is .Some(known) { state.key = known.clone() }
-        state.is_stale = false
-        state.stop_running(session.host)
-        release_running(std.mem.replace(mut state.running, .Some(Running { number, client: client.share() })))
-        if state.is_closed { state.stop_running(session.host) }
+        if state.process.install(client, number) {
+            if key is .Some(known) { state.key = known.clone() }
+        } else { client.close_later(session.host) }
     }
     server.harness.Client.release(move client)
 }

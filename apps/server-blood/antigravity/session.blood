@@ -35,14 +35,14 @@ pub fn Session.metadata(session: Session) -> server.values.Value {
 
 pub fn Session.wind_up(session: Session) needs { server.harness.EmitHost } {
     session.change { mut state =>
-        state.is_closed = true
-        state.end_turn(Outcome { is_cancelled: true })
+        state.process.on(.Close)
+        state.end_turn(.Cancelled)
     }
 }
 
 pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
     session.wind_up()
-    let client: Option<server.harness.Client> = session.change { mut state => if state.running is .Some(running) { .Some(running.client.share()) } else { .None } }
+    let client: Option<server.harness.Client> = session.change { mut state => state.process.client() }
     let .Some(known) = move client else { return }
     known.close_fully()
     server.harness.Client.release(move known)
@@ -69,7 +69,7 @@ priv fn Session.take_in(session: Session, number: u64, event: server.harness.Inc
         match event {
             .Notice { method, params } => state.hear(method, params),
             .Ended { message } => {
-                state.forget_running()
+                state.process.on(.Disconnect)
                 state.end_turn(failed_with(.Some(message.clone())))
             },
             _ => {},
