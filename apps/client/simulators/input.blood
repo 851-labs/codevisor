@@ -32,6 +32,7 @@ priv fn TouchPhase.name(p: TouchPhase) -> str {
 @derive(Eq) pub enum Input {
     Key(u8, bool)
     Button(Button, bool)
+    Hardware(str, bool)
     Touch(TouchPhase, Vec<Touch>)
     Crown(f64)
     Rotate(Orientation)
@@ -49,6 +50,7 @@ priv fn TouchPhase.name(p: TouchPhase) -> str {
 pub fn Input.encode(input: Input) -> Option<str> {
     let (tag, body) = match input {
         .Key(usage, down) => ("key", std.json.encode(KeyEvent { usage, down }))
+        .Hardware(name, down) => ("button", std.json.encode(ButtonEvent { name: name.clone(), down }))
         .Button(button, down) => ("button", std.json.encode(ButtonEvent { name: button.name(), down }))
         .Touch(phase, touches) => ("touch", std.json.encode(TouchEvent { phase: phase.name(), touches: touches.clone() }))
         .Crown(delta) => ("crown", std.json.encode(Scroll { delta }))

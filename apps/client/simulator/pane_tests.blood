@@ -79,6 +79,7 @@ test "Input requires a current frame and hiding a simulator releases its keys" {
     d.send_msg(.Screen(.Picture(id, frame)))
     d.advance_ms(100)
     assert d.shows("Home") && d.shows("Toggle Software Keyboard") && !d.shows("Play/Pause")
+    assert d.shows("Lock")
     d.click("Home")
     assert d.page.delivered.len() == 2 && d.page.delivered[1].input == .Button(.Home, false)
     let e = ui.InputEvent {
@@ -136,4 +137,18 @@ test "Only the focused running screen owns shortcuts and cancelling Save writes 
     assert d.page.pane.shot is .Submit(_, path) && path == "phone.png"
     d.send_msg(.Device(.Choose(.Some("two"))))
     assert d.page.pane.commands() is .None
+}
+
+test "Frame uses display-specific insets and rotates a non-square screen with the device" {
+    let display = api.SimulatorDisplay {
+        name: "primary", width: 800, height: 1600, scale: 2.0, corner_radii: [40], has_digitizer: true
+    }
+    let edges = Sizing { left_width: 5.0, right_width: 15.0, top_height: 10.0, bottom_height: 20.0 }
+    let def = Definition { images: Images { sizing: .Some(edges) }, paths: .None, inputs: .None }
+    let frame = Frame.Device([display], .None, .Drawn("phone", def))
+    let screen = kit.video.Surface { width: 1600, height: 800, image: ui.ImageId.none() }
+    let layout = frame.layout(.None, screen)
+    assert layout.inset.left == 20.0 && layout.inset.top == 5.0 && layout.radius == 40.0
+    let fit = layout.fit(ui.Size { w: 830.0, h: 420.0 }, screen)
+    assert fit.screen.w == 800.0 && fit.screen.h == 400.0
 }
