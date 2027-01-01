@@ -10,7 +10,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
     }
     let width = std.num.min(desired, size.w - 24.0)
     let cover = v.style(ui.Style {
-        bg: .Some(p.scrim), overlay: true, fade_enter: !p.reduce_motion, fade_exit: !p.reduce_motion
+        bg: .Some(p.dialog_scrim()), overlay: true, fade_enter: !p.reduce_motion, fade_exit: !p.reduce_motion
     })
     let box = ui.Box { h: .Fill, align: .Center, justify: .Center, style: cover }
     v.col("project sheet", box) { mut v =>

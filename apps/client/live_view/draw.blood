@@ -14,7 +14,8 @@ pub fn State.draw(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     } else { 1.6 }
     let r = s.placement.rect(room, aspect, s.sizing.area())
     let style = ui.Style {
-        bg: .Some(if live { kit.black(1.0) } else { p.window_background })
+        // The picture has its own bars.
+        bg: .Some(if live { ui.Color.clear() } else { p.window_background })
         radius: p.clamped_radius(12.0), clip_children: true
         shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.25
     }

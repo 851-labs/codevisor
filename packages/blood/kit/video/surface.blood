@@ -22,6 +22,12 @@ pub fn Surface.fit(s: Surface, room: ui.Size) -> ui.Rect {
     fit_inside(ui.Size { w: s.width.to_f32(), h: s.height.to_f32() }, room)
 }
 
+/// Whether it has no bars. Less than a point is none: whoever gives it room rounds that.
+fn Surface.fills(s: Surface, room: ui.Size) -> bool {
+    let r = s.fit(room)
+    !s.image.is_none() && r.w > 0.0 && room.w - r.w < 1.0 && room.h - r.h < 1.0
+}
+
 /// The black bars and the far edges belong to the pane, never to the remote screen.
 pub fn Surface.pixel(s: Surface, room: ui.Size, x: f32, y: f32) -> Option<(u64, u64)> {
     let r = s.fit(room)
@@ -41,7 +47,12 @@ pub fn video_surface<Msg>(
     mut v: ui.View<Msg>, key: str, surface: Surface, room: ui.Size, cursor: Option<Cursor>, name: str,
 ) {
     let r = surface.fit(room)
-    let style = v.style(ui.Style { bg: .Some(kit.black(1.0)), clip_children: true })
+    // Black is for the bars, and until there is a picture. Under one that fills the room it would show in round
+    // corners, where both are cut off.
+    let fills = surface.fills(room)
+    if fills { r = ui.Rect.new(0.0, 0.0, room.w, room.h) }
+    let back = if fills { ui.Color.clear() } else { kit.black(1.0) }
+    let style = v.style(ui.Style { bg: .Some(back), clip_children: true })
     v.stack(key, ui.Box { w: .Fixed(room.w), h: .Fixed(room.h), style }) { mut v =>
         if r.w <= 0.0 || r.h <= 0.0 || surface.image.is_none() { return }
         kit.place(mut v, "screen", r) { mut v =>

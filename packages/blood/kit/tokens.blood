@@ -76,7 +76,7 @@ pub struct Palette {
     pub page_background: Option<ui.Color>
     /// What content fades into where it scrolls under a bar.
     pub scroll_edge: ui.Color
-    /// Over the window behind a dialog.
+    /// Over the window, where something else is in front. Behind a dialog it is `dialog_scrim`.
     pub scrim: ui.Color
     /// What fills a bar or a ring in a window behind others.
     pub inactive_progress: ui.Color

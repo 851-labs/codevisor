@@ -254,6 +254,15 @@ fn Palette.with_min_contrast(
     color.scale_alpha(std.num.min(a, 1.0))
 }
 
+/// What lies over the window behind a dialog. As with a sheet of macOS 27, all that is there fades halfway into the
+/// page, and the scrim darkens both.
+pub fn Palette.dialog_scrim(p: Palette) -> ui.Color {
+    let faded = (1.0 - p.scrim.alpha()) * DIALOG_FADE
+    let alpha = p.scrim.alpha() + faded
+    ui.Color.over_srgb(p.scrim.with_alpha(1.0), p.content_background, faded / alpha).with_alpha(alpha)
+}
+priv const DIALOG_FADE: f32 = 0.5
+
 /// A shadow's strength in this theme: `shadow_alpha: p.shadow(0.2)`.
 @budget(max_heap_allocs: 0)
 pub fn Palette.shadow(p: Palette, alpha: f32) -> f32 { ui.clamp01(alpha * p.metrics.shadow_strength) }

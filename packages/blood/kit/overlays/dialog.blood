@@ -229,7 +229,7 @@ priv fn dialog_frame<Msg>(mut v: ui.View<Msg>, o: Dialog) -> ui.Rect {
 /// Covers the window, which makes the dialog the only thing that hears anything.
 priv fn dialog_scrim<Msg>(mut v: ui.View<Msg>, key: str, o: Dialog, at: ui.Rect, p: Palette) -> ui.Group {
     let style = v.style(ui.Style {
-        bg: .Some(p.scrim), overlay: true, fade_enter: true, fade_exit: !p.reduce_motion
+        bg: .Some(p.dialog_scrim()), overlay: true, fade_enter: true, fade_exit: !p.reduce_motion
         pad: ui.Insets { left: 0.0, top: at.y, right: 0.0, bottom: DIALOG_MARGIN }
     })
     let justify: ui.Justify = if o.position is .Top { .Start } else { .Center }
