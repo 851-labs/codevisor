@@ -108,12 +108,17 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
         .ProjectSettings => [settings_page(.Projects)]
         .SandboxSettings => [settings_page(.Sandboxes)]
-        .SandboxInUse => [
-            settings_page(.Sandboxes), .Settings(.Form(.Send(.Sandbox(.Ask(.Provider("orchard"))), .Press)))
-        ]
-        .SandboxProfile => [
-            settings_page(.Sandboxes), .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press)))
-        ]
+        .SandboxInUse | .SandboxProfile => {
+            let id = core.RequestId.new(1)
+            let action: settings.pages.SandboxAction = if p is .SandboxInUse { .Ask(.Provider("orchard")) }
+                else { .AddProfile("orchard") }
+            [
+                settings_page(.Sandboxes)
+                .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
+                .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(samples.orchard_account()) })))
+                .Settings(.Form(.Send(.Sandbox(move action), .Press)))
+            ]
+        }
         .Skills => [settings_page(.Skills)]
         .Developer => [settings_page(.Developer)]
         .HarnessList | .HarnessesLoading | .HarnessesOffline => [settings_page(.Harnesses)]

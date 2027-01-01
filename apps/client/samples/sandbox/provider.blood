@@ -122,7 +122,7 @@ pub layer Sandboxes:
 }
 
 struct Orchard {
-    account: client.sandboxes.Account = initial_account()
+    account: client.sandboxes.Account = orchard_account()
     answers: Vec<client.sandboxes.Answer> = []
     serial: u64 = 0
     events: Vec<client.sandboxes.Event> = []

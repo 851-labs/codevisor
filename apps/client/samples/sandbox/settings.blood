@@ -1,6 +1,6 @@
 namespace client.samples
 
-fn initial_account() -> client.sandboxes.Account {
+pub fn orchard_account() -> client.sandboxes.Account {
     let profiles = [client.sandboxes.Profile {
         startup: example(p.id)
         id: p.id.clone(), name: p.name.clone(), size: if p.id == "full" { .Gpu } else { .Small }, image: "Linux 24"
