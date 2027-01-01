@@ -54,6 +54,11 @@ fn State.append_workspace(
             if i == main { continue }
             let t = w.tabs[i]
             let symbol = client.icons.for_tab(t.content, t.harness)
+            if t.content is .Browser { address } {
+                for (machine, url, icon) in s.browser_icons {
+                    if machine == w.machine.text && url == address { symbol = .Image(icon); break }
+                }
+            }
             rows.push(nested(w.id, t.id.text, t.title, symbol, owner, indentation, true))
         }
     }
@@ -197,4 +202,12 @@ test "the first restored strip hides panes closed while away even on an unselect
     assert s.list.item(extra).is_some()
     s.follow(known, .NewChat, id, [], "", 1)
     assert s.list.item(extra).is_none()
+}
+
+pub fn State.take_icon_sources(mut s: State) -> Option<Vec<(str, str)>> { std.mem.take(mut s.icon_sources) }
+
+pub fn State.show_browser_icons(mut s: State, move icons: Vec<(str, str, ui.ImageId)>) -> bool {
+    if icons == s.browser_icons { return false }
+    s.browser_icons = move icons
+    true
 }

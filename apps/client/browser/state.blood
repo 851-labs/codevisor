@@ -23,6 +23,8 @@ pub struct State {
     pub address: str
     priv display: str
     pub title: str = "Browser"
+    priv cached: Cached = .Unseen
+    priv original: Option<client.web.Favicon> = .None
     pub icon: ui.ImageId = ui.ImageId.none()
     priv load: Load = .Unopened
     priv history: webview.History = .Neither
@@ -157,6 +159,9 @@ pub fn State.turn(
     for event in move webview.Pages.take(page, s.generation, s.address) {
         if event.change is .Icon(icon) && event.generation == s.generation {
             s.icon = window.icon(page, icon)
+            if !s.icon.is_none() {
+                s.original = .Some(client.web.Favicon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() })
+            }
         }
         if event.change is .Finished && s.load is .Loading(_) | .Painting(_) { webview.Pages.capture(page) }
         if event.change is .Changed | .Resized(_) | .Percent(_) | .Index(_) && visible && s.load is .Ready(_) {
@@ -267,6 +272,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
     match move e.change {
         .Started(address) => {
             s.question = .None
+            s.original = .None
             s.generation = e.generation
             s.display = display_address(address)
             s.address = move address

@@ -44,6 +44,8 @@ pub struct State {
     priv originals: Vec<Original> = []
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
+    priv browser_icons: Vec<(str, str, ui.ImageId)> = []
+    priv icon_sources: Option<Vec<(str, str)>> = .None
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
     priv groups: client.filing.Groups = client.filing.Groups.new()
@@ -73,6 +75,16 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Se
     } else { s.render(known, selection, now) }
 }
 priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
+    let sources: Vec<(str, str)> = []
+    for w in known.workspaces {
+        if w.tabs.len() < 2 || s.strips.contains(w.id) { continue }
+        for tab in w.tabs {
+            if tab.content is .Browser { address } && !address.is_empty() {
+                sources.push((w.machine.text.clone(), address.clone()))
+            }
+        }
+    }
+    s.icon_sources = .Some(move sources)
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = s.selected_row(selection)

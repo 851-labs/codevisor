@@ -11,6 +11,34 @@ pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
     for i in 0..s.pages.len() {
         if s.pages[i].browser_turn(mut window, selected == .Some(i), replies, mut s.history.visits) { changed = true }
     }
+    if s.sidebar_icons(mut window) { changed = true }
     window.finish()
+    changed
+}
+
+/// Unopened workspaces have sidebar rows but no page controllers. Only restore images for their browser tabs.
+priv fn State.sidebar_icons(mut s: State, mut window: webview.Window) -> bool needs { webview.Pages } {
+    let changed = false
+    if move s.sidebar.take_icon_sources() is .Some(sources) {
+        let old = std.mem.take(mut s.history.icons)
+        for (machine, address) in sources {
+            if s.history.icons.any({ item => item.0 == machine && item.1 == address }) { continue }
+            if old.find_index({ item => item.0 == machine && item.1 == address }) is .Some(i) {
+                s.history.icons.push(old[i].clone())
+                continue
+            }
+            let url = client.web.shared(address) ?? continue
+            let icon = s.history.visits.icon(machine, url) ?? continue
+            let saved = webview.Icon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() }
+            let (key, image) = window.saved_icon(saved) ?? continue
+            s.history.icons.push((machine.clone(), address.clone(), key, image))
+        }
+        let icons = [(item.0.clone(), item.1.clone(), item.3) for item in s.history.icons]
+        if s.sidebar.show_browser_icons(move icons) {
+            s.sidebar.show(s.known, s.shown, window.now)
+            changed = true
+        }
+    }
+    for item in s.history.icons { window.keep_icon(item.2) }
     changed
 }

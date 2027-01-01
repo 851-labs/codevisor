@@ -63,6 +63,7 @@ pub struct Window {
     priv runtime: Runtime = .Cold
     priv serial: u32 = 1024
     priv current: Vec<Page> = []
+    priv saved: Vec<Page> = []
     priv icons: Vec<(Page, ui.ImageId)> = []
     priv windows: Vec<(ui.Id, u64)> = []
     priv parents: Vec<(Page, u64)> = []
@@ -73,6 +74,7 @@ pub struct Window {
 pub fn Window.new() -> Window { Window {} }
 pub fn Window.begin(mut w: Window, host: u64) {
     w.wait = 0
+    w.saved.clear()
     w.host = host
     w.previous = std.mem.take(mut w.current)
 }
@@ -96,6 +98,16 @@ pub fn Window.picture(mut w: Window, page: Page) -> Option<Picture> needs { Page
     .Some(picture)
 }
 
+/// A restored tab can display its icon without acquiring a browser or starting the runtime.
+pub fn Window.saved_icon(mut w: Window, icon: Icon) -> Option<(Page, ui.ImageId)> needs { Pages } {
+    w.serial += 1
+    let key = Page { slot: w.serial }
+    let image = w.icon(key, icon)
+    if image.is_none() { return .None }
+    .Some((key, image))
+}
+pub fn Window.keep_icon(mut w: Window, key: Page) { w.saved.push(key) }
+
 pub fn Window.icon(mut w: Window, page: Page, icon: Icon) -> ui.ImageId needs { Pages } {
     let index = w.icons.find_index({ p => p.0 == page })
     let old = if index is .Some(i) { w.icons[i].1 } else { ui.ImageId.none() }
@@ -107,16 +119,18 @@ pub fn Window.icon(mut w: Window, page: Page, icon: Icon) -> ui.ImageId needs { 
 }
 
 pub fn Window.finish(mut w: Window) needs { Pages } {
-    for pair in w.icons { if !w.current.contains(pair.0) { Pages.release(w.host, pair.1) } }
-    w.icons.retain { pair => w.current.contains(pair.0) }
+    for pair in w.icons {
+        if !w.current.contains(pair.0) && !w.saved.contains(pair.0) { Pages.release(w.host, pair.1) }
+    }
+    w.icons.retain { pair => w.current.contains(pair.0) || w.saved.contains(pair.0) }
     for pair in w.pictures { if !w.current.contains(pair.0) { Pages.release(pair.2, pair.1) } }
     w.pictures.retain { pair => w.current.contains(pair.0) }
     for page in w.previous { if !w.current.contains(page) { Pages.close(w.parent(page), page) } }
     w.parents.retain { pair => w.current.contains(pair.0) }
 }
 pub fn Window.stop(mut w: Window) needs { Pages } {
+    for pair in move std.mem.take(mut w.icons) { Pages.release(w.host, pair.1) }
     if w.runtime is .Running {
-        for pair in w.icons { Pages.release(w.host, pair.1) }
         for pair in w.pictures { Pages.release(pair.2, pair.1) }
         for page in w.current { Pages.close(w.parent(page), page) }
         Pages.stop()

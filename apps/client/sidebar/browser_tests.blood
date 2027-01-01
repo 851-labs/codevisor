@@ -1,0 +1,26 @@
+namespace client.sidebar
+
+test "a browser in an unopened workspace uses only the cached icon from its own machine" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Project"
+        machine: client.workspaces.MachineId { text: "one" }
+        tabs: [
+            client.workspaces.Tab { id: client.workspaces.TabId { text: "main" }, title: "Main", content: .Terminal }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "browser" }, title: "Browser"
+                content: .Browser { address: "https://example.org/" }
+            }
+        ]
+    }
+    let s = State.new()
+    s.show(client.workspaces.Snapshot { workspaces: [w.clone()] }, .NewChat, 1)
+    assert s.take_icon_sources() == .Some([("one", "https://example.org/")])
+    let icon = ui.ImageId { raw: 42 }
+    assert s.show_browser_icons([("one", "https://example.org/", icon)])
+    let rows: Vec<kit.navigation.Item> = []
+    s.append_workspace(mut rows, w, kit.navigation.Item.new("one", "Workspace", .None))
+    assert rows[1].symbol == .Image(icon)
+    w.machine.text = "two"
+    s.append_workspace(mut rows, w, kit.navigation.Item.new("two", "Workspace", .None))
+    assert rows[3].symbol != .Image(icon)
+}
