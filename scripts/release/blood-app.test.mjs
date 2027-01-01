@@ -16,20 +16,32 @@ import { test } from "node:test"
 
 import { buildIdOf } from "./blood-app/build-id.mjs"
 import { bundleApp, clientLibraries } from "./blood-app/bundle.mjs"
-import { checkRelease, missingParts, PARTS, updateProblems } from "./blood-app/check.mjs"
+import {
+  browserKeyProblems,
+  checkRelease,
+  missingParts,
+  PARTS,
+  updateProblems
+} from "./blood-app/check.mjs"
 import { signApp, unsignedPrograms } from "./blood-app/sign.mjs"
+import { BROWSER_KEY_LIBRARY, loadAtStart, startLibrariesOf } from "./blood-app/start-library.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
 
 function machO(id) {
-  const file = Buffer.alloc(72)
+  const file = Buffer.alloc(1200)
+  const [header, segment, uuid] = [32, 152, 24]
   file.writeUInt32LE(0xfeedfacf, 0)
   file.writeUInt32LE(2, 16)
-  file.writeUInt32LE(0x2, 32)
-  file.writeUInt32LE(16, 36)
-  file.writeUInt32LE(0x1b, 48)
-  file.writeUInt32LE(24, 52)
-  file.fill(id, 56)
+  file.writeUInt32LE(segment + uuid, 20)
+  file.writeUInt32LE(0x19, header)
+  file.writeUInt32LE(segment, header + 4)
+  file.writeUInt32LE(1, header + 64)
+  file.writeUInt32LE(1024, header + 72 + 48)
+  file.writeUInt32LE(0x1b, header + segment)
+  file.writeUInt32LE(uuid, header + segment + 4)
+  file.fill(id, header + segment + 8, header + segment + uuid)
+  file.fill("code", 1024)
   return file
 }
 
@@ -102,6 +114,20 @@ test("macOS takes the server for the app when it asks for the local network", on
     buildIdOf(join(contents, "Resources/server/darwin-arm64/bin/codevisor-server")),
     client
   )
+})
+
+test("the client loads what finds the browser's key before anything else", onMac, (t) => {
+  const contents = bundled(t)
+  const client = join(contents, "MacOS/Codevisor")
+  const id = buildIdOf(client)
+  assert.match(browserKeyProblems(dirname(contents))[0], /sign-ins in the browser get lost/)
+  for (let time = 0; time < 2; time += 1) loadAtStart(client, BROWSER_KEY_LIBRARY)
+  assert.deepEqual(startLibrariesOf(client), [BROWSER_KEY_LIBRARY])
+  assert.deepEqual(browserKeyProblems(dirname(contents)), [])
+  assert.equal(buildIdOf(client), id)
+  assert.equal(readFileSync(client).toString("utf8", 1024, 1032), "codecode")
+  const long = `@rpath/${"x".repeat(900)}`
+  assert.throws(() => loadAtStart(client, long), /The header has room for \d+ bytes/)
 })
 
 test("an app without its server isn't packed", onMac, (t) => {

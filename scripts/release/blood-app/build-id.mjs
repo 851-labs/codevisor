@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs"
 
-const MACH_O_64 = 0xfeedfacf
+import { commandsOf } from "./mach-o.mjs"
+
 const LC_UUID = 0x1b
-const HEADER_BYTES = 32
 const ID_BYTES = 16
 
 export function buildIdOf(program) {
@@ -21,12 +21,6 @@ export function giveBuildIdOf(source, program) {
 }
 
 function placeOfId(file) {
-  if (file.length < HEADER_BYTES || file.readUInt32LE(0) !== MACH_O_64) return undefined
-  const count = file.readUInt32LE(16)
-  let at = HEADER_BYTES
-  for (let index = 0; index < count; index += 1) {
-    if (file.readUInt32LE(at) === LC_UUID) return at + 8
-    at += file.readUInt32LE(at + 4)
-  }
-  return undefined
+  const command = commandsOf(file).find(({ kind }) => kind === LC_UUID)
+  return command === undefined ? undefined : command.at + 8
 }

@@ -10,6 +10,7 @@ import {
 import { buildIdOf } from "./build-id.mjs"
 import { IDENTITY } from "./identity.mjs"
 import { checkApp, ENTITLEMENTS, programsIn } from "./sign.mjs"
+import { BROWSER_KEY_LIBRARY, startLibrariesOf } from "./start-library.mjs"
 
 const repo = join(import.meta.dirname, "../../..")
 const SERVER = "Contents/Resources/server/darwin-arm64"
@@ -90,6 +91,7 @@ export function checkRelease(folder, { version, build, isSigned = true }) {
   const problems = [
     ...wrongDetails(folder, { version, build }),
     ...updateProblems(folder, { version, build }),
+    ...browserKeyProblems(folder),
     ...programsIn(folder).flatMap((program) => wrongSignature(folder, program, isSigned))
   ]
   if (problems.length > 0) throw new Error(`The app isn't right:\n${problems.join("\n")}`)
@@ -124,6 +126,14 @@ export function updateProblems(folder, { version, build }) {
   const key = valueIn(join(folder, "Contents/Info.plist"), "SUPublicEDKey")
   if (!key || key !== published) problems.push("the key of the update feed isn't the published one")
   return [...problems, ...localNetworkProblems(folder)]
+}
+
+export function browserKeyProblems(folder) {
+  const client = join(folder, "Contents/MacOS", IDENTITY.name)
+  if (startLibrariesOf(client).includes(BROWSER_KEY_LIBRARY)) return []
+  return [
+    "the client doesn't load CodevisorBrowserStorage at its start, so sign-ins in the browser get lost"
+  ]
 }
 
 function localNetworkProblems(folder) {
