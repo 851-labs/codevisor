@@ -89,7 +89,7 @@ priv fn pour(app: server.app.App, machine: str, item: server.values.Value, mut i
 priv fn fetched_chunk(app: server.app.App, machine: str, file: str, offset: u64) -> Vec<u8> needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let args = server.values.object().with_text("fileId", file).with_number("offset", offset)
     let until = std.sys.Clock.now() + CALL_NS
-    let answer = server.fleet.call_machine(app, machine, MEDIA_PATH, args, server.fleet.own_origin(app), { => app.is_closing() || std.sys.Clock.now() >= until }) catch { trouble => fail server.thrown.Thrown.plain(trouble.message) }
+    let answer = server.fleet.call_machine(app, machine, MEDIA_PATH, args, server.fleet.own_origin(app), { => app.is_closing() || std.sys.Clock.now() >= until }) catch { trouble => fail server.thrown.Thrown.plain(server.fleet.refusal_of(trouble).message.clone()) }
     std.enc.base64_decode_vec_with(std.bytes.of_str(answer.said("data")), .Standard, .Lenient) ?? []
 }
 

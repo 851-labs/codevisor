@@ -24,7 +24,7 @@ fn ask_to_remove(app: server.app.App, removal: Removal) needs { server.app.AppHo
 priv fn order(action: str, mirror: str) -> server.values.Value { server.values.object().with_text("action", action).with_text("mirrorId", mirror) }
 
 priv fn send(app: server.app.App, machine: str, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    server.fleet.call_machine(app, machine, MIRROR_PATH, asked, server.fleet.own_origin(app), { => app.is_closing() }) catch { trouble => fail server.thrown.Thrown.plain(trouble.message) }
+    server.fleet.call_machine(app, machine, MIRROR_PATH, asked, server.fleet.own_origin(app), { => app.is_closing() }) catch { trouble => fail server.thrown.Thrown.plain(server.fleet.refusal_of(trouble).message.clone()) }
 }
 
 priv fn prepared_in(answer: server.values.Value) -> Prepared fails { server.thrown.Thrown } {

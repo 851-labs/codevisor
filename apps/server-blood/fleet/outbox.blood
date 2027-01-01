@@ -51,7 +51,7 @@ priv fn is_settled(app: server.app.App, call: server.values.Value) -> bool needs
     match try call_machine(app, call.said("machineId"), call.said("path"), call.record("args"), call.record("origin"), { => app.is_closing() || std.sys.Clock.now() >= until }) {
         .Ok(_) => true,
         .Err(trouble) => {
-            if is_refused_for_good(call, trouble.status ?? 0) { return true }
+            if trouble is .Answered { refusal } && is_refused_for_good(call, refusal.status) { return true }
             if is_worth_waking(call) { server.sandboxes.wake_machine(app, call.said("machineId")) }
             false
         },

@@ -39,7 +39,7 @@ fn send_import(app: server.app.App, target: ForkTarget, action: server.values.Va
         .Ok(answer) => answer,
         .Err(trouble) => {
             let refused = server.fleet.refusal_of(trouble)
-            if trouble.status is .None { refused.status = UNREACHED }
+            if !(trouble is .Answered { .. }) { refused.status = UNREACHED }
             fail refused
         },
     }

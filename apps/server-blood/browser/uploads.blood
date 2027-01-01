@@ -72,7 +72,7 @@ priv fn files_of_caller(run: server.gateway.Run, caller: server.values.Value, as
     let chat = caller.owned("sessionId") ?? fail plain("Browser Use uploads files from a chat's workspace folder; this call from $name isn't from a chat")
     if !server.fleet.is_linked(run.app) { fail plain("Browser Use can't fetch the files from $name: this server has no machine link") }
     let args = server.values.object().with_text("sessionId", chat).with("paths", server.values.texts(asked))
-    let answer = server.fleet.call_machine(run.app, caller.said("machineId"), FILES_PATH, args, server.fleet.own_origin(run.app), { => run.is_stopped() }) catch { trouble => fail plain(trouble.message) }
+    let answer = server.fleet.call_machine(run.app, caller.said("machineId"), FILES_PATH, args, server.fleet.own_origin(run.app), { => run.is_stopped() }) catch { trouble => fail plain(server.fleet.refusal_of(trouble).message) }
     staged(run.app, answer.items_of("files").to_vec())?
 }
 

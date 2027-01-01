@@ -1,0 +1,25 @@
+namespace server.fleet
+
+test "a relayed failure preserves delivery phase and HTTP status" {
+    let details = server.values.object().with_text("phase", "in-flight")
+    let refusal = server.http.Refused { status: 503, message: "lost", code: .Some("machine_unavailable"), details: .Some(details) }
+    let trouble: CallTrouble = .Answered { refusal }
+    assert trouble.retry_phase() is .Some(.InFlight)
+    assert refusal_of(trouble).status == 503
+}
+
+test "local cancellation and ordinary refusals have no retry phase" {
+    let stopped: CallTrouble = .Stopped
+    let refused: CallTrouble = .Answered { refusal: server.http.refused(403, "denied") }
+    assert stopped.retry_phase() is .None
+    assert refused.retry_phase() is .None
+    assert refusal_of(stopped).message == "The call was stopped"
+}
+
+test "an unreachable machine reports the original phase on the wire" {
+    let trouble: CallTrouble = .Unavailable { phase: .BeforeSend, id: "one", name: "workstation", message: "offline", seen: .None }
+    assert trouble.retry_phase() is .Some(.BeforeSend)
+    let refusal = refusal_of(trouble)
+    assert refusal.code == .Some("machine_unavailable")
+    assert (refusal.details ?? server.values.missing()).is_text("phase", "before-send")
+}

@@ -4,7 +4,14 @@ pub struct Peer { pub id: str, pub name: str, pub presence: server.values.Value 
 
 pub enum Found { Here, There { peer: Peer }, Nowhere }
 
-pub struct CallTrouble { pub message: str, pub code: Option<str>, pub details: Option<server.values.Value>, pub status: Option<u16>, pub is_stopped: bool }
+pub enum CallTrouble {
+    Current { message: str },
+    Stopped,
+    Unavailable { phase: DeliveryPhase, id: str, name: str, message: str, seen: Option<str> },
+    Answered { refusal: server.http.Refused },
+}
+
+pub enum DeliveryPhase { BeforeSend, InFlight }
 
 priv const CONNECTED_AGENT: str = "connected-agent:"
 priv const UNAVAILABLE: str = "machine_unavailable"
@@ -68,8 +75,8 @@ pub fn Peer.summary(peer: Peer) -> server.values.Value {
 pub fn call_machine(app: server.app.App, machine: str, path: str, args: server.values.Value, origin: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { CallTrouble } {
     let peer = match find(app, machine) {
         .There { peer } => peer.clone(),
-        .Here => fail trouble("${own_name(app)} is the current machine; call its tools directly"),
-        .Nowhere => fail unavailable(machine, machine, "before-send", "No machine \"$machine\" on this account", .None),
+        .Here => fail .Current { message: "${own_name(app)} is the current machine; call its tools directly" },
+        .Nowhere => fail unavailable(machine, machine, .BeforeSend, "No machine \"$machine\" on this account", .None),
     }
     let body = server.values.object().with_text("path", path).with_some("args", if args.is_missing() { .None } else { .Some(args.clone()) }).with("origin", origin.clone())
     match try server.cloud.ask_machine(app, peer.presence.said("deviceId"), body.to_json(), is_stopped) {
@@ -82,17 +89,17 @@ priv fn Peer.answer_in(peer: Peer, exchange: server.relay.Exchange) -> server.va
     let parsed = server.values.parse_json_text(exchange.body) ?? server.values.missing()
     if exchange.status >= 200 && exchange.status < 300 && parsed.has("result") { return parsed.part("result") ?? server.values.null() }
     let error = parsed.record("error")
-    if error.owned("message") is .Some(message) { fail CallTrouble { message: message.clone(), code: error.owned("code"), details: owned_details(error), status: .Some(exchange.status), is_stopped: false } }
+    if error.owned("message") is .Some(message) { fail .Answered { refusal: server.http.Refused { message: message.clone(), code: error.owned("code"), details: owned_details(error), status: exchange.status } } }
     let detail = if parsed.owned("error") is .Some(text) { ": $text" } else { "" }
-    fail CallTrouble { message: "${peer.name} answered HTTP ${exchange.status}$detail", code: .None, details: .None, status: .Some(exchange.status), is_stopped: false }
+    fail .Answered { refusal: server.http.Refused { message: "${peer.name} answered HTTP ${exchange.status}$detail", code: .None, details: .None, status: exchange.status } }
 }
 
 priv fn Peer.failure_of(peer: Peer, failure: server.relay.ChannelFailure) -> CallTrouble needs { std.sys.Clock } {
     let seen = peer.presence.owned("lastSeenAt")
-    if failure.is_stopped { return CallTrouble { message: "The call was stopped", code: .None, details: .None, status: .None, is_stopped: true } }
-    if failure.is_sent { return unavailable(peer.id, peer.name, "in-flight", "Lost connection to ${peer.name} mid-call; the tool may or may not have completed", seen) }
-    if failure.close_reason == .Some("unsupported") { return unavailable(peer.id, peer.name, "before-send", "${peer.name} runs a Codevisor version that can't take calls from other machines; update it", seen) }
-    unavailable(peer.id, peer.name, "before-send", "${peer.name} is offline (last seen ${relative_age(seen ?? "")})", seen)
+    if failure.is_stopped { return .Stopped }
+    if failure.is_sent { return unavailable(peer.id, peer.name, .InFlight, "Lost connection to ${peer.name} mid-call; the tool may or may not have completed", seen) }
+    if failure.close_reason == .Some("unsupported") { return unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} runs a Codevisor version that can't take calls from other machines; update it", seen) }
+    unavailable(peer.id, peer.name, .BeforeSend, "${peer.name} is offline (last seen ${relative_age(seen ?? "")})", seen)
 }
 
 pub fn relative_age(moment: str) -> str needs { std.sys.Clock } {
@@ -107,11 +114,40 @@ pub fn relative_age(moment: str) -> str needs { std.sys.Clock } {
 
 priv fn owned_details(error: server.values.Value) -> Option<server.values.Value> { if error.object_of("details") is .Some(details) { .Some(details.to_owned()) } else { .None } }
 
-pub fn refusal_of(trouble: CallTrouble) -> server.http.Refused { server.http.Refused { status: trouble.status ?? 500, message: trouble.message.clone(), code: trouble.code.clone(), details: trouble.details.clone() } }
+priv fn unavailable(id: str, name: str, phase: DeliveryPhase, message: str, seen: Option<str>) -> CallTrouble {
+    .Unavailable { phase: phase.clone(), id: id.clone(), name: name.clone(), message: message.clone(), seen: seen.clone() }
+}
 
-pub fn trouble(message: str) -> CallTrouble { CallTrouble { message: message.clone(), code: .None, details: .None, status: .None, is_stopped: false } }
+pub fn refusal_of(trouble: CallTrouble) -> server.http.Refused {
+    match trouble {
+        .Current { message } => server.http.refused(500, message),
+        .Stopped => server.http.refused(500, "The call was stopped"),
+        .Answered { refusal } => refusal.clone(),
+        .Unavailable { phase, id, name, message, seen } => {
+            let when = match phase {
+                .BeforeSend => "before-send",
+                .InFlight => "in-flight",
+            }
+            let details = server.values.object().with_text("machineId", id).with_text("name", name)
+                .with("lastSeen", if seen is .Some(moment) { server.values.text(moment) } else { server.values.null() })
+                .with_text("phase", when)
+            server.http.Refused { message: message.clone(), code: .Some(UNAVAILABLE.clone()), details: .Some(details), status: 500 }
+        },
+    }
+}
 
-priv fn unavailable(id: str, name: str, phase: str, message: str, seen: Option<str>) -> CallTrouble {
-    let details = server.values.object().with_text("machineId", id).with_text("name", name).with("lastSeen", if seen is .Some(moment) { server.values.text(moment) } else { server.values.null() }).with_text("phase", phase)
-    CallTrouble { message: message.clone(), code: .Some(UNAVAILABLE.clone()), details: .Some(details), status: .None, is_stopped: false }
+pub fn CallTrouble.retry_phase(trouble: CallTrouble) -> Option<DeliveryPhase> {
+    match trouble {
+        .Stopped | .Current { .. } => .None,
+        .Unavailable { phase, .. } => .Some(phase.clone()),
+        .Answered { refusal } => {
+            if refusal.code != .Some(UNAVAILABLE) { return .None }
+            let details = refusal.details.clone() ?? return .None
+            match details.said("phase") {
+                "before-send" => .Some(.BeforeSend),
+                "in-flight" => .Some(.InFlight),
+                _ => .None,
+            }
+        },
+    }
 }
