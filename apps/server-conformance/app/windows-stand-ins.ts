@@ -3,8 +3,15 @@ import { copyFileSync, existsSync, writeFileSync } from "node:fs"
 import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+const source = (file: string) => fileURLToPath(new URL(file, import.meta.url))
+
 export const windowsEnvironment = (home: string, bin: string): Record<string, string> => {
   const system = process.env["SystemRoot"] ?? ""
+  const git = process.env["PATH"]
+    ?.split(delimiter)
+    .find((folder) => folder && existsSync(join(folder, "git.exe")))
+  const search = [bin, join(system, "System32")]
+  if (git) search.push(git)
   return {
     HOME: home,
     USERPROFILE: home,
@@ -14,7 +21,7 @@ export const windowsEnvironment = (home: string, bin: string): Record<string, st
     TMP: home,
     SystemRoot: system,
     ComSpec: join(system, "System32", "cmd.exe"),
-    PATH: [bin, join(system, "System32")].join(delimiter)
+    PATH: search.join(delimiter)
   }
 }
 
@@ -26,7 +33,6 @@ export const windowsStandIn = (
 ): void => {
   const launcher = join(bin, "stand-in.exe")
   if (!existsSync(launcher)) {
-    const source = (file: string) => fileURLToPath(new URL(file, import.meta.url))
     execFileSync(
       join(process.env["SystemRoot"] ?? "", "Microsoft.NET/Framework64/v4.0.30319/csc.exe"),
       [
