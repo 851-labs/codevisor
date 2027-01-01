@@ -2,18 +2,16 @@
 
 ## Left
 
-None of this is in the new client yet. The lines about pages wait for client-settings.
-
 - [ ] (L) Stay signed in when the Swift app updates itself into this one, and when I restart.
-- [ ] (L) Sign in with GitHub or Apple in the browser and come back to the app, also after I cancelled, was too slow or started twice.
+- [ ] (L) Sign in with GitHub or Apple in the browser and return to the app. Handle wrong, late, cancelled and duplicate answers.
 - [ ] (M) Sign in with email and password, create an account, type the code from the email and have it sent again.
-- [ ] (M) Set a new password with a code from the email when I forgot mine.
-- [ ] (M) See whether I am signed in, signed out or offline, and sign in again when my session has ended.
-- [ ] (M) Sign out, and have this computer leave my account.
-- [ ] (M) See the sign-ins of my account, add another one and try again when the list can’t be read.
-- [ ] (M) Connect an agent from elsewhere with its address, see the connected ones and disconnect one.
-- [ ] (M) Approve a new device for the account I mean.
-- [ ] (M) Delete my Cloud account after confirming it, and see when that fails.
+- [ ] (M) Set a new password with a code from the email when I forgot mine. Go back a step without losing what I typed.
+- [ ] (M) See Settings check my session, show who is signed in or offline, and let me sign in again after expiry.
+- [ ] (M) Sign out, and have this computer leave my account. Explain what stays here and which machines I lose access to.
+- [ ] (M) See the sign-ins of my account, add another one and try again when the list can’t be read. Linking must keep me in the same account.
+- [ ] (M) With Connected agents on, copy the MCP address, see which agents are connected and disconnect one after a question.
+- [ ] (S) Approve a device that asks to join, with its name and where it asks from.
+- [ ] (S) Delete my cloud account for good after a clear question, and see that it is being deleted or why it wasn't.
 
 ## Identify the user
 
@@ -27,18 +25,6 @@ None of this is in the new client yet. The lines about pages wait for client-set
 Mac credentials use Keychain-backed storage. Account roster, identity and session validity refresh from cloud. Discard challenge and form state after completion. Use `/api/auth/get-session`, `/list-accounts`, `/apple/native/start` and `/complete`, `/one-time-token/{generate,verify}`, `/device` and `/delete-user` under `/api/auth`. Email suffixes `sign-in/email`, `sign-up/email`, `email-otp/{verify-email,send-verification-otp,request-password-reset,reset-password}`. Agents use `/api/connected-agents`. Observe URL callbacks, sign-in result and roster changes.
 
 **Reconsider** A provider sign-in can either link or switch identity. Name the intended account before redirecting.
-
-## Left
-
-- [ ] (L) Sign in with GitHub, Apple or email, come back from the browser to the app, and start over after a wrong, late or cancelled answer. This waits for client-foundation.
-- [ ] (M) See in Settings who is signed in, that the session is being checked, that it has expired, or that the cloud can't be reached. There is no page yet.
-- [ ] (M) Create an account with an email address and a password, enter the code from the mail and ask for another one.
-- [ ] (S) Reset a forgotten password with a code and a new password, and go back one step without losing what I typed.
-- [ ] (S) Sign out, with a clear word about what stays on this computer and which machines I no longer reach.
-- [ ] (M) See the accounts that are linked to mine and link another one, without switching to a different account by mistake.
-- [ ] (M) With Connected agents on, copy the MCP address, see which agents are connected and disconnect one after a question.
-- [ ] (S) Approve a device that asks to join, with its name and where it asks from.
-- [ ] (S) Delete my cloud account for good after a clear question, and see that it is being deleted or why it wasn't.
 
 ## Parity check
 
