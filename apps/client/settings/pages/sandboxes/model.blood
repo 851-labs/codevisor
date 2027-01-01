@@ -87,6 +87,13 @@ pub fn Sandboxes.learn(mut s: Sandboxes, move update: SandboxUpdate) {
 fn Sandboxes.queue(mut s: Sandboxes, move op: client.sandboxes.Operation) {
     let before = s.account.clone()
     if op is .Save(next) { s.account = next.clone() }
+    if op is .Wake(id) | .Pause(id) {
+        for m in mut s.account.instances {
+            if m.id != id { continue }
+            if op is .Wake(_) && m.power is .Paused { m.power = .Waking }
+            if op is .Pause(_) && m.power is .Running { m.power = .Paused }
+        }
+    }
     s.change = .Queued(move op, move before)
 }
 pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {

@@ -91,7 +91,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
                 s.composer.draw(layout, layout.height(), s.availability(known), p, mut v)
             }
             s.pickers(known, w, p, mut v)
-            s.profile_status(p, mut v)
+            s.profile_status(known, p, mut v)
             if s.target is .Remembered(_) && s.catalog is .Ready(_) {
                 note(mut v, "The previous project is no longer here. Choose another project.", p)
             }

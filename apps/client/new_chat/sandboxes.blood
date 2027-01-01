@@ -88,9 +88,9 @@ fn received(text: Prompt, box: api.Sandbox) -> Progress {
             .Failed(text.clone(), .Wait(box.id.clone()), "The sandbox hasn’t reported its chat yet.")
         }
         .Failed => .Failed(text.clone(), .Retry(box.id.clone()), box.error.clone() ?? "The sandbox couldn’t start.")
-        .Archived => .Failed(text.clone(), .Wait(box.id.clone()), client.sandboxes.Problem.Archived.message())
-        .Destroying => .Failed(text.clone(), .Wait(box.id.clone()), client.sandboxes.Problem.Destroying.message())
-        .Unrecognized(_) => .Failed(text.clone(), .Wait(box.id.clone()), client.sandboxes.Problem.Unknown.message())
+        .Archived => .Halted(text.clone(), box.id.clone(), .Archived)
+        .Destroying => .Halted(text.clone(), box.id.clone(), .Destroying)
+        .Unrecognized(_) => .Halted(text.clone(), box.id.clone(), .Unknown)
     }
 }
 
@@ -127,6 +127,7 @@ pub fn State.sandbox_news(
     mut s: State, known: client.workspaces.Snapshot, visible: bool, release: str
 ) -> Option<Msg>
     needs { client.sandboxes.Sandboxes } {
+    if s.progress is .OpeningBackups(_) { return .Some(.Backups) }
     let events = client.sandboxes.Sandboxes.take_events()
     if !events.is_empty() {
         for e in move events {
@@ -173,11 +174,16 @@ pub fn State.sandbox_news(
     .Some(.SandboxChanged)
 }
 
-fn State.profile_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+fn State.profile_status(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.profiles is .Failed(reason) {
         note(mut v, reason, p)
         kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
         return
+    }
+    if !s.can_choose_checkout(known) && s.project() is .Some(project)
+        && project.locations.any({ l => l.is_git_repository ?? false }) {
+        let hint = "A sandbox has its own checkout. Choose a regular machine to create a worktree."
+        v.text("worktree hint", hint, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
     }
     if !(s.place is .Sandbox(_)) { return }
     if s.capacity() is .Checking { note(mut v, "Checking availability…", p); return }
@@ -197,4 +203,18 @@ pub fn State.reload_sandboxes(mut s: State) {
 
 fn State.can_choose_checkout(s: State, known: client.workspaces.Snapshot) -> bool {
     s.place is .Host && !(s.host(known) is .Some(m) && m.kind is .Sandbox)
+}
+
+/// Prefer the reported workspace. During device handoff wait until one online sandbox owns the chat.
+fn destination(known: client.workspaces.Snapshot, space: client.workspaces.WorkspaceId,
+    chat: client.workspaces.ChatId) -> Option<client.workspaces.WorkspaceId> {
+    let matches: Vec<client.workspaces.WorkspaceId> = []
+    for w in known.workspaces {
+        if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { continue }
+        let .Some(m) = known.machine(w.machine) else { continue }
+        if !(m.reach is .Online) { continue }
+        if w.id == space { return .Some(space.clone()) }
+        if m.kind is .Sandbox { matches.push(w.id.clone()) }
+    }
+    if matches.len() == 1 { .Some(matches[0].clone()) } else { .None }
 }

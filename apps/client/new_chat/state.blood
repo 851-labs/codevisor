@@ -46,6 +46,7 @@ enum Progress {
     SentToMachine(Prompt, client.projects.Start)
     Remote(Prompt, client.workspaces.WorkspaceId, client.workspaces.ChatId)
     Unlinked(Prompt, client.workspaces.WorkspaceId, client.workspaces.ChatId)
+    Halted(Prompt, str, client.sandboxes.Problem), OpeningBackups(Prompt)
     Failed(Prompt, Step, str)
 }
 pub struct State {
@@ -161,12 +162,8 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
     needs { client.projects.Projects, client.chats.Chats } {
     // The original host can disappear while its replacement is reporting the workspace.
     if s.progress is .Remote(_, space, chat) | .Unlinked(_, space, chat) {
-        let w = known.workspace(space)?
-        let machine = known.machine(w.machine)?
-        if !(machine.reach is .Online) || !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) {
-            return .None
-        }
-        return .Some(.Sent(space.clone(), chat.clone()))
+        let current = destination(known, space, chat)?
+        return .Some(.Sent(move current, chat.clone()))
     }
     let host = s.host(known)?
     if s.catalog is .Initial | .Stale(_) && (visible || s.progress is .Preparing(_)) && host.reach is .Online {
@@ -201,7 +198,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
             }
         }
         .Next(_, step) => step.clone()
-        .Remote(_, _, _) | .Unlinked(_, _, _) => return .None
+        .Remote(_, _, _) | .Unlinked(_, _, _) | .Halted(_, _, _) | .OpeningBackups(_) => return .None
         .Joining(text, session) => {
             // The session has been confirmed. Workspace navigation can arrive later.
             client.chats.Chats.open(host.id, session.chat)

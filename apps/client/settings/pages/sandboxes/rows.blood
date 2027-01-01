@@ -202,7 +202,7 @@ fn Sandboxes.activity(s: Sandboxes, mut groups: Vec<client.settings.rows.Section
         if box.power is .Running && box.version is .Available(_, _, _) {
             buttons.push(sandbox_button("Update", .Apply(box.id.clone())))
         }
-        buttons.push(sandbox_button("Archive…", .Archive(box.id.clone())))
+        if !(box.power is .Waking) { buttons.push(sandbox_button("Archive…", .Archive(box.id.clone()))) }
         running.rows.push(sandbox_row("instance-${box.id}", box.workspace, move buttons).about(status))
     }
     if !running.rows.is_empty() { groups.push(move running) }
