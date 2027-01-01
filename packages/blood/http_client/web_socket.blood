@@ -5,6 +5,7 @@ pub linear struct WebSocket {
     priv connection: Connection
     /// The parts of a message that isn't whole yet.
     priv parts: Parts
+    priv framing: Framing = .WebSocket
     priv close_reason: str = ""
 }
 @derive(Eq, Show) pub enum Heard {
@@ -61,6 +62,14 @@ pub fn WebSocket.close(move s: WebSocket) needs { std.sys.Net, std.sys.Poll } {
     let WebSocket { connection, .. } = move s
     connection.close()
 }
+@derive(Copy, Eq) priv enum Framing { WebSocket, Channel }
+
+/// An already connected, authenticated Codevisor Net message stream.
+pub fn WebSocket.channel(move socket: std.os.Fd) -> WebSocket needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    WebSocket { connection: Connection.new(move socket, "")?, parts: .Empty, framing: .Channel }
+}
 enum Parts { Empty, Text(std.bytes.Bytes), Binary(std.bytes.Bytes) }
 pub enum Message { Text(str), Binary(std.bytes.Bytes), Closed(u16) }
 
@@ -80,7 +89,11 @@ pub fn WebSocket.message(mut s: WebSocket, timeout_ms: u64) -> Message needs {
 } fails { HttpFailure } {
     s.connection.limit(timeout_ms)
     loop {
-        let .Some(frame) = take_frame(mut s.connection.received)? else {
+        let next = match s.framing {
+            .WebSocket => take_frame(mut s.connection.received)?
+            .Channel => take_channel(mut s.connection.received)?
+        }
+        let .Some(frame) = move next else {
             s.connection.receive()?
             continue
         }
@@ -132,6 +145,11 @@ pub fn WebSocket.send_text(mut s: WebSocket, text: str) needs { std.sys.Net, std
 priv fn WebSocket.send(
     mut s: WebSocket, kind: FrameKind, payload: [u8]
 ) needs { std.sys.Net, std.sys.Random } fails { HttpFailure } {
+    if s.framing is .Channel {
+        let bytes = channel_bytes(kind, payload)?
+        s.connection.send(bytes.view_of())?
+        return
+    }
     let mask = std.sys.Random.bytes(4) ?? fail HttpFailure.Ended
     s.connection.send(frame_bytes(kind, payload, mask).view_of())?
 }

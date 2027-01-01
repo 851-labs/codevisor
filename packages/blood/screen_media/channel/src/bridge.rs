@@ -132,6 +132,10 @@ unsafe extern "C" fn cv_media_v1(
     len: usize,
 ) -> u64 {
     std::panic::catch_unwind(|| {
+        #[cfg(unix)]
+        if op == 200 && !data.is_null() && n >= 32 {
+            return direct::open(unsafe { std::slice::from_raw_parts(data, n) }).unwrap_or(0);
+        }
         if op == 0 || op == 100 {
             let channel = if op == 0 {
                 Bridge::new().map(|s| Channel::Screen(Box::new(s)))

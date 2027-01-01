@@ -90,3 +90,44 @@ test "unknown frames, masked ones and lengths that nobody sends are refused" {
         assert (try take_frame(mut bytes)) == .Err(HttpFailure.Malformed)
     }
 }
+
+/// The local socket of a Codevisor Net message stream uses a kind and a big-endian byte count.
+priv const CHANNEL_LIMIT: u64 = 4 * 1024 * 1024
+fn take_channel(mut bytes: std.bytes.Bytes) -> Option<Frame> fails { HttpFailure } {
+    let r = std.bytes.Reader.new(bytes.view_of())
+    let kind: FrameKind = match r.u8() ?? return .None {
+        0 => .Text, 1 => .Binary, 2 => .Close, _ => fail HttpFailure.Malformed
+    }
+    let length = (r.u32_be() ?? return .None).to_u64()
+    if length > CHANNEL_LIMIT { fail HttpFailure.Malformed }
+    let start = r.pos()
+    if bytes.len() - start < length { return .None }
+    let payload = bytes.view_range(start, start + length).to_vec()
+    bytes.consume(start + length)
+    .Some(Frame { kind, is_last: true, payload })
+}
+
+fn channel_bytes(kind: FrameKind, payload: [u8]) -> std.bytes.Bytes fails { HttpFailure } {
+    if payload.len() > CHANNEL_LIMIT { fail HttpFailure.Malformed }
+    let out = std.bytes.Bytes.with_capacity(payload.len() + 5)
+    out.push_byte(match kind {
+        .Text => 0, .Binary => 1, .Close => 2
+        .Ping | .Pong | .Continuation => fail HttpFailure.Malformed
+    })
+    out.push_u32_be(payload.len().to_u32())
+    out.push_bytes(payload)
+    out
+}
+
+test "a tunnel keeps a partial message and its exact bytes until the rest arrives" {
+    let bytes = channel_bytes(.Text, [65, 66]) ?? return assert false
+    assert bytes.view_of().to_vec() == [0, 0, 0, 0, 2, 65, 66]
+    let parts = std.bytes.Bytes.new()
+    parts.push_bytes(bytes.view_of()[0..6])
+    assert (try take_channel(mut parts)) is .Ok(.None)
+    parts.push_bytes([66, 1, 0, 0, 0, 1, 255])
+    assert (try take_channel(mut parts)) is .Ok(.Some(a)) && a.kind is .Text && a.payload == [65, 66]
+    assert (try take_channel(mut parts)) is .Ok(.Some(b)) && b.kind is .Binary && b.payload == [255]
+    parts.push_bytes([0, 255, 0, 0, 0])
+    assert (try take_channel(mut parts)) is .Err(.Malformed)
+}
