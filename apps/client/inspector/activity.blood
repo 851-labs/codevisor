@@ -63,6 +63,19 @@ pub enum Intent {
     Visit(client.workspaces.MachineId, client.workspaces.ChatId)
     Follow(core.RequestId), PollRemote(core.RequestId)
 }
+/// Child and automation actions belong to the selected chat. Tasks and mirrors belong to the checkout.
+fn Activity.leave_chat(mut a: Activity) {
+    a.detail = .Closed
+    a.children = .Needed
+    a.subscriptions = .Needed
+    match a.operation {
+        .Idle => {}
+        .Confirm(action) | .Requested(action) | .Sending(_, action) | .Rejected(action, _) => {
+            if action is .Archive(_) | .RemoveSubscription(_) { a.operation = .Idle }
+        }
+    }
+}
+
 fn Activity.refresh(mut a: Activity) {
     a.local.refresh()
     a.remote.refresh()

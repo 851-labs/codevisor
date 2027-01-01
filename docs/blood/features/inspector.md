@@ -4,9 +4,7 @@
 
 Items checked only with sample data stay here until they work against a real server and match the Swift pictures in both appearances.
 
-- [ ] (M) Tell unavailable history from an empty child list when following a related chat. waits for a scratch server with unavailable chat history
-- [ ] (S) See a child return with an explanation when its machine refuses an archive. waits for a scratch server that rejects archiving
-- [ ] (S) Switch to a different project while its checkout has no size yet and see that no details from the previous checkout remain.
+- [ ] (S) See the same moving dots beside a working parent or child as in the sidebar. waits for client-sidebar
 - [ ] (M) Open the pull request from Info and see its status change on a connected repository. waits for a scratch repository with a pull request
 - [ ] (S) Check that upgrading a Swift profile keeps my inspector visibility, selected tab and independently collapsed sections. waits for a Swift test profile
 - [ ] (S) See the same glass rim and symbol shapes on selected tabs as in Swift. waits for client-look
@@ -38,6 +36,7 @@ Items checked only with sample data stay here until they work against a real ser
 
 ## Inspect the active workspace
 
+- Reserve the size row during a checkout measurement so the machine stays in place. Switching chats dismisses archive and automation confirmations and retries from the previous chat. The checkout’s tasks and mirrors stay available.
 - Media and Links fetch another page when the end comes into view. Keep the previous pages on screen during refresh so switching tabs does not drop the last rows. Pin “Offline · Last known” above the scroll area so it stays visible even on long lists. Link previews come from the workspace machine. A missing preview leaves the original link usable.
 - Compact tab arrows sit 16 points inside the pane. An arrow pages by the width between the fades without changing the selection. The Machine tab stays at the leading end when it fits.
 - The compact strip clips text to the moving selection and draws each icon once so it stays sharp even when the selection reverses. Reduce Motion moves the selection immediately.
