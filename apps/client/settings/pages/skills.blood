@@ -1,0 +1,154 @@
+namespace client.settings.pages
+
+pub struct Skills {
+    priv items: Vec<api.Skill> = []
+    priv load: Transfer = .Needed
+    priv editor: Editor = .Closed
+}
+pub fn Skills.new() -> Skills { Skills {} }
+enum Transfer {
+    Needed, Ready, Queued(client.workspaces.SkillRequest)
+    Waiting(core.RequestId, client.workspaces.SkillRequest)
+    Invalid(str), Failed(client.workspaces.SkillRequest, str)
+}
+enum Editor {
+    Closed, New(api.CreateSkillRequest), Edit(str, str), Source(str)
+    Select(str, Vec<api.RemoteSkillCandidate>, Vec<str>)
+}
+@derive(Eq) pub enum SkillAction {
+    New, Edit(str), Remove(str), Confirm(str), Source
+    Name, Description, Content, Location, Text(Field, str)
+    All(bool), Toggle(str), Select(str, bool), Back, Cancel, Save, Retry
+}
+@derive(Copy, Eq) pub enum Field { Name, Description, Content, Location }
+pub enum SkillUpdate { Started(core.RequestId, client.workspaces.SkillRequest), Answer(client.workspaces.SkillEvent) }
+
+fn skill_action(move action: SkillAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    match action {
+        .Remove(dir) => {
+            let alert = ui.Alert.new<Msg>("Remove $dir?", "This removes the skill from all your machines.")
+            alert.button("Remove Skill", .Destructive, .Skill(.Confirm(dir.clone())))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            []
+        }
+        .Name => [.Skill(.Text(.Name, given.text()))]
+        .Description => [.Skill(.Text(.Description, given.text()))]
+        .Content => [.Skill(.Text(.Content, given.text()))]
+        .Location => [.Skill(.Text(.Location, given.text()))]
+        .Toggle(dir) => [.Skill(.Select(dir.clone(), given.is_on()))]
+        .New | .Edit(_) | .Confirm(_) | .Source | .Text(_, _) | .All(_) | .Select(_, _) | .Back | .Cancel
+        | .Save | .Retry => [.Skill(action.clone())]
+    }
+}
+pub fn Skills.observe(mut s: Skills, update: client.workspaces.MachineUpdate) {
+    if update is .Missed { .. } || (update is .Event { event, .. } && event.kind is .SyncChanged) {
+        if s.load is .Ready | .Failed(.List, _) { s.load = .Needed }
+    }
+}
+pub fn Skills.news(s: Skills, open: bool, machines: Vec<client.workspaces.Machine>) -> Vec<SkillUpdate> needs {
+    client.workspaces.Skills
+} {
+    let out = [SkillUpdate.Answer(move e) for e in move client.workspaces.Skills.take_events()]
+    if machines.is_empty() { return out }
+    let request: client.workspaces.SkillRequest = match s.load {
+        .Needed => if open { .List } else { return out }
+        .Queued(q) => q.clone()
+        .Waiting(_, _) | .Ready | .Invalid(_) | .Failed(_, _) => return out
+    }
+    out.push(.Started(client.workspaces.Skills.ask(machines[0].id, request), move request))
+    out
+}
+pub fn Skills.learn(mut s: Skills, move update: SkillUpdate) {
+    let event = match move update {
+        .Started(id, request) => {
+            s.load = .Waiting(id, request)
+            return
+        }
+        .Answer(e) => move e
+    }
+    let .Waiting(id, request) = s.load else { return }
+    if event.id != id { return }
+    match move event.answer {
+        .List(.Ok(list)) => {
+            s.items = move list.skills
+            if !(request is .List) { s.editor = .Closed }
+        }
+        .Content(.Ok(file)) => if request is .Read(dir) { s.editor = .Edit(dir.clone(), file.content) }
+        .Found(.Ok(result)) => if request is .Discover(source) {
+            let selected = [item.directory_name.clone() for item in result.skills if !item.already_exists]
+            s.editor = .Select(source.clone(), result.skills, selected)
+        }
+        .List(.Err(why)) | .Found(.Err(why)) | .Content(.Err(why)) => {
+            s.load = .Failed(request.clone(), why.message())
+            return
+        }
+    }
+    s.load = .Ready
+}
+pub fn Skills.on(mut s: Skills, move a: SkillAction) {
+    if s.load is .Waiting(_, _) | .Queued(_) { return }
+    if a is .Retry && s.load is .Failed(q, _) {
+        s.load = .Queued(q.clone())
+        return
+    }
+    if s.load is .Failed(_, _) | .Invalid(_) { s.load = .Ready }
+    match move a {
+        .New => s.editor = .New(api.CreateSkillRequest { name: "", description: "" })
+        .Source => s.editor = .Source("")
+        .Cancel => s.editor = .Closed
+        .Edit(dir) => s.load = .Queued(.Read(dir))
+        .Confirm(dir) => s.load = .Queued(.Remove(dir))
+        .Back => if s.editor is .Select(source, _, _) { s.editor = .Source(source.clone()) }
+        .Text(field, value) => match field {
+            .Name => if s.editor is .New(d) {
+                let body = d.clone()
+                body.name = move value
+                s.editor = .New(body)
+            }
+            .Description => if s.editor is .New(d) {
+                let body = d.clone()
+                body.description = move value
+                s.editor = .New(body)
+            }
+            .Content => {
+                if s.editor is .New(d) {
+                    let body = d.clone()
+                    body.content = .Some(value.clone())
+                    s.editor = .New(body)
+                }
+                if s.editor is .Edit(dir, _) { s.editor = .Edit(dir.clone(), value) }
+            }
+            .Location => s.editor = .Source(value)
+        }
+        .All(on) => if s.editor is .Select(source, items, _) {
+            let names = [i.directory_name.clone() for i in items if on && !i.already_exists]
+            s.editor = .Select(source.clone(), items.clone(), names)
+        }
+        .Select(dir, on) => if s.editor is .Select(source, items, selected) {
+            let names = selected.clone()
+            names.retain { name => name != dir }
+            if on && items.any({ i => i.directory_name == dir && !i.already_exists }) { names.push(move dir) }
+            s.editor = .Select(source.clone(), items.clone(), names)
+        }
+        .Save => match s.editor {
+            .New(d) => {
+                if std.text.trim(d.name).is_empty() || std.text.trim(d.description).is_empty() {
+                    s.load = .Invalid("Give the skill a name and a description.")
+                } else { s.load = .Queued(.Create(d.clone())) }
+            }
+            .Edit(dir, content) => s.load = .Queued(.Save(dir.clone(), content.clone()))
+            .Source(source) => {
+                let path = std.text.trim(source)
+                if path.is_empty() || std.text.contains(path, "@") {
+                    s.load = .Invalid("Enter a public URL without account details.")
+                } else { s.load = .Queued(.Discover(path.clone())) }
+            }
+            .Select(source, _, names) => if !names.is_empty() {
+                s.load = .Queued(.Import(source.clone(), names.clone()))
+            }
+            .Closed => {}
+        }
+        .Remove(_) | .Name | .Description | .Content | .Location | .Toggle(_) | .Retry => {}
+    }
+}

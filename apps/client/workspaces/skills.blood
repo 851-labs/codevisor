@@ -1,0 +1,16 @@
+namespace client.workspaces
+
+@derive(Eq) pub enum SkillRequest {
+    List, Read(str), Create(api.CreateSkillRequest), Save(str, str), Remove(str)
+    Discover(str), Import(str, Vec<str>)
+}
+pub enum SkillAnswer {
+    List(Result<api.SkillsList, api.Failure>)
+    Content(Result<api.SkillContent, api.Failure>)
+    Found(Result<api.DiscoverRemoteSkillsResult, api.Failure>)
+}
+pub struct SkillEvent { pub id: core.RequestId, pub answer: SkillAnswer }
+pub service Skills {
+    fn ask(machine: MachineId, request: SkillRequest) -> core.RequestId
+    fn take_events() -> Vec<SkillEvent>
+}

@@ -21,6 +21,8 @@ struct Workers {
     documents: std.sync.Mutex<calls.Line<checkout.DocumentQuestion, workspaces.DocumentEvent>>
     priv docs_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.DocumentQuestion>, workspaces.DocumentEvent>>
     bots: std.sync.Mutex<calls.Line<bot_server.Question, workspaces.BotEvent>>
+    skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
+    priv skills_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.Question>, workspaces.SkillEvent>>
     review: std.sync.Mutex<calls.Line<checkout.ReviewQuestion, workspaces.ReviewEvent>>
     priv bots_end: std.sync.Channel<worker.WorkerEnd<calls.Job<bot_server.Question>, workspaces.BotEvent>>
     priv review_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.ReviewQuestion>, workspaces.ReviewEvent>>
@@ -38,6 +40,7 @@ fn Workers.open() -> Workers {
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
     let (bots, bots_end) = calls.Line.open<bot_server.Question, workspaces.BotEvent>()
+    let (skills, skills_end) = calls.Line.open<library.Question, workspaces.SkillEvent>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
@@ -45,6 +48,7 @@ fn Workers.open() -> Workers {
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
         bots: std.sync.Mutex.new(move bots), bots_end: move bots_end
+        skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
         transfers: move transfers, transfers_end: move transfers_end
         machines: move machines, machines_end: move machines_end
@@ -66,6 +70,8 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         let copying = fork { checkout.transfers(k.transfers_end) }
         defer std.tasks.Task.cancel(move copying)
         let bots = fork { calls.run_worker<bot_server.Question, workspaces.BotEvent>(k.bots_end) }
+        let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
+        defer std.tasks.Task.cancel(move skills)
         let review = fork { calls.run_worker<checkout.ReviewQuestion, workspaces.ReviewEvent>(k.review_end) }
         defer std.tasks.Task.cancel(move bots)
         defer std.tasks.Task.cancel(move review)
@@ -77,6 +83,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         let _ = k.terminals.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.documents.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
         let _ = k.bots.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
+        let _ = k.skills.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
         let _ = k.review.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
         let _ = k.transfers.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.files.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
@@ -86,8 +93,10 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
 fn Workers.close(move k: Workers) {
     let Workers { terminals, terminal_end, machines,
         documents, docs_end,
-        bots, bots_end, review, review_end, machines_end, files, files_end, transfers, transfers_end } = move k
+        bots, bots_end,
+        skills, skills_end, review, review_end, machines_end, files, files_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move bots), move bots_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move skills), move skills_end)
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
     calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)
     terminals.close(move terminal_end)
