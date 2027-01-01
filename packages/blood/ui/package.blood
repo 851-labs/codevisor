@@ -42,7 +42,7 @@ Package {
             c_sources: ["linux/wayland_stubs.c", "mac/shell_mac.m", "mac/stacks_mac.c", "mac/metal_mac.m", "mac/a11y_mac.m", "mac/probe_mac.m"]
             include_dirs: ["mac"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AppKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "Carbon", "CoreVideo", "IOSurface", "Accessibility"]
+            frameworks: ["AppKit", "UserNotifications", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "Carbon", "CoreVideo", "IOSurface", "Accessibility"]
         }
         // wgpu, for Linux and Windows (docs/RENDERER.md). The Mac doesn't link it, but Blood wants one for every system.
         archives: [
