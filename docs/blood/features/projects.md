@@ -41,6 +41,8 @@ The editor takes focus as soon as New Chat opens. Typing can begin while the mac
 
 Option 1, 2 and 3 open the machine, project and run-location searches where those choices are available. Choose with Return or close with Escape. No project means a scratch folder and hides the checkout choice. A machine switch matches a project by ID or by an unambiguous repository key. A similar name alone is insufficient.
 
+Each machine remembers its most recent project or No project. When the selected project has a linked Git checkout, the run location follows the draft to that checkout. Switching machines alone does not write a new default there. For a missing checkout, choose the run location before cloning. The choice applies when the matching copy arrives. A machine heading always starts with No project. A project heading passes its server ID, even when the editor already contains text.
+
 The pending prompt uses the conversation transcript. Retrying session creation reuses both IDs. A sandbox that starts its own agent receives the first prompt as part of that request, so opening the resulting chat must not send it again.
 
 In Add Project, Go to Folder and New Folder keep the exact input on error. Use Edit to correct it or Try Again to repeat the operation. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.
@@ -70,11 +72,11 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 ## Left
 
 - [ ] (S) Match the Delete button and picker corners in project details in both appearances. waits for client-look
-- [ ] (S) Compare the open machine, project and run location menus and the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
-- [ ] (M) Remember my last project or No project separately on each machine, and carry my worktree choice to a linked checkout.
+- [ ] (S) Match the size, placement, separators and actions in the machine, project and run location menus in both appearances.
+- [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (M) Pin favourite machines, sandbox profiles, projects and No project in the pickers.
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
-- [ ] (S) Start New Chat from a project or machine heading on a second machine, even for a project without an open chat. Verify the destination with two connected machines.
+- [ ] (S) Start New Chat from a project heading even when that project has no open workspace. waits for client-sidebar
 - [ ] (L) Recover my first message if the app stops while the machine is still creating its chat or worktree. waits for client-foundation
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
@@ -95,7 +97,6 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 - [ ] (S) Check that I can retry a clone after freeing disk space.
 - [ ] (M) Check that an interrupted background clone resumes its progress without starting a second clone.
 - [ ] (L) Send to a project missing on the chosen machine and follow setup in the chat with my message already visible.
-- [ ] (M) Choose project folder or new worktree before the copy exists and keep that choice through setup.
 - [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
 - [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
 - [ ] (M) Check copying only the environment files I select without showing their contents or credentials in progress or errors.
