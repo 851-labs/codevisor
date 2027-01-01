@@ -77,7 +77,7 @@ priv fn tool_named(tools: Vec<server.values.Value>, name: str) -> Option<server.
 priv fn needs_local_chat(tool: str) -> bool { LOCAL_TOOLS.to_vec().contains(tool) || LOCAL_GROUPS.to_vec().contains(std.text.split(tool, ".")[0]) }
 
 priv fn started_from_main(run: server.gateway.Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    let order = start_order(args)?
+    let order = with_starters_limit(start_order(args)?, args)
     let main = for_tool(try main_chat(run.app))?
     for_tool(try act_on_session(run.app, main, "agents", order))?
 }

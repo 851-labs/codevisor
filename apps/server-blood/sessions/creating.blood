@@ -60,7 +60,7 @@ pub fn refuse_unverified(app: server.app.App, claimed: server.values.Value, call
     let .Some(agent) = claimed.owned("agentId") else { return }
     let .Some(machine) = claimed.owned("machineId") else { return }
     if machine == app.settings.id { return }
-    if caller is .Some(known) { if known.agent == agent && known.machine == machine { return } }
+    if caller is .Some(known) { if is_same(known.agent, agent) && known.machine == machine { return } }
     fail server.http.refused(403, "Only the machine an agent runs on can act on its behalf")
 }
 

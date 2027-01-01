@@ -44,6 +44,7 @@ const start = z.strictObject({
   checkout: z.enum(["shared", "worktree"]).default("shared"),
   harness: runnerHarness.default("claude-code"),
   model: z.string().trim().min(1).max(128).optional(),
+  mode: z.string().trim().min(1).max(128).optional(),
   labels: z.record(z.string(), z.string()).optional()
 })
 const operation = z.discriminatedUnion("action", [
@@ -178,7 +179,7 @@ const startChild = async (
   const sameHarness = input.harness === parent.harnessId
   const configSelections = childChoices(
     { attention: parent.chat.attention, choices: parent.runnerStart.configSelections },
-    input.model,
+    { model: input.model, mode: input.mode },
     sameHarness
   )
   const session: SessionSummary = {

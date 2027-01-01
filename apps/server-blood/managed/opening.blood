@@ -76,6 +76,15 @@ priv fn connected_agent(app: server.app.App, chat: str, binding: server.values.V
     metadata.filled("sessionId") ?? agent
 }
 
+/// A chat of this cloud sandbox with its harness and what it starts with. The database doesn't know these chats.
+pub fn starter_of(app: server.app.App, chat: str) -> Option<server.values.Value> {
+    for id in [chat.clone(), std.text.upper(chat), std.text.lower(chat)] {
+        let .Some(binding) = app.managed.records.binding(id) else { continue }
+        return .Some(server.values.object().with_copy("harnessId", binding).with_some("configSelections", start_choices(binding)))
+    }
+    .None
+}
+
 pub fn start_choices(binding: server.values.Value) -> Option<server.values.Value> {
     let .Some(mode) = binding.filled("modeId") else { return binding.part("configSelections") }
     .Some(binding.record("configSelections").with_text(server.harness.CHOSEN_MODE, mode))

@@ -157,6 +157,23 @@ describe("POST /v1/agents with a sandbox profile", () => {
     expect((await harness.machines.get("id-1")).agent?.createdByAgentId).toBeUndefined()
   })
 
+  it("starts nobody when a limit from another machine would get lost on the way to the sandbox", async () => {
+    const { harness, startAgent } = await sandboxServer()
+
+    const response = await startAgent({
+      sandbox: "profile-1",
+      callerAgentId: undefined,
+      harness: "codex",
+      callerDefaults: { harness: "codex", configSelections: { mode: "read-only" } }
+    })
+
+    expect(response).toMatchObject({
+      status: 422,
+      body: { error: expect.stringContaining("can't be passed on") }
+    })
+    expect(await harness.machines.list()).toEqual([])
+  })
+
   it("starts a no-project chat in an empty folder on the sandbox", async () => {
     const { harness, startAgent } = await sandboxServer()
 

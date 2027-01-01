@@ -34,6 +34,7 @@ interface Options {
   readonly plugins?: ToolHost["plugins"]
   readonly savedSkills?: ToolHost["savedSkills"]
   readonly feed?: ToolHost["feed"]
+  readonly starterOf?: ToolHost["starterOf"]
   readonly request: ReturnType<typeof sessionRequest>
   readonly root: string
   readonly dataDir: string
@@ -54,6 +55,7 @@ export const agentGateway = async ({
   savedSkills,
   feed,
   plugins,
+  starterOf,
   onEvent
 }: Options) => {
   const gateway = runnerTools(
@@ -69,6 +71,7 @@ export const agentGateway = async ({
       savedSkills,
       feed,
       plugins,
+      starterOf,
       onEvent,
       ...(local && { local })
     },

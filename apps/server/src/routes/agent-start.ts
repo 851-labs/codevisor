@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 
 import { withRunningThoughtLevel } from "@codevisor/agent-runtime"
 import {
+  chosenMode,
   DEFAULT_SUBSCRIPTION_EVENTS,
   modeChoices,
   StartAgentRequest,
@@ -67,6 +68,7 @@ const startForCaller = async (
   caller: AgentCaller
 ): Promise<StartResult> => {
   const harnessId = harnessFor(request, caller)
+  assertLimitArrives(request, caller)
   const sandboxPlan = {
     harnessId,
     callerSessionId: caller.sessionId,
@@ -113,6 +115,15 @@ const startForCaller = async (
   } catch (cause) {
     throw await startStep(route, "rollback", () => rolledBack(cause, created))
   }
+}
+
+const assertLimitArrives = (request: StartAgentRequest, caller: AgentCaller): void => {
+  if (request.sandbox === undefined || caller.sessionId !== undefined) return
+  if (chosenMode(caller.configSelections) === undefined) return
+  throw new HttpFailure(
+    422,
+    "Your permission mode can't be passed on to a sandbox of another machine. Leave out machine to start the agent in a sandbox of your own"
+  )
 }
 
 const assertPlacementChosen = (request: StartAgentRequest): void => {

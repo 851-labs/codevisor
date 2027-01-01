@@ -40,6 +40,20 @@ test "an agent started on another harness gets no more rights" {
     assert mode_for_started(server.values.object().with_text("mode", "full"), offered("full"), false) is .None
 }
 
+test "an order takes its starter's limit along, and never one of its own" {
+    let project = server.values.object().with_text("name", "app")
+    let own = server.values.object().with_text("mode", "full")
+    let order = server.values.object().with_text("prompt", "Look").with("callerDefaults", server.values.object().with("project", project).with("configSelections", own))
+    let limited = limited_start(order, "codex", .Some("look"))
+    let defaults = limited.record("callerDefaults")
+    assert limited.said("prompt") == "Look"
+    assert defaults.said("harness") == "codex"
+    assert defaults.record("project").said("name") == "app"
+    assert defaults.record("configSelections").said("mode") == "look"
+    assert !limited_start(order, "codex", .None).record("callerDefaults").has("configSelections")
+    assert !limited_start(server.values.object(), "codex", .None).has("callerDefaults")
+}
+
 priv fn started_elsewhere(chosen: str, theirs: Vec<str>) -> Option<str> {
     let mode = mode_for_started(server.values.object().with_text("mode", chosen), offered("full"), false)?
     let modes = [server.values.object().with_text("id", access).with_text("name", access).with_text("canonicalId", access) for access in theirs]

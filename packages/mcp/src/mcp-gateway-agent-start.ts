@@ -1,5 +1,6 @@
 import { withRunningThoughtLevel } from "@codevisor/agent-runtime"
 import {
+  AGENT_START,
   CHOSEN_MODE,
   modeForStartedAgent,
   modesIn,
@@ -15,13 +16,14 @@ import type { ExternalClient } from "./mcp-gateway-catalog.js"
 import { isRecord } from "./mcp-guards.js"
 import { run } from "./mcp-support.js"
 
-const remoteAgentStartPath = "codevisor.agents.start"
-
 export interface AgentStartCaller {
   readonly sessionId: string
   readonly projectId?: string | undefined
   readonly client?: ExternalClient | undefined
 }
+
+const unreadableChat =
+  "This chat's permission mode couldn't be read, so no agent was started on the other machine"
 
 export const withCallerDefaults = async (
   db: CodevisorDatabaseService,
@@ -29,11 +31,11 @@ export const withCallerDefaults = async (
   path: string,
   args: unknown
 ): Promise<unknown> => {
-  if (path !== remoteAgentStartPath || !isRecord(args) || "callerDefaults" in args) return args
+  if (path !== AGENT_START || !isRecord(args)) return args
   if (caller.client !== undefined) return withExternalDefaults(db, caller.projectId, args)
 
   const session = await run(db.getSessionSummary(caller.sessionId)).catch(() => undefined)
-  if (session === undefined) return args
+  if (session === undefined) throw new Error(unreadableChat)
 
   const defaults = await callerDefaults(db, session, args["project"], args["harness"])
   return { ...args, callerDefaults: defaults }
@@ -44,6 +46,7 @@ const withExternalDefaults = async (
   projectId: string | undefined,
   args: Readonly<Record<string, unknown>>
 ): Promise<unknown> => {
+  if ("callerDefaults" in args) return args
   const wanted = typeof args["project"] === "string" ? args["project"] : projectId
   if (wanted === undefined || args["checkout"] === "none") return args
 

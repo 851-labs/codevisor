@@ -1,5 +1,11 @@
 import type { AgentRuntimeService, RuntimeEventSink } from "@codevisor/agent-runtime"
-import { CHOSEN_MODE, isRecord, RunnerChatStartCommand, SessionGoal } from "@codevisor/api"
+import {
+  CHOSEN_MODE,
+  isRecord,
+  RunnerChatStartCommand,
+  SessionGoal,
+  type AgentStarter
+} from "@codevisor/api"
 import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect, Schema } from "effect"
 
@@ -20,6 +26,13 @@ export const startChoices = ({ configSelections, modeId }: ChatBinding): Session
   modeId === undefined
     ? { ...(configSelections && { configSelections }) }
     : { configSelections: { ...configSelections, [CHOSEN_MODE]: modeId } }
+
+export const starterIn =
+  (bindings: ChatBindings) =>
+  (chatId: string): AgentStarter | undefined => {
+    const binding = bindings.chatOf(chatId)
+    return binding && { harnessId: binding.harnessId, ...startChoices(binding) }
+  }
 
 export const assignedChat =
   (bindings: ChatBindings, request: ChatCommandsOptions["sessionRequest"]) =>

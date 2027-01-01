@@ -14,6 +14,11 @@ interface ModedChat {
   readonly choices: ModeChoices | undefined
 }
 
+interface ChildOrder {
+  readonly model: string | undefined
+  readonly mode: string | undefined
+}
+
 export const startAttention = (choices: ModeChoices | undefined): { attention?: string } => {
   const mode = chosenMode(choices)
   if (mode === undefined || !isNamedMode(mode)) return {}
@@ -29,10 +34,10 @@ export const withCurrentMode = (chat: ModedChat): ModeChoices | undefined => {
 
 export const childChoices = (
   parent: ModedChat,
-  model: string | undefined,
+  { model, mode: startersMode }: ChildOrder,
   sameHarness: boolean
 ): ModeChoices | undefined => {
-  const mode = childMode(currentMode(parent), sameHarness)
+  const mode = startersMode ?? childMode(currentMode(parent), sameHarness)
   if (mode === undefined && model === undefined) return undefined
   return { ...(model && { model }), ...(mode && { [CHOSEN_MODE]: mode }) }
 }
@@ -40,9 +45,7 @@ export const childChoices = (
 const currentMode = ({ attention, choices }: ModedChat): string | undefined =>
   decodeAttention(attention).state.currentModeId ?? chosenMode(choices)
 
-const unrestricted: ReadonlySet<string> = new Set(["agent-full-access", "bypassPermissions"])
-
-const childMode = (current: string | undefined, sameHarness: boolean): string | undefined => {
-  if (current === undefined || unrestricted.has(current)) return undefined
-  return modeForStartedAgent({ [CHOSEN_MODE]: current }, undefined, sameHarness)
-}
+const childMode = (current: string | undefined, sameHarness: boolean): string | undefined =>
+  current === undefined
+    ? undefined
+    : modeForStartedAgent({ [CHOSEN_MODE]: current }, undefined, sameHarness)

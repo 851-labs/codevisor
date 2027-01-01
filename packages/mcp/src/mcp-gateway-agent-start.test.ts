@@ -38,7 +38,8 @@ describe("agents.start on another machine", () => {
         title: "Build it",
         prompt: "Build the app",
         checkout: "worktree",
-        project: "app"
+        project: "app",
+        callerDefaults: { harness: "codex", configSelections: { mode: "agent-full-access" } }
       }
       await client.callTool({
         name: "execute",
@@ -138,12 +139,12 @@ describe("agents.start on another machine", () => {
     }
   })
 
-  it("forwards the arguments untouched when the calling chat no longer exists", async () => {
+  it("starts nobody when the calling chat no longer exists", async () => {
     const { db } = await studioGateway()
     const args = { title: "Build it", prompt: "Build the app", checkout: "worktree" }
 
-    expect(
-      await withCallerDefaults(db, { sessionId: "gone" }, "codevisor.agents.start", args)
-    ).toBe(args)
+    await expect(
+      withCallerDefaults(db, { sessionId: "gone" }, "codevisor.agents.start", args)
+    ).rejects.toThrow("no agent was started")
   })
 })

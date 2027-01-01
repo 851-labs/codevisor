@@ -51,6 +51,7 @@ const ours = keyPair()
 const GARDENS = ["Garden", "Spring garden", "Summer garden", "Autumn garden"]
 let port
 let lastRelease
+let carefulChat
 
 before(async () => {
   if (skip) return
@@ -64,7 +65,15 @@ before(async () => {
   port = await freePort()
   startPublished()
   await answersAs(buildIn(PUBLISHED_SERVER))
-  await ask("/v1/projects", { name: "Garden", folderPath: root })
+  const garden = await ask("/v1/projects", { name: "Garden", folderPath: root })
+  const chat = await ask("/v1/sessions", {
+    projectId: garden.id,
+    harnessId: "codex",
+    title: "Careful",
+    deferAgentSession: true,
+    configSelections: { mode: "read-only" }
+  })
+  carefulChat = `/v1/sessions/${chat.id}`
 })
 
 after(async () => {
@@ -84,6 +93,7 @@ test("a published server takes the last TypeScript version first", { skip }, asy
   await answersAs(last)
   console.log(`Updated after ${Date.now() - asked} ms`)
   assert.equal(await hasProject(), true)
+  assert.equal(await modeOfChat(), "read-only")
   assert.ok(!existsSync(record), "Only the change to Blood has a guard")
 })
 
@@ -97,6 +107,7 @@ test(
     await becomes(blood, (state) => state === "healthy")
     console.log(`Healthy after ${Date.now() - asked} ms`)
     assert.equal(await hasProject(), true)
+    assert.equal(await modeOfChat(), "read-only")
     assert.equal(buildIn(current()), blood)
     assert.equal(buildIn(previous), last)
   }
@@ -104,12 +115,14 @@ test(
 
 test("somebody goes back, and keeps what the Blood server wrote", { skip }, async () => {
   await ask("/v1/projects", { name: "Orchard", folderPath: data })
+  await ask(`${carefulChat}/config`, { configId: "mode", value: "agent" })
   const asked = Date.now()
   const env = { ...process.env, ...serverEnvironment() }
   execFileSync(guard, ["restore", record], { env, stdio: "ignore" })
   await answersAs(last)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
+  assert.equal(await modeOfChat(), "agent")
   assert.equal(buildIn(current()), last)
 })
 
@@ -421,6 +434,11 @@ async function health() {
 async function hasProject(name = "Garden") {
   const projects = await ask("/v1/projects")
   return projects.some((project) => project.name === name)
+}
+
+async function modeOfChat() {
+  const { session } = await ask(carefulChat)
+  return session.configSelections?.mode
 }
 
 function current() {

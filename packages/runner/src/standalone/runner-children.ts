@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
-import { AgentSummary } from "@codevisor/api"
+import { AgentSummary, CHOSEN_MODE, chosenMode, modeForStartedAgent } from "@codevisor/api"
 import { type ExecutionRun } from "@codevisor/mcp/gateway-core"
 import { Schema } from "effect"
 import { z } from "zod"
@@ -8,13 +8,36 @@ import { z } from "zod"
 import type { AgentOperations } from "./agent-tools.js"
 import { listAgents } from "./runner-gateway.js"
 
+const childHarness = z.enum(["codex", "claude-code"])
+
 export const childStart = z.object({
   title: z.string().min(1),
   prompt: z.string().min(1),
-  harness: z.enum(["codex", "claude-code"]).optional(),
+  harness: childHarness.optional(),
   checkout: z.enum(["shared", "worktree"]).default("shared"),
   model: z.string().optional(),
   labels: z.record(z.string(), z.string()).optional()
+})
+
+export const orderedStart = (args: Record<string, unknown>) => ({
+  ...childStart.parse(args),
+  ...startersLimit(args)
+})
+
+const startersLimit = ({ harness, callerDefaults }: Record<string, unknown>) => {
+  const defaults = starterDefaults.safeParse(callerDefaults)
+  const mode = chosenMode(defaults.data?.configSelections)
+  if (mode === undefined) return {}
+  if (harness !== undefined) return { mode }
+
+  const own = childHarness.safeParse(defaults.data?.harness)
+  if (own.success) return { harness: own.data, mode }
+  return { mode: modeForStartedAgent({ [CHOSEN_MODE]: mode }, undefined, false) }
+}
+
+const starterDefaults = z.object({
+  harness: z.string().optional(),
+  configSelections: z.record(z.string(), z.string()).optional()
 })
 
 export const callChild = async (

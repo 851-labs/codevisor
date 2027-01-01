@@ -199,6 +199,36 @@ it("uses the other machines from a sandbox chat and hears back from their comman
   expect(laptop.folder).not.toBe("")
 })
 
+it("gives an agent on the other side no more rights than the one that starts it", async () => {
+  const { sandbox, chat, laptop } = await pair()
+  const order = `title: "Look", prompt: "Look around"`
+  const limited = { configSelections: { mode: "read-only" } }
+  const child = randomUUID()
+  chat.answers.set("agents", (body) => ({ agentId: child, title: body["title"], state: "working" }))
+
+  const onLaptop = await laptop.newChat("Careful", limited)
+  const fromLaptop = await laptop.toolsOf(onLaptop.id)
+  await fromLaptop.result(
+    `async () => agents.start({ machine: "Box", harness: "claude-code", ${order} })`
+  )
+  expect(chat.asked.find(({ action }) => action === "agents")?.body).toMatchObject({
+    harness: "claude-code",
+    mode: "access:ask"
+  })
+
+  const fromSandbox = await toolsOf(sandbox, sandbox.chats.newChat(limited))
+  const { result } = await fromSandbox.result(
+    `async () => agents.start({ machine: "Laptop", harness: "codex", checkout: "none", ${order} })`
+  )
+  const { agentId } = shaped<{ agentId: string }>(result)
+  expect(await laptop.get(`/v1/sessions/${agentId}`)).toMatchObject({ session: limited })
+
+  const throughLaptop = await fromSandbox.execute(
+    `async () => agents.start({ machine: "Laptop", sandbox: "Small", harness: "codex", ${order} })`
+  )
+  expect(JSON.stringify(throughLaptop)).toContain("Your permission mode can't be passed on")
+})
+
 it("answers nobody but a paired machine that says who it is", async () => {
   const sandbox = await startSandbox({ codex: greeting() })
   const ask = async (app: ReturnType<typeof newApp>, machineId: string) => {

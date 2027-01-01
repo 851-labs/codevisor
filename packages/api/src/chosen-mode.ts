@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 
+import type { AgentCallerDefaults } from "./agents.js"
 import { isRecord } from "./records.js"
 import { SessionModeState, type CanonicalModeId, type SessionMode } from "./session-config.js"
 
@@ -83,6 +84,38 @@ export const modeForStartedAgent = (
   return `${accessPrefix}${access === "autoEdit" ? "autoEdit" : "ask"}`
 }
 
+export interface AgentStarter {
+  readonly harnessId: string
+  readonly configSelections?: ModeChoices | undefined
+}
+
+export const AGENT_START = "codevisor.agents.start"
+
+export const inStartersMode = <Args>(
+  path: string,
+  args: Args,
+  starter: AgentStarter | undefined,
+  modes?: SessionModeState
+): Args | (Args & { readonly callerDefaults: AgentCallerDefaults }) => {
+  if (path !== AGENT_START || starter === undefined) return args
+  if (!isRecord(args)) return args
+
+  const sameHarness = (args.harness ?? starter.harnessId) === starter.harnessId
+  const mode = modeForStartedAgent(starter.configSelections, modes, sameHarness)
+  const { configSelections: own, ...given } = isRecord(args.callerDefaults)
+    ? args.callerDefaults
+    : {}
+  if (mode === undefined && own === undefined) return args
+  return {
+    ...args,
+    callerDefaults: {
+      ...given,
+      harness: starter.harnessId,
+      ...(mode === undefined ? {} : { configSelections: { [CHOSEN_MODE]: mode } })
+    }
+  }
+}
+
 export const offeredMode = (
   modes: SessionModeState | undefined,
   chosen: string
@@ -116,6 +149,11 @@ const accessesWithin: Readonly<Record<string, ReadonlyArray<CanonicalModeId>>> =
   ask: ["readOnly", "ask"],
   autoEdit: ["autoEdit", "ask", "readOnly"]
 }
+const knownAccess: Readonly<Record<string, CanonicalModeId>> = {
+  "agent-full-access": "fullAccess",
+  bypassPermissions: "fullAccess",
+  acceptEdits: "autoEdit"
+}
 const accessNames: Readonly<Record<string, string>> = {
   ask: "Ask first",
   autoEdit: "Accept edits"
@@ -126,7 +164,8 @@ const accessOf = (
   modeId: string
 ): CanonicalModeId | undefined => {
   if (isPlan(modes, modeId)) return "plan"
-  return modes?.availableModes.find((mode) => mode.id === modeId)?.canonicalId
+  const offered = modes?.availableModes.find((mode) => mode.id === modeId)
+  return offered === undefined ? knownAccess[modeId] : offered.canonicalId
 }
 
 const isPlan = (modes: SessionModeState | undefined, modeId: string): boolean => {

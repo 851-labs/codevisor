@@ -203,6 +203,32 @@ it("binds remote agent calls to the authenticated machine and rejects arbitrary 
   expect(calls).toEqual([])
   expect((await call("agents.status", { agentId: crypto.randomUUID() })).status).toBe(404)
 })
+it.each([
+  {
+    order: { harness: "claude-code" },
+    harness: "codex",
+    taken: { harness: "claude-code", mode: "access:ask" }
+  },
+  { order: {}, harness: "codex", taken: { harness: "codex", mode: "access:ask" } },
+  { order: {}, harness: "cursor", taken: { mode: "access:ask" } }
+])(
+  "starts an agent for another machine's $harness agent with its limit",
+  async ({ order, harness, taken }) => {
+    const { calls, call } = setup()
+    const wanted = { title: "Review", prompt: "Review this" }
+    const callerDefaults = { harness, configSelections: { mode: "access:ask" } }
+
+    await call("agents.start", { ...wanted, ...order, callerDefaults })
+    await call("agents.start", wanted)
+
+    const started = calls.filter((made) => Object(made).action === "agents")
+    expect(started.map((made) => Object(made).body)).toEqual([
+      { ...wanted, ...taken, action: "start", checkout: "shared" },
+      { ...wanted, action: "start", checkout: "shared" }
+    ])
+  }
+)
+
 it("exposes agent summaries, current state, transcript pages and queue over the gateway", async () => {
   const { call, calls } = setup()
   const args = { agentId: id }
