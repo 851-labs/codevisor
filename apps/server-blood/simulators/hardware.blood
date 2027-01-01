@@ -38,11 +38,12 @@ priv fn read_device_type(id: str) -> server.values.Value needs { server.app.AppH
     let bundle = kind.said("bundlePath")
     let profile = plist_at("$bundle/$RESOURCES/profile.plist")?
     let capabilities: Option<server.values.Value> = try plist_at("$bundle/$RESOURCES/capabilities.plist")
-    let screens = (capabilities ?? server.values.object()).record("capabilities").items_of("displays").to_vec()
+    let family = kind.owned("productFamily") ?? PHONE
+    let screens = screens_of(profile, (capabilities ?? server.values.object()).record("capabilities"), family)
     server.values.object()
         .with_text("identifier", id)
         .with_copy("name", kind)
-        .with_text("productFamily", kind.owned("productFamily") ?? PHONE)
+        .with_text("productFamily", family)
         .with("features", server.values.texts(features_in(profile)))
         .with_some_text("chromeIdentifier", profile.filled("chromeIdentifier"))
         .with("displays", server.values.list([display_in(screen, bundle) for screen in screens if is_shown(screen)]))
@@ -55,6 +56,23 @@ priv fn declared_type(raw: server.values.Value, id: str) -> Option<server.values
         return .Some(kind.clone())
     }
     .None
+}
+
+/// Before Xcode 27 a device with one screen has no list of them. Its profile says how large the screen is.
+priv fn screens_of(profile: server.values.Value, capabilities: server.values.Value, family: str) -> Vec<server.values.Value> {
+    let listed = capabilities.items_of("displays")
+    if listed.len > 0 { return listed.to_vec() }
+    if family != PHONE && family != PAD { return [] }
+    if profile.number_of("mainScreenWidth") is .None || profile.number_of("mainScreenHeight") is .None { return [] }
+    let screen = server.values.object()
+        .with_text("displayType", "integrated")
+        .with_flag("hasDigitizer", true)
+        .with_copy_as("width", profile, "mainScreenWidth")
+        .with_copy_as("height", profile, "mainScreenHeight")
+        .with_copy_as("scale", profile, "mainScreenScale")
+        .with_copy_as("framebufferMaskIdentifier", profile, "framebufferMask")
+    for corner in CORNERS { screen = (move screen).with_copy_as(corner, capabilities, "DeviceCornerRadius") }
+    [move screen]
 }
 
 fn is_shown(screen: server.values.Value) -> bool {
