@@ -47,3 +47,26 @@ test "the Swift crash switch is independent of analytics and missing consent sta
         assert load(folder) is .Some(last) && !last.share_crash_reports && last.has_completed_onboarding
     }
 }
+
+@tag("live") test "an ordinary launch clears pending reports unless the saved choice allows them" {
+    provide { std.sys.Host, Database } {
+        let folder = "profile-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let path = pending_report(folder)
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("pending"))?
+        assert load(folder) is .Some(_)
+        assert (try std.sys.Fs.read(path)) is .Err(_)
+        assert save(folder, r#"{"shareCrashReports":true}"#)
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("pending"))?
+        assert load(folder) is .Some(enabled) && enabled.share_crash_reports
+        assert std.sys.Fs.read_text(path)? == "pending"
+        assert save(folder, r#"{"shareCrashReports":false}"#)
+        assert load(folder) is .Some(disabled) && !disabled.share_crash_reports
+        assert (try std.sys.Fs.read(path)) is .Err(_)
+        assert save(folder, r#"{"shareCrashReports":"invalid"}"#)
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("pending"))?
+        assert load(folder) is .None
+        assert (try std.sys.Fs.read(path)) is .Err(_)
+    }
+}

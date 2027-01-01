@@ -2,11 +2,34 @@
 
 Owned by client-errors. The switch is **Settings → General → Send crash and error reports**. Analytics has its own switch.
 
+## Left
+
+- [ ] (M) When I switch from Swift, keep my choice in General without asking me again, even if I turned off crash reports but left analytics on.
+- [ ] (M) When I turn reports off, stop recording immediately and clear unsent reports, even after a restart or if saving my choice fails.
+- [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
+- [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. (waits for app-life)
+- [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials.
+- [ ] (M) Show support which general steps and local or remote changes led to a problem without identifying a machine or project.
+- [ ] (S) Include which optional features I had enabled without sending any of my settings text. (waits for client-settings)
+- [ ] (M) Include the version, build and update channel I was using, my operating system and its version, and my graphics hardware. Keep test builds out of customer reports.
+- [ ] (M) Tell support whether my saved data was damaged, its folder was unavailable or a change could not be saved.
+- [ ] (S) Report when a terminal cannot open. (waits for client-files)
+- [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
+- [ ] (M) On Linux, show where the released app crashed, including on machines without optional debugging libraries.
+- [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory.
+- [ ] (M) If I was offline at restart, retry the report when I reconnect without losing a later crash.
+- [ ] (M) If the app stops responding for five seconds, show support where it got stuck. Leave an idle window alone.
+- [ ] (M) Keep the trace readable if I install an update before reopening the app.
+- [ ] (S) Report a failure to relaunch after an update. (waits for updater)
+- [ ] (S) After a crash in the installed app, let support see the right version and readable functions in Sentry. (waits for the release owner)
+
 ## Consent
 
 Swift reads `shareCrashReports` before starting Sentry. It checks again before sending, closes the SDK on opt-out and removes its Diagnostics cache. See `AppRuntime.swift`, `DiagnosticsClient.swift` and `DiagnosticsPrivacyFilter.swift`. The setting follows the account. In Blood it belongs to the settings object in client.sqlite and the synced settings list.
 
-A missing or unreadable store must leave the reporter off. The default value displayed while loading cannot grant consent. A local opt-out must stop recording immediately, cancel pending sends and purge the file even when the save fails. A synced opt-out has the same effect. The profile worker reads the Swift boolean from the settings row before reporting is eligible. A missing field stays off. Saving patches that one field and preserves unrelated choices. `Preferences.may_report()` requires a confirmed on value. A failed save keeps the gate closed. Account sync and production transport still need integration.
+A missing or unreadable store must leave the reporter off. The default value displayed while loading cannot grant consent. A local opt-out must stop recording immediately, cancel pending sends and purge the file even when the save fails. A synced opt-out has the same effect. The profile worker reads the Swift boolean from the settings row before reporting is eligible. Swift defaults a missing field to on. Blood leaves it off because there is no saved choice to authorize sharing. The profile worker clears pending reports on a missing, unreadable or disabled choice and before writing an opt-out, including on launches without the trial option. Saving patches that one field and preserves unrelated choices. `Preferences.may_report()` requires a confirmed on value. A failed save keeps the gate closed. Account sync and production transport still need integration.
+
+Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest timestamp so an existing opt-out wins. `ErrorReporter.swift` suppresses a repeated error, keeps at most three entries and dismisses errors after ten seconds. `ReportedError.swift` separates expected interruptions from failures. `Diagnostics.swift` names the storage, terminal and relaunch errors. The Swift SDK disables automatic hang tracking. Blood adds a five-second window check to diagnose stalls without collecting input.
 
 ## What can travel
 
@@ -41,9 +64,9 @@ The live adapter provides `client.errors.Reports`. Use `note` for named actions 
 
 Build with `--symbols` for the Linux trial. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
 
-The adapter is not yet enabled in distributed builds. The Linux trials used temporary startup hooks, a synthetic build and a loopback listener. They covered a handled failure, a Blood assertion, a native abort and a deliberate stall. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
+The adapter is not yet enabled in distributed builds. The first Linux trials used temporary startup hooks for a handled failure, a Blood assertion, a native abort and a deliberate stall. A later test of the extracted Debian package caught a native abort, resolved its frames on restart and removed a pending record on opt-out. It used a scratch profile, synthetic metadata and a loopback listener. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
 
-A scratch server test using a fixture trap produced the expected server version and a readable caller and faulting function. The server sends a source filename and line, omits dist and defaults to stable without a synced channel. Do not copy its frame fields into client reports.
+A scratch server test using a fixture trap produced the expected server version and a readable caller and faulting function. The server includes a source filename and line, uses the build number for dist when available and reads the channel from the release stamp. Unstamped servers stay silent unless a reporter trial supplies both an explicit destination and the diagnostics switch. Such trials use development. Do not copy its frame fields into client reports.
 
 ## Local packaged trial
 

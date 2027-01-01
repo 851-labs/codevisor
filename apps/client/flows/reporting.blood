@@ -19,7 +19,7 @@ fn send_pending(end: std.sync.Channel<worker.WorkerEnd<errors.live.Sharing, Repl
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     if line.next() is .Some(sharing) {
-        let path = "$folder/trial-report"
+        let path = profile.pending_report(folder)
         errors.live.replay(path, sharing, t.build)
         line.post(.Finished)
     }
@@ -31,7 +31,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<errors.live.Sharing, Replay>
     let allow = a.window.may_report()
     if allow && a.recorder is .Recording | .Unavailable { return }
     if !allow && a.recorder is .Off { return }
-    let path = "$folder/trial-report"
+    let path = profile.pending_report(folder)
     match a.recorder {
         .Waiting => return
         .Ready => {
