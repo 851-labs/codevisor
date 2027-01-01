@@ -21,6 +21,7 @@ test "a sandbox clone failure retries in place and opens the original prompt onc
         d.click("Message")
         assert d.focused_name().starts_with("Message")
         d.type_text("Check emoji search")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
         d.key(.Enter)
         settle_setup(mut d)
         assert d.shows("Retry Setup")
@@ -44,6 +45,7 @@ test "capacity is known before send and changing profiles keeps the draft" {
         d.click("Message")
         assert d.focused_name().starts_with("Message")
         d.type_text("Check emoji search")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
         d.key(.Enter)
         settle_setup(mut d)
         assert d.shows("Manage Sandboxes…")
@@ -65,6 +67,7 @@ test "capacity is known before send and changing profiles keeps the draft" {
         d.click("Linux")
         settle_setup(mut d)
         d.click("Message")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
         d.key(.Enter)
         settle_setup(mut d)
         assert d.page.state.title() == "Check emoji search"
@@ -169,6 +172,7 @@ test "an uploaded attachment survives an unsupported sandbox send and a switch b
         d.click("Linux")
         settle_setup(mut d)
         d.click("Message")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
         d.key(.Enter)
         settle_setup(mut d)
         d.click("Edit Message")
@@ -178,6 +182,7 @@ test "an uploaded attachment survives an unsupported sandbox send and a switch b
         d.click("This Mac")
         settle_setup(mut d)
         d.click("Message")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
         d.key(.Enter)
         for _ in 0..12 {
             for m in move d.page.state.take_news() { d.send_msg(m) }
@@ -241,6 +246,7 @@ test "a silent connection shows a readable log then checks the original reservat
         settle_setup(mut d)
         d.click("Message")
         d.type_text("Check connection")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
         d.key(.Enter)
         settle_setup(mut d)
         d.click("Show Setup Log")
@@ -253,5 +259,29 @@ test "a silent connection shows a readable log then checks the original reservat
         settle_setup(mut d)
         assert d.page.state.title() == "Check connection"
         assert d.page.state.known.machines.len() == 4
+    }
+}
+
+test "the installation sheet copies instructions and stays on the saved profile" {
+    let d = open_window(900.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
+        settle_setup(mut d)
+        d.click("Linux")
+        settle_setup(mut d)
+        d.click("Advanced")
+        settle_setup(mut d)
+        assert d.shows("Custom image")
+        d.click("Preinstall Codevisor…")
+        settle_setup(mut d)
+        assert d.says("--sandbox-image")
+        d.click("Copy Dockerfile")
+        d.advance_ms(100)
+        assert d.shows("Copied")
+        d.advance_ms(1600)
+        assert d.shows("Copy Dockerfile")
+        d.key(.Escape)
+        settle_setup(mut d)
+        assert title(d) == "Linux" && d.shows("Custom image") && !d.shows("Copy Dockerfile")
     }
 }

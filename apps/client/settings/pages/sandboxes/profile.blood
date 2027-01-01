@@ -7,9 +7,26 @@ fn Sandboxes.profile_page(s: Sandboxes, id: str) -> client.settings.rows.Page<Ms
     }
     for p in s.account.providers {
         let .Some(f) = p.profiles.find({ f => f.id == id }) else { continue }
-        let group = profile_fields(p.name, f, .Saved)
-        group.buttons = [client.settings.rows.Button.destructive("Delete…",
-            Msg.Sandbox(.RemoveProfile(p.id.clone(), id.clone())))]
+        let group = profile_fields(p.name, f, .Saved, p.host is .Mac(_))
+        let remove = client.settings.rows.Button.destructive("Delete…",
+            Msg.Sandbox(.RemoveProfile(p.id.clone(), id.clone())))
+        if p.host is .Mac(_) {
+            group.note = "This host supports up to 4 CPUs and 8 GB of memory. No GPU is available."
+            group.buttons.push(move remove)
+        } else {
+            let open = s.advanced is .Expanded(key) && key == id
+            let title = if open { "Hide Advanced" } else { "Advanced" }
+            group.buttons.push(sandbox_button(title, .Advanced(id.clone())))
+            if open {
+                let more = section("Advanced", [
+                    custom_image(f, .Saved)
+                    install_image()
+                ])
+                more.buttons.push(move remove)
+                return s.with_status(page_of([move group, move more]))
+            }
+            group.buttons.push(move remove)
+        }
         return s.with_status(page_of([move group]))
     }
     if s.account.other_profiles.find({ f => f.id == id }) is .Some(f) {
@@ -32,12 +49,26 @@ enum ProfileMode { Create, Saved }
 priv fn ProfileMode.field(mode: ProfileMode, id: str, field: SandboxField) -> Msg {
     if mode is .Create { .Sandbox(.Field(field)) } else { .Sandbox(.EditField(id.clone(), field)) }
 }
-fn profile_fields(title: str, f: client.sandboxes.Profile, mode: ProfileMode) -> client.settings.rows.Section<Msg> {
-    let sizes: Vec<client.settings.rows.Choice> = [
-        client.settings.rows.Choice.new("small", "Small")
-        client.settings.rows.Choice.new("large", "Large")
-        client.settings.rows.Choice.new("gpu", "GPU")
+fn custom_image(f: client.sandboxes.Profile, mode: ProfileMode) -> client.settings.rows.Row<Msg> {
+    let value = if f.custom is .Custom(text) { text.clone() } else { "" }
+    row("custom", "Custom image", .Field { value, prompt: "Optional", msg: mode.field(f.id, .CustomImage) })
+}
+fn install_image() -> client.settings.rows.Row<Msg> {
+    sandbox_row("install", "Dockerfile", [sandbox_button("Preinstall Codevisor…", .InstallImage)])
+}
+fn sizes_for_host(mac: bool) -> Vec<client.settings.rows.Choice> {
+    let sizes = [
+        client.settings.rows.Choice { id: "small", title: "Small", menu_detail: client.sandboxes.Size.Small.cost() }
+        client.settings.rows.Choice { id: "large", title: "Large", menu_detail: client.sandboxes.Size.Large.cost() }
     ]
+    if !mac {
+        sizes.push(client.settings.rows.Choice { id: "gpu", title: "GPU", menu_detail: client.sandboxes.Size.Gpu.cost() })
+    }
+    sizes
+}
+fn profile_fields(title: str, f: client.sandboxes.Profile, mode: ProfileMode, mac: bool)
+    -> client.settings.rows.Section<Msg> {
+    let sizes = sizes_for_host(mac)
     let size = match f.size { .Small => "small", .Large => "large", .Gpu => "gpu" }
     let group = section(title, [
         client.settings.rows.Row.field("name", "Profile name", f.name, mode.field(f.id, .Name))

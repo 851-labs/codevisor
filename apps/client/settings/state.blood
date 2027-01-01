@@ -12,7 +12,7 @@ pub enum Msg {
     Form(form.Msg<pages.Msg>)
     AccountSheet(kit.DialogMsg)
     SkillSheet(kit.DialogMsg)
-    SandboxSheet(kit.DialogMsg)
+    SandboxSheet(kit.DialogMsg), CopyDockerfile, ClearCopy(u64)
     Go(places.Link)
     /// Back with -1, Forward with 1.
     GoInHistory(i32)

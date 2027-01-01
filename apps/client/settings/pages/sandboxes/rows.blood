@@ -77,7 +77,8 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
         .Create(id, profile) => {
             let p = s.account.providers.find({ p => p.id == id })
             let title = if p is .Some(one) { one.name.clone() } else { "Provider unavailable" }
-            page_of([profile_fields(title, profile, .Create)])
+            let mac = p is .Some(one) && one.host is .Mac(_)
+            page_of([profile_fields(title, profile, .Create, mac)])
         }
         .Environment(env) => environment_form(env)
         .Plugin(_, p) => plugin_form(p)
