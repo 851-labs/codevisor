@@ -76,6 +76,47 @@ const turboStep = (name) => ({
   }
 })
 
+const everythingFor = (files, patterns) => {
+  const shared = files.find((file) => matchesAny(file, patterns))
+  return shared && { inputs: files, args: [], reason: shared }
+}
+
+const changedComments = {
+  ...alwaysStep("comments:check"),
+  always: false,
+  command: (paths) => ["bun", "run", "comments:check", ...paths],
+  select: ({ files }) => {
+    if (files.length === 0) return undefined
+    const all = everythingFor(files, ["scripts/check-comments.mjs"])
+    return all ?? { inputs: files, args: files, reason: "changed files" }
+  }
+}
+
+const changedBoundaries = {
+  ...alwaysStep("boundaries"),
+  always: false,
+  command: (filters) => ["bun", "run", "boundaries", ...filters],
+  select: ({ files, context }) => {
+    const all = everythingFor(files, [
+      "bun.lock",
+      "**/package.json",
+      "**/turbo.json",
+      "**/tsconfig*.json"
+    ])
+    if (all !== undefined) return all
+    const changed = context.workspaces.filter(({ directory }) =>
+      files.some((file) => file.startsWith(`${directory}/`))
+    )
+    if (changed.length === 0) return undefined
+    const names = changed.map(({ name }) => name).toSorted(byCodeUnit)
+    return {
+      inputs: files,
+      args: names.map((name) => `--filter=${name}`),
+      reason: names.join(", ")
+    }
+  }
+}
+
 const pathStep = (name, lane, patterns) => ({
   name,
   lane,
@@ -90,10 +131,7 @@ const pathStep = (name, lane, patterns) => ({
 
 const swiftTestScript = (context) => context.scriptInputs["scripts/test-swift.mjs"] ?? []
 
-const staticSteps = [
-  alwaysStep("comments:check"),
-  alwaysStep("ratchet:check"),
-  alwaysStep("boundaries"),
+const pathSteps = [
   pathStep("cloud:migrations:check", "javascript", [
     "apps/cloud/drizzle/**",
     "apps/cloud/migration-contracts.json",
@@ -119,12 +157,22 @@ const staticSteps = [
   ])
 ]
 
-const prePushSteps = [changedFilesStep("format:check"), changedFilesStep("lint"), ...staticSteps]
+const prePushSteps = [
+  changedFilesStep("format:check"),
+  changedFilesStep("lint"),
+  changedComments,
+  alwaysStep("ratchet:check"),
+  changedBoundaries,
+  ...pathSteps
+]
 
 const checkSteps = [
   alwaysStep("format:check"),
   alwaysStep("lint"),
-  ...staticSteps,
+  alwaysStep("comments:check"),
+  alwaysStep("ratchet:check"),
+  alwaysStep("boundaries"),
+  ...pathSteps,
   alwaysStep("dev:scripts:test"),
   turboStep("typecheck"),
   turboStep("test:coverage"),

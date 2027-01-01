@@ -359,8 +359,10 @@ function repositoryFiles(root) {
 function main() {
   const root = fileURLToPath(new URL("..", import.meta.url))
   const fix = process.argv.includes("--fix")
+  const only = new Set(process.argv.slice(2).filter((word) => word !== "--fix"))
   const violations = []
   for (const path of repositoryFiles(root)) {
+    if (only.size > 0 && !only.has(path)) continue
     let text
     try {
       text = readFileSync(`${root}/${path}`, "utf8")

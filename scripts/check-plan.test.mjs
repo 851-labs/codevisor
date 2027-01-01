@@ -64,7 +64,22 @@ test("pre-push runs only static checks even when tooling changes would select ev
 test("pre-push targets the changed files and leaves unrelated Swift checks to the full plan", () => {
   const files = ["scripts/check.mjs", "apps/server/src/server.ts"]
   const paths = ["./scripts/check.mjs", "./apps/server/src/server.ts"]
-  assert.deepEqual(planned(files, { prePush: true }), { "format:check": paths, lint: paths })
+  assert.deepEqual(planned(files, { prePush: true }), {
+    "format:check": paths,
+    lint: paths,
+    "comments:check": files,
+    boundaries: ["--filter=@codevisor/server"]
+  })
+})
+
+test("pre-push looks at everything when what decides the answer has changed", () => {
+  const boundariesOf = (file) => planned([file], { prePush: true }).boundaries
+  for (const file of ["bun.lock", "turbo.json", "packages/db/package.json", "tsconfig.base.json"]) {
+    assert.deepEqual(boundariesOf(file), [], file)
+  }
+  assert.equal(boundariesOf("docs/plans/example.md"), undefined)
+  const checker = planned(["scripts/check-comments.mjs"], { prePush: true })
+  assert.deepEqual(checker["comments:check"], [])
 })
 
 test("JavaScript changes run turbo for the changed packages and their dependents", () => {
