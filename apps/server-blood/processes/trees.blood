@@ -12,9 +12,7 @@ priv linear struct State { next: u64, list: Vec<Tree>, reported: Vec<Process>, c
 priv struct Tree {
     id: u64,
     root: i32,
-    root_started: Option<i64>,
-    owns_group: bool,
-    is_sampled: bool,
+    tracking: Tracking,
     members: Vec<Process>,
     departures: Vec<Departure>,
 }
@@ -78,7 +76,7 @@ pub fn Trees.stop(trees: Trees, id: u64, patience: Patience) needs { StopHost } 
     let now = std.sys.Clock.now()
     let members: Vec<Process> = std.sync.Shared.with_mutex(trees.state, { mut state =>
         let .Some(at) = state.position(id) else { return [] }
-        state.list[at].is_sampled = false
+        state.list[at].tracking.stop()
         state.list[at].capture(list_processes(), now)
         state.report()
         state.list[at].members.clone()
@@ -124,9 +122,9 @@ priv fn Trees.sample(trees: Trees) -> bool needs { ProcessTable, std.sys.Clock }
     let now = std.sys.Clock.now()
     std.sync.Shared.with_mutex(trees.state, { mut state =>
         let table = list_processes()
-        for at in 0..state.list.len() { if state.list[at].is_sampled { state.list[at].capture(table, now) } }
+        for at in 0..state.list.len() { if state.list[at].tracking.samples() { state.list[at].capture(table, now) } }
         state.report()
-        state.list.any { tree => tree.is_sampled }
+        state.list.any { tree => tree.tracking.samples() }
     })
 }
 
@@ -151,28 +149,58 @@ priv fn State.report(mut state: State) {
 priv fn Tree.of(id: u64, root: i32, table: Vec<Process>) -> Tree {
     let found = table.find_index({ process => process.pid == root })
     let started: Option<i64> = match found { .Some(at) => .Some(table[at].started_us), .None => .None }
-    let tree = Tree { id, root, root_started: started, owns_group: has_group(table, root), is_sampled: true, members: [], departures: [] }
+    let tracking: Tracking = if has_group(table, root) { .Group { started } } else { .Family }
+    let tree = Tree { id, root, tracking, members: [], departures: [] }
     tree.members = tree.gather(table, [root])
     tree
 }
 
 priv fn Tree.capture(mut tree: Tree, table: Vec<Process>, now: u64) {
     let live: Vec<i32> = [process.pid for process in table if !process.is_zombie && tree.holds(process)]
-    tree.owns_group = tree.owns_group && tree.root_is_unchanged(table) && has_group(table, tree.root)
+    tree.tracking.observe(tree.root, table)
     let members = tree.gather(table, live)
     for process in tree.members { if !members.any({ known => known.is_same(process) }) { tree.note_departure(process, now) } }
     tree.members = members
-    if tree.members.len() == 0 && !tree.owns_group { tree.is_sampled = false }
+    if tree.members.len() == 0 && !tree.tracking.group() { tree.tracking.stop() }
 }
 
 priv fn Tree.gather(tree: Tree, table: Vec<Process>, roots: Vec<i32>) -> Vec<Process> {
     let family = descendants_of(table, roots)
-    [process for process in table if !process.is_zombie && (family.contains(process.pid) || tree.owns_group && process.group == tree.root)]
+    [process for process in table if !process.is_zombie && (family.contains(process.pid) || tree.tracking.group() && process.group == tree.root)]
 }
 
-priv fn Tree.root_is_unchanged(tree: Tree, table: Vec<Process>) -> bool {
-    let .Some(at) = table.find_index({ process => process.pid == tree.root }) else { return true }
-    tree.root_started == .Some(table[at].started_us)
+priv enum Tracking { Group { started: Option<i64> }, Family, StoppingGroup { started: Option<i64> }, Inactive }
+
+priv fn Tracking.samples(tracking: Tracking) -> bool {
+    match tracking {
+        .Group { .. } | .Family => true,
+        .StoppingGroup { .. } | .Inactive => false,
+    }
+}
+
+priv fn Tracking.group(tracking: Tracking) -> bool {
+    match tracking {
+        .Group { .. } | .StoppingGroup { .. } => true,
+        .Family | .Inactive => false,
+    }
+}
+
+priv fn Tracking.stop(mut tracking: Tracking) {
+    match tracking {
+        .Group { started } => tracking = .StoppingGroup { started: started.clone() },
+        .Family => tracking = .Inactive,
+        .StoppingGroup { .. } | .Inactive => {},
+    }
+}
+
+priv fn Tracking.observe(mut tracking: Tracking, root: i32, table: Vec<Process>) {
+    let started = match tracking {
+        .Group { started } | .StoppingGroup { started } => started.clone(),
+        .Family | .Inactive => return,
+    }
+    let unchanged = if table.find_index({ process => process.pid == root }) is .Some(at) { started == .Some(table[at].started_us) } else { true }
+    if unchanged && has_group(table, root) { return }
+    tracking = if tracking.samples() { .Family } else { .Inactive }
 }
 
 priv fn Tree.holds(tree: Tree, process: Process) -> bool { tree.members.any { known => known.is_same(process) } }
@@ -194,3 +222,30 @@ priv fn Tree.note_departure(mut tree: Tree, process: Process, now: u64) {
 }
 
 fn has_group(table: Vec<Process>, group: i32) -> bool { table.any { process => process.group == group && !process.is_zombie } }
+
+test "the root number can be reused without adopting the new group" {
+    let root = Process { pid: 40, parent: 1, group: 40, started_us: 5, is_zombie: false }
+    let child = Process { pid: 41, parent: 40, ..root }
+    let tree = Tree.of(1, 40, [root, child])
+    tree.capture([child], 10)
+    assert tree.tracking is .Group { .. }
+    let replacement = Process { started_us: 6, ..root }
+    tree.capture([replacement, child], 11)
+    assert tree.tracking is .Family
+    assert tree.members == [child]
+    tree.capture([replacement], 12)
+    assert tree.tracking is .Inactive
+    assert tree.was_alive_within(child, 13, 1)
+}
+
+test "a stop includes new group members without restarting sampling" {
+    let root = Process { pid: 40, parent: 1, group: 40, started_us: 5, is_zombie: false }
+    let tree = Tree.of(1, 40, [root])
+    tree.tracking.stop()
+    let child = Process { pid: 41, ..root }
+    tree.capture([child], 10)
+    assert tree.members == [child]
+    assert !tree.tracking.samples()
+    tree.capture([], 11)
+    assert tree.tracking is .Inactive
+}

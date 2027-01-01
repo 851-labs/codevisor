@@ -14,3 +14,14 @@
 | Pipes or Windows            | Release                | Close only the resources held by the selected case                                    |
 
 The exclusive follow call temporarily takes ownership of the source. Only the platform poll call interprets negative descriptors and the indefinite timeout.
+
+## Process tree tracking
+
+| State                                       | Enter                                           | Capture or stop                                                                                                                      |
+| ------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Group with optional root start time         | Track a live group, even if the leader is gone  | Keep collecting members while the group exists and the leader has not been replaced. Lose the group to Family. Stop to StoppingGroup |
+| Family                                      | Track without a group or lose group ownership   | Follow known survivors and descendants. Empty family or stop goes to Inactive                                                        |
+| StoppingGroup with optional root start time | Stop a group                                    | Capture remaining group members without scheduling more samples. Losing the group goes to Inactive                                   |
+| Inactive                                    | Empty family or stopped without group ownership | No automatic samples. Explicit queries still refresh known members and departures                                                    |
+
+A successful stop or explicit forget removes the tree. A failed stop leaves it unsampled. A lost group is never reclaimed, including after process number reuse.
