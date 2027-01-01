@@ -1,0 +1,26 @@
+namespace client.control
+
+/// The server accepts GUIDs for every destination. Preserve shared IDs and scope local dock IDs to their workspace.
+pub fn wire_id(workspace: str, key: str) -> str {
+    if key.len() == 36 && key.contains("-") { return std.text.lower(key) }
+    let first = "$workspace/$key".hash()
+    let last = "$key/$workspace".hash()
+    let out = std.bytes.Bytes.new()
+    out.push_hex(first >> 32, 8, .Lower)
+    out.push_byte(45)
+    out.push_hex((first >> 16) & 65535, 4, .Lower)
+    out.push_byte(45)
+    out.push_hex((first & 4095) + 32768, 4, .Lower)
+    out.push_byte(45)
+    out.push_hex(((last >> 48) & 16383) + 32768, 4, .Lower)
+    out.push_byte(45)
+    out.push_hex(last & 281474976710655, 12, .Lower)
+    std.bytes.to_str(out.view_of()) ?? ""
+}
+
+test "local leaves can be addressed through the GUID-only navigation route" {
+    let a = wire_id("one", "leaf:new-1:1")
+    assert a.len() == 36 && wire_id("one", a) == a
+    assert a != wire_id("two", "leaf:new-1:1")
+    assert a != wire_id("one", "leaf:new-1:2")
+}

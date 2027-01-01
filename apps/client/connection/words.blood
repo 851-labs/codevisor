@@ -66,7 +66,7 @@ fn collect_workspaces(
             git: if w.git is .Some(g) { client.workspaces.Decoration.of(g) } else { client.workspaces.Decoration {} }
             position: position_of(w), revision: w.sidebar_order_revision
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
-            project: move project, tabs: move tabs
+            project_id: w.project_id.clone(), project: move project, tabs: move tabs
         }
         if w.is_archived { archived.push(move item) } else { out.push(move item) }
     }

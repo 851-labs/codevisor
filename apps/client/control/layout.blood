@@ -1,0 +1,66 @@
+namespace client.control
+
+@derive(Copy, Eq) pub enum Mode { Tabs, Splits, Archive }
+
+pub fn Mode.actions(mode: Mode) -> Vec<str> {
+    match mode {
+        .Tabs => ["new_tab", "split", "move", "detach", "resize", "reorder_tabs"]
+        .Splits => ["split", "move", "resize"]
+        .Archive => []
+    }
+}
+
+/// Check the current tree on the window thread immediately before dispatching to the page.
+pub fn refusal(mode: Mode, tabs: Vec<api.ClientTabContext>, action: api.ClientLayoutAction) -> Option<str> {
+    if mode is .Archive { return .Some("Archived workspaces are read-only") }
+    if mode is .Splits && action is .NewTab(_) | .Detach(_) | .ReorderTabs(_) {
+        return .Some("Bot conversations show splits only")
+    }
+    match action {
+        .NewTab(_) => .None
+        .Split(a) => if a.edge is .Unrecognized(_) { .Some("Unknown split edge") } else { missing(tabs, a.leaf_id) }
+        .Detach(a) => missing(tabs, a.leaf_id)
+        .Move(a) => {
+            let absent = missing(tabs, a.target_leaf_id) is .Some(_)
+            if a.edge is .Unrecognized(_) || a.target_leaf_id == a.leaf_id || absent {
+                return .Some("A different target leaf and edge are required")
+            }
+            missing(tabs, a.leaf_id)
+        }
+        .Resize(a) => resize(tabs, a)
+        .ReorderTabs(a) => {
+            if a.tab_ids.len() != tabs.len() || tabs.any({ t => !a.tab_ids.contains(t.id) }) {
+                return .Some("Supply every current tab id exactly once")
+            }
+            .None
+        }
+        .Unrecognized(_) => .Some("Unknown layout action")
+    }
+}
+
+priv fn missing(tabs: Vec<api.ClientTabContext>, id: str) -> Option<str> {
+    for tab in tabs { for pane in tab.panes { if pane.leaf_id is .Some(leaf) && leaf == id { return .None } } }
+    .Some("Source leaf is unavailable")
+}
+
+priv fn resize(tabs: Vec<api.ClientTabContext>, a: api.ClientLayoutActionResize) -> Option<str> {
+    for tab in tabs {
+        if tab.id != a.tab_id { continue }
+        if tab.splits is .Some(branches) {
+            for b in branches {
+                if b.branch_path != a.branch_path || b.children != a.expected_children { continue }
+                let sum: f64 = 0.0
+                for f in a.fractions {
+                    if !(f > 0.0 && f <= 1.0) { return .Some("Fractions must be positive and sum to 1") }
+                    sum += f
+                }
+                if a.fractions.len() != b.children.len() || sum <= 0.999999 || sum >= 1.000001 {
+                    return .Some("Fractions must be positive and sum to 1")
+                }
+                return .None
+            }
+        }
+        return .Some("Split changed or is unavailable. Read client context again.")
+    }
+    .Some("Tab is unavailable")
+}

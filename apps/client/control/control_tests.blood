@@ -1,0 +1,49 @@
+namespace client.control
+
+priv fn incoming(text: str) -> Command {
+    let request = read(client.workspaces.MachineId { text: "local" }, 7, text) ?? return .Refuse("missing request")
+    assert request.ticket.id == "r"
+    assert request.ticket.connection == 7
+    request.command.clone()
+}
+
+test "socket requests keep fractional weights and ordered children" {
+    let command = incoming(r#"{"method":"layout","requestId":"r","layout":{"workspaceId":"w","action":{"kind":"resize","tabId":"t","branchPath":[1],"expectedChildren":[["a","b"],["c"]],"fractions":[0.25,0.75]}}}"#)
+    let .Layout(layout) = command else { assert false; return }
+    let .Resize(resize) = layout.action else { assert false; return }
+    assert resize.fractions == [0.25, 0.75]
+    assert resize.expected_children == [["a", "b"], ["c"]]
+    assert layout.focus is .None
+}
+
+test "missing parameters never default to a change" {
+    assert incoming(r#"{"method":"window","requestId":"r","window":{"action":"sidebar"}}"#) is .Refuse(_)
+    assert incoming(r#"{"method":"window","requestId":"r","window":{"action":"sidebar","visible":false}}"#) is .Window(.Sidebar(false))
+    assert incoming(r#"{"method":"context","requestId":"r"}"#) is .Context
+    assert incoming(r#"{"method":"future","requestId":"r"}"#) is .Refuse(_)
+}
+
+test "a refusal never contains stale context" {
+    let text = response("r", .Err(Refusal { message: "gone" }))
+    let .Ok(reply) = try std.json.decode<api.ClientControlFrameResponse>(text) else { assert false; return }
+    assert reply.request_id == "r" && reply.error == .Some("gone") && reply.context is .None
+    assert !std.text.contains(text, "context")
+}
+
+test "the same path with rearranged children cannot take an old resize" {
+    let branch = api.ClientSplitContext {
+        branch_path: [], orientation: "horizontal", children: [["a"], ["b", "c"]], fractions: [0.5, 0.5]
+    }
+    let tabs: Vec<api.ClientTabContext> = [api.ClientTabContext { id: "one", panes: [], splits: .Some([branch.clone()]) }]
+    let change = api.ClientLayoutActionResize {
+        tab_id: "one", branch_path: [], fractions: [0.4, 0.6], expected_children: branch.children.clone()
+    }
+    assert refusal(.Splits, tabs, .Resize(change.clone())) is .None
+    change.expected_children = [["a"], ["c", "b"]]
+    assert refusal(.Tabs, tabs, .Resize(change.clone())) is .Some(_)
+    change.expected_children = branch.children.clone()
+    change.fractions = [0.6, 0.6]
+    assert refusal(.Tabs, tabs, .Resize(change.clone())) is .Some(_)
+    assert refusal(.Archive, tabs, .NewTab(api.ClientLayoutActionNewTab {})) is .Some(_)
+    assert refusal(.Splits, tabs, .NewTab(api.ClientLayoutActionNewTab {})) is .Some(_)
+}

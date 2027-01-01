@@ -97,3 +97,29 @@ pub fn State.seed(mut s: State, move machine: client.workspaces.MachineId, move 
     s.target = .Remembered(move project)
     s.catalog = .Initial
 }
+
+/// Only an idle draft can change destination. A project may have no open workspace yet.
+pub fn State.target_problem(s: State, machine: client.workspaces.MachineId, project: Option<str>) -> Option<str> {
+    if !(s.progress is .Editing) { return .Some("New Chat is already starting a conversation") }
+    let .Some(id) = project else { return .None }
+    if s.machine != .Some(machine.clone()) { return .Some("Projects are still loading on this machine") }
+    match s.catalog {
+        .Ready(all) => if all.any({ item => item.id == id }) { .None }
+            else { .Some("Project is unavailable on this machine") }
+        .Failed(reason) => .Some(reason.clone())
+        .Initial | .Loading(_) => .Some("Projects are still loading on this machine")
+    }
+}
+
+pub fn State.target_host(mut s: State, move machine: client.workspaces.MachineId, move project: Option<str>) {
+    if !(s.progress is .Editing) { return }
+    if move project is .Some(id) { return s.seed(move machine, move id) }
+    if s.machine != .Some(machine.clone()) {
+        s.profiles = .Initial
+        s.catalog = .Initial
+        s.lookup = .Pending
+    }
+    s.machine = .Some(move machine)
+    s.place = .Host
+    s.target = .Scratch
+}

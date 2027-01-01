@@ -5,6 +5,9 @@ namespace client.window
 
 @derive(Copy, Eq) enum Side { Code, Bots }
 pub enum Msg {
+    Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
+    Destination(client.workspaces.WorkspaceId, api.ClientNavigationRequestDestination)
+    Target(client.workspaces.MachineId, Option<str>)
     AddProject(client.add_project.Msg)
     Draft(client.new_chat.Msg)
     Bots(client.bots.Msg)
@@ -35,6 +38,7 @@ pub enum Msg {
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }
 
 pub struct State {
+    priv receipt: Receipt = .None
     priv adding: client.add_project.State = .Closed
     priv draft: client.new_chat.State = client.new_chat.State.new()
     /// Follows the system unless told otherwise.

@@ -27,3 +27,11 @@ Related Swift tests include [ClientControl](../../../packages/swift/CodevisorCor
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/Services` — [ClientControlConnection.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/ClientControlConnection.swift), [NativeClientContext.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/NativeClientContext.swift), [ClientLayoutMode.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/ClientLayoutMode.swift), [ClientLayoutRequest.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/ClientLayoutRequest.swift), [ClientUIAction.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/ClientUIAction.swift), [ClientPresentationCompletion.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/ClientPresentationCompletion.swift)
 
 [All areas](README.md)
+
+## Blood client
+
+The socket worker handles one request at a time. It discards expired work and keeps each answer with its connection and request ID. The window applies pending navigation updates before reading commands, rejects changes under a sheet and reads the page again after the action.
+
+The server requires GUIDs for navigation. Shared GUIDs pass through. Local tab, pane and leaf keys get workspace-scoped GUIDs and resolve against the current page snapshot. A resize must still match the path and every ordered group of leaves when the page applies it. The wire format carries no orientation or revision, so a change of orientation alone with identical ordered children is indistinguishable from the original branch.
+
+The fixed protocol calls the desktop platform `macos` and the mobile platform `ios`. Use the host identity and the advertised actions to decide what a connected window can do.

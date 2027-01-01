@@ -13,6 +13,11 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
         .Start => {}
+        .Arrange(key, id, action, focus) => {
+            s.receipt = .Answer(move key, s.arrange(id, move action, focus, mut cmds))
+        }
+        .Destination(id, target) => s.select_destination(id, target, mut cmds)
+        .Target(machine, project) => { s.draft.target_host(move machine, move project); s.run(.NewChat, mut cmds) }
         .AddProject(m) => {
             let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
                 s.adding.on(move m, mut c)

@@ -1,0 +1,11 @@
+/// Adapter: the agent control socket of a window.
+Package {
+    name: "client.control.live"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.workspaces" }
+        Dep { name: "worker", caps: [.Clock] }, Dep { name: "client.control" }
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+    ]
+}
