@@ -30,7 +30,7 @@ Find counts Markdown in answers, including code and table cells. The count exclu
 
 **Copying bubbles.** The menu on a prompt copies the complete text with the full words of any quotation. This keeps the source tags out of the clipboard. Within selected text the menu keeps the selection instead, so a right click does not discard a range spanning several messages.
 
-**Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy.
+**Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy. On reconnect, check the fresh history before waiting for the old page. A task link can also retry a lost page or failed tool details.
 
 **File and child links.** Open a line with `path:42` or `path#L42` and select a range with `path#L42-L44`. A second link visits the same editor without losing drafts. Agent steps with a child chat id open that chat through navigation history. Back returns to the expanded step. A nested run without its own chat stays in the work disclosure.
 
@@ -55,7 +55,6 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
 - [ ] (S) Copy a pending or bot message from its menu with the same text as a sent prompt.
-- [ ] (S) Tell a missing original from a connection failure and retry finding it when the machine returns.
 - [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
 - [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [ ] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.

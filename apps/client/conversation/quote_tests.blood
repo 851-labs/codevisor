@@ -176,3 +176,45 @@ test "load earlier messages resumes the task lookup in a folded page" {
         assert d.page.state.asks.any({ a => a is .Details("folded") })
     }
 }
+
+test "a fresh snapshot settles an interrupted quote lookup and ignores the old page timer" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.samples.long_chat(15)))
+        d.page.state.reveal(Source { item_id: "route", text: "blue" })
+        d.send_msg(.LoadSource)
+        let .Loading(_, at) = d.page.state.original else { return assert false }
+        d.send_msg(.SourceTimeout(at))
+        say(mut d, .Whole(example()))
+        answers(mut d)
+        assert d.page.state.transcript.highlight.bytes(message_row_id("turn", "route")) == .Some((4, 8))
+        say(mut d, .Whole(client.samples.long_chat(15)))
+        d.page.state.reveal(Source { item_id: "gone", text: "blue" })
+        d.send_msg(.LoadSource)
+        say(mut d, .Whole(example()))
+        d.send_msg(.SourceTimeout(at))
+        assert d.page.state.original is .Missing
+    }
+}
+
+test "retry a lost tool page and its failed details before declaring the tool missing" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.samples.long_chat(15)))
+        d.send_msg(.ShowTool("build"))
+        d.send_msg(.LoadSource)
+        let .LoadingTool(_, at) = d.page.state.original else { return assert false }
+        d.send_msg(.Passed)
+        d.send_msg(.SourceTimeout(at))
+        d.click("Retry Finding Tool Call")
+        assert d.page.state.asks[0] is .LoadEarlier
+        d.send_msg(.Passed)
+        let turn = client.chats.Turn { id: "older", progress: .Ended { seconds: 4 }, details: .Failed("Offline") }
+        say(mut d, .Earlier { items: [.Turn(turn)], has_earlier: false })
+        assert d.page.state.original is .RetryDetails("build", "older")
+        d.click("Retry Finding Tool Call")
+        assert d.page.state.asks[0] is .Details("older")
+        say(mut d, .Item(.Turn(client.chats.Turn { id: "older", progress: .Ended { seconds: 4 } })))
+        assert d.page.state.original is .ToolMissing
+    }
+}

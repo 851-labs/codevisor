@@ -24,6 +24,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .LoadSource => s.load_source(mut cmds)
         .SourceTimeout(at) => if s.original is .Loading(q, since) && since == at {
             s.original = .Failed(q.clone())
+        } else if s.original is .LoadingTool(id, since) && since == at {
+            s.original = .RetryToolPage(id.clone())
         }
         .DismissSource => s.original = .Idle
         .FindTimeout(at) => s.find_timeout(at)
@@ -257,7 +259,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
-    s.recheck_original(paging)
+    s.recheck_original(paging || whole)
 }
 /// Whether all that is new in a turn is more text at its end, as for nearly every event while an answer comes in.
 priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
@@ -339,7 +341,8 @@ priv fn bot_question(request: Option<client.chats.Request>) -> Option<client.cha
 
 /// Reaching the first row and finding a match can both request the same page in one frame.
 fn State.request_earlier(mut s: State) {
-    if s.earlier == .Resting && !(s.original is .Loading(_, _)) && !s.asks.any({ a => a is .LoadEarlier }) {
+    if s.original is .Loading(_, _) | .LoadingTool(_, _) { return }
+    if s.earlier == .Resting && !s.asks.any({ a => a is .LoadEarlier }) {
         s.asks.push(.LoadEarlier)
     }
 }

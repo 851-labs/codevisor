@@ -36,7 +36,8 @@ priv fn State.origin(s: State, source: transcript.RowId) -> Option<(str, client.
 
 struct Source { item_id: str, text: str }
 enum Original {
-    Tool(str), EarlierTool(str), ToolMissing, ChildMissing
+    Tool(str), EarlierTool(str), LoadingTool(str, u64), RetryToolPage(str), RetryDetails(str, str)
+    ToolMissing, ChildMissing
     Idle, Requested(Source, u64), Looking(core.RequestId, Source)
     Earlier(Source), Loading(Source, u64), Failed(Source), Missing
 }
@@ -68,9 +69,16 @@ fn State.reveal(mut s: State, move q: Source) {
     else { s.original = .Missing }
 }
 fn State.load_source(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.original is .EarlierTool(id) {
+    if s.original is .RetryDetails(id, turn) {
+        s.asks.push(.Details(turn.clone()))
         s.original = .Tool(id.clone())
-        if s.earlier is .Resting { s.asks.push(.LoadEarlier) }
+        return
+    }
+    if s.original is .EarlierTool(id) | .RetryToolPage(id) {
+        if s.earlier is .Resting || s.original is .RetryToolPage(_) { s.asks.push(.LoadEarlier) }
+        let now = cmds.now()
+        s.original = .LoadingTool(id.clone(), now)
+        cmds.after(std.time.millis(8000), .SourceTimeout(now))
         return
     }
     if s.original is .Earlier(q) | .Failed(q) {
@@ -82,16 +90,21 @@ fn State.load_source(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
 }
 /// A result names row numbers. If a page arrived before it, ask again with the new numbers.
-fn State.recheck_original(mut s: State, paging: bool) {
+fn State.recheck_original(mut s: State, history_changed: bool) {
     match s.original {
         .Looking(_, q) | .Requested(q, _) => s.reveal(q.clone())
         .Loading(q, _) | .Earlier(q) => {
             if s.stage is .Failed { .. } | .Closed { s.original = .Failed(q.clone()) }
-            else if paging || s.source_row(q.item_id) is .Some(_) { s.reveal(q.clone()) }
+            else if history_changed || s.source_row(q.item_id) is .Some(_) { s.reveal(q.clone()) }
         }
-        .Failed(q) => if paging { s.reveal(q.clone()) }
+        .Failed(q) => if history_changed { s.reveal(q.clone()) }
         .Tool(id) => s.show_tool(id.clone())
-        .EarlierTool(id) => if paging { s.show_tool(id.clone()) }
+        .LoadingTool(id, _) | .RetryToolPage(id) | .EarlierTool(id) => if history_changed { s.show_tool(id.clone()) }
+        .RetryDetails(id, turn) => {
+            if history_changed || !s.known.items.any({ item =>
+                item is .Turn(t) && t.id == turn && t.details is .Failed(_)
+            }) { s.show_tool(id.clone()) }
+        }
         .ChildMissing | .ToolMissing | .Missing | .Idle => {}
     }
 }
@@ -126,7 +139,10 @@ fn State.draw_original(s: State, x: f32, bottom: f32, w: f32, p: kit.Palette, mu
                     kit.spinner(mut v, "loading", "Finding the original message", 16.0, p)
                 }
                 .Failed(_) => kit.button(mut v, "retry", "Retry Finding Original", small, p, .LoadSource)
-                .Tool(_) => kit.spinner(mut v, "finding-tool", "Finding the tool call", 16.0, p)
+                .RetryDetails(_, _) | .RetryToolPage(_) => {
+                    kit.button(mut v, "retry-tool", "Retry Finding Tool Call", small, p, .LoadSource)
+                }
+                .Tool(_) | .LoadingTool(_, _) => kit.spinner(mut v, "finding-tool", "Finding the tool call", 16.0, p)
                 .ChildMissing => v.text("missing-child", "Agent unavailable", v.style(ui.Style {
                     font: p.font(.Callout), color: .Some(p.secondary)
                 }))
@@ -154,10 +170,12 @@ fn State.show_tool(mut s: State, id: str) {
     s.transcript.clear_selection()
     let loading = false
     let folded: Option<str> = .None
+    let failed: Option<str> = .None
     for item in s.known.items {
         let .Turn(turn) = item else { continue }
         if turn.details is .Loading(_) || turn.progress is .Running(_) && turn.details is .OnServer { loading = true }
         if turn.details is .OnServer && !(turn.progress is .Running(_)) { folded = .Some(turn.id.clone()) }
+        if turn.details is .Failed(_) { failed = .Some(turn.id.clone()) }
         if !has_tool(turn.parts, id) { continue }
         let step = row_id(turn.id, "tool $id")
         if s.transcript.show_step(step, kit.SPACE_L) {
@@ -173,6 +191,7 @@ fn State.show_tool(mut s: State, id: str) {
     }
     s.original = if s.stage is .Failed { .. } { .ToolMissing }
         else if loading || !(s.stage is .Open) { .Tool(id.clone()) }
+        else if failed is .Some(turn) { .RetryDetails(id.clone(), turn) }
         else if s.known.has_earlier { .EarlierTool(id.clone()) }
         else { .ToolMissing }
 }
