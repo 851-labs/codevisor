@@ -76,6 +76,13 @@ static const UiOutline symbols[] = {{
 }, {
     .name = "codevisor.go-to", .view_box = { 0, 0, 100, 100 },
     .commands = "MLLLZ", .at = (const float[]){ 0,0, 50,0, 50,100, 0,100 }
+}, {
+    // Red, its right half under half of blue. In the lower half green rings that end in nothing at the bottom left.
+    .name = "test.colors", .view_box = { 0, 0, 16, 16 }, .commands = "MLLLZ|MLLLZ|MLLLZ",
+    .at = (const float[]){ 0,0, 16,0, 16,8, 0,8, 8,0, 16,0, 16,8, 8,8, 0,8, 16,8, 16,16, 0,16 },
+    .layers = (const uint8_t[]){ 100, 50, 100 }, .inks = (const uint32_t[]){ 0xFF0000, 0x0000FF, 0 },
+    .fades = (const UiOutlineFade[]){
+        { 2, 2, { 16, 8 }, { 0, 8 }, { { 0, 0x00FF00 }, { 1, 0xFF00FF00 } }, { 16, 16 } }, { 0 } }
 }};
 UI_OUTLINES(symbols);
 
@@ -112,6 +119,49 @@ static void outline(UiText *text, float scale) {
     assert(row[0] == 0 && row[(int)(5 * scale)] == 255 && row[(int)(10 * scale)] == 0);
 }
 
+static GlyphInst icon(UiText *text, const char *symbol) {
+    const uint32_t len = (uint32_t)strlen(symbol);
+    TextRun run = {
+        .rect = { 0, 0, 16, 16 }, .rgba = { 255, 255, 255, 255 }, .face = UI_FACE_OUTLINE,
+        .size_milli = 13 * 64, .byte_len = len
+    };
+    GlyphInst g = {0};
+    ClipRect clip;
+    uint32_t count = 0;
+    ui_text_begin_frame(text);
+    assert(ui_text_shape(text, &run, 1, (const uint8_t *)symbol, len, false, &g, 0, 1, &clip, &count, 1, 0) == 1);
+    return g;
+}
+
+static bool is(const uint8_t *px, int r, int g, int b, int a) {
+    return abs(px[0] - r) < 4 && abs(px[1] - g) < 4 && abs(px[2] - b) < 4 && abs(px[3] - a) < 4;
+}
+
+// An icon with colors of its own has them in the atlas for that, and one color in the atlas of the text.
+static void colors(UiText *text, float scale) {
+    GlyphInst own = icon(text, "\x08test.colors");
+    uint16_t pos[2], color[4];
+    memcpy(pos, &own.uv_pos, sizeof(pos));
+    memcpy(color, &own.color, sizeof(color));
+    assert(ui_f16_bits_to_f32(color[3]) == -1);
+    const int x = (int)(ui_f16_bits_to_f32(pos[0]) * UI_ICON_ATLAS_DIM), y = (int)(ui_f16_bits_to_f32(pos[1]) * UI_ICON_ATLAS_DIM);
+    const int side = (int)(16 * scale);
+    const uint8_t *first = ui_text_icon_atlas(text) + (y * UI_ICON_ATLAS_DIM + x) * 4;
+    const uint8_t *upper = first + side / 4 * UI_ICON_ATLAS_DIM * 4, *lower = first + side * 5 / 8 * UI_ICON_ATLAS_DIM * 4;
+    assert(is(upper + side / 4 * 4, 255, 0, 0, 255) && is(upper + side * 3 / 4 * 4, 127, 0, 128, 255));
+    assert(lower[(side - 1) * 4 + 1] > 150 && lower[(side - 1) * 4] == 0 && is(lower, 0, 0, 0, 0));
+    uint32_t from = 0, to = 0;
+    ui_text_take_dirty_icons(text, &from, &to);
+    assert((int)from <= y && (int)to >= y + side && !ui_text_take_dirty_icons(text, &from, &to));
+
+    GlyphInst plain = icon(text, "\x01test.colors");
+    memcpy(pos, &plain.uv_pos, sizeof(pos));
+    memcpy(color, &plain.color, sizeof(color));
+    assert(ui_f16_bits_to_f32(color[3]) == 1);
+    const uint8_t *cover = ui_text_atlas(text) + ((int)(ui_f16_bits_to_f32(pos[1]) * UI_ATLAS_DIM) + side / 4) * UI_ATLAS_DIM;
+    assert(cover[(int)(ui_f16_bits_to_f32(pos[0]) * UI_ATLAS_DIM) + side / 4] == 255);
+}
+
 int main(void) {
     UiText *text = ui_text_create(1);
     assert(text);
@@ -120,6 +170,7 @@ int main(void) {
         float scale = step / 4.f;
         ui_text_set_scale(text, scale);
         outline(text, scale);
+        colors(text, scale);
         descenders(text, scale);
         float metrics[4];
         assert(ui_text_font_metrics(text, 13, 0, metrics));

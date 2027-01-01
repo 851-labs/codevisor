@@ -101,7 +101,12 @@ static const ImageInst *resolve_images(UiGpu *g, const ImageInst *images, uint32
     }
     return images;
 }
-
+static const uint8_t *icon_atlas(void *ctx, uint32_t *w, uint32_t *h, uint32_t *first, uint32_t *end) {
+    *w = *h = UI_ICON_ATLAS_DIM;
+    *first = *end = 0;
+    ui_text_take_dirty_icons(ctx, first, end);
+    return ui_text_icon_atlas(ctx);
+}
 static void invalidate(void *ctx) { ui_text_mark_all_dirty(ctx); }
 uint64_t ui_gpu_render(UiGpu *g, const QuadInst *q, uint32_t qn, const TriInst *t, uint32_t tn, const TextRun *runs,
                        uint32_t rn, const uint8_t *bytes, uint64_t len, const StrokeInst *strokes, uint32_t sn,
@@ -123,7 +128,8 @@ uint64_t ui_gpu_render(UiGpu *g, const QuadInst *q, uint32_t qn, const TriInst *
                      .clip_count = cn,
                      .flags = flags,
                      .clear_rgba = g->background};
-    UiGlyphSource source = {.context = g->text, .shape = shape, .atlas = atlas, .invalidate = invalidate};
+    UiGlyphSource source = {.context = g->text, .shape = shape, .atlas = atlas, .invalidate = invalidate,
+                            .color_atlas = icon_atlas};
     ui_text_begin_frame(g->text);
     return ui_renderer_draw(g->renderer, &frame, &source);
 }

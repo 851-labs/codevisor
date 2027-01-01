@@ -144,6 +144,13 @@ typedef struct ScriptRun {
     DWRITE_SCRIPT_ANALYSIS sa;
 } ScriptRun;
 
+// Icons side by side in rows. The rows from `dirty_from` to `dirty_to` have to go to the GPU.
+typedef struct ColorAtlas {
+    uint8_t *pixels;
+    uint32_t x, y, row;
+    uint32_t dirty_from, dirty_to;
+} ColorAtlas;
+
 struct UiText {
     IDWriteFactory3       *factory;
     MemoryLoader          *loader;
@@ -165,6 +172,7 @@ struct UiText {
     uint32_t               shelf_x, shelf_y, shelf_h;
     uint32_t               dirty_y0, dirty_y1;
     uint32_t               ct_dirty_y0, ct_dirty_y1;
+    ColorAtlas             icons;
     uint32_t              *ct_mask;
     uint32_t               ct_mask_cap;
     bool                   cleartype;
@@ -494,6 +502,10 @@ static void forget_glyphs(UiText *t) {
     } else {
         t->ct_dirty_y0 = UI_ATLAS_DIM;
         t->ct_dirty_y1 = 0u;
+    }
+    if (t->icons.pixels) {
+        memset(t->icons.pixels, 0, (size_t)UI_ICON_ATLAS_DIM * UI_ICON_ATLAS_DIM * 4u);
+        t->icons = (ColorAtlas){ .pixels = t->icons.pixels, .x = 1u, .y = 1u, .dirty_to = UI_ICON_ATLAS_DIM };
     }
     t->shelf_x = 1u;
     t->shelf_y = 1u;
@@ -1060,6 +1072,7 @@ void ui_text_destroy(UiText *t) {
     free(t->scratch_rgb);
     free(t->scratch);
     free(t->atlas_rgba);
+    free(t->icons.pixels);
     free(t->atlas);
     free(t);
 }
@@ -2307,10 +2320,26 @@ const uint8_t *ui_text_atlas(const UiText *t) {
     return t ? t->atlas : NULL;
 }
 
+const uint8_t *ui_text_icon_atlas(const UiText *t) {
+    return t ? t->icons.pixels : NULL;
+}
+
+bool ui_text_take_dirty_icons(UiText *t, uint32_t *y0, uint32_t *y1) {
+    if (!t || t->icons.dirty_to <= t->icons.dirty_from) return false;
+    *y0 = t->icons.dirty_from;
+    *y1 = t->icons.dirty_to;
+    t->icons.dirty_from = t->icons.dirty_to = 0u;
+    return true;
+}
+
 void ui_text_mark_all_dirty(UiText *t) {
     if (!t) return;
     t->dirty_y0 = 0u;
     t->dirty_y1 = UI_ATLAS_DIM;
+    if (t->icons.pixels) {
+        t->icons.dirty_from = 0u;
+        t->icons.dirty_to = UI_ICON_ATLAS_DIM;
+    }
     if (t->atlas_rgba) {
         t->ct_dirty_y0 = 0u;
         t->ct_dirty_y1 = UI_ATLAS_DIM;

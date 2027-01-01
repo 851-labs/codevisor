@@ -44,12 +44,16 @@ struct UiOutline {
 static inline bool ui_outline_has_steps(const UiOutline *k) { return k->step || k->step_tenths; }
 static inline double ui_outline_at(const UiOutline *k, size_t i) { return k->at ? k->at[i] : k->at_tenths[i] / 10.0; }
 static inline double ui_outline_step(const UiOutline *k, size_t i) { return k->step ? k->step[i] : k->step_tenths[i] / 10.0; }
-// From one point of the grid to the other. Beyond them the first and the last color go on.
+// From one point of the grid to the other. Beyond them the first and the last color go on. The top byte of an ink is
+// how much of it is missing: 0 for all of it, and 255 for none.
 struct UiOutlineFade {
     uint8_t layer, count;
     float from[2], to[2];
     struct { float at; uint32_t ink; } stops[8];
+    // For one that goes around `from` in rings: the end of its second axis, as `to` is that of the first.
+    float aside[2];
 };
+static inline bool ui_outline_is_round(const UiOutlineFade *f) { return f->aside[0] != 0.0f || f->aside[1] != 0.0f; }
 // `side` times `side` colors in rows from the top left, spread evenly over the box and one step beyond it on all
 // sides. They are Display P3, unlike all other colors here.
 struct UiOutlineMesh {

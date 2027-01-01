@@ -78,10 +78,10 @@ static void outline_ink(uint32_t ink, double alpha, CGFloat out[4]) {
 }
 
 /// Fills the path of the context with the colors of `f`.
-static void outline_fade(CGContextRef ctx, const UiOutline *k, const UiOutlineFade *f, double s, bool even_odd) {
+static void outline_fade(CGContextRef ctx, const UiOutline *k, const UiOutlineFade *f, double s, bool even_odd, double alpha) {
     CGFloat inks[8][4], at[8];
     for (int i = 0; i < f->count; i++) {
-        outline_ink(f->stops[i].ink, 1.0, inks[i]);
+        outline_ink(f->stops[i].ink, alpha * (1.0 - (f->stops[i].ink >> 24) / 255.0), inks[i]);
         at[i] = f->stops[i].at;
     }
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -89,8 +89,13 @@ static void outline_fade(CGContextRef ctx, const UiOutline *k, const UiOutlineFa
     double x = k->view_box[0] + k->view_box[2] / 2.0, y = k->view_box[1] + k->view_box[3] / 2.0;
     CGContextSaveGState(ctx);
     if (even_odd) CGContextEOClip(ctx); else CGContextClip(ctx);
-    CGContextDrawLinearGradient(ctx, colors, CGPointMake((f->from[0] - x) * s, (y - f->from[1]) * s),
-        CGPointMake((f->to[0] - x) * s, (y - f->to[1]) * s), kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    const CGPoint from = { (f->from[0] - x) * s, (y - f->from[1]) * s }, to = { (f->to[0] - x) * s, (y - f->to[1]) * s };
+    const CGGradientDrawingOptions all = kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation;
+    if (ui_outline_is_round(f)) {
+        const CGPoint aside = { (f->aside[0] - x) * s, (y - f->aside[1]) * s };
+        CGContextConcatCTM(ctx, CGAffineTransformMake(to.x - from.x, to.y - from.y, aside.x - from.x, aside.y - from.y, from.x, from.y));
+        CGContextDrawRadialGradient(ctx, colors, CGPointZero, 0.0, CGPointZero, 1.0, all);
+    } else CGContextDrawLinearGradient(ctx, colors, from, to, all);
     CGContextRestoreGState(ctx);
     CGGradientRelease(colors);
     CGColorSpaceRelease(space);
@@ -125,7 +130,7 @@ static void outline_fill(CGContextRef ctx, const UiOutline *k, uint8_t at, bool 
     const UiOutlineMesh *mesh = colored ? k->meshes : NULL;
     while (mesh && mesh->side && mesh->layer != at) mesh++;
     if (fade && fade->count) {
-        outline_fade(ctx, k, fade, s, even_odd);
+        outline_fade(ctx, k, fade, s, even_odd, (layer & 0x7f) / 100.0);
     } else if (mesh && mesh->side) {
         outline_mesh(ctx, k, mesh, s, even_odd);
     } else {
