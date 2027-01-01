@@ -1,0 +1,43 @@
+namespace client.simulators
+
+/// SimulatorLiveDevice maps normalized touches and edges back into the framebuffer on the Mac.
+/// Keep the hit rectangle in presented coordinates and rotate only the picture and its bezel.
+pub fn DeviceState.turns(g: DeviceState) -> u64 {
+    let held: i64 = if g.can_rotate {
+        match g.orientation { .Portrait => 0, .LandscapeRight => 1, .PortraitUpsideDown => 2, .LandscapeLeft => 3 }
+    } else { 0 }
+    ((held + (g.screen_turns ?? 0) % 4 + 4) % 4).to_u64()
+}
+
+/// Only on the stream worker. A quarter turn transposes blocks small enough to keep both sides in cache.
+pub fn present(source: rfb.Bitmap, turns: u64) -> rfb.Bitmap {
+    let w = source.width.to_u64()
+    let h = source.height.to_u64()
+    if source.rgba.len() != w * h * 4 { return rfb.Bitmap {} }
+    let turn = turns % 4
+    if turn == 0 { return source.clone() }
+    let swapped = turn != 2
+    let dest = rfb.Bitmap {
+        width: if swapped { source.height } else { source.width }
+        height: if swapped { source.width } else { source.height }
+        rgba: Vec.filled(w * h * 4, 0u8)
+    }
+    for block in 0..((h + 31) / 32) {
+        let start = block * 32
+        let end = std.num.min(start + 32, h)
+        for y in start..end {
+            for x in 0..w {
+                let i = (y * w + x) * 4
+                let pixel = if turn == 1 { x * h + (h - 1 - y) }
+                    else if turn == 2 { (h - 1 - y) * w + (w - 1 - x) }
+                    else { (w - 1 - x) * h + y }
+                let j = pixel * 4
+                dest.rgba[j] = source.rgba[i]
+                dest.rgba[j + 1] = source.rgba[i + 1]
+                dest.rgba[j + 2] = source.rgba[i + 2]
+                dest.rgba[j + 3] = source.rgba[i + 3]
+            }
+        }
+    }
+    move dest
+}

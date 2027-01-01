@@ -1,6 +1,6 @@
 namespace client.samples.simulators
 
-/// A synthetic color chart. Rotation changes the frame dimensions as well as the metadata.
+/// A synthetic color chart. The source stays upright, as it does on the Mac.
 pub layer Screens: client.simulators.Video {
     let events: std.sync.Mutex<Vec<client.simulators.Update>> = std.sync.Mutex.new([])
     fn open(target: client.simulators.Target) { events.with { mut queue => queue = chart(.Portrait) } }
@@ -16,8 +16,7 @@ priv fn chart(orientation: client.simulators.Orientation) -> Vec<client.simulato
         orientation, can_rotate: true, display: .None, postures: [],
         posture: .None, screen_turns: .None, mountings: .None
     }
-    let sideways = orientation is .LandscapeLeft | .LandscapeRight
-    let frame = rfb.Bitmap { width: if sideways { 320 } else { 148 }, height: if sideways { 148 } else { 320 } }
+    let frame = rfb.Bitmap { width: 148, height: 320 }
     for y in 0..frame.height.to_u64() {
         for x in 0..frame.width.to_u64() {
             frame.rgba.push((32 + x * 140 / frame.width.to_u64()).to_u8())
@@ -26,7 +25,8 @@ priv fn chart(orientation: client.simulators.Orientation) -> Vec<client.simulato
             frame.rgba.push(255)
         }
     }
-    [.Geometry(move geometry), .Picture(move frame)]
+    let shown = client.simulators.present(frame, geometry.turns())
+    [.Geometry(move geometry), .Picture(move shown)]
 }
 
 /// Sample windows never write a file selected on the person's machine.

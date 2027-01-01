@@ -3,6 +3,7 @@ Package {
     name: "client.mac_viewer.live"
     caps: [.Clock, .Random, .Scheduler]
     deps: [
+        Dep { name: "client.simulators" }
         Dep { name: "client.mac_viewer" }, Dep { name: "client.workspaces" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.desktops" }, Dep { name: "rfb" }, Dep { name: "api" }

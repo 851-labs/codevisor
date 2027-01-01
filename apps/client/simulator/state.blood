@@ -66,10 +66,12 @@ pub fn State.update(mut s: State) -> bool needs { client.simulators.Simulators }
     }
     if s.manager.target() is .Some(target) { s.settings.submit(target) }
     // A successful edit can also return the refreshed catalog in the same turn in samples.
-    for _ in 0..2 {
+    for _ in 0..3 {
+        if s.screen is .Waiting(_) | .Showing(_, _) { s.refresh_frame() }
         let replies = client.simulators.Simulators.take_events()
         if replies.is_empty() { break }
         for event in move replies {
+            if s.frame_event(event) { changed = true; continue }
             if s.settings.receive(event) {
                 if s.manager.target() is .Some(target) { s.settings.submit(target) }
                 changed = true

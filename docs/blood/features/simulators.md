@@ -13,6 +13,16 @@ Pane preferences retain device UDID and schema version. Host owns installed devi
 
 **Reconsider** The same shortcuts invoke palette, editor or simulator commands. Keep menu state tied to actual responder and target.
 
+## Testing a real stream
+
+Use a disposable simulator on a development Mac with Xcode. Start the Swift Codevisor app with an isolated development server and its own data directory. Its `ComputerUseBridge.start()` enables `NativeScreenSharingBridge`, which creates a `SimulatorStreamHost` for the first simulator target. A standalone server can list devices without that bridge.
+
+Set `DATA` to that server’s data directory and run `./b client --server-data "$DATA" --cache build/sim-cache --simulator`. Choose the booted device. The client passes the bare device UUID to `run_simulator`. It opens `simulator:<UUID>` and carries state and input on channel 8.
+
+Rotate both ways and tap a distinct control near each edge. The display turns by the held orientation plus the display mounting. Touch points and edge names stay relative to the visible screen. The Swift host already reverses the turn in `SimulatorLiveDevice.framebufferPoint` and `edgeCode`. Applying it again in the client would move taps onto the wrong controls.
+
+Save Screenshot asks for a destination so the person can cancel or choose where the PNG goes. This also keeps an unattended save from writing directly to the desktop.
+
 ## Parity check
 
 Switch between a running and a stopped simulator, then hide the pane. Deliver keys to the selected simulator with its US key mapping. Avoid stale frames or focused-device commands on the stopped target.

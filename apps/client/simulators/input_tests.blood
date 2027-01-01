@@ -20,3 +20,23 @@ test "Only the current version of a host state can change orientation and postur
     let .Some(s) = device_state("{\"version\":1,$payload}") else { return assert false }
     assert s.orientation == .LandscapeLeft && s.can_rotate && s.posture == .Some("open")
 }
+
+test "Held rotation and native mounting compose once, including upside down and signed turns" {
+    let pose = DeviceState {
+        orientation: .LandscapeRight, can_rotate: true, display: .None, postures: [], posture: .None
+        screen_turns: .None, mountings: .None
+    }
+    let src = rfb.Bitmap {
+        width: 2, height: 3
+        rgba: [1,0,0,255,2,0,0,255,3,0,0,255,4,0,0,255,5,0,0,255,6,0,0,255]
+    }
+    let right = present(src, pose.turns())
+    assert right.width == 3 && right.height == 2
+    assert right.rgba[0] == 5 && right.rgba[8] == 1 && right.rgba[20] == 2
+    pose.screen_turns = .Some(1)
+    assert present(src, pose.turns()).rgba[0] == 6
+    pose.screen_turns = .Some(-1)
+    assert pose.turns() == 0
+    pose.can_rotate = false
+    assert pose.turns() == 3 && present(right, pose.turns()).rgba == src.rgba
+}
