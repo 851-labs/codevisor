@@ -14,7 +14,7 @@ pub fn State.history_keys<M>(s: State, c: Layout, move up: M, move down: M, mut 
     }
 }
 pub fn State.needs_history(s: State) -> bool {
-    !!(s.purpose is .Message) && s.files.is_empty() && s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
+    s.purpose is .Message && s.files.is_empty() && s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
 }
 pub fn State.recall(mut s: State, older: bool, move fresh: Vec<str>) {
     s.sync = .Changed

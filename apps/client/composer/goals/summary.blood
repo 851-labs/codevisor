@@ -29,8 +29,8 @@ pub fn State.draw_goal(who: State, w: f32, a: Availability, p: kit.Palette, mut 
             kit.place(mut v, "target", ui.Rect.new(12.0, 12.0, 14.0, 18.0)) { mut v =>
                 v.text("mark", "◎", v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
             }
-            kit.place(mut v, "title", ui.Rect.new(34.0, 12.0, words, 18.0)) { mut v =>
-                let font = p.font_with_face(.Callout, ui.FACE_MEDIUM)
+            kit.place(mut v, "title", ui.Rect.new(34.0, 10.0, words, 18.0)) { mut v =>
+                let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
                 let short = kit.truncate(mut v, g.objective, font, words, .Tail)
                 v.text("objective", short, v.style(ui.Style { font, color: .Some(p.label) }))
             }
@@ -39,10 +39,11 @@ pub fn State.draw_goal(who: State, w: f32, a: Availability, p: kit.Palette, mut 
                 let short = kit.truncate(mut v, progress(g), font, words, .Tail)
                 v.text("status", short, v.style(ui.Style { font, color: .Some(p.tertiary) }))
             }
-            kit.place(mut v, "actions", ui.Rect.new(w - 87.0, 9.0, 78.0, 26.0)) { mut v =>
+            kit.place(mut v, "actions", ui.Rect.new(w - 87.0, 6.0, 78.0, 26.0)) { mut v =>
                 v.row("buttons", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     let b = kit.IconButton {
-                        side: 26.0, symbol_size: 10.0, state: kit.ControlState { is_enabled: a.can_change_goal() }
+                        role: .Ghost, side: 26.0, symbol_size: 10.0,
+                        state: kit.ControlState { is_enabled: a.can_change_goal() }
                     }
                     for (label, icon, action) in controls {
                         kit.icon_button(mut v, label, label, icon, b, p, .Goal(action.clone()))

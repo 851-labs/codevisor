@@ -33,7 +33,7 @@ fn State.queue_action(mut s: State, move action: QueueAction, mut cmds: ui.Cmds<
                 s.asks.push(.ChangeQueue(.Order(move ids)))
                 if next < s.queue_start || next >= s.queue_start + PAGE { s.queue_start = next / PAGE * PAGE }
             }
-            _ => continue
+            .Edit(_) | .Now(_) | .Delete(_) | .Earlier(_) | .Later(_) | .Page(_) => continue
         }
         return
     }

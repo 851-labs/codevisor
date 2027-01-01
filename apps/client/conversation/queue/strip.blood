@@ -49,12 +49,12 @@ priv fn State.draw_queued(
     v.row("message", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
         kit.ghost_button(mut v, "edit", width, 32.0, p.ghost_colors(edit)) { mut v, _ =>
             kit.ghost_button_action(mut v, "Edit queued message $label", edit, .Queue(.Edit(id.clone())))
-            kit.place(mut v, "list", ui.Rect.new(6.0, 8.0, 16.0, 16.0)) { mut v =>
+            kit.place(mut v, "list", ui.Rect.new(0.0, 8.0, 16.0, 16.0)) { mut v =>
                 kit.draw_symbol(mut v, "queued", .ListBullet, 16.0, 12.0, 0, p.tertiary)
             }
             let room = std.num.max(0.0, width - 34.0)
             kit.place(mut v, "content", ui.Rect.new(29.0, 7.0, room, 18.0)) { mut v =>
-                let font = p.font(.Callout)
+                let font = p.font(.Body)
                 let short = kit.truncate(mut v, label, font, room, .Tail)
                 v.text("words", short, v.style(ui.Style { font, color: .Some(p.secondary) }))
             }
@@ -71,6 +71,8 @@ priv fn State.draw_queued(
 priv fn button(
     label: str, icon: kit.Symbol, enabled: bool, move action: QueueAction, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    let b = kit.IconButton { side: 26.0, symbol_size: 12.0, state: kit.ControlState { is_enabled: enabled } }
+    let b = kit.IconButton {
+        role: .Ghost, side: 26.0, symbol_size: 12.0, state: kit.ControlState { is_enabled: enabled }
+    }
     kit.icon_button(mut v, label, label, icon, b, p, .Queue(move action))
 }

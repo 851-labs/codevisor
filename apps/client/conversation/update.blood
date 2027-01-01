@@ -107,7 +107,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                     delivery: .Queue, text: "/compact", attachments: [], from: .None
                 })
                 .Some(.Submit(text, attachments)) | .Some(.Queue(text, attachments))
-                    if s.composer.queued_id() is .Some(id) => {
+                    if s.composer.queued_id().is_some() => {
+                    let .Some(id) = s.composer.queued_id() else { return .None }
                     s.asks.push(.ChangeQueue(.Edit { id: id.clone(), text: move text, attachments: move attachments }))
                     s.composer.leave_queue()
                     cmds.focus(s.composer.surface_id())
