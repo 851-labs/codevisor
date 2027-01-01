@@ -1,4 +1,4 @@
-import { ago, demoId, projects } from "./world.mjs"
+import { ago, demoId, machines, projects } from "./world.mjs"
 
 const cast = [
   [
@@ -93,4 +93,60 @@ export function botThreads(machine, path) {
   if (machine.bots && path.toLowerCase() === "/v1/threads/" + threadId + "/messages")
     return { messages: [lastMessage], hasMore: false }
   return undefined
+}
+
+export const botTours = {
+  "bot-split": {
+    preferences: { "sidebar.mode": "chat" },
+    machines: Object.fromEntries(
+      machines.map(({ deviceId }) => [deviceId, { bots: true, botSplit: true }])
+    ),
+    shots: {
+      "bots-split": [
+        ["await", "Pixel"],
+        ["press", "Pixel"],
+        ["await", "How is the sidebar review going?"]
+      ]
+    }
+  },
+  "bot-thread": {
+    preferences: { "sidebar.mode": "chat" },
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
+    shots: {
+      "bots-thread": [
+        ["await", "Pixel"],
+        ["press", "Pixel"],
+        ["await", "How is the sidebar review going?"],
+        ["say", "botthread Pixel"],
+        ["await", "The new icons are ready to review."]
+      ]
+    }
+  },
+  "bot-list": {
+    preferences: { "sidebar.mode": "chat" },
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
+    shots: {
+      bots: [["await", "Pixel"]],
+      "bots-conversation": [
+        ["press", "Pixel"],
+        ["await", "How is the sidebar review going?"]
+      ],
+      "bots-edit": [
+        ["say", "boteditor Pixel"],
+        ["await", "Edit Mascot"]
+      ],
+      "bots-mascot": [["press", "Edit Mascot"]]
+    }
+  },
+  "bot-create": {
+    preferences: { "sidebar.mode": "chat" },
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
+    shots: {
+      "bots-new": [
+        ["await", "Pixel"],
+        ["press", "New Bot"],
+        ["await", "Edit Mascot"]
+      ]
+    }
+  }
 }

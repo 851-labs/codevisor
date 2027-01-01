@@ -143,3 +143,21 @@ test("disconnect the mock stream only after the transcript has loaded", () => {
   assert.ok(loaded >= 0)
   assert.deepEqual(steps[loaded + 1], ["interrupt", "this-mac"])
 })
+
+test("bot previews match the cast and only the split adds a document", async () => {
+  const source = await sample("bots")
+  const machine = { ...machines.find(({ deviceId }) => deviceId === "this-mac"), bots: true }
+  const { sessions, panes } = navigation(machine)
+  for (const name of ["Scout", "Bramble"]) {
+    const chat = sessions.find(({ title }) => title === name)
+    assert.ok(source.includes(chat.latestBotMessage.text))
+  }
+  const pixel = sessions.find(({ title }) => title === "Pixel")
+  const tabs = (list) => list.filter((tab) => tab.workspaceId === pixel.workspaceId)
+  assert.equal(tabs(panes).length, 1)
+  const split = tabs(navigation({ ...machine, botSplit: true }).panes)
+  assert.deepEqual(
+    split.map(({ title }) => title),
+    ["Pixel", "README.md"]
+  )
+})

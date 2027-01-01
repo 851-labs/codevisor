@@ -216,10 +216,18 @@
   "new-sandbox-full": ["press Project", "press ledger", "press Machine", "press GPU · At capacity"],
   "new-sandbox-linux": ["press Project", "press ledger", "press Machine", "press Linux"],
   "pane-terminal": ["press Terminal, nested tab", "move 620 110"],
-  "pane-editor": ["press picker.ts, nested tab", "move 620 110"],
+  "pane-editor": [
+    "press Add skin tones to the picker, unread",
+    "move 1120 74",
+    "wheel -510 0 0.3",
+    "press Files",
+    "press README.md",
+    "move 620 110"
+  ],
   "pane-changes": ["press Changes, nested tab", "move 620 110"],
   "bots": ["press Bots"],
   "bots-new": ["press Bots", "press New Bot"],
+  "bots-thread": ["press Bots", "press Pixel", "press Thread with Orbit", "move 620 110"],
   "bots-conversation": ["press Bots", "press Pixel"],
   "new-folder": [
     "press Project",

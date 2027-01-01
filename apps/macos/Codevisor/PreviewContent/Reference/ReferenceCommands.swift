@@ -59,6 +59,17 @@
       }
     }
 
+    private func openThread(of value: String) {
+      if let bot = environment.bots.bots.first(where: { $0.name == value }) {
+        Task { [environment] in
+          await environment.botThreads.refreshThreads(of: bot)
+          if let thread = environment.botThreads.threads(of: bot).first {
+            await environment.botThreads.open(thread.threadId, of: bot)
+          }
+        }
+      }
+    }
+
     private func run(_ command: String) {
       let words = command.split(separator: " ", maxSplits: 1).map(String.init)
       let value = words.count > 1 ? words[1] : ""
@@ -76,6 +87,7 @@
         }
       case "split": ReferenceSplits.prepare(value, in: environment)
       case "computeruse": ReferenceSheetState.shared.computerUse = true
+      case "botthread": openThread(of: value)
       case "boteditor":
         if let bot = environment.bots.bots.first(where: { $0.name == value }) {
           ReferenceSheetState.shared.botEditor = .edit(bot)
