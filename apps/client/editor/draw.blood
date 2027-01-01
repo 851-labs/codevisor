@@ -217,8 +217,11 @@ priv fn State.input(s: State, move e: ui.InputEvent, seen: kit.cells.Viewport, o
     if e.kind is .Wheel { dx, dy, .. } && dx.abs() > dy.abs() { return .Send(.Pan(dx)) }
     if s.scroll.input(e) is .Some(.Send(m)) { return .Send(.Scroll(m)) }
     let mods = e.mods
+    if e.kind is .Move && s.selection is .Idle { return .Pass }
+    let clicks = if e.kind is .Down { clicks: n, .. } { std.num.max(n, 1u32) } else { 0u32 }
     match move e.kind {
-        .Down { button: .Left, .. } => {
+        .Up { .. } | .Cancel | .Blur => if s.selection is .Idle { .Pass } else { .Send(.Release) }
+        .Down { button: .Left, .. } | .Move => {
             let row = (std.num.max(e.y + offset, 0.0) / LINE_HEIGHT).to_u64()
             let i = std.num.min(row, s.buffer.line_count() - 1)
             let line = s.buffer.line(i)
@@ -226,7 +229,8 @@ priv fn State.input(s: State, move e: ui.InputEvent, seen: kit.cells.Viewport, o
             let col = (std.num.max(0.0, e.x - GUTTER + s.left) / seen.char_width + 0.5).to_u64()
             let part = layout.part_around_column(0, col)
             let at = layout.byte_near(line[part.from.byte..part.to], part)
-            .Send(.Place(s.buffer.line_start(i) + at, mods))
+            let index = s.buffer.line_start(i) + at
+            if clicks == 0 { .Send(.Drag(index)) } else { .Send(.Press(index, clicks, mods)) }
         }
         .Text { text } | .Paste { text } => .Send(.Insert(text.clone()))
         .Key { key, .. } => key_reply(key, mods)
@@ -237,16 +241,18 @@ fn key_reply(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
     // These are for the window.
     if mods.cmd && (mods.ctrl || mods.opt) { return .Pass }
     if mods.ctrl && key is .Char { ch: 'g' } { return .Send(.Jump) }
-    if mods.cmd && key is .Char { ch } {
-        return match ch {
-            's' => .Send(.Save), 'f' => .Send(.ShowFind), 'a' => .Send(.SelectAll)
-            'z' => if mods.shift { .Send(.Redo) } else { .Send(.Undo) }
-            'c' => .Send(.Copy), 'x' => .Send(.Cut), _ => .Pass
+    if mods.cmd && key is .Char { ch: 's' } { return .Send(.Save) }
+    if mods.cmd && key is .Char { ch: 'f' } { return .Send(.ShowFind) }
+    if key is .Home | .End | .Up | .Down { return .Send(.Move(key, mods)) }
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => .Send(.Step(unit, right, extend))
+        .Delete { unit, right } => .Send(.Erase(unit, right))
+        .Undo => .Send(.Undo), .Redo => .Send(.Redo)
+        .SelectAll => .Send(.SelectAll), .Copy => .Send(.Copy), .Cut => .Send(.Cut)
+        .Paste | .Command { .. } => .Pass
+        .Pass => match key {
+            .Space => .Send(.Insert(" ")), .Enter => .Send(.Insert("\n")), .Tab => .Send(.Insert("\t"))
+            _ => .Pass
         }
-    }
-    match key {
-        .Left | .Right | .Up | .Down | .Home | .End => .Send(.Move(key, mods))
-        .Space => .Send(.Insert(" ")), .Enter => .Send(.Insert("\n")), .Tab => .Send(.Insert("\t"))
-        .Backspace => .Send(.Backspace), _ => .Pass
     }
 }
