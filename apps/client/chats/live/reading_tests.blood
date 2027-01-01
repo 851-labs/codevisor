@@ -211,3 +211,19 @@ test "the proposed plan and its approval can arrive in either order" {
     let _ = h.hear("session.output", document)
     assert h.shown.request == .Some(.PlanApproval("Build it"))
 }
+
+test "the history distinguishes event and fork labels and resource text from typed prompts" {
+    let extra = r#","textResource":{"itemId":"x","entryKey":"body","fields":[]}"#
+    let h = hearing(page(1, [
+        user("one", "First")
+        item("fork", "user", "Forked from First", r#","origin":"fork""#)
+        item("x", "user", "A preview", extra)
+        item("event", "user", "An event", r#","origin":"event""#)
+    ], ""))?
+    assert h.shown.items[0] is .Prompt(p) && p.source == .Written
+    assert h.shown.items[1] is .Prompt(p) && p.source == .ForkMarker
+    assert h.shown.items[2] is .Prompt(p) && p.source == .External
+    assert h.shown.items[3] is .Prompt(p) && p.source == .Event
+    let _ = h.hear("session.output", r#"{"role":"user","messageId":"p","text":"Update","origin":"event"}"#)
+    assert h.shown.items[4] is .Prompt(p) && p.source == .Event
+}

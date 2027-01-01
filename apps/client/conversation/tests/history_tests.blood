@@ -1,0 +1,20 @@
+namespace client.conversation
+
+test "recall skips events, fork markers and external previews without breaking adjacent duplicates" {
+    let s = State.new(client.workspaces.ChatId { text: "one" })
+    s.known.items = [
+        .Prompt(client.chats.Prompt { id: "a", text: "first" })
+        .Prompt(client.chats.Prompt { id: "b", text: "last" })
+        .Prompt(client.chats.Prompt { id: "c", text: "Event", source: .Event })
+        .Prompt(client.chats.Prompt { id: "d", text: "Forked", source: .ForkMarker })
+        .Prompt(client.chats.Prompt { id: "e", text: "Excerpt", source: .External })
+        .Prompt(client.chats.Prompt { id: "f", text: " last " })
+    ]
+    s.browse(true)
+    assert s.composer.text() == "last"
+    s.browse(true)
+    assert s.composer.text() == "first"
+    s.browse(false)
+    s.browse(false)
+    assert s.composer.text().is_empty()
+}
