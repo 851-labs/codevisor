@@ -1,11 +1,11 @@
 import ClipperLib from "clipper-lib"
 
 import type { Point } from "../geometry/math.js"
-import { gap, ringOf, WIDE } from "./rings.js"
+import { gap, oriented, ringOf, toPath, WIDE } from "./rings.js"
 import type { Ring } from "./rings.js"
-import { both, FINE } from "./shapes.js"
+import { both } from "./shapes.js"
 import type { Region } from "./shapes.js"
-import { cos, sin } from "./steady.js"
+import { cos, length, sin } from "./steady.js"
 
 export type Cut = (p: Point) => number
 export interface Fan {
@@ -17,18 +17,19 @@ export interface Fan {
 export const fansOf = (region: Region, cuts: ReadonlyArray<Cut>): Fan[] =>
   piecesOf(region).flatMap(({ outer, holes }) => {
     if (holes.length) {
-      const xs = holes[0]!.map(({ X }) => X)
-      const middle = Math.round((Math.min(...xs) + Math.max(...xs)) / 2)
-      return halved([outer, ...holes], "X", middle, cuts)
+      const hole = ringOf(holes[0]!)
+      const xs = hole.map(([x]) => x)
+      const middle = (Math.min(...xs) + Math.max(...xs)) / 2
+      return halved([outer, ...holes], { through: [middle, 0], way: [0, 1] }, cuts)
     }
     const ring = cleaned(ringOf(outer))
     if (area(ring) < TINY) return []
     const middle = middleOf(ring)
     if (middle) return [{ ring, middle, cuts }]
-    const best = linesThrough(outer, ring)
-      .map((line) => ({ ...line, cost: costOf([outer], line) }))
+    const best = linesThrough(ring)
+      .map((line) => ({ line, cost: costOf([outer], line) }))
       .reduce((a, b) => (b.cost < a.cost ? b : a))
-    return halved([outer], best.axis, best.at, cuts)
+    return halved([outer], best.line, cuts)
   })
 
 interface Piece {
@@ -46,48 +47,55 @@ const piecesOf = (region: Region): Piece[] => {
 
 const TINY = 0.5
 
-type Axis = "X" | "Y"
 interface Line {
-  readonly axis: Axis
-  readonly at: number
+  readonly through: Point
+  readonly way: Point
 }
-const halvesOf = (region: Region, { axis, at }: Line): Region[] => {
-  const far = WIDE * FINE
-  return [
-    [-far, at],
-    [at, far]
-  ].map(([low, high]) => {
-    const sides = [
-      [low!, -far],
-      [high!, -far],
-      [high!, far],
-      [low!, far]
-    ].map(([along, across]) =>
-      axis === "X" ? { X: along!, Y: across! } : { X: across!, Y: along! }
-    )
-    return both(region, [ClipperLib.Clipper.Orientation(sides) ? sides : sides.toReversed()])
-  })
+const halvesOf = (region: Region, { through: [x, y], way }: Line): Region[] => {
+  const size = length(way[0], way[1]) / WIDE
+  const [u, v] = [way[0] / size, way[1] / size]
+  return [1, -1].map((side) =>
+    both(region, [
+      oriented(
+        toPath([
+          [x - u, y - v],
+          [x + u, y + v],
+          [x + u - v * side, y + v + u * side],
+          [x - u - v * side, y - v + u * side]
+        ])
+      )
+    ])
+  )
 }
-const halved = (region: Region, axis: Axis, at: number, cuts: ReadonlyArray<Cut>): Fan[] => {
-  const cut: Cut = (p) => Math.abs(p[axis === "X" ? 0 : 1] - at / FINE)
-  return halvesOf(region, { axis, at }).flatMap((half) => fansOf(half, [...cuts, cut]))
+const halved = (region: Region, line: Line, cuts: ReadonlyArray<Cut>): Fan[] => {
+  const { through, way } = line
+  const cut: Cut = ([x, y]) =>
+    Math.abs(way[0] * (y - through[1]) - way[1] * (x - through[0])) / length(way[0], way[1])
+  return halvesOf(region, line).flatMap((half) => fansOf(half, [...cuts, cut]))
 }
 
-const MOST_LINES = 16
-const linesThrough = (outer: ClipperLib.Path, ring: Ring): Line[] => {
-  const inward = ring.filter((p, i) => turn(ring.at(i - 1)!, p, ring[(i + 1) % ring.length]!) < 0)
-  const step = Math.max(1, Math.ceil(inward.length / MOST_LINES))
+const MOST_CORNERS = 12
+const linesThrough = (ring: Ring): Line[] => {
+  const inward = ring.flatMap((p, i) => (isInward(ring, i) ? [{ p, i }] : []))
+  const step = Math.max(1, Math.ceil(inward.length / MOST_CORNERS))
   const through = inward
     .filter((_, i) => i % step === 0)
-    .flatMap(([x, y]): Line[] => [
-      { axis: "X", at: Math.round(x * FINE) },
-      { axis: "Y", at: Math.round(y * FINE) }
-    ])
-  const middles = (["X", "Y"] as const).map((axis) => {
-    const all = outer.map((p) => p[axis])
-    return { axis, at: Math.round((Math.min(...all) + Math.max(...all)) / 2) }
-  })
-  return [...through, ...middles]
+    .flatMap(({ p, i }): Line[] => {
+      const [before, next] = [ring.at(i - 1)!, ring[(i + 1) % ring.length]!]
+      const ways: Point[] = [
+        [1, 0],
+        [0, 1],
+        [p[0] - before[0], p[1] - before[1]],
+        [next[0] - p[0], next[1] - p[1]]
+      ]
+      return ways.map((way) => ({ through: p, way }))
+    })
+  const [xs, ys] = [ring.map(([x]) => x), ring.map(([, y]) => y)]
+  const middle: Point = [
+    (Math.min(...xs) + Math.max(...xs)) / 2,
+    (Math.min(...ys) + Math.max(...ys)) / 2
+  ]
+  return [...through, { through: middle, way: [1, 0] }, { through: middle, way: [0, 1] }]
 }
 const costOf = (region: Region, line: Line): number => {
   const halves = halvesOf(region, line)
@@ -95,10 +103,14 @@ const costOf = (region: Region, line: Line): number => {
   return halves
     .flatMap(piecesOf)
     .map(({ outer }) => cleaned(ringOf(outer)))
-    .reduce((sum, ring) => sum + (area(ring) < TINY || middleOf(ring) ? 1 : 4 + inwardOf(ring)), 0)
+    .reduce((sum, ring) => {
+      if (area(ring) < TINY) return sum
+      return sum + ring.length + (middleOf(ring) ? 0 : 6 + 3 * inwardOf(ring))
+    }, 0)
 }
-const inwardOf = (ring: Ring): number =>
-  ring.filter((p, i) => turn(ring.at(i - 1)!, p, ring[(i + 1) % ring.length]!) < 0).length
+const isInward = (ring: Ring, i: number): boolean =>
+  turn(ring.at(i - 1)!, ring[i]!, ring[(i + 1) % ring.length]!) < 0
+const inwardOf = (ring: Ring): number => ring.filter((_, i) => isInward(ring, i)).length
 
 const middleOf = (ring: Ring): Point | undefined => {
   const box: Ring = [

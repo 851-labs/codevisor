@@ -16,8 +16,8 @@ import type { Affine, Element } from "./svg.js"
 type Pose = "idle" | "working" | "asleep"
 const POSES: ReadonlyArray<Pose> = ["idle", "working", "asleep"]
 const ASLEEP_AT = 2.2
-const COARSE: Detail = { loose: 0.8, steps: 12 }
-const FINE: Detail = { loose: 0.25, steps: 32 }
+const COARSE: Detail = { loose: 1, least: 14, steps: 10 }
+const FINE: Detail = { loose: 0.25, least: 0.1, steps: 32 }
 
 const drawings = new Map<string, Element>()
 const PLAIN = { blush: false, freckles: false, lashes: false }
@@ -146,12 +146,16 @@ class Tables {
       )
     const run = (detail: Detail): string => {
       const first = this.layers.length
-      for (const [at, shape] of model.entries())
-        for (const layer of layersOf(shape, detail))
-          this.lay(
-            layer,
-            layer.stops.map((stop) => toneOf(at, stop))
-          )
+      const all = model.flatMap((shape, at) =>
+        layersOf(shape, detail).map((layer) => {
+          const tones = layer.stops.map((stop) => toneOf(at, stop))
+          const isOpaque = inksOf(shape.paint).every((ink) => (ink & 255) === 255)
+          return { layer, tones, look: isOpaque && JSON.stringify([layer, tones]) }
+        })
+      )
+      const isHidden = (i: number): boolean =>
+        !!all[i]!.look && all.slice(i + 1).some(({ look }) => look === all[i]!.look)
+      for (const [i, { layer, tones }] of all.entries()) if (!isHidden(i)) this.lay(layer, tones)
       return `Run { first: ${first}, end: ${this.layers.length} }`
     }
     const small = run(COARSE)

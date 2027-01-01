@@ -14,12 +14,11 @@ export const oriented = (path: ClipperLib.Path): ClipperLib.Path =>
   ClipperLib.Clipper.Orientation(path) ? path : path.toReversed()
 export const ringOf = (path: ClipperLib.Path): Ring => path.map(({ X, Y }) => [X / FINE, Y / FINE])
 
-export const slim = (region: Region, loose: number): Region =>
+export const slim = (region: Region, loose: number, least: number): Region =>
   region
     .map((path) => toPath(slimRing(ringOf(path), loose)))
     .filter(
-      (path) =>
-        path.length > 2 && Math.abs(ClipperLib.Clipper.Area(path)) > loose * loose * FINE * FINE
+      (path) => path.length > 2 && Math.abs(ClipperLib.Clipper.Area(path)) > least * FINE * FINE
     )
 
 const slimRing = (ring: Ring, loose: number): Ring => {

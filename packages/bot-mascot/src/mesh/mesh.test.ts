@@ -6,7 +6,7 @@ import type { Layer } from "./mesh.js"
 import { namesOf, shapesOf } from "./shapes.js"
 import { readSvg, SAME } from "./svg.js"
 
-const DETAIL = { loose: 0.05, steps: 48 }
+const DETAIL = { loose: 0.05, least: 0, steps: 48 }
 
 const meshed = (inside: string): Layer[] => {
   const svg = readSvg(`<svg xmlns="http://www.w3.org/2000/svg">${inside}</svg>`)
@@ -124,7 +124,7 @@ it("reads all that a dressed bot is made of", () => {
     })
   )
   const shapes = shapesOf(svg, namesOf(svg), SAME)
-  const layers = shapes.map((shape) => layersOf(shape, { loose: 0.8, steps: 12 }))
+  const layers = shapes.map((shape) => layersOf(shape, { loose: 0.8, least: 12, steps: 12 }))
 
   expect(shapes.length).toBeGreaterThan(50)
   expect(layers.flat().every(({ corners }) => corners.every((v) => v > -500 && v < 5500))).toBe(

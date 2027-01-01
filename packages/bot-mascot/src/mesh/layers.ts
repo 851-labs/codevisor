@@ -11,14 +11,15 @@ import { moved } from "./svg.js"
 
 export interface Detail {
   readonly loose: number
+  readonly least: number
   readonly steps: number
 }
 const MANY = 12
 const turns = (i: number, steps: number): number => (i / steps) * 2 * Math.PI
 
-export const layersOf = ({ paint, region }: Shape, { loose, steps }: Detail): Layer[] => {
+export const layersOf = ({ paint, region }: Shape, { loose, least, steps }: Detail): Layer[] => {
   if (paint.kind === "soft") return softLayer(paint, steps)
-  const rings = slim(region(), loose)
+  const rings = slim(region(), loose, least)
   if (!rings.length) return []
   if (paint.kind === "round") return roundLayers(rings, paint, steps)
   if (paint.kind === "fade") return fadeLayers(rings, paint)
