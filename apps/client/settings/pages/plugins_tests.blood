@@ -122,3 +122,32 @@ test "only custom servers expose connection editing" {
     s.kind = .BrowserUse
     assert !editable(s)
 }
+
+test "a new account keeps the label and sends only public answers while the machine generates a key" {
+    let spec = api.PluginAccountSpec { label: "Workspace", fields: [
+        api.ConfigField { key: "project", label: "Project", type_: .String, required: true }
+        api.ConfigField { key: "generated", label: "Key", type_: .Secret, required: true, generated: .Some(true) }
+    ] }
+    let draft = account_draft("scratch", .New([]), spec)
+    assert draft.submit_account() is .Invalid(_)
+    draft.label = "  Testing  "
+    draft.answers.set("project", "Review")
+    let task = draft.submit_account()
+    assert task is .Queued(.SaveAccount(_, .New(_), body)) && body.label == .Some("Testing")
+        && (try body.values.get("generated")) is .Err(_) && body.values.get("project")? == api.Json.of("Review")
+}
+
+test "an account that needs a secret never puts the secret into client answers" {
+    let spec = api.PluginAccountSpec { label: "Workspace", fields: [
+        api.ConfigField { key: "required", label: "Key", type_: .Secret, required: true }
+    ] }
+    let draft = account_draft("scratch", .New([]), spec)
+    assert draft.submit_account() is .Invalid(_)
+    let account = api.PluginAccount {
+        id: "existing", plugin: "scratch", method: .Fields, values: std.Map.new(), secrets_set: ["required"]
+        status: .Ok, created_at: ""
+    }
+    let editor = account_draft("scratch", .Existing(account), spec)
+    assert editor.submit_account() is .Queued(.SaveAccount(_, .Existing(a), body)) && a.id == "existing"
+        && (try body.values.get("required")) is .Err(_)
+}

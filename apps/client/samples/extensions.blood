@@ -59,6 +59,9 @@ priv fn server(id: str, title: str, kind: api.McpServerKind) -> api.McpServer {
 priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry {
     api.PluginCatalogEntry {
         id: id.clone(), name: title.clone(), description: detail.clone(), publisher: "Example", version: "1.0"
+        accounts: .Some(api.PluginAccountSpec { label: "Workspace", fields: [
+            api.ConfigField { key: "workspace", label: "Workspace", type_: .String, required: true }
+        ] })
         source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
         capabilities: api.PluginCapabilities {
             tools: [api.PluginToolDigest { name: "search", description: .Some("Find matching documents.")
@@ -70,6 +73,7 @@ priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry
 priv struct PluginQueue {
     serial: u64 = 0
     pending: Vec<client.workspaces.PluginEvent> = []
+    accounts: Vec<api.PluginAccount> = []
     items: Vec<api.McpServer> = [
         server("browser", "Browser Use", .BrowserUse), server("notes", "Notebook", .Managed)
     ]
@@ -85,7 +89,7 @@ priv fn PluginQueue.answer(
     match q {
         .Servers => return .Ok(.Servers(p.items.clone()))
         .Catalog => return .Ok(.Catalog(api.PluginCatalogResponse { entries: p.entries.clone() }))
-        .Details(id) => if p.entries.find({ e => e.id == id }) is .Some(entry) {
+        .Configure(_, id, _) | .Details(id) => if p.entries.find({ e => e.id == id }) is .Some(entry) {
             return .Ok(.Details(entry.clone()))
         }
         .SignInOptions(_) => return .Ok(.Options(api.PluginCatalogSignIn { oauth: .Optional }))
@@ -115,7 +119,24 @@ priv fn PluginQueue.answer(
             server_id: id.clone(), server_name: id.clone(), name: "search", input_schema: api.Json { text: "{}" }
             description: .Some("Find matching documents.")
         }]))
-        .Accounts(_) => return .Ok(.Accounts(api.PluginAccountsResponse { accounts: [] }))
+        .Accounts(id) => return .Ok(.Accounts(api.PluginAccountsResponse {
+            accounts: [a.clone() for a in p.accounts if a.plugin == id]
+        }))
+        .Authorize(_, _, _) => return .Ok(.Browser)
+        .SaveAccount(id, mode, body) => {
+            let key = if mode is .Existing(a) { a.id.clone() } else { "added-${p.serial}" }
+            p.accounts.retain { a => a.id != key }
+            let a = api.PluginAccount {
+                id: key, plugin: id.clone(), method: .Fields, label: body.label.clone(), values: std.Map.new()
+                status: .Ok, created_at: "", secrets_set: []
+            }
+            for (field, value) in body.values.entries() {
+                let parsed = std.json.Value.parse(value.text) ?? continue
+                let _ = a.values.insert(field.clone(), parsed)
+            }
+            p.accounts.push(a)
+            return .Ok(.Saved)
+        }
         .Subscriptions => return .Ok(.Subscriptions(api.PluginEventSubscriptionsResponse { subscriptions: [] }))
         .SignIn(_, _) => return .Ok(.Browser)
         .Detect(_) => return .Ok(.Detected(api.McpAuthDetection { auth_type: .None, detail: "" }))
@@ -146,7 +167,11 @@ priv fn PluginQueue.answer(
             p.items.push(item.clone())
             return .Ok(.Changed(item))
         }
-        .RemoveAccount(_, _) | .Disconnect(_) | .Unsubscribe(_) => {}
+        .RemoveAccount(_, key) => {
+            p.accounts.retain { a => a.id != key }
+            return .Ok(.Removed)
+        }
+        .Disconnect(_) | .Unsubscribe(_) => {}
     }
     .Err(.Refused { status: 404, message: "No longer available." })
 }

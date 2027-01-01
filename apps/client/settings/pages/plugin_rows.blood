@@ -3,7 +3,7 @@ namespace client.settings.pages
 fn plug_button(title: str, move a: PluginAction) -> client.settings.rows.Button<Msg> {
     client.settings.rows.Button.new(title, Msg.Plugin(move a))
 }
-fn plug_section(title: str, move rows: Vec<client.settings.rows.Row<Msg>>) -> client.settings.rows.Section<Msg> {
+priv fn plug_section(title: str, move rows: Vec<client.settings.rows.Row<Msg>>) -> client.settings.rows.Section<Msg> {
     let group = section(title, move rows)
     group.buttons = [plug_button("Back to Plugins", .Home)]
     group
@@ -37,6 +37,8 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
                 .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => "Removing…"
                 .SignIn(_, _) => "Opening browser…", .Detect(_) => "Checking sign-in options…",
                 .SignInOptions(_) => "Checking sign-in options…", .Details(_) => "Loading plugin…"
+                .Configure(_, _, _) => "Loading account settings…", .SaveAccount(_, _, _) => "Saving account…"
+                .Authorize(_, _, _) => "Opening browser…"
                 .Update(_, _) => "Saving…", .Install(_, _) | .Create(_) => "Connecting…"
                 .Disconnect(_) => "Signing out…", .Enable(_, _) => "Saving…"
             }
@@ -94,6 +96,7 @@ priv fn plugin_body(
             group.buttons = [plug_button("Back", .Open(id.clone()))]
             page_of([group])
         }
+        .Account(draft) => account_page(draft)
         .Accounts(id, items) => {
             let group = section("Accounts", [])
             for a in items {
@@ -102,10 +105,11 @@ priv fn plugin_body(
                     .Warning("Sign in again")
                 }
                 let buttons: Vec<client.settings.rows.Button<Msg>> = []
-                if a.status is .Reauthorize {
+                if a.status is .Reauthorize && a.method is .Oauth2 {
                     let login = client.workspaces.Login.Again(a.id.clone(), (a.identity ?? title).clone())
                     buttons.push(plug_button("Sign In Again", .Ask(.SignIn(id.clone(), login))))
                 }
+                buttons.push(plug_button("Edit…", .Configure(id.clone(), .Existing(a.clone()))))
                 buttons.push(plug_button("Remove…", .Confirm(.RemoveAccount(id.clone(), a.id.clone()))))
                 let item = row("account-${a.id}", title, .Buttons { status, buttons })
                 if a.identity is .Some(name) && name != title { item = item.about(name) }
@@ -115,7 +119,7 @@ priv fn plugin_body(
             let before = [a.id.clone() for a in items]
             group.buttons = [
                 plug_button("Back", .Open(id.clone()))
-                plug_button("Add Account", .Ask(.SignIn(id.clone(), .Add(before))))
+                plug_button("Add Account", .Configure(id.clone(), .New(before)))
             ]
             page_of([group])
         }
@@ -194,4 +198,135 @@ priv fn server_page(p: Plugins, s: api.McpServer, m: client.workspaces.Machine) 
     let sections: Vec<client.settings.rows.Section<Msg>> = [group]
     if s.capabilities is .Some(caps) { contributions(caps, mut sections) }
     page_of(move sections)
+}
+
+priv fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> client.settings.rows.Page<Msg> {
+    let group = plug_section("Browse Plugins", [
+        client.settings.rows.Row.field("query", "Search", query, Msg.Plugin(.Field(.Search)))
+    ])
+    let needle = std.text.lower(std.text.trim(query))
+    for item in items {
+        let words = std.text.lower("${item.name} ${item.publisher} ${item.description}")
+        if !std.text.contains(words, needle) { continue }
+        let status: client.settings.rows.Status = if p.servers.any({ s => s.catalog_id == .Some(item.id.clone()) }) {
+            .Done("Installed")
+        } else { .Quiet }
+        group.rows.push(client.settings.rows.Row.open(
+            "entry-${item.id}", item.name, status, Msg.Plugin(.Inspect(item.id.clone()))
+        ).about(item.description))
+    }
+    if group.rows.len() == 1 {
+        let title = if items.is_empty() { "No plugins available" } else { "No matching plugins" }
+        group.rows.push(client.settings.rows.Row.value<Msg>("empty", title, ""))
+    }
+    page_of([group])
+}
+priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoice) -> client.settings.rows.Page<Msg> {
+    let group = section(item.name, [
+        client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher).about(item.description)
+    ])
+    if item.docs_url is .Some(site) {
+        group.rows.push(client.settings.rows.Row.value<Msg>("website", "Website", site))
+    }
+    group.buttons = [plug_button("Back to Catalog", .Ask(.Catalog))]
+    if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
+        group.buttons.push(plug_button("Open Plugin", .Open(server.id.clone())))
+    } else if choice is .Inspect && item.install is .Remote(_) {
+        group.buttons.push(plug_button("Set Up…", .Ask(.SignInOptions(item.id.clone()))))
+    } else if choice is .Choose(.Optional) | .Choose(.Required) {
+        if choice is .Choose(.Optional) {
+            group.buttons.push(plug_button("Use Without Signing In", .Ask(.Install(item.id.clone(), .None))))
+        }
+        group.buttons.push(plug_button("Connect", .Ask(.Install(item.id.clone(), .OAuth))))
+    } else { group.buttons.push(plug_button("Install", .Ask(.Install(item.id.clone(), .Automatic)))) }
+    let pages: Vec<client.settings.rows.Section<Msg>> = [group]
+    let caps = item.capabilities
+    if !caps.tools.is_empty() {
+        let tools = section("Tools (${caps.tools.len()})", [])
+        for t in caps.tools {
+            let access = if t.effects is .Some(effect) { effect.text() } else { "" }
+            tools.rows.push(client.settings.rows.Row.value<Msg>("t-${t.name}", t.name, access).about(t.description ?? ""))
+        }
+        pages.push(move tools)
+    }
+    contributions(caps, mut pages)
+    page_of(move pages)
+}
+priv fn contributions(caps: api.PluginCapabilities, mut pages: Vec<client.settings.rows.Section<Msg>>) {
+    if !caps.skills.is_empty() {
+        pages.push(section("Skills (${caps.skills.len()})", [
+            client.settings.rows.Row.value<Msg>("s-${s.name}", s.name, "").about(s.description ?? "") for s in caps.skills
+        ]))
+    }
+    if !caps.events.is_empty() {
+        pages.push(section("Events (${caps.events.len()})", [
+            client.settings.rows.Row.value<Msg>("e-${e.name}", e.name, "").about(e.description ?? "") for e in caps.events
+        ]))
+    }
+    if !caps.panes.is_empty() {
+        pages.push(section("Panes (${caps.panes.len()})", [
+            client.settings.rows.Row.value<Msg>("p-${pane.type_}", pane.title, "") for pane in caps.panes
+        ]))
+    }
+}
+priv fn server_form(d: client.workspaces.ServerDraft) -> client.settings.rows.Page<Msg> {
+    let transport = if d.target is .Local(_, _) { "local" } else { "http" }
+    let group = section("Add MCP Server", [
+        client.settings.rows.Row.field("name", "Name", d.name, Msg.Plugin(.Field(.Name)))
+        client.settings.rows.Row.choice("transport", "Transport", [
+            client.settings.rows.Choice.new("http", "HTTP"), client.settings.rows.Choice.new("local", "Local command")
+        ], transport, Msg.Plugin(.Field(.Transport)))
+    ])
+    if d.origin is .Existing(server, _) {
+        group = section(d.name, [client.settings.rows.Row.value<Msg>(
+            "transport", "Transport", if server.transport is .Http { "HTTP" } else { "Local command" }
+        )])
+    }
+    match d.target {
+        .Local(command, args) => {
+            group.rows.push(client.settings.rows.Row.field("command", "Command", command, Msg.Plugin(.Field(.Command))))
+            group.rows.push(row("args", "Arguments", .LongField {
+                value: args.clone(), prompt: "One argument per line", msg: .Plugin(.Field(.Arguments))
+            }))
+        }
+        .Http(url, auth) => {
+            group.rows.push(client.settings.rows.Row.field("url", "Server URL", url, Msg.Plugin(.Field(.Url))))
+            let current = match auth { .Automatic => "auto", .OAuth => "oauth", .None => "none" }
+            let options: Vec<client.settings.rows.Choice> = []
+            if d.origin is .New { options.push(.new("auto", "Detect automatically")) }
+            if d.origin is .Existing(s, _) && (s.auth_type is .Bearer | .Unrecognized(_)) {
+                options.push(.new("auto", "Keep saved authentication"))
+            }
+            options.push(.new("oauth", "OAuth"))
+            options.push(.new("none", "None"))
+            group.rows.push(client.settings.rows.Row.choice(
+                "auth", "Authentication", options, current, Msg.Plugin(.Field(.Auth))
+            ))
+            if auth is .OAuth {
+                group.rows.push(client.settings.rows.Row.field(
+                    "scope", "Scopes", d.scopes, Msg.Plugin(.Field(.Scopes))
+                ).about("Separate scopes with spaces."))
+                group.rows.push(client.settings.rows.Row.field(
+                    "client", "Client ID", d.client_id, Msg.Plugin(.Field(.ClientId))
+                ).about("Optional. Leave blank to keep the existing client."))
+            }
+        }
+    }
+    group.note = "Leave credentials out of URLs, commands and arguments."
+    group.buttons = [plug_button("Cancel", .Home), plug_button("Add Server", .Submit)]
+    if d.origin is .Existing(s, removed) {
+        group.buttons = [plug_button("Cancel", .Open(s.id.clone())), plug_button("Save", .Submit)]
+        let names = if s.transport is .Http { s.header_names } else { s.environment_names }
+        if names is .Some(items) && !items.is_empty() {
+            let saved = section(if s.transport is .Http { "Saved Headers" } else { "Environment Variables" }, [])
+            for key in items {
+                saved.rows.push(client.settings.rows.Row.switch(
+                    "keep-$key", key, !removed.contains(key), Msg.Plugin(.Keep(key.clone(), true))
+                ))
+            }
+            saved.note = "Switch off a name to remove its saved value when you save."
+            return page_of([group, saved])
+        }
+    }
+    page_of([group])
 }
