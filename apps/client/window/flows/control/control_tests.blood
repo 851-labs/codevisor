@@ -152,9 +152,11 @@ test "the selected bot belongs to one machine and its editor blocks control" {
     let d = open_window(1280.0, client.samples.snapshot())
     press(mut d, .Bots)
     provide { client.samples.Everything } {
-        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        deliver_bots(mut d)
+        assert d.page.state.bots.visible_chat() is .None
+        d.click("Pixel, Working…")
+        deliver_bots(mut d)
     }
-    rest(mut d)
     let laptop = client.workspaces.MachineId { text: "laptop" }
     let studio = client.workspaces.MachineId { text: "studio" }
     assert d.page.state.context(laptop, true).workspace_id is .Some(_)
@@ -215,9 +217,11 @@ test "the socket edits only the mounted bot dock and rejects a stale resize acro
     let d = open_window(1540.0, client.samples.snapshot())
     press(mut d, .Bots)
     provide { client.samples.Everything } {
-        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        deliver_bots(mut d)
+        assert d.page.state.bots.visible_chat() is .None
+        d.click("Pixel, Working…")
+        deliver_bots(mut d)
     }
-    rest(mut d)
     let m = client.workspaces.MachineId { text: "laptop" }
     let before = d.page.state.context(m, true)
     let w = before.workspaces[0]
