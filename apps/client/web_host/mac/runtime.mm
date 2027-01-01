@@ -2,8 +2,6 @@
 #import <ImageIO/ImageIO.h>
 #import <CoreVideo/CoreVideo.h>
 
-// The event adapter has to exist before the first NSApplication. Chromium itself starts
-// when the first CVChromiumView is attached. Every call below is on the main thread.
 static NSMutableDictionary<NSNumber *, CVChromiumView *> *pages;
 static NSMutableDictionary<NSNumber *, NSData *> *updates;
 
