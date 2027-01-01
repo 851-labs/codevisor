@@ -17,28 +17,29 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 ## Left
 
-- [ ] (M) Hear one alert for two finishes before I read a remote chat. Hear the next finish after I read it.
-- [ ] (M) Hear that a chat needs my answer or hit an error instead of hearing a completion too. Check live changes from both local and remote agents.
-- [ ] (M) Reconnect or reopen Codevisor without hearing old completions, questions or errors, including the first time I see a chat.
-- [ ] (M) Keep my focused chat silent and read through what I can see, even when I switch windows quickly. Keep Mark Unread until I leave or something new happens.
 - [ ] (M) Keep archived chats and workspaces quiet, including a finish arriving as I archive. Only hear about an agent owned by another chat while I have that agent open.
 - [ ] (M) Hear just the chosen sound in another chat. In another app, get the banner, sound or both according to my switches, and neither with Chat notifications off.
-- [ ] (M) Get a single Notification Center alert on Mac, open the exact chat from it and clear it when read or replaced. (waits for client-mac)
+- [ ] (M) Get a single Notification Center alert on Mac, open the exact chat from it and clear it when read or replaced. (waits for client-mac-2)
 - [ ] (M) Get a single Windows toast, open the exact chat from it and clear it when read or replaced. (waits for client-windows)
-- [ ] (M) See the event and chat name, or “Chat” for an unnamed chat. For a bot completion see its message and attachment names. Open the right machine, bot, agent or split pane from the banner.
+- [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot, agent or split pane from a live banner.
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
 - [ ] (M) Keep my three switches and both sound choices after switching from Swift and after relaunch. Start with all three switches on in a new profile.
 - [ ] (M) Find the same delivery switches, preview buttons and empty custom sound list in Notifications as in Swift. (waits for client-settings)
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-settings)
 - [ ] (S) Send a test alert on Mac and Windows, see success or permission trouble and stay in the same view when clicking the test.
-- [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac)
+- [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac-2)
 - [ ] (M) Add the same short audio formats on Windows as on Mac. Windows currently accepts only 16-bit PCM WAV.
 - [ ] (M) Start with no custom sounds, add two with the same name and remove one without losing the other. Check saved CAF files and Mac notification copies after relaunch and removal.
 - [ ] (S) See a useful error for empty, unreadable or over-five-second audio, or a failed save or removal. Keep my previous choice when an operation fails.
+- [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)
 
 ## Linux verification
 
-With a local scratch server and a simulated agent, two completions before reading left one desktop banner. Its click opened the chat and marked both completions read. A third completion in that focused chat stayed silent. After minimizing the window the next completion produced a new banner. These checks cover Linux desktop delivery. They do not establish remote agent behavior or native Mac and Windows delivery.
+With two isolated servers and simulated agents, use `--server-data` and `--also-server` with different folders. Give both chats the same title. Two finishes on the second server before reading produced one “Chat finished” banner. Clicking it advanced only that server’s read receipt through both finishes. A focused finish stayed silent, then a background finish produced a new banner. Both servers produced one “Action required” alert per question or error. Clicking opened the right question or failure in light and dark.
+
+A cold start with outstanding attention and a server restart produced no old banners. A fresh question after reconnect still rang. Mark as Unread held on the visible chat and cleared after switching away and back or receiving a newer completion. The Blood tests also cover the same session ID on different machines and a delayed focus release from another window.
+
+These checks use the desktop notification service. The Swift reference screens for the opened chats also cover the sidebar, transcript, composer and inspector. Differences in those areas are separate from banner delivery.
 
 ## Parity check
 

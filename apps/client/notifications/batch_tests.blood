@@ -85,3 +85,45 @@ test "a read and the next finish together still ring once, even with an older up
     let out = c.batch(known, [read.clone(), live(item), move read])
     assert out.len() == 1 && out[0].effect == .Announce(.Finished)
 }
+
+test "the same chat ID on two machines has independent banners, focus, replay and read receipts" {
+    let c = Coordinator.new()
+    let known = client.workspaces.Snapshot {}
+    let here = chat("one")
+    let away = chat("two")
+    let item = completion()
+    item.unread_count = .Some(0)
+    item.latest_attention_sequence = .Some(0)
+    for t in [here.clone(), away.clone()] {
+        assert c.batch(known, [.Sessions {
+            machine: t.machine.clone(), origin: .Baseline, sessions: [item.clone()]
+        }]).is_empty()
+    }
+    assert c.focus(1, here) == .None
+    let out = c.batch(known, [live(completion()), .Sessions {
+        machine: away.machine.clone(), origin: .Live, sessions: [completion()]
+    }])
+    assert out.len() == 2
+    assert out[0].target == here && out[0].effect == .ReadThrough(1)
+    assert out[1].target == away && out[1].effect == .Announce(.Finished)
+    item.latest_attention_sequence = .Some(2)
+    item.unread_count = .Some(2)
+    assert c.batch(known, [.Sessions {
+        machine: away.machine.clone(), origin: .Live, sessions: [item.clone()]
+    }]).is_empty()
+    assert c.focus(2, away) == .ReadThrough(2)
+    c.leave(1)
+    assert c.watching(away)
+    c.leave(2)
+    item.last_seen_attention_sequence = .Some(2)
+    item.unread_count = .Some(0)
+    let read = client.workspaces.MachineUpdate.Sessions {
+        machine: away.machine.clone(), origin: .Baseline, sessions: [item.clone()]
+    }
+    item.latest_attention_sequence = .Some(3)
+    item.unread_count = .Some(1)
+    let next = c.batch(known, [move read, .Sessions {
+        machine: away.machine.clone(), origin: .Live, sessions: [item.clone()]
+    }])
+    assert next.len() == 1 && next[0].target == away && next[0].effect == .Announce(.Finished)
+}
