@@ -8,6 +8,8 @@ namespace client.connection
         defer std.sys.Net.close_quiet(move listener)
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/info", .Json(INFO.clone()))
+            ("/v1/navigation", .Refusal(404, "{}"))
+            ("/v1/info", .Json(INFO.clone()))
             ("/v1/navigation", .Json(records(7, [workspace("w", "Remote", "")], [], [], "")))
             ("/v1/events/socket?since=7&", .Messages([message("keepalive", 7, 7, "{}")]))
         ]))
@@ -29,6 +31,10 @@ namespace client.connection
                 let serving = fork { http_client.testing.serve(listener, script) }
                 let work = fork { run_worker(end, servers, "") }
                 line.send_latest(.Roster([active.clone(), active.clone()]), { _ => false })
+                let old = wait_for(mut known, { s =>
+                    s.machines.len() == 2 && s.machines[1].reach is .UpdateNeeded
+                })
+                client.workspaces.MachineService.retry_offline()
                 let up = wait_for(mut known, { s =>
                     s.machines.len() == 2 && s.machines[1].reach is .Online(.Relay)
                         && s.machines[1].sandbox == peer.sandbox && s.workspaces.len() == 1
@@ -43,13 +49,24 @@ namespace client.connection
                 let saved = line.flush(worker.now_ms() + 5000, { id => .Flush(id) })
                 std.tasks.Task.cancel(move work)
                 std.tasks.Task.cancel(move serving)
-                assert up && first is .Ok(_)
+                assert old && up && first is .Ok(_)
                 assert blocked
                 assert after is .Err(_)
                 assert gone && saved
             }
         }
         line.close(move end)
-        assert std.sync.Mutex.into_inner(move script).asked.len() == 3
+        assert std.sync.Mutex.into_inner(move script).asked.len() == 5
     }
+}
+
+test "a server missing a required API needs an update, while an outage or a permission error does not" {
+    let server = Server {
+        id: client.workspaces.MachineId { text: "peer" }, name: "Remote", kind: .Server
+        place: .At(api.Address { url: "test" })
+    }
+    assert server.failure_reach(.Refused { status: 426, message: "" }) is .UpdateNeeded
+    assert server.failure_reach(.Refused { status: 403, message: "" }) is .Offline { .. }
+    assert server.failure_reach(.Refused { status: 503, message: "" }) is .Offline { .. }
+    assert server.failure_reach(.Interrupted { reason: "No answer" }) is .Offline { .. }
 }
