@@ -45,7 +45,10 @@ pub struct State {
     priv locations: kit.ComboBox = kit.ComboBox.new()
 }
 pub fn State.new() -> State { State {} }
-pub enum Out { Open(client.workspaces.WorkspaceId), Setup(client.workspaces.MachineId, Source) }
+pub enum Out {
+    Open(client.workspaces.WorkspaceId, client.workspaces.ChatId, Option<client.models.Selection>)
+    Setup(client.workspaces.MachineId, Source)
+}
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
     Profiles(core.RequestId)
@@ -54,7 +57,8 @@ pub enum Msg {
     Compose(client.composer.Msg)
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
-    Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId), Retry, Edit, Reload, Failed(str)
+    Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
+    Retry, Edit, Reload, Failed(str)
 }
 pub fn State.focus<M>(s: State, mut c: ui.Cmds<M>) {
     let id = s.composer.surface_id()
@@ -147,7 +151,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         .Remote(_, space, chat) => {
             let w = known.workspace(space)?
             if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { return .None }
-            return .Some(.Sent(space.clone()))
+            return .Some(.Sent(space.clone(), chat.clone()))
         }
         .Joining(text, session) => {
             let w = known.workspace(session.workspace)?
@@ -156,7 +160,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
             }
             client.chats.Chats.open(host.id, session.chat)
             let _ = client.chats.Chats.send(session.chat, text.text, text.attachments)
-            return .Some(.Sent(session.workspace.clone()))
+            return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
         .Editing | .NeedsHost(_) | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
     }

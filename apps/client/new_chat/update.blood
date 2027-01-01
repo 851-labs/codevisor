@@ -69,12 +69,15 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         .Retry => if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
         .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
         .Edit => { s.progress = .Editing; s.focus(mut c) }
-        .Sent(id) => {
+        .Sent(id, chat) => {
+            let choice: Option<client.models.Selection> = if s.progress is .Joining(_, _) {
+                s.composer.selection()
+            } else { .None }
             s.progress = .Editing
             s.landing = transcript.State.new()
             s.lookup = .Pending
             s.composer = client.composer.State.new()
-            return .Some(.Open(move id))
+            return .Some(.Open(move id, move chat, move choice))
         }
     }
     if refresh { s.refresh(c.now()) }
