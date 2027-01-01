@@ -10,6 +10,11 @@
 - Harness shows account, plan, credits, reset and pace including unlimited, exhaustion and on-pace states. Show context used/free, compaction buffer, messages, input/cache/output/reasoning, tools, system prompt, memory, agents, skills and instructions. Machine shows CPU, GPU, memory, disk, connection, measuring/latency and uptime. Keep missing measurements distinct from zero.
 - Page media from messages and tools, distinguish images and video duration, open previews. Page links, Copy Link, Open in Default Browser or inside workspace. Show No Media, No Links and Try Again. Treat disconnected results as stale. Disable live task operations without a host.
 
+## Desktop interaction details
+
+- The task button says **Stop Task** so keyboard and screen reader users can distinguish it from the composer’s **Stop**. In the sample conversation, looking up Stop by name selected the composer first. Output stays in the inspector so the conversation remains accessible. Copy Output includes lines outside the visible area.
+- The Machine card labels the time until a stats reply reaches the window **Response**. This includes scheduling and server work, so it can exceed network latency.
+
 ## Move between tabs on a phone
 
 - The tabs' pages lie side by side, and the pill's place is the strip's scroll position: halfway between two pages, the pill is halfway between their tabs. A tap and a finger drive the same position, so pill and page never part.
