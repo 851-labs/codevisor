@@ -36,5 +36,6 @@ priv fn TrustFlag.is_understood_by(flag: TrustFlag, program: str, env: server.en
 
 pub fn program_identity(program: str) -> str needs { std.sys.Fs } {
     let .Ok(info) = try server.files.target_info(program) else { return "" }
-    "${info.dev}:${info.inode}:${info.changed.ns}"
+    // Two changes in the same few milliseconds have the same time on Linux.
+    "${info.dev}:${info.inode}:${info.len}:${info.changed.ns}"
 }
