@@ -45,28 +45,25 @@ public final class FeedDraft: Identifiable {
     attachments.attachImageData(data, mimeType: mimeType)
   }
 
-  public func isMentioning(before caret: String.Index?) -> Bool {
+  public func isMentioning(before caret: Int?) -> Bool {
     typedMention(before: caret) != nil
   }
 
-  public func suggestions(before caret: String.Index?) -> [ServerFeedPerson] {
+  public func suggestions(before caret: Int?) -> [ServerFeedPerson] {
     guard let typed = typedMention(before: caret) else { return [] }
 
-    let wanted = FeedMention.handle(of: text[typed])
+    let wanted = FeedMention.handle(of: Substring((text as NSString).substring(with: typed)))
     let people = (feed?.people ?? []).filter { FeedMention.matches($0, typed: wanted) }
     let first = people.filter { $0.handle.lowercased().hasPrefix(wanted) }
     let rest = people.filter { !$0.handle.lowercased().hasPrefix(wanted) }
     return first + rest
   }
 
-  public func mention(_ person: ServerFeedPerson, before caret: String.Index?) -> String.Index {
-    guard let typed = typedMention(before: caret) else { return text.endIndex }
+  public func completion(for person: ServerFeedPerson, before caret: Int?) -> FeedMentionCompletion? {
+    guard let typed = typedMention(before: caret) else { return nil }
 
-    let mention = "@\(person.handle) "
-    let start = text.distance(from: text.startIndex, to: typed.lowerBound)
-    text.replaceSubrange(typed, with: mention)
     chosen[person.handle.lowercased()] = person
-    return text.index(text.startIndex, offsetBy: start + mention.count)
+    return FeedMentionCompletion(range: typed, text: "@\(person.handle) ")
   }
 
   @discardableResult
@@ -110,8 +107,8 @@ public final class FeedDraft: Identifiable {
     return feed.uploadLimitBytes(on: machineId)
   }
 
-  private func typedMention(before caret: String.Index?) -> Range<String.Index>? {
-    FeedMention.typed(in: text, before: min(caret ?? text.endIndex, text.endIndex))
+  private func typedMention(before caret: Int?) -> NSRange? {
+    FeedMention.typed(in: text, before: caret ?? .max)
   }
 
   private func request(with media: [Attachment]) -> ServerCreateFeedPostRequest {

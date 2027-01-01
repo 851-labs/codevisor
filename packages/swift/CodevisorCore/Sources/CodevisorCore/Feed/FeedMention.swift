@@ -25,8 +25,8 @@ public enum FeedMention {
     return handle.hasPrefix(typed) || words.contains { $0.hasPrefix(typed) }
   }
 
-  public static func typed(in text: String, before caret: String.Index) -> Range<String.Index>? {
-    let typed = NSRange(text.startIndex..<caret, in: text)
-    return typedPattern?.firstMatch(in: text, range: typed).flatMap { Range($0.range, in: text) }
+  static func typed(in text: String, before caret: Int) -> NSRange? {
+    let length = min(caret, (text as NSString).length)
+    return typedPattern?.firstMatch(in: text, range: NSRange(location: 0, length: length))?.range
   }
 }
