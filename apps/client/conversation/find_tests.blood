@@ -1,0 +1,63 @@
+namespace client.conversation
+
+priv fn answers(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.find.Search } {
+    if d.page.state.ask_find() is .Some(m) { d.send_msg(m) }
+    for a in move client.find.Search.take_events() { d.send_msg(.Found(move a)) }
+    d.draw_frames(2)
+}
+test "find starts near the reader, wraps in both directions and keeps the message through a prepend" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.samples.long_chat(32)))
+        d.advance_ms(1500)
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("sTeP ")
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.hits.len() == 32 && r.current is .Some(i) && i >= 29
+        for _ in 0..4 {
+            if d.page.state.search is .Open(r) && r.current == .Some(0) { break }
+            d.key(.Enter)
+        }
+        assert d.page.state.search is .Open(r) && r.current == .Some(0)
+        d.key(.Enter, ui.Mods { shift: true })
+        assert d.page.state.search is .Open(r) && r.current == .Some(31)
+        let mark = d.page.state.transcript.highlight ?? return assert false
+        let id = mark.id
+        let older = client.chats.Prompt { id: "before", text: "Step one" }
+        say(mut d, .Earlier { items: [.Prompt(older)], has_earlier: false })
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.current == .Some(32)
+        assert d.page.state.transcript.highlight is .Some(h) && h.id == id
+        d.key(.Escape)
+        assert d.page.state.search is .Closed && d.page.state.transcript.highlight is .None
+        d.type_text("Hello")
+        assert d.page.state.composer.text() == "Hello"
+    }
+}
+
+test "only visible words count and answers for a superseded query are ignored" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("guide")
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.hits.len() == 1
+        d.type_text("book")
+        if d.page.state.ask_find() is .Some(m) { d.send_msg(m) }
+        d.key(.Escape)
+        answers(mut d)
+        assert d.page.state.search is .Closed
+        say(mut d, .Whole(client.samples.sample_chat(client.samples.WITH_TABS)))
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("how the picker")
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.hits.is_empty()
+        d.send_msg(.ShowFind)
+        d.type_text("withtone")
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.hits.len() == 1
+    }
+}

@@ -145,6 +145,8 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
             .None
         }
         .Save => s.send(client.contents.Msg.save(), mut cmds)
+        .FindChat => s.send(client.contents.Msg.find_chat(), mut cmds)
+        .FindNext | .FindPrevious => s.send(client.contents.Msg.find_step(a is .FindPrevious), mut cmds)
         .ShowFind => {
             let tab = s.tabs[s.selected]
             let msg = tab.leaves[tab.focused_leaf()].content.showfind()
@@ -233,7 +235,7 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
 }
 
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs {
-    client.links.Browser
+    client.find.Search, client.links.Browser
     client.models.Models
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {

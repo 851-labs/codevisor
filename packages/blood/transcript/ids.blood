@@ -75,7 +75,7 @@ pub fn State.scroll_to_row(mut s: State, id: RowId, below: f32) {
     }
 }
 /// The number of the row with this id, while there is one.
-fn State.row_index(s: State, id: RowId) -> Option<u64> {
+pub fn State.row_index(s: State, id: RowId) -> Option<u64> {
     let i = s.rows.len()
     while i > 0 {
         i -= 1

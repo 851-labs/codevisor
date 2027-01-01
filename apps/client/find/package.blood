@@ -1,0 +1,6 @@
+/// Words: looking for words in a chat.
+Package {
+    name: "client.find"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "text" }, Dep { name: "kit", allow_ffi: true }]
+}

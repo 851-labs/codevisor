@@ -1,0 +1,17 @@
+namespace client.find.live
+
+pub struct Job { priv id: core.RequestId, priv query: client.find.Query }
+pub layer Live(line: view worker.ClientEnd<Job, client.find.Answer>): client.find.Search {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn look(move job: client.find.Query) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        line.send(Job { id, query: move job }, { j => .Failed(j.id) })
+        id
+    }
+    fn take_events() -> Vec<client.find.Answer> { line.take_events() }
+}
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.find.Answer>>) needs { worker.Wake } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while line.next() is .Some(job) { line.post(job.query.run(job.id)) }
+}

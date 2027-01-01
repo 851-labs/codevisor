@@ -19,3 +19,17 @@ pub layer Browser: client.links.Browser {
     fn take_events() -> Vec<client.links.Answer> { desk.with { mut d => std.mem.take(mut d.events) } }
 }
 priv struct Desk { count: u64 = 0, events: Vec<client.links.Answer> = [] }
+
+priv struct Searches { count: u64 = 0, events: Vec<client.find.Answer> = [] }
+pub layer Search: client.find.Search {
+    let searches: std.sync.Mutex<Searches> = std.sync.Mutex.new(Searches {})
+    fn look(move job: client.find.Query) -> core.RequestId {
+        searches.with { mut d =>
+            d.count += 1
+            let id = core.RequestId.new(d.count)
+            d.events.push(job.run(id))
+            id
+        }
+    }
+    fn take_events() -> Vec<client.find.Answer> { searches.with { mut d => std.mem.take(mut d.events) } }
+}

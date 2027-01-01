@@ -3,6 +3,7 @@
 namespace transcript
 pub struct State {
     pub rows: Vec<Row> = []
+    pub highlight: Option<Highlight> = .None
     /// Space the window's bars cover.
     pub top: f32 = 0.0
     pub bottom: f32 = 0.0

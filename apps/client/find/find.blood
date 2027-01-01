@@ -1,0 +1,38 @@
+namespace client.find
+
+pub service Search {
+    fn look(move job: Query) -> core.RequestId
+    fn take_events() -> Vec<Answer>
+}
+
+pub enum Source { Prompt(str), Reply(str) }
+pub struct Entry { pub row: u64, pub source: Source }
+pub struct Query { pub needle: str, pub entries: Vec<Entry> }
+@derive(Copy, Eq, Show) pub struct Hit {
+    pub row: u64, pub ordinal: u64, pub lo: u32, pub hi: u32
+}
+pub enum Answer { Found(core.RequestId, Vec<Hit>), Failed(core.RequestId) }
+pub fn Answer.id(a: Answer) -> core.RequestId { match a { .Found(id, _) | .Failed(id) => id } }
+
+/// Byte positions are in the visible document, including fenced code but excluding Markdown destinations.
+pub fn Query.run(q: Query, id: core.RequestId) -> Answer {
+    let hits: Vec<Hit> = []
+    let query = text.Query { text: q.needle.clone() }
+    for entry in q.entries {
+        let value = match entry.source {
+            .Prompt(p) => p.clone()
+            .Reply(md) => {
+                let assets = kit.markdown.Assets { workspace_files: true }
+                let doc = kit.markdown.Doc.from_markdown_with_assets(md, assets)
+                doc.show_images(assets)
+                doc.text.clone()
+            }
+        }
+        let matches = text.Buffer.of(value).find(query, 0, value.len())
+        for i in 0..matches.len() {
+            let m = matches[i]
+            hits.push(Hit { row: entry.row, ordinal: i, lo: m.lo.to_u32(), hi: m.hi.to_u32() })
+        }
+    }
+    .Found(id, move hits)
+}
