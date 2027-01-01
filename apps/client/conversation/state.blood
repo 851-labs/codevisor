@@ -94,6 +94,7 @@ pub enum Msg {
 }
 @derive(Eq, Show) pub enum Out {
     ResetTab, OpenFile(str), Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
+    PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
     Progress(client.workspaces.ChatId, ProgressPanel)
 }

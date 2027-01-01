@@ -86,6 +86,7 @@ priv fn plugin_body(
         .Installed => installed(p, machine, k.machines)
         .Server(id) | .Chrome(id, _) => {
             for s in p.servers { if s.id == id { return server_page(p, s, machine, k) } }
+            if p.task is .Queued(.Status(_)) | .Waiting(_, .Status(_)) { return page_of([]) }
             page_of([plug_section("Plugin no longer installed", [])])
         }
         .Catalog(query, items) => catalog(p, query, items)
@@ -168,7 +169,7 @@ priv fn server_page(
     }
     let sections: Vec<client.settings.rows.Section<Msg>> = []
     if !group.rows.is_empty() || !group.buttons.is_empty() { sections.push(move group) }
-    if p.screen is .Accounts(_, items, hooks) { sections.push(account_rows(id, items, hooks)) }
+    if p.screen is .Accounts(_, items, hooks) { sections.push(account_rows(id, s.enabled, items, hooks)) }
     sections.push(move available)
     if s.kind is .ComputerUse {
         let rows: Vec<client.settings.rows.Row<Msg>> = []

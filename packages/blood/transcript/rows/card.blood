@@ -2,7 +2,8 @@
 namespace transcript
 
 @derive(Copy, Eq) pub enum Recovery { Retry, Account }
-@derive(Copy, Eq) pub enum CardStyle { Standard, SignIn, Failure(Recovery) }
+@derive(Copy, Eq) pub enum InlineAction { Connect, Connected, Unavailable }
+@derive(Copy, Eq) pub enum CardStyle { Standard, Inline(InlineAction), SignIn, Failure(Recovery) }
 
 @derive(Eq) pub struct Card {
     pub style: CardStyle = .Standard
@@ -43,6 +44,10 @@ priv fn Card.button_layout<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Met
 }
 
 fn Card.height<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
+    if c.style is .Inline(_) {
+        let lines = c.notice_text(mut v, inline_text_width(w), m.font(.Callout)).lines.len()
+        return 24.0 + std.num.max(40.0, 18.0 + lines.to_f32() * 16.0)
+    }
     if c.style is .SignIn {
         let lines = c.notice_text(mut v, c.rail_width(w), m.font(.Caption)).lines.len()
         return 24.0 + std.num.max(24.0, lines.to_f32() * 16.0)
@@ -83,6 +88,7 @@ priv fn Card.draw_notice(c: Card, mut v: ui.View<Msg>, g: DrawContext, w: f32) {
 }
 
 fn draw_card(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
+    if c.style is .Inline(action) { draw_inline(mut v, g, r, c, action); return }
     if c.style is .SignIn { draw_sign_in(mut v, g, r, c); return }
     if c.style is .Failure(action) { draw_failure(mut v, g, r, c, action); return }
     let w = g.plan.page_size.column
@@ -269,5 +275,45 @@ priv fn draw_sign_in(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card
     }
     v.end(move all)
     kit.Glyph { symbol: c.symbol, color: g.p.red }.draw(mut v, "icon", 12.0, 16.0)
+    v.end(move at)
+}
+
+/// The icon, the two gaps, the action and the outer padding share the space with the summary.
+priv const INLINE_ACTION: f32 = 88.0
+priv fn inline_text_width(column: f32) -> f32 {
+    std.num.max(1.0, std.num.min(column, 520.0) - 24.0 - 40.0 - 12.0 - 8.0 - INLINE_ACTION)
+}
+priv fn draw_inline(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card, action: InlineAction) {
+    let w = std.num.min(g.plan.page_size.column, 520.0)
+    let h = r.shown.h - r.shown.gap_above
+    let at = kit.open_place_at(mut v, "card", r.x, r.y)
+    let all = v.open_row("all", ui.Box {
+        w: .Fixed(w), h: .Fixed(h), gap: 8.0, align: .Center
+        pad: ui.Insets { top: 12.0, left: 64.0, right: 12.0, bottom: 12.0 }
+        style: v.style(ui.Style { bg: .Some(g.p.ink(0.031)), radius: g.p.metrics.radii.group })
+    })
+    let width = inline_text_width(w)
+    let font = g.p.font(.Callout)
+    v.col("words", ui.Box { w: .Fixed(width), h: .Hug, gap: 2.0 }) { mut v =>
+        let bold = g.p.font_with_face(.Callout, ui.FACE_SEMIBOLD)
+        card_line(mut v, g, "title", c.title, width, CardLineStyle { font: bold, ink: g.p.label })
+        let text = v.style(ui.Style { font, color: .Some(g.p.secondary) })
+        v.text_box("summary", c.detail, .Fixed(width), .Hug, text)
+    }
+    v.row("buttons", ui.Box { w: .Fixed(INLINE_ACTION), h: .Hug, justify: .End }) { mut v =>
+        match action {
+            .Connect => {
+                let b = kit.Button { state: kit.ControlState { is_enabled: c.can_accept } }
+                kit.button(mut v, "accept", c.accept_title, b, g.p, .RunRowAction { row: r.row.id, key: "accept" })
+            }
+            .Connected | .Unavailable => {
+                let status = if action is .Connected { "✓ Connected" } else { "Unavailable" }
+                v.text("status", status, v.style(ui.Style { font, color: .Some(g.p.secondary) }))
+            }
+        }
+    }
+    v.end(move all)
+    let glyph = kit.Glyph { symbol: c.symbol, side: 40.0, size: 26.0, color: g.p.secondary }
+    glyph.draw(mut v, "icon", 12.0, (h - 40.0) / 2.0)
     v.end(move at)
 }
