@@ -59,7 +59,7 @@ priv fn server(id: str, title: str, kind: api.McpServerKind) -> api.McpServer {
     item
 }
 priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry {
-    api.PluginCatalogEntry {
+    let entry = api.PluginCatalogEntry {
         id: id.clone(), name: title.clone(), description: detail.clone(), publisher: "Example", version: "1.0"
         accounts: .Some(api.PluginAccountSpec { label: "Workspace"
             guide: if id == "library" { .None } else { .Some(api.PluginAccountGuide {
@@ -77,6 +77,19 @@ priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry
             ingress: if id == "library" { [api.PluginIngress { name: "published" }] } else { [] }
         }
     }
+    if id == "plans" {
+        entry.accounts = .Some(api.PluginAccountSpec {
+            label: "Team", oauth: .Some(api.PluginOAuthSpec {
+                provider: "Roadmap", authorize_url: "https://example.invalid/authorize"
+                token_url: "https://example.invalid/token", scopes: [], client: .Byo
+            })
+            fields: [
+                api.ConfigField { key: "team", type_: .String, label: "Team", required: true }
+                api.ConfigField { key: "token", type_: .Secret, label: "Client secret", required: true }
+            ]
+        })
+    }
+    entry
 }
 priv struct PluginQueue {
     chrome: client.workspaces.Chrome = .Install(.Store)

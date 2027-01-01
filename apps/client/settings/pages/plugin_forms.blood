@@ -346,3 +346,9 @@ fn Hooks.rows(hooks: Hooks, account: str, mut group: client.settings.rows.Sectio
         }
     }
 }
+
+/// An already connected account can still be returned before the browser finishes.
+fn Resume.changed(resume: Resume, current: api.PluginAccount) -> bool {
+    if resume is .Form(d) && d.mode is .Existing(previous) { return previous != current }
+    true
+}
