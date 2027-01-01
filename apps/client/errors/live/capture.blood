@@ -4,6 +4,7 @@ pub extern service Native {
     fn start(path: [u8], build: u64) -> i32 = "cv_report_start"
     fn stop() = "cv_report_stop"
     fn busy(active: i32) = "cv_report_busy"
+    fn flags(value: u8) = "cv_report_flags"
     fn note(code: u8) = "cv_report_note"
     fn write_failure(mut out: [u8]) -> u64 = "cv_report_write_failure"
     fn report(code: u8) = "cv_report_fault"

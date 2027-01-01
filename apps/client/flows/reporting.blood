@@ -99,6 +99,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
     if allow {
         if errors.live.Native.start(std.bytes.of_str(path), t.build.number) == 1 {
             a.recorder = .Recording(.Quiet)
+            errors.live.Native.flags(a.window.report_flags())
             errors.Reports.note(.Start)
         } else { a.recorder = .Unavailable }
     }

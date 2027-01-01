@@ -277,4 +277,16 @@ fn State.machines_to_ask_again(
     }
 }
 
+/// Stable bit order in pending crash records. Never pass through a preference key.
+pub fn State.report_flags(s: State) -> u8 {
+    let choices: [client.preferences.Setting; 6] = [
+        .ConnectedAgents, .DeveloperMode, .Feed, .IosDistribution, .SentryEvents, .Voice
+    ]
+    let mask = 0u8
+    for i in 0..6 {
+        if s.chosen.preferences.is_on(choices[i]) { mask = mask | (1u8 << i.to_u8()) }
+    }
+    mask
+}
+
 pub fn State.may_report(s: State) -> bool { s.chosen.preferences.may_report() }

@@ -2,6 +2,7 @@ namespace client.errors.live
 
 /// The values in a pending file are untrusted. Only numbers and closed vocabularies survive decoding.
 @derive(std.Json) struct Record {
+    flags: u8 = 0
     kind: u8
     steps: Vec<u8>
     frames: Vec<u32>
@@ -57,6 +58,12 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     if b.system != "Linux" && b.system != "Windows" && b.system != "macOS" { return .None }
     if !["AMD", "Intel", "NVIDIA", "Apple", "Software", "Unknown"].any({ name => name == b.graphics }) { return .None }
     if r.steps.len() > 8 || r.frames.len() > 64 { return .None }
+    if r.flags > 63 { return .None }
+    let names: [str; 6] = ["connectedAgents", "developerMode", "feed", "iosDistribution", "sentryIntegrationPlugin", "voice"]
+    let enabled: Vec<str> = []
+    for i in 0..6 {
+        if (r.flags & (1u8 << i.to_u8())) != 0 { enabled.push(names[i].clone()) }
+    }
     let kind = fault_name(r.kind)?
     let crumbs: Vec<str> = []
     for step in r.steps {
@@ -74,7 +81,10 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     let head = "{\"event_id\":\"$id\"}\n{\"type\":\"event\"}\n"
     let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"development\","
     event.push("\"release\":\"codevisor-client@${b.version}\",\"dist\":\"${b.number}\",")
-    event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"${b.channel}\"},")
+    event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"${b.channel}\",")
+    event.push("\"feature_flags\":\"${std.text.join(enabled, ",")}\"")
+    for flag in enabled { event.push(",\"flag_$flag\":\"true\"") }
+    event.push("},")
     event.push("\"contexts\":{\"os\":{\"name\":\"${b.system}\",\"version\":\"${b.revision}\"},")
     event.push("\"gpu\":{\"name\":\"${b.graphics}\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
     event.push("\"exception\":{\"values\":[{\"type\":\"$kind\",\"stacktrace\":{\"frames\":[${std.text.join(frames, ",")}]}}]}}")

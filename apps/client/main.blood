@@ -241,8 +241,12 @@ priv fn App.run_turn(
         if a.recorder is .Waiting && m is .Learned(.Preference(.Loaded(_))) | .Launch(.Problem(_)) {
             a.recorder = .Ready
         }
+        let preference = m is .Learned(.Preference(_))
         if m.has_echo() { a.window.tools.response() }
         a.send(mut w, move m)
+        if preference && a.recorder is .Recording(_) && a.window.may_report() {
+            errors.live.Native.flags(a.window.report_flags())
+        }
     }
     a.direct_window(mut w, sh.host_handle(), sh.panel_has_key_focus())
     a.preview_turn(mut sh, mut w)

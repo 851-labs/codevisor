@@ -31,6 +31,7 @@ static int image(struct dl_phdr_info *info, size_t size, void *arg) {
 }
 static _Atomic int pending = -1;
 static _Atomic uint64_t steps;
+static _Atomic uint8_t flags;
 static uint64_t build;
 #include "record.h"
 #include "traps.h"
@@ -56,7 +57,7 @@ static size_t trace(char record[1024], int kind, void *opaque) {
         fp = pair[0];
         pc = pair[1] - 1;
     }
-    return encode(record, kind, build, atomic_load(&steps), frames, count);
+    return encode(record, kind, build, atomic_load(&steps), atomic_load(&flags), frames, count);
 }
 uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
     ucontext_t context;
@@ -126,10 +127,14 @@ void cv_report_busy(int active) {
     timer_settime(timer, TIMER_ABSTIME, &when, NULL);
 }
 
+void cv_report_flags(uint8_t value) {
+    atomic_store(&flags, value);
+    if (shared_context) atomic_store(&shared_context->flags, value);
+}
 void cv_report_note(uint8_t step) {
     if (atomic_load(&pending) >= 0 && step >= 1 && step <= 36)
         atomic_store(&steps, (atomic_load(&steps) << 8) | step);
-    if (shared_steps) atomic_store(shared_steps, atomic_load(&steps));
+    if (shared_context) atomic_store(&shared_context->steps, atomic_load(&steps));
 }
 void cv_report_stop(void) {
     if (alarm_signal) {
@@ -149,6 +154,7 @@ void cv_report_stop(void) {
     }
     end_observer();
     atomic_store(&steps, 0);
+    cv_report_flags(0);
 }
 int cv_report_start(const unsigned char *path, size_t length, uint64_t number) {
     if (installed || !number || !length || length >= sizeof file || memchr(path, 0, length)) return 0;

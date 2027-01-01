@@ -68,7 +68,7 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
             b = example()
             b.graphics = secret.clone()
             assert envelope(sample(), b, lookup) is .None
-            for field in ["3", "[1,2,3]", "[2,1]", "456"] {
+            for field in ["3", "[1,2,3]", "[2,1]", "456", "0"] {
                 let text = std.json.encode(sample()).replace(field, std.json.encode(secret))
                 assert (try std.json.decode<Record>(text)) is .Err(_)
             }
@@ -88,11 +88,13 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
         defer discard(path)
         assert Native.start(std.bytes.of_str(path), 456) == 1
         client.errors.Reports.note(.Start)
+        Native.flags(36)
         for _ in 0..8 { client.errors.Reports.note(.OpenChat) }
         client.errors.Reports.report(.RenderFailed)
         Native.stop()
         let record = std.json.decode<Record>(std.sys.Fs.read_text(path)?)?
         assert record.kind == 2 && record.build == 456
+        assert record.flags == 36
         assert record.steps == [3, 3, 3, 3, 3, 3, 3, 3]
         assert !record.frames.is_empty()
         disable(path)
@@ -172,5 +174,29 @@ test "the reporter hides its own calls and compiler hashes" {
         Native.stop()
         assert std.json.decode<Record>(std.sys.Fs.read_text(path)?)?.kind == 4
         assert write_failure() is .None
+    }
+}
+
+@tag("live") test "only six known flags survive restart in Swift order" {
+    provide { std.sys.Host } {
+        let names: [str; 6] = [
+            "connectedAgents", "developerMode", "feed", "iosDistribution", "sentryIntegrationPlugin", "voice"
+        ]
+        let r = sample()
+        for mask in 0..64 {
+            r.flags = mask.to_u8()
+            let .Some(raw) = envelope(r, example(), lookup) else { assert false; return }
+            let enabled: Vec<str> = []
+            for i in 0..6 {
+                let on = (mask & (1u64 << i)) != 0
+                let name = names[i]
+                assert raw.contains("\"flag_$name\":\"true\"") == on
+                if on { enabled.push(name.clone()) }
+            }
+            let joined = std.text.join(enabled, ",")
+            assert raw.contains("\"feature_flags\":\"$joined\"")
+        }
+        r.flags = 64
+        assert envelope(r, example(), lookup) is .None
     }
 }

@@ -11,13 +11,15 @@ static void decimal(char **out, uint64_t n) {
 static void put(char **out, const char *literal) {
     while (*literal) *(*out)++ = *literal++;
 }
-static size_t encode(char record[1024], unsigned kind, uint64_t build, uint64_t trail,
+static size_t encode(char record[1024], unsigned kind, uint64_t build, uint64_t trail, unsigned flags,
                      const uint32_t *frames, unsigned length) {
     char *p = record;
     put(&p, "{\"kind\":");
     decimal(&p, kind);
     put(&p, ",\"build\":");
     decimal(&p, build);
+    put(&p, ",\"flags\":");
+    decimal(&p, flags);
     put(&p, ",\"steps\":[");
     int count = 0;
     for (int shift = 56; shift >= 0; shift -= 8) {
