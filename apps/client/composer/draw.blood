@@ -62,6 +62,11 @@ pub fn State.draw(
     if s.editor.focused && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
+    if s.suggestions is .Open(_, rows, _) {
+        let card = v.scope_id().child("glass")
+        if s.command_card != card { v.tell_first(.Suggest(.Anchor(card))) }
+        command_keys(!rows.is_empty(), mut v)
+    }
     let glass = p.glass(p.clamped_radius(RADIUS))
     if v.drop_over(v.scope_id().child("glass")) { glass.tint = .Some(p.accent.scale_alpha(0.16)) }
     v.glass_box("glass", glass, ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
@@ -122,7 +127,9 @@ pub fn State.draw(
                     side: SIDE, role: .Ghost, opens_menu: true, symbol_size: 14.0, symbol_weight: ui.SYMBOL_MEDIUM
                 }
                 kit.place(mut v, "attach", ui.Rect.new(PAD, y, SIDE, SIDE)) { mut v =>
-                    kit.icon_button(mut v, "add", "Attach", client.icons.Icon.Add.symbol(), attach, p, .File(.Open))
+                    let ink = p
+                    if !p.has_increased_contrast { ink.secondary = p.secondary.scale_alpha(0.8) }
+                    kit.icon_button(mut v, "add", "Attach", client.icons.Icon.Add.symbol(), attach, ink, .File(.Open))
                 }
                 room = std.num.max(0.0, room - SIDE - 4.0)
                 left += SIDE + 4.0
@@ -226,5 +233,6 @@ priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: 
 }
 
 pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    s.draw_commands(p, mut v)
     kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
 }

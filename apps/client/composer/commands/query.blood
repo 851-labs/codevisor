@@ -42,7 +42,7 @@ enum Fork { Idle, Pending, Waiting(core.RequestId), Failed(str) }
     Configure(client.models.OptionId, str)
     Persistent(ModelKey, client.models.OptionId, str, str)
 }
-struct Suggestion { title: str, detail: str, action: Action }
+struct Suggestion { title: str, detail: str, action: Action, source: Option<api.SessionSkillSource> = .None }
 enum Suggestions { Closed, Dismissed(Token), Open(Token, Vec<Suggestion>, u64) }
 enum Skills {
     Unknown
@@ -50,7 +50,7 @@ enum Skills {
     Loaded(Vec<api.ComposerSkill>)
     Failed(str)
 }
-pub enum SuggestionMsg { Up, Down, Accept, Select(u64, str), Dismiss }
+pub enum SuggestionMsg { Up, Down, Accept, Select(u64, str), Dismiss, Anchor(ui.Id), List(ui.Id) }
 
 fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Suggestion> {
     let found: Vec<Suggestion> = []
@@ -61,7 +61,7 @@ fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Sugg
                 let other = option.choices.find({ choice => choice.value != "persistent" }) ?? continue
                 let turn_on = option.current != "persistent"
                 found.push(Suggestion {
-                    title: "/persistent", detail: if turn_on { "Enable persistent effort" } else { "Restore effort" }
+                    title: "/persistent", detail: if turn_on { "Turn on Persistent mode" } else { "Turn off Persistent mode" }
                     action: .Persistent(model_key(h), .Config(key.clone()), option.current.clone(), other.value.clone())
                 })
             }
@@ -88,14 +88,15 @@ fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Sugg
         for skill in native.skills {
             let name = std.text.lower(skill.name)
             let _ = names.insert(name.clone())
-            t.add_skill(name, skill.invocation, skill.description, mut found, mut prefixes, mut rest)
+            t.add_skill(name, skill.invocation, skill.description, skill.source, mut found, mut prefixes, mut rest)
         }
     }
     if skills is .Loaded(all) {
         for skill in all {
             let name = std.text.lower(skill.name)
             if names.contains(name) { continue }
-            t.add_skill(name, "$prefix${skill.name}", skill.description, mut found, mut prefixes, mut rest)
+            t.add_skill(name, "$prefix${skill.name}", skill.description, .Some(.Codevisor),
+                mut found, mut prefixes, mut rest)
         }
     }
     found.append_move(move prefixes)
@@ -103,11 +104,13 @@ fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Sugg
     move found
 }
 priv fn Token.add_skill(
-    t: Token, name: str, title: str, description: Option<str>
+    t: Token, name: str, title: str, description: Option<str>, source: Option<api.SessionSkillSource>
     mut exact: Vec<Suggestion>, mut prefixes: Vec<Suggestion>, mut rest: Vec<Suggestion>
 ) {
     if !name.contains(t.query) { return }
-    let row = Suggestion { title: title.clone(), detail: (description ?? "").clone(), action: .Insert("$title ") }
+    let row = Suggestion {
+        title: title.clone(), detail: (description ?? "").clone(), source: source.clone(), action: .Insert("$title ")
+    }
     if name == t.query { exact.push(move row) }
     else if name.starts_with(t.query) { prefixes.push(move row) }
     else { rest.push(move row) }

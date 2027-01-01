@@ -11,6 +11,8 @@ pub struct State {
     priv purpose: Purpose = .Message
     priv goal: GoalState = .Known(.None)
     priv suggestions: Suggestions = .Closed
+    priv command_card: ui.Id = ui.Id.none()
+    priv command_list: ui.Id = ui.Id.none()
     priv previous_effort: Map<ModelKey, str> = Map.new()
     priv skills: Skills = .Unknown
     priv fork: Fork = .Idle

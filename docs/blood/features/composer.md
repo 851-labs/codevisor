@@ -36,7 +36,7 @@ Swift’s client SQLite `composer-drafts` and `composer-pane-drafts` retain text
 
 GET `/v1/composer-skills`, file upload `/v1/files?name=…`, GET `/v1/files/{id}` including preview. Session `/v1/sessions/{id}/config`, `/mode`, `/goal`, `/fork`, `/context` and `/usage-limits`. Refresh on `session.updated`, `harness.lifecycle.updated`, `harness.auth.updated` and `session.updateGate.updated`. Delivery belongs to sessions.
 
-The highlighted row says whether Return runs an action or inserts a skill. Escape leaves the word in place. A skills refresh preserves the highlighted action when it moves, and releasing a click over a different result leaves the draft unchanged.
+The command list floats eight points above the card so opening it leaves the caret in place. The selected row is blue. Each skill names its source on the right. Accessible help says whether Return runs an action or inserts a skill. Escape leaves the word in place. A skills refresh preserves the highlighted action when it moves, and releasing a click over a different result leaves the draft unchanged.
 
 **Linux composer** The plus button opens file and photo choices. Model search opens above the editor so the results stay on screen near the bottom of a small window. Return and Escape put the caret back where the search started. Quoted sources have their own buttons above the typing area so a long quotation cannot push the caret out of view. A single quotation mark holds each position in the text and follows undo, redo and deletion. Copying that selection includes the original source and words.
 

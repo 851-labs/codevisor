@@ -147,3 +147,19 @@ test "the release of a click after a row changed cannot insert the replacement" 
     let _ = s.suggest(.Select(0, "/review"), .Ready, mut c)
     assert s.text() == "/re" && s.suggestions is .Open(_, _, _)
 }
+
+test "the slash list starts with goal before compact and names the source of a skill" {
+    let h = example("test")
+    h.goals = .Supported
+    h.skills = .Some(api.SessionSkills { invocation_prefix: "/", commands: .Some(["compact"]), skills: [] })
+    let s = State.new()
+    s.picker = .Ready(move h)
+    s.goal = .Known(.None)
+    s.skills = .Loaded([api.ComposerSkill { name: "test", builtin: false }])
+    s.sent()
+    s.editor.focused = true
+    s.editor.reset("/")
+    s.find_suggestions()
+    assert s.suggestions is .Open(_, rows, 0) && rows.len() == 3 && rows[0].title == "/goal"
+        && rows[0].origin().is_empty() && rows[1].title == "/compact" && rows[2].origin() == "Codevisor"
+}
