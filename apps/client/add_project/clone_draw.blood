@@ -18,6 +18,10 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                     return
                 }
                 note(mut v, "Remote · ${host(r.url) ?? "Unsupported host"}", p)
+                if host(r.url) is .None {
+                    note(mut v, "Set an HTTPS or SSH remote on the source machine, then retry setup.", p)
+                    return
+                }
             } else {
                 r.url_field(w, p, mut v)
                 let name = kit.TextField { w, prompt: "Folder name (optional)" }
@@ -46,6 +50,11 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 let percent = if current.percent is .Some(n) { " $n%" } else { "" }
                 note(mut v, "Cloning · ${current.stage.text()}$percent", p)
             } else { note(mut v, "Cloning repository…", p) }
+        }
+        .Interrupted(_, _) => {
+            note(mut v, "The clone may still be running. Reconnect to check its progress.", p)
+            v.key(.Enter, ui.Mods {}, .Git(.Start))
+            primary(mut v, "Check Progress", true, p, .Git(.Start))
         }
         .Failed(_, reason) => {
             note(mut v, reason, p)

@@ -2,6 +2,7 @@ namespace client.add_project
 
 pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let (title, desired): (str, f32) = match s {
+        .Background(_, _) | .Finished(_) => { s.badge(p, mut v); return }
         .Closed => return
         .Open(_, .Git(_)) => ("Clone Repository", 460.0)
         .Open(_, .Browse(_, _) | .Enter(_, _)) => ("Choose Folder", 760.0)
@@ -34,7 +35,7 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
         v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
         v.describe_heading(1)
         match s {
-            .Closed => return
+            .Closed | .Background(_, _) | .Finished(_) => return
             .Choosing => {
                 note(mut v, "Choose a machine", p)
                 for m in known.machines {
@@ -46,7 +47,7 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
                 }
             }
             .Open(id, page) => {
-                if known.machine(id) is .Some(m) {
+                if !s.cloning() && known.machine(id) is .Some(m) {
                     kit.button(mut v, "change", m.name, kit.Button { role: .Ghost }, p, .Open)
                 }
                 page.draw(width, p, mut v)
@@ -55,7 +56,8 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
         let escape: Msg = if s is .Open(_, .Enter(_, _)) { .Back }
             else if s is .Open(_, .Browse(_, _)) { .Recent } else { .Cancel }
         v.key(.Escape, ui.Mods {}, escape)
-        kit.button(mut v, "cancel", "Cancel", kit.Button { role: .Ghost }, p, .Cancel)
+        let label = if s.cloning() { "Continue in Background" } else { "Cancel" }
+        kit.button(mut v, "cancel", label, kit.Button { role: .Ghost }, p, .Cancel)
     }
 }
 fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
@@ -66,7 +68,7 @@ fn primary(mut v: ui.View<Msg>, title: str, enabled: bool, p: kit.Palette, move 
     kit.button(mut v, "primary", title, look, p, move msg)
 }
 priv fn panel(mut v: ui.View<Msg>, s: kit.ComboPanelState, menu: kit.ComboMenu, w: f32, p: kit.Palette) {
-    let field = v.scope_id().child("folders").child("menu").child("head").child("field")
+    let field = v.scope_id().child("folders").child("on").child("menu").child("head").child("field")
     if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
     let look = kit.ComboPanel { prompt: "Search folders", max_w: w }
     kit.combo_panel(mut v, "folders", s, menu, look, ui.Size { w, h: 216.0 }, p) { move m => .Pick(move m) }

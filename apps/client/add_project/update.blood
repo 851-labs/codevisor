@@ -1,10 +1,33 @@
 namespace client.add_project
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added> {
+    if s is .Finished(added) {
+        if m is .Resume {
+            let result = added.clone()
+            s = .Closed
+            return .Some(result)
+        }
+        if m is .Cancel { s = .Closed }
+        return .None
+    }
+    if s is .Background(_, _) {
+        if !(m is .Event(_) | .Asked(_) | .Git(_) | .Resume) { return .None }
+        if move std.mem.replace(mut s, .Closed) is .Background(machine, clone) {
+            s = .Open(move machine, .Git(move clone))
+            if m is .Resume { return .None }
+            if move s.foreground(move m, mut c) is .Some(done) { s = .Finished(move done) }
+            else { s.hide() }
+        }
+        return .None
+    }
+    s.foreground(move m, mut c)
+}
+
+priv fn State.foreground(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added> {
     if m is .Focus(id) { c.focus(id); return .None }
     if m is .Open { s = .Choosing; return .None }
     if m is .Host(host) { s = .Open(host.clone(), .Queued(.Recent)); return .None }
-    if m is .Cancel { s = .Closed; return .None }
+    if m is .Cancel { s.dismiss(); return .None }
     if m is .Event(e) {
         if s is .Open(machine, .Git(.Authorizing(r, login))) && login.poll is .Checking(id)
             && e.id == id && e.answer is .Git(answer) {
@@ -17,7 +40,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added>
             s = .Open(machine.clone(), .Git(move next))
             return .None
         }
-        if s is .Open(machine, .Git(.Waiting(r, _, id))) && e.id == id && e.answer is .Git(answer) {
+        if s is .Open(machine, .Git(.Waiting(r, task, id))) && e.id == id && e.answer is .Git(answer) {
+            if interrupted(task, answer) is .Some(job) {
+                s = .Open(machine.clone(), .Git(.Interrupted(r.clone(), job.clone())))
+                return .None
+            }
             if answer is .Clone(.Ok(.Done(p))) {
                 let result = Added { machine: machine.clone(), project: p.clone() }
                 s = .Closed
@@ -88,7 +115,12 @@ priv fn next_page(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
         (_, .Recent) | (.Selected(_), .Back) => .Queued(.Recent)
         (_, .Browse) => .Queued(.List("~", false))
         (.Recent(menu, panel), .Pick(m)) => {
-            if panel.on(move m, menu, mut c) is .Some(choice) { menu.selected = choice.id.clone() }
+            let keyboard = m is .Choose
+            if m is .Query { .. } { menu.selected = "" }
+            if panel.on(move m, menu, mut c) is .Some(choice) {
+                if keyboard { return .Selected(choice.id.clone()) }
+                menu.selected = choice.id.clone()
+            }
             .Recent(move menu, move panel)
         }
         (.Recent(menu, panel), .Submit) => {

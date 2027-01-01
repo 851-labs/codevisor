@@ -7,8 +7,10 @@ enum Source {
 }
 pub fn State.setup(mut s: State, move target: client.workspaces.MachineId,
     move from: client.workspaces.MachineId, move p: api.Project) {
+    if s is .Background(_, _) { s.show(); return }
     let read = client.projects.Git.Source(p.id.clone())
-    let repo = Repository { url: p.repo_url.clone() ?? "", name: p.name.clone(), source: .Inspect(move from, move p) }
+    let url = if p.repo_url is .Some(u) && host(u) is .Some(_) { u.clone() } else { "" }
+    let repo = Repository { url, name: p.name.clone(), source: .Inspect(move from, move p) }
     s = .Open(move target, .Git(.Queued(move repo, read)))
 }
 fn Repository.host_for(r: Repository, target: client.workspaces.MachineId, request: client.projects.Git)
@@ -22,6 +24,7 @@ fn Repository.review(r: Repository, source: api.ProjectSetupSource) -> Clone {
     let .Inspect(machine, p) = r.source else { return .Editing(r.clone()) }
     let repo = r.clone()
     repo.source = .Copy(machine.clone(), p.clone(), source.clone(), [])
+    if source.env_files.is_empty() && p.repo_url is .Some(_) && host(repo.url) is .Some(_) { return repo.begin() }
     .Editing(move repo)
 }
 fn Repository.toggle(r: Repository, path: str) -> Clone {

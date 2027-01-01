@@ -1,0 +1,37 @@
+namespace client.add_project
+
+/// Git's output can include credentials. Use only its category in the message.
+fn clone_problem(why: api.Failure) -> str {
+    let error = std.text.lower(why.message())
+    if error.contains("disk full") || error.contains("no space") || error.contains("disk space") {
+        return "Free up disk space on the destination machine, then try again."
+    }
+    if error.contains("exists") || error.contains("not empty") {
+        return "The target already exists. Choose the existing folder or change the folder name."
+    }
+    if error.contains("already being cloned") {
+        return "A clone is already running. Wait for it to finish, then choose the existing folder."
+    }
+    if error.contains("permission denied") || error.contains("authentication") {
+        return "Check Git access and write permission for the destination folder, then try again."
+    }
+    if why is .Interrupted { .. } | .Unreadable { .. } {
+        return "Check the destination for a completed clone before trying again."
+    }
+    "Couldn’t clone the repository. Check the URL and your access to it."
+}
+
+fn access_problem(code: Option<api.ProjectSetupErrorCode>) -> str {
+    if code is .Some(.DiskFull) { return "Free up disk space on the destination machine, then try again." }
+    if code is .Some(.AlreadyExists) { return "Choose the existing folder or change the folder name." }
+    if code is .Some(.InvalidUrl) { return "Edit the repository URL. Use an HTTPS or SSH link." }
+    if code is .Some(.Network) { return "Check the destination machine’s network connection, then try again." }
+    "Couldn’t access the repository. Check the URL and the machine’s connection."
+}
+
+fn interrupted(task: client.projects.Git, answer: client.projects.GitAnswer) -> Option<str> {
+    let .Check(job) = task else { return .None }
+    let .Clone(.Err(why)) = answer else { return .None }
+    if why is .Refused { .. } { return .None }
+    .Some(job.clone())
+}
