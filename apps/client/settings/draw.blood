@@ -81,7 +81,7 @@ priv fn State.draw_list(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View
     let at = ui.Rect.new(0.0, SEARCH_SHIFT * open, w, h - SEARCH_SHIFT * wanted)
     kit.place(mut v, "pages", at) { mut v =>
         v.scope("rows", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
-            s.list.draw(p.on_pane(), mut v, at.w, at.h)
+            s.list.draw(p.on_quiet_pane(), mut v, at.w, at.h)
         }
     }
     if s.search is .Found { matches, .. } && matches.is_empty() {

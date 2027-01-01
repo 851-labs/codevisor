@@ -236,7 +236,11 @@ priv fn draw_lead<Msg>(lead: FormLead, p: Palette, mut v: ui.View<Msg>) {
         .QuietLogo(symbol) => draw_lead_symbol(symbol, FORM_QUIET_LOGO_SIZE, p.secondary, p, mut v)
         .Mark(symbol) => v.stack(
             "symbol", ui.Box { w: .Fixed(FORM_MARK_SLOT), h: .Fixed(p.line_height(.Body)) }
-        ) { mut v => draw_symbol(mut v, "image", symbol, FORM_MARK_SLOT / 2.0, FORM_MARK_SIZE, 0, p.label) }
+        ) { mut v =>
+            // An empty circle is only a place to choose.
+            let ink = if symbol is .Circle { p.secondary } else { p.label }
+            draw_symbol(mut v, "image", symbol, FORM_MARK_SLOT / 2.0, FORM_MARK_SIZE, 0, ink)
+        }
         .Tile(symbol) => {
             let side = ui.Sizing.Fixed(FORM_TILE_SIDE)
             let look = ui.Style { radius: 6.0, bg: .Some(p.ink(FORM_TILE_ALPHA)) }
