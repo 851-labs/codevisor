@@ -2,7 +2,7 @@ namespace client.sidebar
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
     Animate, Pause, Frame, Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
-    ForgetArchived(client.workspaces.WorkspaceId)
+    RetryWrite(core.RequestId), ForgetArchived(client.workspaces.WorkspaceId)
     StartIn(str), Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
@@ -40,6 +40,8 @@ pub struct State {
     priv pending_sandbox: Option<(str, str)> = .None
     priv archive: Archive = .Closed
     priv filed_archives: Vec<client.workspaces.WorkspaceId> = []
+    pub revision: u64 = 0
+    priv originals: Vec<Original> = []
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
@@ -246,7 +248,16 @@ pub fn State.on(
             }
             return .None
         }
+        .RetryWrite(id) => {
+            for one in mut s.saving {
+                if one is .Waiting(c, ticket) && ticket == id { one = .Pending(c.clone()) }
+            }
+            return .None
+        }
         .Answer(.Changed(id, result)) => {
+            if result is .Err(why) && why.is_for_later() {
+                cmds.after(std.time.millis(1500), .RetryWrite(id))
+            }
             let out = s.changed(id, move result)
             if out.is_none() { s.show(known, selection, cmds.now()) }
             return move out

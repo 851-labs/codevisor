@@ -8,6 +8,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Removing(id, request) => if s.removals.find_index({ r => r.id == id }) is .Some(i) {
             s.removals[i].progress = .Sending(request)
         }
+        .RetryClose(id) => {
+            for r in mut s.removals {
+                if r.progress is .Waiting(request) && request == id { r.progress = .Queued }
+            }
+        }
         .RetryPane(id) => s.retry_pane(id)
         .Edited(sent) => { s.edits.sent(sent); return .None }
         .Written(answer) => {

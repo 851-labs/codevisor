@@ -9,6 +9,7 @@ fn restore_layouts(mut state: window.State, folder: str)
     let rows = db.values_from(.Values, pages.LAYOUT_PREFIX)?
     let swift = db.value(.Values, pages.SWIFT_LAYOUT_KEY) ?? .None
     state.restore_layouts(move rows, move swift)
+    state.restore_navigation(db.value(.Values, window.NAVIGATION_KEY)?)
 }
 
 fn record_layouts(mut state: window.State, line: storage.Line) {

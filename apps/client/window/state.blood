@@ -126,6 +126,7 @@ pub struct State {
     priv panes: client.panes.State = client.panes.State.new(DEFAULT_WIDTH)
     priv side: Side = .Code
     priv bots: client.bots.State = client.bots.State.new()
+    priv navigation: Navigation = Navigation {}
     priv sidebar: client.sidebar.State = client.sidebar.State.new()
     priv feed: client.feed.State
     priv inspector: client.inspector.State = client.inspector.State.new()

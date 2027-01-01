@@ -2,7 +2,11 @@ namespace client.sidebar
 
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
     needs { client.workspaces.Filing } {
-    if move s.next_change() is .Some(m) { return .Some(move m) }
+    if move s.next_change(known) is .Some(m) { return .Some(move m) }
+    if s.groups.sync is .Preparing(_) {
+        let (uuid, now) = client.workspaces.Filing.stamp()
+        return .Some(.Arrange(.Stamp(uuid, now)))
+    }
     let .Some(i) = known.machines.find_index({ m => m.reach is .Online(_) }) else { return .None }
     let machine = known.machines[i].id
     if s.preferences.transfer is .Needed {
@@ -18,10 +22,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
     }
     match s.groups.sync {
         .Needed => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Sections))))
-        .Preparing(_) => {
-            let (uuid, now) = client.workspaces.Filing.stamp()
-            .Some(.Arrange(.Stamp(uuid, now)))
-        }
+        .Preparing(_) => .None
         .Pending(entries) => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Put(entries.clone())))))
         .Ready | .Waiting(_) | .Writing(_, _) | .Offline(_) | .Refused(_) => .None
     }
@@ -29,17 +30,20 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
 
 pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
     if update is .Workspaces { machine, workspaces, archived } {
+        s.originals.retain { old => old.row().machine != machine }
         for one in s.saving {
             let c = one.change()
             if c.machine == machine && c.edit is .Archive && archived.any({ w => w.id == c.workspace }) {
                 s.filed_archives.push(c.workspace.clone())
             }
         }
+        let before = s.saving.len()
         s.saving.retain { one =>
             let c = one.change()
             c.machine != machine || (!confirmed(c, workspaces) && (workspaces.any({ w => w.id == c.workspace })
                 || archived.any({ w => w.id == c.workspace })))
         }
+        if s.saving.len() != before { s.revision += 1 }
     }
     if update is .Missed { .. } || update is .Event { event, .. } && event.kind is .SyncChanged {
         s.groups.refresh()

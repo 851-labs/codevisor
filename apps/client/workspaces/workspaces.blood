@@ -2,11 +2,11 @@
 /// words, and only the server decides what they say.
 namespace client.workspaces
 
-@derive(Eq, Hash, Show) pub struct MachineId { pub text: str }
-@derive(Eq, Hash, Show) pub struct WorkspaceId { pub text: str }
+@derive(Eq, Hash, Show, std.Json) pub struct MachineId { pub text: str }
+@derive(Eq, Hash, Show, std.Json) pub struct WorkspaceId { pub text: str }
 @derive(Eq, Hash, Show) pub struct TabId { pub text: str }
 /// A chat of an agent. It is its own on its machine, and no other machine has one with the same.
-@derive(Eq, Hash, Show) pub struct ChatId { pub text: str }
+@derive(Eq, Hash, Show, std.Json) pub struct ChatId { pub text: str }
 
 @derive(Copy, Eq, Show, std.Variants) pub enum MachineKind {
     Laptop, IMac, MacMini, MacStudio, MacPro, Pc, Server, Sandbox
@@ -191,11 +191,11 @@ test "a workspace shows the most urgent of its chats" {
     assert w.attention() == Attention.None
 }
 
-@derive(Eq, Show) pub enum Edit {
+@derive(Eq, Show, std.Json) pub enum Edit {
     Rename(str), Unread(ChatId), MarkRead(ChatId, i64), Archive, Restore
     Order { position: str, revision: Option<i64> }
 }
-@derive(Eq, Show) pub struct WorkspaceChange {
+@derive(Eq, Show, std.Json) pub struct WorkspaceChange {
     pub workspace: WorkspaceId, pub machine: MachineId, pub edit: Edit
 }
 pub enum FilingRequest {

@@ -91,3 +91,24 @@ test "the Swift session link opens its parent workspace and saving Code preserve
     restored.restore_sidebar(s.saved_sidebar())
     assert restored.shown == s.shown
 }
+
+test "the latest offline rename and order survive quitting and an old listing" {
+    let source = client.samples.snapshot()
+    let w = source.workspaces[0].clone()
+    for m in mut source.machines { m.reach = .Offline { reason: "Away", last_seen: .None } }
+    let next = State.new(source.clone())
+    let c = ui.Cmds.new<Msg>()
+    for title in ["Old edit", "Final title"] {
+        next.handle(.Sidebar(.Edit(client.sidebar.edit(w, .Rename(title.clone())))), mut c)
+    }
+    next.handle(.Sidebar(.Edit(client.sidebar.edit(w, .Order {
+        position: "A", revision: w.revision
+    }))), mut c)
+    assert next.known.workspace(w.id) is .Some(row) && row.title == "Final title" && row.position == "A"
+    let (_, writes) = next.pending_layouts()
+    let again = State.new(source.clone())
+    again.restore_navigation(.Some(writes[0].json.clone()))
+    assert again.sidebar.pending().len() == 2
+    again.hear_machines([.Workspaces { machine: w.machine.clone(), workspaces: [w.clone()], archived: [] }], 1)
+    assert again.known.workspace(w.id) is .Some(row) && row.title == "Final title" && row.position == "A"
+}

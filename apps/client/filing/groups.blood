@@ -5,6 +5,7 @@ pub const PINNED: str = "00000000-0000-4000-8000-000000000001"
 @derive(std.Json) struct Group { name: str, position: str }
 @derive(std.Json) struct Member { section: str }
 pub struct Groups {
+    pub generation: u64 = 0
     pub entries: Vec<api.SyncEntry> = []
     pub names: Vec<(str, str, str)> = []
     priv pins: Option<Set<str>> = .None
@@ -28,7 +29,7 @@ pub fn Groups.read(mut g: Groups, move entries: Vec<api.SyncEntry>) {
     g.entries = move entries
     g.rebuild([])
 }
-priv fn Groups.rebuild(mut g: Groups, pending: Vec<api.SyncEntry>) {
+fn Groups.rebuild(mut g: Groups, pending: Vec<api.SyncEntry>) {
     let names: Vec<(str, str, str)> = []
     let members = Map.new<str, str>()
     for e in g.entries {
@@ -63,9 +64,14 @@ pub fn Groups.parent(g: Groups, member: str) -> Option<str> {
 pub fn Groups.answer(mut g: Groups, id: core.RequestId, move result: Result<api.SyncDocument, api.Failure>) {
     let write = g.sync is .Writing(ticket, _) && ticket == id
     if !write && !(g.sync is .Waiting(ticket) && ticket == id) { return }
+    g.generation += 1
     match move result {
         .Ok(doc) => { g.read(move doc.entries); g.sync = .Ready }
         .Err(why) => {
+            if why.is_for_later() && g.sync is .Writing(_, rows) {
+                g.sync = .Pending(rows.clone())
+                return
+            }
             g.rebuild([])
             g.sync = if write { .Refused(why.message()) } else { .Offline(why.message()) }
         }
@@ -132,6 +138,7 @@ priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
         }
     }
     g.rebuild(entries)
+    g.generation += 1
     g.sync = .Pending(move entries)
 }
 pub fn Groups.on(mut g: Groups, move m: Arrange) {

@@ -1,17 +1,19 @@
 namespace client.filing
 
 /// A change stays visible while earlier writes complete. Only the rejected write is rolled back.
-pub struct Preference { pub key: str, pub value: Option<api.Json> }
+@derive(std.Json) pub struct Preference { pub key: str, pub value: Option<api.Json> }
 pub enum Transfer {
     Needed, Reading(core.RequestId), Ready, Writing(core.RequestId, Vec<Preference>), Failed(str)
 }
 pub struct Preferences {
+    pub generation: u64 = 0
     priv saved: Vec<api.SyncEntry> = []
     priv queued: Vec<Preference> = []
     pub transfer: Transfer = .Needed
 }
 pub fn Preferences.new() -> Preferences { Preferences {} }
 pub fn Preferences.set(mut p: Preferences, key: str, move value: Option<api.Json>) {
+    p.generation += 1
     p.queued.retain { one => one.key != key }
     p.queued.push(Preference { key: key.clone(), value })
     if p.transfer is .Failed(_) { p.transfer = .Needed }
@@ -44,9 +46,13 @@ pub fn Preferences.sent(mut p: Preferences, ticket: core.RequestId) {
 pub fn Preferences.answer(mut p: Preferences, ticket: core.RequestId,
     move result: Result<api.SyncDocument, api.Failure>) {
     if !(p.transfer is .Writing(id, _) && id == ticket) && !(p.transfer is .Reading(id) && id == ticket) { return }
+    p.generation += 1
     match move result {
         .Ok(doc) => { p.saved = move doc.entries; p.transfer = .Ready }
-        .Err(reason) => p.transfer = .Failed(reason.message())
+        .Err(reason) => {
+            if reason.is_for_later() { p.queued = p.unsent() }
+            p.transfer = .Failed(reason.message())
+        }
     }
 }
 

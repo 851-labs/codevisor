@@ -212,10 +212,12 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.alerts.hold(client.notifications.Target { machine: change.machine.clone(), chat: chat.clone() })
             }
             let visible = s.shows_code_sidebar()
+            let revision = s.sidebar.revision
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
                 s.sidebar.on(move m, s.known, s.shown, mut c, visible)
             }
             s.review_archive(now)
+            if revision != s.sidebar.revision { s.project_navigation(now) }
             if out is .Some(.Disclosures) { s.remember_groups(); return }
             let old = s.destination()
             let goes_in = out is .Some(.GoIn(_)) | .Some(.NewTab(_))

@@ -1,0 +1,93 @@
+namespace client.sidebar
+
+/// Keep only the server rows hidden by edits. Each new listing replaces its own originals.
+enum Original { Active(client.workspaces.Workspace), Archived(client.workspaces.Workspace) }
+
+fn Original.row(o: Original) -> view client.workspaces.Workspace {
+    match o { .Active(w) | .Archived(w) => w }
+}
+
+fn State.remember(mut s: State, known: client.workspaces.Snapshot, c: client.workspaces.WorkspaceChange) {
+    if s.originals.any({ o => o.row().id == c.workspace && o.row().machine == c.machine }) { return }
+    if known.workspace(c.workspace) is .Some(w) && w.machine == c.machine {
+        s.originals.push(.Active(w.to_owned()))
+    } else if archived(known, c.workspace) is .Some(w) && w.machine == c.machine {
+        s.originals.push(.Archived(w.to_owned()))
+    }
+}
+
+pub fn State.project(mut s: State, mut known: client.workspaces.Snapshot) -> bool {
+    if s.originals.is_empty() && s.saving.is_empty() { return false }
+    for old in move std.mem.take(mut s.originals) {
+        let was_active = old is .Active(_)
+        let w = old.row()
+        if known.machine(w.machine).is_none() { continue }
+        let active = known.workspaces.find_index({ one => one.id == w.id && one.machine == w.machine })
+        let closed = known.archived.find_index({ one => one.id == w.id && one.machine == w.machine })
+        if active.is_none() && closed.is_none() { continue }
+        if was_active {
+            if closed is .Some(i) { let _ = try known.archived.remove(i) }
+            if active is .Some(i) { known.workspaces[i] = w.to_owned() } else { known.workspaces.push(w.to_owned()) }
+        } else {
+            if active is .Some(i) { let _ = try known.workspaces.remove(i) }
+            if closed is .Some(i) { known.archived[i] = w.to_owned() } else { known.archived.push(w.to_owned()) }
+        }
+    }
+    for i in 0..s.saving.len() {
+        if s.saving[i] is .Refused(_, _) { continue }
+        let c = s.saving[i].change().to_owned()
+        s.remember(known, c)
+        apply_change(mut known, c)
+    }
+    true
+}
+
+pub fn State.pending(s: State) -> Vec<client.workspaces.WorkspaceChange> {
+    [one.change().to_owned() for one in s.saving if !(one is .Refused(_, _))]
+}
+pub fn State.resume(mut s: State, move changes: Vec<client.workspaces.WorkspaceChange>) {
+    for c in move changes { s.saving.push(.Pending(move c)) }
+}
+
+test "offline rename survives an old listing and a refusal restores the latest name" {
+    let host = client.workspaces.MachineId { text: "desk" }
+    let w = client.workspaces.Workspace {
+        title: "First", machine: host.clone(), id: client.workspaces.WorkspaceId { text: "notes" }
+    }
+    let known = client.workspaces.Snapshot { workspaces: [w.clone()], machines: [
+        client.workspaces.Machine { id: host.clone(), name: "Desktop", kind: .Server, reach: .Connecting }
+    ] }
+    let s = State.new()
+    s.begin(known, edit(w, .Rename("Second")))
+    s.begin(known, edit(w, .Rename("Last")))
+    assert s.project(mut known) && known.workspaces[0].title == "Last"
+    let next = State.new()
+    next.resume(s.pending())
+    assert next.saving.len() == 1
+    let row = w.clone()
+    row.title = "Elsewhere"
+    let update = client.workspaces.MachineUpdate.Workspaces { machine: host, workspaces: [row], archived: [] }
+    next.hear(update)
+    let _ = known.apply(move update)
+    assert next.project(mut known) && known.workspaces[0].title == "Last"
+    let id = core.RequestId.new(5)
+    next.saving[0] = .Writing(edit(w, .Rename("Last")), id)
+    let _ = next.changed(id, .Err(.Refused { status: 403, message: "Denied" }))
+    assert next.project(mut known) && known.workspaces[0].title == "Elsewhere"
+    assert next.pending().is_empty()
+}
+
+@derive(std.Json) pub struct FilingRecord {
+    preferences: client.filing.SavedPreferences
+    groups: client.filing.SavedGroups
+}
+pub fn State.serial(s: State) -> u64 { s.revision + s.preferences.generation + s.groups.generation }
+pub fn State.filing_record(s: State) -> FilingRecord {
+    FilingRecord { preferences: s.preferences.record(), groups: s.groups.record() }
+}
+pub fn State.resume_filing(mut s: State, move record: FilingRecord) {
+    s.preferences.restore(move record.preferences)
+    s.groups.restore(move record.groups)
+    s.read_choices()
+    s.read_pins()
+}
