@@ -7,15 +7,34 @@ test "model search keeps selection through a miss, cancel and a keyboard pick" {
     s.editor.head = 1
     s.editor.anchor = 1
     s.picker = .Ready(example("demo"))
-    s.search_models(.Open, mut c)
-    s.search_models(.Panel(.Query { text: "missing", list: ui.Id.none() }), mut c)
-    s.search_models(.Panel(.Choose), mut c)
+    s.search_options(.Open(.Config("model")), mut c)
+    s.search_options(.Panel(.Query { text: "missing", list: ui.Id.none() }), mut c)
+    s.search_options(.Panel(.Choose), mut c)
     assert s.search is .Open { .. } && s.picker is .Ready(_)
-    s.search_models(.Panel(.Escape), mut c)
+    s.search_options(.Panel(.Escape), mut c)
     assert s.search is .Closed && s.editor.head == 1
-    s.search_models(.Open, mut c)
-    s.search_models(.Panel(.Query { text: "B", list: ui.Id.none() }), mut c)
-    s.search_models(.Panel(.Choose), mut c)
+    s.search_options(.Open(.Config("model")), mut c)
+    s.search_options(.Panel(.Query { text: "B", list: ui.Id.none() }), mut c)
+    s.search_options(.Panel(.Choose), mut c)
     assert s.search is .Closed && s.picker is .Pending(_, pick) && pick.value == "b"
     assert s.text() == "ac" && s.editor.head == 1 && s.editor.anchor == 1
+}
+
+test "parameter search uses its own option even if a model has the same value" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    let h = example("demo")
+    h.options.push(client.models.Parameter {
+        id: .Config("effort"), title: "Effort", current: "a", choices: [
+            client.models.Choice { value: "a", title: "High" }
+            client.models.Choice { value: "b", title: "Default", group: "Automatic" }
+        ]
+    })
+    s.picker = .Ready(move h)
+    s.search_options(.Open(.Config("effort")), mut c)
+    s.search_options(.Panel(.Query { text: "Automatic", list: ui.Id.none() }), mut c)
+    s.search_options(.Panel(.Choose), mut c)
+    let .Pending(changed, pick) = s.picker else { assert false; return }
+    assert pick.option == .Config("effort") && pick.value == "b"
+    assert changed.options[0].current == "a" && changed.options[1].current == "b"
 }

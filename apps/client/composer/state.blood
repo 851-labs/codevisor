@@ -66,7 +66,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         }
         .ForkStarted(id) => s.fork = .Waiting(id)
         .CloseFailure => if s.fork is .Failed(_) { s.fork = .Idle }
-        .Search(m) => s.search_models(move m, mut cmds)
+        .Search(m) => s.search_options(move m, mut cmds)
         .Goal(msg) => s.goal_msg(msg, availability, mut cmds)
         .AskedGoal(id) => if s.goal is .Pending(change) { s.goal = .Saving(id, change.clone()) }
         .Suggest(action) => return s.suggest(move action, availability, mut cmds)

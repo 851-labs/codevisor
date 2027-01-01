@@ -2,13 +2,13 @@ namespace client.composer
 
 enum Search {
     Closed
-    Open { menu: kit.ComboMenu, panel: kit.ComboPanelState, field: ui.Id }
+    Open { option: client.models.OptionId, prompt: str, menu: kit.ComboMenu, panel: kit.ComboPanelState, field: ui.Id }
 }
-pub enum SearchMsg { Open, Focus(ui.Id), Panel(kit.ComboPanelMsg), Close }
+pub enum SearchMsg { Open(client.models.OptionId), Focus(ui.Id), Panel(kit.ComboPanelMsg), Close }
 
-priv fn model_list(h: client.models.Harness) -> Option<kit.ComboMenu> {
+priv fn choice_list(h: client.models.Harness, option: client.models.OptionId) -> Option<(str, kit.ComboMenu)> {
     for opt in h.options {
-        if !(opt.id is .Config("model")) || opt.choices.is_empty() { continue }
+        if opt.id != option || opt.choices.is_empty() { continue }
         let menu = kit.ComboMenu { options: [], selected: opt.current.clone() }
         for item in opt.choices {
             menu.options.push(kit.ComboOption {
@@ -16,43 +16,46 @@ priv fn model_list(h: client.models.Harness) -> Option<kit.ComboMenu> {
                 keywords: "${item.group} ${item.value}"
             })
         }
-        return .Some(move menu)
+        let prompt = if option is .Config("model") { "Search models" } else { "Search ${opt.title}" }
+        return .Some((move prompt, move menu))
     }
     .None
 }
 
-fn State.search_models(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
-    if m is .Open {
+fn State.search_options(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
+    if m is .Open(key) {
         if s.composing() { return }
         let list = match s.picker {
             .Draft(d) => {
                 let .Ready { all, selected } = d.catalog else { return }
-                model_list(all[selected])
+                choice_list(all[selected], key)
             }
-            .Ready(h) | .Refused(h, _) => model_list(h)
+            .Ready(h) | .Refused(h, _) => choice_list(h, key)
             .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_)
             | .Pending(_, _) | .Saving(_, _, _) => return
         }
-        let .Some(menu) = move list else { return }
+        let .Some((prompt, menu)) = move list else { return }
         s.suggestions = .Closed
-        s.search = .Open { menu, panel: kit.ComboPanelState.new(), field: ui.Id.none() }
+        s.search = .Open {
+            option: key.clone(), prompt, menu, panel: kit.ComboPanelState.new(), field: ui.Id.none()
+        }
         return
     }
-    let .Open { menu, panel, field } = std.mem.replace(mut s.search, .Closed) else { return }
+    let .Open { option, prompt, menu, panel, field } = std.mem.replace(mut s.search, .Closed) else { return }
     match move m {
         .Focus(id) => {
-            s.search = .Open { menu, panel, field: id }
+            s.search = .Open { option, prompt, menu, panel, field: id }
             c.focus(id)
             return
         }
-        .Close | .Panel(.Escape) | .Open => {}
+        .Close | .Panel(.Escape) | .Open(_) => {}
         .Panel(event) => {
             let choice = panel.on(move event, menu, mut c)
             let .Some(pick) = move choice else {
-                s.search = .Open { menu, panel, field }
+                s.search = .Open { option, prompt, menu, panel, field }
                 return
             }
-            s.choose(.Config("model"), pick.id)
+            s.choose(option, pick.id)
             s.picker_title = s.picker.title()
         }
     }
@@ -60,9 +63,9 @@ fn State.search_models(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
 }
 
 fn State.draw_search(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Open { menu, panel, field } = s.search else { return }
+    let .Open { prompt, menu, panel, field, .. } = s.search else { return }
     let size = ui.Size { w: width, h: s.menu_height() - 30.0 }
-    let look = kit.ComboPanel { prompt: "Search models", max_w: width }
+    let look = kit.ComboPanel { prompt: prompt.clone(), max_w: width }
     v.col("model search", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
         kit.combo_panel(mut v, "choose", panel, menu, look, size, p) { move m => .Search(.Panel(move m)) }
         let id = v.scope_id().child("choose").child("on").child("menu").child("head").child("field")
