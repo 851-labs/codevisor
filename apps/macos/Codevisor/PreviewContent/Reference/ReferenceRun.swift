@@ -1,0 +1,31 @@
+#if DEBUG
+  import ACPKit
+  import CodevisorCore
+  import Foundation
+
+  struct ReferenceRun: Decodable {
+    struct Machine: Decodable {
+      let deviceId: String
+      let name: String
+      let icon: String
+      let os: String
+      let online: Bool
+      let url: URL
+    }
+
+    let machines: [Machine]
+    let preferences: [String: JSONValue]
+    let appearance: String
+    let width: Double
+    let height: Double
+    let readyFile: String
+    let appVersion: String
+    let latestAppVersion: String?
+    let completedOnboarding: Bool
+
+    static let current: ReferenceRun? = {
+      guard let path = ProcessInfo.processInfo.environment["CODEVISOR_REFERENCE"] else { return nil }
+      return try! JSONDecoder().decode(ReferenceRun.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+    }()
+  }
+#endif

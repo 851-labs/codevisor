@@ -10,5 +10,13 @@ enum AppPreview {
     #endif
   }()
 
+  static let hasOwnEnvironment: Bool = {
+    #if DEBUG
+      return rendersFixtures || ReferenceRun.current != nil
+    #else
+      return rendersFixtures
+    #endif
+  }()
+
   static let isRunning = rendersFixtures || ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
 }

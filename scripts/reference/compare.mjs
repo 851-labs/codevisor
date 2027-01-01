@@ -1,0 +1,160 @@
+import { execFileSync } from "node:child_process"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import process from "node:process"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+
+import { blank, paste, readPng, writePng } from "./png.mjs"
+
+const branch = "swift-reference"
+const fetched = `refs/remotes/origin/${branch}`
+const gap = 16
+const gapColor = [128, 128, 128]
+const visibleDifference = 12
+const markedColor = [255, 0, 80]
+const fadedShare = 0.25
+
+const root = fileURLToPath(new URL("../..", import.meta.url))
+const steps = JSON.parse(await readFile(join(root, "apps/client/reference.json"), "utf8"))
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    light: { type: "boolean", default: false },
+    dark: { type: "boolean", default: false },
+    picture: { type: "string" },
+    list: { type: "boolean", default: false },
+    help: { type: "boolean", short: "h", default: false }
+  }
+})
+
+const git = (...words) => execFileSync("git", words, { cwd: root, maxBuffer: 64 * 1024 * 1024 })
+const drive = (...words) =>
+  execFileSync("sh", [join(root, "packages/blood/scripts/tool.sh"), "drive", ...words], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"]
+  })
+
+if (options.help) {
+  console.log(`Puts the new client beside the Swift app, on the same made-up data.
+
+  ./b compare [NAME ...] [--light | --dark]   draws the client without a window. Without names: all
+  ./b compare NAME --light --picture FILE     takes a picture of yours instead, such as one of a real window
+  ./b compare --list                          the pictures of the Swift app that there are
+
+For each it writes three files to build/compare: NAME-light.png with the Swift app at the left and the client at the
+right, NAME-light-over.png with one over the other, and NAME-light-differences.png with all that isn't the same in red.
+apps/client/reference.json says what to do in the client to get to each. apps/client/docs/REFERENCE.md has the rest.`)
+  process.exit(0)
+}
+
+git("fetch", "--quiet", "--depth", "1", "origin", `+refs/heads/${branch}:${fetched}`)
+const references = git("ls-tree", "--name-only", fetched)
+  .toString()
+  .split("\n")
+  .filter((file) => file.endsWith(".png"))
+  .map((file) => file.slice(0, -".png".length))
+
+if (options.list) {
+  console.log(references.join("\n"))
+  process.exit(0)
+}
+
+const looks = ["light", "dark"].filter((look) => options[look] || options.light === options.dark)
+const names = positionals.length > 0 ? positionals : Object.keys(steps)
+if (options.picture && (names.length !== 1 || looks.length !== 1)) {
+  throw new Error("--picture is for one name and one look, such as chat-done --light")
+}
+for (const name of names) refuseUnknown(name)
+
+const output = join(root, "build/compare")
+await mkdir(output, { recursive: true })
+for (const look of looks) await compareAll(look)
+
+function refuseUnknown(name) {
+  const isDrawn = options.picture || steps[name]
+  if (isDrawn && references.some((reference) => reference.startsWith(`${name}-`))) return
+  throw new Error(
+    `"${name}" needs a picture in ${branch} and its steps in apps/client/reference.json`
+  )
+}
+
+async function compareAll(look) {
+  for (const name of names) {
+    const title = `${name}-${look}`
+    const swift = readPng(git("show", `${fetched}:${title}.png`))
+    const client = readPng(await readFile(options.picture ?? drawn(name, look, swift)))
+    await save(title, beside(swift, client))
+    await save(`${title}-over`, combined(swift, client, mixed))
+    await save(`${title}-differences`, combined(swift, client, marked))
+    console.log(`${join("build/compare", title)}.png  ${differentShare(swift, client)} % differs`)
+  }
+}
+
+function drawn(name, look, { width, height }) {
+  const client = `compare-${process.pid}`
+  const file = join(output, `${name}-${look}-client.png`)
+  drive("start", "--name", client, "--samples", `--${look}`, "--size", `${width}x${height}`)
+  try {
+    if (steps[name].length > 0) drive("do", "--name", client, ...steps[name])
+    drive("shot", file, "--name", client)
+  } finally {
+    drive("stop", client)
+  }
+  return file
+}
+
+function save(name, image) {
+  return writeFile(join(output, `${name}.png`), writePng(image))
+}
+
+function beside(left, right) {
+  const height = Math.max(left.height, right.height)
+  const sheet = blank(left.width + gap + right.width, height, gapColor)
+  paste(sheet, left, 0)
+  paste(sheet, right, left.width + gap)
+  return sheet
+}
+
+function combined(left, right, mix) {
+  const width = Math.min(left.width, right.width)
+  const height = Math.min(left.height, right.height)
+  const sheet = blank(width, height, gapColor)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      sheet.pixels.set(mix(colorAt(left, x, y), colorAt(right, x, y)), (y * width + x) * 4)
+    }
+  }
+  return sheet
+}
+
+function colorAt({ width, pixels }, x, y) {
+  const at = (y * width + x) * 4
+  return [pixels[at], pixels[at + 1], pixels[at + 2]]
+}
+
+function isDifferent(one, other) {
+  return one.some((value, channel) => Math.abs(value - other[channel]) > visibleDifference)
+}
+
+function mixed(one, other) {
+  return one.map((value, channel) => (value + other[channel]) >> 1)
+}
+
+function marked(one, other) {
+  if (isDifferent(one, other)) return markedColor
+  return one.map((value) => 255 - (255 - value) * fadedShare)
+}
+
+function differentShare(left, right) {
+  const width = Math.min(left.width, right.width)
+  const height = Math.min(left.height, right.height)
+  let count = 0
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (isDifferent(colorAt(left, x, y), colorAt(right, x, y))) count++
+    }
+  }
+  return ((count / (width * height)) * 100).toFixed(1)
+}

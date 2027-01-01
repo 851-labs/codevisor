@@ -91,6 +91,11 @@ pictures)
     case "$platform" in linux-*) . "$scripts/linux/fonts.sh" && fonts_from "${BLOOD_CC%/*}/fonts" ;; esac
     MISO_BACKGROUND=1 exec build/client --pictures "$@"
     ;;
+compare)
+    shift
+    case " $* " in *" --help "* | *" -h "* | *" --list "* | *" --picture "*) ;; *) build_app ;; esac
+    exec node "$root/scripts/reference/compare.mjs" "$@"
+    ;;
 package)
     shift
     case "$platform" in
