@@ -2704,7 +2704,12 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 return msg == WM_SYSKEYUP ? def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp) : 0;
             }
             int32_t key = ui_win_vk_to_key(vk);
-            if (key == 0) key = win_vk_base_scalar(vk);
+            if (key == 0) {
+                key = win_vk_base_scalar(vk);
+                // Match the printable WM_CHAR. Otherwise the terminal treats
+                // the release as a Ctrl shortcut and drops it.
+                if (win_is_altgr()) mods &= ~(UI_MOD_CMD | UI_MOD_OPT);
+            }
             if (key != 0) {
                 (void)push_event_shell(s, (HostEvent){
                     .kind = UI_EV_KEY_UP,

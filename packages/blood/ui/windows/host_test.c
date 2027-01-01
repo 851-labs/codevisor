@@ -11,6 +11,41 @@ extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t 
 #include "caret_win.h"
 
 #include "touch_win.h"
+static void test_layout_text(uint64_t host, HWND hwnd) {
+    // Only the test thread's keyboard state changes. Windows delivers the
+    // translated character separately from the physical key on both layouts.
+    BYTE saved[256], keys[256] = {0};
+    assert(GetKeyboardState(saved));
+    assert(SetKeyboardState(keys));
+    SendMessageW(hwnd, WM_DEADCHAR, 0xb4, 1);
+    SendMessageW(hwnd, WM_KEYDOWN, 'E', 0x00120001);
+    SendMessageW(hwnd, WM_CHAR, 0xe9, 0x00120001);
+    SendMessageW(hwnd, WM_KEYUP, 'E', 0xc0120001);
+    keys[VK_CONTROL] = keys[VK_LCONTROL] = keys[VK_MENU] = keys[VK_RMENU] = 0x80;
+    assert(SetKeyboardState(keys));
+    SendMessageW(hwnd, WM_KEYDOWN, 'Q', 0x00100001);
+    SendMessageW(hwnd, WM_CHAR, '@', 0x00100001);
+    SendMessageW(hwnd, WM_KEYUP, 'Q', 0xc0100001);
+    assert(SetKeyboardState(saved));
+    HostEvent events[32];
+    int count = blood_ui_drain(host, events, ARRAYSIZE(events));
+    int typed = 0, released = 0;
+    for (int i = 0; i < count; ++i) {
+        HostEvent ev = events[i];
+        assert(ev.kind != UI_INBOX_EV_KEY);
+        if (ev.kind == UI_INBOX_EV_TEXT) {
+            assert(ev.a == (typed ? 'q' : 'e') && ev.b == (typed ? '@' : 0xe9));
+            assert(!(ev.mods & (UI_MOD_CMD | UI_MOD_OPT)));
+            ++typed;
+        } else if (ev.kind == UI_EV_KEY_UP) {
+            assert(ev.a == (released ? 'q' : 'e'));
+            assert(!(ev.mods & (UI_MOD_CMD | UI_MOD_OPT)));
+            ++released;
+        }
+    }
+    assert(typed == 2 && released == 2);
+}
+
 static void test_touch(void) {
     WinTouch t = {0};
     Contact at = {1, 16, 32}, moved = {1, 16, 192};
@@ -300,6 +335,7 @@ int main(void) {
     }
     assert(timed == 2);
     assert(typed && moved && invoked && refreshed);
+    test_layout_text(host, hwnd);
 
     // Runner.rest pumps once for all windows. Each window drains its own events later.
     for (int live = 0; live < 2; ++live) {
