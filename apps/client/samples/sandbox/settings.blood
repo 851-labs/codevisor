@@ -43,6 +43,7 @@ fn Orchard.change(mut s: Orchard, op: client.sandboxes.Operation) -> client.sand
                     return .Failed("The bundled $name plugin is missing. Choose an installed plugin or use HTTPS MCP.")
                 }
             }
+            s.account.other_profiles = account.other_profiles.clone()
             s.account.providers = account.providers.clone()
             s.account.environment = account.environment.clone()
             s.account.access = account.access

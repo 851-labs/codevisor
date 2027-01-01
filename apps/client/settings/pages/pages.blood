@@ -74,6 +74,7 @@ pub fn title(place: client.settings.places.Place, known: Known) -> str {
     if place is .Project(group) { return known.projects.detail_title(group) }
     if place is .Harness(id) && known.harnesses.any_of(id) is .Some(one) { return one.name.clone() }
     if place is .SandboxProfile(id) {
+        if known.sandboxes.account.other_profiles.find({ f => f.id == id }) is .Some(f) { return f.name.clone() }
         for p in known.sandboxes.account.providers {
             if p.profiles.find({ f => f.id == id }) is .Some(f) { return f.name.clone() }
         }

@@ -12,6 +12,16 @@ fn Sandboxes.profile_page(s: Sandboxes, id: str) -> client.settings.rows.Page<Ms
             Msg.Sandbox(.RemoveProfile(p.id.clone(), id.clone())))]
         return s.with_status(page_of([move group]))
     }
+    if s.account.other_profiles.find({ f => f.id == id }) is .Some(f) {
+        let group = section("Choose a provider", [])
+        group.note = "This profile has no provider. Add one in Sandboxes or choose one here to use it again."
+        for p in s.account.providers {
+            group.rows.push(sandbox_row("attach-${p.id}", p.name, [
+                sandbox_button("Use Provider", .Attach(id.clone(), p.id.clone()))
+            ]).about(f.size.cost()))
+        }
+        return s.with_status(page_of([move group]))
+    }
     s.with_status(client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
         icon: .Sandbox, title: "Profile unavailable", text: "Go back to Sandboxes and choose another profile."
     }) })
@@ -34,6 +44,7 @@ fn profile_fields(title: str, f: client.sandboxes.Profile, mode: ProfileMode) ->
         client.settings.rows.Row.field("image", "Image", f.image, mode.field(f.id, .Image))
         client.settings.rows.Row.choice("size", "Size", sizes, size, mode.field(f.id, .Size))
     ])
+    group.symbol = client.icons.Icon.Sandbox.symbol()
     if f.size is .Gpu {
         group.rows.push(client.settings.rows.Row.value("cost", "GPU cost while running", f.size.cost()))
     }

@@ -127,7 +127,12 @@ priv fn draw_section_title<M, Msg>(section: client.settings.rows.Section<M>, p: 
     let pad = ui.Insets { left: WORDS_INSET, right: WORDS_INSET }
     if !section.title.is_empty() || section.scope is .Some(_) {
         let bottom = SECTION_TITLE_HEIGHT - p.line_height(.Body)
-        v.row("title", ui.Box { gap: kit.SPACE_M, pad: ui.Insets { bottom, ..pad } }) { mut v =>
+        let gap = if section.symbol.is_none() { kit.SPACE_M } else { kit.SPACE_S }
+        v.row("title", ui.Box { gap, pad: ui.Insets { bottom, ..pad } }) { mut v =>
+            if !section.symbol.is_none() {
+                v.system_symbol("icon", section.symbol.name(), 16.0, 14.0, 0, .Color { color: p.secondary })
+                v.decorative()
+            }
             let ink = ui.Style { font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label) }
             v.text_box("words", section.title, .Fill, .Hug, v.style(ink))
             v.describe_heading(2)
