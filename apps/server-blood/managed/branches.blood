@@ -2,7 +2,66 @@ namespace server.managed
 
 pub linear struct Branches { priv state: std.sync.Shared<std.sync.Mutex<BranchWork>> }
 
-priv struct BranchWork { is_active: bool, is_saving: bool, checks_again: bool, due: Option<u64>, failures: u64, saved: Option<str> }
+struct BranchWork { schedule: Schedule = .Idle, failures: u64 = 0, saved: Option<str> = .None }
+
+@derive(Eq, Copy) enum Activity { Busy, Quiet }
+
+enum Schedule {
+    Idle,
+    Scheduled { activity: Activity, due: u64 },
+    Saving { activity: Activity },
+    SavingAgain { activity: Activity },
+}
+
+enum BranchEvent {
+    ActivityChanged { activity: Activity },
+    Check,
+    Settled { result: BranchResult },
+}
+
+enum BranchResult { Checked { saved: Option<str> }, Failed }
+
+fn BranchWork.on(mut work: BranchWork, event: BranchEvent, now: u64) {
+    match event {
+        .ActivityChanged { activity } => match work.schedule {
+            .Idle => if activity == .Busy { work.schedule = .Scheduled { activity, due: now + CHECK_NS } },
+            .Scheduled { activity: earlier, due } => if earlier != activity {
+                work.schedule = .Scheduled { activity, due: if activity == .Busy { due } else { now + FINAL_NS } }
+            },
+            .Saving { activity: earlier } => if earlier != activity {
+                work.schedule = if activity == .Quiet { .SavingAgain { activity } } else { .Saving { activity } }
+            },
+            .SavingAgain { .. } => { work.schedule = .SavingAgain { activity } },
+        },
+        .Check => if work.schedule is .Scheduled { activity, due } && now >= due {
+            work.schedule = .Saving { activity }
+        },
+        .Settled { result } => {
+            let activity = match work.schedule {
+                .Saving { activity } => activity,
+                .SavingAgain { activity } => activity,
+                .Idle | .Scheduled { .. } => return,
+            }
+            match result {
+                .Checked { saved } => {
+                    work.failures = 0
+                    if saved is .Some(branch) { work.saved = .Some(branch.clone()) }
+                },
+                .Failed => { work.failures += 1 },
+            }
+            if work.schedule is .SavingAgain { .. } {
+                work.schedule = .Scheduled { activity, due: now + FINAL_NS }
+            } else if work.failures > 0 && (activity == .Busy || work.failures <= MOST_IDLE_RETRIES) {
+                let delay = std.num.min(LONGEST_RETRY_NS, CHECK_NS << std.num.min(work.failures - 1, MOST_DOUBLINGS))
+                work.schedule = .Scheduled { activity, due: now + delay }
+            } else if activity == .Busy {
+                work.schedule = .Scheduled { activity, due: now + CHECK_NS }
+            } else {
+                work.schedule = .Idle
+            }
+        },
+    }
+}
 
 priv linear struct BranchKeeper { app: server.app.App }
 
@@ -14,7 +73,7 @@ priv const MOST_DOUBLINGS: u64 = 3
 priv const LOOK_MS: i64 = 100
 priv const SAVE_MS: u64 = 120000
 
-pub fn Branches.new() -> Branches { Branches { state: std.sync.Shared.new_mutex(BranchWork { is_active: false, is_saving: false, checks_again: false, due: .None, failures: 0, saved: .None }) } }
+pub fn Branches.new() -> Branches { Branches { state: std.sync.Shared.new_mutex(BranchWork {}) } }
 
 pub fn Branches.share(branches: Branches) -> Branches { Branches { state: branches.state.share() } }
 
@@ -50,42 +109,33 @@ priv fn BranchKeeper.end(move keeper: BranchKeeper) needs { server.app.AppHost }
 priv fn Branches.heed(branches: Branches, is_active: bool) needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     branches.state.with_mutex({ mut work =>
-        if work.is_active == is_active { return () }
-        work.is_active = is_active
-        if is_active {
-            if work.due is .None && !work.is_saving { work.due = .Some(now + CHECK_NS) }
-        } else if work.is_saving { work.checks_again = true } else { work.due = .Some(now + FINAL_NS) }
+        work.on(.ActivityChanged { activity: if is_active { .Busy } else { .Quiet } }, now)
     })
 }
 
 priv fn Branches.is_due(branches: Branches) -> bool needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     branches.state.with_mutex({ mut work =>
-        let .Some(due) = work.due else { return false }
+        let .Scheduled { due, .. } = work.schedule else { return false }
         if now < due { return false }
-        work.due = .None
-        work.is_saving = true
-        work.checks_again = false
+        work.on(.Check, now)
         true
     })
 }
 
-priv fn Branches.settle(branches: Branches, saved: Option<str>, is_failed: bool) needs { std.sys.Clock } {
+priv fn Branches.settle(branches: Branches, result: BranchResult) needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     branches.state.with_mutex({ mut work =>
-        work.is_saving = false
-        work.failures = if is_failed { work.failures + 1 } else { 0 }
-        if saved is .Some(branch) { work.saved = .Some(branch.clone()) }
-        if work.checks_again { work.due = .Some(now + FINAL_NS) } else if work.failures > 0 && (work.is_active || work.failures <= MOST_IDLE_RETRIES) { work.due = .Some(now + std.num.min(LONGEST_RETRY_NS, CHECK_NS << std.num.min(work.failures - 1, MOST_DOUBLINGS))) } else if work.is_active { work.due = .Some(now + CHECK_NS) }
+        work.on(.Settled { result: result.clone() }, now)
     })
 }
 
 priv fn check_branch(app: server.app.App) needs { server.app.AppHost } {
     match try synced_branch(app) {
-        .Ok(saved) => app.managed.branches.settle(saved, false),
+        .Ok(saved) => app.managed.branches.settle(.Checked { saved }),
         .Err(problem) => {
             log("Could not sync the workspace branch: ${problem.message}")
-            app.managed.branches.settle(.None, true)
+            app.managed.branches.settle(.Failed)
         },
     }
 }
