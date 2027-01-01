@@ -1,15 +1,12 @@
 /// Servers of your own, which speak MCP.
 namespace client.plugins.settings
 
-fn sign_in_id(s: client.plugins.SignIn) -> str {
-    match s { .Automatic => "automatic", .Browser => "browser", .Token => "token", .None => "none" }
-}
 priv fn sign_in_choice(s: client.plugins.SignIn) -> client.settings.rows.Choice {
     let (title, about) = match s {
         .Automatic => ("Automatic", "Codevisor asks the server how to sign in."), .Browser => ("In the Browser", "")
         .Token => ("With a Token", "You put it in on the next page."), .None => ("Not Needed", "")
     }
-    client.settings.rows.Choice.new(sign_in_id(s), title).about(about)
+    client.settings.rows.Choice.new(s.id(), title).about(about)
 }
 
 pub fn add_server(k: Known) -> client.settings.rows.Page<Msg> {
@@ -30,7 +27,7 @@ pub fn add_server(k: Known) -> client.settings.rows.Page<Msg> {
     if is_web {
         rows.push(.choice(
             "sign-in", "Sign-in", [sign_in_choice(one) for one in client.plugins.SignIn.values()]
-            sign_in_id(d.server.sign_in), Msg.Draft(.SignIn)
+            d.server.sign_in.id(), Msg.Draft(.SignIn)
         ))
     }
     let ask = k.plugins.progress({ one => one is .SaveServer { plugin: .None, .. } })

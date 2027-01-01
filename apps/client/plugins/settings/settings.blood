@@ -5,24 +5,21 @@ namespace client.plugins.settings
 @derive(Eq) pub enum Msg {
     Act(client.plugins.Act)
     /// What the person typed or chose comes with these.
-    Switch { plugin: str, machine: client.workspaces.MachineId }, Answer(str), Draft(DraftPart)
+    Switch { plugin: str, machine: client.workspaces.MachineId }, Answer(str), Draft(client.plugins.DraftPart)
     AddExtra(str), SetToken(str), Save { plugin: str, name: str, server: client.plugins.Server }
     AskRemove { plugin: str, name: str }, AskRemoveAccount { plugin: str, account: str, name: str }
     OpenPage(str), Show(Page)
 }
-@derive(Copy, Eq) pub enum DraftPart { Name, Kind, Place, SignIn }
 @derive(Eq) pub enum Page { List, Catalog, AddServer, One(str), Inside(str) }
 @derive(Eq) pub enum Out { Act(client.plugins.Act), Show(Page), OpenPage(str) }
 pub struct Known { pub plugins: view client.plugins.Plugins, pub machines: view Vec<client.workspaces.Machine> }
 
-pub fn on(
-    move m: Msg, given: client.settings.rows.Given, p: client.plugins.Plugins, mut cmds: ui.Cmds<Msg>
-) -> Option<Out> {
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let act: client.plugins.Act = match move m {
         .Act(act) => move act, .OpenPage(url) => return .Some(.OpenPage(url)), .Show(page) => return .Some(.Show(page))
         .Switch { plugin, machine } => .Begin(.Switch { plugin, machine, is_on: given.is_on() })
         .Answer(key) => .Answer { key, text: client.settings.asked.answer(given) }
-        .Draft(part) => .SetDraft(changed(p.draft, part, given.text()))
+        .Draft(part) => .WriteDraft(part, given.text())
         .AddExtra(plugin) => {
             let (name, value) = name_and_value(given.text())?
             .Begin(.SetExtra { plugin, name, value: .Some(value) })
@@ -51,18 +48,6 @@ pub fn on(
         }
     }
     .Some(.Act(act))
-}
-priv fn changed(d: client.plugins.Draft, part: DraftPart, text: str) -> client.plugins.Draft {
-    let next = d.clone()
-    match part {
-        .Name => next.name = text.clone()
-        .Kind => next.server.place = if text == "web" { .Web("") } else { .Command("") }
-        .Place => next.server.place = match d.server.place {
-            .Web(_) => .Web(text.clone()), .Command(_) => .Command(text.clone())
-        }
-        .SignIn => for one in client.plugins.SignIn.values() { if sign_in_id(one) == text { next.server.sign_in = one } }
-    }
-    next
 }
 /// "Name: value" as a header is written, or "NAME=value" as a variable is.
 priv fn name_and_value(line: str) -> Option<(str, str)> {

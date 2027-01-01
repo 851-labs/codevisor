@@ -56,6 +56,10 @@ pub fn Plugin.is_there(p: Plugin) -> bool { !p.machines.is_empty() }
 @derive(Eq) pub enum ServerPlace { Web(str), Command(str) }
 @derive(Copy, Eq, std.Variants) pub enum SignIn { Automatic, Browser, Token, None }
 
+pub fn SignIn.id(s: SignIn) -> str {
+    match s { .Automatic => "automatic", .Browser => "browser", .Token => "token", .None => "none" }
+}
+
 /// What a plugin brings, for its page.
 @derive(Eq) pub struct Inside { pub parts: Vec<Part> = [], pub automations: Vec<Automation> = [] }
 @derive(Eq) pub struct Part { pub kind: PartKind, pub name: str, pub about: str = "" }

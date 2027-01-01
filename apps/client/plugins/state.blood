@@ -35,13 +35,23 @@ pub fn Draft.is_ready(d: Draft) -> bool {
     !std.text.trim(d.name).is_empty() && !std.text.trim(place).is_empty()
 }
 
+@derive(Copy, Eq) pub enum DraftPart { Name, Kind, Place, SignIn }
+priv fn Draft.write(mut d: Draft, part: DraftPart, text: str) {
+    match part {
+        .Name => d.name = text.clone()
+        .Kind => d.server.place = if text == "web" { .Web("") } else { .Command("") }
+        .Place => d.server.place = match d.server.place { .Web(_) => .Web(text.clone()), .Command(_) => .Command(text.clone()) }
+        .SignIn => for one in SignIn.values() { if one.id() == text { d.server.sign_in = one } }
+    }
+}
+
 @derive(Eq) pub enum Act {
     Begin(Deed)
     Connect(Connecting)
     Answer { key: str, text: str }
     /// To the next step, and after the last one the answers are sent.
     Next, Back, CancelSetup
-    SetDraft(Draft), AddDraft
+    WriteDraft(DraftPart, str), AddDraft
     Look
 }
 pub enum Update { Sent(Question, core.RequestId), Event(Event) }
@@ -99,7 +109,7 @@ pub fn Plugins.run(mut p: Plugins, move act: Act) {
             if s.step > 0 { s.step -= 1 }
         })
         .CancelSetup => p.setup = .None
-        .SetDraft(draft) => p.draft = draft
+        .WriteDraft(part, text) => p.draft.write(part, text)
         .AddDraft => if !p.draft.is_ready() { p.draft.is_checked = true } else {
             let Draft { name, server, .. } = p.draft.clone()
             p.deeds.begin(.SaveServer { plugin: .None, name: std.text.trim(name).clone(), server })
@@ -258,6 +268,18 @@ test "one that needs nothing is connected with one click, and a refusal can be t
     assert p.setup is .Some(s) && s.stage is .Sending(.Failed(_))
     p.run(.Next)
     assert p.setup is .Some(s) && s.stage is .Sending(.Wanted)
+}
+test "a server of your own needs a name and a place, and another kind of place begins empty" {
+    let p = Plugins.new()
+    p.run(.AddDraft)
+    assert p.draft.is_checked && p.deeds.wanted().is_empty()
+    p.run(.WriteDraft(.Name, "Metrics"))
+    p.run(.WriteDraft(.Place, "https://example.com/mcp"))
+    p.run(.WriteDraft(.Kind, "command"))
+    assert p.draft.server.place == .Command("") && !p.draft.is_ready()
+    p.run(.WriteDraft(.Place, "npx metrics"))
+    p.run(.AddDraft)
+    assert p.deeds.wanted().len() == 1
 }
 test "one from the catalog that is removed can be added again" {
     let p = Plugins.new()
