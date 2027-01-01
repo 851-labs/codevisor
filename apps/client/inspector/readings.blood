@@ -1,0 +1,99 @@
+namespace client.inspector
+
+enum Reading<T> {
+    Needed
+    Loading(core.RequestId)
+    Ready(core.RequestId, T)
+    Due(T)
+    Refreshing(core.RequestId, T)
+    Stale(T, str)
+    Failed(str)
+}
+fn Reading.refresh<T: std.Storable>(mut r: Reading<T>) {
+    r = match move std.mem.replace(mut r, .Needed) {
+        .Ready(_, value) | .Stale(value, _) | .Due(value) | .Refreshing(_, value) => .Due(move value)
+        .Needed | .Loading(_) | .Failed(_) => .Needed
+    }
+}
+fn Reading.begin<T: std.Storable>(mut r: Reading<T>, id: core.RequestId) {
+    r = match move std.mem.replace(mut r, .Needed) {
+        .Due(value) => .Refreshing(id, move value)
+        .Needed => .Loading(id)
+        .Loading(old) => .Loading(old)
+        .Ready(old, v) => .Ready(old, move v)
+        .Refreshing(old, v) => .Refreshing(old, move v)
+        .Failed(reason) => .Failed(move reason)
+        .Stale(v, reason) => .Stale(move v, move reason)
+    }
+}
+fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move result: Result<T, api.Failure>) {
+    let current = match r {
+        .Loading(wanted) | .Refreshing(wanted, _) => wanted == id
+        .Ready(_, _) | .Due(_) | .Needed | .Failed(_) | .Stale(_, _) => false
+    }
+    if !current { return }
+    r = match move result {
+        .Ok(value) => .Ready(id, move value)
+        .Err(reason) => match move std.mem.replace(mut r, .Needed) {
+            .Refreshing(_, value) => .Stale(move value, reason.message())
+            .Loading(_) | .Ready(_, _) | .Due(_) | .Needed | .Failed(_) | .Stale(_, _) => .Failed(reason.message())
+        }
+    }
+}
+struct Readings {
+    limits: Reading<api.HarnessUsageLimits> = .Needed
+    context: Reading<Option<api.SessionContext>> = .Needed
+    git: Reading<api.WorkspaceGit> = .Needed
+    size: Reading<api.WorkspaceSize> = .Needed
+    stats: Reading<api.MachineStats> = .Needed
+}
+fn Readings.refresh(mut r: Readings) {
+    r.limits.refresh()
+    r.context.refresh()
+    r.git.refresh()
+    r.size.refresh()
+    r.stats.refresh()
+}
+fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
+    match move event.answer {
+        .Limits(result) => r.limits.finish(event.id, move result)
+        .Context(result) => r.context.finish(event.id, move result)
+        .Git(result) => r.git.finish(event.id, move result)
+        .Size(result) => r.size.finish(event.id, move result)
+        .Stats(result) => r.stats.finish(event.id, move result)
+    }
+}
+fn Reading.busy<T>(r: Reading<T>) -> bool { r is .Loading(_) | .Refreshing(_, _) }
+fn Readings.resample(mut r: Readings, id: core.RequestId) {
+    if r.stats is .Ready(previous, _) && previous == id { r.stats.refresh() }
+}
+pub enum Query { Git, Size, Stats, Limits, Context }
+pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
+    needs { client.inspections.Inspections } {
+    let out: Vec<Msg> = []
+    let r = s.readings
+    if s.section is .Harness && s.focus is .Chat(chat) {
+        if r.limits is .Needed | .Due(_) {
+            let id = client.inspections.Inspections.ask(space.machine, .Limits(chat.text.clone()))
+            out.push(.Started(.Limits, id))
+        }
+        if r.context is .Needed | .Due(_) {
+            let id = client.inspections.Inspections.ask(space.machine, .Context(chat.text.clone()))
+            out.push(.Started(.Context, id))
+        }
+    }
+    if s.section is .Info {
+        if r.git is .Needed | .Due(_) {
+            let id = client.inspections.Inspections.ask(space.machine, .Git(space.id.text.clone()))
+            out.push(.Started(.Git, id))
+        }
+        if r.size is .Needed | .Due(_) {
+            let id = client.inspections.Inspections.ask(space.machine, .Size(space.id.text.clone()))
+            out.push(.Started(.Size, id))
+        }
+    }
+    if s.section is .Machine && r.stats is .Needed | .Due(_) {
+        out.push(.Started(.Stats, client.inspections.Inspections.ask(space.machine, .Stats)))
+    }
+    out
+}

@@ -1,0 +1,9 @@
+/// Adapter: read workspace details and machine measurements.
+Package {
+    name: "client.inspections.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "client.inspections" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "core" }
+    ]
+}

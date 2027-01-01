@@ -107,6 +107,8 @@ fn State.step_sidebar(mut s: State, back: bool, workspaces: bool, mut cmds: ui.C
 }
 
 pub fn Msg.files() -> Msg { .Inspector(.Show(.Files)) }
+pub fn Msg.harness() -> Msg { .Inspector(.Show(.Harness)) }
+pub fn Msg.machine_stats() -> Msg { .Inspector(.Show(.Machine)) }
 
 pub fn State.update_desktop(mut s: State) needs { client.workspaces.Desktop } {
     if s.desktop_event is .Some(event) {
