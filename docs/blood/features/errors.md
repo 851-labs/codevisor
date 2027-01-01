@@ -8,7 +8,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
 - [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. (waits for app-life)
 - [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
-- [ ] (M) Include the version, build and update channel I was using, my operating system and its version, and my graphics hardware. Keep test builds out of customer reports. (waits for the release owner and client-look)
+- [ ] (M) Include the update channel, system version and graphics hardware I was using. Keep test builds out of customer reports. (waits for the release owner and client-look)
 - [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable. (waits for client-settings to verify consent when the store cannot open)
 - [ ] (S) Report when a terminal cannot open. (waits for client-files)
 - [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code. (waits for client-mac)
@@ -17,7 +17,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (M) On Mac and Windows, show support where a window stopped responding for five seconds. Leave an idle window alone. (waits for client-mac and Windows testing)
 - [ ] (M) Keep the trace readable if I install an update before reopening the app. (waits for updater and release symbols)
 - [ ] (S) Report a failure to relaunch after an update. (waits for updater)
-- [ ] (S) After a crash in the installed app, let support see the right version and readable functions in Sentry. (waits for the release owner)
+- [ ] (S) After a crash, hang or failed start in the installed app, let support see readable functions and both versions in Sentry. (waits for the release owner)
 
 ## Consent
 
@@ -74,11 +74,19 @@ Keep the line local. Omit identifiers, wall time, paths, arguments, free text an
 
 The live adapter provides `client.errors.Reports`. Use `note` for named actions and `report` for an unexpected handled failure. Samples provide a silent layer. Native handlers reserve a single private pending file. The first fault wins until the next start. Use `disable` to disarm and remove even a completed record. Normal shutdown discards an empty reservation and leaves a completed report for the next launch.
 
-Linux packages keep the ELF function table by default. The packager strips DWARF debug information. A Linux x86-64 trial using the extracted Debian executable verified native crash and hang replay without a debugger. Under Linux ARM64 emulation, an optimized native test without frame pointers recovered the caller chain on restart for an abort, a segmentation fault and a breakpoint trap. The emulator rejected the thread timer. The installed client and hang check still need ARM64 hardware. For a development executable, use `BLOOD_FLAGS=--symbols ./b client`. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
+Linux packages keep the ELF function table by default. The packager strips DWARF debug information. A Linux x86-64 trial using the extracted Debian executable verified native crash and hang replay without a debugger. Under Linux ARM64 emulation, an optimized native test without frame pointers recovered the caller chain on restart for an abort, a segmentation fault and a breakpoint trap. The emulator rejected the thread timer. The installed client and hang check still need ARM64 hardware. For a development executable, use `BLOOD_FLAGS=--symbols ./b client`. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Mac and Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
 
 The adapter is not yet enabled in distributed builds. The first Linux trials used temporary startup hooks for a handled failure, a Blood assertion, a native abort and a deliberate stall. A later test of the extracted Debian package caught a native abort, resolved its frames on restart and removed a pending record on opt-out. It used a scratch profile, synthetic metadata and a loopback listener. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
 
 A scratch server test using a fixture trap produced the expected server version and a readable caller and faulting function. The server includes a source filename and line, uses the build number for dist when available and reads the channel from the release stamp. Unstamped servers stay silent unless a reporter trial supplies both an explicit destination and the diagnostics switch. Such trials use development. Do not copy its frame fields into client reports.
+
+## Package and server versions
+
+Use the short version and decimal build from the Mac bundle. Linux and Windows keep the same two package arguments beside the executable in `report-build.json`. This file cannot turn on delivery or select an endpoint. Neither can signing the app. A package trial still needs the explicit loopback option, a separate profile and a saved choice.
+
+The local startup health response supplies `server_version`. Only a canonical three-part numeric version is accepted. The recorder keeps it as one integer alongside the captured frames, so a newer server cannot change a previous crash. A missing reply or a development suffix yields `unknown`. Do not assume the server matches the client. A startup screen for a server failure, upgrade failure or setup failure can send one in-memory trace after consent. It omits the underlying message. Ordinary startup progress and a slow server do not trigger it. An unreadable profile cannot authorize a report. A failure before the profile loads remains outside this recorder.
+
+In the extracted Linux package, a synthetic client version of 1.2.3 and build 456 overrode deliberately incorrect trial fields. The receiver saw server 2.4.6 on both a native abort and a window hang. Starting without a running server produced `ServerStartFailed` with the server version unknown. The trace shows the client detecting the failure. A server crash needs its own report. The Mac and Windows packaging fields have fixture checks only. Their runtime traces still need native trials.
 
 ## Local packaged trial
 
@@ -98,7 +106,7 @@ Use an isolated test profile and a scratch server. Build with `./b package --ver
 }
 ```
 
-All metadata here is synthetic. Trial events use the development environment. The trial does not discover release information or contact a production project. It posts an envelope to the local listener at `/api/1/envelope/`. Start with a saved true switch in the scratch profile. After a fault check that `trial-report` contains only numbers under the expected keys. Restart the same binary and verify that the listener sees readable functions. Repeat with the switch saved false and verify that the record disappears without a request.
+The package supplies the version, build number and system. The example supplies the remaining fields and fallback values for an unpackaged test program. Trial events use the development environment and never contact a production project. It posts an envelope to the local listener at `/api/1/envelope/`. Start with a saved true switch in the scratch profile. After a fault check that `trial-report` contains only numbers under the expected keys. Restart the same binary and verify that the listener sees readable functions. Repeat with the switch saved false and verify that the record disappears without a request.
 
 The profile update opens the gate. Before opening a connection, the worker moves the previous crash to a retry file and tells the window it can arm capture again. It keeps the two newest completed records in `trial-report.retry` and `trial-report.older`. A third completed record replaces the oldest on restart. The current launch has its own reservation. Failed sends retry after five seconds, doubling the delay up to 160 seconds. The window times drawing, input and turns separately so its ordinary idle wait does not count as a hang. Turning the switch off cancels the retry wait and purges the current file and both queued files. Replay checks that the same record is still present before posting. A request that already left the process cannot be recalled.
 
