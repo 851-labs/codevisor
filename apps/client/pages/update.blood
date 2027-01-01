@@ -120,7 +120,11 @@ priv fn State.on_content(
     } }) { mut c =>
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
-    let edited = s.tabs[i].leaves[j].content.has_edits()
+    let part = s.tabs[i].leaves[j].content
+    let edited = part.has_edits()
+    if (edited || part is .Chat(_) | .Shell(_)) && !s.touched.any({ k => k.0 == tab && k.1 == pane }) {
+        s.touched.push((tab.clone(), pane))
+    }
     if edited { s.tabs[i].lifetime = .Permanent }
     match out {
         .Some(.Becomes { title, content }) => {
@@ -214,6 +218,7 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
     let out: Vec<Msg> = []
     for tab in s.tabs {
         for l in tab.leaves {
+            if events.is_empty() { return out }
             while events.find_index({ e =>
                 if e is .Terminal(.Stream { target, .. }) {
                     target.workspace == s.id && target.tab == tab.id.text && target.pane == l.pane.n
@@ -249,24 +254,6 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
     if !permanent && !tab.leaves[0].content.has_edits() { tab.lifetime = .Preview }
     s.tabs[i] = move tab
     s.refresh_strip()
-}
-
-pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs {
-    client.find.Search, client.links.Browser
-    client.models.Models, client.chats.Bodies
-    client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
-} {
-    let out: Vec<Msg> = []
-    for i in 0..s.tabs.len() {
-        let tab = s.tabs[i]
-        for l in tab.leaves {
-            let visible = i == s.selected || tab.panes.tree.is_hidden(l.pane)
-            if move l.content.ask(space, tab.id.text, l.pane.n, visible) is .Some(m) {
-                out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move m })
-            }
-        }
-    }
-    out
 }
 
 fn State.remember(mut s: State, move content: client.contents.State) {

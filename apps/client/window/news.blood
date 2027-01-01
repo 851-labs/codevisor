@@ -79,9 +79,13 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
-    if s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(space) {
-        if move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
-        for m in move s.pages[i].ask(space) { out.push(.Page(space.id.clone(), move m)) }
+    let selected = s.page_index()
+    for i in 0..s.pages.len() {
+        let shows = selected == .Some(i)
+        if !shows && !s.pages[i].pending_content() { continue }
+        let space = s.known.workspace(s.pages[i].id()) ?? continue
+        if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
+        for m in move s.pages[i].ask(space, shows) { out.push(.Page(space.id.clone(), move m)) }
     }
     for e in move client.media.Library.take_events() { out.push(.Preview(.Event(move e))) }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
