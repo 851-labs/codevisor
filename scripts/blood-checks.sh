@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repository="repos/$GITHUB_REPOSITORY/actions"
-blood_macs=2
+blood_macs=3
 workflows_with_macs="build-client-blood check-client-blood-mac check-client-pictures check-server-blood-mac
   check-updater-blood release-blood release-blood-mac"
 
