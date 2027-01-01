@@ -124,7 +124,7 @@ fn State.change_content(
         if s.shared_file(path) {
             s.remove_shared(i, leaf)
             s.tabs[i].leaves[j].origin = .Local
-        } else { s.edits.queue(key, .File(title.clone(), path.clone())) }
+        } else { s.edits.queue(key, .File(title.clone(), machine_file(s.recent_files.root, path))) }
     }
     s.tabs[i].leaves[j].title = title.clone()
     s.tabs[i].leaves[j].descriptor = content.clone()

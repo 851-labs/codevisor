@@ -29,11 +29,12 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
             }
             // The first conversation can already be mounted when navigation catches up with promotion.
             let shown = s.tabs[i].leaves[j].descriptor
-            let same = shown == item.content || shown is .Chat { id, .. }
+            let content = editor_content(w.root, item.content)
+            let same = shown == content || shown is .Chat { id, .. }
                 && item.content is .Chat { id: other, .. } && id == other
-            if !same { s.tabs[i].leaves[j].content = client.contents.State.new(item.content) }
+            if !same { s.tabs[i].leaves[j].content = client.contents.State.new(content) }
             s.tabs[i].leaves[j].title = item.title.clone()
-            s.tabs[i].leaves[j].descriptor = item.content.clone()
+            s.tabs[i].leaves[j].descriptor = move content
             continue
         }
         s.edits.discard(before.id.text)
@@ -64,13 +65,14 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
             s.tabs[i].leaves[j].origin = .Shared(item.id.text.clone())
             continue
         }
-        let tab = Tab.remote(item)
+        let tab = Tab.remote(item, w.root)
         if s.tabs.find_index({ t => t.lifetime is .Initial }) is .Some(i) {
             s.tabs[i] = move tab
         } else { s.tabs.push(move tab) }
     }
     if s.tabs.is_empty() { s.placeholder() }
     s.remote = w.tabs.clone()
+    s.upgrade_files()
     s.sort_shared()
     s.selected = s.index_of(old) ?? std.num.min(s.selected, s.tabs.len() - 1)
     s.refresh_strip()
@@ -86,8 +88,8 @@ enum Origin { Local, Publishing(str, core.RequestId), Shared(str), Failed { id: 
 enum Progress { Queued, Sending(core.RequestId), Waiting(core.RequestId), Accepted }
 struct Removal { id: str, index: u64, progress: Progress }
 
-fn Tab.remote(item: client.workspaces.Tab) -> Tab {
-    let tab = Tab.new(item.id, item.title, item.content)
+fn Tab.remote(item: client.workspaces.Tab, root: Option<str>) -> Tab {
+    let tab = Tab.new(item.id, item.title, editor_content(root, item.content))
     tab.leaves[0].origin = .Shared(item.id.text.clone())
     if item.content is .Terminal { tab.leaves[0].terminal_resource = item.resource.clone() }
     tab
@@ -157,10 +159,13 @@ pub fn State.publish(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
             let leaf = tab.leaves[j]
             let pane = if leaf.origin is .Retry(id) { id.clone() } else { client.pane_sync.Panes.new_id() }
             let key = leaf.resource_key(s.id, tab.id.text)
+            let content = if leaf.descriptor is .File { path } {
+                client.workspaces.TabContent.File { path: machine_file(s.recent_files.root, path) }
+            } else { leaf.descriptor.clone() }
             let change = client.pane_sync.Change {
                 workspace: s.id.clone(), pane: pane.clone()
                 write: .Open {
-                    title: leaf.title.clone(), content: leaf.descriptor.clone()
+                    title: leaf.title.clone(), content
                     resource: key
                 }
             }
@@ -225,7 +230,7 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
         let r = s.removals.remove(i) catch { std.NotFound => return }
         if s.remote.find_index({ t => t.id.text == r.id }) is .Some(k) && s.locate(r.id) is .None {
             let at = std.num.min(s.tabs.len(), r.index)
-            let tab = Tab.remote(s.remote[k])
+            let tab = Tab.remote(s.remote[k], s.recent_files.root)
             if s.index_of(tab.id.text) is .Some(_) {
                 s.opened += 1
                 tab.id.text = "new-${s.opened}"

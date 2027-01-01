@@ -123,9 +123,10 @@ fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.T
 pub fn State.new(w: client.workspaces.Workspace) -> State {
     let s = State {
         recent_files: RecentFiles { root: w.root.clone() }, machine: w.machine.clone(), main_chat: w.main_chat.clone()
-        id: w.id.clone(), remote: w.tabs.clone(), tabs: [Tab.remote(t) for t in w.tabs]
+        id: w.id.clone(), remote: w.tabs.clone(), tabs: [Tab.remote(t, w.root) for t in w.tabs]
     }
     if s.tabs.is_empty() { s.placeholder() }
+    s.upgrade_files()
     s.refresh_strip()
     s
 }

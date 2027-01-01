@@ -437,3 +437,43 @@ test "three columns fit between the sidebar and inspector at 1280 points" {
     let _ = s.run(.SplitRight, mut c)
     assert s.tabs[0].leaves.len() == 3
 }
+
+test "a relative file pane upgrades once and the absolute reply keeps the same editor" {
+    let w = scratch_workspace()
+    w.root = .Some("/Market")
+    w.tabs[0].content = .File { path: "src/shipping.js" }
+    let s = State.new(w)
+    assert s.edits.file_pending("a")
+    let pane = s.tabs[0].leaves[0].pane
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(7)
+    let doc = client.workspaces.Document { content: "original", language: "", version: "one" }
+    let _ = s.on(.Content { tab: "a", pane, msg: .Editor(.Started(id)) }, mut c)
+    let _ = s.on(.Content { tab: "a", pane, msg: .Editor(.Event(.Read(id, .Ok(.Open(doc))))) }, mut c)
+    let _ = s.on(.Content { tab: "a", pane, msg: .Editor(.Insert("draft")) }, mut c)
+    w.tabs[0].content = .File { path: "/Market/src/shipping.js" }
+    s.reconcile(w, 1)
+    assert !s.edits.file_pending("a")
+    assert s.tabs[0].leaves[0].content.has_edits()
+    let _ = s.run(.Undo, mut c)
+    assert !s.tabs[0].leaves[0].content.has_edits()
+    assert s.focused_file() == .Some("src/shipping.js")
+    let back = State.new(w)
+    assert !back.edits.file_pending("a")
+    assert back.focused_file() == .Some("src/shipping.js")
+}
+
+test "the review title fits beside the branch selector in the window toolbar" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .Changes
+    let s = State.new(w)
+    assert s.pane_bar(690.0) is .Window(room) && room >= 130.0
+}
+
+test "file tab paths use the machine root once and leave folder pickers alone" {
+    assert machine_file(.Some("/Market/"), "src/shipping.js") == "/Market/src/shipping.js"
+    assert machine_file(.Some("/Market"), "/Market/shipping.js") == "/Market/shipping.js"
+    assert machine_file(.Some("/Market"), "/") == "/"
+    assert machine_file(.Some("/Market"), "src/") == "src/"
+    assert machine_file(.Some("C:\\Market"), "src/a") == "C:\\Market\\src\\a"
+}

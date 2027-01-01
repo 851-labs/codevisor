@@ -60,7 +60,9 @@ pub fn State.renamed(mut s: State, old: str, next: str) {
                 leaf.content.relocated(target)
                 leaf.title = title.clone()
                 leaf.descriptor = .File { path: target.clone() }
-                if leaf.origin is .Shared(key) { s.edits.queue(key, .File(title.clone(), target.clone())) }
+                if leaf.origin is .Shared(key) {
+                    s.edits.queue(key, .File(title.clone(), machine_file(s.recent_files.root, target)))
+                }
             }
         }
     }
