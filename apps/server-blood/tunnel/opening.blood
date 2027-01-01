@@ -64,12 +64,20 @@ priv fn Post.end(move post: Post) needs { server.app.AppHost } {
 
 priv fn Post.is_open(post: Post) -> bool { !post.app.is_closing() && post.app.cloud.gate.is_open_at(post.endpoint) }
 
-priv fn publish(app: server.app.App, gate: Gate) { if gate.known_address() is .Some(address) { let _ = app.cloud.say(server.values.object().with_text("t", "tunnel-addr").with("tunnel", address.clone())) } }
+priv fn publish(app: server.app.App, gate: Gate) {
+    gate.publish({ address =>
+        let _ = app.cloud.say(server.values.object().with_text("t", "tunnel-addr").with("tunnel", address.clone()))
+    })
+}
 
 priv fn Post.publish_addresses(post: Post) needs { server.app.AppHost } {
     while post.endpoint.next_address() is .Some(address) {
-        if !post.is_open() { return }
-        if post.app.cloud.gate.note_address(address) { report("Tunnel: home relay ${address.relay ?? ""}") }
+        if post.app.is_closing() { return }
+        match post.app.cloud.gate.note_address(post.endpoint, address) {
+            .Retired => return,
+            .Same => {},
+            .NewHome { relay } => report("Tunnel: home relay $relay"),
+        }
         publish(post.app, post.app.cloud.gate)
     }
 }

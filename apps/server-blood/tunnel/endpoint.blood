@@ -98,3 +98,22 @@ pub fn Address.shown(address: Address) -> server.values.Value {
 }
 
 priv fn ended_text(bytes: Vec<u8>) -> str { std.text.from_utf8_lossy(bytes[..std.bytes.find_byte(bytes, 0, bytes.len(), 0)]) }
+
+test "a retired listener cannot publish over its replacement" {
+    let source = Endpoint { handle: 1 }
+    let retired = Endpoint { handle: 2 }
+    let listener = Listener.Open { endpoint: move source, binding: "new", announcement: .Pending }
+    let current = Endpoint { handle: 1 }
+    let address = Address { endpoint: "current", relay: .Some("relay"), direct: [] }
+    assert listener.note(retired, address) is .Retired
+    assert listener.address() is .None
+    assert listener.note(current, address) is .NewHome { .. }
+    assert listener.note(current, address) is .Same
+    assert listener.note(retired, Address { endpoint: "old", relay: .None, direct: [] }) is .Retired
+    assert listener.address() is .Some(saved) && saved.is_text("endpointId", "current")
+    listener.reset_address()
+    assert listener.address() is .None && listener.bound_as("new")
+    match move listener { .Closed => { assert false }, .Open { endpoint, .. } => { let Endpoint { handle } = move endpoint } }
+    let Endpoint { handle: first } = move retired
+    let Endpoint { handle: second } = move current
+}
