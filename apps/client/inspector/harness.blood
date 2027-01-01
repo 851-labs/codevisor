@@ -1,0 +1,101 @@
+namespace client.inspector
+
+enum Focus { Other, Chat(client.workspaces.ChatId) }
+pub fn State.follow(mut s: State, chat: Option<view client.workspaces.ChatId>) {
+    if chat is .Some(id) {
+        if s.focus is .Chat(old) && old == id { return }
+        s.focus = .Chat(id.to_owned())
+    } else {
+        if s.focus is .Other && !(s.section is .Harness) { return }
+        s.focus = .Other
+        if s.section is .Harness { s.select(.Info) }
+    }
+    s.readings.context = .Needed
+    s.readings.limits = .Needed
+}
+
+enum Pace { Unknown, OnPace, Reserve(i64), Deficit(i64, i64), Exhausted }
+fn pace(used: f64, duration: f64, remaining: f64) -> Pace {
+    if used >= 100.0 { return .Exhausted }
+    if remaining <= 0.0 || remaining > duration { return .Unknown }
+    let elapsed = duration - remaining
+    let expected = elapsed / duration * 100.0
+    if expected < 3.0 { return .Unknown }
+    let difference = expected - std.num.max(used, 0.0)
+    let amount = std.f64.floor(difference.abs() + 0.5).to_i64()
+    if amount == 0 { return .OnPace }
+    if difference > 0.0 { return .Reserve(amount) }
+    .Deficit(amount, ((100.0 - used) * elapsed / used).to_i64())
+}
+priv fn remaining_seconds(reset: str, fetched: str) -> Option<f64> {
+    let .Ok(end) = try std.time.parse_rfc3339(reset) else { return .None }
+    let .Ok(now) = try std.time.parse_rfc3339(fetched) else { return .None }
+    .Some((end.ns.to_f64() - now.ns.to_f64()) / 1e9)
+}
+fn Pace.label(p: Pace) -> str {
+    match p {
+        .Unknown => ""
+        .OnPace => "On pace"
+        .Reserve(n) => "$n% in reserve"
+        .Deficit(n, seconds) => "$n% in deficit · Runs out in ${uptime(seconds.to_f64())}"
+        .Exhausted => "Exhausted"
+    }
+}
+priv fn usage_rows(limits: api.HarnessUsageLimits, mut rows: Vec<kit.Description>) {
+    if limits.account_email is .Some(email) { rows.push(row("Account", email.clone())) }
+    else if limits.account_label is .Some(label) { rows.push(row("Account", label.clone())) }
+    if limits.plan is .Some(plan) { rows.push(row("Plan", plan.clone())) }
+    if limits.credits is .Some(c) {
+        let amount = if c.unlimited { "Unlimited" } else if !c.has_credits { "Exhausted" }
+            else { (c.balance ?? "Available").clone() }
+        rows.push(row("Credits", move amount))
+    }
+    for window in limits.windows {
+        rows.push(row(window.label, load_text(.Some(window.used_percent)), true))
+        if window.resets_at is .Some(reset) && remaining_seconds(reset, limits.fetched_at) is .Some(seconds) {
+            let duration = (window.duration_minutes ?? 0).to_f64() * 60.0
+            let label = pace(window.used_percent, duration, seconds).label()
+            if !label.is_empty() { rows.push(row("Pace", move label)) }
+            let when = if seconds > 0.0 { "in ${uptime(seconds)}" } else { "Due now" }
+            rows.push(row("Resets", move when, true))
+        } else if window.used_percent >= 100.0 { rows.push(row("Status", "Exhausted")) }
+    }
+    if limits.detail is .Some(detail) { rows.push(row("Status", detail.clone())) }
+    if rows.is_empty() { rows.push(row("Limits", "Unavailable")) }
+}
+priv fn context_rows(context: api.SessionContext, mut rows: Vec<kit.Description>) {
+    rows.push(row("Used", "${context.total_tokens} tokens", true))
+    if context.max_tokens > 0 {
+        let free = std.num.max(0, context.max_tokens - context.total_tokens)
+        rows.push(row("Free", "$free tokens", true))
+    }
+    for category in context.categories { rows.push(row(category.name, "${category.tokens}", true)) }
+    for tool in context.mcp_tools { rows.push(row(tool.name, "${tool.tokens}", true)) }
+}
+priv fn Reading.initial<T>(r: Reading<T>) -> bool { r is .Needed | .Loading(_) }
+fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let r = s.readings
+    if online && (r.limits.initial() || r.context.initial()) {
+        facts(mut v, "Harness", [row("Harness", "Loading…")], w, p)
+        return
+    }
+    let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_M, kit.SPACE_XS) }
+    let inner = w - kit.SPACE_M * 2.0
+    if s.heading(.Usage, w, p, mut v) {
+        let rows: Vec<kit.Description> = []
+        if r.limits.data() is .Some(limits) { usage_rows(limits, mut rows) }
+        kit.group(mut v, "limits", "", r.limits.status(online), b, p) { mut v =>
+            facts(mut v, "Usage", rows, inner, p)
+        }
+    }
+    if s.heading(.Context, w, p, mut v) {
+        let rows: Vec<kit.Description> = []
+        if r.context.data() is .Some(value) {
+            if value is .Some(context) { context_rows(context, mut rows) }
+            else { rows.push(row("Context", "Unavailable")) }
+        }
+        kit.group(mut v, "context", "", r.context.status(online), b, p) { mut v =>
+            facts(mut v, "Context", rows, inner, p)
+        }
+    }
+}

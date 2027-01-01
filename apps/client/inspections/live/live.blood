@@ -1,0 +1,32 @@
+namespace client.inspections.live
+
+pub struct Question { priv action: client.inspections.Request }
+impl client.calls.Question<client.inspections.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.action {
+            .Git(id) => api.get_workspace_git(id, api.GetWorkspaceGitQuery { pull_request: .Some(true) })
+            .Size(id) => api.get_workspace_size(id)
+            .Limits(chat) => api.get_session_usage_limits(chat)
+            .Context(chat) => api.get_session_context(chat)
+            .Stats => api.get_machine_stats()
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.inspections.Event {
+        let answer: client.inspections.Answer = match q.action {
+            .Git(_) => .Git(reply.read())
+            .Size(_) => .Size(reply.read())
+            .Limits(_) => .Limits(reply.read())
+            .Context(_) => .Context(reply.read())
+            .Stats => .Stats(reply.read())
+        }
+        client.inspections.Event { id, answer: move answer }
+    }
+}
+pub layer Live(
+    line: view Mutex<client.calls.Line<Question, client.inspections.Event>>
+): client.inspections.Inspections {
+    fn ask(machine: client.workspaces.MachineId, request: client.inspections.Request) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { action: request.clone() }) }
+    }
+    fn take_events() -> Vec<client.inspections.Event> { line.with { mut l => l.take_events() } }
+}

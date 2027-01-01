@@ -1,0 +1,44 @@
+namespace client.inspector
+
+test "a late reply cannot replace a newer measurement or a different workspace" {
+    let r: Reading<i64> = .Needed
+    let a = core.RequestId.new(1)
+    let b = core.RequestId.new(2)
+    r.begin(a)
+    r.refresh()
+    r.begin(b)
+    r.finish(a, .Ok(3))
+    assert r is .Loading(id) && id == b
+    r.finish(b, .Ok(0))
+    assert r is .Ready(_, 0)
+    r.refresh()
+    r.begin(a)
+    r.finish(a, .Err(.Unreachable { reason: "Away" }))
+    assert r is .Stale(0, _)
+    r.refresh()
+    r.begin(b)
+    r.finish(b, .Ok(4))
+    assert r is .Ready(_, 4)
+}
+test "a first error has no invented data" {
+    let r: Reading<i64> = .Needed
+    let a = core.RequestId.new(1)
+    r.begin(a)
+    r.finish(a, .Err(.Unreachable { reason: "Away" }))
+    assert r is .Failed(_)
+    assert r.data().is_none()
+}
+test "missing measurements differ from zero" {
+    assert load_text(.None) == "Measuring…"
+    assert load_text(.Some(0.0)) == "0%"
+    assert bytes(0) == "0 B"
+    assert bytes(11800000000) == "11.8 GB"
+    assert uptime(89460.0) == "1d 0h"
+}
+test "pace is unknown early and predicts exhaustion from elapsed usage" {
+    assert pace(10.0, 18000.0, 17940.0) is .Unknown
+    assert pace(10.0, 18000.0, 10800.0) is .Reserve(30)
+    assert pace(40.0, 18000.0, 10800.0) is .OnPace
+    assert pace(80.0, 18000.0, 10800.0) is .Deficit(40, 1800)
+    assert pace(100.0, 18000.0, 10800.0) is .Exhausted
+}

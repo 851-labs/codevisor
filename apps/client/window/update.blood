@@ -5,6 +5,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     s.handle(move m, mut cmds)
     if s.page_index() is .Some(i) {
         let page = s.pages[i]
+        s.inspector.follow(page.focused_chat())
         s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), cmds.now())
     }
     s.refresh_menu_bar(mut cmds)

@@ -128,6 +128,11 @@ priv fn Leaf.tab_title(l: Leaf, name: Option<str>) -> str {
 }
 /// What the pane with the keyboard is, for the keys that count there.
 @derive(Copy, Eq, Show) pub enum Place { Chat, Shell, Editor, Review, Other }
+pub fn State.focused_chat(s: State) -> Option<view client.workspaces.ChatId> {
+    let t = s.tabs[s.selected]
+    if t.leaves[t.focused_leaf()].descriptor is .Chat { id, .. } { return .Some(id) }
+    .None
+}
 pub fn State.place(s: State) -> Place {
     let t = s.tabs[s.selected]
     match t.leaves[t.focused_leaf()].content {

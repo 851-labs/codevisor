@@ -1,20 +1,71 @@
 /// The pane on the right: a few sections, one at a time.
 namespace client.inspector
 
-@derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Media, Links, Files }
-priv fn Section.title(s: Section) -> str {
-    match s { .Info => "Info", .Media => "Media", .Links => "Links", .Files => "Files" }
+@derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Harness, Machine, Media, Links, Files }
+fn Section.title(s: Section) -> str {
+    match s {
+        .Info => "Info", .Harness => "Harness"
+        .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
-pub enum Msg { Show(Section), Files(client.files.Msg) }
+@derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context }
+pub enum Msg {
+    Tabs(kit.ScrollingTabsMsg), Fold(Card)
+    Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
+    Show(Section), Files(client.files.Msg)
+}
 pub enum Out { Open(str, bool) }
 pub struct State {
+    priv focus: Focus = .Other
+    priv readings: Readings = Readings {}
     priv section: Section = .Info
+    priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.new()
+    priv folded: Vec<Card> = []
     priv files: client.files.State = client.files.State.new()
 }
 pub fn State.new() -> State { State {} }
+fn State.sections(s: State) -> Vec<Section> {
+    let sections: Vec<Section> = []
+    for one in Section.values() {
+        if one is .Harness && s.focus is .Other { continue }
+        sections.push(one)
+    }
+    sections
+}
+fn State.select(mut s: State, section: Section) {
+    if section != s.section { s.readings.refresh() }
+    s.section = section
+}
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
-        .Show(section) => s.section = section
+        .Show(section) => s.select(section)
+        .Tabs(action) => {
+            if s.tabs.on(action, mut cmds) is .Some(i) {
+                let sections = s.sections()
+                if i < sections.len() { s.select(sections[i]) }
+            }
+        }
+        .Fold(card) => {
+            if s.folded.contains(card) { s.folded.retain { c => c != card } }
+            else { s.folded.push(card) }
+        }
+        .Refresh => s.readings.refresh()
+        .Started(query, id) => match query {
+            .Limits => s.readings.limits.begin(id)
+            .Context => s.readings.context.begin(id)
+            .Git => s.readings.git.begin(id)
+            .Size => s.readings.size.begin(id)
+            .Stats => s.readings.stats.begin(id)
+        }
+        .Answer(event) => {
+            let id = event.id
+            let sample = event.answer is .Stats(.Ok(_))
+            s.readings.receive(move event)
+            // Measurements have a three-second cadence. Only the visible Machine page starts a new read.
+            if sample && s.readings.stats is .Ready(current, _) && current == id {
+                cmds.after(std.time.millis(3000), .Resample(id))
+            }
+        }
+        .Resample(id) => s.readings.resample(id)
         .Files(msg) => {
             let out = cmds.scope({ (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut c =>
                 s.files.on(move msg, mut c)
@@ -30,7 +81,11 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     let m = s.files.ask(space) ?? return .None
     .Some(.Files(move m))
 }
-pub fn State.change_workspace(mut s: State) { s.files = client.files.State.new() }
+pub fn State.change_workspace(mut s: State) {
+    s.focus = .Other
+    s.files = client.files.State.new()
+    s.readings = Readings {}
+}
 
 /// The workspace in the window and the machine it is on, which can be gone from the list.
 @derive(Copy) pub struct Subject {
@@ -42,18 +97,20 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
     let room = std.num.max(w - kit.SPACE_L * 2.0, 1.0)
     let pad = ui.Insets { left: kit.SPACE_L, right: kit.SPACE_L, top: kit.TOOLBAR_HEIGHT + kit.SPACE_XS }
     v.col("all", ui.Box { h: .Fill, gap: kit.SPACE_L, pad }) { mut v =>
-        let titles = kit.title_segments([one.title() for one in Section.values()])
-        let selected = Section.values().find_index({ one => one == s.section }) ?? 0
-        let look = kit.Segmented { w: room }
-        kit.segmented_control(mut v, "sections", "Inspector sections", titles, [selected], look, p) { i =>
-            .Show(Section.values()[i])
-        }
+        let sections = s.sections()
+        let titles = kit.title_segments([one.title() for one in sections])
+        let selected = sections.find_index({ one => one == s.section }) ?? 0
+        s.tabs.draw(mut v, "Inspector sections", titles, selected, room, p) { m => .Tabs(m) }
         match s.section {
-            .Info => draw_info(of, room, p, mut v)
+            .Info | .Machine | .Harness => v.scroll(s.section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("groups", ui.Box { gap: kit.SPACE_M }) { mut v =>
+                    s.draw_details(of, room, p, mut v)
+                }
+            }
             .Media => draw_nothing("No Media", p, mut v)
             .Links => draw_nothing("No Links", p, mut v)
             .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
-                let h = v.height() - kit.TOOLBAR_HEIGHT - kit.LIST_ROW_HEIGHT - kit.SPACE_L * 2.0
+                let h = v.height() - kit.TOOLBAR_HEIGHT - kit.TAB_ROW_HEIGHT - kit.SPACE_L * 2.0
                 s.files.draw(room, h, p, mut v)
             }
         }
@@ -62,22 +119,13 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
 priv fn draw_nothing(title: str, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.empty_state(mut v, "nothing", kit.EmptyState { title: title.clone() }, p, .None, .None)
 }
-priv fn draw_info(of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let facts: Vec<kit.Description> = []
-    if !of.workspace.project.is_empty() {
-        facts.push(kit.Description { term: "Project", value: of.workspace.project.clone() })
-    }
-    if of.machine is .Some(m) {
-        facts.push(kit.Description { term: "Machine", value: m.name.clone() })
-        facts.push(kit.Description { term: "Connection", value: reach_text(m.reach) })
-    }
-    facts.push(kit.Description { term: "Tabs", value: "${of.workspace.tabs.len()}" })
-    kit.description_list(mut v, "facts", "Details", facts, w, kit.DescriptionList { has_dividers: true }, p)
-}
-priv fn reach_text(r: client.workspaces.Reach) -> str {
+fn reach_text(r: client.workspaces.Reach) -> str {
     match r { .Online => "Connected", .Connecting => "Connecting…", .CatchingUp => "Catching up…", .Offline { reason } => reason.clone() }
 }
-pub fn State.recover(mut s: State, why: client.workspaces.Recovery) { s.files.recover(why) }
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    s.files.recover(why)
+    s.readings.refresh()
+}
 
 pub fn State.preview(s: State, w: client.workspaces.Workspace, path: str)
     -> Option<(Vec<client.media.Source>, i64, ui.Id)> { s.files.preview(w, path) }
