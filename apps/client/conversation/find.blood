@@ -77,7 +77,15 @@ priv fn State.set_find_space(mut s: State, height: f32) {
     if s.pane_header > 0.0 { s.transcript.set_reading_top(s.pane_header + height) }
     else { s.transcript.top = height }
 }
-fn State.start_find(mut s: State) {
+/// Refocusing selects the query without losing the current match or restarting a scan.
+fn State.show_find(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.original = .Idle
+    s.find.start("", false)
+    if s.search is .Closed { s.start_find() }
+    cmds.focus(s.field)
+}
+
+priv fn State.start_find(mut s: State) {
     s.set_find_space(kit.FIND_CAPSULE_HEIGHT + 24.0)
     s.transcript.highlight = .None
     let phase: Phase = if s.find.to_query().text.is_empty() { .Ready }
@@ -198,9 +206,7 @@ fn State.on_find(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>) {
     } else if action is .Search { s.start_find() }
     else if action is .Next | .Previous {
         let .Open(r) = move std.mem.replace(mut s.search, .Closed) else {
-            s.find.start("", false)
-            s.start_find()
-            cmds.focus(s.field)
+            s.show_find(mut cmds)
             return
         }
         let before = r.history.count()
