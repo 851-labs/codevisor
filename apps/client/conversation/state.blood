@@ -10,6 +10,7 @@ pub struct State {
     priv progress_panel: ProgressPanel = .Collapsed
     priv access: Access = .Interactive
     priv queue_start: u64 = 0
+    priv queue_drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
     priv children: Children = Children {}
     priv install: client.chats.Installation = .Unknown
     priv draft_focus: DraftFocus = .Idle

@@ -50,7 +50,10 @@ fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
         if q.attachments is .None && index_in(before, q.id) is .Some(i) {
             attachments = before[i].prompt.attachments.clone()
         }
-        let prompt = client.chats.Prompt { id: q.id.clone(), text: q.text.clone(), attachments: move attachments }
+        let via: Option<str> = if q.attribution is .Some(a) && !a.plugin.trim().is_empty() {
+            .Some(a.plugin.trim())
+        } else { .None }
+        let prompt = client.chats.Prompt { id: q.id.clone(), text: q.text.clone(), attachments: move attachments, via }
         all.push(Outgoing { prompt, stage: if q.steered == .Some(true) { .AwaitingStep } else { .Queued } })
     }
     for o in move before {
@@ -110,4 +113,14 @@ test "the same file survives storage, a refusal, a queue update and a cold read"
     all.clear()
     note_queue(mut all, [q])
     assert words_of(all)[0].prompt.attachments == prompt.attachments
+}
+
+test "queued messages show the name of the app that sent them" {
+    let q = queued("p")
+    q.attribution = .Some(api.PromptAttribution { view_id: "example", plugin: "  Checklist " })
+    let all: Vec<Outgoing> = []
+    note_queue(mut all, [q, queued("plain")])
+    let shown = words_of(all)
+    assert shown[0].prompt.via == .Some("Checklist")
+    assert shown[1].prompt.via is .None
 }

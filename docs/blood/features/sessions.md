@@ -6,11 +6,7 @@ Tried with a real server and an agent that only pretends. Starting a new chat is
 
 - [ ] (S) Hold a whole conversation with the real Codex and the real Claude Code, with a tool, a stop and a message in the middle of an answer.
 - [ ] (M) Quit right after sending, or lose power, and find the message sent or still waiting at the next start. Waits for client-settings.
-- [ ] (L) See the messages that wait for their turn in a list above the message field, with who wrote each one and how many files it has.
-- [ ] (M) Click a waiting message to edit it, save it with Return and get my old draft back with Escape. Keep my text when the agent took the message in the meantime.
-- [ ] (M) Drag waiting messages into another order, send one now or delete it.
 - [ ] (M) See that a message sent in the middle of the work waits for a tool, and send it now or delete it from its menu.
-- [ ] (S) See that the agent is stopping, between my click and its end.
 - [ ] (M) See why an answer ended, with the button that helps: Sign In, Switch Account or Restart.
 - [ ] (M) Send the message of an interrupted answer again, with its files.
 - [ ] (M) Read when my usage limit resets and that the chat goes on by itself then, or choose Don’t Resume.

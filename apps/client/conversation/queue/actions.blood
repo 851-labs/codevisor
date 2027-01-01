@@ -1,6 +1,8 @@
 namespace client.conversation
 
-pub enum QueueAction { Edit(str), Now(str), Delete(str), Earlier(str), Later(str), Page(u64) }
+pub enum QueueAction {
+    Edit(str), Now(str), Delete(str), Earlier(str), Later(str), Page(u64), Drag(kit.reorder.DragMsg), Drop(str)
+}
 
 /// Keep the machine's order. A bot can publish a prompt before removing it from its queue.
 fn queued(c: client.chats.Chat) -> Vec<u64> {
@@ -13,8 +15,15 @@ fn queued(c: client.chats.Chat) -> Vec<u64> {
 }
 
 fn State.queue_action(mut s: State, move action: QueueAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .Drag(msg) { s.queue_drag.on(msg.clone(), mut cmds); return }
+    if action is .Drop(to) {
+        let held = s.queue_drag.take_dropped() ?? return
+        s.move_queued(held.id, to)
+        return
+    }
     if action is .Page(at) { s.queue_start = at; return }
     let rows = queued(s.known)
+    let earlier = action is .Earlier(_)
     for i in 0..rows.len() {
         let prompt = s.known.waiting[rows[i]].prompt
         match action {
@@ -26,19 +35,12 @@ fn State.queue_action(mut s: State, move action: QueueAction, mut cmds: ui.Cmds<
             .Now(id) if prompt.id == id => s.asks.push(.ChangeQueue(.SendNow(id.clone())))
             .Delete(id) if prompt.id == id => s.asks.push(.ChangeQueue(.Delete(id.clone())))
             .Earlier(id) | .Later(id) if prompt.id == id => {
-                if action is .Earlier(_) && i == 0 || action is .Later(_) && i + 1 == rows.len() { return }
-                let next = if action is .Earlier(_) { i - 1 } else { i + 1 }
-                // A bot may already have published a queued prompt. Leave that slot in place.
-                let ids: Vec<str> = []
-                for j in 0..s.known.waiting.len() {
-                    if !(s.known.waiting[j].stage is .Queued) { continue }
-                    let from = if j == rows[i] { rows[next] } else if j == rows[next] { rows[i] } else { j }
-                    ids.push(s.known.waiting[from].prompt.id.clone())
-                }
-                s.asks.push(.ChangeQueue(.Order(move ids)))
-                if next < s.queue_start || next >= s.queue_start + PAGE { s.queue_start = next / PAGE * PAGE }
+                if earlier && i == 0 || !earlier && i + 1 == rows.len() { return }
+                let next = if earlier { i - 1 } else { i + 1 }
+                let other = s.known.waiting[rows[next]].prompt.id.clone()
+                s.move_queued(id, other)
             }
-            .Edit(_) | .Now(_) | .Delete(_) | .Earlier(_) | .Later(_) | .Page(_) => continue
+            .Edit(_) | .Now(_) | .Delete(_) | .Earlier(_) | .Later(_) | .Page(_) | .Drag(_) | .Drop(_) => continue
         }
         return
     }
@@ -78,4 +80,39 @@ test "the queue can advance while editing, and saving still targets the original
     assert s.asks.len() == 1
     assert s.asks[0] is .ChangeQueue(.Edit { id, text, .. }) && id == "original" && text == "Queued text"
     assert s.composer.text() == "Keep me"
+}
+
+/// Recompute both positions by id. Delivery can change the list during a drag.
+priv fn State.move_queued(mut s: State, id: str, other: str) {
+    if id == other { return }
+    let rows = queued(s.known)
+    let visible = [s.known.waiting[row].prompt.id.clone() for row in rows]
+    let from = visible.find_index({ key => key == id }) ?? return
+    let to = visible.find_index({ key => key == other }) ?? return
+    kit.reorder.move_item(mut visible, from, to)
+    // Keep a bot prompt that has already appeared in history in its own slot.
+    let ids: Vec<str> = []
+    let i = 0u64
+    for j in 0..s.known.waiting.len() {
+        let w = s.known.waiting[j]
+        if !(w.stage is .Queued) { continue }
+        if i < rows.len() && rows[i] == j { ids.push(visible[i].clone()); i += 1 }
+        else { ids.push(w.prompt.id.clone()) }
+    }
+    s.asks.push(.ChangeQueue(.Order(move ids)))
+    s.queue_start = to / PAGE * PAGE
+}
+
+test "dragging across two queue positions keeps the intervening order and ignores departed targets" {
+    let s = State.new(client.workspaces.ChatId { text: "chat" })
+    for id in ["first", "second", "third"] {
+        s.known.waiting.push(client.chats.WaitingPrompt {
+            prompt: client.chats.Prompt { id: id.clone(), text: id.clone() }, stage: .Queued
+        })
+    }
+    s.move_queued("first", "gone")
+    s.move_queued("gone", "third")
+    assert s.asks.is_empty()
+    s.move_queued("first", "third")
+    assert s.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["second", "third", "first"]
 }

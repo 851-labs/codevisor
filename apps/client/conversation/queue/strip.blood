@@ -46,8 +46,19 @@ priv fn State.draw_queued(
     let width = std.num.max(0.0, w - if count > 1 { 104.0 } else { 52.0 })
     let label = prompt.text.replace("\n", " ")
     if label.is_empty() && !prompt.attachments.is_empty() { label = prompt.attachments[0].name.clone() }
+    if prompt.via is .Some(name) { label = "via $name · $label" }
+    if !prompt.attachments.is_empty() {
+        let count = prompt.attachments.len()
+        label.push(if count == 1 { " · 1 file" } else { " · $count files" })
+    }
     v.row("message", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-        kit.ghost_button(mut v, "edit", width, 32.0, p.ghost_colors(edit)) { mut v, _ =>
+        let node = v.scope_id().child("edit")
+        let colors = p.ghost_colors(edit)
+        if s.queue_drag.hover_rect(mut v, node) is .Some(_) {
+            colors.fill = p.accent.scale_alpha(0.18)
+            s.queue_drag.on_drop(mut v, .Queue(.Drop(id.clone())))
+        }
+        kit.ghost_button(mut v, "edit", width, 32.0, colors) { mut v, _ =>
             kit.ghost_button_action(mut v, "Edit queued message $label", edit, .Queue(.Edit(id.clone())))
             kit.place(mut v, "list", ui.Rect.new(0.0, 8.0, 16.0, 16.0)) { mut v =>
                 kit.draw_symbol(mut v, "queued", client.icons.Icon.Queued.symbol(), 16.0, 12.0, 0, p.tertiary)
@@ -58,6 +69,10 @@ priv fn State.draw_queued(
                 let short = kit.truncate(mut v, label, font, room, .Tail)
                 v.text("words", short, v.style(ui.Style { font, color: .Some(p.secondary) }))
             }
+        }
+        if count > 1 && edit {
+            let click = Msg.Queue(.Edit(id.clone()))
+            kit.reorder.draggable(mut v, node, s.queue_drag, id, .Click(move click)) { move m => .Queue(.Drag(move m)) }
         }
         if count > 1 {
             button("Move earlier", .ArrowUp, i > 0, .Earlier(id.clone()), p, mut v)

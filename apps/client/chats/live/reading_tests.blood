@@ -319,7 +319,8 @@ test "the proposed Markdown stays on its turn when approval closes and the chat 
     let _ = h.hear("session.updated", r#"{"turnState":"ended","chatItemId":"t","stopReason":"end_turn"}"#)
     let again = hearing(page(6, [answer("t", "", r#","planDocument":"1. Test""#)], ""))?
     let proposal = client.chats.Proposal { markdown: "1. Test" }
-    assert h.shown.items[0] is .Turn(t) && t.proposal == .Some(proposal.clone())
+    assert h.shown.items[0] is .Turn(t) && t.proposal is .Some(doc) && doc.markdown == proposal.markdown
+    assert h.shown.items[0] is .Turn(t) && t.proposal is .Some(doc) && doc.boundary is .After(0)
     assert again.shown.items[0] is .Turn(t) && t.proposal == .Some(proposal.clone())
 }
 

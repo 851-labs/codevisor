@@ -94,6 +94,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
                 s.draw_queue(queue, column, at.h, p, mut v)
             }
         }
+        s.queue_drag.on_drop_outside(mut v, .Queue(.Drag(.Cancel))) { move m => .Queue(.Drag(move m)) }
         if goal > 0.0 {
             kit.place(mut v, "objective", ui.Rect.new(x, y - above_questions, column, goal - 8.0)) { mut v =>
                 v.scope("goal", { (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut v =>

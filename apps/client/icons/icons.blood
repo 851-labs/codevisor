@@ -22,7 +22,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting
-    Goal, Queued, SendNow
+    Goal, Queued, SendNow, SaveQueued
     VideoFile, AudioFile, FileMenu, PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
     TaskList, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
     /// The pages of the settings.
@@ -78,7 +78,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch
         .Code => .Code, .Image => .Image, .Comment => .Chat, .Function => .Function, .Dismiss => .Close
         .Send => .Send, .Stop => .Stop, .Failed => .Alert, .Waiting => .Waiting
-        .Goal => .Goal, .Queued => .Queued, .SendNow => .SendNow
+        .SaveQueued => .Complete, .Goal => .Goal, .Queued => .Queued, .SendNow => .SendNow
         .VideoFile => .Video, .AudioFile => .VolumeHigh, .FileMenu => .More
         .PreviousItem => .Back, .NextItem => .Forward, .Markup => .Edit, .UndoMark => .Undo, .RedoMark => .Redo
         .CopyOriginal => .Copy, .Download => .Download
