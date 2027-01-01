@@ -1,4 +1,4 @@
-/// The unsent messages of the Swift app, taken over at the first start.
+/// The unsent messages of the Swift app, taken over at the first start, and given back to it when the person returns.
 namespace client
 
 /// Take over each Swift archive once. The profile transaction also records an empty import.
@@ -43,6 +43,24 @@ priv fn import_archive(
     profile.import_drafts(folder, name, all)
 }
 
+/// Runs at the very end, when nothing is written here any more. If it fails, the drafts stay here for the next update.
+fn return_composers(folder: str) -> bool needs { sqlite.Native, std.sys.Fs, std.sys.Random } {
+    let all = profile.drafts(folder)
+    let old = composer.SwiftDrafts.read(
+        folder, profile.swift_value(folder, "composer-drafts") ?? ""
+        profile.swift_value(folder, "composer-pane-drafts") ?? "", ""
+    )
+    let out = composer.SwiftArchives.of(folder, all, old, { => std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil()) })
+    for copy in out.copies {
+        if (try std.sys.Fs.make_dir_all(copy.directory)) is .Err(_) { return false }
+        // A file that is gone is missing in the Swift app too, which leaves out what it can't find.
+        let _ = try std.sys.Fs.copy_file(copy.from, copy.to)
+    }
+    let archives: Vec<(str, str)> = [
+        ("composer-drafts", out.machines), ("composer-pane-drafts", out.panes), ("composer-chat-drafts", out.chats)
+    ]
+    profile.hand_back_drafts(folder, archives, out.taken)
+}
 @tag("live") test "Swift draft takeover stages an old attachment once and leaves the original intact" {
     provide { std.sys.Host, sqlite.Native } {
         let temp = std.test.TempDir.with_prefix("takeover")?
@@ -75,5 +93,46 @@ priv fn import_archive(
         let _ = removed?
         import_composers(folder)
         assert profile.drafts(folder).is_empty()
+    }
+}
+
+@tag("live") test "what was written here is there in the Swift app, and comes back with the next update" {
+    provide { std.sys.Host, sqlite.Native } {
+        let temp = std.test.TempDir.with_prefix("return")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let (folder, id) = (temp.path(), "aaaaaaaa-1111-2222-3333-444444444444")
+        let db = storage.Database.open(folder)?
+        let wrote = try db.apply([
+            .Put { table: .Values, key: "composer-chat-drafts", json: "{\"local/$id\":{\"prompt\":\"Old\",\"attachments\":[],\"isGoalComposerArmed\":false,\"isGoalEditing\":false}}" }
+            .Put { table: .Values, key: "draft.feed", json: "{\"place\":{\"text\":\"feed\"},\"text\":\"A post\",\"caret\":0,\"files\":[],\"extra\":\"\"}" }
+        ])
+        storage.Database.close(move db)
+        let _ = wrote?
+        import_composers(folder)
+        std.sys.write_text("$folder/plan.txt", "Beans")?
+        let saved = composer.SavedDraft {
+            text: "New", files: [composer.SavedFile { name: "plan.txt", path: .Some("$folder/plan.txt") }]
+        }
+        let place = drafts.DraftPlace { text: "chat/local/$id" }
+        let open = storage.Database.open(folder)?
+        let draft = drafts.Draft { place, extra: std.json.encode(saved) }
+        let kept = try open.apply([
+            .Put { table: .Values, key: "draft.chat/local/$id", json: std.json.encode(draft) }
+        ])
+        storage.Database.close(move open)
+        let _ = kept?
+
+        assert return_composers(folder)
+        let left = profile.drafts(folder)
+        assert left.len() == 1 && left[0].place.text == "feed"
+        let chats = profile.swift_value(folder, "composer-chat-drafts") ?? ""
+        assert chats.contains("\"prompt\":\"New\"") && !chats.contains("Old")
+
+        import_composers(folder)
+        let again = drafts.find(profile.drafts(folder), drafts.DraftPlace { text: "chat/local/$id" })
+        let back = std.json.decode<composer.SavedDraft>(if again is .Some(d) { d.extra.clone() } else { "" })?
+        assert back.text == "New" && back.files.len() == 1 && back.files[0].name == "plan.txt"
+        let path = back.files[0].path ?? ""
+        assert path.starts_with("$folder/ComposerAttachments/") && std.sys.Fs.read_text(path)? == "Beans"
     }
 }

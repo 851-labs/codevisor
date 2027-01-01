@@ -5,10 +5,10 @@ namespace client.updates.live
 fn Hub.take_kept(mut h: Hub, kept: client.updates.Kept) {
     let known = h.way_back.clone()
     if known is .Some(w) && w.is_taken() { return }
-    let .Version { version, until_ms } = kept else { h.way_back = .None; return }
+    let .Version { version, until_ms, app } = kept else { h.way_back = .None; return }
     let going: client.updates.Return =
         if known is .Some(w) && w.version == version { w.going.clone() } else { .Offered }
-    h.way_back = .Some(client.updates.WayBack { version: version.clone(), until_ms, going })
+    h.way_back = .Some(client.updates.WayBack { version: version.clone(), until_ms, app, going })
 }
 fn Hub.begin_return(mut h: Hub) -> Vec<Order> {
     if h.way_back.is_none() || h.overview().is_busy() { return [] }

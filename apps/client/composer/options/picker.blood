@@ -195,6 +195,11 @@ fn State.choose(mut s: State, option: client.models.OptionId, value: str) {
     }
     s.picker = .Ready(move h)
 }
+/// The machine is back, for example after an update. What it couldn't answer meanwhile is asked again.
+pub fn State.recover(mut s: State) {
+    if s.picker is .Failed(_) { s.picker = .Initial }
+    if s.skills is .Failed(_) { s.skills = .Unknown }
+}
 fn State.open_picker(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.picker is .Failed(_) { s.picker = .Initial; return }
     s.recheck_models()

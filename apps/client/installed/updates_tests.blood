@@ -119,7 +119,10 @@ test "the version before the update is there for seven days, once this one works
         let _ = app.write(RECORD, change_in(r#"{"starting":{"starts":1}}"#))
         assert app.kept_version(setup) == client.updates.Kept.Undecided
         let _ = app.write(RECORD, change_in(r#""healthy""#))
-        assert app.kept_version(setup) == client.updates.Kept.Version { version: "1.9.0", until_ms: 604_801_000 }
+        let kept = client.updates.Kept.Version { version: "1.9.0", until_ms: 604_801_000, app: .Blood }
+        assert app.kept_version(setup) == kept
+        let _ = std.sys.Fs.make_dir_all("/me/old/Contents/Frameworks/Sparkle.framework")?
+        assert app.kept_version(setup) is .Version { app: .Swift, .. }
         let _ = app.write(RECORD, change_in(r#"{"restored":{"why":"asked"}}"#))
         assert app.kept_version(setup) == client.updates.Kept.Nothing
         let _ = app.write(RECORD, change_in(r#""healthy""#).replace("/me/old", "/me/gone"))

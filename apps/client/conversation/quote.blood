@@ -1,5 +1,7 @@
 namespace client.conversation
 
+/// The machine is back after it was away.
+pub fn State.recover(mut s: State) { s.composer.recover() }
 /// A selection across replies names the first selected message, as on the Mac.
 pub fn State.can_quote(s: State) -> bool { s.transcript.first_selected_message() is .Some(_) }
 

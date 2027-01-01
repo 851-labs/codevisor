@@ -54,6 +54,20 @@ pub fn import_drafts(
     (try write_values(folder, changes.view_of())) is .Ok(_)
 }
 
+/// Puts drafts into the archives of the Swift app, each with the name it has there, for a person who goes back to it.
+/// They are gone from here in the same step, and the imports are open again. So what is written there comes back with
+/// the next update.
+pub fn hand_back_drafts(
+    folder: str, archives: Vec<(str, str)>, taken: Vec<client.drafts.DraftPlace>
+) -> bool needs { sqlite.Native, std.sys.Fs } {
+    let changes: Vec<client.storage.Change> = [.Remove { table: .Values, key: "$DRAFT${p.text}" } for p in taken]
+    for (name, json) in archives {
+        changes.push(.Put { table: .Values, key: name.clone(), json: json.clone() })
+        changes.push(.Remove { table: .Values, key: "$IMPORTED$name" })
+    }
+    (try write_values(folder, changes.view_of())) is .Ok(_)
+}
+
 /// Whether it is on the disk now.
 fn keep_draft(
     mut file: Option<client.storage.Database>, folder: str, draft: client.drafts.Draft

@@ -1,0 +1,111 @@
+/// The way back of `swift.blood`, for a person who goes back to the Swift app. That one reads each archive as a whole,
+/// so a single field that it misses would cost all drafts.
+namespace client.composer
+
+/// What `composer-drafts`, `composer-pane-drafts` and `composer-chat-drafts` will hold.
+pub struct SwiftArchives {
+    pub machines: str, pub panes: str, pub chats: str
+    /// Files that the Swift app has to find in its own folder first.
+    pub copies: Vec<SwiftCopy> = []
+    /// The drafts that are in there now.
+    pub taken: Vec<client.drafts.DraftPlace> = []
+}
+/// The Swift app keeps what is written in a chat without a project or a model.
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftChat {
+    prompt: str, attachments: Vec<SwiftFile>, is_goal_composer_armed: bool, is_goal_editing: bool
+    composer_text_before_goal_edit: Option<str>
+}
+@derive(Eq) pub struct SwiftCopy { pub from: str, pub directory: str, pub to: str }
+
+/// `old` are the first two archives as they are. Their entries also say which project and model were chosen, so they
+/// stay, without a text where nothing is written any more. `new_id` gives a UUID.
+pub fn SwiftArchives.of(
+    folder: str, all: Vec<client.drafts.Draft>, old: SwiftDrafts, new_id: () -> str
+) -> SwiftArchives {
+    let (machines, panes, chats) = (cleared(old.machines), cleared(old.panes), Map.new<str, SwiftChat>())
+    let out = SwiftArchives { machines: "", panes: "", chats: "" }
+    for draft in all {
+        let (kind, rest) = split(draft.place.text)
+        let saved = (try std.json.decode<SavedDraft>(draft.extra)).ok() ?? SavedDraft { text: draft.text.clone() }
+        if kind == "chat" {
+            let _ = chats.insert(rest, SwiftChat {
+                prompt: saved.text.clone(), attachments: out.files_of(saved, folder, new_id)
+                is_goal_composer_armed: saved.editing_goal is .Some(_), is_goal_editing: saved.goes_back()
+                composer_text_before_goal_edit: saved.parked()
+            })
+        } else if kind == "new" || kind == "pane" {
+            let known = if kind == "new" { machines.get_cloned(rest) } else { panes.get_cloned(rest) }
+            let entry = saved.entry(known)
+            // The Swift app has no draft without a project. It stays here then, for the next update.
+            if entry.project_id is .None { continue }
+            entry.attachments = out.files_of(saved, folder, new_id)
+            let _ = if kind == "new" { machines.insert(rest, move entry) } else { panes.insert(rest, move entry) }
+        } else { continue }
+        out.taken.push(draft.place.clone())
+    }
+    out.machines = "{\"machines\":${std.json.encode(machines)}}"
+    out.panes = "{\"panes\":${std.json.encode(panes)}}"
+    out.chats = std.json.encode(chats)
+    out
+}
+/// "chat/demo/1" is a "chat" at "demo/1".
+priv fn split(place: str) -> (str, str) {
+    let slash = std.text.find(place, "/") ?? return (place.clone(), "")
+    (place[..slash].clone(), place[slash + 1..].clone())
+}
+priv fn cleared(entries: Map<str, SwiftEntry>) -> Map<str, SwiftEntry> {
+    let out = Map.new<str, SwiftEntry>()
+    for (key, entry) in entries.entries() {
+        let _ = out.insert(key.clone(), SwiftEntry {
+            composer_text: .Some(""), attachments: [], is_goal_composer_armed: false, is_goal_editing: false
+            composer_text_before_goal_edit: .None, ..entry.clone()
+        })
+    }
+    out
+}
+/// The message that waits behind a goal.
+priv fn SavedDraft.parked(d: SavedDraft) -> Option<str> {
+    if d.editing_goal is .Some(goal) { goal.previous.clone() } else { .None }
+}
+priv fn SavedDraft.goes_back(d: SavedDraft) -> bool { d.parked() is .Some(_) }
+/// With the project and the model that were chosen for it, or else with those from before.
+priv fn SavedDraft.entry(saved: SavedDraft, known: Option<SwiftEntry>) -> SwiftEntry {
+    let empty = SwiftEntry { attachments: [], is_goal_composer_armed: false, is_goal_editing: false }
+    let out = SwiftEntry {
+        composer_text: .Some(saved.text.clone()), is_goal_composer_armed: saved.editing_goal is .Some(_)
+        is_goal_editing: saved.goes_back(), composer_text_before_goal_edit: saved.parked(), ..known.clone() ?? empty
+    }
+    if saved.project is .Some(p) {
+        out.project_id = .Some(p.id.clone())
+        out.project_server_id = .Some(p.machine.clone())
+    }
+    if saved.selection is .Some(s) {
+        out.selected_harness_id = .Some(s.choice.harness_id.clone())
+        let _ = out.config_by_harness.insert(s.choice.harness_id.clone(), s.choice.config_selections.clone())
+        out.mode_id = s.choice.mode_id.clone()
+    }
+    out
+}
+/// The Swift app takes files only from `ComposerAttachments/<UUID>/<name>`.
+priv fn SwiftArchives.files_of(
+    mut a: SwiftArchives, saved: SavedDraft, folder: str, new_id: () -> str
+) -> Vec<SwiftFile> {
+    let (root, files): (str, Vec<SwiftFile>) = ("$folder/ComposerAttachments", [])
+    for file in saved.files {
+        let path = file.path ?? continue
+        let kept = if path.starts_with("$root/") { path[root.len + 1..].clone() } else { "" }
+        let parts = [part.clone() for part in std.text.split(kept, "/")]
+        let (id, name) = if parts.len() == 2 && uuid(parts[0]) { (parts[0].clone(), parts[1].clone()) } else {
+            let after = if (try std.text.rfind(path, "/")) is .Ok(slash) { slash + 1 } else { 0 }
+            let name = path[after..].clone()
+            let id = new_id()
+            a.copies.push(SwiftCopy { from: path.clone(), directory: "$root/$id", to: "$root/$id/$name" })
+            (id, name)
+        }
+        files.push(SwiftFile {
+            id: id.clone(), name: file.name.clone(), kind: if file.image is .Some(_) { "image" } else { "file" }
+            mime_type: .Some(client.media.mime_type(file.name)), staged_path: .Some("$id/$name")
+        })
+    }
+    files
+}

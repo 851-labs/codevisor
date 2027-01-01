@@ -5,7 +5,7 @@ namespace client.composer
 @derive(std.Json) struct Panes { panes: Map<str, std.json.Value> }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftFile {
-    id: str, name: str, kind: str, staged_path: Option<str> = .None
+    id: str, name: str, kind: str, mime_type: Option<str> = .None, staged_path: Option<str> = .None
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftEntry {
     project_id: Option<str> = .None
@@ -19,6 +19,8 @@ namespace client.composer
     is_goal_composer_armed: bool
     is_goal_editing: bool
     composer_text_before_goal_edit: Option<str> = .None
+    uses_immediate_defaults_persistence: Option<bool> = .None
+    selection_was_automatically_carried: Option<bool> = .None
 }
 pub struct SwiftDrafts {
     priv root: str

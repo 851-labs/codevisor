@@ -95,7 +95,11 @@ fn App.kept_version(a: App, s: Setup) -> client.updates.Kept needs { std.sys.Fs 
     }
     let text = (try std.sys.Fs.read_text(about)).ok() ?? return .Nothing
     let said = (try std.json.decode<About>(text)).ok() ?? return .Nothing
-    .Version { version: said.version, until_ms: change.since_ms + KEPT_MS }
+    // Only the Swift app has Sparkle.
+    let is_swift = std.sys.Fs.exists("${change.kept}/Contents/Frameworks/Sparkle.framework") ?? false
+    .Version {
+        version: said.version, until_ms: change.since_ms + KEPT_MS, app: if is_swift { .Swift } else { .Blood }
+    }
 }
 /// `BUILD.json`, which each version has.
 @derive(std.Json) priv struct About { version: str }

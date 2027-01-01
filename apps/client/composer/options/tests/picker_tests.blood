@@ -58,3 +58,18 @@ test "the New Chat handoff fills an absent mode but never overrides the session 
     early.apply_mode(mut h, .Some("build"))
     assert h.options[1].current == "build"
 }
+
+test "a model that couldn't be read is asked for again when the machine is back" {
+    let s = State.new()
+    let id = core.RequestId.new(3)
+    s.asked(id)
+    s.hear(client.models.Event {
+        id, answer: .Session(.Err(.Refused { status: 503, message: "Server is updating its data" }))
+    })
+    assert s.picker is .Failed(reason) && reason == "Server is updating its data"
+    s.recover()
+    assert s.picker is .Initial
+    s.picker = .Ready(example("demo"))
+    s.recover()
+    assert s.picker is .Ready(_)
+}

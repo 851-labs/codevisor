@@ -27,7 +27,9 @@ namespace client.updates
     CameBack
 }
 /// The version of this app from before the last update. It is there for some days, and never replaced meanwhile.
-@derive(Eq, Show) pub struct WayBack { pub version: str, pub until_ms: i64, pub going: Return = .Offered }
+@derive(Eq, Show) pub struct WayBack {
+    pub version: str, pub until_ms: i64, pub app: KeptApp = .Blood, pub going: Return = .Offered
+}
 @derive(Eq, Show) pub enum Return {
     Offered
     Working(Work)
@@ -97,6 +99,10 @@ pub fn Overview.count(o: Overview) -> u64 {
     let n = 0u64
     for m in o.machines { for c in m.each() { if c.is_behind() { n += 1 } } }
     n
+}
+/// Whether the Swift app is opened as soon as this one has ended.
+pub fn Overview.returns_to_swift(o: Overview) -> bool {
+    o.way_back is .Some(w) && w.going is .Leaving && w.app is .Swift
 }
 pub fn WayBack.is_taken(w: WayBack) -> bool { w.going is .Working(_) | .Leaving }
 /// Whether something is being updated or taken back, so that nothing else may begin.

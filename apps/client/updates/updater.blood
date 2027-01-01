@@ -34,12 +34,14 @@ namespace client.updates
     CameBack { build: u64 }
 }
 
+/// The Swift app reads some things only in its own words, such as what is written and not sent.
+@derive(Copy, Eq, Show) pub enum KeptApp { Swift, Blood }
 /// The version from before the last update, as far as it is still there.
 @derive(Eq, Show) pub enum Kept {
     Nothing
     /// Nobody knows yet whether the update worked.
     Undecided
-    Version { version: str, until_ms: i64 }
+    Version { version: str, until_ms: i64, app: KeptApp }
 }
 
 /// What another device hears about the update of this app, which its server passes on.
