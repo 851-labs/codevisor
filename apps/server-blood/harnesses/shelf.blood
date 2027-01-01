@@ -1,10 +1,15 @@
 namespace server.harnesses
 
 priv const MOST_KEPT: u64 = 64
+/// An agent whose check timed out isn't started again for five minutes, while its last known models can be shown.
+priv const REST_NS: u64 = 300_000_000_000
 
+/// What agents can do. `settled` counts the checks, so that whoever waited for one can take its answer.
 pub linear struct Shelf { priv all: std.sync.Shared<std.sync.Mutex<Vec<Kept>>> }
 
-priv struct Kept { key: str, value: server.values.Value }
+priv struct Kept { key: str, known: Option<server.values.Value>, latest: server.values.Value, settled: u64, rests_until: u64 }
+
+enum Outcome { Seen, Failed, TimedOut }
 
 pub fn Shelf.new() -> Shelf { Shelf { all: std.sync.Shared.new_mutex(Vec.new<Kept>()) } }
 
@@ -15,17 +20,28 @@ pub fn Shelf.release(move shelf: Shelf) {
     std.sync.Shared.release_mutex(move all)
 }
 
-fn Shelf.keep(shelf: Shelf, key: str, value: server.values.Value) {
+fn Shelf.settle(shelf: Shelf, key: str, answer: server.values.Value, outcome: Outcome, now: u64) {
     shelf.all.with_mutex({ mut all =>
+        let before = all.find({ kept => kept.key == key }) ?? Kept { key: key.clone(), known: .None, latest: answer.clone(), settled: 0, rests_until: 0 }
         all.retain({ kept => kept.key != key })
-        all.push(Kept { key: key.clone(), value: value.clone() })
+        let known = if outcome is .Seen { Option.Some(answer.clone()) } else { before.known.clone() }
+        let rests = outcome is .TimedOut && known is .Some(_)
+        all.push(Kept { key: key.clone(), known, latest: answer.clone(), settled: before.settled + 1, rests_until: if rests { now + REST_NS } else { 0 } })
         if all.len() > MOST_KEPT { let _ = try all.remove(0) }
     })
 }
 
-fn Shelf.find(shelf: Shelf, key: str) -> Option<server.values.Value> {
-    shelf.all.with_mutex({ mut all =>
-        for kept in all { if kept.key == key { return Option<server.values.Value>.Some(kept.value.clone()) } }
-        Option<server.values.Value>.None
-    })
+fn Shelf.known(shelf: Shelf, key: str) -> Option<server.values.Value> { shelf.kept(key)?.known }
+
+fn Shelf.settled(shelf: Shelf, key: str) -> u64 { if shelf.kept(key) is .Some(kept) { kept.settled } else { 0 } }
+
+/// The latest answer, when somebody else just got one or the agent rests.
+fn Shelf.answer_since(shelf: Shelf, key: str, settled: u64, now: u64) -> Option<server.values.Value> {
+    let kept = shelf.kept(key)?
+    if kept.settled > settled || now < kept.rests_until { .Some(kept.latest.clone()) } else { .None }
+}
+
+priv fn Shelf.kept(shelf: Shelf, key: str) -> Option<Kept> {
+    let found: Option<Kept> = shelf.all.with_mutex({ mut all => all.find({ kept => kept.key == key }) })
+    found
 }

@@ -176,3 +176,21 @@ test "the final segment accepts only sequence numbers with a successor" {
     assert next.allows(19)
     assert !next.allows(20)
 }
+
+test "only one runner has the journal, and the next gets it once that one ends" {
+    provide { std.sys.Host, server.sqlite.Engine } {
+        let folder = scratch_folder()?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let first = take_ownership(folder, 0)
+        assert first.is_held()
+        let second = take_ownership(folder, 0)
+        assert !second.is_held()
+        Ownership.release(move second)
+
+        Ownership.release(move first)
+
+        let third = take_ownership(folder, 0)
+        assert third.is_held()
+        Ownership.release(move third)
+    }
+}

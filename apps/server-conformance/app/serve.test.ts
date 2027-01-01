@@ -480,7 +480,7 @@ test("tells what it crashed on at the next start", async () => {
   await vi.waitFor(() => expect(reports).toHaveLength(1), patience)
   expect(reports[0]?.parts[2]).toMatchObject({
     release: "codevisor-server@1.2.3-blood-trial",
-    environment: "windows-trial",
+    environment: "development",
     tags: { component: "process", origin: "trap" },
     exception: {
       values: [

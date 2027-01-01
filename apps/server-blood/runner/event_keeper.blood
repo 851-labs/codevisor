@@ -5,8 +5,10 @@ priv const READ_BATCH: u64 = 256
 priv const MARK_DELAY_NS: u64 = 200000000
 priv const RETRY_NS: u64 = 1000000000
 priv const IDLE_NS: u64 = 3600000000000
+priv const OTHER_RUNNER_NS: u64 = 10000000000
 
 pub linear struct EventKeeper {
+    priv ownership: server.journal.Ownership,
     priv journal: server.journal.Journal,
     priv files: server.journal.Files,
     priv directory: str,
@@ -19,6 +21,8 @@ pub linear struct EventKeeper {
 pub fn open_events(data: str, to_server: server.wire.Outgoing) -> (server.journal.Journal, EventKeeper) needs { Machine } fails { std.sys.IoError, std.os.Errno } {
     let directory = "$data/$JOURNAL_FOLDER"
     std.sys.Fs.make_dir_all(directory)?
+    let ownership = server.journal.take_ownership(directory, OTHER_RUNNER_NS)
+    errdefer server.journal.Ownership.release(move ownership)
     let id = server.journal.identity_in(directory)?
     let saved = server.journal.confirmed_in(directory)
     let files = server.journal.Files.open(directory, saved)?
@@ -26,6 +30,7 @@ pub fn open_events(data: str, to_server: server.wire.Outgoing) -> (server.journa
     let changes = std.sync.Channel.unbounded<()>()
     let journal = server.journal.Journal.new(id, confirmed, files, changes.sink())
     let keeper = EventKeeper {
+        ownership: move ownership,
         journal: journal.share(),
         files: move files,
         directory,
@@ -37,10 +42,11 @@ pub fn open_events(data: str, to_server: server.wire.Outgoing) -> (server.journa
     (move journal, move keeper)
 }
 
-pub fn EventKeeper.release(move keeper: EventKeeper) needs { std.sys.Fs } {
-    let EventKeeper { journal, files, directory, changes, to_server, mark, writes } = move keeper
+pub fn EventKeeper.release(move keeper: EventKeeper) needs { std.sys.Fs, server.sqlite.Engine } {
+    let EventKeeper { ownership, journal, files, directory, changes, to_server, mark, writes } = move keeper
     server.journal.Journal.release(move journal)
     server.journal.Files.release(move files)
+    server.journal.Ownership.release(move ownership)
     std.sync.Channel.release(move changes)
     server.wire.Outgoing.close(move to_server)
 }
