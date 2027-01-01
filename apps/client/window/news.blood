@@ -34,6 +34,15 @@ pub fn Msg.has_echo(m: Msg) -> bool {
 pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
     s.launch.poll()
+    if s.alert_link is .Directory(target, from) {
+        if s.destination() != from || s.settings is .Some(_) || !s.controls_workspace()
+            || !(s.known.machine(target.machine) is .Some(m) && m.reach is .Online) {
+            s.alert_link = .Idle
+        } else if !s.bots.loading_directory(target.machine) {
+            out.push(.OpenAlert(target.clone()))
+            s.alert_link = .Idle
+        }
+    }
     for change in move client.launch.Local.take_events() {
         match move change {
             .Launch(m) => out.push(.Launch(move m))
@@ -272,10 +281,23 @@ priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: c
     }
 }
 
+enum AlertLink { Idle, Directory(client.notifications.Target, Destination) }
 fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds: ui.Cmds<Msg>) {
+    s.alert_link = .Idle
+    if move s.bots.session_page(target.machine, target.chat) is .Some((key, page)) {
+        s.settings = .None
+        s.side = .Bots
+        s.panes.show_page(false)
+        s.bots.show(s.known, cmds.now())
+        s.bots.reopen(key, s.known, cmds.now())
+        s.handle(.Bots(.Talk(move key, move page)), mut cmds)
+        return
+    }
     for w in s.known.workspaces {
         if w.machine != target.machine { continue }
-        if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.chat }) { continue }
+        if s.pages.find_index({ p => p.id() == w.id }) is .Some(index) {
+            if s.pages[index].locate_chat(target.chat) is .None { continue }
+        } else if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.chat }) { continue }
         let workspace = w.id.clone()
         s.settings = .None
         s.open(workspace, cmds.now())
@@ -285,9 +307,25 @@ fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds:
         s.handle(.Page(workspace, .Panes(.Press(pane))), mut cmds)
         return
     }
+    if !s.known.sessions.any({ home =>
+        home.machine == target.machine && (std.text.lower(home.id) == target.chat.text
+            || home.agents.any({ a => std.text.lower(a.session) == target.chat.text }))
+    }) { return }
+    s.bots.ensure_directory(target.machine)
+    if s.bots.loading_directory(target.machine) {
+        s.settings = .None
+        s.alert_link = .Directory(target.clone(), s.destination())
+    }
 }
 fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
-    if s.launch.covered() || s.settings is .Some(_) || s.desktop is .Some(_) { return .None }
+    if s.launch.covered() || s.settings is .Some(_) || !s.controls_workspace() { return .None }
+    if s.side is .Bots {
+        if s.bots.sheet_open() { return .None }
+        let (machine, chat) = s.bots.visible_chat() ?? return .None
+        return .Some(client.notifications.Target {
+            machine, chat: client.workspaces.ChatId { text: std.text.lower(chat.text) }
+        })
+    }
     let i = s.page_index() ?? return .None
     let (machine, chat) = s.pages[i].visible_chat() ?? return .None
     .Some(client.notifications.Target { machine, chat })

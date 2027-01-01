@@ -943,6 +943,56 @@ test "the first prompt carries the complete uploaded reference to its chat" {
     }
 }
 
+test "navigation cancels a bot alert waiting for its directory" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        let t = client.notifications.Target {
+            machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: "orbit" }
+        }
+        d.send_msg(.OpenAlert(t))
+        assert d.page.state.alert_link is .Directory(_, _)
+        open_workspace(mut d, "Add skin tones to the picker")
+        let current = d.page.state.visible_chat() ?? return assert false
+        deliver_bots(mut d)
+        assert d.page.state.alert_link is .Idle
+        assert d.page.state.visible_chat() == .Some(current)
+    }
+}
+
+test "bot alerts focus the requested conversation and agent across sidebar changes" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        for id in ["orbit", "audit", "orbit"] {
+            press(mut d, .NewChat)
+            let t = client.notifications.Target {
+                machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: id.clone() }
+            }
+            d.send_msg(.OpenAlert(t.clone()))
+            deliver_bots(mut d)
+            assert d.page.state.visible_chat() == .Some(t)
+        }
+    }
+}
+
+test "a banner returns to the chat leaf after its tab moves into a split" {
+    let known = client.samples.snapshot()
+    let chat = client.workspaces.ChatId { text: "side-chat" }
+    for w in mut known.workspaces {
+        if w.id.text == client.samples.WITH_TABS { w.tabs[1].content = .Chat { id: chat.clone(), attention: .None } }
+    }
+    let d = open_window(1280.0, known)
+    open_workspace(mut d, "Add skin tones to the picker")
+    let main = d.page.state.visible_chat() ?? return assert false
+    let t = client.notifications.Target { machine: main.machine.clone(), chat }
+    d.send_msg(.Sidebar(.SplitTab(client.sidebar.Tab {
+        workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
+    }, .Right)))
+    d.send_msg(.OpenAlert(main.clone()))
+    assert d.page.state.visible_chat() == .Some(main)
+    d.send_msg(.OpenAlert(t.clone()))
+    assert d.page.state.visible_chat() == .Some(t)
+}
+
 test "a banner reopens the exact chat tab and a different machine cannot claim it" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Add skin tones to the picker")
