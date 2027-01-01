@@ -60,14 +60,14 @@ test "returning to the original machine after a restart recovers an uploaded fil
 }
 
 /// Has a place for what is dropped, and never says how far an upload is.
-priv layer Place: client.uploads.Uploads {
+priv layer Shelf: client.uploads.Uploads {
     fn paste_path(name: str) -> Option<str> { .Some("/pasted/$name") }
     fn start(_machine: client.workspaces.MachineId, _path: str, _name: str) -> core.RequestId { core.RequestId.new(1) }
     fn stop(_id: core.RequestId) {}
     fn take_events() -> Vec<client.uploads.Event> { [] }
 }
 test "a photo and a film dropped from Photos become files, and go up under their names" {
-    provide { client.samples.Media, Place } {
+    provide { client.samples.Media, Shelf } {
         let (s, c) = (State.new(), ui.Cmds.new<Msg>())
         let here = client.workspaces.MachineId { text: "one" }
         let photo = ui.Parcel { kind: .Image, source: "held:7", name: "IMG_0042.HEIC", width: 40, height: 30 }
