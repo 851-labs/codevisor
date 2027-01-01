@@ -2,64 +2,135 @@ namespace server.grok
 
 priv const MS_IN_SECOND: f64 = 1000.0
 
-pub fn new_goal(objective: str, budget: Option<f64>, now: str) -> server.values.Value {
-    server.values.object()
-        .with_text("objective", objective)
-        .with_text("status", "active")
-        .with("tokenBudget", number_or_null(budget))
-        .with_number("tokensUsed", 0)
-        .with_number("timeUsedSeconds", 0)
-        .with_text("createdAt", now)
-        .with_text("updatedAt", now)
+enum Goal {
+    Absent,
+    Active { progress: Progress },
+    Paused { progress: Progress },
+    Blocked { progress: Progress },
+    BudgetLimited { progress: Progress },
+    Complete { progress: Progress },
 }
 
-pub fn goal_in_state(goal: server.values.Value, status: str, now: str) -> server.values.Value { goal.clone().with_text("status", status).with_text("updatedAt", now) }
+struct Progress {
+    objective: str,
+    budget: Option<f64>,
+    used: f64 = 0.0,
+    seconds: f64 = 0.0,
+    activity: Option<Activity> = .None,
+    created: str,
+    updated: str,
+}
+
+enum Activity { Planning, Verifying }
+
+pub enum GoalChange {
+    Start { objective: str, budget: Option<f64> },
+    Pause,
+    Resume,
+    Clear,
+    Report { update: server.values.Value },
+}
+
+pub fn Grok.has_goal(grok: Grok) -> bool { !(grok.goal is .Absent) }
+
+pub fn Grok.change_goal(mut grok: Grok, change: GoalChange, now: str) -> Option<server.values.Value> {
+    let next: Goal = match change {
+        .Start { objective, budget } => .Active { progress: Progress { objective: objective.clone(), budget: budget.clone(), created: now.clone(), updated: now.clone() } },
+        .Clear => .Absent,
+        .Pause | .Resume => {
+            let progress = grok.goal.progress()?
+            progress.updated = now.clone()
+            if change is .Pause { .Paused { progress } } else { .Active { progress } }
+        },
+        .Report { update } => grok.goal.reported(update, now)?,
+    }
+    grok.goal = next
+    grok.goal.shown()
+}
+
+priv fn Goal.progress(goal: Goal) -> Option<Progress> {
+    match goal {
+        .Absent => .None,
+        .Active { progress } | .Paused { progress } | .Blocked { progress } | .BudgetLimited { progress } | .Complete { progress } => .Some(progress.clone()),
+    }
+}
+
+priv fn Goal.reported(goal: Goal, update: server.values.Value, now: str) -> Option<Goal> {
+    let created = if goal.progress() is .Some(known) { known.created.clone() } else { now.clone() }
+    let progress = Progress {
+        objective: server.acp.owned_text(update, "objective")?,
+        budget: update.number_of("token_budget"),
+        used: update.number_of("tokens_used") ?? 0.0,
+        seconds: (update.number_of("elapsed_ms") ?? 0.0) / MS_IN_SECOND,
+        activity: goal_activity(update),
+        created,
+        updated: now.clone(),
+    }
+    match update.said("status") {
+        "active" => .Some(.Active { progress }),
+        "user_paused" | "back_off_paused" | "no_progress_paused" | "doom_loop_paused" => .Some(.Paused { progress }),
+        "infra_paused" | "blocked" => .Some(.Blocked { progress }),
+        "budget_limited" => .Some(.BudgetLimited { progress }),
+        "complete" => .Some(.Complete { progress }),
+        _ => .None,
+    }
+}
+
+priv fn Goal.shown(goal: Goal) -> Option<server.values.Value> {
+    let progress = goal.progress()?
+    let status = match goal {
+        .Absent => return .None,
+        .Active { .. } => "active",
+        .Paused { .. } => "paused",
+        .Blocked { .. } => "blocked",
+        .BudgetLimited { .. } => "budgetLimited",
+        .Complete { .. } => "complete",
+    }
+    let activity: Option<str> = match progress.activity {
+        .None => .None,
+        .Some(.Planning) => .Some("planning"),
+        .Some(.Verifying) => .Some("verifying"),
+    }
+    .Some(server.values.object()
+        .with_text("objective", progress.objective)
+        .with_text("status", status)
+        .with_some_text("activity", activity)
+        .with("tokenBudget", if progress.budget is .Some(tokens) { server.values.real(tokens) } else { server.values.null() })
+        .with_real("tokensUsed", progress.used)
+        .with_real("timeUsedSeconds", progress.seconds)
+        .with_text("createdAt", progress.created)
+        .with_text("updatedAt", progress.updated))
+}
+
+priv fn goal_activity(update: server.values.Value) -> Option<Activity> {
+    if update.is_on("verifying_completion") { return .Some(.Verifying) }
+    if update.is_on("planning") { .Some(.Planning) } else { .None }
+}
 
 pub fn Grok.take_goal(mut grok: Grok, notification: server.values.Value, now: str) -> Option<server.journal.Event> {
     let session = server.acp.owned_text(notification, "sessionId")?
     let update = server.harness.field_of(notification, "update")?
     if !update.is_text("sessionUpdate", "goal_updated") { return .None }
-    let reported = server.acp.owned_text(update, "status")?
-    if reported == "cleared" {
-        grok.goal = .None
-        return .Some(goal_event(session, server.values.object().with_flag("goalCleared", true)))
+    let payload = if update.is_text("status", "cleared") {
+        let _ = grok.change_goal(.Clear, now)
+        server.values.object().with_flag("goalCleared", true)
+    } else {
+        server.values.object().with("goal", grok.change_goal(.Report { update }, now)?)
     }
-    let goal = goal_from(update, goal_status(reported)?, grok.goal, now)?
-    grok.goal = .Some(goal.clone())
-    .Some(goal_event(session, server.values.object().with("goal", goal)))
+    .Some(server.journal.Event { kind: "session.updated", subject: session.clone(), payload })
 }
 
-priv fn goal_event(session: str, move payload: server.values.Value) -> server.journal.Event {
-    server.journal.Event { kind: "session.updated", subject: session.clone(), payload }
+test "pause uses the latest usage and a late resume cannot restore a cleared goal" {
+    let grok = Grok.new()
+    let _ = grok.change_goal(.Start { objective: "sample", budget: .None }, "first")
+    assert grok.has_goal()
+    let update = server.values.object().with_text("objective", "sample").with_text("status", "active").with_number("tokens_used", 7)
+    let _ = grok.change_goal(.Report { update }, "second")
+    let paused = grok.change_goal(.Pause, "third") ?? server.values.missing()
+    assert paused.number_of("tokensUsed") == .Some(7.0)
+    assert paused.is_text("createdAt", "first")
+    assert paused.is_text("status", "paused")
+    let _ = grok.change_goal(.Clear, "fourth")
+    assert grok.change_goal(.Resume, "last") is .None
+    assert !grok.has_goal()
 }
-
-priv fn goal_from(update: server.values.Value, status: str, earlier: Option<server.values.Value>, now: str) -> Option<server.values.Value> {
-    let created = if earlier is .Some(goal) { server.acp.owned_text(goal, "createdAt") ?? now.clone() } else { now.clone() }
-    .Some(server.values.object()
-        .with_text("objective", server.acp.owned_text(update, "objective")?)
-        .with_text("status", status)
-        .with_some_text("activity", goal_activity(update))
-        .with("tokenBudget", number_or_null(update.number_of("token_budget")))
-        .with_real("tokensUsed", update.number_of("tokens_used") ?? 0.0)
-        .with_real("timeUsedSeconds", (update.number_of("elapsed_ms") ?? 0.0) / MS_IN_SECOND)
-        .with_text("createdAt", created)
-        .with_text("updatedAt", now))
-}
-
-priv fn goal_status(reported: str) -> Option<str> {
-    match reported {
-        "active" => .Some("active"),
-        "user_paused" | "back_off_paused" | "no_progress_paused" | "doom_loop_paused" => .Some("paused"),
-        "infra_paused" | "blocked" => .Some("blocked"),
-        "budget_limited" => .Some("budgetLimited"),
-        "complete" => .Some("complete"),
-        _ => .None,
-    }
-}
-
-priv fn goal_activity(update: server.values.Value) -> Option<str> {
-    if update.is_on("verifying_completion") { return .Some("verifying") }
-    if update.is_on("planning") { .Some("planning") } else { .None }
-}
-
-priv fn number_or_null(number: Option<f64>) -> server.values.Value { if number is .Some(known) { server.values.real(known) } else { server.values.null() } }
