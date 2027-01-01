@@ -1,0 +1,85 @@
+namespace client.checkout
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Item {
+    name: str, path: str, is_directory: bool, is_symbolic_link: bool
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Listing {
+    entries: Vec<Item>
+    @std.Json(omit_empty: true) truncated: bool = false
+    @std.Json(omit_empty: true) skipped_directories: u64 = 0
+}
+
+fn joined(root: str, path: str) -> str {
+    if path.is_empty() { return root.clone() }
+    if root.ends_with("/") { "${root}${path}" } else { "${root}/${path}" }
+}
+fn relative(root: str, path: str) -> Option<str> {
+    let prefix = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    let rest = path.strip_prefix(prefix) ?? return .None
+    for part in rest.split("/") { if part.is_empty() || part == "." || part == ".." { return .None } }
+    .Some(move rest)
+}
+priv fn entries(root: str, reply: api.Reply) -> Result<client.workspaces.Entries, api.Failure> {
+    let result = match move reply.read<Listing>() { .Ok(value) => move value, .Err(e) => return .Err(move e) }
+    let out: Vec<client.workspaces.Entry> = []
+    let skipped = result.skipped_directories > 0
+    for item in move result.entries {
+        if item.is_symbolic_link { skipped = true; continue }
+        let path = relative(root, item.path) ?? { skipped = true; continue }
+        out.push(client.workspaces.Entry { name: item.name, path, is_folder: item.is_directory })
+    }
+    let coverage: client.workspaces.Coverage = if result.truncated {
+        if skipped { .PartialLimited } else { .Limited }
+    } else if skipped { .Partial } else { .Complete }
+    .Ok(.Found(move out, coverage))
+}
+
+pub struct FileQuestion { root: str, what: client.workspaces.Listing }
+impl client.calls.Question<client.workspaces.FileEvent> for FileQuestion {
+    fn request(q: Self) -> api.Request {
+        match q.what {
+            .Directory(parent) => {
+                let r = api.Request.new(.Get, "/v1/fs/entries")
+                r.add_query("path", joined(q.root, parent ?? ""))
+                move r
+            }
+            .Search(query) => {
+                let r = api.Request.new(.Get, "/v1/fs/search")
+                r.add_query("path", q.root)
+                r.add_query("query", query)
+                move r
+            }
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.FileEvent {
+        .Listed(id, entries(q.root, reply))
+    }
+}
+
+pub layer LiveFiles(
+    line: view std.sync.Mutex<client.calls.Line<FileQuestion, client.workspaces.FileEvent>>
+    copies: view worker.ClientEnd<Transfer, client.workspaces.FileEvent>
+): client.workspaces.Files {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let local: std.sync.Mutex<Vec<client.workspaces.FileEvent>> = std.sync.Mutex.new([])
+    fn list(machine: client.workspaces.MachineId, root: Option<str>, what: client.workspaces.Listing) -> core.RequestId {
+        if root is .Some(folder) {
+            return line.with { mut l => l.ask(machine, FileQuestion { root: folder.clone(), what: what.clone() }) }
+        }
+        let id = serial.with { mut n => n += 1; core.RequestId.new(9_000_000_000 + n) }
+        local.with { mut events => events.push(.Listed(id, .Ok(.NoFolder))) }
+        id
+    }
+    fn transfer(machine: client.workspaces.MachineId, root: Option<str>,
+        operation: client.workspaces.Operation) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(9_000_000_000 + n) }
+        copies.send_latest(.Send(id, machine.clone(), root.clone(), operation.clone()), { _ => false })
+        id
+    }
+    fn take_events() -> Vec<client.workspaces.FileEvent> {
+        let out = line.with { mut l => l.take_events() }
+        out.append_move(copies.take_events())
+        out.append_move(local.with { mut events => std.mem.take(mut events) })
+        move out
+    }
+}

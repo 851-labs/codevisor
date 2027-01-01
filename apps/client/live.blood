@@ -16,6 +16,10 @@ fn Folders.servers(f: Folders) -> Vec<connection.Server> {
 
 /// What works beside the window. Each has a line in `open`, `run_while` and `close`, and its layer in `main`.
 struct Workers {
+    transfers: worker.ClientEnd<checkout.Transfer, workspaces.FileEvent>
+    priv transfers_end: std.sync.Channel<worker.WorkerEnd<checkout.Transfer, workspaces.FileEvent>>
+    files: std.sync.Mutex<calls.Line<checkout.FileQuestion, workspaces.FileEvent>>
+    priv files_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.FileQuestion>, workspaces.FileEvent>>
     machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
     priv machines_end: std.sync.Channel<worker.WorkerEnd<connection.Job, workspaces.MachineUpdate>>
 }
@@ -23,23 +27,37 @@ struct Workers {
 priv const QUIT_TIMEOUT_MS: u64 = 2000
 fn Workers.open() -> Workers {
     let (machines, machines_end) = connection.open()
-    Workers { machines: move machines, machines_end: move machines_end }
+    let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
+    let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
+    Workers {
+        transfers: move transfers, transfers_end: move transfers_end
+        machines: move machines, machines_end: move machines_end
+        files: std.sync.Mutex.new(move files), files_end: move files_end
+    }
 }
 /// Runs them while `body` runs, which is the loop of the window.
 @inline
 fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
-    api.Transport, connection.AddressBook, worker.Wake, std.tasks.Tasks
+    api.Transport, calls.Addresses, connection.AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let servers = folders.servers()
     scope {
         let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
         defer std.tasks.Task.cancel(move connecting)
+        let listing = fork { calls.run_worker<checkout.FileQuestion, workspaces.FileEvent>(k.files_end) }
+        defer std.tasks.Task.cancel(move listing)
+        let copying = fork { checkout.transfers(k.transfers_end) }
+        defer std.tasks.Task.cancel(move copying)
         body()
+        let _ = k.transfers.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
+        let _ = k.files.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
         let _ = k.machines.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
     }
 }
 fn Workers.close(move k: Workers) {
-    let Workers { machines, machines_end } = move k
+    let Workers { machines, machines_end, files, files_end, transfers, transfers_end } = move k
+    transfers.close(move transfers_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     machines.close(move machines_end)
 }

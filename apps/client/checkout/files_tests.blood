@@ -1,0 +1,15 @@
+namespace client.checkout
+
+test "paths are relative to the checkout and cannot climb above it" {
+    assert relative("/project", "/project/a/b") == .Some("a/b")
+    assert relative("/project", "/projects/a") is .None
+    assert relative("/project", "/project/../b") is .None
+    assert relative("/", "/a") == .Some("a")
+    assert joined("/project/", "a") == "/project/a"
+}
+test "a limited search keeps the nested filename and says which results are missing" {
+    let text = r#"{"entries":[{"name":"x","path":"/p/lib/x","isDirectory":false,"isSymbolicLink":false}],"truncated":true,"skippedDirectories":2}"#
+    let reply = api.Reply.Answered(api.Json { text })
+    let .Ok(.Found(v, .PartialLimited)) = entries("/p", reply) else { assert false; return }
+    assert v.len() == 1 && v[0].path == "lib/x" && v[0].name == "x"
+}

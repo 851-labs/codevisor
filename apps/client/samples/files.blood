@@ -13,7 +13,7 @@ priv enum FilesQuestion {
 priv struct FilesQueue { serial: u64 = 0, pending: Vec<FilesQuestion> = [] }
 pub layer Files: client.workspaces.Files {
     let queue: std.sync.Mutex<FilesQueue> = std.sync.Mutex.new(FilesQueue {})
-    fn list(machine: client.workspaces.MachineId, id: client.workspaces.WorkspaceId,
+    fn list(machine: client.workspaces.MachineId, root: Option<str>,
         what: client.workspaces.Listing) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
@@ -22,7 +22,7 @@ pub layer Files: client.workspaces.Files {
             request
         }
     }
-    fn transfer(machine: client.workspaces.MachineId, id: client.workspaces.WorkspaceId,
+    fn transfer(machine: client.workspaces.MachineId, root: Option<str>,
         operation: client.workspaces.Operation) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
@@ -76,7 +76,7 @@ priv fn sample_list(what: client.workspaces.Listing) -> Result<client.workspaces
 }
 priv fn sample_transfer(operation: client.workspaces.Operation) -> Result<str, api.Failure> {
     match operation {
-        .Download(paths) => .Ok("Sample download · ${paths.len()} selected")
+        .Download { .. } => .Ok("Sample download")
         .Upload { paths, .. } => .Ok("Sample upload · ${paths.len()} selected")
         .Rename(_, _) | .Remove(_) => .Err(.Refused { status: 403, message: "Sample files are read-only" })
     }

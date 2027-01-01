@@ -9,7 +9,9 @@ pub struct Entry {
 pub enum Entries {
     Found(Vec<Entry>, Coverage), NoFolder
 }
-pub enum Operation { Download(Vec<str>), Upload { to: str, paths: Vec<str> }, Rename(str, str), Remove(Vec<str>) }
+pub enum Operation {
+    Download { path: str, to: str }, Upload { to: str, paths: Vec<str> }, Rename(str, str), Remove(Vec<str>)
+}
 pub enum FileEvent {
     Listed(core.RequestId, Result<Entries, api.Failure>)
     Transferred(core.RequestId, Result<str, api.Failure>)
@@ -18,7 +20,7 @@ pub fn FileEvent.id(e: FileEvent) -> core.RequestId {
     match e { .Listed(id, _) | .Transferred(id, _) => id }
 }
 pub service Files {
-    fn list(machine: MachineId, id: WorkspaceId, what: Listing) -> core.RequestId
-    fn transfer(machine: MachineId, id: WorkspaceId, operation: Operation) -> core.RequestId
+    fn list(machine: MachineId, root: Option<str>, what: Listing) -> core.RequestId
+    fn transfer(machine: MachineId, root: Option<str>, operation: Operation) -> core.RequestId
     fn take_events() -> Vec<FileEvent>
 }
