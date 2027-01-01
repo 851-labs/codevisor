@@ -1,0 +1,84 @@
+namespace server.codex
+
+enum Attachment { Opening, Listing { key: str, thread: str }, Attached { key: str, thread: str } }
+
+fn Attachment.thread(attachment: Attachment) -> str {
+    match attachment {
+        .Opening => "",
+        .Listing { thread, .. } | .Attached { thread, .. } => thread.clone(),
+    }
+}
+
+fn Attachment.attach(mut attachment: Attachment) {
+    if attachment is .Listing { key, thread } { attachment = .Attached { key: key.clone(), thread: thread.clone() } }
+}
+
+enum Summaries { Allowed, Rejected }
+
+/// A question may span several Codex turns. Only the first ID is visible to the chat.
+enum Turn {
+    Idle,
+    Running { ids: Ids, action: Action, error: Option<TurnError> },
+    Held { visible: str },
+    Paused,
+}
+
+enum Ids { First { id: str }, Continuation { visible: str, current: str } }
+enum Action { Answering, Cancelling, Pausing }
+enum TurnEvent { Start { id: str }, Error { error: TurnError }, Cancel, Pause, Hold { id: str }, Finish }
+
+fn Turn.current(turn: Turn) -> Option<str> {
+    match turn {
+        .Running { ids, .. } => match ids {
+            .First { id } => .Some(id.clone()),
+            .Continuation { current, .. } => .Some(current.clone()),
+        },
+        .Idle | .Held { .. } | .Paused => .None,
+    }
+}
+
+fn Turn.visible(turn: Turn) -> Option<str> {
+    match turn {
+        .Running { ids, .. } => match ids {
+            .First { id } => .Some(id.clone()),
+            .Continuation { visible, .. } => .Some(visible.clone()),
+        },
+        .Held { visible } => .Some(visible.clone()),
+        .Idle | .Paused => .None,
+    }
+}
+
+fn Turn.error(turn: Turn) -> Option<TurnError> {
+    if turn is .Running { error, .. } { error.clone() } else { .None }
+}
+
+fn Turn.interrupted(turn: Turn) -> bool {
+    turn is .Running { action, .. } && !(action is .Answering)
+}
+
+fn Turn.pausing(turn: Turn) -> bool { turn is .Paused || turn is .Running { action: .Pausing, .. } }
+
+fn Turn.accepts_completion(turn: Turn) -> bool { !(turn is .Paused) }
+
+fn Turn.on(mut turn: Turn, event: TurnEvent) {
+    if turn is .Paused { return }
+    match event {
+        .Start { id } => {
+            let ids: Ids = match turn {
+                .Held { visible } | .Running { ids: .Continuation { visible, .. }, .. } => .Continuation { visible: visible.clone(), current: id.clone() },
+                .Idle | .Running { ids: .First { .. }, .. } | .Paused => .First { id: id.clone() },
+            }
+            let action: Action = if turn is .Running { action, .. } { action.clone() } else { .Answering }
+            turn = .Running { ids, action, error: .None }
+        },
+        .Error { error } => if turn is .Running { ids, action, .. } {
+            turn = .Running { ids: ids.clone(), action: action.clone(), error: .Some(error.clone()) }
+        },
+        .Cancel | .Pause => if turn is .Running { ids, error, .. } {
+            let action: Action = if event is .Pause || turn.pausing() { .Pausing } else { .Cancelling }
+            turn = .Running { ids: ids.clone(), action, error: error.clone() }
+        },
+        .Hold { id } => { turn = .Held { visible: id.clone() } },
+        .Finish => { turn = if turn.pausing() { .Paused } else { .Idle } },
+    }
+}
