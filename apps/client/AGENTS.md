@@ -94,7 +94,7 @@ It is a feature of every change, not a later step.
 4. `./b speed` when it could have become slower.
 5. `bun run ship`.
 
-Don't run all tests here, also not for the engine: many agents share this Mac, and a full run can take it more than an hour. The pull request runs everything on GitHub's Macs, in `Check Blood client on Mac`: the checks, the pictures, and all tests with the live ones. Only those with `@tag("screen")` need a real screen and run nowhere but here. Don't repeat that here while you wait for it. Look at it once it is done, also after you have shipped, and repair what it found. `packages/blood/scripts/ci.sh` is what it does, and `sh packages/blood/scripts/ci.sh files test-1` lists the tests of one job.
+Don't run all tests here, also not for the engine: many agents share this Mac, and a full run can take it more than an hour. The pull request does it on GitHub's Macs, in `Check Blood client on Mac`: the checks, the pictures, and the tests of every package that your change can reach, with the live ones. A run on main does all of them each night. Only those with `@tag("screen")` need a real screen and run nowhere but here. Don't repeat that here while you wait for it. Look at it once it is done, also after you have shipped, and repair what it found. `packages/blood/scripts/ci.sh` is what it does, and `sh packages/blood/scripts/ci.sh files test-1` lists the tests of one job.
 
 ## Writing Blood
 

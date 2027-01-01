@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - id: parts
         run: sh packages/blood/scripts/ci.sh plan >> "$GITHUB_OUTPUT"
   check:
@@ -49,6 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: ./.github/actions/check-client-blood
         with:
           part: ${{ matrix.part }}
