@@ -14,13 +14,12 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Open at login, on every desktop that starts programs then. Switched off in the desktop's settings, it is off in ours too.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
 - [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
-- [x] The app updates itself: it fetches a newer version, ends, and is back with everything in its place, or with the old version when the new one crashes. App and server change together, and a server that the person installed stays as it is. Tried with a made-up feed, as a release doesn't bring the key yet.
+- [x] The app updates itself: it fetches a newer version, ends, and is back with everything in its place, or with the old version when the new one crashes. App and server change together. A server that the person installed stays as it is then, and takes its own newer versions the same way. Another device can ask for both. Tried with a made-up feed, as nothing is published yet.
 
 ## Left
 
 What people see every day comes first.
 
-- [ ] (S) Ask for an update of the app on this computer from another device. The app does it, but its server still says that it has none. waits for the signed feed in the Blood server
 - [ ] (S) KDE Plasma 6. Only 5.27 was tried.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [ ] (M) Hebrew and Arabic, and both directions in one line. HarfBuzz shapes each run, but runs aren't ordered by direction.
