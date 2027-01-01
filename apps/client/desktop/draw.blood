@@ -3,7 +3,9 @@ namespace client.desktop
 priv const BAR: f32 = 52.0
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - BAR) }
+    let separate = s.transport is .Native(_) && s.connection is .Live { .. } && size.w < 840.0
+    let bars = if separate { BAR * 2.0 } else { BAR }
+    let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - bars) }
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
@@ -48,7 +50,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                     let how = kit.Segmented {}
                     if s.transport is .Vnc {
                         kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
-                    } else { v.text("mode", "View Only", label) }
+                    } else {
+                        v.text("mode", "View Only", label)
+                        if !separate { s.draw_mac(p, mut v) }
+                    }
                     if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
                     if control is .Granted && size.w > 660.0 {
                         kit.button(mut v, "fit", "Fit Display", button, p, .Fit(room.w.to_u16(), room.h.to_u16()))
@@ -58,6 +63,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                     kit.button(mut v, "details", "Connection Details", button, p, .Details)
                     kit.button(mut v, "close", "Disconnect", button, p, .Stop)
                 }
+            }
+        }
+        if separate {
+            v.row("native", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_S }) { mut v =>
+                s.draw_mac(p, mut v)
             }
         }
         v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -88,5 +98,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             }
             if !s.notice.is_empty() { v.text("notice", s.notice, label) }
         }
+    }
+}
+
+priv fn State.draw_mac(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("mac", { (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut v =>
+        s.controls.draw(p, mut v)
     }
 }

@@ -1,6 +1,7 @@
 namespace client.desktop
 
 pub enum Msg {
+    Mac(client.mac_viewer.controls.Msg)
     Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
@@ -9,6 +10,7 @@ enum Details { Closed, Open }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
 pub struct State {
+    pub controls: client.mac_viewer.controls.State = client.mac_viewer.controls.State.new()
     pub transport: Transport
     pub machine: client.workspaces.MachineId
     priv connection: client.desktops.Connection = .Off
@@ -45,6 +47,12 @@ pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.m
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     match move m {
+        .Mac(m) => if s.transport is .Native(_) {
+            if m is .Update(.Displays { current, .. }) { s.transport = .Native(current.clone()) }
+            c.scope({ (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut c =>
+                s.controls.on(move m, mut c)
+            }
+        }
         .Submitted(ns) => s.timing.submit(ns)
         .Connect => s.connect()
         .Stop => { s.requests.push(.Close); s.connection = .Off; s.picture = .None }

@@ -11,6 +11,14 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
     let .Some(.Viewing(s)) = move std.mem.take(mut a.window.desktop) else { return }
     let submitted = s.needs_receipt() && t.rebuilt
     let target = s.transport.clone()
+    if target is .Native(_) {
+        for request in move s.controls.take_requests() {
+            match move request {
+                .Choose(display) => mac_viewer.MacViewer.choose(display)
+                .Sound(volume) => mac_viewer.MacViewer.sound(volume)
+            }
+        }
+    }
     let requests = s.take_requests()
     a.window.desktop = .Some(.Viewing(move s))
     if submitted { a.send(mut w, .Desktop(.Submitted(ui.WindowHost.now_ns()))) }
@@ -26,6 +34,11 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
             if job is .Open(machine) { mac_viewer.MacViewer.open(machine, display) }
             else { mac_viewer.MacViewer.send(move job) }
         } else { desktops.Desktops.send(move job) }
+    }
+    if target is .Native(_) {
+        for update in move mac_viewer.MacViewer.take_updates() {
+            a.send(mut w, .Desktop(.Mac(.Update(move update))))
+        }
     }
     let events = if target is .Native(_) { mac_viewer.MacViewer.take_events() } else { desktops.Desktops.take_events() }
     for event in move events {
