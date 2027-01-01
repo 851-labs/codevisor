@@ -4,7 +4,7 @@ fn Projects.storage_rows(s: Projects, machines: Vec<client.workspaces.Machine>)
     -> Option<client.settings.rows.Section<Msg>> {
     let rows: Vec<client.settings.rows.Row<Msg>> = []
     for m in machines {
-        if !(m.reach is .Online) || m.kind is .Sandbox { continue }
+        if !(m.reach is .Online(_)) || m.kind is .Sandbox { continue }
         let id = "storage-${m.id.text}"
         let item = if s.host(m.id) is .Some(i) { storage_row(id, m, s.hosts[i].storage) }
             else { client.settings.rows.Row.value(id, m.name, "Loading…") }

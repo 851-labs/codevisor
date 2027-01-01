@@ -71,7 +71,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         } else if mode == .Project && !w.project.is_empty() {
             let group = Group.project(w)
             let key = group.id()
-            if !w.project_id.is_empty() && known.machine(w.machine) is .Some(m) && m.reach is .Online {
+            if !w.project_id.is_empty() && known.machine(w.machine) is .Some(m) && m.reach is .Online(_) {
                 let _ = reachable.insert(key.clone())
             }
             if !children.contains(key) {
@@ -89,7 +89,9 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         for item in s.projects {
             let group = item.group()
             let key = group.id()
-            if known.machine(item.machine) is .Some(m) && m.reach is .Online { let _ = reachable.insert(key.clone()) }
+            if known.machine(item.machine) is .Some(m) && m.reach is .Online(_) {
+                let _ = reachable.insert(key.clone())
+            }
             if children.contains(key) || seen.contains(key) { continue }
             let _ = seen.insert(key.clone())
             let row = kit.navigation.Item.new(key, item.name, client.icons.Icon.Project.symbol())
@@ -189,8 +191,8 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
     row.role = .Group
     row.indentation = -1.0
     row.is_expanded = .Some(!is_folded)
-    if m.reach is .Online { add_chat(mut row) }
-    if m.reach is .Offline { reason } {
+    if m.reach is .Online(_) { add_chat(mut row) }
+    if m.reach is .Offline { reason, .. } {
         row.is_secondary = true
         row.tooltip = reason.clone()
         row.accessibility_label = "${m.name}, disconnected"
@@ -246,13 +248,13 @@ test "An offline workspace replaces its machine icon instead of shortening the t
         id: client.workspaces.WorkspaceId { text: "api" }, machine: id.clone(), title: "Add rate limiting to the API"
     }
     let known = client.workspaces.Snapshot { machines: [client.workspaces.Machine {
-        id, name: "Server", kind: .Server, reach: .Offline { reason: "No answer" }
+        id, name: "Server", kind: .Server, reach: .Offline { reason: "No answer", last_seen: .None }
     }] }
     let s = State.new()
     let row = s.workspace_row(w, known, .None, .None)
     assert row.trailing_symbol.is_none() && row.indicator is .Symbol { .. }
     assert row.tooltip == "No answer" && row.subtitle == "Disconnected"
-    known.machines[0].reach = .Online
+    known.machines[0].reach = .Online(.Relay)
     let back = s.workspace_row(w, known, .None, .None)
     assert !back.trailing_symbol.is_none() && back.indicator is .None
 }
@@ -260,7 +262,9 @@ test "An offline workspace replaces its machine icon instead of shortening the t
 test "folded machines keep their row and hide their workspaces" {
     let home = client.workspaces.MachineId { text: "m" }
     let known = client.workspaces.Snapshot {
-        machines: [client.workspaces.Machine { id: home.clone(), name: "This Mac", kind: .Laptop, reach: .Online }]
+        machines: [client.workspaces.Machine {
+            id: home.clone(), name: "This Mac", kind: .Laptop, reach: .Online(.ThisComputer)
+        }]
         workspaces: [client.workspaces.Workspace {
             id: client.workspaces.WorkspaceId { text: "w" }, title: "Fix it", machine: home.clone(), project: "notes"
         }]
@@ -347,7 +351,7 @@ fn State.seed(
         w.machine.text.clone()
     } else { "" }
     for machine in known.machines {
-        if key == Group.Machine(machine.id.clone()).id() && machine.reach is .Online {
+        if key == Group.Machine(machine.id.clone()).id() && machine.reach is .Online(_) {
             return .Some((machine.id.clone(), .None))
         }
     }
@@ -355,7 +359,7 @@ fn State.seed(
     for w in known.workspaces {
         if s.groups.parent(w.id.text).is_some() { continue }
         if w.project_id.is_empty() || w.project.is_empty() || Group.project(w).id() != key { continue }
-        if !(known.machine(w.machine) is .Some(m) && m.reach is .Online) { continue }
+        if !(known.machine(w.machine) is .Some(m) && m.reach is .Online(_)) { continue }
         if fallback.is_none() || w.machine.text == preferred {
             fallback = .Some((w.machine.clone(), .Some(w.project_id.clone())))
             if w.machine.text == preferred { break }
@@ -363,7 +367,7 @@ fn State.seed(
     }
     for item in s.projects {
         if item.group().id() != key { continue }
-        if !(known.machine(item.machine) is .Some(m) && m.reach is .Online) { continue }
+        if !(known.machine(item.machine) is .Some(m) && m.reach is .Online(_)) { continue }
         if fallback.is_none() || item.machine.text == preferred {
             fallback = .Some((item.machine.clone(), .Some(item.id.clone())))
             if item.machine.text == preferred { break }
@@ -377,7 +381,7 @@ test "a project heading seeds the preferred reachable copy by server ID, not by 
     for key in ["one", "two"] {
         let machine = client.workspaces.MachineId { text: key.clone() }
         known.machines.push(client.workspaces.Machine {
-            id: machine.clone(), name: key.clone(), kind: .Server, reach: .Online
+            id: machine.clone(), name: key.clone(), kind: .Server, reach: .Online(.Relay)
         })
         known.workspaces.push(client.workspaces.Workspace {
             id: client.workspaces.WorkspaceId { text: key.clone() }, title: key.clone(), machine: machine.clone()
@@ -387,7 +391,7 @@ test "a project heading seeds the preferred reachable copy by server ID, not by 
     let s = State.new()
     let selected = Selection.Workspace(known.workspaces[1].id.clone())
     assert s.seed("repository:notes", known, selected) is .Some((_, .Some("id-two")))
-    known.machines[1].reach = .Offline { reason: "Away" }
+    known.machines[1].reach = .Offline { reason: "Away", last_seen: .None }
     assert s.seed("repository:notes", known, selected) is .Some((_, .Some("id-one")))
     assert s.seed("machine:two", known, selected).is_none()
     assert s.seed("machine:one", known, selected) is .Some((_, .None))

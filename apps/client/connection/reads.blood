@@ -133,7 +133,7 @@ priv fn hear_summary(mut h: Hub, latest: i64, seen: i64) -> (bool, bool) {
 }
 test "what is new in a chat in front of the person is read at once, and stays so" {
     let machine = client.workspaces.Machine {
-        id: client.workspaces.MachineId { text: "m" }, name: "m", kind: .Laptop, reach: .Online
+        id: client.workspaces.MachineId { text: "m" }, name: "m", kind: .Laptop, reach: .Online(.Relay)
     }
     let h = Hub { machines: [Known { machine }], seen: [] }
     assert hear_summary(mut h, 1, 0) == (false, true)

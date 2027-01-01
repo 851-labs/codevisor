@@ -85,7 +85,7 @@ fn State.resume_sidebar(mut s: State, answered: bool, now: u64) {
         .NewChat | .Feed => false
     }
     if !available {
-        if answered && s.known.machine(machine) is .Some(host) && host.reach is .Online { s.history.restore = .Idle }
+        if answered && s.known.machine(machine) is .Some(host) && host.reach is .Online(_) { s.history.restore = .Idle }
         return
     }
     let side = s.side

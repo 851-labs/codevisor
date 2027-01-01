@@ -87,7 +87,7 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
     }
     if r.size.data() is .Some(size) && size.bytes is .Some(n) {
         rows.push(fact("Size", client.icons.Icon.CheckoutSize.symbol(), bytes(n)))
-    } else if of.machine is .Some(host) && host.reach is .Online && r.size is .Needed | .Loading(_) {
+    } else if of.machine is .Some(host) && host.reach is .Online(_) && r.size is .Needed | .Loading(_) {
         rows.push(fact("Size", client.icons.Icon.CheckoutSize.symbol(), "Loading…"))
     }
     if of.machine is .Some(m) && !m.name.is_empty() {
@@ -117,7 +117,7 @@ fn Readings.machine(r: Readings, online: bool) -> Vec<InfoRow> {
     rows
 }
 fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let online = of.machine is .Some(m) && m.reach is .Online
+    let online = of.machine is .Some(m) && m.reach is .Online(_)
     if online && s.section is .Harness && s.focus is .Awaiting(_, _) {
         if !(s.focus is .Awaiting(_, .Slow)) { return }
         v.row("loading", ui.Box { w: .Fixed(w), h: .Fixed(60.0), align: .Center, justify: .Center }) { mut v =>

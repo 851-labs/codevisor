@@ -98,9 +98,10 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
         .Reach(reach) => {
             let .Server(profile, _) = s.gate else { return .None }
             match reach {
-                .Online => s.gate = .Health(profile.clone(), .Starting, .Due)
-                .Offline { reason } => s.gate = .Server(profile.clone(), .Offline(move reason))
-                .Connecting | .CatchingUp => {}
+                .Online(_) => s.gate = .Health(profile.clone(), .Starting, .Due)
+                .Offline { reason, .. } => s.gate = .Server(profile.clone(), .Offline(reason.clone()))
+                .Starting | .Updating | .Restarting | .Connecting | .CatchingUp => {}
+                .UpdateNeeded | .KeyChanged => s.gate = .Server(profile.clone(), .Offline(reach.label()))
             }
         }
         .Probe => if s.gate is .Health(profile, detail, .Resting) {

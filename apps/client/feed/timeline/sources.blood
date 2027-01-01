@@ -23,7 +23,7 @@ pub struct Source {
     pub depth: Depth = .Nothing
     pub load: Load = .Resting
 }
-pub fn Source.is_online(s: Source) -> bool { s.reach is .Online | .CatchingUp }
+pub fn Source.is_online(s: Source) -> bool { s.reach is .Online(_) | .CatchingUp }
 /// A reply came whose thread isn't here.
 struct Lookup { machine: client.workspaces.MachineId, post: str, state: LookupState }
 @derive(Eq) enum LookupState { Wanted, Waiting(core.RequestId) }

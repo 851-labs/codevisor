@@ -22,7 +22,7 @@ fn State.add_sources(s: State, copies: Vec<client.projects.Candidate>, mut menu:
         if !ids.insert(item.project.id.clone()) || !seen.insert(client.projects.group(item.project)) { continue }
         menu.options.push(kit.ComboOption {
             id: item.key(), title: item.project.name.clone()
-            detail: if item.reach is .Online { item.name.clone() } else { "${item.name} · Offline" }
+            detail: if item.reach is .Online(_) { item.name.clone() } else { "${item.name} · Offline" }
             section: "On Other Machines", symbol: client.icons.Icon.Project.symbol()
         })
     }
@@ -33,7 +33,7 @@ fn State.observe_catalog(mut s: State, update: client.workspaces.MachineUpdate) 
     let host = s.machine ?? return
     let changed = match update {
         .Missed { machine } => machine == host
-        .Machines(all) => !all.any({ m => m.id == host && m.reach is .Online })
+        .Machines(all) => !all.any({ m => m.id == host && m.reach is .Online(_) })
         .Event { machine, event } => machine == host
             && event.kind is .ProjectCreated | .ProjectUpdated | .ProjectDeleted
         .Workspaces { .. } | .Sessions { .. } | .BotSessions { .. } => false

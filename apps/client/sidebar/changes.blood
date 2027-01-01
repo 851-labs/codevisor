@@ -17,7 +17,7 @@ fn State.busy(s: State, id: client.workspaces.WorkspaceId) -> bool {
 fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
     if s.busy(change.workspace) { return }
     s.saving.retain { one => one.change().workspace != change.workspace }
-    if known.machine(change.machine) is .Some(m) && m.reach is .Online {
+    if known.machine(change.machine) is .Some(m) && m.reach is .Online(_) {
         s.saving.push(.Pending(move change))
     } else {
         s.saving.push(.Refused(move change, "Machine offline"))
@@ -140,7 +140,7 @@ fn State.controls(
             })
         }
     }
-    if known.machine(w.machine) is .Some(m) && m.reach is .Online {
+    if known.machine(w.machine) is .Some(m) && m.reach is .Online(_) {
         row.actions.push(kit.navigation.Action {
             symbol: client.icons.Icon.Archive.symbol(), label: "Archive ${row.title}"
         })
@@ -163,7 +163,7 @@ test "a row names its buttons and ignores a stale action after pinning" {
     s.groups.sync = .Ready
     let m = client.workspaces.MachineId { text: "m" }
     let known = client.workspaces.Snapshot {
-        machines: [client.workspaces.Machine { id: m.clone(), name: "Desktop", kind: .Server, reach: .Online }]
+        machines: [client.workspaces.Machine { id: m.clone(), name: "Desktop", kind: .Server, reach: .Online(.Relay) }]
         workspaces: [client.workspaces.Workspace {
             title: "Notes", machine: m.clone(), id: client.workspaces.WorkspaceId { text: "notes" }
         }]

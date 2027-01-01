@@ -40,7 +40,7 @@ fn State.capacity(s: State) -> Capacity {
 pub fn State.profiles(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.projects.Projects } {
     if !(s.profiles is .Initial) { return .None }
     let host = s.host(known)?
-    if !(host.reach is .Online) { return .None }
+    if !(host.reach is .Online(_)) { return .None }
     .Some(.Profiles(client.projects.Projects.ask(host.id, .Profiles)))
 }
 fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
@@ -227,7 +227,7 @@ fn destination(known: client.workspaces.Snapshot, space: client.workspaces.Works
     for w in known.workspaces {
         if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { continue }
         let .Some(m) = known.machine(w.machine) else { continue }
-        if !(m.reach is .Online) { continue }
+        if !(m.reach is .Online(_)) { continue }
         if w.id == space { return .Some(space.clone()) }
         if m.kind is .Sandbox { matches.push(w.id.clone()) }
     }

@@ -26,7 +26,7 @@ test "a project without a workspace has one heading for both copies and starts o
         let machine = client.workspaces.MachineId { text: key.clone() }
         known.machines.push(client.workspaces.Machine {
             id: machine.clone(), name: key.clone(), kind: .Server
-            reach: if key == "one" { .Offline { reason: "Away" } } else { .Online }
+            reach: if key == "one" { .Offline { reason: "Away", last_seen: .None } } else { .Online(.Relay) }
         })
         s.projects.push(ProjectHeading { machine, id: "id-$key", name: "Notes", repository: .Some("notes") })
     }

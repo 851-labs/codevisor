@@ -181,7 +181,7 @@ test "a slow reply can only reveal progress for its own chat" {
 
 test "Info offers only known details and every tab and detail has a symbol" {
     let machine = client.workspaces.Machine {
-        id: client.workspaces.MachineId { text: "host" }, name: "This Mac", kind: .Laptop, reach: .Online
+        id: client.workspaces.MachineId { text: "host" }, name: "This Mac", kind: .Laptop, reach: .Online(.Relay)
     }
     let space = client.workspaces.Workspace {
         id: client.workspaces.WorkspaceId { text: "one" }, title: "Test", project: "emojis", machine: machine.id.clone()

@@ -58,7 +58,7 @@ pub struct Candidate {
     pub machine: client.workspaces.MachineId
     pub name: str
     pub project: api.Project
-    pub reach: client.workspaces.Reach = .Online
+    pub reach: client.workspaces.Reach = .Online(.Relay)
 }
 pub fn Candidate.key(item: Candidate) -> str {
     ":copy-${item.machine.text.len()}-${item.machine.text}${item.project.id}"

@@ -2,7 +2,7 @@ namespace client.bots
 
 fn ask_groups(g: client.filing.Groups, known: client.workspaces.Snapshot) -> Option<Msg>
     needs { client.workspaces.Bots } {
-    let .Some(i) = known.machines.find_index({ m => m.reach is .Online }) else { return .None }
+    let .Some(i) = known.machines.find_index({ m => m.reach is .Online(_) }) else { return .None }
     let machine = known.machines[i].id
     match g.sync {
         .Needed => .Some(.Arrange(.Sent(client.workspaces.Bots.ask(machine, .Sections))))

@@ -4,11 +4,13 @@ namespace client.samples
 const WAITING: str = "waiting"
 /// One that takes forever to answer.
 pub fn waiting() -> client.workspaces.Snapshot {
-    client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .MacMini, .Online)] }
+    client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .MacMini, .Online(.Relay))] }
 }
 /// One that is away.
 pub fn offline() -> client.workspaces.Snapshot {
     client.workspaces.Snapshot {
-        machines: [machine("vps", "VPS", .Server, .Offline { reason: "It hasn’t answered for 5 minutes" })]
+        machines: [machine("vps", "VPS", .Server, .Offline {
+            reason: "It hasn’t answered for 5 minutes", last_seen: .None
+        })]
     }
 }

@@ -79,7 +79,7 @@ pub fn OnMachines.overview<T: std.Storable>(o: OnMachines<T>) -> Overview {
 
 priv fn machine(id: str) -> client.workspaces.Machine {
     client.workspaces.Machine {
-        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: .Online
+        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: .Online(.Relay)
     }
 }
 test "a page waits for the first machine, and says why when none has anything" {

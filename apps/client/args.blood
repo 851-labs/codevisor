@@ -17,7 +17,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
         .Machines(folders) => connection.last_seen(folders.cache, folders.servers())
     }
     if source is .Samples && args.any({ arg => arg == "--all-online" }) {
-        for machine in mut known.machines { machine.reach = .Online }
+        for machine in mut known.machines {
+            if !(machine.reach is .Online(_)) { machine.reach = .Online(.Relay) }
+        }
     }
     if source is .Samples && args.any({ arg => arg == "check-the-palette" }) {
         known.workspaces.push(samples.preview_workspace())

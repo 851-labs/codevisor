@@ -104,7 +104,7 @@ pub fn State.focus<M>(s: State, mut c: ui.Cmds<M>) {
 }
 fn State.host(s: State, known: client.workspaces.Snapshot) -> Option<view client.workspaces.Machine> {
     if s.machine is .Some(id) { return known.machine(id) }
-    for m in known.machines { if m.reach is .Online { return .Some(m) } }
+    for m in known.machines { if m.reach is .Online(_) { return .Some(m) } }
     .None
 }
 fn State.project(s: State) -> Option<view api.Project> {
@@ -174,11 +174,11 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
         return .Some(.Sent(move current, chat.clone()))
     }
     let host = s.host(known)?
-    if s.first.is_none() && s.catalog is .Initial | .Stale(_) && host.reach is .Online
+    if s.first.is_none() && s.catalog is .Initial | .Stale(_) && host.reach is .Online(_)
         && (visible || s.progress is .Preparing(_)) {
         return .Some(.Loading(host.id.clone(), client.projects.Projects.ask(host.id, .List)))
     }
-    if s.first is .Some(_) && (!stored || !(host.reach is .Online)) { return .None }
+    if s.first is .Some(_) && (!stored || !(host.reach is .Online(_))) { return .None }
     let step: Step = match s.progress {
         .Preparing(text) => {
             if !(s.catalog is .Ready(_)) || s.lookup is .Pending { return .None }
@@ -242,12 +242,14 @@ fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.com
     if s.catalog is .Failed(_) | .Stale(_) | .Refreshing(_, _) { return .Unavailable }
     if s.target is .Missing(source) {
         if !(s.place is .Host) || !(s.catalog is .Ready(_)) { return .Unavailable }
-        if !(known.machine(source.machine) is .Some(from) && from.reach is .Online) { return .Unavailable }
+        if !(known.machine(source.machine) is .Some(from) && from.reach is .Online(_)) { return .Unavailable }
     }
     if s.target is .Remembered(_) && s.catalog is .Ready(_) { return .Unavailable }
     let .Some(m) = s.host(known) else { return .Unavailable }
     match m.reach {
-        .Online => .Ready, .Connecting | .CatchingUp => .Blocked(.Connecting), .Offline { .. } => .Unavailable
+        .Online(_) => .Ready
+        .Starting | .Updating | .Restarting | .Connecting | .CatchingUp => .Blocked(.Connecting)
+        .KeyChanged | .UpdateNeeded | .Offline { .. } => .Unavailable
     }
 }
 

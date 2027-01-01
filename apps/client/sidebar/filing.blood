@@ -3,7 +3,7 @@ namespace client.sidebar
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
     needs { client.workspaces.Filing } {
     if move s.next_change() is .Some(m) { return .Some(move m) }
-    let .Some(i) = known.machines.find_index({ m => m.reach is .Online }) else { return .None }
+    let .Some(i) = known.machines.find_index({ m => m.reach is .Online(_) }) else { return .None }
     let machine = known.machines[i].id
     if s.preferences.transfer is .Needed {
         return .Some(.Syncing(client.workspaces.Filing.ask(machine, .Preferences)))
@@ -45,11 +45,11 @@ pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
         s.groups.refresh()
         if s.preferences.transfer is .Ready { s.preferences.transfer = .Needed }
     }
-    if update is .Machines(machines) && machines.any({ m => m.reach is .Online })
+    if update is .Machines(machines) && machines.any({ m => m.reach is .Online(_) })
         && s.preferences.transfer is .Failed(_) {
         s.preferences.transfer = .Needed
     }
-    if update is .Machines(machines) && machines.any({ m => m.reach is .Online }) && s.groups.sync is .Offline(_) {
+    if update is .Machines(machines) && machines.any({ m => m.reach is .Online(_) }) && s.groups.sync is .Offline(_) {
         s.groups.refresh()
     }
 }

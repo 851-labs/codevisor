@@ -15,6 +15,7 @@ struct Hub {
 /// One machine. It has records once its server has answered.
 struct Known {
     machine: client.workspaces.Machine
+    route: client.workspaces.Route = .ThisComputer
     /// As its server says it.
     icon: Option<str> = .None
     records: Option<api.NavigationSnapshot> = .None
@@ -38,7 +39,8 @@ pub fn run_worker(
     api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
-    let hub = Hub { machines: [Known { machine: s.machine() } for s in servers], seen: read_seen(folder).machines }
+    let machines = [Known { machine: s.machine(), route: s.route() } for s in servers]
+    let hub = Hub { machines: move machines, seen: read_seen(folder).machines }
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, move hub)
     // One signal is enough for whoever saves all after it.
     let changed = std.sync.Channel.new<()>(1)
@@ -96,7 +98,9 @@ priv fn stay_connected(
             }
             .Interrupted { reason } => {
                 AddressBook.set(server.id, .Err(.Unreachable { reason: reason.clone() }))
-                worker.shared_lock(state).with { mut l => set_reach(mut l, i, .Offline { reason: move reason }) }
+                worker.shared_lock(state).with { mut l =>
+                    set_reach(mut l, i, .Offline { reason: move reason, last_seen: .None })
+                }
             }
         }
         if !retry.wait() { return }
@@ -141,7 +145,7 @@ priv fn follow(
             .Err(why) => return .Interrupted { reason: why.message() }
         }
     }
-    let origin = sandbox(at, home)
+    let origin = if server.sandbox is .Some(_) { server.sandbox.clone() } else { sandbox(at, home) }
     worker.shared_lock(state).with { mut l => l.state.machines[i].machine.sandbox = move origin }
     let stream = api.live.EventStream.open(at, EVENTS_PATH, cursor) catch {
         why => return .Interrupted { reason: why.message() }
@@ -217,7 +221,7 @@ priv fn hear(
                 }
                 let delta = event.payload.read<api.NavigationDelta>() ?? return .Missed
                 let has_marks = worker.shared_lock(state).with { mut l =>
-                    if l.state.machines[i].machine.reach is .Online && !delta.sessions.is_empty() {
+                    if l.state.machines[i].machine.reach is .Online(_) && !delta.sessions.is_empty() {
                         l.post(.Sessions {
                             machine: l.state.machines[i].machine.id.clone(), origin: .Live
                             sessions: delta.sessions.clone()
@@ -226,7 +230,7 @@ priv fn hear(
                     l.state.machines[i].take_in(move delta)
                     let has_marks = l.state.read_watched(i)
                     // While it catches up nothing shows that is older than what the next event says.
-                    if l.state.machines[i].machine.reach is .Online { post_workspaces(l, i) }
+                    if l.state.machines[i].machine.reach is .Online(_) { post_workspaces(l, i) }
                     has_marks
                 }
                 let _ = changed.try_send(())
@@ -252,7 +256,7 @@ priv fn catch_up(
     i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
 ) needs { worker.Wake } {
     worker.shared_lock(state).with { mut l =>
-        if !(l.state.machines[i].machine.reach is .Online) {
+        if !(l.state.machines[i].machine.reach is .Online(_)) {
             // The socket has replayed everything missed. Use the resulting sessions only as a baseline.
             if l.state.machines[i].records is .Some(all) {
                 l.post(.Sessions {
@@ -260,7 +264,8 @@ priv fn catch_up(
                 })
             }
             post_workspaces(l, i)
-            set_reach(mut l, i, .Online)
+            let route = l.state.machines[i].route
+            set_reach(mut l, i, .Online(route))
         }
     }
 }

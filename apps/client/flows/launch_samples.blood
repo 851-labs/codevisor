@@ -43,7 +43,7 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
         .Harnesses | .Projects | .Models | .Ready => {}
     }
     let events: Vec<window.Msg> = [
-        .Launch(.Begin), .Launch(.Opened(.Fresh)), .Launch(.Reach(.Online))
+        .Launch(.Begin), .Launch(.Opened(.Fresh)), .Launch(.Reach(.Online(.ThisComputer)))
         .Launch(.Sent(core.RequestId.new(1)))
         .Launch(.Health(core.RequestId.new(1), .Ok(move health)))
         .Launch(.Updated(move status))

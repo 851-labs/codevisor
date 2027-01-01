@@ -19,7 +19,7 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
         fail refused("Dismiss the window's sheet first")
     }
     let .Some(host) = s.known.machine(machine) else { fail refused("Window is still loading") }
-    if !(host.reach is .Online) { fail refused("Machine is not connected") }
+    if !(host.reach is .Online(_)) { fail refused("Machine is not connected") }
     match request.command {
         .Context => []
         .Refuse(reason) => fail refused(reason)

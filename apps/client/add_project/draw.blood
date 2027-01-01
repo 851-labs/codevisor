@@ -54,9 +54,9 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
                 for m in known.machines {
                     let b = kit.Button { w: 240.0, symbol: client.icons.for_machine(m.kind).symbol()
                         accessibility_label: "Add project on ${m.name}"
-                        state: kit.ControlState { is_enabled: m.reach is .Online } }
+                        state: kit.ControlState { is_enabled: m.reach is .Online(_) } }
                     kit.button(mut v, m.id.text, m.name, b, p, .Host(m.id.clone()))
-                    if m.reach is .Offline { reason } { note(mut v, reason, p) }
+                    if m.reach is .Offline { reason, .. } { note(mut v, reason, p) }
                 }
             }
             .Open(id, page) => {

@@ -42,7 +42,7 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
                     .about("Linux machines with an optional GPU. This provider is simulated.")
             ])
             for m in k.machines {
-                if m.reach is .Online && s.account.eligible_hosts.contains(m.id.text) {
+                if m.reach is .Online(_) && s.account.eligible_hosts.contains(m.id.text) {
                     group.rows.push(sandbox_row("host-${m.id.text}", m.name, [
                         sandbox_button("Use Mac", .Vendor(.Mac(m.id.text.clone())))
                     ]))

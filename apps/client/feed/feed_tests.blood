@@ -27,7 +27,7 @@ priv fn hear(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
 }
 priv fn open_feed() -> kit.testing.TestWindow<Reader, Msg> needs { News } {
     let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
-    d.page.state.set_machines([machine("laptop", .Online), machine("studio", .Online)], 0)
+    d.page.state.set_machines([machine("laptop", .Online(.Relay)), machine("studio", .Online(.Relay))], 0)
     d.page.state.open(0)
     hear(mut d)
     d.send_msg(.TakeKeyboard)
@@ -113,11 +113,11 @@ test "a page without posts says why" {
         d.redraw()
         d.advance_ms(600)
         assert d.shows("Loading posts")
-        d.page.state.set_machines([machine("laptop", .Offline { reason: "It’s off" })], 0)
+        d.page.state.set_machines([machine("laptop", .Offline { reason: "It’s off", last_seen: .None })], 0)
         d.redraw()
         d.advance_ms(600)
         assert d.shows("No Machine Is Connected")
-        d.page.state.set_machines([machine("laptop", .Online)], 0)
+        d.page.state.set_machines([machine("laptop", .Online(.Relay))], 0)
         hear(mut d)
         d.advance_ms(600)
         assert d.shows("Add skin tones to the picker, 3m")

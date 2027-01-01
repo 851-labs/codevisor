@@ -38,7 +38,7 @@ test "Computer Use requires both permissions and turns off only after a confirme
     let device = client.device.Device.new()
     assert computer_access(device) == .Checking
     let local = client.workspaces.Machine {
-        id: client.workspaces.MachineId { text: "here" }, kind: .Laptop, name: "Local", reach: .Online
+        id: client.workspaces.MachineId { text: "here" }, kind: .Laptop, name: "Local", reach: .Online(.Relay)
     }
     let p = Plugins.new()
     let server = custom_server()

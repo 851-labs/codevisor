@@ -15,7 +15,7 @@ test "relaunch retains a missing archive through catch-up and ignores another ma
     restored.restore_sidebar(text)
     restored.hear_machines([.Workspaces { machine: machine.clone(), workspaces: [], archived: [] }], 2)
     assert restored.shown is .NewChat && restored.history.restore is .Waiting(_, _)
-    source.machines[0].reach = .Online
+    source.machines[0].reach = .Online(.Relay)
     restored.hear_machines([.Machines(source.machines.clone())], 3)
     let other = source.machines[1].id.clone()
     restored.hear_machines([.Workspaces { machine: other, workspaces: [], archived: [] }], 4)
