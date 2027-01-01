@@ -227,7 +227,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if !is_recorded { s.record(old) }
             if goes_in { s.go_in(mut cmds) }
         }
-        .MoveCall(e, rect, size) => s.move_call(e, rect, size)
+        .MoveCall(e, rect, size) => s.move_call(e, rect, size, mut cmds)
         .Voice(m) => s.voice_update(move m, cmds.now())
         .Bots(.Talk(_, .Preview(machine, files, at, focus))) => s.preview_files(machine, files, at, focus, mut cmds)
         .Bots(.Call) => s.dial(cmds.now())
