@@ -17,6 +17,7 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
             s.tabs[i].leaves[j].descriptor = item.content.clone()
             continue
         }
+        s.edits.discard(before.id.text)
         let pane = s.tabs[i].leaves[j].pane
         if s.tabs[i].leaves.len() > 1 {
             let _ = s.tabs[i].panes.change(now) { mut tree => tree.close(pane) }
@@ -30,8 +31,11 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
     }
     s.removals.retain { r => !(r.progress is .Accepted) || w.tabs.any({ t => t.id.text == r.id }) }
     for item in w.tabs {
+        let naming = s.edits.name(item.id.text)
+        s.edits.observe(item.id.text, item.stored_title, item.position)
         if s.removals.any({ r => r.id == item.id.text }) { continue }
         if s.locate(item.id.text) is .Some((i, j)) {
+            if naming == .Some(item.stored_title.clone()) { s.tabs[i].name = .None }
             s.tabs[i].leaves[j].origin = .Shared(item.id.text.clone())
             continue
         }
@@ -41,6 +45,8 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         } else { s.tabs.push(move tab) }
     }
     if s.tabs.is_empty() { s.placeholder() }
+    s.remote = w.tabs.clone()
+    s.sort_shared()
     s.selected = s.index_of(old) ?? std.num.min(s.selected, s.tabs.len() - 1)
     s.recent.retain { one =>
         if one.descriptor is .Chat { id, .. } {
@@ -48,7 +54,6 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         }
         true
     }
-    s.remote = w.tabs.clone()
     s.refresh_strip()
 }
 
@@ -85,6 +90,7 @@ fn State.remove_shared(mut s: State, index: u64, leaf: Leaf) {
         .Shared(id) | .Publishing(id, _) => id.clone()
         .Local | .Failed { .. } | .Retry(_) => return
     }
+    s.edits.discard(id)
     s.removals.push(Removal { id, index, progress: .Queued })
 }
 
@@ -105,6 +111,7 @@ fn State.next_change(s: State) -> NextWrite {
 }
 
 pub fn State.publish(s: State) -> Option<Msg> needs { client.pane_sync.Panes } {
+    if s.edits.send(s.machine, s.id) is .Some(sent) { return .Some(.Edited(sent)) }
     match s.next_write {
         .Idle => .None
         .Close(i) => {
@@ -142,6 +149,18 @@ priv fn refused(message: str, mut cmds: ui.Cmds<Msg>) {
 
 fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg>) {
     if a.workspace != s.id { return }
+    if s.edits.answer(a) is .Some((key, edit, reason)) {
+        match edit {
+            .Name(_) => if s.locate(key) is .Some((i, _)) { s.tabs[i].name = .None }
+            .Position(_) => {
+                let selected = s.selected_id().to_owned()
+                s.sort_shared()
+                s.selected = s.index_of(selected) ?? 0
+            }
+        }
+        refused(reason, mut cmds)
+        return
+    }
     if s.removals.find_index({ r => r.progress is .Sending(id) && id == a.id }) is .Some(i) {
         if a.result is .Ok(_) {
             s.removals[i].progress = .Accepted
@@ -181,4 +200,38 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
 fn State.retry_pane(mut s: State, key: str) {
     let (i, j) = s.locate(key) ?? return
     if s.tabs[i].leaves[j].origin is .Failed { .. } { s.tabs[i].leaves[j].origin = .Retry(key.clone()) }
+}
+
+fn State.positions(s: State) -> Vec<Vec<client.pane_order.Placed>> {
+    let groups: Vec<Vec<client.pane_order.Placed>> = []
+    for tab in s.tabs {
+        let group: Vec<client.pane_order.Placed> = []
+        for pane in tab.panes.tree.panes() {
+            let j = tab.leaves.find_index({ leaf => leaf.pane == pane }) ?? continue
+            let .Shared(id) = tab.leaves[j].origin else { continue }
+            let k = s.remote.find_index({ item => item.id.text == id }) ?? continue
+            let key = s.edits.position(id, s.remote[k].position)
+            if client.pane_order.valid(key) { group.push(client.pane_order.Placed { pane: id.clone(), key }) }
+        }
+        groups.push(move group)
+    }
+    groups
+}
+
+/// Reorder the tabs in place without cloning or recreating a controller.
+priv fn State.sort_shared(mut s: State) {
+    if s.tabs.len() < 2 { return }
+    let order = client.pane_order.sorted_slots(s.positions())
+    let current = [i for i in 0..order.len()]
+    for i in 0..order.len() {
+        if current[i] == order[i] { continue }
+        let j = current.find_index({ before => before == order[i] }) ?? continue
+        s.tabs.swap(i, j)
+        current.swap(i, j)
+    }
+}
+
+fn State.publish_move(mut s: State, at: u64) {
+    let positions = client.pane_order.positions(s.positions(), at)
+    for p in move positions { s.edits.queue(p.pane, .Position(move p.key)) }
 }

@@ -48,6 +48,8 @@ test "records become the workspaces and tabs of the sidebar" {
     ], ""))?
     let all = workspaces_of(r, client.workspaces.MachineId { text: "m" })
     assert all[0].main_chat is .Some(id) && id.text == "a"
+    assert all[0].tabs[2].stored_title == "shell" && all[0].tabs[2].position == "c"
+    assert all[0].tabs[0].stored_title == "main" && all[0].tabs[0].title == "Fix it"
     assert lines(r) == [
         "Fix it (emojis): Fix it Question, chat b Failed { reason: the usage limit is reached }, npm test Terminal, page http://localhost:3000, code src/a.ts"
         "Older (emojis): "

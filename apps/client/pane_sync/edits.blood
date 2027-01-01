@@ -6,6 +6,7 @@ namespace client.pane_sync
 enum Progress { Queued, Sending(core.RequestId), Accepted }
 struct Entry { pane: str, edit: Edit, progress: Progress }
 pub struct Edits { priv entries: Vec<Entry> = [] }
+pub fn Edits.new() -> Edits { Edits {} }
 
 priv fn Edit.same_field(a: Edit, b: Edit) -> bool {
     a is .Name(_) && b is .Name(_) || a is .Position(_) && b is .Position(_)

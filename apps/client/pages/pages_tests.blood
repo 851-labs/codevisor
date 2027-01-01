@@ -228,3 +228,35 @@ test "retry a failed open under its original server identity without losing the 
     let _ = s.on(.RetryPane("shared"), mut cmds)
     assert s.next_write is .Open(_, _) && s.tabs[s.selected].leaves[0].origin is .Retry(id) && id == "shared"
 }
+
+test "remote moves keep local tabs anchored and an old snapshot leaves a pending move and rename in place" {
+    let a = remote_tab("a")
+    a.position = "ffee000000002"
+    let b = remote_tab("b")
+    b.position = "ffee000000008"
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [a, b]
+    }
+    let s = State.new(w)
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = s.run(.NewTab, mut cmds)
+    let local = s.selected_id().to_owned()
+    w.tabs[1].position = "ffee000000001"
+    s.reconcile(w, 0)
+    assert s.tabs[0].id.text == "b" && s.tabs[1].id.text == local && s.selected_id() == local
+    let _ = s.on(.Tab(.Move { id: "a", to: 0 }), mut cmds)
+    let _ = s.on(.Tab(.Rename { id: "a", title: "Review" }), mut cmds)
+    w.tabs[0].title = "Before"
+    s.reconcile(w, 0)
+    assert s.tabs[0].id.text == "a" && s.strip()[0].title == "Review" && s.selected_id() == local
+    w.tabs[0].position = s.edits.position("a", "")
+    w.tabs[0].stored_title = "Review"
+    w.tabs[0].title = "Review"
+    s.reconcile(w, 0)
+    assert s.edits.name("a") is .None && s.edits.position("a", "").is_empty()
+    w.tabs[0].title = "After"
+    w.tabs[0].stored_title = "After"
+    s.reconcile(w, 0)
+    assert s.strip()[0].title == "After"
+}

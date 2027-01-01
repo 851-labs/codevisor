@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.pane_sync" }
+        Dep { name: "client.pane_order" }
         Dep { name: "core" }, Dep { name: "api" }
         Dep { name: "client.links" }
         Dep { name: "client.models" }

@@ -9,6 +9,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.removals[i].progress = .Sending(request)
         }
         .RetryPane(id) => s.retry_pane(id)
+        .Edited(sent) => { s.edits.sent(sent); return .None }
         .Written(answer) => s.written(answer, mut cmds)
         .FloatFocused => {
             let id = s.selected_id().to_owned()
@@ -64,6 +65,11 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
         .Rename { id, title } => {
             let i = s.index_of(id) ?? return .None
             let name = std.text.trim(title)
+            let leaf = s.tabs[i].leaves[s.tabs[i].focused_leaf()]
+            if leaf.origin is .Shared(key) | .Publishing(key, _) {
+                let value = if name.is_empty() { leaf.title.clone() } else { name.clone() }
+                s.edits.queue(key, .Name(value))
+            }
             s.tabs[i].name = if name.is_empty() { .None } else { .Some(name.clone()) }
             s.tabs[i].lifetime = .Permanent
         }
@@ -140,6 +146,7 @@ fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
 priv fn State.move_tab(mut s: State, from: u64, to: u64) {
     let shown = s.tabs[s.selected].id.text.clone()
     kit.reorder.move_item(mut s.tabs, from, to)
+    if from != to { s.publish_move(std.num.min(to, s.tabs.len() - 1)) }
     s.selected = s.index_of(shown) ?? 0
 }
 

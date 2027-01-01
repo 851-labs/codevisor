@@ -107,6 +107,7 @@ priv fn tab_of(
         _ => return .None
     }
     let tab = client.workspaces.Tab {
+        position: (p.position ?? "").clone(), stored_title: p.title.clone()
         id: client.workspaces.TabId { text: p.id.clone() }, title: move title, content: move content
         resource: p.resource_id.clone()
     }
