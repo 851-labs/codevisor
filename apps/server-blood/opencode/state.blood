@@ -10,7 +10,7 @@ pub linear struct State {
     pub tools: std.OrderedMap<str, Tool>,
     pub children: std.Map<str, ChildSession>,
     pub turn: Option<Turn>,
-    pub steers: std.Map<str, server.values.Value>,
+    receipts: std.Map<str, Receipt>,
     pub questions: Vec<HeldQuestion>,
     pub failure: Option<str>,
     pub is_closed: bool,
@@ -20,13 +20,13 @@ pub struct ChildSession { pub id: str, pub parent: str, pub depth: u64, pub titl
 
 pub linear struct Turn {
     pub input: str,
-    pub is_started: bool,
-    pub pending: Vec<str>,
-    pub is_cancelled: bool,
-    pub awaits_wake: bool,
+    phase: Phase,
+    pending: Vec<Steer>,
     pub summary: Summary,
     pub endings: std.sync.Sink<Ending>,
 }
+
+struct Steer { id: str, body: server.values.Value }
 
 pub struct Summary {
     pub finish: Option<str> = .None,
@@ -39,7 +39,7 @@ pub struct TurnError { pub kind: str, pub message: str, pub status: Option<f64> 
 
 @derive(Eq, Copy) pub enum Terminal { Succeeded, Failed, Interrupted }
 
-pub enum Ending { Finished { terminal: Terminal, summary: Summary, is_cancelled: bool }, Broken { message: str } }
+pub enum Ending { Finished { terminal: Terminal, summary: Summary, phase: Phase }, Broken { message: str } }
 
 pub fn State.new(id: str, folder: str, emitter: server.harness.Emitter, move catalog: Catalog, move choice: Choice) -> State {
     State {
@@ -52,7 +52,7 @@ pub fn State.new(id: str, folder: str, emitter: server.harness.Emitter, move cat
         tools: std.OrderedMap.new<str, Tool>(),
         children: std.Map.new<str, ChildSession>(),
         turn: .None,
-        steers: std.Map.new<str, server.values.Value>(),
+        receipts: std.Map.new<str, Receipt>(),
         questions: [],
         failure: .None,
         is_closed: false,
@@ -60,7 +60,7 @@ pub fn State.new(id: str, folder: str, emitter: server.harness.Emitter, move cat
 }
 
 pub fn State.release(move state: State) {
-    let State { id, folder, emitter, catalog, choice, subagents, tools, children, turn, steers, questions, failure, is_closed } = move state
+    let State { id, folder, emitter, catalog, choice, subagents, tools, children, turn, receipts, questions, failure, is_closed } = move state
     server.harness.Emitter.release(move emitter)
     release_turn(move turn)
 }
@@ -90,9 +90,8 @@ pub fn State.is_running(state: State, input: str) -> bool { state.turn is .Some(
 pub fn State.finish(mut state: State, terminal: Terminal) needs { server.harness.EmitHost } {
     if state.turn is .None { return }
     if terminal == .Interrupted { state.abandon_tools() }
-    state.steers.clear()
     let ended: Option<Turn> = std.mem.replace(mut state.turn, .None)
-    if ended is .Some(turn) { let _ = turn.endings.send(.Finished { terminal, summary: turn.summary.clone(), is_cancelled: turn.is_cancelled }) }
+    if ended is .Some(turn) { let _ = turn.endings.send(.Finished { terminal, summary: turn.summary.clone(), phase: turn.phase }) }
     release_turn(move ended)
 }
 
@@ -103,17 +102,26 @@ pub fn State.break_off(mut state: State, message: str) {
 }
 
 pub fn State.drop_pending(mut state: State, id: str) needs { server.harness.EmitHost } {
-    let _ = state.steers.remove(id)
-    let is_woken = if state.turn is .Some(turn) { turn.awaits_wake && turn.pending.len() == 1 && turn.pending[0] == id } else { false }
-    state.change_turn { mut turn => turn.pending.retain({ waiting => waiting != id }) }
+    let is_woken = false
+    state.change_turn { mut turn =>
+        is_woken = turn.phase is .Waking && turn.pending.len() == 1 && turn.pending[0].id == id
+        turn.pending.retain({ waiting => waiting.id != id })
+    }
     if is_woken { state.finish(.Succeeded) }
 }
 
 pub fn State.note_delivery(mut state: State, id: str) {
-    state.change_turn { mut turn =>
-        if turn.input == id && turn.pending.contains(id) { turn.is_started = true }
-        turn.pending.retain({ waiting => waiting != id })
+    if state.receipts.get_cloned(id) is .Some(.Posting { input }) && state.is_running(input) {
+        state.receipts.insert(id.clone(), .Delivered)
     }
+    state.change_turn { mut turn => turn.deliver(id) }
+}
+
+fn Turn.deliver(mut turn: Turn, id: str) {
+    if turn.input == id && !turn.phase.started() { turn.phase = turn.phase.delivered() }
+    if !turn.pending.any({ waiting => waiting.id == id }) { return }
+    if turn.phase.started() { turn.phase = turn.phase.delivered() }
+    turn.pending.retain({ waiting => waiting.id != id })
 }
 
 pub fn State.change_turn(mut state: State, act: (mut Turn) -> () from { act }) {
@@ -125,7 +133,7 @@ pub fn State.change_turn(mut state: State, act: (mut Turn) -> () from { act }) {
 
 pub fn release_turn(move turn: Option<Turn>) {
     let .Some(known) = move turn else { return }
-    let Turn { input, is_started, pending, is_cancelled, awaits_wake, summary, endings } = move known
+    let Turn { input, phase, pending, summary, endings } = move known
     std.sync.Sink.release(move endings)
 }
 

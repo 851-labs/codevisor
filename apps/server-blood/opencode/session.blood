@@ -111,7 +111,7 @@ priv fn Session.pass_on(session: Session, heard: Heard) needs { server.harness.H
             let owner = server.text.uri_component(form.owned("sessionID") ?? "undefined")
             let _ = session.engine.try_ask("/api/session/$owner/form/${server.text.uri_component(form.owned("id") ?? "undefined")}", "DELETE")
         },
-        .Finished { terminal } => session.end_run(terminal),
+        .Finished { input, terminal } => session.end_run(input, terminal),
     }
 }
 
