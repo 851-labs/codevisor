@@ -22,6 +22,7 @@ codevisor-update fetch <source>            get the newest version ready, without
    `waiting` and opens no database until that is done.
 3. The new version writes `first-launch.json` before anything else and counts up while it works. The guard reads it.
 4. `healthy` ends the change. A crash, a minute of silence or a report of failure brings the old version back.
+   Where neither systemd nor macOS looks after the old version, the guard starts it again if it ends right away.
 
 `state.blood` holds every state and every step between them. `update.json` is that state on disk, and only the guard
 writes it.
