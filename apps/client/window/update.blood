@@ -110,7 +110,13 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Draft(m) => {
-            if m is .Event(e) && e.answer is .Saved(.Ok(_)) { s.chosen.projects.refresh() }
+            if m is .Event(e) {
+                if e.answer is .Listed(.Ok(all)) && s.draft.listing(e.id) is .Some(id)
+                    && s.known.machine(id) is .Some(host) { s.chosen.projects.listed(host, all) }
+                if e.answer is .Saved(.Ok(_)) && s.draft.saving(e.id) is .Some(choice) {
+                    s.chosen.projects.share(choice)
+                }
+            }
             let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
                 s.draft.on(move m, s.known, mut c)
             }

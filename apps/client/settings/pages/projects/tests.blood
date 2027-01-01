@@ -59,3 +59,59 @@ test "leaving a project discards its pending branch response" {
     s.learn(.Answer(id, .Branches(.Ok([]))))
     assert s.screen is .List
 }
+
+test "reopening the project cache checks the server before replaying a preference" {
+    let old = project_page()
+    let machine = project_machine()
+    let p = old.hosts[0].items()[0].clone()
+    p.repo_url = .Some("https://example.invalid/team/sample.git")
+    old.listed(machine, [p.clone()])
+    old.on(.Run(.NewWorktree), [machine.clone()])
+    let text = std.json.encode(old.copies())
+    assert !text.contains("example.invalid")
+    let next = Projects.new()
+    // Cache decoding is part of the assertion. Any decoding error must fail the test.
+    next.restore(std.json.decode<Vec<client.projects.Inventory>>(text) ?? return assert false)
+    assert next.hosts[0].catalog is .Initial(_)
+    assert !next.hosts[0].busy()
+    next.listed(machine, [p.clone()])
+    assert next.hosts[0].change is .Queued(.Update(id, _), _) && id == p.id
+    let stale = Projects.new()
+    stale.restore(old.copies())
+    p.repo_key = .Some("other/garden")
+    stale.listed(machine, [p.clone()])
+    assert stale.hosts[0].change is .Idle
+    assert stale.hosts[0].pending.is_empty()
+}
+
+test "a pending removal never goes into the project outbox" {
+    let s = project_page()
+    s.hosts[0].queue(.Remove("local", .Files))
+    let copy = s.copies()
+    assert copy[0].projects.len() == 1
+    assert copy[0].pending.is_empty()
+}
+test "a shared location waits for the offline repository copy and uses that machine’s project id" {
+    let s = project_page()
+    let other = project_machine()
+    other.id = client.workspaces.MachineId { text: "other" }
+    let copy = api.Project { id: "there", ..s.hosts[0].items()[0].clone() }
+    s.listed(other, [copy.clone()])
+    s.observe(.Machines([project_machine()]))
+    s.share(client.projects.DefaultChange {
+        machine: project_machine().id.clone(), project: "local", location: .NewWorktree
+    })
+    assert s.hosts[1].pending.len() == 1
+    assert !s.hosts[1].busy()
+    s.listed(other, [copy.clone()])
+    assert s.hosts[1].change is .Queued(.Update(id, _), _) && id == "there"
+}
+
+test "disconnecting before the request restores the removed row and discards the queued deletion" {
+    let s = project_page()
+    s.hosts[0].queue(.Remove("local", .Files))
+    s.observe(.Machines([]))
+    assert s.hosts[0].items().len() == 1
+    assert s.hosts[0].change is .Failed(_, _)
+    assert s.copies()[0].pending.is_empty()
+}

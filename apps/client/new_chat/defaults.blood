@@ -134,3 +134,36 @@ pub fn State.reload_projects(mut s: State) {
     s.choices.retain { one => one.save is .Changed(_, _) | .Saving(_, _, _) | .Reverting(_, _, _) }
     s.catalog = .Initial
 }
+
+pub fn State.listing(s: State, id: core.RequestId) -> Option<client.workspaces.MachineId> {
+    if s.catalog is .Loading(active) && active == id { s.machine.clone() } else { .None }
+}
+pub fn State.saving(s: State, id: core.RequestId) -> Option<client.projects.DefaultChange> {
+    for one in s.choices {
+        if one.save is .Saving(active, _, to) && active == id {
+            return .Some(client.projects.DefaultChange {
+                machine: one.machine.clone(), project: one.project.clone()
+                location: if to is .Worktree { .NewWorktree } else { .ProjectDirectory }
+            })
+        }
+    }
+    .None
+}
+
+/// Only the last requested value matters if we quit before the write or its reversal completes.
+pub fn State.keep_defaults(s: State, mut copies: Vec<client.projects.Inventory>) {
+    for one in s.choices {
+        if one.save is .Saved(_) | .Refused(_, _) { continue }
+        let location: api.ProjectRunLocation = if one.save.location() is .Worktree {
+            .NewWorktree
+        } else { .ProjectDirectory }
+        for host in mut copies {
+            if host.machine != one.machine.text { continue }
+            let p = host.projects.find({ p => p.id == one.project }) ?? continue
+            host.pending.push(client.projects.Edit {
+                project: one.project.clone(), repository: p.repo_key.clone()
+                change: api.UpdateProjectRequest { default_run_location: .Some(.Some(location.clone())) }
+            })
+        }
+    }
+}

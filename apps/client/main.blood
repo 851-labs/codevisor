@@ -56,6 +56,7 @@ pub fn main() -> u8 {
                 }
             }
             .Machines(folders) => {
+                a.window.restore_copies(projects.live.copies(folders.cache))
                 if move projects.live.last(folders.cache) is .Some(choice) { a.window.restore_target(move choice) }
                 let workers = Workers.open()
                 provide {
@@ -115,6 +116,7 @@ pub fn main() -> u8 {
                     }
                 }
                 workers.close()
+                projects.live.keep_copies(folders.cache, a.window.project_copies())
                 projects.live.remember(folders.cache, a.window.last_target())
             }
         }

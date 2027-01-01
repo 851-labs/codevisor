@@ -19,3 +19,20 @@ pub fn remember(folder: str, choice: Option<client.projects.LastTarget>) needs {
     // Atomic replacement keeps the last successful choice on a failed write.
     let _ = try std.sys.Fs.write_atomic("$folder/$FILE", std.bytes.of_str(text))
 }
+
+priv const COPIES: str = "project-copies-v1.json"
+pub fn copies(folder: str) -> Vec<client.projects.Inventory> needs { std.sys.Fs } {
+    if folder.is_empty() { return [] }
+    // No readable cache means the online listing will populate this window.
+    let text = std.sys.Fs.read_text("$folder/$COPIES") ?? return []
+    // Discard malformed entries instead of replaying incomplete edits.
+    std.json.decode<Vec<client.projects.Inventory>>(text) ?? []
+}
+pub fn keep_copies(folder: str, all: Vec<client.projects.Inventory>) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    // The local cache is optional. Still attempt the atomic write in an existing folder.
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let text = std.json.encode(all)
+    // A failed replacement leaves the previous complete cache intact.
+    let _ = try std.sys.Fs.write_atomic("$folder/$COPIES", std.bytes.of_str(text))
+}

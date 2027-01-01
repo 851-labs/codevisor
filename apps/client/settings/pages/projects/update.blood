@@ -34,10 +34,15 @@ pub fn Projects.learn(mut s: Projects, move u: ProjectUpdate) {
                         .Ok(all) => .Ready([p.clone() for p in all if !(p.is_bot ?? false) && !(p.is_scratch ?? false)])
                         .Err(_) => .Failed("Couldn’t load projects. Check the connection.", prior.clone())
                     }
+                    h.resume()
                     return
                 }
                 if h.change is .Saving(id, op, before) && id == request {
-                    if answer is .Updated(.Ok(_)) | .Removed(.Ok(_)) { h.change = .Idle; return }
+                    if answer is .Updated(.Ok(_)) | .Removed(.Ok(_)) {
+                        h.change = .Idle
+                        h.resume()
+                        return
+                    }
                     let all = h.items().to_owned()
                     all.retain { p => p.id != before.id }
                     all.push(before.clone())
@@ -123,13 +128,14 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
 }
 priv fn Projects.patch(mut s: Projects, machines: Vec<client.workspaces.Machine>, change: api.UpdateProjectRequest) {
     let .Detail(group, _, _) = s.screen else { return }
+    if !s.hosts.any({ h => project_online(machines, h.machine) && h.git_id(group) is .Some(_) }) { return }
     for h in mut s.hosts {
-        if !project_online(machines, h.machine) || h.busy() { continue }
         let id = h.git_id(group) ?? continue
-        h.queue(.Update(move id, change.clone()))
+        if !project_online(machines, h.machine) || h.busy() { h.defer_edit(id, change) }
+        else { h.queue(.Update(move id, change.clone())) }
     }
 }
-priv fn ProjectHost.git_id(h: ProjectHost, group: str) -> Option<str> {
+fn ProjectHost.git_id(h: ProjectHost, group: str) -> Option<str> {
     for p in h.items() {
         if project_group(p) == group && project_git(p) { return .Some(p.id.clone()) }
     }
@@ -139,8 +145,21 @@ priv fn ProjectHost.git_id(h: ProjectHost, group: str) -> Option<str> {
 pub fn Projects.observe(mut s: Projects, update: client.workspaces.MachineUpdate) {
     if update is .Machines(machines) {
         for h in mut s.hosts {
-            if h.busy() || project_online(machines, h.machine) { continue }
-            h.catalog = .Initial(h.items().to_owned())
+            if project_online(machines, h.machine) || h.change is .Saving(_, _, _) { continue }
+            if h.change is .Queued(op, before) {
+                let prior = h.items().to_owned()
+                prior.retain { p => p.id != before.id }
+                prior.push(before.clone())
+                h.catalog = .Initial(move prior)
+                if op is .Update(id, change) {
+                    let edit = change.clone()
+                    let project = id.clone()
+                    h.change = .Idle
+                    h.defer_edit(project, edit)
+                } else {
+                    h.change = .Failed(op.clone(), "The machine went offline. Confirm deletion again after reconnecting.")
+                }
+            } else if !(h.catalog is .Initial(_)) { h.catalog = .Initial(h.items().to_owned()) }
         }
         if s.screen is .Detail(group, .Loading(_, host), _) && !project_online(machines, host) {
             s.screen = .Detail(group.clone(), .Initial, "")

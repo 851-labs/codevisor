@@ -1,0 +1,91 @@
+namespace client.settings.pages
+
+pub fn Projects.copies(s: Projects) -> Vec<client.projects.Inventory> {
+    let saved: Vec<client.projects.Inventory> = []
+    for h in s.hosts {
+        let items = h.items().to_owned()
+        let edits: Vec<client.projects.Edit> = []
+        if h.change is .Queued(op, before) | .Saving(_, op, before) {
+            items.retain { p => p.id != before.id }
+            items.push(before.clone())
+            if op is .Update(id, change) {
+                edits.push(client.projects.Edit {
+                    project: id.clone(), repository: before.repo_key.clone(), change: change.clone()
+                })
+            }
+        }
+        edits.append_move(h.pending.clone())
+        // A remote URL can include credentials. Restore only its repository key.
+        for p in mut items { p.repo_url = .None }
+        saved.push(client.projects.Inventory {
+            machine: h.machine.text.clone(), name: h.name.clone(), projects: move items, pending: move edits
+        })
+    }
+    saved
+}
+
+pub fn Projects.restore(mut s: Projects, move copies: Vec<client.projects.Inventory>) {
+    for h in move copies {
+        let machine = client.workspaces.MachineId { text: move h.machine }
+        s.hosts.push(ProjectHost {
+            machine, name: move h.name, catalog: .Initial(move h.projects), pending: move h.pending
+        })
+    }
+}
+
+/// A fresh listing must still identify the same checkout. A new copy with the same name is not a match.
+fn ProjectHost.resume(mut h: ProjectHost) {
+    if !(h.catalog is .Ready(_)) { return }
+    while !h.pending.is_empty() && h.change is .Idle {
+        let edit = h.pending.remove(0) ?? return
+        let p = h.items().find({ p => p.id == edit.project && p.repo_key == edit.repository }) ?? continue
+        if !project_git(p) { continue }
+        let change = api.UpdateProjectRequest {
+            default_run_location: edit.change.default_run_location.clone()
+            worktree_base: edit.change.worktree_base.clone()
+        }
+        let run = change.default_run_location is .Some(loc) && loc != p.default_run_location
+        let base = change.worktree_base is .Some(branch) && branch != p.worktree_base
+        if run || base { h.queue(.Update(edit.project.clone(), move change)) }
+    }
+}
+
+fn ProjectHost.defer_edit(mut h: ProjectHost, id: str, change: api.UpdateProjectRequest) {
+    for edit in mut h.pending {
+        if edit.project != id { continue }
+        if change.default_run_location is .Some(_) {
+            edit.change.default_run_location = change.default_run_location.clone()
+        }
+        if change.worktree_base is .Some(_) { edit.change.worktree_base = change.worktree_base.clone() }
+        return
+    }
+    let p = h.items().find({ p => p.id == id }) ?? return
+    h.pending.push(client.projects.Edit {
+        project: id.clone(), repository: p.repo_key.clone(), change: change.clone()
+    })
+}
+
+pub fn Projects.listed(mut s: Projects, host: client.workspaces.Machine, projects: Vec<api.Project>) {
+    let all = [p.clone() for p in projects if !(p.is_bot ?? false) && !(p.is_scratch ?? false)]
+    if s.host(host.id) is .Some(i) {
+        if s.hosts[i].busy() { return }
+        s.hosts[i].catalog = .Ready(move all)
+        s.hosts[i].resume()
+    } else {
+        s.hosts.push(ProjectHost { machine: host.id.clone(), name: host.name.clone(), catalog: .Ready(move all) })
+    }
+}
+
+pub fn Projects.share(mut s: Projects, choice: client.projects.DefaultChange) {
+    let i = s.host(choice.machine) ?? return
+    let p = s.hosts[i].items().find({ p => p.id == choice.project }) ?? return
+    let group = project_group(p)
+    let change = api.UpdateProjectRequest { default_run_location: .Some(.Some(choice.location.clone())) }
+    for h in mut s.hosts {
+        if h.machine == choice.machine { continue }
+        let id = h.git_id(group) ?? continue
+        h.defer_edit(id, change)
+        h.resume()
+    }
+    s.refresh()
+}
