@@ -1,0 +1,22 @@
+namespace server.claude
+
+test "a transcript without messages leaves direct delivery available" {
+    let mirror: Mirror = .Searching { serial: 3 }
+    mirror.on(.Empty { cursor: Cursor { serial: 3, path: "sample", offset: 10 } })
+    assert mirror is .Reading { .. }
+    mirror.on(.Finish)
+    assert mirror is .Direct
+    assert mirror.serial() is .None
+}
+
+test "empty polls after a mirrored message still suppress duplicate delivery" {
+    let mirror: Mirror = .Searching { serial: 4 }
+    let cursor = Cursor { serial: 4, path: "sample", offset: 18 }
+    mirror.on(.Messages { cursor: cursor.clone() })
+    mirror.on(.Empty { cursor: cursor.clone() })
+    assert mirror.serial() == .Some(4)
+    mirror.on(.Finish)
+    mirror.on(.Finish)
+    assert mirror is .Mirrored
+    assert mirror.serial() is .None
+}
