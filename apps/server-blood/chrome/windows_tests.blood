@@ -16,10 +16,10 @@ test "Windows browser setup respects private profiles and leaves test hosts unre
         server.files.create_folders(folder)?
         let edge = server.files.join(folder, "msedge.exe")
         server.files.write_text(edge, "")?
-        assert windows_browser(env) == .Some(edge.clone())
+        assert server.chromium.windows_browser(env) == .Some(edge.clone())
         assert windows_page(edge, "chrome://extensions/") == "edge://extensions/"
         env.set("USERPROFILE", "C:\\Windows\\System32\\config\\systemprofile")
-        assert windows_browser(env) is .None
+        assert server.chromium.windows_browser(env) is .None
         server.files.create_folders(native_folder(root))?
         let server_path = server.files.join(root, "server.exe")
         let helper = server.files.join(root, "codevisor-browser-host.exe")

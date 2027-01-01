@@ -13,7 +13,7 @@ import { chromeProgram, openThrowawayChrome, servePages } from "./throwaway-chro
 import { PATIENCE } from "./tool-machine.js"
 
 const PAGES = {
-  "/": `<title>Fixture</title><button onclick="this.textContent = 'Saved'">Save</button><input id="upload" type="file" onchange="document.title = this.files[0].name">`,
+  "/": `<title>Fixture</title><input id="note"><button onclick="this.textContent = 'Saved ' + document.getElementById('note').value">Save</button><input id="upload" type="file" onchange="document.title = this.files[0].name">`,
   "/second": `<title>Second</title><h1>Second page</h1>`
 }
 const watch = async (url: string, chat: string) => {
@@ -69,9 +69,9 @@ describe.skipIf(chromeProgram === undefined)("the built-in browser", () => {
   it("opens a page and acts on it", async () => {
     const { tools, site } = await openShop(PAGES)
     const label = await tools.result(
-      `${BUILTIN} return js(\`var tab = await browser.tabs.new(); await tab.playwright.expectNavigation(() => tab.goto("${site}/"), { waitUntil: "load" }); await tab.playwright.getByRole("button", { name: "Save" }).click(); await tab.playwright.locator("button").textContent()\`)`
+      `${BUILTIN} return js(\`var tab = await browser.tabs.new(); await tab.playwright.expectNavigation(() => tab.goto("${site}/"), { waitUntil: "load" }); await tab.playwright.locator("#note").fill("hello"); await tab.playwright.getByRole("button", { name: "Save" }).click(); await tab.playwright.locator("button").textContent()\`)`
     )
-    expect(label).toBe("Saved")
+    expect(label).toBe("Saved hello")
     expect(await tools.result(`return js("await tab.title()")`)).toBe("Fixture")
   })
 
@@ -93,10 +93,11 @@ describe.skipIf(chromeProgram === undefined)("the built-in browser", () => {
     writeFileSync(join(data, "secret.txt"), "private")
     const upload = (path: string) =>
       tools.execute(
-        `await use("tabs", { action: "new", url: "${site}/" }); return use("playwright.setInputFiles", { locator: { css: "#upload" }, paths: [${JSON.stringify(path)}] })`
+        `await js(\`var uploadTab = await browser.tabs.new(); await uploadTab.playwright.expectNavigation(() => uploadTab.goto("${site}/"), { waitUntil: "load" })\`); return use("playwright.setInputFiles", { locator: { css: "#upload" }, paths: [${JSON.stringify(path)}] })`
       )
     await tools.result(`${BUILTIN} return 1`)
-    expect((await upload("report.txt")).isError).not.toBe(true)
+    const uploaded = await upload("report.txt")
+    expect(uploaded.isError, textOf(uploaded)).not.toBe(true)
     expect(await tools.result(`return js("await (await browser.tabs.selected()).title()")`)).toBe(
       "report.txt"
     )

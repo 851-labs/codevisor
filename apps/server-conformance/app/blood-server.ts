@@ -22,6 +22,7 @@ import { withoutInstallers } from "./refusing-installs.js"
 import { removeSoon } from "./removing.js"
 import { openStandInApp } from "./stand-in-app.js"
 import { desktopSettings } from "./vnc-desktops.js"
+import { windowsRunner, stopWindowsServer, windowsBoot } from "./windows-runner.js"
 
 export * from "@codevisor/server/src/server.js"
 
@@ -73,12 +74,14 @@ const startBlood = async (
   const folder = mkdtempSync(join(tmpdir(), "cvs-"))
   const file = join(folder, "config.json")
   const settings = settingsFor(services, config, runner.socket)
+  const boot = process.platform === "win32" ? windowsBoot(config.bootId) : undefined
   const host =
     config.updater?.check && (await openStandInApp(config.updater, settings.dataDirectory, folder))
   writeFileSync(
     file,
     JSON.stringify({
       ...settings,
+      ...boot,
       buildNumber: config.buildNumber ?? host?.buildNumber,
       updater: host?.settings ?? config.updater
     })
@@ -90,8 +93,9 @@ const startBlood = async (
     stdio: ["ignore", "pipe", "pipe"]
   })
   const output = collect(child)
+  let port: number | undefined
   const stop = async () => {
-    const status = await stopped(child)
+    const status = await stopped(child, port, boot?.bootId)
     await runner.close()
     await host?.quit()
     removeSoon(folder)
@@ -99,7 +103,8 @@ const startBlood = async (
     if (status !== 0) throw new Error(`The Blood server ended with ${status}: ${output.text()}`)
   }
   try {
-    return { port: await listening(child, output), stop }
+    port = await listening(child, output)
+    return { port, stop }
   } catch (cause) {
     await stop().catch(() => undefined)
     throw cause
@@ -158,7 +163,7 @@ const settingsFor = (
   sandboxesEveryMs: Number(process.env["BLOOD_SERVER_SANDBOXES_EVERY_MS"] ?? 30_000),
   cliReleases: JSON.parse(process.env["BLOOD_SERVER_CLI_RELEASES"] ?? "{}"),
   installsNativeHost: process.env["BLOOD_SERVER_INSTALLS_NATIVE_HOST"] === "1",
-  runner: { socket }
+  runner: process.platform === "win32" ? windowsRunner(socket) : { socket }
 })
 
 const collect = (child: ChildProcess) => {
@@ -179,21 +184,26 @@ const collect = (child: ChildProcess) => {
 const listening = (child: ChildProcess, output: ReturnType<typeof collect>): Promise<number> =>
   new Promise((resolve, reject) => {
     output.onText(() => {
-      const port = /listening at http:\/\/\S+:(\d+)\n/.exec(output.text())?.[1]
+      const port = /listening at http:\/\/\S+:(\d+)\r?\n/.exec(output.text())?.[1]
       if (port !== undefined) resolve(Number(port))
     })
     child.once("error", reject)
     child.once("exit", (status) => reject(new Error(`exit ${status}: ${output.text()}`)))
   })
 
-const stopped = async (child: ChildProcess): Promise<number | string | null> => {
+const stopped = async (
+  child: ChildProcess,
+  port?: number,
+  bootId?: string
+): Promise<number | string | null> => {
   if (child.exitCode !== null || child.signalCode !== null)
     return child.exitCode ?? child.signalCode
   const ended = new Promise<number | string | null>((resolve) =>
     child.once("exit", (status, signal) => resolve(status ?? signal))
   )
   const impatience = setTimeout(() => child.kill("SIGKILL"), STOP_PATIENCE_MS)
-  child.kill("SIGTERM")
+  if (port && bootId) await stopWindowsServer(port, bootId)
+  else child.kill("SIGTERM")
   const status = await ended
   clearTimeout(impatience)
   return status

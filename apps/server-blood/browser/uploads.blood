@@ -56,8 +56,9 @@ priv fn workspace_files(app: server.app.App, chat: str, asked: Vec<str>) -> Vec<
 }
 
 priv fn workspace_file(root: str, path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
-    let file = server.files.real_path(if path.starts_with("/") { path.clone() } else { server.files.join(root, path) })?
-    if !file.starts_with("$root/") { fail plain(OUTSIDE) }
+    let file = server.files.real_path(if server.files.is_absolute(path) { path.clone() } else { server.files.join(root, path) })?
+    let separator = if std.os.target() == .Windows { "\\" } else { "/" }
+    if !file.starts_with("$root$separator") { fail plain(OUTSIDE) }
     if server.files.target_info(file)?.kind != .File { fail plain("Upload path is not a file: $path") }
     file
 }

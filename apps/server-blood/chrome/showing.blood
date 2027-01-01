@@ -30,7 +30,7 @@ pub fn show_setup(app: server.app.App) needs { server.app.AppHost } fails { serv
 
 priv fn show_in_chrome(address: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     if std.os.target() == .Windows {
-        let program = windows_browser(server.environment.Environment.inherited()) ?? fail server.thrown.Thrown.plain("Install Chrome, Chromium, Edge, or Brave to use the extension.")
+        let program = server.chromium.windows_browser(server.environment.Environment.inherited()) ?? fail server.thrown.Thrown.plain("Install Chrome, Chromium, Edge, or Brave to use the extension.")
         return launch(program, [windows_page(program, address)])?
     }
     if std.os.target() == .Linux {

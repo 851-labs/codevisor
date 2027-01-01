@@ -23,6 +23,7 @@ pub fn backend_word(folder: str) -> str needs { std.sys.Fs, std.sys.ProcSys } {
 pub fn is_headless() -> bool needs { std.sys.ProcSys } { server.environment.Environment.inherited().get("CODEVISOR_BROWSER_HEADLESS") != .Some("0") }
 
 priv fn system_program() -> Option<str> needs { std.sys.Fs, std.sys.ProcSys } {
+    if std.os.target() == .Windows { return windows_browser(server.environment.Environment.inherited()) }
     if std.os.target() == .Linux { return first_there(LINUX_CHROMES.to_vec()) }
     if std.os.target() != .MacOs { return .None }
     let places: Vec<str> = ["/$MAC_CHROME"]
