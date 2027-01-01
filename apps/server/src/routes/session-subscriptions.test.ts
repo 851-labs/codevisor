@@ -88,29 +88,36 @@ const queuedTexts = async (running: Running, sessionId: string) =>
 
 const shellTask = { id: "task-1", description: "npm test", status: "running", taskType: "shell" }
 
-const emitTasks = (running: Running, agentId: string, backgroundTasks: ReadonlyArray<unknown>) =>
-  running.agents.emit(agentId, {
+const newestAgent = (running: Running) => {
+  const id = running.agents.prompts.at(-1)![0]
+  return { id, emit: running.agents.sinks.get(id)! }
+}
+
+type Agent = ReturnType<typeof newestAgent>
+
+const emitTasks = async (agent: Agent, backgroundTasks: ReadonlyArray<unknown>) =>
+  agent.emit({
     kind: "session.updated",
-    subjectId: agentId,
+    subjectId: agent.id,
     payload: { backgroundTasks }
   })
 
-const followUpTurnAfterTasks = async (running: Running, agentId: string, reply: string) => {
+const followUpTurnAfterTasks = async (agent: Agent, reply: string) => {
   const turn = { initiatedBy: "agent", turnId: "follow-up" }
-  await running.agents.emit(agentId, {
+  await agent.emit({
     kind: "session.updated",
-    subjectId: agentId,
+    subjectId: agent.id,
     payload: { ...turn, turnState: "started" }
   })
-  await emitTasks(running, agentId, [])
-  await running.agents.emit(agentId, {
+  await emitTasks(agent, [])
+  await agent.emit({
     kind: "session.output",
-    subjectId: agentId,
+    subjectId: agent.id,
     payload: { role: "assistant", text: reply }
   })
-  await running.agents.emit(agentId, {
+  await agent.emit({
     kind: "session.updated",
-    subjectId: agentId,
+    subjectId: agent.id,
     payload: { ...turn, stopReason: "end_turn", turnState: "ended" }
   })
 }
@@ -218,12 +225,12 @@ describe("session event subscriptions", () => {
     const worker = await createChat(running, "Fix login")
     await subscribe(running, watcher, { targetSessionId: worker, events: ["waiting_for_user"] })
     await holdTurn(running, worker)
-    const workerAgent = running.agents.prompts.at(-1)![0]
-    await emitTasks(running, workerAgent, [shellTask])
+    const workerAgent = newestAgent(running)
+    await emitTasks(workerAgent, [shellTask])
 
-    await running.agents.emit(workerAgent, {
+    await workerAgent.emit({
       kind: "session.output",
-      subjectId: workerAgent,
+      subjectId: workerAgent.id,
       payload: {
         sessionUpdate: "question",
         questionId: "q1",
@@ -264,12 +271,12 @@ describe("session event subscriptions", () => {
     const worker = await createChat(running, "Run the tests")
     await subscribe(running, watcher, { targetSessionId: worker })
     await holdTurn(running, worker)
-    const workerAgent = running.agents.prompts.at(-1)![0]
-    await emitTasks(running, workerAgent, [shellTask])
+    const workerAgent = newestAgent(running)
+    await emitTasks(workerAgent, [shellTask])
     await post(running, `/v1/sessions/${worker}/cancel`, {})
     await waitFor(async () => (await hiddenEvents(running, watcher)).length === 1)
 
-    await followUpTurnAfterTasks(running, workerAgent, "All 312 tests passed.")
+    await followUpTurnAfterTasks(workerAgent, "All 312 tests passed.")
     await waitFor(async () => (await hiddenEvents(running, watcher)).length === 2)
 
     const [first, second] = await hiddenEvents(running, watcher)
