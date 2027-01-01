@@ -1,6 +1,16 @@
 /// Starting a chat in the window.
 namespace client.window
 
+test "New Chat accepts typing as soon as setup uncovers it" {
+    let state = State.new(client.samples.snapshot(), client.samples.READ_UNTIL_MS)
+    state.launch.gate = .Writing
+    let d = kit.testing.TestWindow.open(1280.0, 820.0, Page { state: move state })
+    d.send_msg(.Start)
+    assert !d.shows("Message")
+    d.send_msg(.Launch(.Saved))
+    assert d.focused_name().starts_with("Message")
+}
+
 test "New Chat accepts the first keystroke and sends into the new workspace" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
