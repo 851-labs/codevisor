@@ -12,10 +12,32 @@ pub shareable extern service Symbols {
     fn symbol(pc: u32, mut out: [u8]) -> u64 = "cv_report_symbol"
 }
 
+priv fn change_code(source: client.errors.Source, change: client.errors.Change) -> u8 {
+    let code: u8 = match change {
+        .ProjectCreated => 7
+        .ProjectUpdated => 8
+        .ProjectDeleted => 9
+        .WorktreeCreated => 10
+        .SessionCreated => 11
+        .SessionUpdated => 12
+        .SessionDeleted => 13
+        .SessionAttentionUpdated => 14
+        .SessionArchived => 15
+        .SessionUnarchived => 16
+        .WorkspaceUpdated => 17
+        .WorkspaceDeleted => 18
+        .WorkspacePaneUpdated => 19
+        .WorkspacePaneDeleted => 20
+        .HarnessLifecycleUpdated => 21
+    }
+    if source is .Local { code } else { code + 15 }
+}
+
 pub layer Live: client.errors.Reports needs { Native } {
     fn note(step: client.errors.Step) {
         Native.note(match step {
             .Start => 1, .OpenWorkspace => 2, .OpenChat => 3, .SendPrompt => 4, .Settings => 5, .Draw => 6
+            .Sync(source, change) => change_code(source, change)
         })
     }
     fn report(fault: client.errors.Fault) {

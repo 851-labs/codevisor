@@ -119,7 +119,7 @@ void cv_report_busy(int active) {
 }
 
 void cv_report_note(uint8_t step) {
-    if (atomic_load(&pending) >= 0 && step >= 1 && step <= 6)
+    if (atomic_load(&pending) >= 0 && step >= 1 && step <= 36)
         atomic_store(&steps, (atomic_load(&steps) << 8) | step);
     if (shared_steps) atomic_store(shared_steps, atomic_load(&steps));
 }

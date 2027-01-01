@@ -35,6 +35,7 @@ Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest ti
 ## What can travel
 
 - Use fixed action names and failure types. Never pass a message, key press, URL, log line, request, thread name, file, memory dump, user or machine identifier to the reporter. Swift also disables automatic breadcrumbs, tracing, network capture, logging and default personal information.
+- For sync changes, keep only the local or remote origin and one of the 15 event kinds in Swift’s `DiagnosticsClient.allowedSyncEventKinds`. A live navigation session change counts as a session update. Ignore the initial snapshot, unknown kinds, output and authentication events. The recorder takes one numeric code per step and never receives the event body.
 - Keep at most eight actions and 64 frames, innermost first locally. Resolve frame numbers against the matching binary and reverse them for Sentry. Never trust symbols supplied by the pending file. Discard unknown builds.
 - The appcast writer takes version, build and channel. Use the short version in the client release, the decimal build in dist and alpha or stable in update_channel. Keep the system version numeric and the graphics vendor from a fixed list. Never send the raw driver description.
 - Only a distributed release may use production. The trial transport can connect only to loopback. Samples, tests and development runs must never open production transport.

@@ -69,7 +69,40 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<errors.live.Sharing, Replay>
     }
 }
 
+fn sync_change(kind: api.EventKind) -> Option<errors.Change> {
+    match kind {
+        .ProjectCreated => .Some(.ProjectCreated)
+        .ProjectUpdated => .Some(.ProjectUpdated)
+        .ProjectDeleted => .Some(.ProjectDeleted)
+        .WorktreeCreated => .Some(.WorktreeCreated)
+        .SessionCreated => .Some(.SessionCreated)
+        .SessionUpdated => .Some(.SessionUpdated)
+        .SessionDeleted => .Some(.SessionDeleted)
+        .SessionAttentionUpdated => .Some(.SessionAttentionUpdated)
+        .SessionArchived => .Some(.SessionArchived)
+        .SessionUnarchived => .Some(.SessionUnarchived)
+        .WorkspaceUpdated => .Some(.WorkspaceUpdated)
+        .WorkspaceDeleted => .Some(.WorkspaceDeleted)
+        .WorkspacePaneUpdated => .Some(.WorkspacePaneUpdated)
+        .WorkspacePaneDeleted => .Some(.WorkspacePaneDeleted)
+        .HarnessLifecycleUpdated => .Some(.HarnessLifecycleUpdated)
+        _ => .None
+    }
+}
+priv fn sync_source(machine: workspaces.MachineId) -> errors.Source {
+    if machine.text == "local" { .Local } else { .Remote }
+}
 fn note_action(m: window.Msg) needs { errors.Reports } {
+    if m is .Machines(updates) {
+        for update in updates {
+            if update is .Sessions { machine, origin: .Live, .. } {
+                errors.Reports.note(.Sync(sync_source(machine), .SessionUpdated))
+            }
+            if update is .Event { machine, event } && sync_change(event.kind) is .Some(change) {
+                errors.Reports.note(.Sync(sync_source(machine), change))
+            }
+        }
+    }
     if m is .Settings(_) | .OpenSettings(_) { errors.Reports.note(.Settings) }
     if m is .Sidebar(.Reveal(_)) | .Destination(_, _) { errors.Reports.note(.OpenWorkspace) }
     if m is .Sidebar(.SelectTab(_)) | .OpenAlert(_) { errors.Reports.note(.OpenChat) }

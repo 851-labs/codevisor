@@ -62,3 +62,12 @@ test "only the installed Mac server inherits the Swift profile" {
         assert (try App.from_args(["--server-data", "garden", "--also-server", "garden"])) is .Err(_)
     }
 }
+
+test "only Swift's general sync changes enter the report trail" {
+    assert sync_change(.SessionUpdated) == .Some(.SessionUpdated)
+    assert sync_change(.WorkspacePaneDeleted) == .Some(.WorkspacePaneDeleted)
+    assert sync_change(.SessionOutput) is .None
+    assert sync_change(.TerminalOutput) is .None
+    assert sync_change(.HarnessAuthUpdated) is .None
+    assert sync_change(.Unrecognized("fake chat text and fake-secret")) is .None
+}

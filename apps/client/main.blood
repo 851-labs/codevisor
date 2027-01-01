@@ -189,7 +189,8 @@ priv fn App.run_turn(
     needs {
         playback.Native, control.native.Native, ui.MacUnsafeHost
         mac_viewer.MacViewer
-        window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
+        errors.Reports, window.News, notifications.Desktop
+        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     if a.window.listens(id) { let _ = a.hear_without_main(sh.host_handle(), mut w) }
@@ -207,6 +208,7 @@ priv fn App.run_turn(
     let news = a.take_news(sh.host_handle(), sh.panel_has_key_focus())
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
+        if a.recorder is .Recording && a.window.may_report() { note_action(m) }
         if a.recorder is .Waiting && m is .Learned(.Preference(.Loaded(_))) | .Launch(.Problem(_)) {
             a.recorder = .Ready
         }
