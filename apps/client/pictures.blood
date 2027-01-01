@@ -323,6 +323,10 @@ fn App.next_picture(
     // Their window opens with the steps.
     if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit | .SandboxNew | .SandboxVendor {
         a.window.tools.headless.size = .Some(ui.Size { w: 900.0, h: 872.0 })
+    } else if picture is .Notifications | .SettingsSearch | .ProjectSettings | .HarnessSignIn | .Developer | .Settings {
+        // Show the lower actions too. Only the picture uses the taller window.
+        let height = if picture is .Settings { 1120.0 } else { window.DEFAULT_SIZE.h }
+        a.window.tools.headless.size = .Some(ui.Size { w: window.SETTINGS_SIZE.w, h: height })
     } else { a.window.tools.headless.size = .None }
     dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.
