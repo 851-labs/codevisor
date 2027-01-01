@@ -84,7 +84,9 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             let text = ui.AreaMsg { act: .Insert { text: "Check emoji search" } }
             let profile = if p is .SandboxFull { "full" } else { "clone" }
             [
-                .Draft(.Profiles(id)), .Draft(.Event(move event)), .Draft(.Machine(.List(.Pick(profile))))
+                .Draft(.Profiles(id)), .Draft(.Event(move event))
+                .Draft(.Machine(.Popover { to: .Toggle(ui.key("machine")), list: ui.Id.none() }))
+                .Draft(.Machine(.List(.Pick(profile))))
                 .Draft(.Compose(.Edit(move text))), .Draft(.Compose(.SendPressed))
             ]
         }
