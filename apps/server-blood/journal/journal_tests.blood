@@ -25,10 +25,10 @@ priv fn add_to(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
 test "stops at a torn record" {
     let whole = std.bytes.Bytes.new()
     for record in records(1, 3) { whole.push_bytes(record.bytes()) }
-    let torn = parse_records(whole.view_of()[0..whole.len() - 1], NO_LIMIT)
+    let torn = parse_records(whole.view_of()[0..whole.len() - 1], .Last)
     assert seqs(torn.records) == [1, 2]
     assert torn.valid_bytes < whole.len()
-    assert seqs(parse_records(whole.view_of(), 3).records) == [1, 2]
+    assert seqs(parse_records(whole.view_of(), .Before { seq: 3 }).records) == [1, 2]
 }
 
 test "sends a saved record with its journal" {
@@ -166,4 +166,13 @@ test "the keeper may finish sending on close only after the greeting" {
     quiet.delivery.start()
     assert !quiet.delivery.is_open()
     assert quiet.next(1) is .Nothing
+}
+
+test "the final segment accepts only sequence numbers with a successor" {
+    let end: SegmentEnd = .Last
+    assert end.allows(18446744073709551614)
+    assert !end.allows(18446744073709551615)
+    let next: SegmentEnd = .Before { seq: 20 }
+    assert next.allows(19)
+    assert !next.allows(20)
 }

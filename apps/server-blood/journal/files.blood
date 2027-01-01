@@ -104,7 +104,7 @@ priv fn Files.cache(mut files: Files, segment: Segment) needs { std.sys.Fs } {
     if files.cached is .Some(cached) && cached.path == segment.path && cached.bytes == segment.bytes { return }
     let .Ok(bytes) = try std.sys.Fs.read(segment.path) else { return }
     let whole = std.num.min(bytes.len(), segment.bytes)
-    let Parsed { records, valid_bytes } = parse_records(bytes.view_of()[0..whole], NO_LIMIT)
+    let Parsed { records, valid_bytes } = parse_records(bytes.view_of()[0..whole], .Last)
     files.cached = .Some(Cached { path: segment.path.clone(), bytes: segment.bytes, records })
 }
 
@@ -115,7 +115,7 @@ priv fn recovered_segments(directory: str, confirmed: u64) -> Vec<Segment> needs
     let names = segment_names(directory)?
     for at in 0..names.len() {
         let (first, name) = names[at]
-        let next = if at + 1 < names.len() { names[at + 1].0 } else { NO_LIMIT }
+        let next: SegmentEnd = if at + 1 < names.len() { .Before { seq: names[at + 1].0 } } else { .Last }
         let path = "$directory/$name"
         let bytes = std.sys.Fs.read(path)?
         let Parsed { records, valid_bytes } = parse_records(bytes.view_of(), next)
@@ -126,7 +126,7 @@ priv fn recovered_segments(directory: str, confirmed: u64) -> Vec<Segment> needs
             continue
         }
         segments.push(Segment { first, last, path, bytes: valid_bytes })
-        if valid_bytes < bytes.len() && last + 1 < next { break }
+        if valid_bytes < bytes.len() && next.allows(last + 1) { break }
     }
     segments
 }
