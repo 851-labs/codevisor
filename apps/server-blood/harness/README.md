@@ -55,3 +55,25 @@ The launcher chooses once per client. Shares retain the selection. Only Codex fi
 | Any             | Last reference released           | Release any remaining sinks                                                         |
 
 Ended allows the transport to finish while refusing new requests. Closed also stops client input and output. CDP, companion and callbacks close directly.
+
+## Filtering streamed thread history
+
+| From        | Input                                                       | To and effect                                                      |
+| ----------- | ----------------------------------------------------------- | ------------------------------------------------------------------ |
+| Structure   | Ordinary object or array                                    | Push a level. Objects start at NextKey and arrays at Array         |
+| Structure   | Quote at NextKey                                            | Key with empty bytes                                               |
+| Key         | Backslash                                                   | EscapedKey. Keep key bytes up to the existing cap                  |
+| EscapedKey  | One byte                                                    | Key. Include the literal byte                                      |
+| Key         | Closing quote                                               | Structure. Keep the field name until the object comma              |
+| Structure   | Other quote                                                 | Text                                                               |
+| Text        | Backslash, then any byte                                    | EscapedText, then Text                                             |
+| Text        | Closing quote                                               | Structure                                                          |
+| Structure   | Opening array at result.thread.turns or params.thread.turns | Emit one empty array and enter Skipping at depth one               |
+| Skipping    | Open or close outside text                                  | Increase or decrease depth. Return to Structure at the outer close |
+| Skipping    | Quote                                                       | SkippedText carrying the depth                                     |
+| SkippedText | Backslash, then any byte                                    | SkippedEscape, then SkippedText at the same depth                  |
+| SkippedText | Closing quote                                               | Skipping at the same depth                                         |
+| Structure   | Container close                                             | Pop the level                                                      |
+| Any         | Chunk boundary                                              | Retain state and stack                                             |
+
+Only the three skipping cases suppress output. All other bytes pass through unchanged.
