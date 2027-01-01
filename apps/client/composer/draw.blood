@@ -12,7 +12,8 @@ priv const MAX_TEXT: f32 = 240.0 - INSET * 2.0
 priv const PROMPT: str = "Do something"
 
 pub struct Layout {
-    priv w: f32, priv menu: f32, priv controls: f32, priv extra: f32, priv notice: f32 = 0.0, priv look: ui.AreaLook, priv flow: ui.TextFlow
+    priv w: f32, priv menu: f32, priv controls: f32, priv extra: f32, priv notice: f32 = 0.0
+    priv look: ui.AreaLook, priv flow: ui.TextFlow
 }
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
     let look = ui.AreaLook {

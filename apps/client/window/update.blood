@@ -9,7 +9,9 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let entering = m is .Run(_) | .Keys(_) | .Palette(_) | .Learned(.Preference(_))
         || pending && m is .Machines(_)
     let before = s.shown.clone()
+    let models = m.model_action()
     s.handle(move m, mut cmds)
+    s.model_action(models)
     if entering && (side != s.side || before != s.shown) && s.side is .Code && s.settings.is_none() {
         if s.page_index() is .Some(i) { s.pages[i].focus_current(mut cmds) }
         else if s.shown is .NewChat { s.draft.focus(mut cmds) }

@@ -204,3 +204,5 @@ pub fn State.end_presentation(mut s: State) {
     s.field = ui.Id.none()
     s.transcript.end_selection()
 }
+
+pub fn State.favorite_models(mut s: State, saved: str) { s.composer.favorite_models(saved) }

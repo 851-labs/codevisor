@@ -1,0 +1,34 @@
+namespace client.composer
+
+test "Swift favorites keep unavailable models and remove only the selected harness" {
+    let source = r#"[{"harnessID":"absent","modelValue":"b"},{"harnessID":"demo","modelValue":"b"}]"#
+    let .Some(added) = toggle_model(source, favorite_id("other", "b")) else { assert false; return }
+    let .Some(removed) = toggle_model(added, favorite_id("demo", "b")) else { assert false; return }
+    let list = std.json.decode<Vec<FavoriteModel>>(removed)?
+    assert list.len() == 2 && list[0].harness == "absent" && list[1].harness == "other"
+    assert toggle_model("{}", favorite_id("demo", "b")) is .None
+}
+
+test "pinning and unpinning while filtering keeps the query, current model and selection" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    let id = core.RequestId.new(1)
+    s.start_draft(target, id)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left"), example("right")])) })
+    s.editor.reset("Before")
+    s.editor.head = 2
+    s.editor.anchor = 4
+    s.search_options(.Open(.Config("model")), mut c)
+    s.search_options(.Panel(.Query { text: "right", list: ui.Id.none() }), mut c)
+    let key = favorite_id("right", "b")
+    let .Some(saved) = toggle_model("[]", key) else { assert false; return }
+    s.favorite_models(saved)
+    assert s.search is .Open { menu, .. } && menu.options.len() == 4 && menu.options[0].favorite == .Pinned(key)
+    assert s.selection() is .Some(before) && before.harness_id == "left"
+    s.favorite_models("[]")
+    assert s.search is .Open { menu, .. } && menu.options[3].section == "right"
+    s.search_options(.Panel(.Choose), mut c)
+    assert s.selection() is .Some(after) && after.harness_id == "right"
+    assert s.editor.head == 2 && s.editor.anchor == 4 && s.editor.text == "Before"
+}
