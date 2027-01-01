@@ -82,9 +82,9 @@ test "a comment reserves its own line in both layouts" {
     s.on(.Comment, mut c)
     s.on(.Type("Check this case"), mut c)
     s.on(.Save, mut c)
-    assert s.rows.top(4, 0) - s.rows.top(3, 0) == ROW_HEIGHT + COMMENT_HEIGHT
+    assert s.rows.top(4, 0) - s.rows.top(3, 0) == ROW_HEIGHT + COMMENT_HEIGHT + CODE_PAD
     s.on(.Switch, mut c)
-    assert s.rows.top(2, 0) - s.rows.top(1, 0) == ROW_HEIGHT + COMMENT_HEIGHT
+    assert s.rows.top(2, 0) - s.rows.top(1, 0) == ROW_HEIGHT + COMMENT_HEIGHT + CODE_PAD
 }
 
 test "only the current comparison can show progress, fail or go offline" {
@@ -236,4 +236,34 @@ test "marking viewed brings up the next file and restores only matching folds" {
     s.on(.Started(id), mut c)
     s.on(.Event(.Loaded(id, .Ok(patch("2")))), mut c)
     assert s.files[1].start == 4
+}
+
+test "a gap keeps three context lines on both sides and describes the following hunk" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    let lines: Vec<str> = ["4","5","6","7","8","9","10","11","12","13","14","15","16","17"]
+    let hunks: Vec<client.workspaces.Hunk> = [
+        client.workspaces.Hunk { old: 3, new: 3, body: .Replace { removed: ["a"], added: ["b"] } }
+        client.workspaces.Hunk { old: 4, new: 4, body: .Context(lines) }
+        client.workspaces.Hunk { old: 18, new: 18, body: .Replace { removed: ["x"], added: ["y"] } }
+        client.workspaces.Hunk { old: 19, new: 19, body: .Context(["19"]) }
+    ]
+    let f = client.workspaces.Change { path: "a", fingerprint: "a", language: "ts", patch: .Text(hunks) }
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Loaded(id, .Ok(.Files([f])))), mut c)
+    for i in [6, 5] {
+        let gap = s.block(i)
+        assert gap.kind is .Gap(1) && gap.offset == 3
+        assert s.rows.top(i + 1, 0) - s.rows.top(i, 0) == GAP_HEIGHT
+        assert s.block(i + 1).offset == 11
+        if s.load is .Ready(files, _, _) && files[0].patch is .Text(h) {
+            assert s.hunk_label(gap, h) == .Some("@@ -15,5 +15,5 @@")
+        } else { assert false }
+        s.on(.Switch, mut c)
+    }
+    s.open(6, mut c)
+    assert s.rows.count() == 20
+    assert s.block(6).kind is .Code(1)
+    assert grouped(50003) == "50,003"
 }

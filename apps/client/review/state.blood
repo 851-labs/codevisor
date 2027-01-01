@@ -2,7 +2,7 @@ namespace client.review
 
 @derive(Copy, Eq) enum Layout { Split, Unified }
 @derive(Copy) enum Kind { Header, Notice, Gap(u64), Code(u64) }
-@derive(Copy) struct Block { start: u64, file: u64, kind: Kind }
+@derive(Copy) struct Block { start: u64, file: u64, kind: Kind, offset: u64 = 0 }
 @derive(Eq) struct Revision { path: str, fingerprint: str }
 @derive(Eq) struct Anchor { file: Revision, line: Side }
 @derive(Copy, Eq) enum Side { Before(u64), After(u64) }
@@ -94,7 +94,7 @@ fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
         .Notice => {}
         .Code(j) => {
             let .Text(hunks) = f.patch else { return }
-            let pair = lines_at(hunks[j], row - b.start, s.layout)
+            let pair = lines_at(hunks[j], row - b.start + b.offset, s.layout)
             let line: Side = if pair.after is .Some(n) { .After(n) } else { .Before(pair.before ?? return) }
             let at = Anchor { file: revision(f), line }
             let body = ""
@@ -137,6 +137,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             menu.line()
             menu.item("Choose Branch…", .Branches)
+            if !s.files.is_empty() {
+                menu.line()
+                menu.item("Changed Files…", .Files)
+                menu.item(if s.layout is .Split { "Unified" } else { "Side by Side" }, .Switch)
+                menu.item("Previous Change", .Previous)
+                menu.item("Next Change", .Next)
+            }
             cmds.pop_up(move menu)
         }
         .Files => if s.load is .Ready(files, _, _) {

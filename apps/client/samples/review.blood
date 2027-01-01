@@ -70,15 +70,13 @@ priv fn sample_diff(mode: client.workspaces.Compare) -> client.workspaces.Diff {
                         added: ["  const values = tonesById[id.trim()]", "  return values ?? []"]
                     }
                 }
-                client.workspaces.Hunk { old: 4, new: 4, body: .Context(["}", ""]) }
                 client.workspaces.Hunk {
-                    old: 6, new: 6, body: .Context([
+                    old: 4, new: 4, body: .Context([
+                        "}", ""
                         "export type Tone = {", "  id: string", "  name: string", "  value: string", "}", ""
                         "export type Group = {", "  label: string", "  tones: Tone[]", "}", ""
+                        "export function visible(items: Tone[]) {"
                     ])
-                }
-                client.workspaces.Hunk {
-                    old: 17, new: 17, body: .Context(["export function visible(items: Tone[]) {"])
                 }
                 client.workspaces.Hunk {
                     old: 18, new: 18, body: .Replace {

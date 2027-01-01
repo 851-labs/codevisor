@@ -89,7 +89,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .ChatFailed => .Alert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Offline
         .TaskList | .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
-        .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Preview
+        .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Unchecked
         .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch
         .Code => .Code, .Image => .Image, .Comment => .Chat, .Function => .Function, .Dismiss => .Close
         .Send => .Send, .Stop => .Stop, .Failed => .Alert, .Waiting => .Waiting

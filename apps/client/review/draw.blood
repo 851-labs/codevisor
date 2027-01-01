@@ -7,7 +7,7 @@ fn comparison(scope: str, shown: u64, extent: client.workspaces.Extent) -> str {
         .Truncated => "$scope · more files omitted"
     }
 }
-priv const BAR_HEIGHT: f32 = 34.0
+priv const BAR_HEIGHT: f32 = 38.0
 fn title(mode: client.workspaces.Compare) -> str {
     match mode {
         .Branch => "Branch", .Uncommitted => "Uncommitted", .Staged => "Staged"
@@ -24,19 +24,37 @@ priv fn State.tool(
     kit.icon_button(mut v, key, label, icon.symbol(), button, p, move m)
     kit.tooltip(mut v, key, s.tips, kit.tooltip_text(label, keys)) { move t => .Tip(move t) }
 }
+fn grouped(n: u64) -> str {
+    let digits = "$n"
+    let text = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { text.push(",") }
+        text.push(digits[i..i + 1])
+    }
+    text
+}
 priv fn counts(c: Counts, p: kit.Palette, mut v: ui.View<Msg>) {
-    let font = p.font(.Subheadline)
-    let plus = kit.Tone.Success.text_color(p)
-    let minus = kit.Tone.Error.text_color(p)
-    if c.added > 0 { v.text("plus", "+${c.added}", v.style(ui.Style { font, color: .Some(plus) })) }
-    if c.removed > 0 { v.text("minus", "−${c.removed}", v.style(ui.Style { font, color: .Some(minus) })) }
+    let font = p.font(.Caption)
+    v.text("plus", "+${grouped(c.added)}", v.style(ui.Style { font, color: .Some(p.green) }))
+    v.text("minus", "−${grouped(c.removed)}", v.style(ui.Style { font, color: .Some(p.red) }))
+}
+@derive(Copy) priv enum Choice { Scope, Base }
+priv fn choice(key: str, label: str, title: str, width: f32, m: Choice, p: kit.Palette, mut v: ui.View<Msg>) {
+    let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+    let room = std.num.max(24.0, width - 28.0)
+    let text = kit.truncate(mut v, title, font, room, .Middle)
+    let w = std.f32.ceil(v.measure_text(text, font)) + 28.0
+    let action = kit.ToolbarAction { symbol: .None, label: label.clone(), title: text, opens_menu: true }
+    kit.toolbar_group(mut v, key, label, [action], kit.ToolbarGroup { w }, p) { _ =>
+        if m is .Scope { .Scope } else { .Branches }
+    }
 }
 priv fn space(mut v: ui.View<Msg>) {
     let g = v.open_stack("space", ui.Box { w: .Fill })
     v.end(move g)
 }
 pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S }
+    let pad = ui.Insets { right: kit.SPACE_S }
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad }
     v.row("options", bar) { mut v =>
         v.arrow_keys()
@@ -51,30 +69,20 @@ pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit
             kit.button(mut v, "save", "Save", button, p, .Save)
             kit.button(mut v, "cancel", "Cancel", button, p, .Cancel)
         } else {
-            let look = kit.PopUpButton { size: .Small, is_borderless: true }
+            if size.w >= 300.0 && !s.files.is_empty() { counts(s.total, p, mut v) }
+            space(mut v)
             let label = if s.load is .Ready(files, extent, _) {
                 comparison(title(s.mode), files.len(), extent)
             } else { title(s.mode) }
-            kit.pop_up_button(mut v, "scope", "Comparison", label, look, p, .Scope)
+            let room = std.num.max(64.0, size.w - if size.w >= 300.0 { 120.0 } else { 16.0 })
+            let branch = s.mode is .Branch && room >= 150.0
+            let scope = if branch { std.num.min(room * 0.5, 240.0) } else { room }
+            choice("scope", "Comparison", label, scope, .Scope, p, mut v)
             let hint = keys.tooltip("review.scope", "Comparison")
             kit.tooltip(mut v, "scope", s.tips, hint) { move t => .Tip(move t) }
-            if s.mode is .Branch && size.w >= 410.0 {
-                let name = s.base ?? "Choose Branch"
-                let short = kit.truncate(mut v, name, p.font(.Body), std.num.min(size.w * 0.2, 200.0), .Middle)
-                kit.pop_up_button(mut v, "base", "Base Branch", short, look, p, .Branches)
-            }
-            if size.w >= 480.0 { counts(s.total, p, mut v) }
-            space(mut v)
-            if !s.files.is_empty() {
-                let layout = keys.label("review.switch")
-                s.tool("files", "Changed files", .ChangedFiles, keys.label("review.files"), .Files, p, mut v)
-                if s.layout is .Split {
-                    s.tool("layout", "Unified", .UnifiedDiff, layout, .Switch, p, mut v)
-                } else {
-                    s.tool("layout", "Side by side", .SplitDiff, layout, .Switch, p, mut v)
-                }
-                s.tool("prev", "Previous", .PreviousChange, keys.label("review.previous"), .Previous, p, mut v)
-                s.tool("next", "Next", .NextChange, keys.label("review.next"), .Next, p, mut v)
+            if branch {
+                let base = s.base ?? "Choose Branch"
+                choice("base", "Base Branch", base, std.num.min(room * 0.5, 200.0), .Base, p, mut v)
             }
         }
     }
@@ -160,21 +168,23 @@ priv fn State.header(
         let style = kit.IconStyle { x: 10.0, pt: 13.0, color: p.secondary }
         kit.draw_icon(mut v, "kind", client.icons.for_file(f.path), style, p)
         v.end(move g)
-        let font = p.font(.Headline)
+        let font = p.font_with_face(.Callout, ui.FACE_SEMIBOLD)
         let room = std.num.max(24.0, w - 178.0)
         let folder = room - v.measure_text(meta.name, font)
-        if folder > 40.0 && !meta.folder.is_empty() {
-            let quiet = p.font(.Body)
-            let path = kit.truncate(mut v, meta.folder, quiet, folder, .Middle)
-            v.text("folder", path, v.style(ui.Style { font: quiet, color: .Some(p.secondary) }))
+        v.row("path", ui.Box { align: .Center }) { mut v =>
+            if folder > 20.0 && !meta.folder.is_empty() {
+                let quiet = p.font(.Callout)
+                let path = kit.truncate(mut v, meta.folder, quiet, folder, .Middle)
+                v.text("folder", path, v.style(ui.Style { font: quiet, color: .Some(p.secondary) }))
+            }
+            let name = kit.truncate(mut v, meta.name, font, room, .Middle)
+            v.text("file", name, v.style(ui.Style { font, color: .Some(p.label) }))
         }
-        let name = kit.truncate(mut v, meta.name, font, room, .Middle)
-        v.text("file", name, v.style(ui.Style { font, color: .Some(p.label) }))
         space(mut v)
-        counts(meta.counts, p, mut v)
+        if f.patch is .Text(_) { counts(meta.counts, p, mut v) }
         let label = if viewed { "Mark unviewed" } else { "Mark viewed" }
-        let eye = if viewed { client.icons.Icon.Viewed } else { client.icons.Icon.Unviewed }
-        s.tool("eye", label, eye, viewed_key, .Mark(i), p, mut v)
+        let tick = if viewed { client.icons.Icon.Viewed } else { client.icons.Icon.Unviewed }
+        s.tool("viewed", label, tick, viewed_key, .Mark(i), p, mut v)
     }
 }
 /// What a screen reader says for a line of code.
@@ -183,7 +193,12 @@ priv fn State.draw_row(
     s: State, f: client.workspaces.Change, b: Block, r: kit.list.RowView, viewed_key: str
     p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    let rect = ui.Rect.new(kit.SPACE_L, 0.0, r.w - kit.SPACE_L, r.h)
+    let rect = ui.Rect.new(12.0, 0.0, r.w - 12.0, r.h)
+    let area = ui.Rect.new(0.0, 0.0, r.w, r.h)
+    if !(b.kind is .Header) {
+        let fill = ui.Color.over_srgb(p.window_background, p.label, 0.04)
+        let _ = v.paint_rect(ui.PaintRect { at: area, fill })
+    }
     if r.is_selected || r.is_hovered {
         let fill = if r.is_selected && p.is_active { p.accent.scale_alpha(0.12) } else { p.label.scale_alpha(0.04) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, r.w, r.h), fill })
@@ -196,37 +211,44 @@ priv fn State.draw_row(
         .Gap(j) => {
             let .Text(hunks) = f.patch else { return }
             let total = height(hunks[j].body, s.layout)
-            let n = total - s.context(f, j, total)
+            let n = total - b.offset - if j + 1 < hunks.len() { 3 } else { 0 }
             let label = if n > STEP { "Show $STEP of $n unchanged lines" } else { "Show $n unchanged lines" }
             r.describe(mut v, label, "Expand")
-            let fill = p.label.scale_alpha(0.035)
+            let fill = p.accent.scale_alpha(0.08)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, r.w, r.h), fill })
-            kit.place(mut v, "show", ui.Rect.new(6.0, 0.0, 24.0, r.h)) { mut v =>
+            kit.place(mut v, "show", ui.Rect.new(8.0, 0.0, 24.0, r.h)) { mut v =>
                 let show = client.icons.Icon.ShowUnchanged.symbol()
-                kit.draw_icon(mut v, "icon", show, kit.IconStyle { x: 12.0, pt: 11.0, color: p.secondary }, p)
+                kit.draw_icon(mut v, "icon", show, kit.IconStyle { x: 12.0, pt: 11.0, color: p.accent }, p)
             }
-            let words = ui.Rect.new(34.0, 0.0, r.w - 34.0, r.h)
-            kit.place_text(mut v, "gap", label, in_middle(words, .Subheadline, p), p.font(.Subheadline), p.secondary)
+            let words = ui.Rect.new(38.0, 0.0, r.w - 38.0, r.h)
+            let at = in_middle(words, .Caption, p)
+            if s.hunk_label(b, hunks) is .Some(title) {
+                kit.place_text(mut v, "gap", title, at, ui.Font.sized(10.0, ui.FACE_MONO), p.secondary)
+            } else { kit.place_text(mut v, "gap", label, at, p.font(.Caption), p.accent) }
         }
         .Notice => {
             let label = match f.patch {
-                .Binary => "Binary file", .TooLarge => "Too large to display", .Renamed(from) => "Renamed from $from"
+                .Binary => "Binary file not shown.", .TooLarge => "Too large to display", .Renamed(from) => "Renamed from $from"
                 .CreatedEmpty => "Empty file added", .DeletedEmpty => "Empty file deleted", .Text(_) => "No text changes"
             }
             r.describe(mut v, label, "")
-            kit.place_text(mut v, "notice", label, in_middle(rect, .Body, p), p.font(.Body), r.color(p, p.secondary))
+            kit.place_text(mut v, "notice", label, in_middle(rect, .Callout, p), p.font(.Callout), p.secondary)
         }
         .Code(j) => {
             let .Text(hunks) = f.patch else { return }
             let h = hunks[j]
-            let pair = lines_at(h, r.row - b.start, s.layout)
+            let index = r.row - b.start + b.offset
+            let pair = lines_at(h, index, s.layout)
+            let y = if r.row == b.start && !(s.block(r.row - 1).kind is .Code(_)) { CODE_PAD } else { 0.0 }
             let w = if s.layout is .Split { r.w / 2.0 } else { r.w }
             let digits = s.files[b.file].digits
-            let old = Cell { rect: ui.Rect.new(0.0, 0.0, w, ROW_HEIGHT), pair, digits, mark: .Deleted }
-            let new = Cell { rect: ui.Rect.new(r.w - w, 0.0, w, ROW_HEIGHT), pair, digits, mark: .Added }
+            let counts = s.files[b.file].counts
+            let syntax: Syntax = if counts.added + counts.removed >= 50_000 { .Plain } else { .Colored }
+            let old = Cell { rect: ui.Rect.new(0.0, y, w, ROW_HEIGHT), pair, digits, syntax, mark: .Deleted }
+            let new = Cell { rect: ui.Rect.new(r.w - w, y, w, ROW_HEIGHT), pair, digits, syntax, mark: .Added }
             match h.body {
                 .Context(words) => {
-                    let line = words[r.row - b.start]
+                    let line = words[index]
                     r.describe(mut v, spoken(line), "")
                     old.mark = .None
                     new.mark = .None
@@ -253,38 +275,46 @@ priv fn State.draw_row(
 priv fn in_middle(r: ui.Rect, t: kit.TextStyle, p: kit.Palette) -> ui.Rect {
     ui.Rect { y: r.y + std.f32.floor((r.h - p.line_height(t)) / 2.0), ..r }
 }
-@derive(Copy) priv struct Cell { rect: ui.Rect, pair: Pair, digits: u64, mark: kit.GutterMark }
+@derive(Copy) enum Syntax { Plain, Colored }
+@derive(Copy) priv struct Cell { rect: ui.Rect, pair: Pair, digits: u64, mark: kit.GutterMark, syntax: Syntax }
 priv fn State.cell(
     s: State, c: Cell, f: client.workspaces.Change, line: str, other: str, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    let Cell { rect, pair, digits, mark } = c
+    let Cell { rect, pair, digits, mark, .. } = c
     let tint = if mark is .Added { p.green } else if mark is .Deleted { p.red } else { ui.Color.clear() }
-    let look = ui.Style { bg: .Some(tint.scale_alpha(0.10)), clip_children: true }
+    let look = ui.Style { bg: .Some(tint.scale_alpha(0.12)), clip_children: true }
     let key = if rect.x > 0.0 { "right" } else { "left" }
     kit.place_styled(mut v, key, rect, look) { mut v =>
         let face = kit.cells.CodeFont { size: 10.0, line_height: ROW_HEIGHT }
         let char_width = face.char_width(mut v)
-        let col = digits.to_f32() * char_width + 12.0
+        let col = digits.to_f32() * char_width + 8.0
+        let width = if s.layout is .Unified { col * 2.0 } else { col }
+        let x = width + 22.0
+        if mark is .Added | .Deleted {
+            let at = ui.Rect.new(0.0, 0.0, x - 6.0, rect.h)
+            let _ = v.paint_rect(ui.PaintRect { at, fill: tint.scale_alpha(0.12) })
+        }
+        let ink = if mark is .None { p.tertiary } else { tint }
         let gutter = kit.GutterRow {
-            y: 0.0, w: col, h: rect.h, number: pair.before, mark, font: face.font(), color: p.secondary
+            y: 0.0, w: col, h: rect.h, number: pair.before, font: face.font(), color: ink
         }
         if s.layout is .Unified {
             kit.gutter_row(mut v, gutter, p)
             gutter.x = col
-            gutter.mark = .None
             gutter.number = pair.after
         } else if rect.x > 0.0 { gutter.number = pair.after }
         kit.gutter_row(mut v, gutter, p)
-        let x = gutter.x + col + 24.0
         if mark is .Added | .Deleted {
             let sign = if mark is .Added { "+" } else { "−" }
-            let at = ui.Rect.new(x - 17.0, 0.0, 14.0, rect.h)
+            let at = ui.Rect.new(x - 14.0, 0.0, 14.0, rect.h)
             let _ = v.paint_text(sign, ui.PaintText { at, color: tint, font: face.font() })
         }
         let area = ui.Rect.new(x, 0.0, std.num.max(rect.w - x, 1.0), rect.h)
         let spans: Vec<text.LineSpan> = []
-        let lexer = text.LineLexer.start(f.language)
-        lexer.line(line, mut spans)
+        if c.syntax is .Colored {
+            let lexer = text.LineLexer.start(f.language)
+            lexer.line(line, mut spans)
+        }
         let seen = kit.cells.Viewport { scroll_x: s.left, w: area.w, tab_width: 4, char_width, face }
         if !other.is_empty() {
             let (lo, hi) = changed(line, other)
@@ -304,7 +334,7 @@ priv fn State.cell(
     if mark is .None && s.layout is .Split && rect.x == 0.0 { return }
     for c in s.comments {
         if c.at.line != side || c.at.file != revision(f) { continue }
-        let note = ui.Rect.new(rect.x + kit.SPACE_M, ROW_HEIGHT, rect.w - kit.SPACE_L, COMMENT_HEIGHT)
+        let note = ui.Rect.new(rect.x + kit.SPACE_M, rect.y + ROW_HEIGHT, rect.w - kit.SPACE_L, COMMENT_HEIGHT)
         let id = if rect.x > 0.0 { "new-note" } else { "old-note" }
         kit.place_styled(mut v, id, note, ui.Style { clip_children: true }) { mut v =>
             let icon = client.icons.Icon.Comment.symbol()
