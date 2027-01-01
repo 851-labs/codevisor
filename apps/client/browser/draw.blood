@@ -60,7 +60,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             v.text("problem", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.red) }))
         }
         match s.life {
-            .Open(id, _) => kit.web.surface(mut v, "page", id.number.to_u32(), .Waiting, p.content_background)
+            .Open(id, _) => kit.web.surface(mut v, "page", id.number.to_u32() + 10000u32, .Waiting, p.content_background)
             .Start | .Opening(.Quiet(_)) => {}
             .Opening(.Visible(_)) => v.text("progress", "Opening…", v.style(ui.Style { font: p.font(.Body) }))
             .Failed(why) | .Offline(why) => {

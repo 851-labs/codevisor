@@ -3,6 +3,8 @@ Package {
     name: "client.contents"
     caps: []
     deps: [
+        Dep { name: "client.browser", allow_ffi: true }
+        Dep { name: "client.web" }
         Dep { name: "client.new_chat", allow_ffi: true }, Dep { name: "client.pane_sync" }
         Dep { name: "client.media" }, Dep { name: "client.local_time" }
         Dep { name: "client.simulator", allow_ffi: true }, Dep { name: "client.simulators" }

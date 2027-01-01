@@ -9,7 +9,7 @@ pub bundle News = {
     client.simulators.Simulators, client.simulators.Video, client.simulators.Screenshots
     client.desktop_setup.Setup
     client.desktops.Desktops
-    client.projects.ProjectStore
+    client.web.Pages, client.projects.ProjectStore
     client.projects.Projects, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes
@@ -159,6 +159,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         out.push(.Draft(move m))
     }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
+    for e in move client.web.Pages.take_events() { events.push(.Web(move e)) }
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
@@ -392,4 +393,10 @@ fn child_target(m: client.pages.Msg) -> Option<client.notifications.Target> {
         return .Some(client.notifications.Target { machine: machine.clone(), chat: chat.clone() })
     }
     .None
+}
+
+pub fn State.open_pages(s: State) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for page in s.pages { page.open_pages(mut ids) }
+    move ids
 }

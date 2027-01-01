@@ -3,6 +3,7 @@ Package {
     name: "client.samples"
     caps: []
     deps: [
+        Dep { name: "client.web" }
         Dep { name: "client.local_time" }
         Dep { name: "client.harnesses" }
         Dep { name: "client.updates" }

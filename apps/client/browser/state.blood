@@ -84,3 +84,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Retry => if s.address.is_empty() { s.location = .Editing(""); cmds.focus(s.field) } else { s.life = .Start }
     }
 }
+
+pub fn State.page_id(s: State) -> Option<u64> {
+    if s.life is .Open(id, _) { .Some(id.number) } else { .None }
+}

@@ -93,6 +93,7 @@ fn Tab.draw_header(
 pub fn State.pane_bar(s: State, width: f32) -> client.workspaces.PaneBar {
     let t = s.tabs[s.selected]
     if width < 680.0 || t.leaves.len() != 1 || t.panes.tree.docked_count() != 1 { return .Pane }
+    if t.leaves[0].content is .Web(_) { return .Window(0.0) }
     if t.leaves[0].content is .Editor(_) { return .Window(width - 240.0) }
     if t.leaves[0].content is .Review(_) { .Window(100.0) } else { .Pane }
 }

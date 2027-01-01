@@ -86,7 +86,9 @@ struct Workers {
     transfers: worker.ClientEnd<checkout.Transfer, workspaces.FileEvent>
     priv transfers_end: std.sync.Channel<worker.WorkerEnd<checkout.Transfer, workspaces.FileEvent>>
     files: std.sync.Mutex<calls.Line<checkout.FileQuestion, workspaces.FileEvent>>
+    web: std.sync.Mutex<calls.Line<web_host.Open, web_host.Answer>>
     priv files_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.FileQuestion>, workspaces.FileEvent>>
+    priv web_end: std.sync.Channel<worker.WorkerEnd<calls.Job<web_host.Open>, web_host.Answer>>
     machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
     priv machines_end: std.sync.Channel<worker.WorkerEnd<connection.Job, workspaces.MachineUpdate>>
     updates: worker.ClientEnd<updates.live.Job, updates.Overview>
@@ -109,6 +111,7 @@ fn Workers.open() -> Workers {
     let (shots, shots_end) = worker.open<simulators.capture.Job, simulators.Saved>()
     let (machines, machines_end) = connection.open()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
+    let (web, web_end) = calls.Line.open<web_host.Open, web_host.Answer>()
     let (archives, archives_end) = worker.open<answers.live.Job, answers.Download>()
     let (uploads, uploads_end) = worker.open<uploads.live.Job, uploads.Event>()
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
@@ -170,11 +173,11 @@ fn Workers.open() -> Workers {
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
         feed: std.sync.Mutex.new(move feed), feed_end: move feed_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
-        archives: move archives, archives_end: move archives_end
-        uploads: move uploads, uploads_end: move uploads_end
+        archives: move archives, archives_end: move archives_end, uploads: move uploads, uploads_end: move uploads_end
         transfers: move transfers, transfers_end: move transfers_end
         machines: move machines, machines_end: move machines_end
         files: std.sync.Mutex.new(move files), files_end: move files_end
+        web: std.sync.Mutex.new(move web), web_end: move web_end
         chats: move chats, chats_end: move chats_end, updates: move updates, updates_end: move updates_end
     }
 }
@@ -228,7 +231,9 @@ fn Workers.run_while(
         let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
         defer std.tasks.Task.cancel(move connecting)
         let listing = fork { calls.run_worker<checkout.FileQuestion, workspaces.FileEvent>(k.files_end) }
+        let loading_pages = fork { calls.run_worker<web_host.Open, web_host.Answer>(k.web_end) }
         defer std.tasks.Task.cancel(move listing)
+        defer std.tasks.Task.cancel(move loading_pages)
         let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
         let uploading = fork { uploads.live.run(k.uploads_end) }
@@ -332,28 +337,22 @@ fn Workers.run_while(
         let _ = k.review.with { mut l => l.flush(deadline) }
         let _ = k.transfers.flush(deadline, { id => .Flush(id) })
         let _ = k.files.with { mut l => l.flush(deadline) }
+        let _ = k.web.with { mut l => l.flush(deadline) }
         let _ = k.machines.flush(deadline, { id => .Flush(id) })
     }
 }
 fn Workers.close(move k: Workers) {
-    let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
-        storage, storage_end,
-        reports, reports_end, downloads, downloads_end,
-        records, records_end,
-        previews, preview_end, control_line, control_end,
-        audio, audio_end,
-        mac, mac_end,
-        sound, sound_end, phone, phone_end,
-        desktops: screens, desktop_end, viewer_starts, viewer_links,
-        machines, chats, chats_end, updates, updates_end
-        documents, docs_end,
-        filing, filing_end, startup, startup_end, layouts, layouts_end,
-        bots, bots_end, setup, setup_end, bodies, bodies_end, agents, agents_end,
-        plugins, plugins_end, skills, skills_end, models, models_end,
-        inspections, inspections_end,
-        devices, devices_end, video_starts, video_link, shots, shots_end,
-        answers, answers_end, starts, starts_end, archives, archives_end, feed, feed_end,
-        review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end } = move k
+    let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end,
+        terminals, terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end,
+        records, records_end, previews, preview_end, control_line, control_end, audio, audio_end, mac,
+        mac_end, sound, sound_end, phone, phone_end, desktops: screens, desktop_end, viewer_starts,
+        viewer_links, machines, chats, chats_end, updates, updates_end, documents, docs_end, filing,
+        filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup, setup_end, bodies,
+        bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models, models_end,
+        inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
+        answers, answers_end, starts, starts_end, archives, archives_end, feed, feed_end, web, web_end,
+        review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers,
+        transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
     calls.Line.close(std.sync.Mutex.into_inner(move startup), move startup_end)
     calls.Line.close(std.sync.Mutex.into_inner(move layouts), move layouts_end)
@@ -394,6 +393,7 @@ fn Workers.close(move k: Workers) {
     uploads.close(move uploads_end)
     transfers.close(move transfers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move web), move web_end)
     machines.close(move machines_end)
     chats.close(move chats_end)
     updates.close(move updates_end)

@@ -1,0 +1,29 @@
+namespace client
+
+/// Existence belongs to the tab. Only attachment belongs to a visible surface.
+enum Attachment { Detached, Shown }
+struct WebView { id: u64, attachment: Attachment = .Detached }
+
+fn App.place_pages(mut a: App, sh: ui.Window, w: ui.Scene<window.Msg>)
+    needs { ui.WindowHost, ui.MacViewHost, web_host.Native } {
+    if a.source is .Samples { return }
+    let ids = a.window.open_pages()
+    if ids.is_empty() && a.browsers.is_empty() { return }
+    for id in ids {
+        if !a.browsers.any({ b => b.id == id }) { a.browsers.push(WebView { id }) }
+    }
+    for b in mut a.browsers {
+        let slot = b.id.to_u32() + 10000u32
+        let exists = ids.any({ id => id == b.id })
+        if exists && w.surface(slot).is_some() {
+            if b.attachment is .Detached {
+                let view = web_host.call(10, b.id, "")
+                if view != 0 && sh.attach_view(w, slot, view) { b.attachment = .Shown }
+            }
+        } else {
+            if b.attachment is .Shown { sh.detach_view(slot); b.attachment = .Detached }
+            if !exists { let _ = web_host.call(11, b.id, "") }
+        }
+    }
+    a.browsers.retain { b => ids.any({ id => id == b.id }) }
+}

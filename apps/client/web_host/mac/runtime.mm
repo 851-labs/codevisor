@@ -1,0 +1,103 @@
+#import "page.h"
+
+// The event adapter has to exist before the first NSApplication. Chromium itself starts
+// when the first CVChromiumView is attached. Every call below is on the main thread.
+static NSMutableDictionary<NSNumber *, CVChromiumView *> *pages;
+static NSMutableDictionary<NSNumber *, NSData *> *updates;
+
+static void publish(NSNumber *key, NSString *address, NSString *title, BOOL loading,
+                    BOOL back, BOOL forward, NSString *error) {
+    if (!pages[key]) return;
+    NSDictionary *change = @{
+        @"id": key, @"address": address ?: @"", @"title": title ?: @"", @"loading": @(loading),
+        @"back": @(back), @"forward": @(forward), @"error": error ?: @""
+    };
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:change options:0 error:nil];
+    if (!bytes || bytes.length > 1048576) return;
+    updates[key] = bytes;
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+        modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+}
+
+static BOOL openPage(NSNumber *key, NSData *data) {
+    NSDictionary *start = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSURL *proxy = [NSURL URLWithString:start[@"endpoint"]];
+    BOOL tls = [proxy.scheme isEqual:@"https"];
+    if (!proxy.host.length || !(tls || [proxy.scheme isEqual:@"http"])) return NO;
+    NSDictionary *session = start[@"session"];
+    CVChromiumView *page = BloodBrowserPage(start[@"machine"], start[@"address"], proxy.host,
+        proxy.port ? proxy.port.integerValue : (tls ? 443 : 80), tls, session[@"username"], session[@"password"]);
+    if (!page) return NO;
+    pages[key] = page;
+    page.stateChanged = ^(NSString *url, NSString *title, BOOL loading, BOOL back, BOOL forward) {
+        publish(key, url, title, loading, back, forward, nil);
+    };
+    page.loadFailed = ^(NSInteger code, NSString *why, NSString *url) {
+        if (code != -3) publish(key, url, nil, NO, NO, NO, why);
+    };
+    return YES;
+}
+
+static void closePage(NSNumber *key) {
+    CVChromiumView *page = pages[key];
+    [pages removeObjectForKey:key];
+    [updates removeObjectForKey:key];
+    [page closeBrowser];
+    [page removeFromSuperview];
+}
+
+extern "C" uint64_t cv_web_v1(uint64_t op, uint64_t number, const uint8_t *input, uint64_t count,
+                              uint8_t *output, uint64_t capacity) {
+    @autoreleasepool {
+        if (![NSThread isMainThread]) return 0;
+        NSNumber *key = @(number);
+        CVChromiumView *page = pages[key];
+        switch (op) {
+            case 0: {
+                if (NSApp || !NSBundle.mainBundle.bundleIdentifier.length) return 0;
+                CVRegisterChromiumMallocZone();
+                CVPrepareChromiumApplication();
+                if (count) {
+                    NSString *profile = [[NSString alloc] initWithBytes:input length:count encoding:NSUTF8StringEncoding];
+                    if (!profile.length) return 0;
+                    CVChromiumView.profilesRoot = [profile stringByAppendingPathComponent:@"Chromium-v2"];
+                }
+                pages = [NSMutableDictionary dictionary];
+                updates = [NSMutableDictionary dictionary];
+                return 1;
+            }
+            case 1: return pages && !page && openPage(key, [NSData dataWithBytes:input length:count]);
+            case 2: {
+                NSNumber *first = updates.keyEnumerator.nextObject;
+                if (!first) return 0;
+                NSData *bytes = updates[first];
+                if (capacity >= bytes.length) {
+                    memcpy(output, bytes.bytes, bytes.length);
+                    [updates removeObjectForKey:first];
+                }
+                return bytes.length;
+            }
+            case 3: [page navigate:[[NSString alloc] initWithBytes:input length:count encoding:NSUTF8StringEncoding]]; break;
+            case 4: [page goBack]; break;
+            case 5: [page goForward]; break;
+            case 6: [page reload]; break;
+            case 7: [page reloadIgnoringCache]; break;
+            case 8: [page stop]; break;
+            case 9: [page focusPage]; break;
+            case 10: return (uint64_t)(__bridge void *)page;
+            case 11: closePage(key); break;
+            case 12: {
+                for (NSNumber *k in pages.allKeys) closePage(k);
+                __block BOOL done = NO;
+                CVShutdownChromium(^{ done = YES; });
+                NSDate *until = [NSDate dateWithTimeIntervalSinceNow:10];
+                while (!done && until.timeIntervalSinceNow > 0) @autoreleasepool {
+                    [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+                }
+                return done;
+            }
+            default: return 0;
+        }
+        return 1;
+    }
+}
