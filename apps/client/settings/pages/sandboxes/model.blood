@@ -251,7 +251,15 @@ fn Sandboxes.save(mut s: Sandboxes) {
     }
     s.queue(.Save(move next))
 }
+fn Removal.blocks(r: Removal, box: client.sandboxes.Instance) -> bool {
+    match r {
+        .Provider(id) => box.provider == id
+        .Profile(id, key) => box.provider == id && box.profile == key
+        .Instance(_) | .Archive(_, _) | .Backup(_) | .Integration(_) => false
+    }
+}
 fn Sandboxes.remove(mut s: Sandboxes, move removal: Removal) {
+    if s.account.instances.any({ box => removal.blocks(box) }) { return }
     let next = s.account.clone()
     match move removal {
         .Instance(id) => { s.queue(.Destroy(move id)); return }
