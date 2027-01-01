@@ -1,6 +1,6 @@
 namespace client.sidebar
 
-pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
+pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> Option<Msg>
     needs { client.workspaces.Filing } {
     if move s.next_change() is .Some(m) { return .Some(move m) }
     let .Some(i) = known.machines.find_index({ m => m.reach is .Online }) else { return .None }
@@ -12,7 +12,8 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
             .Some(.Arrange(.Stamp(uuid, now)))
         }
         .Pending(entries) => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Put(entries.clone())))))
-        .Ready | .Waiting(_) | .Writing(_, _) | .Offline(_) | .Refused(_) => .None
+        .Ready | .Waiting(_) | .Writing(_, _) | .Offline(_) | .Refused(_) =>
+            if visible { s.ask_git(known) } else { .None }
     }
 }
 

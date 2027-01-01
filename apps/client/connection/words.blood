@@ -62,7 +62,8 @@ fn collect_workspaces(
             }
         }
         let item = client.workspaces.Workspace {
-            root: move root, repository, harness, main_chat
+            root: move root, repository, harness, main_chat, handle: w.handle.clone()
+            git: if w.git is .Some(g) { client.workspaces.Decoration.of(g) } else { client.workspaces.Decoration {} }
             position: position_of(w), revision: w.sidebar_order_revision
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs

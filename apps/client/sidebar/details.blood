@@ -1,0 +1,149 @@
+namespace client.sidebar
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Property { PullRequest, Machine, Status, Project, Branch, Handle }
+
+fn Property.title(one: Property) -> str {
+    match one {
+        .PullRequest => "PR", .Machine => "Machine", .Status => "Status"
+        .Project => "Project", .Branch => "Branch", .Handle => "Handle"
+    }
+}
+
+fn State.properties(s: State, mut menu: ui.Menu<Msg>) {
+    menu.menu("Properties") { mut props =>
+        for one in Property.values() {
+            props.item(one.title(), .ToggleProperty(one))
+            props.checked(s.details.contains(one))
+        }
+    }
+}
+
+priv fn append(mut detail: Vec<str>, title: str, part: str) {
+    if !part.is_empty() && part != title && !detail.contains(part) { detail.push(part.clone()) }
+}
+
+fn State.decorate(
+    s: State, mut row: kit.navigation.Item, w: client.workspaces.Workspace, known: client.workspaces.Snapshot,
+    mode: Grouping, status: str
+) {
+    let parts: Vec<str> = []
+    if s.details.contains(.Status) { append(mut parts, row.title, status) }
+    if s.details.contains(.Project) && mode != .Project { append(mut parts, row.title, w.project) }
+    let git = s.git.value(w)
+    if s.details.contains(.Branch) { append(mut parts, row.title, git.branch) }
+    if s.details.contains(.Handle) { append(mut parts, row.title, w.handle) }
+    if s.details.contains(.PullRequest) && git.pull is .Some(pr) {
+        row.detail = "#${pr.number}"
+        row.tooltip = pr.title.clone()
+    }
+    if mode != .Machine && known.machine(w.machine) is .Some(m) {
+        if s.details.contains(.Machine) && known.machines.len() > 1 {
+            row.trailing_symbol = client.icons.for_machine(m.kind).symbol()
+            row.tooltip = if row.tooltip.is_empty() { m.name.clone() } else { "${m.name} · ${row.tooltip}" }
+        }
+        if m.reach is .Offline { reason } {
+            row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
+            row.tooltip = reason.clone()
+            append(mut parts, row.title, "Disconnected")
+        }
+    }
+    if (try s.git.requests.get(w.id)) is .Ok(.Failed(reason)) && row.tooltip.is_empty() {
+        row.tooltip = "Git details unavailable: $reason"
+    }
+    row.subtitle = std.text.join(parts, " · ")
+    if !row.subtitle.is_empty() { row.height = 44.0 }
+}
+
+/// The viewport is indexed once per layout. Moving by one row never visits the full list.
+enum Timer { Idle, Scheduled }
+struct Git {
+    refresh: Timer = .Idle
+    paint: Timer = .Idle
+    rows: Vec<(f32, client.workspaces.WorkspaceId)> = []
+    requests: Map<client.workspaces.WorkspaceId, Lookup> = Map.new<client.workspaces.WorkspaceId, Lookup>()
+    visible: Vec<client.workspaces.WorkspaceId> = []
+    offset: f32 = -1.0
+    height: f32 = 0.0
+}
+enum Lookup {
+    Loading(core.RequestId)
+    Ready(client.workspaces.Decoration)
+    Failed(str)
+}
+fn Git.value(g: Git, w: client.workspaces.Workspace) -> client.workspaces.Decoration {
+    if (try g.requests.get(w.id)) is .Ok(.Ready(value)) { return value.clone() }
+    w.git.clone()
+}
+
+fn Git.index(mut g: Git, rows: Vec<kit.navigation.Item>) {
+    g.rows.clear()
+    g.visible.clear()
+    let top = kit.TOOLBAR_HEIGHT
+    for row in rows {
+        if Selection.of_row(row.id) is .Some(.Workspace(key)) { g.rows.push((top, key.clone())) }
+        top += row.height
+    }
+    g.offset = -1.0
+}
+
+fn Git.view(mut g: Git, offset: f32, height: f32) {
+    g.offset = offset
+    g.height = height
+    g.visible.clear()
+    let (lo, hi) = (0u64, g.rows.len())
+    while lo < hi {
+        let middle = (lo + hi) / 2
+        if g.rows[middle].0 + 44.0 <= offset + kit.TOOLBAR_HEIGHT { lo = middle + 1 } else { hi = middle }
+    }
+    for i in lo..g.rows.len() {
+        if g.rows[i].0 >= offset + height { break }
+        g.visible.push(g.rows[i].1.clone())
+    }
+}
+
+fn State.ask_git(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.workspaces.Filing } {
+    if !s.details.contains(.Branch) && !s.details.contains(.PullRequest) { return .None }
+    for key in s.git.visible {
+        if s.git.requests.contains(key) { continue }
+        let w = known.workspace(key) ?? continue
+        if w.repository.is_none() || !(known.machine(w.machine) is .Some(m) && m.reach is .Online) { continue }
+        let id = client.workspaces.Filing.ask(w.machine, .Git(key.clone()))
+        return .Some(.Looking(key.clone(), id))
+    }
+    .None
+}
+
+test "properties omit headings, repeated text and the title, keeping the mark when status is hidden" {
+    let w = client.workspaces.Workspace {
+        title: "Work", project: "Project", handle: "Work", machine: client.workspaces.MachineId { text: "m" }
+        id: client.workspaces.WorkspaceId { text: "w" }
+        git: client.workspaces.Decoration {
+            branch: "Project", pull: .Some(client.workspaces.Pull { number: 31, title: "Release" })
+        }
+        tabs: [client.workspaces.Tab {
+            title: "Work", id: client.workspaces.TabId { text: "t" }
+            content: .Chat { id: client.workspaces.ChatId { text: "c" }, attention: .Question }
+        }]
+    }
+    let s = State.new()
+    let known = client.workspaces.Snapshot {}
+    let row = s.workspace_row(w, known, .Machine, .None)
+    assert row.detail == "#31" && row.subtitle == "Needs Input · Project"
+    s.details = [.Project]
+    let compact = s.workspace_row(w, known, .Project, .None)
+    assert compact.detail.is_empty() && compact.subtitle.is_empty() && compact.symbol == row.symbol
+    s.details.push(.Branch)
+    assert s.workspace_row(w, known, .Machine, .None).subtitle == "Project"
+}
+
+test "only visible workspace rows are asked about Git" {
+    let g = Git {}
+    for i in 0..1000 {
+        let y = kit.TOOLBAR_HEIGHT + i.to_f32() * 44.0
+        g.rows.push((y, client.workspaces.WorkspaceId { text: "$i" }))
+    }
+    g.view(4400.0, kit.TOOLBAR_HEIGHT + 88.0)
+    assert g.visible.len() == 2 && g.visible[0].text == "100" && g.visible[1].text == "101"
+}
+
+pub fn State.tooltips(s: State, now: u64) -> Vec<(ui.Id, str)> { s.list.tooltips(now) }
