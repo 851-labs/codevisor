@@ -32,7 +32,7 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-settings)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test.
 - [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac-2)
-- [ ] (M) Add the same short audio formats on Windows as on Mac. Windows currently accepts only 16-bit PCM WAV.
+- [ ] (M) Import and preview short WAV, MP3, M4A, AIFF and CAF sounds on Windows. (waits for client-windows)
 - [ ] (M) Start with no custom sounds, add two with the same name and remove one without losing the other. Check saved CAF files and Mac notification copies after relaunch and removal.
 - [ ] (S) See a useful error for empty, unreadable or over-five-second audio, or a failed save or removal. Keep my previous choice when an operation fails.
 - [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)
