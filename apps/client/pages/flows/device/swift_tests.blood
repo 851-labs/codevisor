@@ -1,0 +1,42 @@
+namespace client.pages
+
+test "Swift's UUID dictionary restores the selected split, group identities and proportions once" {
+    let source = api.Json { text: std.text.join([
+        r#"{"layouts":["OTHER",{},"SPACE",{"serverId":"local","selectedTabId":"TAB","#,
+        r#""tabs":[{"id":"TAB","activeLeafId":"RIGHT","#,
+        r#""root":{"split":{"orientation":"horizontal","#,
+        r#""children":[{"fraction":0.25,"#,
+        r#""node":{"group":{"id":"LEFT","state":{"#,
+        r#""panes":[{"id":"A","kind":"terminal"}]}}}},"#,
+        r#"{"fraction":0.75,"#,
+        r#""node":{"group":{"id":"RIGHT","state":{"#,
+        r#""panes":[{"id":"B","kind":"simulator"}]}}}}]}}}]}]}"#
+    ], "") }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [
+            client.workspaces.Tab { id: client.workspaces.TabId { text: "a" }, title: "Terminal", content: .Terminal }
+            client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "b" }, title: "Device", content: .Simulator { udid: .Some("current") }
+            }
+        ]
+    }
+    let s = State.load(w, .None, .Some(source.clone()))
+    let snap = s.layout_snapshot()
+    assert snap.tab_id == "tab" && snap.tabs.len() == 1
+    assert snap.tabs[0].active_leaf_id == "right" && snap.pane_id == "b"
+    assert snap.tabs[0].splits[0].fractions == [0.25, 0.75]
+    assert s.tabs[0].leaves[1].descriptor == w.tabs[1].content
+    let current = State.new(w).save() ?? return assert false
+    assert State.load(w, .Some(current), .Some(source.clone())).tabs.len() == 2
+    let bad = api.Json { text: r#"{"layouts":["SPACE"]}"# }
+    assert State.load(w, .None, .Some(bad)).tabs.len() == 2
+    let _ = w.tabs.remove(1) catch { std.NotFound => return assert false }
+    let missing = State.load(w, .None, .Some(source.clone()))
+    assert missing.tabs.len() == 1 && missing.tabs[0].leaves.len() == 1
+    assert missing.layout_snapshot().pane_id == "a" && missing.next_write is .Idle
+    w.machine.text = "other"
+    let other = State.load(w, .None, .Some(source))
+    assert other.selected_id() == "a"
+}
