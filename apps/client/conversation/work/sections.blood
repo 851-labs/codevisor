@@ -5,7 +5,7 @@ fn split_at_plan(t: client.chats.Turn) -> Option<u64> {
     if !(t.details is .Here) { return .None }
     match t.progress {
         .Running(_) | .Ended { .. } => {}
-        .Stopped | .Declined(_) | .NotInstalled(_) | .Failed { .. } | .Retryable(_) => return .None
+        .Stopped | .Declined(_) | .NotInstalled(_) | .Failed { .. } | .Retryable(_) | .Account(_, _) => return .None
     }
     let .Some(plan) = t.proposal else { return .None }
     let end = split_end(t)

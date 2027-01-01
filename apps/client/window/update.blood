@@ -346,6 +346,15 @@ priv fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.
 }
 priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
     match move out {
+        .Some(.AccountSettings(chat, issue)) => {
+            let space = s.known.workspace(s.pages[i].id()) ?? return
+            let link = match agent_of(space, chat) {
+                .Some(id) if issue is .SignIn => client.settings.pages.sign_in_row(id)
+                .Some(id) => client.settings.places.Link { place: .Harness(id) }
+                .None => client.settings.places.Link { place: .Harnesses }
+            }
+            s.open_settings(.Some(move link), mut cmds)
+        }
         .Some(.Preview(files, at, me)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
             s.preview_files(space.machine.text, files, at, me, mut cmds)

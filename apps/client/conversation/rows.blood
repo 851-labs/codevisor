@@ -62,7 +62,9 @@ fn rows_of(
                 let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
                     && install is .Available { .. } | .Failed { .. } | .Installing(_) | .Installed(_)
                 let offers = retry is .Some((id, _)) && id == row_id(t.id, "end")
-                for row in move turn_rows(t, bodies, tiles, active, offers) { out.push(.Changed(move row)) }
+                for row in move turn_rows(t, bodies, tiles, active, offers, people.access) {
+                    out.push(.Changed(move row))
+                }
             }
         }
     }
@@ -126,14 +128,14 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         out.push(.Unchanged(id))
     }
     if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
-    if t.progress is .Stopped | .Failed { .. } | .Retryable(_) | .Declined(_) | .NotInstalled(_) {
+    if t.progress is .Stopped | .Failed { .. } | .Retryable(_) | .Account(_, _) | .Declined(_) | .NotInstalled(_) {
         out.push(.Unchanged(row_id(t.id, "end")))
     }
 }
 
 /// A stopped or failed turn has no completed-work header. Reveal its saved steps in place.
 priv fn has_saved_work(t: client.chats.Turn) -> bool {
-    !(t.details is .Here) && t.progress is .Stopped | .Failed { .. } | .Retryable(_)
+    !(t.details is .Here) && t.progress is .Stopped | .Failed { .. } | .Retryable(_) | .Account(_, _)
 }
 
 priv fn shows_work(t: client.chats.Turn, seconds: u64) -> bool {
@@ -154,7 +156,7 @@ priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
 priv fn turn_rows(
     t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], has_installer: bool = false
-    offers_retry: bool = false
+    offers_retry: bool = false, access: Access = .Interactive
 ) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
@@ -233,8 +235,22 @@ priv fn turn_rows(
             } else { detail.clone() }
             accept_title: ""
         }).with_id(row_id(t.id, "end")))
+        .Account(issue, reason) => {
+            let title = match issue {
+                .SignIn => "Sign in to continue"
+                .UsageLimit => "Usage limit reached"
+                .Forbidden | .ForbiddenWithRetry => "The agent refused the request"
+            }
+            let action = if issue is .SignIn { "Sign In" } else { "Switch Account" }
+            out.push(transcript.Row.card(transcript.Card {
+                style: if issue is .SignIn { .SignIn } else { .Failure(.Account) }, title
+                symbol: if issue is .UsageLimit { .None } else { client.icons.Icon.Warning.symbol() }
+                detail: reason.clone(), accept_title: if access is .Interactive { action } else { "" }
+                decline_title: if offers_retry { "Retry" } else { "" }
+            }).with_id(row_id(t.id, "end")))
+        }
         .Failed { reason } | .Retryable(reason) => out.push(transcript.Row.card(transcript.Card {
-            style: .Failure, symbol: client.icons.Icon.Warning.symbol(), title: "Agent stopped with an error"
+            style: .Failure(.Retry), symbol: client.icons.Icon.Warning.symbol(), title: "Agent stopped with an error"
             detail: reason.clone(), accept_title: if offers_retry { "Retry" } else { "" }
         }).with_id(row_id(t.id, "end")))
         .Running(_) | .Ended { .. } => {}

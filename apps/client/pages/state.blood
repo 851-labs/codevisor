@@ -41,6 +41,7 @@ pub enum Msg {
     Preview(Vec<client.chats.Attachment>, i64, ui.Id)
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn
+    AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
 }
 
 /// What is in one pane.

@@ -152,7 +152,7 @@ test "the image tool keeps the attachment out of the text preview" {
 /// A cancelled run may never send the final tool updates. A later actual result still takes precedence.
 fn cancel_unfinished(mut turn: client.chats.Turn) {
     match turn.progress {
-        .Stopped | .Failed { .. } | .Retryable(_) => {}
+        .Stopped | .Failed { .. } | .Retryable(_) | .Account(_, _) => {}
         .Running(_) | .Ended { .. } | .NotInstalled(_) | .Declined(_) => return
     }
     for i in 0..turn.parts.len() {

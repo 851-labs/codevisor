@@ -6,7 +6,7 @@ Tried with a real server and an agent that only pretends. Starting a new chat is
 
 - [ ] (S) Hold a whole conversation with the real Codex and the real Claude Code, with a tool, a stop and a message in the middle of an answer.
 - [ ] (M) See that a message sent in the middle of the work waits for a tool, and send it now or delete it from its menu.
-- [ ] (M) See why an answer ended, with the button that helps: Sign In, Switch Account or Restart.
+- [ ] (M) Restart the agent from a failed answer when it needs a fresh start.
 - [ ] (M) Send the message of an interrupted answer again, with its files.
 - [ ] (M) Read when my usage limit resets and that the chat goes on by itself then, or choose Don’t Resume.
 - [ ] (M) Hear that an answer takes longer than expected, after the app has asked the machine whether the agent still works.

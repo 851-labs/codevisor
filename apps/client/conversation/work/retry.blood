@@ -1,13 +1,17 @@
 /// Retry is a fresh send of the original message. A refused outgoing message has its own recovery.
 namespace client.conversation
 
+priv fn offers_retry(progress: client.chats.Progress) -> bool {
+    progress is .Retryable(_) | .Account(.ForbiddenWithRetry, _)
+}
+
 fn retry_prompt(c: client.chats.Chat, access: Access) -> Option<(transcript.RowId, u64)> {
     let n = c.items.len()
     if access is .ReadOnly || n < 2 || !c.waiting.is_empty() || c.request is .Some(_) || c.gate is .Some(_) {
         return .None
     }
     let .Turn(turn) = c.items[n - 1] else { return .None }
-    if !(turn.progress is .Retryable(_)) { return .None }
+    if !offers_retry(turn.progress) { return .None }
     let id = row_id(turn.id, "end")
     let fallback: Option<u64> = .None
     let i = n - 1
@@ -38,5 +42,7 @@ fn State.retry_answer(mut s: State, row: transcript.RowId) {
 /// Only the last failure can gain or lose its button when a neighbour or the queue changes.
 fn mark_failure(c: client.chats.Chat, mut ids: Set<str>) {
     let n = c.items.len()
-    if n > 0 && c.items[n - 1] is .Turn(t) && t.progress is .Retryable(_) { let _ = ids.insert(t.id.clone()) }
+    if n > 0 && c.items[n - 1] is .Turn(t) && offers_retry(t.progress) {
+        let _ = ids.insert(t.id.clone())
+    }
 }

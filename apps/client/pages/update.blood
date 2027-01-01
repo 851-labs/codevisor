@@ -159,6 +159,7 @@ priv fn State.on_content(
             s.tabs[i].lifetime = .Permanent
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
+        .Some(.AccountSettings(chat, issue)) => return .Some(.AccountSettings(move chat, issue))
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.NewTab) => {
             s.open_tab()

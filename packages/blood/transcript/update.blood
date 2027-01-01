@@ -138,6 +138,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.speaking = .Nothing
             return .Some(.StopSpeaking)
         }
+        .AccountSettings(row) => return .Some(.AccountSettings(row))
         .RetryAnswer(row) => return .Some(.RetryAnswer(row))
         .Accept => return .Some(.Accept)
         .Decline => return .Some(.Decline)
