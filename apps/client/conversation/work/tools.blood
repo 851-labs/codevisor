@@ -2,11 +2,7 @@
 namespace client.conversation
 
 fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transcript.WorkStep {
-    let icon: client.icons.Icon = match step.kind {
-        .Command => .Terminal, .Read | .ReadFile(_) => .File, .Write => .Markup
-        .Move => .Changes, .Delete => .Remove, .Search | .WebSearch => .Search, .Fetch => .Browser
-        .Agent => .Chat, .ImageGeneration => .Image, .Other(_) => .Working
-    }
+    let icon: client.icons.Icon = if step.child_chat is .Some(_) { .Chat } else { tool_icon(step.kind) }
     let file = if step.kind is .ReadFile(path) && step.stage is .Done { .. } {
         let assets = kit.markdown.Assets { workspace_files: true }
         if assets.link_target(path) is .Some(.File(name)) { name } else { "" }
@@ -43,8 +39,11 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     for child in step.children { children.push(tool_step(turn, child, bodies)) }
     let output_style: transcript.OutputStyle = if step.kind is .Command { .Terminal(summary.len().to_u32()) }
         else if !file.is_empty() { .Source } else { .Plain }
+    let subagent: Option<transcript.SubagentLink> = if step.child_chat is .Some(chat) {
+        .Some(transcript.SubagentLink { id: chat.clone(), title: child_title(step, title) })
+    } else { .None }
     transcript.WorkStep {
-        id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
+        subagent, id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
         output_style
         patch: step.patch.clone(), children: move children
     }
@@ -84,4 +83,22 @@ priv fn tool_text(step: client.chats.Step, summary: str, output: str, status: st
     }
     detail.push(status)
     move detail
+}
+
+
+priv fn tool_icon(kind: client.chats.StepKind) -> client.icons.Icon {
+    match kind {
+        .Command => .Terminal, .Read | .ReadFile(_) => .File, .Write => .Markup
+        .Move => .Changes, .Delete => .Remove, .Search | .WebSearch => .Search, .Fetch => .Browser
+        .Agent => .Chat, .ImageGeneration => .Image, .Other(_) => .Working
+    }
+}
+
+priv fn child_title(step: client.chats.Step, fallback: str) -> str {
+    let c = std.json.Cursor.new(step.summary)
+    for field in ["description", "prompt"] {
+        let task = c.str_or(field, "") ?? ""
+        if !task.trim().is_empty() { return task[..task.find("\n") ?? task.len()].clone() }
+    }
+    fallback.clone()
 }

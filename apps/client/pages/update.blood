@@ -196,7 +196,11 @@ priv fn State.on_content(
         }
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.OpenFile(path)) => {
-            s.open_file(path, false)
+            if kit.markdown.source_lines(path) is .Some(lines) {
+                s.open_file(path[..lines.path_end].clone(), false)
+                let index = s.tabs[s.selected].focused_leaf()
+                s.tabs[s.selected].leaves[index].content.show_lines(lines)
+            } else { s.open_file(path, false) }
             s.enter(mut cmds)
         }
         .None => if before == edited { return .None }

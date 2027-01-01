@@ -1,0 +1,42 @@
+/// A one-based line or inclusive range in a workspace link.
+namespace kit.markdown
+
+@derive(Copy, Eq) pub struct SourceLines { pub path_end: u64, pub first: u64, pub last: u64 }
+
+pub fn source_lines(path: str) -> Option<SourceLines> {
+    let end = std.bytes.rfind_byte(path, '#') ?? std.bytes.rfind_byte(path, ':') ?? return .None
+    if end == 0 { return .None }
+    let file = path[..end]
+    // A numeric suffix must never turn a URI scheme into a file.
+    if file.contains(":") || file.contains("#") { return .None }
+    if path.byte(end) == ':' && !file.contains("/") && !file.contains(".") { return .None }
+    let start = end + 1
+    if path.byte(end) == '#' {
+        if start >= path.len() || path.byte(start) != 'L' { return .None }
+        start += 1
+    }
+    let stop = start
+    while stop < path.len() && path.byte(stop) >= '0' && path.byte(stop) <= '9' { stop += 1 }
+    let first = std.text.parse_u64(path[start..stop]) ?? return .None
+    if first == 0 { return .None }
+    let last = first
+    if stop < path.len() {
+        if path.byte(stop) != '-' { return .None }
+        stop += 1
+        if stop < path.len() && path.byte(stop) == 'L' { stop += 1 }
+        last = std.text.parse_u64(path[stop..]) ?? return .None
+        if last < first { return .None }
+    }
+    .Some(SourceLines { path_end: end, first, last })
+}
+
+test "workspace links accept numeric source lines without admitting schemes or parent paths" {
+    let a = Assets { workspace_files: true }
+    assert a.link_target("./src/a%20b.ts:23") == .Some(Target.File("src/a b.ts:23"))
+    assert source_lines("src/a b.ts:23") == .Some(SourceLines { path_end: 10, first: 23, last: 23 })
+    assert source_lines("a.ts#L3-L9") == .Some(SourceLines { path_end: 4, first: 3, last: 9 })
+    assert source_lines("a.ts:4-6") == .Some(SourceLines { path_end: 4, first: 4, last: 6 })
+    for name in ["a.ts:0", "a.ts:3-1", "a.ts:3a", "data:1", "src/..:3", "src/.:4", "src/:5", "js:main.ts:5"] {
+        assert a.link_target(name) is .None
+    }
+}
