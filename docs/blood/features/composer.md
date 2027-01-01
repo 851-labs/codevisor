@@ -10,6 +10,8 @@
 
 ## Keyboard
 
+The model button opens a searchable menu anchored to the button. Return, Up and Down open it from the keyboard. Escape leaves the draft and its selection intact. Manage Harnesses opens Settings. The button’s context menu keeps the account, refresh and extra parameters available.
+
 Return accepts a suggestion or submits, ⌘Return queues during work, ⇧Return or ⌥Return inserts a line break. Marked text gets confirmation first. Arrows move suggestions, Esc dismisses or backs out of goal/queue edit. Tab accepts a highlighted suggestion, otherwise advances focus. ⇧Tab holds an active selection or moves focus back. At the first or last line use ↑/↓ to recall prompts. Start only with an empty, attachment-free composer outside goal editing. Skip events, external text resources, blanks and adjacent duplicates. Return to empty past the newest prompt. ⌘L adds selected text from supported surfaces.
 
 The server may supply a text resource alongside even a short prompt. Up and Down include it when the text field’s full UTF-16 byte count matches the inline text. Swift skips all such entries, which can leave the history empty after reopening a chat. Partial and unknown previews stay out of history.
