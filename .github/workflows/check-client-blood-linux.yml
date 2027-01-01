@@ -69,7 +69,7 @@ jobs:
       - run: sh packages/blood/scripts/ci.sh run "$PART"
         env:
           PART: ${{ matrix.part }}
-      - if: failure() && matrix.part == 'linux'
+      - if: (success() || failure()) && matrix.part == 'linux'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: client-pictures-linux

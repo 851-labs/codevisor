@@ -249,6 +249,10 @@ fn PictureCheck.compare(mut a: PictureCheck, name: str, new: dev_tools.png.Image
     dev_tools.tools.print("CHANGED  $id: $what, see $both\n")
 }
 
+/// CI goes on when pictures only differ, and stops when one couldn't be drawn.
+pub const FAILED_STATUS: u8 = 1
+pub const DIFFERENT_STATUS: u8 = 3
+
 /// Prints what is left to say, `known` being the pages that there are. Gives the exit code of the app.
 pub fn PictureCheck.finish(mut a: PictureCheck, known: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if !a.new_names.is_empty() {
@@ -267,8 +271,9 @@ pub fn PictureCheck.finish(mut a: PictureCheck, known: Vec<str>) -> u8 needs { s
     dev_tools.tools.print(
         "${a.app}: ${a.unchanged_count} the same, ${a.changed_count} changed, ${a.new_names.len()} new\n"
     )
-    let bad = a.failure_count + a.removed_count + if a.should_approve { 0 } else { a.changed_count }
-    if bad == 0 { 0 } else { 1 }
+    if a.failure_count > 0 { return FAILED_STATUS }
+    let different = a.removed_count + if a.should_approve { 0 } else { a.changed_count }
+    if different == 0 { 0 } else { DIFFERENT_STATUS }
 }
 /// The names of the approved pictures.
 priv fn PictureCheck.approved(mut a: PictureCheck) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio } {
