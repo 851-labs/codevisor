@@ -133,7 +133,10 @@ jobs:
         run: |
           if [ -d build/drawn/client ]; then
             find build/drawn/client -name '*.diff.png' -delete
-            cp build/drawn/client/*.png apps/client/pictures/linux/
+            find build/drawn/client -name '*.png' -exec cp {} apps/client/pictures/linux/ \;
+            for gone in build/drawn/client/*.gone; do
+              rm -f "apps/client/pictures/linux/$(basename "$gone" .gone).png"
+            done
           fi
       - name: Install the package, open the window and compare the pictures
         run: |

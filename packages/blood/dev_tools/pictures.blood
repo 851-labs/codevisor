@@ -193,6 +193,14 @@ priv fn PictureCheck.discard(mut a: PictureCheck, path: str) needs { std.sys.Fs,
     let gone = try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } }
     if gone is .Err(_) { a.report_failure(path, "removed") }
 }
+/// Leaves an empty file, which tells `renew-pictures.sh` that nothing draws this picture any more.
+priv fn PictureCheck.name_gone(mut a: PictureCheck, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let made = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write(path, [])?
+    }
+    if made is .Err(_) { a.report_failure(path, "written") }
+}
 /// Without this the run would pass, and nobody would look.
 priv fn PictureCheck.report_failure(mut a: PictureCheck, path: str, what: str) needs { std.sys.Stdio } {
     a.failure_count += 1
@@ -222,6 +230,7 @@ fn PictureCheck.compare(mut a: PictureCheck, name: str, new: dev_tools.png.Image
     let both = "$OUTPUT_FOLDER/$id.diff.png"
     a.discard(out)
     a.discard(both)
+    a.discard("$OUTPUT_FOLDER/$id.gone")
     let is_there = std.sys.Fs.exists(approved) ?? {
         a.report_failure(approved, "read")
         return
@@ -264,7 +273,10 @@ pub fn PictureCheck.finish(mut a: PictureCheck, known: Vec<str>) -> u8 needs { s
         for name in a.approved() {
             let page = name[0..std.text.rfind(name, "-") catch { std.NotFound {} => name.len }]
             if known.contains(page) { continue }
-            if a.should_approve { a.discard("${a.approved_folder()}/$name.png") } else { a.removed_count += 1 }
+            if a.should_approve { a.discard("${a.approved_folder()}/$name.png") } else {
+                a.removed_count += 1
+                a.name_gone("$OUTPUT_FOLDER/${a.app}/$name.gone")
+            }
             dev_tools.tools.print("${if a.should_approve { "removed " } else { "GONE    " }} ${a.app}/$name\n")
         }
     }

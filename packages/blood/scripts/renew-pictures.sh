@@ -34,12 +34,20 @@ for system in "$@"; do
     git merge-base --is-ancestor "$commit" HEAD || { echo "Update from main before renewing $system" >&2; exit 1; }
     count=0
     for picture in "$drawn/$system"/client/*.png; do
+        [ -f "$picture" ] || continue
         target=$approved/${picture##*/}
         if git diff --quiet "$commit" HEAD -- "$target"; then
             cp "$picture" "$target"
             count=$((count + 1))
         else
             echo "Keeping newer $target"
+        fi
+    done
+    for gone in "$drawn/$system"/client/*.gone; do
+        target=$approved/$(basename "$gone" .gone).png
+        if [ -f "$target" ] && git diff --quiet "$commit" HEAD -- "$target"; then
+            rm "$target"
+            echo "Removed $target, which nothing draws any more"
         fi
     done
     echo "$system: $count pictures from check $run"
