@@ -11,6 +11,8 @@ namespace client.settings.asked
     pub need: Need = .Required
     /// What counts until the person says something else.
     pub start: str = ""
+    /// It is asked for only while the field with this key has this answer.
+    pub only_with: Option<(str, str)> = .None
 }
 @derive(Eq) pub enum Kind {
     Text
@@ -42,9 +44,20 @@ pub fn Answers.value(a: Answers, field: Field) -> str {
     for (key, text) in a.all { if key == field.key { return text.clone() } }
     field.start.clone()
 }
+/// Those that are asked for, as the answers are now.
+pub fn Answers.shown(a: Answers, fields: Vec<Field>) -> Vec<Field> {
+    let out: Vec<Field> = []
+    for f in fields {
+        let is_shown = match f.only_with {
+            .None => true, .Some((key, text)) => fields.any({ other => other.key == key && a.value(other) == text })
+        }
+        if is_shown { out.push(f.clone()) }
+    }
+    out
+}
 /// What goes to the service: each field that has something, also when it wasn't touched.
 pub fn Answers.given(a: Answers, fields: Vec<Field>) -> Vec<(str, str)> {
-    [(f.key.clone(), a.value(f)) for f in fields if !a.value(f).is_empty()]
+    [(f.key.clone(), a.value(f)) for f in a.shown(fields) if !a.value(f).is_empty()]
 }
 /// What is wrong with the answer to a field, or nothing.
 priv fn Answers.problem(a: Answers, field: Field) -> str {
@@ -61,7 +74,7 @@ priv fn Answers.problem(a: Answers, field: Field) -> str {
 }
 /// Whether the person can go on. If not, the rows say from now on what is missing.
 pub fn Answers.check(mut a: Answers, fields: Vec<Field>) -> bool {
-    a.is_checked = fields.any({ f => !a.problem(f).is_empty() })
+    a.is_checked = a.shown(fields).any({ f => !a.problem(f).is_empty() })
     !a.is_checked
 }
 
@@ -69,7 +82,7 @@ pub fn Answers.check(mut a: Answers, fields: Vec<Field>) -> bool {
 pub fn Answers.rows<M: std.Clone + std.Storable>(
     a: Answers, fields: Vec<Field>, msg: str -> M
 ) -> Vec<client.settings.rows.Row<M>> {
-    [a.row(f, msg(f.key)) for f in fields]
+    [a.row(f, msg(f.key)) for f in a.shown(fields)]
 }
 pub fn answer(given: client.settings.rows.Given) -> str {
     if given is .Switch(is_on) { if is_on { "true" } else { "false" } } else { given.text() }
@@ -108,6 +121,11 @@ test "what is missing is said once the person goes on, and a saved key can stay"
     a.set("disk", "200")
     assert !a.check(fields) && a.rows(fields, { key => key.clone() })[2].state is .Failed { reason, .. }
         && reason == "Between 10 and 100 GB"
+    a.set("disk", "40")
+    let more = Field { key: "gpu", title: "GPU", only_with: .Some(("disk", "50")) }
+    assert a.shown([fields[2].clone(), more.clone()]).len() == 1
+    a.set("disk", "50")
+    assert a.shown([fields[2].clone(), more]).len() == 2
     a.set("disk", "40")
     assert a.check(fields) && a.given(fields) == [("name", "Mine"), ("disk", "40")]
 }

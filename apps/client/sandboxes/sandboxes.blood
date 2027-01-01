@@ -1,0 +1,70 @@
+/// A provider runs sandboxes, such as a cloud or a Mac of yours, and a size says how large one of them is. The servers
+/// call a size a profile.
+namespace client.sandboxes
+
+@derive(Eq) pub struct Setup {
+    pub consent: Consent = .Given
+    /// Who can run sandboxes at all.
+    pub vendors: Vec<Vendor> = []
+    pub providers: Vec<Provider> = []
+    pub sizes: Vec<Size> = []
+    /// Chats in sandboxes that couldn't be saved, by name, and why.
+    pub lost_backups: Vec<(str, str)> = []
+}
+/// The keys of a provider are kept in the account, which a person has to agree to. The version is the one of the text.
+@derive(Copy, Eq) pub enum Consent { Given, Missing { version: u64 } }
+@derive(Eq) pub struct Vendor {
+    pub id: str
+    pub name: str
+    pub about: str = ""
+    pub fields: Vec<client.settings.asked.Field> = []
+    pub size_fields: Vec<client.settings.asked.Field> = []
+}
+@derive(Eq) pub struct Provider {
+    pub id: str, pub vendor: str, pub name: str
+    pub values: Vec<(str, str)> = []
+    /// The keys of the secrets that are saved.
+    pub secrets: Vec<str> = []
+    /// The names of the workspaces that run there now.
+    pub running: Vec<str> = []
+}
+@derive(Eq) pub struct Size {
+    pub id: str, pub name: str, pub provider: str
+    pub values: Vec<(str, str)> = []
+    /// Why no chat can start with it now, or empty.
+    pub blocked: str = ""
+}
+
+@derive(Eq) pub enum Deed {
+    Agree { version: u64 }
+    /// Without an id it is a new one.
+    SaveProvider { id: Option<str>, vendor: str, name: str, values: Vec<(str, str)> }
+    SaveSize { id: Option<str>, provider: str, name: str, values: Vec<(str, str)> }
+    /// With its sizes, and what runs there ends.
+    DeleteProvider(str)
+    DeleteSize(str)
+}
+pub service SandboxService {
+    fn read() -> core.RequestId
+    fn act(deed: Deed) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Read(core.RequestId, Result<Setup, api.Failure>)
+    Done(core.RequestId, Result<(), api.Failure>)
+    Changed
+}
+
+pub fn Setup.vendor(s: Setup, id: str) -> Option<view Vendor> {
+    for one in s.vendors { if one.id == id { return .Some(one) } }
+    .None
+}
+pub fn Setup.provider(s: Setup, id: str) -> Option<view Provider> {
+    for one in s.providers { if one.id == id { return .Some(one) } }
+    .None
+}
+pub fn Setup.size(s: Setup, id: str) -> Option<view Size> {
+    for one in s.sizes { if one.id == id { return .Some(one) } }
+    .None
+}
+pub fn Setup.sizes_of(s: Setup, provider: str) -> Vec<Size> { [one.clone() for one in s.sizes if one.provider == provider] }

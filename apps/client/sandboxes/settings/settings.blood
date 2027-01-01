@@ -1,0 +1,171 @@
+/// First a provider, then a size. A person chooses the size in a new chat, so that is what the list has.
+namespace client.sandboxes.settings
+
+@derive(Eq) pub enum Msg {
+    Act(client.sandboxes.Act)
+    /// What was typed or chosen comes with these.
+    SetName, Answer(str)
+    AskDeleteProvider { id: str, name: str, running: Vec<str> }, AskDeleteSize { id: str, name: str }
+    Show(Page)
+}
+@derive(Eq) pub enum Page { List, Vendors, Form(client.sandboxes.Subject) }
+@derive(Eq) pub enum Out { Act(client.sandboxes.Act), Show(Page) }
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let act: client.sandboxes.Act = match move m {
+        .Act(act) => move act, .Show(page) => return .Some(.Show(page)), .SetName => .SetName(given.text())
+        .Answer(key) => .Answer { key, text: client.settings.asked.answer(given) }
+        .AskDeleteProvider { id, name, running } => {
+            let text = if running.is_empty() { "Its sizes go away with it. Nothing runs there now." } else {
+                "Its sizes go away with it, and these workspaces end: ${std.text.join(running, ", ")}."
+            }
+            let alert = ui.Alert.new<Msg>("Delete $name?", text)
+            alert.button("Delete", .Destructive, .Act(.Begin(.DeleteProvider(id))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            return .None
+        }
+        .AskDeleteSize { id, name } => {
+            let alert = ui.Alert.new<Msg>("Delete $name?", "New chats can’t use it any more. Sandboxes that run go on.")
+            alert.button("Delete", .Destructive, .Act(.Begin(.DeleteSize(id))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            return .None
+        }
+    }
+    .Some(.Act(act))
+}
+
+/// What a page shows instead of itself while nothing is known, or while the person hasn't agreed yet.
+priv fn waiting(s: client.sandboxes.Sandboxes) -> Option<client.settings.rows.Page<Msg>> {
+    let about = client.settings.waiting.About { icon: .Sandbox, things: "sandboxes", without_machines: "" }
+    if client.settings.waiting.for_one(about, s.setup, Msg.Act(.Look)) is .Some(body) {
+        return .Some(client.settings.rows.Page { body })
+    }
+    let setup = s.setup.value()?
+    let .Missing { version } = setup.consent else { return .None }
+    let ask = s.progress({ d => d is .Agree { .. } })
+    let notices: Vec<client.settings.rows.Notice<Msg>> = []
+    if ask is .Failed(why) {
+        notices.push(client.settings.rows.Notice { id: "agree", kind: .Error, title: "This didn’t work", text: why.message() })
+    }
+    .Some(client.settings.rows.Page { notices, body: .Empty(client.settings.rows.EmptyPage {
+        icon: .Sandbox, title: "A machine of its own for each chat"
+        text: "Agents work there and can’t touch anything else. For that, your account keeps the keys of the provider and the sign-ins of your agents, encrypted."
+        button: .Some(client.settings.rows.Button {
+            kind: .Primary, is_enabled: !(ask is .Wanted | .Sent(_))
+            ..client.settings.rows.Button.new("Agree and Turn On", Msg.Act(.Begin(.Agree { version })))
+        })
+    }) })
+}
+pub fn list(s: client.sandboxes.Sandboxes) -> client.settings.rows.Page<Msg> {
+    if waiting(s) is .Some(page) { return page }
+    let setup = s.setup.value() ?? return client.settings.rows.Page { body: .Loading("") }
+    if setup.providers.is_empty() {
+        return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Sandbox, title: "Nobody runs sandboxes for you yet"
+            text: "A provider can be a cloud, or a Mac of yours.", button: .Some(.new("Add a Provider…", Msg.Show(.Vendors)))
+        }) }
+    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    for p in setup.providers {
+        let rows = [
+            client.settings.rows.Row.open(
+                one.id, one.name, if one.blocked.is_empty() { .Quiet } else { .Warning("Can’t start") }
+                Msg.Show(.Form(.Size(one.id.clone())))
+            ).about(one.blocked).found_by("profile size")
+            for one in setup.sizes_of(p.id)
+        ]
+        if rows.is_empty() {
+            rows.push(client.settings.rows.Row.value<Msg>("none ${p.id}", "No size yet", "").about("A chat needs one to start here."))
+        }
+        sections.push(client.settings.rows.Section.new(p.name, move rows).with_buttons([
+            .new("Edit ${p.name}…", Msg.Show(.Form(.Provider(p.id.clone()))))
+            .new("Add a Size…", Msg.Show(.Form(.NewSize { provider: p.id.clone() })))
+        ]))
+    }
+    sections.push(client.settings.rows.Section.new("", [
+        client.settings.rows.Row.open("add", "Add a provider", .Quiet, Msg.Show(.Vendors)).with_icon(.Add)
+    ]).noted("In a new chat you choose one of the sizes, and the sandbox is made for that chat."))
+    let notices = [
+        client.settings.rows.Notice<Msg> {
+            id: "backup $name", kind: .Warning, title: "The chats in $name aren’t backed up", text: why.clone()
+        }
+        for (name, why) in setup.lost_backups
+    ]
+    client.settings.rows.Page { notices, ..client.settings.rows.Page.new(move sections) }
+}
+pub fn vendors(s: client.sandboxes.Sandboxes) -> client.settings.rows.Page<Msg> {
+    if waiting(s) is .Some(page) { return page }
+    let setup = s.setup.value() ?? return client.settings.rows.Page { body: .Loading("") }
+    client.settings.rows.Page.new([client.settings.rows.Section.new("Who Runs the Sandboxes", [
+        client.settings.rows.Row.open(v.id, v.name, .Quiet, Msg.Show(.Form(.NewProvider { vendor: v.id.clone() }))).about(v.about)
+        for v in setup.vendors
+    ])])
+}
+
+/// The page for a provider or a size, new or there already.
+pub fn form(of: client.sandboxes.Subject, s: client.sandboxes.Sandboxes) -> client.settings.rows.Page<Msg> {
+    if waiting(s) is .Some(page) { return page }
+    let setup = s.setup.value() ?? return client.settings.rows.Page { body: .Loading("") }
+    let is_there = match of {
+        .Provider(id) => setup.provider(id) is .Some(_), .Size(id) => setup.size(id) is .Some(_)
+        .NewProvider { vendor } => setup.vendor(vendor) is .Some(_), .NewSize { provider } => setup.provider(provider) is .Some(_)
+    }
+    if !is_there {
+        return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Sandbox, title: "This isn’t there any more", button: .Some(.new("All Sandboxes", Msg.Show(.List)))
+        }) }
+    }
+    let .Some(f) = s.form else { return client.settings.rows.Page { body: .Loading("") } }
+    let fields = s.fields(of)
+    let (ask, is_new) = (s.saving(of), of is .NewProvider { .. } | .NewSize { .. })
+    let name = client.settings.rows.Row.field("name", "Name", f.name, Msg.SetName).in_state(
+        if std.text.trim(f.name).is_empty() && ask is .Rest && !is_new { .Failed { reason: "It needs a name.", again: .None } }
+        else { client.settings.waiting.row_state(ask, if is_new { "It wasn’t added." } else { "This wasn’t saved." }, Msg.Act(.Create)) }
+    )
+    let (plain, advanced): (Vec<client.settings.asked.Field>, Vec<client.settings.asked.Field>) = ([], [])
+    for one in fields { if one.need is .Advanced { advanced.push(one.clone()) } else { plain.push(one.clone()) } }
+    let rows: Vec<client.settings.rows.Row<Msg>> = [move name]
+    rows.append_move(f.answers.rows(plain, { key => Msg.Answer(key.clone()) }))
+    let first = client.settings.rows.Section.new("", move rows)
+    if is_new {
+        first = first.with_buttons([client.settings.rows.Button {
+            kind: .Primary, is_enabled: !(ask is .Wanted | .Sent(_)), ..client.settings.rows.Button.new("Add", Msg.Act(.Create))
+        }])
+    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = [move first]
+    if !advanced.is_empty() {
+        sections.push(
+            client.settings.rows.Section.new("Advanced", f.answers.rows(advanced, { key => Msg.Answer(key.clone()) }))
+                .noted("Most people leave these as they are.")
+        )
+    }
+    if delete_row(of, setup, s) is .Some(row) { sections.push(client.settings.rows.Section.new("", [row])) }
+    client.settings.rows.Page.new(move sections)
+}
+priv fn delete_row(
+    of: client.sandboxes.Subject, setup: client.sandboxes.Setup, s: client.sandboxes.Sandboxes
+) -> Option<client.settings.rows.Row<Msg>> {
+    let (title, about, msg, ask, deed): (str, str, Msg, client.remote.Ask, client.sandboxes.Deed) = match of {
+        .Provider(id) => {
+            let p = setup.provider(id)?
+            (
+                "Delete ${p.name}", "With its sizes.", .AskDeleteProvider { id: id.clone(), name: p.name.clone(), running: p.running.clone() }
+                s.progress({ d => d is .DeleteProvider(other) && other == id }), .DeleteProvider(id.clone())
+            )
+        }
+        .Size(id) => {
+            let p = setup.size(id)?
+            (
+                "Delete ${p.name}", "", .AskDeleteSize { id: id.clone(), name: p.name.clone() }
+                s.progress({ d => d is .DeleteSize(other) && other == id }), .DeleteSize(id.clone())
+            )
+        }
+        .NewProvider { .. } | .NewSize { .. } => return .None
+    }
+    .Some(
+        client.settings.rows.Row.button("delete", title, .destructive("Delete…", move msg)).about(about).found_by("remove")
+            .in_state(client.settings.waiting.row_state(ask, "It is still there.", Msg.Act(.Begin(deed))))
+    )
+}

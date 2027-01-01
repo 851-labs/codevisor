@@ -1,0 +1,219 @@
+/// What is known of the sandboxes, and what the person is filling in.
+namespace client.sandboxes
+
+pub struct Sandboxes {
+    pub setup: client.remote.Load<Setup> = .First(.Rest)
+    pub form: Option<Form> = .None
+    priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
+}
+/// What the page that shows is about, with what was typed there. Something that is there saves by itself, and something
+/// new once the person says so.
+pub struct Form {
+    pub of: Subject
+    pub name: str = ""
+    pub answers: client.settings.asked.Answers = client.settings.asked.no_answers()
+}
+@derive(Eq) pub enum Subject {
+    NewProvider { vendor: str }, Provider(str)
+    NewSize { provider: str }, Size(str)
+}
+@derive(Eq) pub enum Act {
+    Begin(Deed)
+    SetName(str)
+    Answer { key: str, text: str }
+    /// What is new is added now.
+    Create
+    Look
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Question { Read, Deed(Deed) }
+/// What the page is about is gone, or something new is there.
+pub enum Turn { Created, Deleted }
+
+pub fn Sandboxes.new() -> Sandboxes { Sandboxes {} }
+/// The page of this one shows. What was typed for another one is gone.
+pub fn Sandboxes.open(mut s: Sandboxes, of: Subject) {
+    if s.form is .Some(f) && f.of == of { return }
+    let (name, values): (str, Vec<(str, str)>) = ("", [])
+    let .Some(setup) = s.setup.value() else { return }
+    match of {
+        .NewProvider { vendor } => if setup.vendor(vendor) is .Some(v) { name = v.name.clone() }
+        .Provider(id) => if setup.provider(id) is .Some(p) { (name, values) = (p.name.clone(), p.values.clone()) }
+        .Size(id) => if setup.size(id) is .Some(p) { (name, values) = (p.name.clone(), p.values.clone()) }
+        .NewSize { .. } => {}
+    }
+    s.form = .Some(Form { of: of.clone(), name, answers: client.settings.asked.answers_of(values) })
+}
+/// What is asked for on that page. A secret that is saved can stay.
+pub fn Sandboxes.fields(s: Sandboxes, of: Subject) -> Vec<client.settings.asked.Field> {
+    let setup = s.setup.value() ?? return []
+    match of {
+        .NewProvider { vendor } => if setup.vendor(vendor) is .Some(v) { v.fields.clone() } else { [] }
+        .Provider(id) => {
+            let p = setup.provider(id) ?? return []
+            let fields = if setup.vendor(p.vendor) is .Some(v) { v.fields.clone() } else { [] }
+            for f in mut fields {
+                if f.kind is .Secret { .. } { f.kind = .Secret { is_saved: p.secrets.contains(f.key) } }
+            }
+            fields
+        }
+        .NewSize { provider } => setup.size_fields(provider)
+        .Size(id) => if setup.size(id) is .Some(size) { setup.size_fields(size.provider) } else { [] }
+    }
+}
+priv fn Setup.size_fields(s: Setup, provider: str) -> Vec<client.settings.asked.Field> {
+    let p = s.provider(provider) ?? return []
+    if s.vendor(p.vendor) is .Some(v) { v.size_fields.clone() } else { [] }
+}
+pub fn Sandboxes.progress(s: Sandboxes, is_it: Deed -> bool) -> client.remote.Ask { s.deeds.progress(is_it) }
+/// How far saving what the page is about is.
+pub fn Sandboxes.saving(s: Sandboxes, of: Subject) -> client.remote.Ask {
+    s.deeds.progress({ d => match d {
+        .SaveProvider { id: .None, .. } => of is .NewProvider { .. }
+        .SaveProvider { id: .Some(id), .. } => of == .Provider(id.clone())
+        .SaveSize { id: .None, .. } => of is .NewSize { .. }, .SaveSize { id: .Some(id), .. } => of == .Size(id.clone())
+        .Agree { .. } | .DeleteProvider(_) | .DeleteSize(_) => false
+    } })
+}
+
+pub fn Sandboxes.run(mut s: Sandboxes, move act: Act) {
+    match move act {
+        .Begin(deed) => s.deeds.begin(deed)
+        .SetName(name) => {
+            if s.form is .Some(f) { s.form = .Some(Form { of: f.of.clone(), name, answers: f.answers.clone() }) }
+            s.save_what_is_there()
+        }
+        .Answer { key, text } => {
+            if s.form is .Some(f) {
+                let answers = f.answers.clone()
+                answers.set(key, text)
+                s.form = .Some(Form { of: f.of.clone(), name: f.name.clone(), answers })
+            }
+            s.save_what_is_there()
+        }
+        .Create => s.save()
+        .Look => s.setup.want()
+    }
+}
+priv fn Sandboxes.save_what_is_there(mut s: Sandboxes) {
+    if s.form is .Some(f) && (f.of is .Provider(_) | .Size(_)) { s.save() }
+}
+priv fn Sandboxes.save(mut s: Sandboxes) {
+    let .Some(f) = std.mem.take(mut s.form) else { return }
+    let fields = s.fields(f.of)
+    let can_go = f.answers.check(fields) && !std.text.trim(f.name).is_empty()
+    if can_go {
+        let (name, values) = (std.text.trim(f.name).clone(), f.answers.given(fields))
+        let deed: Option<Deed> = match f.of {
+            .NewProvider { vendor } => .Some(.SaveProvider { id: .None, vendor: vendor.clone(), name, values })
+            .NewSize { provider } => .Some(.SaveSize { id: .None, provider: provider.clone(), name, values })
+            .Provider(id) => if s.setup.value() is .Some(setup) && setup.provider(id) is .Some(p) {
+                .Some(.SaveProvider { id: .Some(id.clone()), vendor: p.vendor.clone(), name, values })
+            } else { .None }
+            .Size(id) => if s.setup.value() is .Some(setup) && setup.size(id) is .Some(p) {
+                .Some(.SaveSize { id: .Some(id.clone()), provider: p.provider.clone(), name, values })
+            } else { .None }
+        }
+        if deed is .Some(deed) {
+            s.forget_saves(f.of)
+            s.deeds.begin(deed)
+        }
+    }
+    s.form = .Some(move f)
+}
+/// The newest text is what counts.
+priv fn Sandboxes.forget_saves(mut s: Sandboxes, of: Subject) {
+    s.deeds.drop_where({ d => match d {
+        .SaveProvider { id: .Some(id), .. } => of == .Provider(id.clone())
+        .SaveSize { id: .Some(id), .. } => of == .Size(id.clone())
+        .SaveProvider { id: .None, .. } => of is .NewProvider { .. }, .SaveSize { id: .None, .. } => of is .NewSize { .. }
+        .Agree { .. } | .DeleteProvider(_) | .DeleteSize(_) => false
+    } })
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Sandboxes.take_updates(s: Sandboxes) -> Vec<Update> needs { SandboxService } {
+    let out: Vec<Update> = []
+    if s.setup.is_wanted() { out.push(.Sent(.Read, SandboxService.read())) }
+    for deed in s.deeds.wanted() { out.push(.Sent(.Deed(deed.clone()), SandboxService.act(deed))) }
+    for e in move SandboxService.take_events() { out.push(.Event(move e)) }
+    out
+}
+pub fn Sandboxes.on(mut s: Sandboxes, move u: Update) -> Option<Turn> {
+    match move u {
+        .Sent(.Read, id) => s.setup.sent(id)
+        .Sent(.Deed(deed), id) => s.deeds.sent(deed, id)
+        .Event(.Read(id, answer)) => s.setup.take(id, move answer)
+        .Event(.Done(id, answer)) => if s.deeds.take(id, answer) is .Some(deed) {
+            s.setup.want()
+            s.setup.change { mut all => apply(mut all, deed) }
+            return match deed {
+                .SaveProvider { id: .None, .. } | .SaveSize { id: .None, .. } => .Some(.Created)
+                .DeleteProvider(_) | .DeleteSize(_) => .Some(.Deleted)
+                .Agree { .. } | .SaveProvider { .. } | .SaveSize { .. } => .None
+            }
+        }
+        .Event(.Changed) => s.setup.want()
+    }
+    .None
+}
+/// It counts here at once.
+priv fn apply(mut all: Setup, deed: Deed) {
+    match deed {
+        .Agree { .. } => all.consent = .Given
+        .DeleteProvider(id) => {
+            all.providers.retain { one => one.id != id }
+            all.sizes.retain { one => one.provider != id }
+        }
+        .DeleteSize(id) => all.sizes.retain { one => one.id != id }
+        .SaveProvider { id: .Some(id), name, values, .. } => for one in mut all.providers {
+            if one.id == id { (one.name, one.values) = (name.clone(), values.clone()) }
+        }
+        .SaveSize { id: .Some(id), name, values, .. } => for one in mut all.sizes {
+            if one.id == id { (one.name, one.values) = (name.clone(), values.clone()) }
+        }
+        .SaveProvider { .. } | .SaveSize { .. } => {}
+    }
+}
+
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+priv fn known() -> Setup {
+    let key = client.settings.asked.Field { key: "token", title: "Token", kind: .Secret { is_saved: false } }
+    let cpu = client.settings.asked.Field {
+        key: "cpu", title: "Cores", kind: .Number { least: 1, most: 8, unit: "" }, start: "2"
+    }
+    Setup {
+        vendors: [Vendor { id: "cloud", name: "Cloud", fields: [key], size_fields: [cpu] }]
+        providers: [Provider { id: "p", vendor: "cloud", name: "Cloud", secrets: ["token"] }]
+        sizes: [Size { id: "s", name: "Small", provider: "p", values: [("cpu", "2")] }]
+    }
+}
+test "a size that is there saves by itself, and not while something is wrong" {
+    let s = Sandboxes.new()
+    s.setup = .Known(known(), .Rest)
+    s.open(.Size("s"))
+    s.run(.Answer { key: "cpu", text: "99" })
+    assert s.deeds.wanted().is_empty()
+    s.run(.Answer { key: "cpu", text: "4" })
+    let wanted = s.deeds.wanted()
+    assert wanted == [Deed.SaveSize { id: .Some("s"), provider: "p", name: "Small", values: [("cpu", "4")] }]
+    let _ = s.on(.Sent(.Deed(wanted[0].clone()), id(1)))
+    assert s.on(.Event(.Done(id(1), .Ok(())))) is .None
+    assert s.setup.value() is .Some(all) && all.sizes[0].values == [("cpu", "4")]
+}
+test "a new provider needs its token, and one that is there keeps it" {
+    let s = Sandboxes.new()
+    s.setup = .Known(known(), .Rest)
+    s.open(.NewProvider { vendor: "cloud" })
+    s.run(.Create)
+    assert s.deeds.wanted().is_empty()
+    s.run(.Answer { key: "token", text: "t" })
+    assert s.deeds.wanted().is_empty()
+    s.run(.Create)
+    let wanted = s.deeds.wanted()
+    assert wanted.len() == 1
+    let _ = s.on(.Sent(.Deed(wanted[0].clone()), id(1)))
+    assert s.on(.Event(.Done(id(1), .Ok(())))) is .Some(.Created)
+    s.open(.Provider("p"))
+    s.run(.SetName("My Cloud"))
+    assert s.deeds.wanted().len() == 1
+}
