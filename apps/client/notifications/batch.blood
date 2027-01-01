@@ -1,0 +1,77 @@
+namespace client.notifications
+
+pub struct Decision {
+    pub target: Target, pub effect: Effect, pub title: str, pub bot: Option<api.BotMessagePreview>
+}
+
+/// The connection posts full workspace lists alongside session changes, in either order.
+priv fn archive(
+    known: client.workspaces.Snapshot, updates: Vec<client.workspaces.MachineUpdate>,
+    machine: client.workspaces.MachineId
+) -> view Vec<client.workspaces.Workspace> from { known, updates } {
+    let i = updates.len()
+    while i > 0 {
+        i -= 1
+        if updates[i] is .Workspaces { machine: source, archived, .. } && source == machine { return archived }
+    }
+    known.archived
+}
+
+priv fn archived(list: Vec<client.workspaces.Workspace>, target: Target, item: api.SessionSummary) -> bool {
+    for w in list {
+        if w.machine != target.machine { continue }
+        if item.workspace_id is .Some(id) && w.id.text == id { return true }
+        if w.main_chat is .Some(id) && id == target.chat { return true }
+        if w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.chat }) { return true }
+    }
+    false
+}
+
+priv struct Change { target: Target, update: u64, index: u64, sequence: i64 }
+
+/// A single turn can include a reconnect baseline, a finish, then a question or archive.
+/// Keep the baseline but decide only once for the latest live state of each chat.
+pub fn Coordinator.batch(
+    mut c: Coordinator, known: client.workspaces.Snapshot, updates: Vec<client.workspaces.MachineUpdate>
+) -> Vec<Decision> {
+    let pending: Vec<Change> = []
+    let slots = Map.new<Target, u64>()
+    for i in 0..updates.len() {
+        let .Sessions { machine, origin, sessions } = updates[i] else { continue }
+        for j in 0..sessions.len() {
+            let item = sessions[j]
+            let chat = client.workspaces.ChatId { text: std.text.lower(item.id) }
+            let target = Target { machine: machine.clone(), chat }
+            let sequence = item.latest_attention_sequence ?? 0
+            if slots.lookup(target) is .Some(at) {
+                if sequence < pending[at].sequence { continue }
+                let old = updates[pending[at].update]
+                if origin == .Live && old is .Sessions { origin: before, sessions: prior, .. } {
+                    let previous = Attention.of(prior[pending[at].index])
+                    // A read receipt can arrive in the same turn as the next completion.
+                    if before == .Baseline || (previous.quiet() && !Attention.of(item).quiet()) {
+                        let _ = c.change(target, .Snapshot, previous, .Everyone)
+                    }
+                }
+                pending[at] = Change { target, update: i, index: j, sequence }
+            } else {
+                let _ = slots.insert(target.clone(), pending.len())
+                pending.push(Change { target, update: i, index: j, sequence })
+            }
+        }
+    }
+    let out: Vec<Decision> = []
+    for p in pending {
+        let .Sessions { machine, origin, sessions } = updates[p.update] else { continue }
+        let item = sessions[p.index]
+        let hidden = origin == .Live && archived(archive(known, updates, machine), p.target, item)
+        let audience = Audience.of(item, hidden)
+        let source: Origin = if origin == .Live { .Live } else { .Snapshot }
+        let effect = c.change(p.target, source, Attention.of(item), audience)
+        if effect is .None { continue }
+        out.push(Decision {
+            target: p.target.clone(), effect, title: item.title.clone(), bot: item.latest_bot_message.clone()
+        })
+    }
+    out
+}

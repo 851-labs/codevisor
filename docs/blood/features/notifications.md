@@ -17,7 +17,7 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 ## Left
 
-- [ ] (M) Hear one alert when a chat finishes, even if it finishes again before I read it. Check another finish after I read it.
+- [ ] (M) Hear one alert for two finishes before I read a remote chat. Hear the next finish after I read it.
 - [ ] (M) Hear that a chat needs my answer or hit an error instead of hearing a completion too. Check live changes from both local and remote agents.
 - [ ] (M) Reconnect or reopen Codevisor without hearing old completions, questions or errors, including the first time I see a chat.
 - [ ] (M) Keep my focused chat silent and read through what I can see, even when I switch windows quickly. Keep Mark Unread until I leave or something new happens.
@@ -27,13 +27,18 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) Get a single Windows toast, open the exact chat from it and clear it when read or replaced. (waits for client-windows)
 - [ ] (M) See the event and chat name, or “Chat” for an unnamed chat. For a bot completion see its message and attachment names. Open the right machine, bot, agent or split pane from the banner.
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
-- [ ] (M) Keep my three switches and both sound choices after switching from Swift and after relaunch. Check notification controls and sound previews against the Swift Settings pictures. (waits for client-settings)
+- [ ] (M) Keep my three switches and both sound choices after switching from Swift and after relaunch. Start with all three switches on in a new profile.
+- [ ] (M) Find the same delivery switches, preview buttons and empty custom sound list in Notifications as in Swift. (waits for client-settings)
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-settings)
 - [ ] (S) Send a test alert on Mac and Windows, see success or permission trouble and stay in the same view when clicking the test.
 - [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac)
 - [ ] (M) Add the same short audio formats on Windows as on Mac. Windows currently accepts only 16-bit PCM WAV.
 - [ ] (M) Start with no custom sounds, add two with the same name and remove one without losing the other. Check saved CAF files and Mac notification copies after relaunch and removal.
 - [ ] (S) See a useful error for empty, unreadable or over-five-second audio, or a failed save or removal. Keep my previous choice when an operation fails.
+
+## Linux verification
+
+With a local scratch server and a simulated agent, two completions before reading left one desktop banner. Its click opened the chat and marked both completions read. A third completion in that focused chat stayed silent. After minimizing the window the next completion produced a new banner. These checks cover Linux desktop delivery. They do not establish remote agent behavior or native Mac and Windows delivery.
 
 ## Parity check
 

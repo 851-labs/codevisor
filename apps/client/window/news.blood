@@ -353,21 +353,9 @@ pub fn State.notifications(
     } else { s.alerts.leave(host) }
     for m in news {
         let .Machines(updates) = m else { continue }
-        for u in updates {
-            let .Sessions { machine, origin, sessions } = u else { continue }
-            for item in sessions {
-                let target = client.notifications.Target {
-                    machine: machine.clone(), chat: client.workspaces.ChatId { text: std.text.lower(item.id) }
-                }
-                let archived = item.workspace_id is .Some(id) && s.known.archived.any { w =>
-                    w.machine == machine && w.id.text == id
-                }
-                let source: client.notifications.Origin = if origin == .Live { .Live } else { .Snapshot }
-                let effect = s.alerts.change(target, source, client.notifications.Attention.of(item),
-                    client.notifications.Audience.of(item, archived))
-                if effect.apply(target, item.title, item.latest_bot_message, active, s.chosen.preferences) is .Some(n) {
-                    let _ = client.workspaces.Filing.ask(machine, .Read(target.chat.clone(), n))
-                }
+        for d in move s.alerts.batch(s.known, updates) {
+            if d.effect.apply(d.target, d.title, d.bot, active, s.chosen.preferences) is .Some(n) {
+                let _ = client.workspaces.Filing.ask(d.target.machine, .Read(d.target.chat.clone(), n))
             }
         }
     }
