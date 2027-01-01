@@ -7,6 +7,7 @@ namespace client.icons
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
     Laptop, Desktop, Server, Sandbox
     EmptyTab, Chat, Terminal, Browser, File, Changes
+    FloatPane, ReturnPane
     Project, Working, Disconnected, Workspace, Harness, NeedsAnswer, Running, ChatFailed, Unread, Updates
     ClaudeCode, Codex, OpenCode
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
@@ -31,6 +32,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .NewTab => .Add
+        .FloatPane => .Float, .ReturnPane => .PictureInPictureExit
         .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
         .Changes => .Changes

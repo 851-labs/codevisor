@@ -4,7 +4,7 @@ namespace client.pages
 /// The page, in the open container of this size.
 pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let tab = s.tabs[s.selected]
-    let several = tab.leaves.len() > 1
+    let several = tab.panes.tree.docked_count() > 1
     let look = kit.dock.DockStyle { w: size.w, h: size.h, takes_keys: true }
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
         kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
@@ -12,6 +12,7 @@ pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Pal
         }) { mut v, move one => tab.draw_leaf(one, several, s.drag, s.main_chat, keys, p, mut v) }
         tab.panes.draw_edge_preview(mut v, "panes", s.drag, look, p) { move to => .Drop(to) }
     }
+    s.draw_cards(keys, size, p, mut v)
 }
 priv fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
     for l in t.leaves { if l.pane == id { return l.title.clone() } }
@@ -29,6 +30,11 @@ priv fn Tab.draw_leaf(
                 kit.dock.header(mut v, p) { mut v =>
                     let look = ui.Style { font: p.font(.Body), color: .Some(one.header_color(p)) }
                     v.text_box("title", leaf.title, .Fill, .Fixed(p.line_height(.Body)), v.style(look))
+                    kit.icon_button(
+                        mut v, "float", "Float Pane", client.icons.Icon.FloatPane.symbol(),
+                        kit.IconButton { side: 22.0, symbol_size: 12.0, role: .Ghost }, p,
+                        .Card(t.id.text.clone(), pane, .Float)
+                    )
                     let button = kit.IconButton {
                         side: 22.0, symbol_size: 11.0, role: .Ghost
                         state: kit.ControlState { is_enabled: !leaf.is_main(main) }

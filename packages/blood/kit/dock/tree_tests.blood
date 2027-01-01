@@ -181,3 +181,25 @@ test "edge insertion checks the resulting tree and never offers a self drop" {
     assert t.edge(room(600.0, 450.0), b, 190.0, 25.0) is .None
     assert t.panes() == [a, b]
 }
+
+test "a floating pane keeps its place and share through a divider drag" {
+    let area = room(1202.0, 600.0)
+    let tree = Tree.new(ui.Size { w: 100.0, h: 100.0 })
+    let a = tree.focused()
+    let b = tree.split(a, .Right) ?? return assert false
+    let c = tree.split(b, .Right) ?? return assert false
+    let width = (tree.layout(area).pane_rect(b) ?? return assert false).w
+    tree.hide([b])
+    let shown = tree.layout(area)
+    assert shown.panes.len() == 2 && shown.pane_rect(b) is .None
+    assert tree.resize(shown.dividers[0].divider, 540.0, area)
+    tree.hide([])
+    assert tree.panes() == [a, b, c]
+    let back = tree.layout(area)
+    assert near((back.pane_rect(b) ?? return assert false).w, width)
+    assert (back.pane_rect(a) ?? return assert false).w < (back.pane_rect(c) ?? return assert false).w
+    tree.hide([a, b])
+    assert (tree.layout(area).pane_rect(c) ?? return assert false) == area.rect
+    assert tree.close(c)
+    assert tree.docked_count() == 2
+}

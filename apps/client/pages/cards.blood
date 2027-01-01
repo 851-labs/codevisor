@@ -1,0 +1,196 @@
+/// Back to front. The dock continues to own the pane and its controller.
+namespace client.pages
+
+struct Card { tab: str, pane: kit.dock.PaneId, frame: Frame }
+pub enum CardAction {
+    Float, Return, Raise
+    Drag(Handle, ui.Size, ui.DragEvent)
+    Step(Handle, ui.Size, f32, f32)
+}
+
+fn State.clean_cards(mut s: State) {
+    if s.cards.is_empty() { return }
+    let cards = std.mem.take(mut s.cards)
+    for c in move cards {
+        let i = s.index_of(c.tab) ?? continue
+        if s.tabs[i].panes.tree.is_hidden(c.pane) { s.cards.push(move c) }
+    }
+}
+
+fn State.card(
+    mut s: State, id: str, pane: kit.dock.PaneId, a: CardAction, mut cmds: ui.Cmds<Msg>
+) {
+    let i = s.index_of(id) ?? return
+    let at = s.cards.find_index({ c => c.tab == id && c.pane == pane })
+    if a is .Float {
+        let tree = s.tabs[i].panes.tree
+        if at is .Some(_) || tree.docked_count() <= 1 || !tree.panes().contains(pane) { return }
+        let size = s.tabs[i].panes.dimensions()
+        if size.w > 0.0 && (size.w < 304.0 || size.h < 204.0) { return }
+        let frame = Frame.Initial(s.cards.len())
+        s.cards.push(Card { tab: id.clone(), pane, frame })
+    } else {
+        let j = at ?? return
+        if a is .Drag(handle, size, event) {
+            s.cards[j].frame.drag(handle, size, event)
+            if event.kind != .Start { return }
+        }
+        if a is .Step(handle, size, dx, dy) {
+            let frame = clamp_frame(s.cards[j].frame.rect(size), size)
+            s.cards[j].frame = .Rest(handle.adjust(frame, size, dx, dy, false))
+        }
+        let c = s.cards.remove(j) catch { std.NotFound => return }
+        if a is .Return { s.selected = i } else { s.cards.push(move c) }
+    }
+    if a is .Return | .Float {
+        let hidden = [c.pane for c in s.cards if c.tab == id]
+        s.tabs[i].panes.change(cmds.now()) { mut tree =>
+            tree.hide(hidden)
+            let _ = tree.focus_on(pane)
+        }
+        s.enter(mut cmds)
+    } else {
+        let _ = s.tabs[i].panes.tree.focus_on(pane)
+    }
+    s.refresh_strip()
+}
+
+priv const MARGIN: f32 = 12.0
+enum Frame { Initial(u64), Rest(ui.Rect), Drag { start: ui.Rect, current: ui.Rect } }
+@derive(Copy, Eq) pub enum Handle { Move, Resize(i32, i32) }
+
+fn Frame.rect(f: Frame, size: ui.Size) -> ui.Rect {
+    match f { .Initial(i) => first_frame(i, size), .Rest(r) => r, .Drag { current, .. } => current }
+}
+
+fn first_frame(index: u64, size: ui.Size) -> ui.Rect {
+    let step = index.to_f32() * 28.0
+    clamp_frame(ui.Rect.new(size.w - 420.0 - MARGIN - step, MARGIN + step, 420.0, 480.0), size)
+}
+
+priv fn clamp_frame(r: ui.Rect, size: ui.Size) -> ui.Rect {
+    let w = std.num.min(std.num.max(280.0, r.w), std.num.max(1.0, size.w - 2.0 * MARGIN))
+    let h = std.num.min(std.num.max(180.0, r.h), std.num.max(1.0, size.h - 2.0 * MARGIN))
+    let x = std.num.clamp(r.x, MARGIN, std.num.max(MARGIN, size.w - w - MARGIN))
+    let y = std.num.clamp(r.y, MARGIN, std.num.max(MARGIN, size.h - h - MARGIN))
+    ui.Rect.new(x, y, w, h)
+}
+
+priv fn snap(x: f32, end: f32) -> f32 {
+    if x - MARGIN <= 16.0 { MARGIN } else if end - x <= 16.0 { end } else { x }
+}
+
+priv fn span(x: f32, length: f32, limit: f32, least: f32, direction: i32, delta: f32) -> (f32, f32) {
+    let low = std.num.min(length, least)
+    if direction < 0 {
+        let start = std.num.clamp(x + delta, MARGIN, x + length - low)
+        return (start, x + length - start)
+    }
+    if direction > 0 { return (x, std.num.clamp(length + delta, low, limit - MARGIN - x)) }
+    (x, length)
+}
+
+fn Handle.adjust(h: Handle, r: ui.Rect, size: ui.Size, dx: f32, dy: f32, end: bool) -> ui.Rect {
+    if h is .Resize(a, b) {
+        let (x, w) = span(r.x, r.w, size.w, 280.0, a, dx)
+        let (y, height) = span(r.y, r.h, size.h, 180.0, b, dy)
+        return ui.Rect.new(x, y, w, height)
+    }
+    let next = clamp_frame(r.offset(dx, dy), size)
+    if !end { return next }
+    ui.Rect.new(snap(next.x, size.w - MARGIN - next.w), snap(next.y, size.h - MARGIN - next.h), next.w, next.h)
+}
+
+fn Frame.drag(mut f: Frame, handle: Handle, size: ui.Size, event: ui.DragEvent) {
+    if event.kind is .Start {
+        let start = clamp_frame(f.rect(size), size)
+        f = .Drag { start, current: start }
+        return
+    }
+    let .Drag { start, .. } = f else { return }
+    if event.kind is .Cancel { f = .Rest(start); return }
+    let end = event.kind is .End
+    let current = handle.adjust(clamp_frame(start, size), size, event.dx, event.dy, end)
+    f = if end { .Rest(current) } else { .Drag { start, current } }
+}
+
+fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    for c in s.cards {
+        let i = s.index_of(c.tab) ?? continue
+        let tab = s.tabs[i]
+        let leaf = tab.leaves[tab.leaves.find_index({ l => l.pane == c.pane }) ?? continue]
+        let r = clamp_frame(c.frame.rect(size), size)
+        let style = ui.Style {
+            bg: .Some(p.window_background), radius: p.clamped_radius(12.0), clip_children: true
+            shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.25
+        }
+        let name = "floating-${c.tab}-${c.pane.n}"
+        kit.place_styled(mut v, name, r, style) { mut v =>
+            v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                kit.dock.header(mut v, p) { mut v =>
+                    let look = ui.Style { font: p.font(.Body), color: .Some(p.label) }
+                    v.text_box("title", leaf.title, .Fill, .Fixed(p.line_height(.Body)), v.style(look))
+                    c.grip(.Move, size, mut v)
+                    let button = kit.IconButton { side: 22.0, symbol_size: 12.0, role: .Ghost }
+                    kit.icon_button(
+                        mut v, "dock", "Return to Workspace", client.icons.Icon.ReturnPane.symbol(), button, p,
+                        .Card(c.tab.clone(), c.pane, .Return)
+                    )
+                    let close = kit.IconButton {
+                        state: kit.ControlState { is_enabled: !leaf.is_main(s.main_chat) }, ..button
+                    }
+                    kit.icon_button(
+                        mut v, "close", "Close Pane", client.icons.Icon.Dismiss.symbol(), close, p,
+                        .ClosePane(c.tab.clone(), c.pane)
+                    )
+                }
+                v.stack("content", ui.Box { h: .Fill }) { mut v =>
+                    v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
+                        tab: c.tab.clone(), pane: c.pane, msg: move m
+                    } }) { mut v =>
+                        let body = ui.Size { w: r.w, h: std.num.max(1.0, r.h - kit.dock.HEADER_HEIGHT) }
+                        leaf.content.draw(leaf.title, keys, body, p, mut v)
+                    }
+                }
+            }
+            v.describe_role(.Group)
+            v.describe_name("Floating ${leaf.title}")
+            v.on_input { move e =>
+                if e.kind is .Down { button: .Left, .. } { return .Send(.Card(c.tab.clone(), c.pane, .Raise)) }
+                .Pass
+            }
+            c.handles(r, size, mut v)
+        }
+    }
+}
+
+priv fn Card.handles(c: Card, r: ui.Rect, size: ui.Size, mut v: ui.View<Msg>) {
+    let offsets: Vec<i32> = [-1, 0, 1]
+    for x in offsets {
+        for y in offsets {
+            if x == 0 && y == 0 { continue }
+            let grip: f32 = if x != 0 && y != 0 { 14.0 } else { 5.0 }
+            let left = if x < 0 { 0.0 } else if x == 0 { 14.0 } else { r.w - grip }
+            let top = if y < 0 { 0.0 } else if y == 0 { 14.0 } else { r.h - grip }
+            let w = if x == 0 { r.w - 28.0 } else { grip }
+            let h = if y == 0 { r.h - 28.0 } else { grip }
+            kit.place(mut v, "edge-$x-$y", ui.Rect.new(left, top, w, h)) { mut v =>
+                v.rect("grip", ui.Box { w: .Fill, h: .Fill })
+                v.cursor(if x == 0 { .ResizeNS } else { .ResizeEW })
+                c.grip(.Resize(x, y), size, mut v)
+                if x != 1 || y != 1 { v.skip_tab() }
+            }
+        }
+    }
+}
+
+priv fn Card.grip(c: Card, handle: Handle, size: ui.Size, mut v: ui.View<Msg>) {
+    v.describe_name(if handle is .Move { "Move Floating Pane" } else { "Resize Floating Pane" })
+    v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.Card(c.tab.clone(), c.pane, .Drag(handle, size, e))) })
+    let steps: Vec<(ui.KeyIn, f32, f32)> = [
+        (.Left, -12.0, 0.0), (.Right, 12.0, 0.0), (.Up, 0.0, -12.0), (.Down, 0.0, 12.0)
+    ]
+    for (key, dx, dy) in steps {
+        v.on_key(key, ui.Mods {}, .Card(c.tab.clone(), c.pane, .Step(handle, size, dx, dy)))
+    }
+}
