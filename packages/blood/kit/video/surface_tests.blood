@@ -1,0 +1,25 @@
+namespace kit.video
+
+priv fn screen() -> Surface {
+    Surface { image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }), width: 800, height: 600 }
+}
+
+test "The picture and input agree at the first and last pixel and exclude both bars" {
+    let s = screen()
+    let room = ui.Size { w: 600.0, h: 300.0 }
+    assert s.pixel(room, 99.0, 0.0) is .None
+    assert s.pixel(room, 100.0, 0.0) == .Some((0, 0))
+    assert s.pixel(room, 499.9, 299.9) == .Some((799, 599))
+    assert s.pixel(room, 500.0, 299.9) is .None
+    assert s.pixel(ui.Size { w: 0.0, h: 0.0 }, 0.0, 0.0) is .None
+}
+
+test "The cursor hotspot stays over the source pixel when the pane changes shape" {
+    let s = screen()
+    let c = Cursor { shape: Surface { image: s.image, width: 16, height: 16 }, x: 400.0, y: 300.0, hot_x: 2.0, hot_y: 4.0 }
+    let room = ui.Size { w: 400.0, h: 600.0 }
+    let r = s.fit(room)
+    let at = c.bounds(s, r)
+    assert at.x == 199.0 && at.y == 148.0 && at.w == 8.0
+    assert s.pixel(room, r.x + at.x + 1.0, r.y + at.y + 2.0) == .Some((400, 300))
+}

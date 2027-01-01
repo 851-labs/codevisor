@@ -1,0 +1,92 @@
+namespace client.desktops.live
+
+priv const DESKTOP: str = "/v1/screen-sharing/vnc/socket?displayId=vnc:desktop"
+
+linear struct Viewer {
+    socket: http_client.WebSocket
+    decoder: rfb.Decoder
+    connection: client.desktops.Connection
+}
+enum End { Interrupted, Invalid, Refused, TimedOut }
+
+fn Viewer.open(address: api.Address) -> Viewer needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} fails { http_client.HttpFailure } {
+    let socket = http_client.WebSocket.open(address.url, DESKTOP, api.live.headers(address), 10000)?
+    let connection = client.desktops.Connection.Connecting { stage: .Handshake, since_ms: now() }
+    Viewer { socket: move socket, decoder: rfb.Decoder.new(), connection }
+}
+
+priv fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+fn Viewer.close(move v: Viewer) needs { std.sys.Net, std.sys.Poll } {
+    let Viewer { socket, .. } = move v
+    socket.close()
+}
+
+fn Viewer.input(mut v: Viewer, bytes: Vec<u8>) needs { std.sys.Net, std.sys.Random } fails { End } {
+    if !v.connection.accepts_input() { fail End.Refused }
+    v.socket.send_binary(bytes) ?? fail End.Interrupted
+}
+
+fn Viewer.control(mut v: Viewer) needs { std.sys.Net, std.sys.Random, std.sys.Clock } fails { End } {
+    if !(v.connection is .Live { .. }) { fail End.Refused }
+    v.socket.send_text(r#"{"type":"request","name":"Desktop viewer"}"#) ?? fail End.Interrupted
+    let _ = v.connection.on(.ControlChanged(.Requesting), now())
+}
+
+enum Update { Picture, Control, Cursor(u16, u16, rfb.Bitmap), Clipboard(str), ResizeRefused(u16), Bell }
+
+/// Only the worker waits here. A timeout preserves partially received rectangles.
+fn Viewer.next(mut v: Viewer, timeout_ms: u64) -> Update needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} fails { End } {
+    let until = now() + timeout_ms
+    loop {
+        if move (v.decoder.next() ?? fail End.Invalid) is .Some(event) {
+            match move event {
+                .Send(bytes) => {
+                    v.socket.send_binary(bytes) ?? fail End.Interrupted
+                    if v.decoder.picture.width > 0 { let _ = v.connection.on(.Enter(.WaitingForVideo), now()) }
+                }
+                .Frame => {
+                    v.socket.send_binary(v.decoder.request()) ?? fail End.Interrupted
+                    let _ = v.connection.on(.FirstFrame(.ViewOnly), now())
+                    return .Picture
+                }
+                .Cursor { x, y, shape } => return .Cursor(x, y, move shape)
+                .Clipboard(text) => return .Clipboard(move text)
+                .Bell => return .Bell
+                .Resized(_, _) => {}
+                .ResizeRefused(reason) => return .ResizeRefused(reason)
+            }
+            continue
+        }
+        let time = now()
+        if time >= until { fail End.TimedOut }
+        match move (try v.socket.message(until - time)) {
+            .Ok(.Binary(data)) => v.decoder.push(data.view_of()) ?? fail End.Invalid
+            .Ok(.Text(text)) => {
+                let message = std.json.Cursor.new(text)
+                match message.str_or("type", "") ?? continue {
+                    "granted" => { let _ = v.connection.on(.ControlChanged(.Granted), now()); return .Control }
+                    "revoked" => {
+                        let _ = v.connection.on(.Refused(.TakenOver(.Some(message.str_or("by", "Another viewer") ?? "Another viewer"))), now())
+                        fail End.Refused
+                    }
+                    _ => {}
+                }
+            }
+            .Ok(.Closed(_)) | .Err(.Ended) => {
+                let reason = v.socket.close_reason()
+                if reason == "The desktop on this machine was removed." || reason == "This machine's screen is no longer shared." {
+                    let _ = v.connection.on(.Refused(.StoppedOnHost), now())
+                    fail End.Refused
+                }
+                fail End.Interrupted
+            }
+            .Err(.TimedOut) => fail End.TimedOut
+            .Err(_) => fail End.Interrupted
+        }
+    }
+}

@@ -1,0 +1,36 @@
+namespace client.desktop
+
+/// The first window turn to submit the new picture ends the measurement. Capture
+/// and transmit times on the host are on a different clock.
+enum KeySample { Idle, Pressed(u64), Uploaded(u64) }
+enum Submission { Idle, Waiting(u64) }
+struct Timing {
+    key: KeySample = .Idle
+    submission: Submission = .Idle
+    received: u64 = 0
+    submitted: u64 = 0
+    last_ms: Option<u64> = .None
+}
+
+fn Timing.key_down(mut t: Timing, ns: u64) {
+    if t.key is .Idle { t.key = .Pressed(ns) }
+}
+fn Timing.upload(mut t: Timing, number: u64) {
+    if number <= t.received { t = Timing {} }
+    t.received = number
+    t.submission = .Waiting(number)
+    if t.key is .Pressed(ns) { t.key = .Uploaded(ns) }
+}
+fn Timing.submit(mut t: Timing, ns: u64) {
+    if t.submission is .Idle { return }
+    t.submission = .Idle
+    t.submitted += 1
+    if t.key is .Uploaded(pressed) {
+        if ns >= pressed { t.last_ms = .Some((ns - pressed) / 1000000) }
+        t.key = .Idle
+    }
+}
+fn Timing.dropped(t: Timing) -> u64 {
+    let pending = if t.submission is .Idle { 0u64 } else { 1u64 }
+    t.received - t.submitted - pending
+}

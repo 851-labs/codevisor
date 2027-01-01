@@ -378,3 +378,15 @@ pub fn WorkerEnd.receiver<Job: std.Storable + std.Portable, Event: std.Storable>
 ) -> std.sync.Receiver<Job> {
     f.jobs.with_receiver { receiver => receiver.share() }
 }
+
+/// Replace a pending update of the same kind before waking the window. In particular a
+/// producer of live pictures must never queue an unbounded list of decoded frames.
+pub fn WorkerEnd.post_latest<Job: std.Storable, Event: std.Storable>(
+    f: WorkerEnd<Job, Event>, move event: Event, replaces: Event -> bool
+) needs { Wake } {
+    f.inbox.with_mutex() { q =>
+        q.events.retain { old => !replaces(old) }
+        q.events.push(move event)
+    }
+    Wake.notify()
+}

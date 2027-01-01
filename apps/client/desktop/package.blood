@@ -1,0 +1,9 @@
+/// Part: a desktop with its local pointer and controls.
+Package {
+    name: "client.desktop"
+    caps: []
+    deps: [
+        Dep { name: "client.desktops" }, Dep { name: "client.workspaces" }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+}

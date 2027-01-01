@@ -1,0 +1,18 @@
+namespace client.desktop
+
+test "A skipped update counts once and a key waits for a new picture" {
+    let t = Timing {}
+    t.upload(1)
+    t.key_down(10000000)
+    t.submit(13000000)
+    assert t.last_ms is .None
+    t.upload(2)
+    t.upload(4)
+    assert t.dropped() == 2
+    t.submit(34000000)
+    assert t.last_ms == .Some(24) && t.submitted == 2
+    t.submit(36000000)
+    assert t.dropped() == 2
+    t.upload(1)
+    assert t.dropped() == 0 && t.last_ms is .None
+}

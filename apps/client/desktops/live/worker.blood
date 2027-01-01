@@ -1,0 +1,129 @@
+namespace client.desktops.live
+
+pub layer Live(
+    line: view worker.ClientEnd<client.desktops.Request, client.desktops.Event>
+): client.desktops.Desktops {
+    fn send(move request: client.desktops.Request) {
+        line.send_latest(move request, { _ => false })
+    }
+    fn take_events() -> Vec<client.desktops.Event> { line.take_events() }
+}
+
+priv enum Turn { Request(client.desktops.Request), Read, End }
+
+/// Wait for input and video together. Never wait for the next picture to send a key.
+priv fn wait(v: Viewer, jobs: std.sync.Receiver<client.desktops.Request>) -> Turn needs { std.sys.Poll } {
+    let slot = std.sync.IoSlot.new()
+    // The slot owns only the watches. The viewer closes the socket independently.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let stream = v.socket.watch(mut slot) ?? return .End
+    let channel = slot.chan(jobs)
+    let selected = std.sync.wait_any(mut slot, [stream, channel.source()], .None) ?? .None
+    if move slot.remove_chan(move channel) is .Some(job) { return .Request(move job) }
+    if selected is .Some(0) { return .Read }
+    let job = jobs.recv() ?? return .End
+    .Request(move job)
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, client.desktops.Event>>) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let jobs = line.receiver()
+    defer std.sync.Receiver.release(move jobs)
+    while move line.next() is .Some(request) {
+        let .Open(machine) = move request else { continue }
+        let .Ok(at) = move client.calls.Addresses.address(machine) else {
+            line.post(.Connection(.Failed(.CantReach)))
+            continue
+        }
+        let state = client.desktops.Connection.Connecting { stage: .Handshake, since_ms: now() }
+        loop {
+            let result = try Viewer.open(at)
+            if move result is .Ok(viewer) {
+                viewer.connection = move state
+                let end = try viewer.follow(jobs, line)
+                state = viewer.connection.clone()
+                Viewer.close(move viewer)
+                match end {
+                    .Ok(_) => state = .Off
+                    .Err(.Invalid) => state = .Failed(.UpdateNeeded)
+                    .Err(.TimedOut) => state = .Failed(.NoVideo)
+                    .Err(.Interrupted) => { let _ = state.on(.Dropped(.NetworkBlocked), now()) }
+                    .Err(.Refused) => {}
+                }
+            } else {
+                let _ = state.on(.Dropped(.CantReach), now())
+            }
+            line.post(.Connection(state.clone()))
+            let .Reconnecting { retry_at_ms, .. } = state else { break }
+            // Only a new frame can make the next connection live. Never replay queued input.
+            while now() < retry_at_ms {
+                let time = now()
+                if time >= retry_at_ms { break }
+                match move line.next_within(retry_at_ms - time) {
+                    .Closed => return
+                    .Job(.Close) => { state = .Off; break }
+                    .TimedOut | .Job(_) => {}
+                }
+            }
+            if state is .Off { break }
+        }
+    }
+}
+
+priv fn Viewer.follow(
+    mut v: Viewer, jobs: std.sync.Receiver<client.desktops.Request>
+    line: worker.WorkerEnd<client.desktops.Request, client.desktops.Event>
+) needs { worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { End } {
+    let number = 0u64
+    line.post(.Connection(v.connection.clone()))
+    loop {
+        let turn = if number == 0 { Turn.Read } else { wait(v, jobs) }
+        match move turn {
+            .End | .Request(.Close) => return
+            .Request(job) => {
+                match job {
+                    .Open(_) | .Close => return
+                    .SendClipboard => {}
+                    .Control => v.control()?
+                    .Release => {
+                        v.socket.send_text(r#"{"type":"release"}"#) ?? fail End.Interrupted
+                        let _ = v.connection.on(.ControlChanged(.ViewOnly), now())
+                    }
+                    .Key(symbol, down) => if v.connection.accepts_input() { v.input(rfb.key(symbol, down))? }
+                    .Pointer(buttons, x, y) => if v.connection.accepts_input() { v.input(rfb.pointer(buttons, x, y))? }
+                    .Clipboard(text) => if v.connection.accepts_input() {
+                        if rfb.clipboard(text) is .Some(bytes) { v.input(bytes)? }
+                        else { line.post(.Notice("The clipboard exceeds 64 KiB.")) }
+                    }
+                    .Resize(w, h) => if v.connection.accepts_input() && v.decoder.display is .Some(id) {
+                        v.input(rfb.resize(id, w, h))?
+                    }
+                }
+                if job is .Control | .Release { line.post(.Connection(v.connection.clone())) }
+            }
+            .Read => loop {
+                let update = try v.next(if number == 0 { 10000 } else { 2 })
+                match move update {
+                    .Err(.TimedOut) if number > 0 => break
+                    .Err(reason) => fail move reason
+                    .Ok(.Control) => line.post(.Connection(v.connection.clone()))
+                    .Ok(.Picture) => {
+                        number += 1
+                        if number == 1 { line.post(.Connection(v.connection.clone())) }
+                        let picture = client.desktops.Event.Picture { frame: v.decoder.picture.clone(), number }
+                        line.post_latest(move picture, { old => old is .Picture { .. } })
+                    }
+                    .Ok(.Cursor(x, y, shape)) => {
+                        line.post_latest(.Cursor { x, y, shape: move shape }, { old => old is .Cursor { .. } })
+                    }
+                    .Ok(.Clipboard(text)) => line.post_latest(.Clipboard(move text), { old => old is .Clipboard(_) })
+                    .Ok(.ResizeRefused(_)) => line.post(.Notice("The display could not change size."))
+                    .Ok(.Bell) => {}
+                }
+            }
+        }
+    }
+}
