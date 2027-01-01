@@ -88,8 +88,19 @@ export const fetchLatestGitHubServerRelease = async (options: {
 
 export const serverReleaseFromManifest = (
   body: unknown,
-  target: string
-): ServerRelease | undefined => {
+  target: string,
+  currentBuild?: number
+): ServerRelease | undefined =>
+  (mayCross(body, currentBuild) ? releaseIn(jsonField(body, "next"), target) : undefined) ??
+  releaseIn(body, target)
+
+const mayCross = (body: unknown, currentBuild: number | undefined): boolean => {
+  const crossesFrom = jsonField(jsonField(body, "next"), "crossesFrom")
+  if (typeof crossesFrom !== "number" || currentBuild === undefined) return false
+  return currentBuild >= crossesFrom
+}
+
+const releaseIn = (body: unknown, target: string): ServerRelease | undefined => {
   const version = normalizedVersion(jsonField(body, "version"))
   const candidate = jsonField(jsonField(body, "targets"), target)
   const archiveURL = jsonString(candidate, "archiveURL")
@@ -111,6 +122,7 @@ export const serverReleaseFromManifest = (
 
 export const fetchStableServerRelease = async (options: {
   readonly target: string
+  readonly currentBuild?: number | undefined
   readonly fetch?: typeof globalThis.fetch | undefined
 }): Promise<ServerRelease | undefined> => {
   const fetcher = options.fetch ?? globalThis.fetch
@@ -121,11 +133,12 @@ export const fetchStableServerRelease = async (options: {
   if (!response.ok) {
     throw new Error(`Stable server manifest lookup failed: HTTP ${response.status}`)
   }
-  return serverReleaseFromManifest(await response.json(), options.target)
+  return serverReleaseFromManifest(await response.json(), options.target, options.currentBuild)
 }
 
 export const fetchAlphaServerRelease = async (options: {
   readonly target: string
+  readonly currentBuild?: number | undefined
   readonly fetch?: typeof globalThis.fetch | undefined
 }): Promise<ServerRelease | undefined> => {
   const fetcher = options.fetch ?? globalThis.fetch
@@ -136,7 +149,7 @@ export const fetchAlphaServerRelease = async (options: {
   if (!response.ok) {
     throw new Error(`Alpha server manifest lookup failed: HTTP ${response.status}`)
   }
-  return serverReleaseFromManifest(await response.json(), options.target)
+  return serverReleaseFromManifest(await response.json(), options.target, options.currentBuild)
 }
 
 export const fetchLegacyServerRelease = async (options: {
@@ -165,18 +178,21 @@ export const fetchLatestServerRelease = async (options: {
   readonly repository: string
   readonly legacyBaseURL: string
   readonly target: string
+  readonly currentBuild?: number | undefined
   readonly fetch?: typeof globalThis.fetch | undefined
 }): Promise<ServerRelease | undefined> => {
   let alphaRelease: ServerRelease | undefined
   if (options.channel === "alpha") {
     alphaRelease = await fetchAlphaServerRelease({
       target: options.target,
+      currentBuild: options.currentBuild,
       fetch: options.fetch
     }).catch(() => undefined)
   }
   try {
     const release = await fetchStableServerRelease({
       target: options.target,
+      currentBuild: options.currentBuild,
       fetch: options.fetch
     })
     if (release !== undefined) {

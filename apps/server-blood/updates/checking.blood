@@ -57,7 +57,7 @@ pub fn synced_channel(app: server.app.App) -> Option<str> needs { server.app.App
 
 fn server_sources(app: server.app.App) -> Option<Sources> {
     let given = options(app)
-    .Some(Sources { manifests: given.owned("manifestBaseUrl") ?? DEFAULT_MANIFESTS.clone(), repository: given.owned("repository") ?? DEFAULT_REPOSITORY.clone(), legacy: given.owned("legacyBaseUrl") ?? DEFAULT_LEGACY.clone(), target: release_target()? })
+    .Some(Sources { manifests: given.owned("manifestBaseUrl") ?? DEFAULT_MANIFESTS.clone(), repository: given.owned("repository") ?? DEFAULT_REPOSITORY.clone(), legacy: given.owned("legacyBaseUrl") ?? DEFAULT_LEGACY.clone(), target: release_target()?, build: own_build(app.settings) })
 }
 
 pub fn release_target() -> Option<str> {
@@ -90,8 +90,12 @@ priv fn newest_release(app: server.app.App, channel: str) -> Option<Release> nee
     latest_server_release(channel, sources)
 }
 
+priv fn own_build(settings: server.app.Settings) -> Option<u64> {
+    if settings.build_number is .Some(number) { Option<u64>.Some(number.to_u64()) } else { Option<u64>.None }
+}
+
 priv fn info_about(settings: server.app.Settings, channel: str, release: Option<Release>) -> server.values.Value needs { std.sys.Clock } {
-    let build = if settings.build_number is .Some(number) { Option<u64>.Some(number.to_u64()) } else { Option<u64>.None }
+    let build = own_build(settings)
     let info = server.values.object()
         .with_text("currentVersion", settings.version)
         .with_text("latestVersion", if release is .Some(known) { known.version } else { settings.version })

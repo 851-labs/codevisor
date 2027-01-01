@@ -34,19 +34,25 @@ that state. Programs aren't asked to end, and what is still in memory is lost. G
 
 ## A server without the app
 
-`server.test.mjs` takes today's server to the Blood server, back, into a version that doesn't start, and forward again.
-It has its own folder, port and data, and needs no virtual machine on a Mac. On Linux the server is a service of this
-account, so it refuses to start where there is a Codevisor already. `.github/workflows/rehearse-server-update.yml` shows
-how to build both servers and the feed it needs.
+`server.test.mjs` starts the server that people have today, as it was published. It takes the last TypeScript version
+first and from there the Blood server, goes back, gets a version that damages the data and one that doesn't start, and
+goes forward again. It has its own folder, port and data, and needs no virtual machine on a Mac. On Linux the server is a
+service of this account, so it refuses to start where there is a Codevisor already.
+`.github/workflows/rehearse-server-update.yml` shows how to get the published server, build the other two and serve the
+feed it needs.
 
-On Windows x64, set `OLD_SERVER` to a staged TypeScript release (build 7) and `NEW_SERVER` to a staged Blood
-release (build 8) with `libexec/codevisor-update.exe` and its runtime DLL. Keep the Windows launcher, setup scripts,
-and the build metadata in `apps/server/dist` in both releases. The test writes the local archive and checksum
-to `FEED_FOLDER`. Run `scripts/feed.mjs` with that folder, a local certificate for `updates.codevisor.dev` and
-its test key. Set `FEED_AUTHORITY` to the certificate and run `node --test apps/update-rehearsal/server.test.mjs`.
-The test routes the update host to loopback for the test server only. The rehearsal starts on a numbered update to an older install. The original install remains in place
-when a numbered version takes over. Going back to that install clears the selection. Going back to an earlier
-numbered release must restore its build number, even when the original install directory is unknown.
+| Variable           | What it names                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| `PUBLISHED_SERVER` | The unpacked archive that `https://updates.codevisor.dev/server/stable.json` names for this system |
+| `LAST_SERVER`      | A TypeScript server of this repository with a build number above the published one                 |
+| `NEW_SERVER`       | A Blood server with the guard and a higher number                                                  |
+| `FEED_FOLDER`      | The folder that `scripts/feed.mjs` serves. The test writes the archives and their checksums there  |
+| `FEED_AUTHORITY`   | The certificate that the feed's one for `updates.codevisor.dev` comes from                         |
+
+On Windows x64 the Blood server needs `libexec/codevisor-update.exe` with its runtime DLL. Keep the Windows launcher,
+setup scripts, and the build metadata in `apps/server/dist` in all three. The test routes the update host to loopback for
+the test server only. The published install stays in place, because it has the launcher, and every later version gets a
+numbered folder beside the data. Going back must select the number of the last TypeScript version again.
 
 ## What to look at
 

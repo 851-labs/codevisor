@@ -2,7 +2,7 @@ namespace server.updates
 
 pub struct Release { pub version: str, pub build: Option<u64> = .None, pub archive: str, pub checksum: Option<str> = .None, pub page: Option<str> = .None }
 
-pub struct Sources { pub manifests: str, pub repository: str, pub legacy: str, pub target: str }
+pub struct Sources { pub manifests: str, pub repository: str, pub legacy: str, pub target: str, pub build: Option<u64> }
 
 pub const DEFAULT_MANIFESTS: str = "https://updates.codevisor.dev/server"
 pub const DEFAULT_REPOSITORY: str = "851-labs/codevisor"
@@ -14,8 +14,8 @@ priv const LARGEST_WHOLE: f64 = 9007199254740991.0
 priv const DIGITS: str = "^\\d+$$"
 
 pub fn latest_server_release(channel: str, sources: Sources) -> Option<Release> needs { server.https.Https } {
-    let alpha = if channel == "alpha" { release_in_manifest(fetched("${sources.manifests}/alpha.json") ?? server.values.null(), sources.target) } else { Option<Release>.None }
-    let stable = release_in_manifest(fetched("${sources.manifests}/stable.json") ?? server.values.null(), sources.target)
+    let alpha = if channel == "alpha" { release_in_manifest(fetched("${sources.manifests}/alpha.json") ?? server.values.null(), sources.target, sources.build) } else { Option<Release>.None }
+    let stable = release_in_manifest(fetched("${sources.manifests}/stable.json") ?? server.values.null(), sources.target, sources.build)
     if stable is .Some(known) {
         if alpha is .Some(early) && early.is_newer_than(known.version, known.build) { return alpha }
         return stable
@@ -32,7 +32,17 @@ pub fn Release.is_newer_than(release: Release, version: str, build: Option<u64>)
     server.installs.is_newer(release.version, version)
 }
 
-pub fn release_in_manifest(manifest: server.values.Value, target: str) -> Option<Release> {
+/// Servers from before the change only know the version at the top, the last one in TypeScript. `next` is for that one and
+/// for all later ones.
+pub fn release_in_manifest(manifest: server.values.Value, target: str, build: Option<u64>) -> Option<Release> {
+    let next = manifest.record("next")
+    if whole_number(next.number_of("crossesFrom")) is .Some(from) {
+        if build is .Some(mine) && mine >= from && release_in(next, target) is .Some(release) { return .Some(release.clone()) }
+    }
+    release_in(manifest, target)
+}
+
+priv fn release_in(manifest: server.values.Value, target: str) -> Option<Release> {
     let version = bare_version(manifest.said("version"))
     let candidate = manifest.record("targets").record(target)
     let archive = candidate.owned("archiveURL")?

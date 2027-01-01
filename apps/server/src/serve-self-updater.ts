@@ -151,6 +151,7 @@ export const makeSelfUpdater = (options: {
       repository: GITHUB_RELEASE_REPOSITORY,
       legacyBaseURL: LEGACY_RELEASE_BASE_URL,
       target,
+      currentBuild: options.currentBuildNumber,
       fetch: options.fetch
     })
 
