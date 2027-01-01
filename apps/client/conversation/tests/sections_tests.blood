@@ -41,19 +41,19 @@ test "the full input and output of a nested call each appear once and have separ
     output.field = "rawOutput"
     let step = client.chats.Step {
         id: "child", title: "Check", kind: .Command, stage: .Done { exit: .Some(0) }
-        summary: "first", output: "last", bodies: [source.clone(), output.clone()]
+        summary: "first…", output: "last", bodies: [source.clone(), output.clone()]
     }
     let parent = client.chats.Step {
         id: "root", title: "Investigate", kind: .Agent, stage: .Running, children: [step.clone()]
     }
     let bodies: Vec<Reading> = [
         Reading { owner: "turn", line: body_id(source), source: source.clone(), progress: .Here("first and second") }
-        Reading { owner: "turn", line: body_id(output), source: output.clone(), progress: .Here("last result") }
+        Reading { owner: "turn", line: body_id(output), source: output.clone(), progress: .Here("last\r\nresult") }
     ]
     let tree = tool_step("turn", parent, bodies)
     let child = tree.children[0]
-    assert child.detail == ""
-    assert child.children[0].detail == "first and second" && child.children[0].title == "Show less input"
-    assert child.children[1].detail == "last result" && child.children[1].title == "Show less output"
+    assert child.detail == "first…\nlast"
+    assert child.children[0].detail == " and second" && child.children[0].title == "Show less input"
+    assert child.children[1].detail == "result" && child.children[1].title == "Show less output"
     assert child.children[0].id != child.children[1].id
 }

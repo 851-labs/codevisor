@@ -18,7 +18,7 @@ fn body_id(source: client.chats.Body) -> transcript.RowId {
     row_id(source.item, "body ${source.key} ${source.field} ${source.revision} ${source.bytes}")
 }
 fn body_step(
-    source: client.chats.Body, bodies: Vec<Reading>, kind: client.chats.StepKind
+    source: client.chats.Body, bodies: Vec<Reading>, start: str, kind: client.chats.StepKind
 ) -> transcript.WorkStep {
     let id = body_id(source)
     let name = match source.field {
@@ -37,7 +37,7 @@ fn body_step(
             }
             .Here(text) => {
                 step.title = "Show less $name"
-                step.detail = if text.is_empty() { "No $name" } else { text.clone() }
+                step.detail = if text.is_empty() { "No $name" } else { continuation(start, text) }
                 if kind is .Command { step.output_style = .Terminal(0) }
             }
             .Failed(reason) => step.detail = "$reason\nReopen to try again."
@@ -45,6 +45,17 @@ fn body_step(
     }
     move step
 }
+/// Keep the preview above the control, including when a page ends in the middle of a line.
+/// A formatted command and its raw JSON are different representations. Only skip an exact prefix.
+priv fn continuation(start: str, text: str) -> str {
+    let n = start.len()
+    if start.ends_with("…") && !text.starts_with(start) { n -= "…".len() }
+    if n == 0 || !text.starts_with(start[..n]) { return text.clone() }
+    if text[n..].starts_with("\r\n") { n += 2 }
+    else if text[n..].starts_with("\n") { n += 1 }
+    text[n..].clone()
+}
+
 pub fn State.ask_body(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs { client.chats.Bodies } {
     for body in s.bodies {
         if body.progress is .Ask { at, .. } {
