@@ -43,6 +43,7 @@ fn State.card(
         }
         if a is .Drag(handle, size, event) {
             s.cards[j].frame.drag(handle, size, event)
+            if event.kind is .End { s.device.changed() }
             if event.kind != .Start { return }
         }
         if a is .Step(handle, size, dx, dy) {

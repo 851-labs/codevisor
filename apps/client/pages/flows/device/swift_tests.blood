@@ -24,6 +24,11 @@ test "Swift's UUID dictionary restores the selected split, group identities and 
     }
     let s = State.load(w, .None, .Some(source.clone()))
     let snap = s.layout_snapshot()
+    let imported = s.take_layout_write(core.RequestId { number: 1 }) ?? return assert false
+    assert imported.key == "workspace-layout.space"
+    let restarted = Layouts.read([(imported.key, imported.json)], .None).open(w)
+    assert restarted.layout_snapshot().tabs[0].active_leaf_id == "right"
+    assert restarted.take_layout_write(core.RequestId { number: 2 }).is_none()
     assert snap.tab_id == "tab" && snap.tabs.len() == 1
     assert snap.tabs[0].active_leaf_id == "right" && snap.pane_id == "b"
     assert snap.tabs[0].splits[0].fractions == [0.25, 0.75]

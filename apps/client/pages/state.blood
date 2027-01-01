@@ -61,6 +61,7 @@ pub struct State {
     priv machine: client.workspaces.MachineId
     /// There is always one.
     priv tabs: Vec<Tab>
+    priv device: DeviceSave = .Off
     priv cards: Vec<Card> = []
     priv selected: u64 = 0
     /// The tabs as the sidebar shows them, made again when one changes.
@@ -116,6 +117,7 @@ fn Tab.focused_leaf(t: Tab) -> u64 {
     t.leaves.find_index({ l => l.pane == own }) ?? 0
 }
 fn State.refresh_strip(mut s: State) {
+    s.device.changed()
     s.clean_cards()
     if s.visits.is_empty() || s.visits[0] != s.selected_id() {
         let id = s.selected_id().to_owned()

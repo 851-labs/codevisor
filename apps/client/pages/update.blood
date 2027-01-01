@@ -54,7 +54,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             return .None
         }
         .Drag(m) => { s.drag.on(move m, mut cmds); return .None }
-        .Panes(m) if m is .Resize { .. } | .StartResize { .. } | .EndResize | .Sized { .. } =>
+        .Panes(.EndResize) => { s.device.changed(); return s.on_panes(.EndResize, mut cmds) }
+        .Panes(m) if m is .Resize { .. } | .StartResize { .. } | .Sized { .. } =>
             return s.on_panes(m, mut cmds)
         .Panes(m) => out = s.on_panes(m, mut cmds)
         .Content { tab, pane, msg } => {
