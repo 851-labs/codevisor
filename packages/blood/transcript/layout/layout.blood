@@ -62,7 +62,9 @@ fn RowLayout.doc(shown: RowLayout, s: State) -> view kit.markdown.Doc {
 
 /// The space between row `index` and the one above it.
 priv fn gap_above_row<Msg>(mut v: ui.View<Msg>, s: State, index: u64, m: kit.Metrics) -> f32 {
-    gap_below_row(mut v, s.rows[index - 1], s.rows[index].shape, m)
+    let gap = gap_below_row(mut v, s.rows[index - 1], s.rows[index].shape, m)
+    if s.rows[index - 1].shape is .Prompt && !s.rows[index].lines.is_empty()
+        && s.rows[index].lines[0].placement is .Header { gap - 2.0 } else { gap }
 }
 fn gap_below_row<Msg>(mut v: ui.View<Msg>, above: Row, shape: RowKind, m: kit.Metrics) -> f32 {
     let gap = gap_between(above.shape, shape)

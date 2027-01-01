@@ -39,9 +39,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .DismissLink => s.browser = .Idle
         .Event(event) => {
             s.hear(move event, now)
-            s.observe_timer(mut cmds)
         }
-        .WorkTick(id) => s.tick(id, mut cmds)
         .Opening => {
             s.stage = .Opening
             cmds.after(SLOW_AFTER, .Slow)
@@ -201,7 +199,7 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
     s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles), now)
-    s.refresh_timer(now)
+    s.observe_timer(now)
     s.refresh_find(0)
 }
 

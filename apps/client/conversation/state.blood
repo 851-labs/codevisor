@@ -2,7 +2,6 @@
 namespace client.conversation
 
 pub struct State {
-    priv timer: WorkTimer = .Idle
     priv questions: client.questions.State = client.questions.State.new()
     priv find: kit.FindState = kit.FindState.new()
     priv search: Search = .Closed
@@ -47,7 +46,6 @@ enum Ask {
 }
 
 pub enum Msg {
-    WorkTick(transcript.RowId)
     ShowTool(str)
     Questions(client.questions.Msg)
     AddToChat
@@ -81,6 +79,7 @@ pub fn State.new(chat: client.workspaces.ChatId) -> State {
     let s = State { chat: chat.clone() }
     s.transcript.assets.workspace_files = true
     s.transcript.assets.presentation = .Conversation
+    s.transcript.page.top = 28.0
     s.transcript.page.side_margins = 48.0
     s.transcript.page.column_width = 832.0
     s.transcript.bottom_margin = 33.0

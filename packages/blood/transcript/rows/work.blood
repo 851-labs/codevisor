@@ -130,6 +130,8 @@ priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, lin
 const SYMBOL_SLOT: f32 = 24.0
 /// A line of work: its symbol, what happened, and an arrow when there is more.
 priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, y: f32) {
+    if line.placement is .Header && r.is_visible(y, spot.h)
+        && g.s.clock is .Ready(clock) && clock.id == r.row.id { v.tell(.WorkInView(clock.id)) }
     let inset: f32 = if line.is_in_group { SYMBOL_SLOT } else if line.placement is .Entry { 2.0 } else { 0.0 }
     let w = g.plan.page_size.column - inset
     let has = !(line.placement is .Header) && (line.opens_message || line.children_end > spot.line + 1)

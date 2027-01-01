@@ -28,7 +28,7 @@ priv const LINE_GAP: f32 = 15.0
 @budget(max_heap_allocs: 0)
 priv fn Line.gap_above(line: Line, above: LineAbove) -> f32 {
     if line.placement is .Entry {
-        return match above { .Nothing => 0.0, .Title => 12.0, .Line(_) => 7.0 }
+        return match above { .Nothing => 0.0, .Title => 13.0, .Line(_) => if line.is_text() { 8.0 } else { 5.0 } }
     }
     match above {
         .Nothing => 0.0

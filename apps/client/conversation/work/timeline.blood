@@ -6,8 +6,8 @@ priv fn category(kind: client.chats.StepKind) -> Category {
     match kind {
         .Command => .Command, .Read | .ReadFile(_) => .Read, .Write => .Write
         .Search => .Search, .Agent => .Agent
-        .Other("web_search") => .Web, .Other("fetch") => .Fetch, .Other("move") => .Move
-        .Other("delete") => .Delete, .Other(_) | .ImageGeneration => .Other
+        .WebSearch => .Web, .Fetch => .Fetch, .Move => .Move
+        .Delete => .Delete, .Other(_) | .ImageGeneration => .Other
     }
 }
 priv fn phrase(kind: Category, n: u64) -> str {
@@ -90,42 +90,15 @@ fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>) -> transcri
     let id = row_id(t.id, "working")
     let seconds = match t.elapsed { .Live(n) | .Fixed(n) => n }
     let step = transcript.WorkStep {
-        id: .Some(id), title: working_title(seconds), is_timeline: true, open: true, children: move notes
+        id: .Some(id), title: transcript.working_title(seconds), is_timeline: true, open: true, children: move notes
     }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
     transcript.Row.work_with_assets(step, assets).with_id(id)
 }
 
-priv fn working_title(seconds: u64) -> str {
-    if seconds == 0 { "Working" } else { "Working for ${duration(seconds)}" }
-}
-
-struct Timing { id: transcript.RowId, since: u64, initial: u64 }
-enum WorkTimer { Idle, BeforeTools(Timing), Counting(Timing) }
-
-fn State.observe_timer(mut s: State, mut cmds: ui.Cmds<Msg>) {
+fn State.observe_timer(mut s: State, now: u64) {
     let n = s.known.items.len()
     if n > 0 && s.known.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.elapsed is .Live(initial) {
-        let id = row_id(t.id, "working")
-        if s.timer is .Counting(clock) && clock.id == id { return }
-        let since = if s.timer is .BeforeTools(clock) && clock.id == id { clock.since } else { cmds.now() }
-        let timing = Timing { id, since, initial }
-        if timeline_end(t) == 0 { s.timer = .BeforeTools(timing); return }
-        s.timer = .Counting(timing)
-        s.refresh_timer(cmds.now())
-        cmds.after(std.time.millis(1000), .WorkTick(id))
-    } else { s.timer = .Idle }
-}
-
-fn State.tick(mut s: State, id: transcript.RowId, mut cmds: ui.Cmds<Msg>) {
-    if s.timer is .Counting(clock) && clock.id == id {
-        s.refresh_timer(cmds.now())
-        cmds.after(std.time.millis(1000), .WorkTick(id))
-    }
-}
-fn State.refresh_timer(mut s: State, now: u64) {
-    if s.timer is .Counting(clock) && now >= clock.since {
-        let seconds = clock.initial + (now - clock.since) / 1_000_000_000
-        s.transcript.set_work_title(clock.id, working_title(seconds))
-    }
+        s.transcript.watch_work(row_id(t.id, "working"), now, initial, timeline_end(t) > 0)
+    } else { s.transcript.stop_clock() }
 }

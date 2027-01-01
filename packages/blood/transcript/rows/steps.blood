@@ -170,7 +170,7 @@ pub fn State.opened_step(s: State, line: LineId) -> Option<RowId> {
 pub fn State.step_is_open(s: State, id: RowId) -> bool { s.expanded.lookup(id) ?? false }
 
 /// Only the words of the fixed-height heading change as time passes.
-pub fn State.set_work_title(mut s: State, id: RowId, title: str) {
+fn State.set_work_title(mut s: State, id: RowId, title: str) {
     let i = s.row_index(id) ?? return
     if s.rows[i].lines.is_empty() || !(s.rows[i].lines[0].placement is .Header) { return }
     s.rows[i].text = title.clone()

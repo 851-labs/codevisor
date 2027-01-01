@@ -73,8 +73,8 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
             "image_generation" => .ImageGeneration
             "execute" => .Command
             "read" => if step.kind is .ReadFile(_) { step.kind.clone() } else { .Read }
-            "edit" | "move" | "delete" => .Write
-            "search" | "web_search" => .Search, "agent" => .Agent, _ => .Other(kind.clone())
+            "edit" => .Write, "move" => .Move, "delete" => .Delete, "fetch" => .Fetch
+            "search" => .Search, "web_search" => .WebSearch, "agent" => .Agent, _ => .Other(kind.clone())
         }
     }
     if step.kind is .Read | .ReadFile(_) && s.read_path() is .Some(path) && path.len() <= 4096 {

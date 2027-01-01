@@ -125,6 +125,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .ImageStripInput { line, what, at, room } => {
             return s.on_strip(StripView { line, scroll_offset: at, visible_width: room }, what, mut cmds)
         }
+        .WorkInView(id) => s.schedule_tick(id, mut cmds)
+        .WorkTick(id) => s.wake_clock(id, now)
         .ImageInView(to) => {
             s.image_to_focus = .None
             cmds.focus(to)
