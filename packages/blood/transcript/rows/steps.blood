@@ -59,6 +59,7 @@ struct Line {
     /// Sits under a group, beside its rule.
     is_in_group: bool = false
     /// Blocks of the row's document, for a line that is text.
+    patch_lines: u64 = 0
     first_block: u64 = 0
     blocks_end: u64 = 0
     images: Vec<kit.images.Image> = []

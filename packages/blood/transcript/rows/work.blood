@@ -125,6 +125,10 @@ priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, lin
     if spot.bodies_end <= spot.first_body || spot.h <= 0.0 { return }
     let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
     let at = kit.open_place_at(mut v, "said${spot.line}", r.x + first.x, top)
+    if line.output_style is .Patch {
+        v.stack("path", ui.Box { w: .Fixed(first.w), h: .Fixed(first.height() + 5.0) }) { mut v => }
+        text_tooltip(mut v, g, "path", line.title)
+    }
     let text = v.open_stack("text", ui.Box { w: .Fixed(first.w), h: .Fixed(spot.h) })
     let (from, to) = (r.doc.blocks[line.first_block].first, r.doc.blocks[line.blocks_end - 1].last)
     v.describe(ui.READ_ONLY, accessibility_excerpt_of(r.doc, from, to))
