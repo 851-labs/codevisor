@@ -31,13 +31,13 @@ extension ComputerUseHands {
     default:
       return try act(
         tool, arguments: arguments, sessionID: sessionID, agentLabel: agentLabel, appName: appName,
-        requestedWindowID: requestedWindowID)
+        requestedWindowID: requestedWindowID, budget: budget)
     }
   }
 
   private func act(
     _ tool: String, arguments: [String: Any], sessionID: String, agentLabel: String?, appName: String,
-    requestedWindowID: CGWindowID?
+    requestedWindowID: CGWindowID?, budget: ComputerUseReadBudget
   ) throws -> [String: Any] {
     _ = try deliveryMode(arguments)
     try requireAccessibility()
@@ -64,13 +64,26 @@ extension ComputerUseHands {
         lastActionUptimes[computerUseAppScope(sessionID, pid)] = ProcessInfo.processInfo.systemUptime
       }
     }
-    guard let resolvedWindow else {
-      return try handleWindowlessKeyboardTool(
-        tool: tool, arguments: arguments, sessionID: sessionID, agentLabel: agentLabel, appName: appName, app: app)
+    return try ComputerUseConsent.$renew.withValue(consent(sessionID: sessionID, pid: pid, budget: budget)) {
+      guard let resolvedWindow else {
+        return try handleWindowlessKeyboardTool(
+          tool: tool, arguments: arguments, sessionID: sessionID, agentLabel: agentLabel, appName: appName, app: app)
+      }
+      return try handleWindowedTool(
+        tool: tool, arguments: arguments, sessionID: sessionID, agentLabel: agentLabel, appName: appName, app: app,
+        application: application, window: resolvedWindow.element, windowID: resolvedWindow.windowID)
     }
-    return try handleWindowedTool(
-      tool: tool, arguments: arguments, sessionID: sessionID, agentLabel: agentLabel, appName: appName, app: app,
-      application: application, window: resolvedWindow.element, windowID: resolvedWindow.windowID)
+  }
+
+  func consent(
+    sessionID: String, pid: pid_t, budget: ComputerUseReadBudget
+  ) -> @Sendable () throws -> Void {
+    { [self] in
+      try watcher.requireControlAllowed(sessionID: sessionID, pid: pid, resuming: false)
+      if kill(pid, 0) != 0, errno == ESRCH { throw BridgeError("The app quit before this action was finished.") }
+      if budget.isExhausted { throw BridgeError("The agent stopped waiting for this action, so it ended early.") }
+      try requireAccessibility()
+    }
   }
 
   private func handleWindowlessKeyboardTool(
