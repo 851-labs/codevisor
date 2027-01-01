@@ -8,7 +8,7 @@ pub fn State.hear(mut state: State, method: str, event: server.values.Value) -> 
     }
     match method {
         "turn/started" => state.hear_start(event.filled("turnId")),
-        "turn/foregroundCompleted" => if state.is_about_turn(event) { state.change_turn { mut turn => turn.has_answered = true } },
+        "turn/foregroundCompleted" => if state.is_about_turn(event) { state.change_turn { mut turn => turn.phase.answer() } },
         "turn/completed" | "turn/unqueued" => {
             if state.turn is .None || state.muse_turn() is .Some(_) && !state.is_about_turn(event) { return .None }
             state.finish_after_children(outcome_of(event))
@@ -47,8 +47,11 @@ pub fn State.take_question(mut state: State, id: str) -> Option<HeldQuestion> {
 priv fn State.is_about_turn(state: State, event: server.values.Value) -> bool { state.turn is .Some(_) && event.owned("turnId") == state.muse_turn() }
 
 priv fn State.hear_start(mut state: State, turn: Option<str>) needs { server.harness.EmitHost } {
-    if state.turn is .None { return state.start_turn("agent", turn, .None) }
-    state.change_turn { mut running => if running.muse_id is .None { running.muse_id = turn.clone() } }
+    if state.turn is .None {
+        let target: Target = if turn is .Some(id) { .Known { id: id.clone() } } else { .Anonymous }
+        return state.start_turn(target, .Agent)
+    }
+    state.change_turn { mut running => running.phase.started(turn) }
 }
 
 priv fn State.hear_item(mut state: State, event: server.values.Value, edge: Edge) needs { server.harness.EmitHost } {

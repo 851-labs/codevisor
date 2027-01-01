@@ -24,3 +24,24 @@
 | Any                  | Session closes                              | Forget children and close errand channel                |
 
 Only Following, Queued, Finishing and FinalRead hold up the parent. The reader processes drain requests before the matching turn's finish errand.
+
+## Muse turn lifecycle
+
+| From                                          | Event                                     | To and effect                                                                         |
+| --------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| Idle                                          | User prompt                               | Open with Starting target. Reserve the request and use its command ID until the reply |
+| Any running phase                             | Replacement prompt                        | End previous turn and start a fresh user turn                                         |
+| Idle                                          | Agent start                               | Open with Known or Anonymous target                                                   |
+| Anonymous target                              | Start with ID                             | Known, retaining phase                                                                |
+| Known or Starting target                      | Start notice                              | Retain target                                                                         |
+| Starting target                               | Matching reply                            | Known using returned ID or provisional command                                        |
+| Any other target or mismatched request        | Reply                                     | Ignore                                                                                |
+| Open with ID                                  | Steer                                     | Send the expected ID. Leave phase unchanged                                           |
+| Open without ID, Answered, Cancelling or Idle | Steer                                     | Decline                                                                               |
+| Open                                          | Matching foreground completion            | Answered                                                                              |
+| Answered or Cancelling                        | Foreground completion                     | Unchanged                                                                             |
+| Any running phase                             | Cancel                                    | Cancelling. Enqueue interrupt against the current target before releasing the lock    |
+| Idle                                          | Cancel                                    | No request                                                                            |
+| Running phase                                 | Matching end or unqueue                   | Drain children then end if this is still the same local turn                          |
+| Running phase                                 | Start refused, transport failure or close | End the affected turn                                                                 |
+| Any turn ending                               | Settle questions and emit stop            | Idle. User turns notify the waiting prompt. Agent turns have no waiter                |

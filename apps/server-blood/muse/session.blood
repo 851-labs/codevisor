@@ -125,10 +125,7 @@ priv fn Session.wait_until_ready(session: Session) {
 }
 
 priv fn State.note_start(mut state: State, id: u64, reply: server.harness.Reply) {
-    if state.starting != .Some(id) { return }
-    state.starting = .None
-    let .Given { value } = reply else { return }
-    if value.owned("turnId") is .Some(turn) { state.change_turn { mut running => running.muse_id = .Some(turn.clone()) } }
+    state.change_turn { mut turn => turn.phase.replied(id, reply) }
 }
 
 priv fn Follower.release(move follower: Follower) needs { server.harness.Leaving } {

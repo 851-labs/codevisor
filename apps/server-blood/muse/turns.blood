@@ -22,13 +22,14 @@ pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool ne
 }
 
 pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    let is_running = session.change { mut state =>
-        state.change_turn { mut turn => turn.is_cancelled = true }
-        state.turn is .Some(_)
+    let pending: Option<server.harness.Pending> = session.change { mut state =>
+        if state.turn is .None { return Option<server.harness.Pending>.None }
+        let target: Option<str> = .None
+        state.change_turn { mut turn => target = turn.phase.cancel() }
+        let request = server.values.object().with_text("commandId", command_id()).with_text("sessionId", state.key).with_some_text("turnId", target)
+        .Some(session.client.ask("turn/interrupt", .Some(request)))
     }
-    if !is_running { return server.harness.Stopped {} }
-    let turn = session.change { mut state => state.muse_turn() }
-    let _ = said(try session.command("turn/interrupt", server.values.object().with_some_text("turnId", turn)))?
+    if move pending is .Some(asked) { let _ = said(try server.harness.Pending.receive(move asked))? }
     server.harness.Stopped {}
 }
 
@@ -63,17 +64,17 @@ pub fn said(move outcome: Result<server.values.Value, server.harness.Refusal>) -
 
 priv fn Session.start(session: Session, mut state: State, prompt: server.harness.Prompt, command: str, move finished: std.sync.Sink<str>) -> (server.harness.Pending, str) needs { server.harness.EmitHost } {
     state.end_turn(Outcome {})
-    state.start_turn("user", .Some(command.clone()), .Some(move finished))
+    let asked = session.client.reserve()
+    state.start_turn(.Starting { request: asked.id, command: command.clone() }, .User { finished: move finished })
     let request = server.values.object().with_text("commandId", command).with("input", turn_input(prompt, state.skills)).with_text("sessionId", state.key)
-    let asked = session.client.ask("turn/start", .Some(request))
-    state.starting = .Some(asked.id)
+    session.client.ask_as(asked.id, "turn/start", .Some(request))
     (move asked, state.turn_id() ?? "")
 }
 
 priv fn State.steering(state: State, prompt: server.harness.Prompt) -> Option<(str, server.values.Value)> {
     let .Some(turn) = state.turn else { return .None }
-    if turn.is_cancelled || turn.has_answered { return .None }
-    .Some((turn.muse_id.clone()?, turn_input(prompt, state.skills)))
+    let .Open { target } = turn.phase else { return .None }
+    .Some((target.id()?, turn_input(prompt, state.skills)))
 }
 
 priv fn Session.pick_model(session: Session, value: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
