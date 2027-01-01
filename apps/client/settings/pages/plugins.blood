@@ -9,6 +9,7 @@ pub struct Plugins {
 pub fn Plugins.new() -> Plugins { Plugins {} }
 enum TargetMachine { First, Chosen(client.workspaces.MachineId) }
 enum PluginScreen {
+    Account(AccountDraft)
     SignIn(str, client.workspaces.Login, Progress)
     Installed, Server(str), Catalog(str, Vec<api.PluginCatalogEntry>), Entry(api.PluginCatalogEntry, InstallChoice)
     Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>)
@@ -26,6 +27,7 @@ pub enum PluginUpdate {
     Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
+    Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
     Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
     Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
@@ -80,7 +82,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
         .SignIn(_, _, _) => .Ready
         .Server(id) => .Queued(.Status(id.clone()))
         .Installed => .Needed
-        .Catalog(_, _) | .Entry(_, _) | .Add(_) => .Ready
+        .Account(_) | .Catalog(_, _) | .Entry(_, _) | .Add(_) => .Ready
     }
 }
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
@@ -112,7 +114,8 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             } else { why.message() }
             p.task = .Failed(q, reason)
         }
-        .Ok(.Browser) => if q is .SignIn(server, login) {
+        .Ok(.Saved) => if q is .SaveAccount(server, _, _) { p.task = .Queued(.Accounts(server.clone())) }
+        .Ok(.Browser) => if q is .SignIn(server, login) | .Authorize(server, login, _) {
             p.screen = .SignIn(server.clone(), login.clone(), .Waiting(id))
         }
         .Ok(.Servers(servers)) => {
@@ -122,7 +125,10 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             p.servers = move servers
         }
         .Ok(.Catalog(list)) => p.screen = .Catalog("", list.entries)
-        .Ok(.Details(entry)) => p.screen = .Entry(entry, .Inspect)
+        .Ok(.Details(entry)) => if q is .Configure(server, _, mode) {
+            if entry.accounts is .Some(spec) { p.screen = .Account(account_draft(server, mode, spec)) }
+            else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
+        } else { p.screen = .Entry(entry, .Inspect) }
         .Ok(.Options(info)) => if p.screen is .Entry(entry, _) {
             p.screen = .Entry(entry.clone(), .Choose(info.oauth))
         }
@@ -226,7 +232,22 @@ pub fn Plugins.on(mut p: Plugins, move a: PluginAction) {
             p.screen = .Add(draft)
         }
         .Add => p.screen = .Add(client.workspaces.ServerDraft {})
-        .Submit => if p.screen is .Add(draft) {
+        .Configure(id, mode) => for s in p.servers {
+            if s.id == id && s.catalog_id is .Some(catalog) {
+                p.task = .Queued(.Configure(id.clone(), catalog.clone(), mode.clone()))
+            }
+        }
+        .Write(key, text) => if p.screen is .Account(d) {
+            let draft = d.clone()
+            if key.is_empty() { draft.label = text } else { draft.answers.set(key, text) }
+            p.screen = .Account(draft)
+        }
+        .Answer(_) => {}
+        .Submit => if p.screen is .Account(d) {
+            let draft = d.clone()
+            p.task = draft.submit_account()
+            p.screen = .Account(draft)
+        } else if p.screen is .Add(draft) {
             let name = std.text.lower(std.text.trim(draft.name))
             if draft.origin is .New && p.servers.any({ s => std.text.lower(s.name) == name }) {
                 p.task = .Invalid("A server already has that name.")
@@ -284,6 +305,7 @@ priv fn submit(d: client.workspaces.ServerDraft) -> PluginTask {
 }
 fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match a {
+        .Answer(key) => [.Plugin(.Write(key.clone(), client.settings.asked.answer(given)))]
         .Field(field) => [.Plugin(.Set(field, given.text()))]
         .Keep(name, _) => [.Plugin(.Keep(name.clone(), given.is_on()))]
         .Toggle(id) => [.Plugin(.Ask(.Enable(id.clone(), given.is_on())))]
@@ -305,7 +327,7 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             []
         }
         .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
-        | .Retry | .Edit(_) | .Submit => [.Plugin(a.clone())]
+        | .Retry | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }
 

@@ -19,6 +19,19 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Remove(id) => api.delete_mcp(id)
             .Enable(id, enabled) => api.put_mcp_machine_state(id, api.SetMachineMcpEnabledRequest { enabled })
             .Tools(id) => api.get_mcp_tools(id)
+            .Configure(_, catalog, _) => api.get_plugins_catalog_item(catalog)
+            .SaveAccount(id, mode, body) => match mode {
+                .New(_) => api.post_plugin_accounts(id, body)
+                .Existing(account) => api.put_plugin_account(id, account.id, body)
+            }
+            .Authorize(id, login, body) => {
+                let request = api.post_plugin_accounts_oauth_start(id, api.StartPluginAccountOAuthRequest {})
+                request.body = std.json.encode(Authorization {
+                    label: body.label.clone(), values: body.values.clone()
+                    account_id: if login is .Again(account, _) { .Some(account.clone()) } else { .None }
+                })
+                request
+            }
             .Accounts(id) => api.get_plugin_accounts(id)
             .RemoveAccount(id, account) => api.delete_plugin_account(id, account)
             .Disconnect(id) => api.post_mcp_oauth_disconnect(id)
@@ -58,13 +71,17 @@ priv fn PluginQuestion.decode(
         .Servers => .Ok(.Servers(reply.read<Vec<api.McpServer>>()?))
         .Catalog => .Ok(.Catalog(reply.read<api.PluginCatalogResponse>()?))
         .Status(_) | .Enable(_, _) => .Ok(.Enabled(reply.read<api.MachineMcpState>()?))
-        .Details(_) => .Ok(.Details(reply.read<api.PluginCatalogEntry>()?))
+        .SaveAccount(_, _, _) => {
+            let _ = reply.done()?
+            .Ok(.Saved)
+        }
+        .Configure(_, _, _) | .Details(_) => .Ok(.Details(reply.read<api.PluginCatalogEntry>()?))
         .SignInOptions(_) => .Ok(.Options(reply.read<api.PluginCatalogSignIn>()?))
         .Install(_, _) | .Disconnect(_) | .Create(_) | .Update(_, _) => .Ok(.Changed(reply.read<api.McpServer>()?))
         .Tools(_) => .Ok(.Tools(reply.read<Vec<api.McpTool>>()?))
         .Accounts(_) => .Ok(.Accounts(reply.read<api.PluginAccountsResponse>()?))
         .Subscriptions => .Ok(.Subscriptions(reply.read<api.PluginEventSubscriptionsResponse>()?))
-        .SignIn(_, _) => {
+        .Authorize(_, _, _) | .SignIn(_, _) => {
             let _ = reply.done()?
             .Ok(.Browser)
         }
@@ -82,4 +99,10 @@ pub layer LivePlugins(
         line.with { mut l => l.ask(machine, PluginQuestion { action: request.clone() }) }
     }
     fn take_events() -> Vec<client.workspaces.PluginEvent> { line.with { mut l => l.take_events() } }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Authorization {
+    @std.Json(omit_empty: true) account_id: Option<str> = .None
+    @std.Json(omit_empty: true) label: Option<str> = .None
+    values: std.Map<str, api.Json>
 }

@@ -1,0 +1,132 @@
+/// A plugin or a sandbox needs to know things that this app can't know of. The server says which, and they look and
+/// behave like every other row.
+namespace client.settings.asked
+
+@derive(Eq) pub struct Field {
+    pub key: str
+    pub title: str
+    pub about: str = ""
+    pub prompt: str = ""
+    pub kind: Kind = .Text
+    pub need: Need = .Required
+    /// What counts until the person says something else.
+    pub start: str = ""
+    /// It is asked for only while the field with this key has this answer.
+    pub only_with: Option<(str, str)> = .None
+}
+@derive(Eq) pub enum Kind {
+    Text
+    /// A key or a password. With `is_saved` there is one already, and it stays if nothing is typed.
+    Secret { is_saved: bool }
+    /// A whole number from `least` to `most`.
+    Number { least: u64, most: u64, unit: str }
+    Switch
+    Choice(Vec<Pick>)
+}
+/// `about` is such as its price.
+@derive(Eq) pub struct Pick { pub id: str, pub title: str, pub about: str = "" }
+@derive(Copy, Eq) pub enum Need {
+    Required, Optional
+    /// Most people never change it, so it stands apart.
+    Advanced
+}
+
+/// What the person said, by the key of its field. Once they went on with something missing, it is said where.
+@derive(Eq) pub struct Answers { priv all: Vec<(str, str)> = [], priv validation: Validation = .Fresh }
+@derive(Eq) enum Validation { Fresh, Missing }
+pub fn no_answers() -> Answers { Answers {} }
+/// What was saved before. Secrets never are among it.
+pub fn answers_of(all: Vec<(str, str)>) -> Answers { Answers { all: all.clone() } }
+pub fn Answers.set(mut a: Answers, key: str, text: str) {
+    a.all.retain { one => one.0 != key }
+    a.all.push((key.clone(), text.clone()))
+}
+pub fn Answers.value(a: Answers, field: Field) -> str {
+    for (key, text) in a.all { if key == field.key { return text.clone() } }
+    field.start.clone()
+}
+/// Those that are asked for, as the answers are now.
+pub fn Answers.shown(a: Answers, fields: Vec<Field>) -> Vec<Field> {
+    let out: Vec<Field> = []
+    for f in fields {
+        let is_shown = match f.only_with {
+            .None => true, .Some((key, text)) => fields.any({ other => other.key == key && a.value(other) == text })
+        }
+        if is_shown { out.push(f.clone()) }
+    }
+    out
+}
+/// What goes to the service: each field that has something, also when it wasn't touched.
+pub fn Answers.given(a: Answers, fields: Vec<Field>) -> Vec<(str, str)> {
+    [(f.key.clone(), a.value(f)) for f in a.shown(fields) if !a.value(f).is_empty()]
+}
+/// What is wrong with the answer to a field, or nothing.
+priv fn Answers.problem(a: Answers, field: Field) -> str {
+    let text = std.text.trim(a.value(field)).clone()
+    if text.is_empty() {
+        if field.kind is .Secret { is_saved: true } || field.kind is .Switch || !(field.need is .Required) { return "" }
+        return "This is still missing."
+    }
+    if field.kind is .Number { least, most, unit } {
+        let number = std.text.parse_u64(text) catch { _ => return "This isn’t a whole number." }
+        if number < least || number > most { return std.text.trim("Between $least and $most $unit").clone() }
+    }
+    ""
+}
+/// Whether the person can go on. If not, the rows say from now on what is missing.
+pub fn Answers.check(mut a: Answers, fields: Vec<Field>) -> bool {
+    a.validation = if a.shown(fields).any({ f => !a.problem(f).is_empty() }) { .Missing } else { .Fresh }
+    a.validation is .Fresh
+}
+
+/// `msg` is what a row sends, by the key of its field. The answer comes with it, and `answer` reads it.
+pub fn Answers.rows<M: std.Clone + std.Storable>(
+    a: Answers, fields: Vec<Field>, msg: str -> M
+) -> Vec<client.settings.rows.Row<M>> {
+    [a.row(f, msg(f.key)) for f in a.shown(fields)]
+}
+pub fn answer(given: client.settings.rows.Given) -> str {
+    if given is .Switch(is_on) { if is_on { "true" } else { "false" } } else { given.text() }
+}
+priv fn Answers.row<M: std.Clone + std.Storable>(a: Answers, f: Field, move msg: M) -> client.settings.rows.Row<M> {
+    let value = a.value(f)
+    let control: client.settings.rows.Control<M> = match f.kind {
+        .Text | .Number { .. } => .Field { value, prompt: f.prompt.clone(), msg }
+        .Secret { is_saved } => .Secret {
+            status: if !value.is_empty() { .Done("Typed") } else if is_saved { .Done("Saved") } else { .Quiet }
+            prompt: if is_saved { "Type to replace it" } else { f.prompt.clone() }, msg
+        }
+        .Switch => .Switch { is_on: value == "true", msg }
+        .Choice(options) => .Choice {
+            options: [client.settings.rows.Choice.new(o.id, o.title).about(o.about) for o in options]
+            selected: value, msg, more: []
+        }
+    }
+    let about = f.about.clone()
+    if f.need is .Optional { about = if about.is_empty() { "You can leave it empty." } else { "$about You can leave it empty." } }
+    let row = client.settings.rows.Row.new<M>("asked-${f.key}", f.title, move control).about(about)
+    let problem = if a.validation is .Missing { a.problem(f) } else { "" }
+    if problem.is_empty() { move row } else { row.in_state(.Failed { reason: problem, again: .None }) }
+}
+
+test "what is missing is said once the person goes on, and a saved key can stay" {
+    let fields: Vec<Field> = [
+        Field { key: "name", title: "Name" }, Field { key: "key", title: "Key", kind: .Secret { is_saved: true } }
+        Field { key: "disk", title: "Disk", kind: .Number { least: 10, most: 100, unit: "GB" }, start: "20" }
+        Field { key: "region", title: "Region", need: .Optional }
+    ]
+    let a = no_answers()
+    assert a.rows(fields, { key => key.clone() }).all({ r => r.state is .Ready })
+    assert !a.check(fields) && a.rows(fields, { key => key.clone() })[0].state is .Failed { .. }
+    a.set("name", "Mine")
+    a.set("disk", "200")
+    assert !a.check(fields) && a.rows(fields, { key => key.clone() })[2].state is .Failed { reason, .. }
+        && reason == "Between 10 and 100 GB"
+    a.set("disk", "40")
+    let more = Field { key: "gpu", title: "GPU", only_with: .Some(("disk", "50")) }
+    assert a.shown([fields[2].clone(), more.clone()]).len() == 1
+    a.set("disk", "50")
+    assert a.shown([fields[2].clone(), more]).len() == 2
+    a.set("disk", "40")
+    assert a.check(fields) && a.given(fields) == [("name", "Mine"), ("disk", "40")]
+}

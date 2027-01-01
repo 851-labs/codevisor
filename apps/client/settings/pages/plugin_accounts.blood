@@ -1,0 +1,104 @@
+namespace client.settings.pages
+
+struct AccountDraft {
+    server: str, mode: client.workspaces.AccountMode, spec: api.PluginAccountSpec
+    label: str = "", answers: client.settings.asked.Answers
+}
+fn account_draft(
+    server: str, mode: client.workspaces.AccountMode, spec: api.PluginAccountSpec
+) -> AccountDraft {
+    let draft = AccountDraft {
+        server: server.clone(), mode: mode.clone(), spec: spec.clone(), answers: client.settings.asked.no_answers()
+    }
+    if mode is .Existing(account) { draft.label = (account.label ?? "").clone() }
+    for f in spec.fields {
+        if f.type_ is .Secret || f.generated == .Some(true) { continue }
+        if mode is .Existing(account) && (try account.values.get(f.key)) is .Ok(v) {
+            draft.answers.set(f.key, account_text(v))
+        } else if f.default_ is .Some(value) { draft.answers.set(f.key, account_text(value)) }
+        else if f.type_ is .Boolean { draft.answers.set(f.key, "false") }
+    }
+    draft
+}
+priv fn account_text(value: std.json.Value) -> str {
+    if value.as_str() is .Some(text) { return text.clone() }
+    std.json.encode(value)
+}
+priv fn AccountDraft.applies(d: AccountDraft, f: api.ConfigField) -> bool {
+    let .Some(when) = f.when else { return true }
+    let key = client.settings.asked.Field { key: when.key.clone(), title: "" }
+    let same = d.answers.value(key) == account_text(when.value)
+    match when.op { .Eq => same, .Neq => !same, .Unrecognized(_) => false }
+}
+priv fn AccountDraft.fields(d: AccountDraft) -> Vec<client.settings.asked.Field> {
+    let fields: Vec<client.settings.asked.Field> = []
+    for f in d.spec.fields {
+        if !d.applies(f) || f.generated == .Some(true) { continue }
+        let kind: client.settings.asked.Kind = match f.type_ {
+            .Secret | .Unrecognized(_) => continue
+            .Boolean => .Switch
+            .Choice => {
+                let options: Vec<client.settings.asked.Pick> = []
+                if f.choices is .Some(items) {
+                    for c in items {
+                        options.push(client.settings.asked.Pick { id: c.value.clone(), title: c.label.clone() })
+                    }
+                }
+                .Choice(options)
+            }
+            .Machine | .Url | .String | .Email | .Number => .Text
+        }
+        fields.push(client.settings.asked.Field {
+            key: f.key.clone(), title: f.label.clone(), about: (f.help ?? "").clone(), kind
+            prompt: (f.placeholder ?? "").clone(), need: if f.required { .Required } else { .Optional }
+        })
+    }
+    fields
+}
+fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask {
+    let fields = d.fields()
+    if !d.answers.check(fields) { return .Invalid("Complete the required fields.") }
+    for f in d.spec.fields {
+        if !d.applies(f) || !f.required || f.generated == .Some(true) { continue }
+        if f.type_ is .Secret {
+            if d.mode is .Existing(a) && a.secrets_set.contains(f.key) { continue }
+            return .Invalid("This account needs a credential. Finish setup on the machine.")
+        }
+        if f.type_ is .Unrecognized(_) { return .Invalid("Update Codevisor to configure this account.") }
+    }
+    let body = api.SavePluginAccountRequest { values: std.Map.new() }
+    let label = std.text.trim(d.label)
+    if !label.is_empty() || d.mode is .Existing(_) { body.label = .Some(label.clone()) }
+    for (key, value) in d.answers.given(fields) {
+        let is_bool = d.spec.fields.any { f => f.key == key && f.type_ is .Boolean }
+        let json = if is_bool { api.Json.of(value == "true") } else { api.Json.of(value) }
+        let _ = body.values.insert(key.clone(), json)
+    }
+    if d.spec.oauth is .None { return .Queued(.SaveAccount(d.server.clone(), d.mode.clone(), body)) }
+    let login: client.workspaces.Login = match d.mode {
+        .Existing(a) => .Again(a.id.clone(), (a.identity ?? "Account").clone())
+        .New(before) => .Add(before.clone())
+    }
+    .Queued(.Authorize(d.server.clone(), login, body))
+}
+fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
+    let title = if d.mode is .New(_) { "Add Account" } else { "Edit Account" }
+    let group = section(title, [
+        client.settings.rows.Row.field("label", "Account label", d.label, Msg.Plugin(.Answer("")))
+            .about("Optional. Use a name that distinguishes this account.")
+    ])
+    for item in move d.answers.rows(d.fields(), { key => Msg.Plugin(.Answer(key.clone())) }) {
+        group.rows.push(move item)
+    }
+    for f in d.spec.fields {
+        if !d.applies(f) || !(f.type_ is .Secret) { continue }
+        let status = if d.mode is .Existing(a) && a.secrets_set.contains(f.key) { "Saved" }
+            else if f.generated == .Some(true) { "Generated on the machine" } else { "Set up on the machine" }
+        group.rows.push(client.settings.rows.Row.value<Msg>("saved-${f.key}", f.label, status))
+    }
+    group.buttons = [
+        plug_button("Cancel", .Ask(.Accounts(d.server.clone())))
+        plug_button(if d.spec.oauth is .Some(_) { "Sign In" } else { "Save" }, .Submit)
+    ]
+    page_of([group])
+}
