@@ -574,3 +574,20 @@ test "a pinned workspace moves to a named section and keeps its open page when f
         assert d.shows("Add skin tones to the picker, unread")
     }
 }
+
+test "chat links reach the browser service and the workspace editor" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        d.click("report")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Couldn’t open link")
+        d.click("Dismiss")
+        d.click("README")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert tabs(d) == ["Chart token spend per model", "README.md"]
+    }
+}

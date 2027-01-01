@@ -4,7 +4,7 @@ namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Bots, BotEditor, BotProjects
-    NewChat, Chat
+    NewChat, Chat, Links
     CloseWindow, Tabs, Split, Drawer, Palette
     Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
@@ -17,7 +17,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
         .Skills => "settings-skills", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
-        .NewChat => "new-chat", .Chat => "chat"
+        .NewChat => "new-chat", .Chat => "chat", .Links => "chat-links"
         .CloseWindow => "close-window"
         .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
@@ -50,6 +50,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .CloseWindow => [
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
+        .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]

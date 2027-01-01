@@ -239,7 +239,7 @@ priv fn State.text_menu(s: State, over: Option<(u64, u32)>) -> ui.Menu<Msg> {
         m.item("Open Link", .OpenLink { row, to: to.clone(), me: ui.Id.none() })
         kit.add_menu_symbol(mut m, .Safari)
         let target = s.assets.link_target(to)
-        if target is .Some(.Web(_)) {
+        if s.has_browser_tab && target is .Some(.Web(_)) {
             m.item("Open in Browser Tab", .OpenLinkInTab { row, to: to.clone() })
             kit.add_menu_symbol(mut m, .Globe)
         }

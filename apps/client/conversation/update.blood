@@ -62,7 +62,7 @@ priv fn State.send(mut s: State) {
 priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>) -> Option<Out> {
     match move out {
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
-        .Some(.OpenLink(to) | .OpenLinkInTab(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
+        .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
         .Some(.Accept) => if s.refused_prompt() is .Some(id) { s.asks.push(.Retry(id)) }
         .Some(.Decline) => if s.refused_prompt() is .Some(id) { s.asks.push(.Discard(id)) }
         // What the rows of this part don't have: images, films, subagents and speech.
