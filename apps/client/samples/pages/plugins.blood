@@ -1,0 +1,117 @@
+/// Plugins in every state: one that works, one that needs a new sign-in, one of your own that is broken on a machine, and
+/// two in the catalog, of which one is connected step by step.
+namespace client.samples.pages
+
+priv struct PluginWorld { later: Later<client.plugins.Event> = Later {}, all: Vec<client.plugins.Plugin> = plugins() }
+priv fn on(laptop: client.plugins.Standing, studio: client.plugins.Standing) -> Vec<client.plugins.OnMachine> {
+    [
+        client.plugins.OnMachine { id: client.workspaces.MachineId { text: "laptop" }, standing: laptop.clone() }
+        client.plugins.OnMachine { id: client.workspaces.MachineId { text: "studio" }, standing: studio.clone() }
+    ]
+}
+priv fn plugins() -> Vec<client.plugins.Plugin> {
+    let key = client.settings.asked.Field { key: "key", title: "Key", prompt: "sk-…", kind: .Secret { is_saved: false } }
+    let place = client.settings.asked.Field { key: "region", title: "Region", kind: .Choice([
+        client.settings.asked.Pick { id: "eu", title: "Europe" }, client.settings.asked.Pick { id: "us", title: "United States" }
+    ]), start: "eu" }
+    [
+        client.plugins.Plugin {
+            id: "issues", name: "Issue Tracker", about: "Agents read and write your issues.", publisher: "Example"
+            website: "https://example.com", origin: .Catalog, machines: on(.Works, .Works)
+            accounts: .Some(client.plugins.Accounts {
+                noun: "Workspace", all: [client.plugins.Account { id: "a", name: "Example Team", detail: "robin@example.com" }]
+            })
+        }
+        client.plugins.Plugin {
+            id: "mail", name: "Mail", about: "Agents read your mail and write drafts.", publisher: "Example"
+            origin: .Catalog, machines: on(.Works, .NeedsSignIn), accounts: .Some(client.plugins.Accounts {
+                all: [client.plugins.Account { id: "m", name: "robin@example.com", works: false }]
+            })
+        }
+        client.plugins.Plugin {
+            id: "metrics", name: "Metrics", origin: .Own(client.plugins.Server {
+                place: .Web("https://metrics.example.com/mcp"), sign_in: .Token, extras: ["X-Team"]
+            }), machines: on(.Works, .Failed("The server didn’t answer."))
+        }
+        client.plugins.Plugin {
+            id: "browser", name: "Browser Use", about: "Agents use web pages as you do.", origin: .BuiltIn
+            machines: on(.Works, .Works)
+        }
+        client.plugins.Plugin {
+            id: "computer", name: "Computer Use", about: "Agents use the apps on a Mac.", origin: .BuiltIn
+            machines: on(.Needs("It needs Accessibility and Screen Recording in System Settings."), .Off)
+        }
+        client.plugins.Plugin { id: "docs", name: "Library Docs", about: "Agents look up how libraries work.", origin: .Catalog }
+        client.plugins.Plugin {
+            id: "errors", name: "Error Reports", about: "Agents look at the errors of your apps.", publisher: "Example"
+            origin: .Catalog, accounts: .Some(client.plugins.Accounts { ends_in_browser: false, steps: [
+                client.plugins.Step {
+                    title: "Make a key", about: "Choose “Read” as what it may do."
+                    page: .Some(("Open the Page", "https://example.com/keys"))
+                }
+                client.plugins.Step { title: "Put it in", fields: [key, place] }
+            ] })
+        }
+    ]
+}
+pub layer Plugins: client.plugins.PluginService {
+    let world: std.sync.Mutex<PluginWorld> = std.sync.Mutex.new(PluginWorld {})
+    fn list() -> core.RequestId {
+        world.with { mut w =>
+            let all = w.all.clone()
+            w.later.answer({ id => .Listed(id, .Ok(all.clone())) })
+        }
+    }
+    fn inside(plugin: str) -> core.RequestId {
+        let tools = [
+            client.plugins.Part { kind: .Tool, name: "search", about: "Finds what has these words." }
+            client.plugins.Part { kind: .Tool, name: "create", about: "Makes a new one." }
+            client.plugins.Part { kind: .Event, name: "assigned", about: "Something was given to you." }
+        ]
+        let automations: Vec<client.plugins.Automation> = if plugin != "issues" { [] } else { [
+            client.plugins.Automation { id: "x", title: "When an issue is assigned to you", about: "It starts a chat in ledger." }
+        ] }
+        world.with { mut w => w.later.answer({ id =>
+            .Inside(id, .Ok(client.plugins.Inside { parts: tools.clone(), automations: automations.clone() }))
+        }) }
+    }
+    fn act(deed: client.plugins.Deed) -> core.RequestId {
+        world.with { mut w =>
+            match deed {
+                .Switch { plugin, machine, is_on } => for one in mut w.all { if one.id == plugin {
+                    for m in mut one.machines { if m.id == machine { m.standing = if is_on { .Works } else { .Off } } }
+                } }
+                .Remove(id) => for one in mut w.all { if one.id == id { one.machines = [] } }
+                .SaveServer { plugin: .None, name, server } => w.all.push(client.plugins.Plugin {
+                    id: name.clone(), name: name.clone(), origin: .Own(server.clone()), machines: on(.Works, .Works)
+                })
+                .RemoveAccount { .. } | .StopAutomation { .. } | .SaveServer { .. } | .SetExtra { .. } | .SetToken { .. } => {}
+            }
+            w.later.answer({ id => .Done(id, .Ok(())) })
+        }
+    }
+    fn connect(what: client.plugins.Connecting, given: Vec<(str, str)>) -> core.RequestId {
+        world.with { mut w =>
+            if given.any({ one => one.1 == "wrong" }) {
+                return w.later.answer({ id =>
+                    .Connection(id, .Err(.Refused { status: 400, message: "This key doesn’t work." }))
+                })
+            }
+            let (.Plugin(plugin) | .Account { plugin, .. }) = what.clone()
+            for one in mut w.all {
+                if one.id != plugin { continue }
+                one.machines = on(.Works, .Works)
+                if one.accounts is .Some(a) {
+                    let next = a.clone()
+                    for x in mut next.all { x.works = true }
+                    if next.all.is_empty() { next.all.push(client.plugins.Account { id: "new", name: "robin@example.com" }) }
+                    one.accounts = .Some(next)
+                }
+            }
+            if what is .Plugin(_) { return w.later.answer({ id => .Connection(id, .Ok(.Done)) }) }
+            w.later.at(WORK_TURNS * 2, .Connected(plugin))
+            w.later.answer({ id => .Connection(id, .Ok(.InBrowser("https://example.com/sign-in"))) })
+        }
+    }
+    fn take_events() -> Vec<client.plugins.Event> { world.with { mut w => w.later.run_turn() } }
+}

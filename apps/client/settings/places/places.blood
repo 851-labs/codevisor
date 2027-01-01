@@ -2,65 +2,111 @@
 namespace client.settings.places
 
 @derive(Eq, Show) pub enum Place {
-    General, Appearance, Notifications, Shortcuts, Developer
-    Harnesses
+    General, Account, Appearance, Notifications, Shortcuts, Developer
+    Harnesses, Skills, Plugins, Voice
+    Machines, Projects, Sandboxes
     /// One of them, by its id.
-    Harness(str)
+    Harness(str), Skill(str), Plugin(str), Machine(str), Project(str)
+    /// How large a sandbox is, and who runs it.
+    Size(str), Provider(str)
+    AddSkills, AddServer, PluginCatalog
+    /// The tools and the like of a plugin.
+    InsidePlugin(str)
+    /// Who can run sandboxes, and what one of them needs to know for that.
+    Vendors, NewProvider(str)
+    /// For this provider.
+    NewSize(str)
 }
 /// The pages of the list, in its order. A group without a title is the first.
 pub fn groups() -> Vec<(str, Vec<Place>)> {
     [
-        ("", [.General, .Appearance, .Notifications, .Shortcuts, .Developer])
-        ("Agents", [.Harnesses])
+        ("", [.General, .Account, .Appearance, .Notifications, .Shortcuts, .Developer])
+        ("Agents", [.Harnesses, .Skills, .Plugins, .Voice])
+        ("Where They Work", [.Machines, .Projects, .Sandboxes])
     ]
 }
 /// The page that it lies below, if it isn't in the list itself.
 pub fn Place.parent(p: Place) -> Option<Place> {
     match p {
-        .Harness(_) => .Some(.Harnesses)
-        .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses => .None
+        .Harness(_) => .Some(.Harnesses), .Skill(_) | .AddSkills => .Some(.Skills)
+        .Plugin(_) | .AddServer | .PluginCatalog => .Some(.Plugins), .InsidePlugin(id) => .Some(.Plugin(id.clone()))
+        .Machine(_) => .Some(.Machines), .Project(_) => .Some(.Projects)
+        .Size(_) | .Provider(_) | .Vendors | .NewSize(_) => .Some(.Sandboxes), .NewProvider(_) => .Some(.Vendors)
+        .General | .Account | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses | .Skills | .Plugins
+        | .Voice | .Machines | .Projects | .Sandboxes => .None
     }
 }
-/// The row of its parent that leads to it.
+/// The row of its parent that leads to it, where one does.
 pub fn Place.row_in_parent(p: Place) -> str {
     match p {
-        .Harness(id) => id.clone()
-        .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses => ""
+        .Harness(id) | .Skill(id) | .Plugin(id) | .Machine(id) | .Project(id) | .Size(id) | .NewProvider(id) => id.clone()
+        .InsidePlugin(_) => "inside", .Vendors => "add"
+        .General | .Account | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses | .Skills | .Plugins
+        | .Voice | .Machines | .Projects | .Sandboxes | .Provider(_) | .AddSkills | .AddServer | .PluginCatalog
+        | .NewSize(_) => ""
     }
 }
 /// The one of the list that shows as chosen.
-pub fn Place.in_list(p: Place) -> Place { p.parent() ?? p.clone() }
+pub fn Place.in_list(p: Place) -> Place { if p.parent() is .Some(up) { up.in_list() } else { p.clone() } }
 
 /// For one below another page this is what it is before its own name is known.
 pub fn Place.title(p: Place) -> str {
     match p {
-        .General => "General", .Appearance => "Appearance", .Notifications => "Notifications"
-        .Shortcuts => "Shortcuts", .Developer => "Developer", .Harnesses => "Harnesses", .Harness(_) => "Harness"
+        .General => "General", .Account => "Account", .Appearance => "Appearance", .Notifications => "Notifications"
+        .Shortcuts => "Shortcuts", .Developer => "Developer", .Harnesses => "Harnesses", .Skills => "Skills"
+        .Plugins => "Plugins", .Voice => "Voice", .Machines => "Machines", .Projects => "Projects"
+        .Sandboxes => "Sandboxes", .Harness(_) => "Harness", .Skill(_) => "Skill", .Plugin(_) => "Plugin"
+        .Machine(_) => "Machine", .Project(_) => "Project", .Size(_) => "Size", .Provider(_) => "Provider"
+        .AddSkills => "Add Skills", .AddServer => "Add Your Own Server", .PluginCatalog => "Browse Plugins"
+        .InsidePlugin(_) => "What It Brings", .Vendors | .NewProvider(_) => "Add a Provider", .NewSize(_) => "Add a Size"
     }
 }
-/// What a link calls it. It stays when the title changes.
+/// What a link calls it. It stays when the title changes. A word with a plus is never the id of something, because in
+/// those a plus is written as "%2B".
 pub fn Place.id(p: Place) -> str {
     match p {
-        .General => "general", .Appearance => "appearance", .Notifications => "notifications"
-        .Shortcuts => "shortcuts", .Developer => "developer", .Harnesses => "harnesses"
-        .Harness(id) => "harnesses/${encoded(id)}"
+        .General => "general", .Account => "account", .Appearance => "appearance", .Notifications => "notifications"
+        .Shortcuts => "shortcuts", .Developer => "developer", .Harnesses => "harnesses", .Skills => "skills"
+        .Plugins => "plugins", .Voice => "voice", .Machines => "machines", .Projects => "projects"
+        .Sandboxes => "sandboxes"
+        .Harness(id) => "harnesses/${encoded(id)}", .Skill(id) => "skills/${encoded(id)}"
+        .Plugin(id) => "plugins/${encoded(id)}", .Machine(id) => "machines/${encoded(id)}"
+        .Project(id) => "projects/${encoded(id)}", .Size(id) => "sandboxes/${encoded(id)}"
+        .Provider(id) => "sandboxes/+providers/${encoded(id)}", .AddSkills => "skills/+add"
+        .AddServer => "plugins/+server", .PluginCatalog => "plugins/+catalog"
+        .InsidePlugin(id) => "plugins/+inside/${encoded(id)}", .Vendors => "sandboxes/+vendors"
+        .NewProvider(id) => "sandboxes/+vendors/${encoded(id)}", .NewSize(id) => "sandboxes/+size/${encoded(id)}"
     }
 }
 pub fn Place.from_id(id: str) -> Option<Place> {
     let parts = std.text.split(id, "/")
+    let item = if parts.len() > 1 { parts[1].clone() } else { "" }
+    if item.starts_with("+") { return special(parts[0], item, if parts.len() > 2 { decoded(parts[2])? } else { "" }) }
     for (_, all) in groups() {
         for p in all {
             if p.id() != parts[0] { continue }
-            return if parts.len() == 1 { .Some(p.clone()) } else { p.below(decoded(parts[1])?) }
+            return if parts.len() == 1 { .Some(p.clone()) } else { p.below(decoded(item)?) }
         }
     }
     .None
 }
 /// The page for `item` below this one.
 priv fn Place.below(p: Place, item: str) -> Option<Place> {
+    let item = item.clone()
     match p {
-        .Harnesses => .Some(.Harness(item.clone()))
-        .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harness(_) => .None
+        .Harnesses => .Some(.Harness(item)), .Skills => .Some(.Skill(item)), .Plugins => .Some(.Plugin(item))
+        .Machines => .Some(.Machine(item)), .Projects => .Some(.Project(item)), .Sandboxes => .Some(.Size(item))
+        _ => .None
+    }
+}
+priv fn special(page: str, word: str, item: str) -> Option<Place> {
+    let item = item.clone()
+    match "$page/$word" {
+        "skills/+add" => .Some(.AddSkills), "plugins/+server" => .Some(.AddServer)
+        "plugins/+catalog" => .Some(.PluginCatalog), "plugins/+inside" => .Some(.InsidePlugin(item))
+        "sandboxes/+providers" => .Some(.Provider(item)), "sandboxes/+size" => .Some(.NewSize(item))
+        "sandboxes/+vendors" => .Some(if item.is_empty() { .Vendors } else { .NewProvider(item) })
+        _ => .None
     }
 }
 priv fn encoded(text: str) -> str {
@@ -104,4 +150,14 @@ test "a link to one thing and a row of it takes any name" {
     assert Link.from_text(link.to_text()) == .Some(link.clone())
     assert Link.from_text("codevisor://settings/general/else") is .None
     assert link.place.in_list() == .Harnesses && Place.Developer.in_list() == .Developer
+}
+test "every page below another one has a link, also when something is called like a page" {
+    let below: Vec<Place> = [
+        .Skill("+add"), .AddSkills, .Plugin("a"), .PluginCatalog, .AddServer, .InsidePlugin("a"), .Machine("m"), .Project("x/y")
+        .Size("s"), .Provider("p"), .Vendors, .NewProvider("cloud"), .NewSize("p")
+    ]
+    for p in below {
+        assert Place.from_id(p.id()) == .Some(p.clone()) && p.parent() is .Some(_)
+        assert p.in_list().parent() is .None
+    }
 }

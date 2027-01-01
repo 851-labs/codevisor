@@ -5,7 +5,8 @@ namespace client.window
 struct Chosen {
     preferences: client.preferences.Preferences = client.preferences.Preferences.new()
     device: client.device.Device = client.device.Device.new()
-    harnesses: client.harnesses.Harnesses = client.harnesses.Harnesses.new()
+    /// What the pages show of machines and of the account.
+    data: client.settings.data.Data = client.settings.data.Data.new()
     /// The commands as the page of shortcuts lists them.
     groups: Vec<client.settings.pages.CommandGroup> = []
 }
@@ -18,14 +19,14 @@ fn Chosen.new() -> Chosen {
 priv fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
         preferences: s.chosen.preferences, device: s.chosen.device, keymap: s.commands.keymap, commands: s.chosen.groups
-        machines: s.known.machines, harnesses: s.chosen.harnesses
+        machines: s.known.machines, data: s.chosen.data
     }
 }
 /// Shows the settings at a row, or where they are open.
 fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, mut cmds: ui.Cmds<Msg>) {
     let .Some(settings) = std.mem.take(mut s.settings) else {
-        s.chosen.harnesses.follow(s.known.machines)
-        s.chosen.harnesses.machines.want(.None)
+        s.chosen.data.ask_for_all(s.known.machines)
+        if link is .Some(l) { s.chosen.data.open(l.place) }
         s.settings = .Some(client.settings.State.open(link, s.known_to_settings(), cmds.now()))
         return
     }
@@ -34,10 +35,16 @@ fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, 
 }
 fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmds<Msg>) {
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
+    let before = settings.place().clone()
     let out = cmds.scope({ (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut c =>
         settings.on(move m, s.known_to_settings(), mut c)
     }
+    let place = settings.place().clone()
     s.settings = .Some(move settings)
+    if place != before {
+        s.chosen.data.open(place)
+        if out.is_empty() { s.refresh_settings(cmds.now()) }
+    }
     if out.is_empty() { return }
     let links: Vec<client.settings.places.Link> = []
     for one in move out {
@@ -50,7 +57,7 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
             }
             .Page(.Begin(task)) => s.chosen.device.begin(move task)
             .Page(.Go(link)) => links.push(move link)
-            .Page(.Harness(act)) => s.chosen.harnesses.run(move act)
+            .Page(.Act(act)) => s.chosen.data.run(move act)
             .Page(.SetKeys(command, keys)) => {
                 s.commands.keymap.set(command, move keys)
                 s.choose(.Shortcuts, .Text(s.commands.keymap.to_text()))
@@ -91,15 +98,18 @@ fn State.refresh_settings(mut s: State, now: u64) {
 
 /// Something about the settings came from outside: the store, this computer, or a machine.
 pub enum Learned {
-    Preference(client.preferences.Update), Device(client.device.Update), Harness(client.harnesses.Update)
+    Preference(client.preferences.Update), Device(client.device.Update), Data(client.settings.data.Update)
 }
 fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
-    let next: Option<client.settings.places.Link> = .None
+    let links: Vec<client.settings.places.Link> = []
     match move what {
         .Device(u) => s.chosen.device.on(move u)
-        .Harness(u) => if s.chosen.harnesses.on(move u) is .Some(turn) {
-            if turn.page is .Some(url) { s.chosen.device.begin(.OpenWebPage(url.clone())) }
-            next = .Some(client.settings.pages.sign_in_row(turn.harness))
+        .Data(u) => for next in move s.chosen.data.on(move u) {
+            match move next {
+                .OpenWebPage(url) => s.chosen.device.begin(.OpenWebPage(url))
+                // Only if the person is still there.
+                .Go { from, to } => if s.settings is .Some(settings) && settings.is_at(from) { links.push(move to) }
+            }
         }
         .Preference(u) => {
             let before = [s.chosen.preferences.text(one) for one in APPLIED_HERE]
@@ -110,18 +120,15 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
         }
     }
     s.refresh_settings(cmds.now())
-    // The keyboard goes on with the sign-in, unless the person is elsewhere by now.
-    if next is .Some(link) && s.settings is .Some(settings) && settings.is_at(link.place) {
-        s.open_settings(.Some(link), mut cmds)
-    }
+    for link in move links { s.open_settings(.Some(link), mut cmds) }
 }
 /// Asks the store and this computer once a turn, for what came in and for what they were asked to do.
 fn State.learned(s: State) -> Vec<Msg> needs {
-    client.preferences.Store, client.device.Host, client.harnesses.HarnessService
+    client.preferences.Store, client.device.Host, client.settings.data.Services
 } {
     let out = [Msg.Learned(.Preference(move u)) for u in move s.chosen.preferences.take_updates()]
     for u in move s.chosen.device.take_updates() { out.push(.Learned(.Device(move u))) }
-    for u in move s.chosen.harnesses.take_updates() { out.push(.Learned(.Harness(move u))) }
+    for u in move s.chosen.data.take_updates() { out.push(.Learned(.Data(move u))) }
     out
 }
 /// Quitting asks first, unless the person doesn't want that. A tool that ends its run is no person.

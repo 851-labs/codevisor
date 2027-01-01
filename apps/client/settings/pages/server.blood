@@ -1,0 +1,214 @@
+/// The pages with data from a machine or from the account. Each feature has its own pages in a package beside it, and
+/// here they get what they show and say where a person goes from them.
+namespace client.settings.pages
+
+/// From the controls of each.
+@derive(Eq) pub enum ServerMsg {
+    Account(client.account.settings.Msg), Harness(client.harnesses.settings.Msg), Machine(client.machines.settings.Msg)
+    Plugin(client.plugins.settings.Msg), Project(client.projects.settings.Msg), Sandbox(client.sandboxes.settings.Msg)
+    Skill(client.skills.settings.Msg), Voice(client.voice.settings.Msg)
+}
+
+fn server_page(place: client.settings.places.Place, k: Known) -> client.settings.rows.Page<Msg> {
+    match place {
+        .Account => client.account.settings.page(k.data.account, k.preferences.is_on(.ConnectedAgents))
+            .map({ move m => Msg.Server(.Account(move m)) })
+        .Harnesses => client.harnesses.settings.list(k.for_harnesses()).map({ move m => Msg.Server(.Harness(move m)) })
+        .Harness(id) => client.harnesses.settings.one(id, k.for_harnesses()).map({ move m => Msg.Server(.Harness(move m)) })
+        .Machines => client.machines.settings.list(k.for_machines()).map({ move m => Msg.Server(.Machine(move m)) })
+        .Machine(id) => client.machines.settings.one(client.workspaces.MachineId { text: id.clone() }, k.for_machines())
+            .map({ move m => Msg.Server(.Machine(move m)) })
+        .Plugins | .PluginCatalog | .AddServer | .Plugin(_) | .InsidePlugin(_) =>
+            k.plugin_page(place).map({ move m => Msg.Server(.Plugin(move m)) })
+        .Projects => client.projects.settings.list(k.for_projects()).map({ move m => Msg.Server(.Project(move m)) })
+        .Project(id) => client.projects.settings.one(id, k.for_projects()).map({ move m => Msg.Server(.Project(move m)) })
+        .Skills => client.skills.settings.list(k.data.skills).map({ move m => Msg.Server(.Skill(move m)) })
+        .Skill(id) => client.skills.settings.one(id, k.data.skills).map({ move m => Msg.Server(.Skill(move m)) })
+        .AddSkills => client.skills.settings.add(k.data.skills).map({ move m => Msg.Server(.Skill(move m)) })
+        .Voice => if k.preferences.is_on(.Voice) {
+            client.voice.settings.page(k.data.voice).map({ move m => Msg.Server(.Voice(move m)) })
+        } else { voice_is_off() }
+        .Sandboxes | .Vendors | .Size(_) | .Provider(_) | .NewProvider(_) | .NewSize(_) =>
+            k.sandbox_page(place).map({ move m => Msg.Server(.Sandbox(move m)) })
+        .General | .Appearance | .Notifications | .Shortcuts | .Developer => page_of([])
+    }
+}
+priv fn Known.plugin_page(
+    k: Known, place: client.settings.places.Place
+) -> client.settings.rows.Page<client.plugins.settings.Msg> {
+    let of = client.plugins.settings.Known { plugins: k.data.plugins, machines: k.machines }
+    match place {
+        .PluginCatalog => client.plugins.settings.catalog(of), .AddServer => client.plugins.settings.add_server(of)
+        .Plugin(id) => client.plugins.settings.one(id, of), .InsidePlugin(id) => client.plugins.settings.inside(id, of)
+        _ => client.plugins.settings.list(of)
+    }
+}
+priv fn Known.sandbox_page(
+    k: Known, place: client.settings.places.Place
+) -> client.settings.rows.Page<client.sandboxes.settings.Msg> {
+    let of = k.data.sandboxes
+    match place {
+        .Vendors => client.sandboxes.settings.vendors(of), .Size(id) => client.sandboxes.settings.form(.Size(id.clone()), of)
+        .Provider(id) => client.sandboxes.settings.form(.Provider(id.clone()), of)
+        .NewProvider(vendor) => client.sandboxes.settings.form(.NewProvider { vendor: vendor.clone() }, of)
+        .NewSize(provider) => client.sandboxes.settings.form(.NewSize { provider: provider.clone() }, of)
+        _ => client.sandboxes.settings.list(of)
+    }
+}
+/// A link can lead here although the list doesn't have it.
+priv fn voice_is_off() -> client.settings.rows.Page<Msg> {
+    client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+        icon: .Voice, title: "Calls with bots are turned off", text: "They are an experiment that isn’t done yet."
+        button: .Some(.new("Turn On in Developer…", Msg.Go(.to(.Developer, "voice"))))
+    }) }
+}
+priv fn Known.for_harnesses(k: Known) -> client.harnesses.settings.Known from { k } {
+    client.harnesses.settings.Known { harnesses: k.data.harnesses, machines: k.machines }
+}
+priv fn Known.for_projects(k: Known) -> client.projects.settings.Known from { k } {
+    client.projects.settings.Known { projects: k.data.projects, machines: k.machines }
+}
+priv fn Known.for_machines(k: Known) -> client.machines.settings.Known from { k } {
+    client.machines.settings.Known {
+        machines: k.machines, settings: k.data.machines, has_account: k.data.account.person() is .Some(_)
+    }
+}
+
+/// The name of the one thing that a page is about, once it is known.
+fn Known.name_of(k: Known, place: client.settings.places.Place) -> Option<str> {
+    let setup = k.data.sandboxes.setup.value()
+    match place {
+        .Harness(id) => if k.data.harnesses.any_of(id) is .Some(one) { .Some(one.name.clone()) } else { .None }
+        .Skill(id) => if k.data.skills.find_by_id(id) is .Some(one) { .Some(one.name.clone()) } else { .None }
+        .Plugin(id) => if k.data.plugins.of(id) is .Some(one) { .Some(one.name.clone()) } else { .None }
+        .Machine(id) => if k.machines.find({ m => m.id.text == id }) is .Some(one) { .Some(one.name.clone()) } else { .None }
+        .Project(id) => if k.data.projects.of(id) is .Some(one) { .Some(one.name.clone()) } else { .None }
+        .Size(id) => if setup is .Some(s) && s.size(id) is .Some(one) { .Some(one.name.clone()) } else { .None }
+        .Provider(id) => if setup is .Some(s) && s.provider(id) is .Some(one) { .Some(one.name.clone()) } else { .None }
+        .NewProvider(id) => if setup is .Some(s) && s.vendor(id) is .Some(one) { .Some("Add ${one.name}") } else { .None }
+        _ => .None
+    }
+}
+/// The pages below this one of the list, as far as they are known.
+fn Known.below(k: Known, place: client.settings.places.Place) -> Vec<client.settings.places.Place> {
+    match place {
+        .Harnesses => [.Harness(id.clone()) for (id, _) in k.data.harnesses.all()]
+        .Skills => {
+            let out: Vec<client.settings.places.Place> = [.AddSkills]
+            if k.data.skills.list.value() is .Some(all) { for one in all { out.push(.Skill(one.id.clone())) } }
+            out
+        }
+        .Plugins => {
+            let out: Vec<client.settings.places.Place> = [.PluginCatalog, .AddServer]
+            if k.data.plugins.list.value() is .Some(all) { for one in all { out.push(.Plugin(one.id.clone())) } }
+            out
+        }
+        .Machines => [.Machine(m.id.text.clone()) for m in k.machines]
+        .Projects => [.Project(g.id.clone()) for g in k.data.projects.all()]
+        .Sandboxes => {
+            let out: Vec<client.settings.places.Place> = []
+            if k.data.sandboxes.setup.value() is .Some(setup) {
+                for one in setup.providers { out.push(.Provider(one.id.clone())) }
+                for one in setup.sizes { out.push(.Size(one.id.clone())) }
+            }
+            out
+        }
+        _ => []
+    }
+}
+
+fn on_server(move m: ServerMsg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    match move m {
+        .Account(m) => {
+            let out = cmds.scope({ (move m: client.account.settings.Msg) -> Msg => .Server(.Account(move m)) }) { mut c =>
+                client.account.settings.on(move m, given, mut c)
+            }
+            match move out {
+                .Some(.Act(act)) => [.Act(.Account(move act))], .Some(.OpenPage(url)) => [.Begin(.OpenWebPage(url))], .None => []
+            }
+        }
+        .Harness(m) => {
+            let out = cmds.scope({ (move m: client.harnesses.settings.Msg) -> Msg => .Server(.Harness(move m)) }) { mut c =>
+                client.harnesses.settings.on(move m, given, mut c)
+            }
+            on_harness(move out)
+        }
+        .Machine(m) => {
+            let out = cmds.scope({ (move m: client.machines.settings.Msg) -> Msg => .Server(.Machine(move m)) }) { mut c =>
+                client.machines.settings.on(move m, given, mut c)
+            }
+            match move out {
+                .Some(.Act(act)) => [.Act(.Machine(move act))], .Some(.Show(.Some(id))) => to(.Machine(id.text.clone()))
+                .Some(.Show(.None)) => to(.Machines), .Some(.ShowAccount) => to(.Account), .None => []
+            }
+        }
+        .Plugin(m) => {
+            let out = cmds.scope({ (move m: client.plugins.settings.Msg) -> Msg => .Server(.Plugin(move m)) }) { mut c =>
+                client.plugins.settings.on(move m, given, mut c)
+            }
+            match move out {
+                .Some(.Act(act)) => [.Act(.Plugin(move act))], .Some(.OpenPage(url)) => [.Begin(.OpenWebPage(url))]
+                .Some(.Show(page)) => to(match page {
+                    .List => .Plugins, .Catalog => .PluginCatalog, .AddServer => .AddServer, .One(id) => .Plugin(id.clone())
+                    .Inside(id) => .InsidePlugin(id.clone())
+                })
+                .None => []
+            }
+        }
+        .Project(m) => {
+            let out = cmds.scope({ (move m: client.projects.settings.Msg) -> Msg => .Server(.Project(move m)) }) { mut c =>
+                client.projects.settings.on(move m, given, mut c)
+            }
+            match move out {
+                .Some(.Act(act)) => [.Act(.Project(move act))], .Some(.Show(.Some(id))) => to(.Project(id))
+                .Some(.Show(.None)) => to(.Projects), .None => []
+            }
+        }
+        .Sandbox(m) => {
+            let out = cmds.scope({ (move m: client.sandboxes.settings.Msg) -> Msg => .Server(.Sandbox(move m)) }) { mut c =>
+                client.sandboxes.settings.on(move m, given, mut c)
+            }
+            match move out {
+                .Some(.Act(act)) => [.Act(.Sandbox(move act))]
+                .Some(.Show(page)) => to(match page {
+                    .List => .Sandboxes, .Vendors => .Vendors, .Form(of) => client.settings.data.place_of(of)
+                })
+                .None => []
+            }
+        }
+        .Skill(m) => {
+            let out = cmds.scope({ (move m: client.skills.settings.Msg) -> Msg => .Server(.Skill(move m)) }) { mut c =>
+                client.skills.settings.on(move m, given, mut c)
+            }
+            match move out {
+                .Some(.Act(act)) => [.Act(.Skill(move act))]
+                .Some(.Show(page)) => to(match page { .List => .Skills, .Add => .AddSkills, .One(id) => .Skill(id.clone()) })
+                .None => []
+            }
+        }
+        .Voice(m) => {
+            let out = cmds.scope({ (move m: client.voice.settings.Msg) -> Msg => .Server(.Voice(move m)) }) { mut c =>
+                client.voice.settings.on(move m, given, mut c)
+            }
+            if move out is .Some(act) { [.Act(.Voice(move act))] } else { [] }
+        }
+    }
+}
+priv fn to(move place: client.settings.places.Place) -> Vec<Out> { [.Go(client.settings.places.Link { place })] }
+/// Where a sign-in to this harness goes on.
+priv fn on_harness(move out: Option<client.harnesses.settings.Out>) -> Vec<Out> {
+    match move out {
+        .Some(.Act(act)) => {
+            let next: Option<str> = match act {
+                .SignIn { harness, .. } | .ChooseMethod { harness, .. } => .Some(harness.clone())
+                .Begin(_) | .Give { .. } | .SignInAgain { .. } | .CancelSignIn { .. } | .Look(_) => .None
+            }
+            let out: Vec<Out> = [.Act(.Harness(move act))]
+            if next is .Some(id) { out.push(.Go(.to(.Harness(id.clone()), client.harnesses.settings.SIGN_IN_ROW))) }
+            out
+        }
+        .Some(.Show(.Some(id))) => to(.Harness(id)), .Some(.Show(.None)) => to(.Harnesses)
+        .Some(.OpenPage(url)) => [.Begin(.OpenWebPage(url))]
+        .None => []
+    }
+}

@@ -4,7 +4,7 @@ namespace client.window
 /// The services that the window hears from.
 pub bundle News = {
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
-    client.workspaces.Terminals, client.preferences.Store, client.device.Host, client.harnesses.HarnessService
+    client.workspaces.Terminals, client.preferences.Store, client.device.Host, client.settings.data.Services
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -57,12 +57,11 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 s.recover(machine.id, .Reconnected)
             }
         }
-        let changed = s.machines_to_ask_again(update)
+        if s.settings is .Some(_) { s.chosen.data.hear(update, s.known) }
         if s.known.apply(move update) is .Some(.Missed { machine }) { s.recover(machine, .Missed) }
-        for one in move changed { s.chosen.harnesses.machines.want(.Some(one)) }
     }
     if s.settings is .Some(_) {
-        s.chosen.harnesses.follow(s.known.machines)
+        s.chosen.data.follow(s.known.machines)
         s.refresh_settings(now)
     }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }
@@ -76,29 +75,5 @@ priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: c
     }
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.recover(why) }
-    }
-}
-
-/// While the settings are open: the machines whose harnesses can be different now.
-priv fn State.machines_to_ask_again(
-    s: State, update: client.workspaces.MachineUpdate
-) -> Vec<client.workspaces.MachineId> {
-    if s.settings is .None { return [] }
-    match update {
-        .Event { machine, event } => {
-            let is_about_them = event.kind is .HarnessAuthUpdated | .HarnessAccountUpdated | .HarnessLifecycleUpdated
-                | .SyncChanged
-            if is_about_them { [machine.clone()] } else { [] }
-        }
-        .Missed { machine } => [machine.clone()]
-        .Machines(machines) => {
-            let back: Vec<client.workspaces.MachineId> = []
-            for m in machines {
-                let was_away = s.known.machine(m.id) is .Some(old) && !(old.reach is .Online)
-                if was_away && m.reach is .Online { back.push(m.id.clone()) }
-            }
-            back
-        }
-        .Workspaces { .. } => []
     }
 }

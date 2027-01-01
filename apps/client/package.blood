@@ -10,10 +10,13 @@ Package {
         Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "window_wake", caps: [.Clock], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }
-        Dep { name: "client.window", allow_ffi: true }, Dep { name: "client.samples" }
+        Dep { name: "client.window", allow_ffi: true }, Dep { name: "client.samples", allow_ffi: true }
         Dep { name: "client.settings", allow_ffi: true }, Dep { name: "client.settings.places" }
         Dep { name: "client.workspaces" }
-        Dep { name: "client.preferences" }, Dep { name: "client.device" }, Dep { name: "client.harnesses" }
+        Dep { name: "client.preferences" }, Dep { name: "client.device" }, Dep { name: "client.account" }
+        Dep { name: "client.harnesses" }, Dep { name: "client.machines" }, Dep { name: "client.projects" }
+        Dep { name: "client.plugins", allow_ffi: true }, Dep { name: "client.sandboxes", allow_ffi: true }
+        Dep { name: "client.skills" }, Dep { name: "client.voice" }
     ]
     // For `std.os.Libc`, which `./b drive` listens with. There is no C here.
     ffi: Ffi {}

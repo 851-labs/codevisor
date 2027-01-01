@@ -57,7 +57,7 @@ test "the search finds a harness and what is on its page" {
 /// As typed into the field for it.
 priv fn give_code(text: str) -> Msg {
     let machine = client.workspaces.MachineId { text: "studio" }
-    .Settings(.Form(.Send(.Harness(.Give { machine, harness: "claude-code" }), .Text(text.clone()))))
+    .Settings(.Form(.Send(.Server(.Harness(.Give { machine, harness: "claude-code" })), .Text(text.clone()))))
 }
 test "somebody signs in with a code, after one that was wrong" {
     provide { client.samples.Everything } {
@@ -83,12 +83,12 @@ test "a harness is added on all machines, and its switch counts at once" {
         turn(mut d, 4)
         d.click("Add")
         turn(mut d, 4)
-        assert d.page.state.chosen.harnesses.wanted("opencode") is .On && d.shows("OpenCode\nInstalling…")
+        assert d.page.state.chosen.data.harnesses.wanted("opencode") is .On && d.shows("OpenCode\nInstalling…")
         turn(mut d, 120)
         assert !d.shows("OpenCode\nInstalling…")
         d.send_msg(.OpenSettings(client.settings.places.Link.to(.Harness("opencode"), "use")))
         d.advance_ms(200)
         d.key(.Space)
-        assert d.page.state.chosen.harnesses.wanted("opencode") is .Off
+        assert d.page.state.chosen.data.harnesses.wanted("opencode") is .Off
     }
 }

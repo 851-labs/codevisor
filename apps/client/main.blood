@@ -49,7 +49,7 @@ pub fn main() -> u8 {
                     checkout.LiveDocuments(workers.documents)
                     checkout.LiveFiles(workers.files, workers.transfers)
                     console.LiveTerminals(workers.terminals)
-                    NoPreferences, NoComputer, NoHarnesses
+                    NotYet
                 } {
                     workers.run_while(folders) {
                         while r.next(mut a, windows, draw_window, on, {

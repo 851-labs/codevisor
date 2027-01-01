@@ -1,0 +1,57 @@
+/// One repository on two machines, and a folder on one.
+namespace client.samples.pages
+
+priv struct ProjectWorld {
+    later: Later<client.projects.Event> = Later {}
+    gone: Vec<(client.workspaces.MachineId, str)> = []
+    base: client.projects.Branch = client.projects.Branch { remote: "origin", name: "main" }
+}
+priv fn ProjectWorld.of(w: ProjectWorld, machine: client.workspaces.MachineId) -> Vec<client.projects.Project> {
+    let repository = { (id: str, folder: str) -> client.projects.Project => client.projects.Project {
+        id: id.clone(), name: id.clone(), folder: folder.clone(), key: "github.com/example/$id"
+        git: .Repository { url: "https://github.com/example/$id", base: client.projects.Branch { remote: "origin", name: "main" } }
+    } }
+    let all = match machine.text {
+        "laptop" => [
+            repository("ledger", "~/code/ledger"), repository("emojis", "~/code/emojis")
+            client.projects.Project { id: "notes", name: "Notes", folder: "~/Documents/Notes" }
+        ]
+        "studio" => [repository("ledger", "~/work/ledger"), repository("website", "~/work/website")]
+        _ => []
+    }
+    for one in mut all { if one.git is .Repository { url, .. } && one.id == "ledger" {
+        one.git = .Repository { url: url.clone(), base: w.base.clone() }
+    } }
+    all.retain { one => !w.gone.any({ g => g.0 == machine && g.1 == one.id }) }
+    all
+}
+pub layer Projects: client.projects.ProjectService {
+    let world: std.sync.Mutex<ProjectWorld> = std.sync.Mutex.new(ProjectWorld {})
+    fn list(machine: client.workspaces.MachineId) -> core.RequestId {
+        world.with { mut w =>
+            if machine.text == WAITING { return w.later.ask() }
+            if machine.text == "vps" {
+                return w.later.answer({ id => .Listed(id, .Err(.Unreachable { reason: "It hasn’t answered for 5 minutes" })) })
+            }
+            let all = w.of(machine)
+            w.later.answer({ id => .Listed(id, .Ok(all.clone())) })
+        }
+    }
+    fn branches(_machine: client.workspaces.MachineId, _project: str) -> core.RequestId {
+        world.with { mut w => w.later.answer({ id => .Branches(id, .Ok([
+            client.projects.RemoteBranch { branch: client.projects.Branch { remote: "origin", name: "main" }, is_default: true }
+            client.projects.RemoteBranch { branch: client.projects.Branch { remote: "origin", name: "next" } }
+            client.projects.RemoteBranch { branch: client.projects.Branch { remote: "origin", name: "release/2026" } }
+        ])) }) }
+    }
+    fn act(machine: client.workspaces.MachineId, project: str, deed: client.projects.Deed) -> core.RequestId {
+        world.with { mut w =>
+            match deed {
+                .StartFrom(branch) => w.base = branch.clone()
+                .Delete { .. } => w.gone.push((machine.clone(), project.clone()))
+            }
+            w.later.answer({ id => .Done(id, .Ok(())) })
+        }
+    }
+    fn take_events() -> Vec<client.projects.Event> { world.with { mut w => w.later.run_turn() } }
+}

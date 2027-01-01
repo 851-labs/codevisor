@@ -1,0 +1,64 @@
+/// Somebody is signed in, with two ways to do that and one agent that is connected. "wrong" is refused as a password
+/// and as a code.
+namespace client.samples.pages
+
+priv struct AccountWorld {
+    later: Later<client.account.Event> = Later {}
+    session: client.account.Session = .SignedIn(robin())
+    agents: Vec<client.account.ConnectedAgent> = [
+        client.account.ConnectedAgent { id: "desk", name: "Desk Assistant", since: "on 3 December" }
+    ]
+}
+priv fn robin() -> client.account.Person {
+    client.account.Person { email: "robin@example.com", name: "Robin", identities: [
+        (client.account.Provider.GitHub, "robin-example"), (.Email, "robin@example.com")
+    ] }
+}
+pub layer Account: client.account.AccountService {
+    let world: std.sync.Mutex<AccountWorld> = std.sync.Mutex.new(AccountWorld {})
+    fn load() -> core.RequestId {
+        world.with { mut w =>
+            let now = w.session.clone()
+            w.later.answer({ id => .Loaded(id, .Ok(now.clone())) })
+        }
+    }
+    fn load_agents() -> core.RequestId {
+        world.with { mut w =>
+            let now = client.account.ConnectedAgents { address: "https://example.com/mcp", all: w.agents.clone() }
+            w.later.answer({ id => .Agents(id, .Ok(now.clone())) })
+        }
+    }
+    fn sign_in(step: client.account.Step) -> core.RequestId {
+        world.with { mut w =>
+            let (.WithPassword { password: secret, .. } | .Create { password: secret, .. } | .Verify { code: secret, .. }
+                | .ResetPassword { code: secret, .. } | .WithBrowser(_) | .SendAgain(secret) | .SendResetCode(secret)) = step
+            let is_wrong = secret == "wrong"
+            if is_wrong {
+                return w.later.answer({ id => .Stepped(id, .Err(.Refused { status: 400, message: "This isn’t right." })) })
+            }
+            match step {
+                .WithBrowser(_) => {
+                    w.session = .SignedIn(robin())
+                    w.later.at(WORK_TURNS * 4, .Changed)
+                    w.later.answer({ id => .Stepped(id, .Ok(.Page("https://example.com/sign-in"))) })
+                }
+                .WithPassword { .. } | .Verify { .. } | .ResetPassword { .. } => {
+                    w.session = .SignedIn(robin())
+                    w.later.answer({ id => .Stepped(id, .Ok(.SignedIn(robin()))) })
+                }
+                .Create { .. } | .SendAgain(_) | .SendResetCode(_) => w.later.answer({ id => .Stepped(id, .Ok(.CodeSent)) })
+            }
+        }
+    }
+    fn act(deed: client.account.Deed) -> core.RequestId {
+        world.with { mut w =>
+            match deed {
+                .SignOut | .DeleteAccount => w.session = .SignedOut
+                .DisconnectAgent(id) => w.agents.retain { one => one.id != id }
+                .Connect(_) => {}
+            }
+            w.later.answer({ id => .Done(id, .Ok(())) })
+        }
+    }
+    fn take_events() -> Vec<client.account.Event> { world.with { mut w => w.later.run_turn() } }
+}

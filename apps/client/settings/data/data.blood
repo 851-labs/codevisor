@@ -1,0 +1,171 @@
+/// Each feature knows how to ask for its things and what its answers mean. Here they are together, so that the window
+/// has one thing to own, to ask once a turn, and to tell what happened. A new feature is a line in each of these.
+namespace client.settings.data
+
+pub bundle Services = {
+    client.account.AccountService, client.harnesses.HarnessService, client.machines.MachineSettingsService
+    client.plugins.PluginService, client.projects.ProjectService, client.sandboxes.SandboxService
+    client.skills.SkillService, client.voice.VoiceService
+}
+pub struct Data {
+    pub account: client.account.Account = client.account.Account.new()
+    pub harnesses: client.harnesses.Harnesses = client.harnesses.Harnesses.new()
+    pub machines: client.machines.Machines = client.machines.Machines.new()
+    pub plugins: client.plugins.Plugins = client.plugins.Plugins.new()
+    pub projects: client.projects.Projects = client.projects.Projects.new()
+    pub sandboxes: client.sandboxes.Sandboxes = client.sandboxes.Sandboxes.new()
+    pub skills: client.skills.Skills = client.skills.Skills.new()
+    pub voice: client.voice.VoiceState = client.voice.VoiceState.new()
+}
+/// What the person does on one of the pages.
+@derive(Eq) pub enum Act {
+    Account(client.account.Act), Harness(client.harnesses.Act), Machine(client.machines.Act), Plugin(client.plugins.Act)
+    Project(client.projects.Act), Sandbox(client.sandboxes.Act), Skill(client.skills.Act), Voice(client.voice.Act)
+}
+pub enum Update {
+    Account(client.account.Update), Harness(client.harnesses.Update), Machine(client.machines.Update)
+    Plugin(client.plugins.Update), Project(client.projects.Update), Sandbox(client.sandboxes.Update)
+    Skill(client.skills.Update), Voice(client.voice.Update)
+}
+/// What follows from an answer.
+pub enum Next {
+    OpenWebPage(str)
+    /// If the person is still at `from`, they go on there.
+    Go { from: client.settings.places.Place, to: client.settings.places.Link }
+}
+
+pub fn Data.new() -> Data { Data {} }
+/// The settings open, so everything is asked for. What was known before shows meanwhile.
+pub fn Data.ask_for_all(mut d: Data, machines: Vec<client.workspaces.Machine>) {
+    d.follow(machines)
+    d.harnesses.machines.want(.None)
+    d.projects.machines.want(.None)
+    d.account.run(.Look)
+    d.machines.run(.Look)
+    d.plugins.run(.Look)
+    d.sandboxes.run(.Look)
+    d.skills.run(.Look)
+    d.voice.run(.Look)
+}
+/// These are the machines now.
+pub fn Data.follow(mut d: Data, machines: Vec<client.workspaces.Machine>) {
+    d.harnesses.follow(machines)
+    d.projects.machines.follow(machines)
+    d.machines.storage.follow(machines)
+}
+/// This page shows. Some need more than the lists have.
+pub fn Data.open(mut d: Data, place: client.settings.places.Place) {
+    match place {
+        .Account => d.account.open(), .Skill(id) => d.skills.open(id), .Plugin(id) | .InsidePlugin(id) => d.plugins.open(id)
+        .Machine(id) => d.machines.open(client.workspaces.MachineId { text: id.clone() }), .Project(id) => d.projects.open(id)
+        .Size(id) => d.sandboxes.open(.Size(id.clone())), .Provider(id) => d.sandboxes.open(.Provider(id.clone()))
+        .NewProvider(vendor) => d.sandboxes.open(.NewProvider { vendor: vendor.clone() })
+        .NewSize(provider) => d.sandboxes.open(.NewSize { provider: provider.clone() })
+        .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses | .Skills | .Plugins | .Voice
+        | .Machines | .Projects | .Sandboxes | .Harness(_) | .AddSkills | .AddServer | .PluginCatalog | .Vendors => {}
+    }
+}
+pub fn Data.run(mut d: Data, move act: Act) {
+    match move act {
+        .Account(act) => d.account.run(move act), .Harness(act) => d.harnesses.run(move act)
+        .Machine(act) => d.machines.run(move act), .Plugin(act) => d.plugins.run(move act)
+        .Project(act) => d.projects.run(move act), .Sandbox(act) => d.sandboxes.run(move act)
+        .Skill(act) => d.skills.run(move act), .Voice(act) => d.voice.run(move act)
+    }
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Data.take_updates(d: Data) -> Vec<Update> needs { Services } {
+    let out: Vec<Update> = []
+    for u in move d.account.take_updates() { out.push(.Account(move u)) }
+    for u in move d.harnesses.take_updates() { out.push(.Harness(move u)) }
+    for u in move d.machines.take_updates() { out.push(.Machine(move u)) }
+    for u in move d.plugins.take_updates() { out.push(.Plugin(move u)) }
+    for u in move d.projects.take_updates() { out.push(.Project(move u)) }
+    for u in move d.sandboxes.take_updates() { out.push(.Sandbox(move u)) }
+    for u in move d.skills.take_updates() { out.push(.Skill(move u)) }
+    for u in move d.voice.take_updates() { out.push(.Voice(move u)) }
+    out
+}
+pub fn Data.on(mut d: Data, move u: Update) -> Vec<Next> {
+    match move u {
+        .Account(u) => if d.account.on(move u) is .Some(url) { return [.OpenWebPage(url)] }
+        .Harness(u) => if d.harnesses.on(move u) is .Some(turn) {
+            let out: Vec<Next> = if turn.page is .Some(url) { [.OpenWebPage(url.clone())] } else { [] }
+            // The keyboard goes on with the sign-in.
+            let here = client.settings.places.Place.Harness(turn.harness.clone())
+            out.push(.Go { from: here.clone(), to: .to(here, "sign-in") })
+            return out
+        }
+        .Machine(u) => d.machines.on(move u)
+        .Plugin(u) => if d.plugins.on(move u) is .Some(turn) {
+            return match turn {
+                .OpenPage(url) => [.OpenWebPage(url.clone())]
+                .Added(id) => [go(.AddServer, .Plugin(id.clone()))]
+                .Removed(id) => [go(.Plugin(id.clone()), .Plugins)]
+            }
+        }
+        .Project(u) => if d.projects.on(move u) is .Some(gone) { return [go(.Project(gone), .Projects)] }
+        .Sandbox(u) => if d.sandboxes.on(move u) is .Some(turn) {
+            return match turn {
+                .Created(of) | .Deleted(of) => [go(place_of(of), .Sandboxes)]
+            }
+        }
+        .Skill(u) => if d.skills.on(move u) is .Some(turn) {
+            return match turn { .Added => [go(.AddSkills, .Skills)], .Removed(id) => [go(.Skill(id.clone()), .Skills)] }
+        }
+        .Voice(u) => d.voice.on(move u)
+    }
+    []
+}
+priv fn go(move from: client.settings.places.Place, move to: client.settings.places.Place) -> Next {
+    .Go { from, to: client.settings.places.Link { place: to } }
+}
+/// The page where a provider or a size is filled in.
+pub fn place_of(of: client.sandboxes.Subject) -> client.settings.places.Place {
+    match of {
+        .NewProvider { vendor } => .NewProvider(vendor.clone()), .Provider(id) => .Provider(id.clone())
+        .NewSize { provider } => .NewSize(provider.clone()), .Size(id) => .Size(id.clone())
+    }
+}
+
+/// A machine said that something is different there, or it can have changed while nobody listened. `before` has the
+/// machines as they were.
+pub fn Data.hear(
+    mut d: Data, update: client.workspaces.MachineUpdate, before: client.workspaces.Snapshot
+) {
+    match update {
+        .Event { machine, event } => match event.kind {
+            .HarnessAuthUpdated | .HarnessAccountUpdated | .HarnessLifecycleUpdated =>
+                d.harnesses.machines.want(.Some(machine.clone()))
+            .ProjectCreated | .ProjectUpdated | .ProjectDeleted => d.projects.machines.want(.Some(machine.clone()))
+            .McpUpdated | .PluginSubscriptionsUpdated => d.plugins.run(.Look)
+            .SyncChanged => d.look_again_at(machine)
+            _ => {}
+        }
+        .Missed { machine } => d.look_again_at(machine)
+        .Machines(machines) => for m in machines {
+            let was_away = before.machine(m.id) is .Some(old) && !(old.reach is .Online)
+            if was_away && m.reach is .Online { d.look_again_at(m.id) }
+        }
+        .Workspaces { .. } => {}
+    }
+}
+/// What all machines share can be different as well, because it comes through any of them.
+priv fn Data.look_again_at(mut d: Data, machine: client.workspaces.MachineId) {
+    d.harnesses.machines.want(.Some(machine.clone()))
+    d.projects.machines.want(.Some(machine.clone()))
+    d.machines.run(.Look)
+    d.plugins.run(.Look)
+    d.sandboxes.run(.Look)
+    d.skills.run(.Look)
+    d.voice.run(.Look)
+}
+
+test "what was removed leads back to its list, if the person is still there" {
+    let d = Data.new()
+    d.skills.run(.Begin(.Remove("deploy")))
+    let id = core.RequestId.new(1)
+    assert d.on(.Skill(.Sent(.Deed(.Remove("deploy")), id))).is_empty()
+    let next = d.on(.Skill(.Event(.Done(id, .Ok(())))))
+    assert next.len() == 1 && next[0] is .Go { from, to } && from == .Skill("deploy") && to.place == .Skills
+}

@@ -33,9 +33,9 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .Harnesses | .HarnessesLoading | .HarnessesOffline => [settings_page(.Harnesses)]
         .Harness => [settings_page(.Harness("claude-code"))]
-        .HarnessSignIn => [settings_page(.Harness("claude-code")), .Settings(.Form(.Send(.Harness(.Act(.SignIn {
+        .HarnessSignIn => [settings_page(.Harness("claude-code")), .Settings(.Form(.Send(.Server(.Harness(.Act(.SignIn {
             machine: workspaces.MachineId { text: "studio" }, harness: "claude-code", account: .None
-        })), .Press)))]
+        }))), .Press)))]
         .Files => [open, window.Msg.files()]
         .Review => [
             window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")

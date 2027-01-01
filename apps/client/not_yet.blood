@@ -11,6 +11,11 @@ priv fn Answers.add<Event: std.Storable>(mut a: Answers<Event>, event: core.Requ
     id
 }
 
+/// Every layer that stands in for one. `main` takes them together.
+bundle NotYet = {
+    NoPreferences, NoComputer, NoAccount, NoHarnesses, NoMachines, NoPlugins, NoProjects, NoSandboxes, NoSkills, NoVoice
+}
+
 /// What a person chooses counts until the app ends, and its row says that it isn't kept.
 layer NoPreferences: preferences.Store {
     fn take_changes() -> Vec<preferences.Update> { [] }
@@ -41,4 +46,102 @@ layer NoHarnesses: harnesses.HarnessService {
     ) -> core.RequestId { answers.with { mut a => a.add({ id => .SignIn(id, .Err(not_yet())) }) } }
     fn cancel_sign_in(_machine: workspaces.MachineId, _harness: str, _flow: harnesses.Flow) {}
     fn take_events() -> Vec<harnesses.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+}
+layer NoAccount: account.AccountService {
+    let answers: std.sync.Mutex<Answers<account.Event>> = std.sync.Mutex.new(.{})
+    fn load() -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Loaded(id, .Err(not_yet())) }) }
+    }
+    fn load_agents() -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Agents(id, .Err(not_yet())) }) }
+    }
+    fn sign_in(_step: account.Step) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Stepped(id, .Err(not_yet())) }) }
+    }
+    fn act(_deed: account.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn take_events() -> Vec<account.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+}
+layer NoMachines: machines.MachineSettingsService {
+    let answers: std.sync.Mutex<Answers<machines.Event>> = std.sync.Mutex.new(.{})
+    fn details() -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Details(id, .Err(not_yet())) }) }
+    }
+    fn storage(_machine: workspaces.MachineId) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Storage(id, .Err(not_yet())) }) }
+    }
+    fn act(_machine: workspaces.MachineId, _deed: machines.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn take_events() -> Vec<machines.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+}
+layer NoPlugins: plugins.PluginService {
+    let answers: std.sync.Mutex<Answers<plugins.Event>> = std.sync.Mutex.new(.{})
+    fn list() -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Listed(id, .Err(not_yet())) }) }
+    }
+    fn inside(_plugin: str) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Inside(id, .Err(not_yet())) }) }
+    }
+    fn act(_deed: plugins.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn connect(_what: plugins.Connecting, _given: Vec<(str, str)>) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Connection(id, .Err(not_yet())) }) }
+    }
+    fn take_events() -> Vec<plugins.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+}
+layer NoProjects: projects.ProjectService {
+    let answers: std.sync.Mutex<Answers<projects.Event>> = std.sync.Mutex.new(.{})
+    fn list(_machine: workspaces.MachineId) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Listed(id, .Err(not_yet())) }) }
+    }
+    fn branches(_machine: workspaces.MachineId, _project: str) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Branches(id, .Err(not_yet())) }) }
+    }
+    fn act(_machine: workspaces.MachineId, _project: str, _deed: projects.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn take_events() -> Vec<projects.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+}
+layer NoSandboxes: sandboxes.SandboxService {
+    let answers: std.sync.Mutex<Answers<sandboxes.Event>> = std.sync.Mutex.new(.{})
+    fn read() -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Read(id, .Err(not_yet())) }) }
+    }
+    fn act(_deed: sandboxes.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn take_events() -> Vec<sandboxes.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+}
+layer NoSkills: skills.SkillService {
+    let answers: std.sync.Mutex<Answers<skills.Event>> = std.sync.Mutex.new(.{})
+    fn list() -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Listed(id, .Err(not_yet())) }) }
+    }
+    fn read(_id: str) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Read(id, .Err(not_yet())) }) }
+    }
+    fn find(_link: str) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Found(id, .Err(not_yet())) }) }
+    }
+    fn act(_deed: skills.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn take_events() -> Vec<skills.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
+}
+layer NoVoice: voice.VoiceService {
+    let answers: std.sync.Mutex<Answers<voice.Event>> = std.sync.Mutex.new(.{})
+    fn load() -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Loaded(id, .Err(not_yet())) }) }
+    }
+    fn act(_deed: voice.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn play(_voice: str) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Playing(id, .Err(not_yet())) }) }
+    }
+    fn stop() {}
+    fn take_events() -> Vec<voice.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
 }

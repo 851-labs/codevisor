@@ -1,0 +1,45 @@
+/// A key is there, and each voice can be heard for a moment.
+namespace client.samples.pages
+
+priv struct VoiceWorld { later: Later<client.voice.Event> = Later {}, has_key: bool = true, voice: str = "alloy" }
+priv fn VoiceWorld.settings(w: VoiceWorld) -> client.voice.Settings {
+    client.voice.Settings { has_key: w.has_key, voice: w.voice.clone(), voices: [
+        client.voice.Voice { id: "alloy", name: "Alloy", detail: "Calm" }, client.voice.Voice { id: "ember", name: "Ember", detail: "Warm" }
+        client.voice.Voice { id: "slate", name: "Slate", detail: "Dry" }
+    ] }
+}
+pub layer Voice: client.voice.VoiceService {
+    let world: std.sync.Mutex<VoiceWorld> = std.sync.Mutex.new(VoiceWorld {})
+    fn load() -> core.RequestId {
+        world.with { mut w =>
+            let now = w.settings()
+            w.later.answer({ id => .Loaded(id, .Ok(now.clone())) })
+        }
+    }
+    fn act(deed: client.voice.Deed) -> core.RequestId {
+        world.with { mut w =>
+            match deed {
+                .SaveKey(key) => {
+                    if key == "wrong" {
+                        return w.later.answer({ id =>
+                            .Done(id, .Err(.Refused { status: 400, message: "This key doesn’t work." }))
+                        })
+                    }
+                    w.has_key = true
+                }
+                .RemoveKey => w.has_key = false, .Choose(voice) => w.voice = voice.clone()
+            }
+            let now = w.settings()
+            w.later.answer({ id => .Done(id, .Ok(now.clone())) })
+        }
+    }
+    fn play(_voice: str) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.later.answer({ id => .Playing(id, .Ok(())) })
+            w.later.at(WORK_TURNS, .Ended)
+            id
+        }
+    }
+    fn stop() {}
+    fn take_events() -> Vec<client.voice.Event> { world.with { mut w => w.later.run_turn() } }
+}

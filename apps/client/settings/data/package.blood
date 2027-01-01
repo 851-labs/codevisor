@@ -1,0 +1,11 @@
+/// Part: everything that the settings show of machines and of the account, as one thing for the window to own.
+Package {
+    name: "client.settings.data"
+    caps: []
+    deps: [
+        Dep { name: "client.account" }, Dep { name: "client.harnesses" }, Dep { name: "client.machines" }
+        Dep { name: "client.plugins", allow_ffi: true }, Dep { name: "client.projects" }, Dep { name: "client.remote" }
+        Dep { name: "client.sandboxes", allow_ffi: true }, Dep { name: "client.settings.places" }
+        Dep { name: "client.skills" }, Dep { name: "client.voice" }, Dep { name: "client.workspaces" }
+    ]
+}

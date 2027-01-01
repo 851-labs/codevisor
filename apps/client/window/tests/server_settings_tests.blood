@@ -1,0 +1,103 @@
+/// The pages with data of machines and of the account as somebody uses them, on made-up data that comes after a moment.
+namespace client.window
+
+priv fn open_at(move place: client.settings.places.Place) -> kit.testing.TestWindow<Page, Msg> needs { News } {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.OpenSettings(client.settings.places.Link { place }))
+    pass(mut d, 4)
+    d
+}
+/// So many turns of the loop.
+priv fn pass(mut d: kit.testing.TestWindow<Page, Msg>, times: u64) needs { News } {
+    for _ in 0..times { for m in d.page.state.take_news() { d.send_msg(m) } }
+    d.advance_ms(300)
+}
+priv fn use_control(
+    mut d: kit.testing.TestWindow<Page, Msg>, m: client.settings.pages.ServerMsg, given: client.settings.rows.Given
+) needs { News } {
+    d.send_msg(.Settings(.Form(.Send(.Server(m.clone()), given.clone()))))
+    pass(mut d, 4)
+}
+test "every page has a title and says what it is about" {
+    let all: Vec<(client.settings.places.Place, str, str)> = [
+        (.Account, "Account", "robin@example.com"), (.Skills, "Skills", "Deploy checklist")
+        (.Skill("old-notes"), "Old notes", "No agent can use this skill"), (.AddSkills, "Add Skills", "From a Link")
+        (.Plugins, "Plugins", "Issue Tracker"), (.PluginCatalog, "Browse Plugins", "Library Docs")
+        (.Plugin("computer"), "Computer Use", "Agents Have It On"), (.AddServer, "Add Your Own Server", "Where it is")
+        (.InsidePlugin("issues"), "What It Brings", "search"), (.Machines, "Machines", "Add a Machine")
+        (.Machine("studio"), "Mac Studio", "Mac Studio has another key than before")
+        (.Projects, "Projects", "ledger"), (.Project("github.com/example/ledger"), "ledger", "New worktrees start from")
+        (.Sandboxes, "Sandboxes", "Example Cloud"), (.Size("small"), "Small", "Cores")
+        (.Vendors, "Add a Provider", "A Mac of Yours"), (.NewProvider("cloud"), "Add Example Cloud", "Token")
+        (.Voice, "Voice", "Calls with bots are turned off")
+    ]
+    for (place, name, words) in all {
+        provide { client.samples.Everything } {
+            let d = open_at(place.clone())
+            assert title(d) == name && d.says(words)
+        }
+    }
+}
+test "skills of a link are chosen and added, and the list is next" {
+    provide { client.samples.Everything } {
+        let d = open_at(.AddSkills)
+        use_control(mut d, .Skill(.Find), .Text("nowhere"))
+        assert d.says("There is no such page.")
+        use_control(mut d, .Skill(.Find), .Text("github.com/example/skills"))
+        d.click("Add 2 Skills")
+        pass(mut d, 4)
+        assert title(d) == "Skills" && d.says("changelog")
+    }
+}
+test "a plugin is connected step by step, with a key that is missing and one that is wrong" {
+    provide { client.samples.Everything } {
+        let d = open_at(.Plugin("errors"))
+        d.click("Connect")
+        pass(mut d, 1)
+        assert d.shows("Connect Error Reports, Step 1 of 2")
+        d.click("Continue")
+        pass(mut d, 1)
+        d.click("Connect")
+        pass(mut d, 1)
+        assert d.shows("This is still missing.")
+        use_control(mut d, .Plugin(.Answer("key")), .Text("wrong"))
+        d.click("Connect")
+        pass(mut d, 4)
+        assert d.says("This key doesn’t work.")
+        use_control(mut d, .Plugin(.Answer("key")), .Text("right"))
+        d.click("Try Again")
+        pass(mut d, 4)
+        assert d.shows("Agents Have It On") && !d.says("Step 2")
+    }
+}
+test "somebody signs out, and in again with a password" {
+    provide { client.samples.Everything } {
+        let d = open_at(.Account)
+        use_control(mut d, .Account(.Act(.Begin(.SignOut))), .Press)
+        assert !d.says("robin-example")
+        use_control(mut d, .Account(.Act(.SignIn(.Email))), .Press)
+        use_control(mut d, .Account(.Email), .Text("robin@example.com"))
+        use_control(mut d, .Account(.Send), .Text("wrong"))
+        assert d.says("This isn’t right.")
+        use_control(mut d, .Account(.Send), .Text("correct horse"))
+        assert d.says("robin-example")
+    }
+}
+test "a number that is too large is refused on its row, and a good one is saved" {
+    provide { client.samples.Everything } {
+        let d = open_at(.Size("small"))
+        use_control(mut d, .Sandbox(.Answer("cores")), .Text("99"))
+        assert d.shows("Between 1 and 16")
+        use_control(mut d, .Sandbox(.Answer("cores")), .Text("8"))
+        assert !d.shows("Between 1 and 16") && d.page.state.chosen.data.sandboxes.setup.value() is .Some(now)
+            && now.size("small") is .Some(one) && one.values.contains(("cores", "8"))
+    }
+}
+test "a project that is deleted everywhere leads back to the list" {
+    provide { client.samples.Everything } {
+        let id = "github.com/example/ledger"
+        let d = open_at(.Project(id))
+        use_control(mut d, .Project(.Act(.Begin { group: id, deed: .Delete { files: false } })), .Press)
+        assert title(d) == "Projects" && !d.says("ledger")
+    }
+}

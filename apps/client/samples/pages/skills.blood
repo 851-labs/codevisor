@@ -1,0 +1,54 @@
+/// Two skills that work, and one that no agent can use.
+namespace client.samples.pages
+
+priv struct SkillWorld { later: Later<client.skills.Event> = Later {}, all: Vec<(client.skills.Skill, str)> = [] }
+priv fn skill(id: str, name: str, about: str, problem: str) -> (client.skills.Skill, str) {
+    (
+        client.skills.Skill { id: id.clone(), name: name.clone(), about: about.clone(), problem: problem.clone() },
+        "---\nname: $name\ndescription: $about\n---\n\n1. Run the checks.\n2. Say what you did."
+    )
+}
+pub layer Skills: client.skills.SkillService {
+    let world: std.sync.Mutex<SkillWorld> = std.sync.Mutex.new(SkillWorld { all: [
+        skill("deploy", "Deploy checklist", "Before a release goes out.", "")
+        skill("house-style", "House style", "Whenever you write text that people read.", "")
+        skill("old-notes", "Old notes", "", "Its file doesn’t say when to use it.")
+    ] })
+    fn list() -> core.RequestId {
+        world.with { mut w =>
+            let all = [one.0.clone() for one in w.all]
+            w.later.answer({ id => .Listed(id, .Ok(all.clone())) })
+        }
+    }
+    fn read(skill: str) -> core.RequestId {
+        world.with { mut w =>
+            let text = ""
+            for one in w.all { if one.0.id == skill { text = one.1.clone() } }
+            w.later.answer({ id => .Read(id, .Ok(text.clone())) })
+        }
+    }
+    fn find(link: str) -> core.RequestId {
+        world.with { mut w =>
+            if !link.contains("github.com") {
+                return w.later.answer({ id => .Found(id, .Err(.Refused { status: 404, message: "There is no such page." })) })
+            }
+            w.later.answer({ id => .Found(id, .Ok([
+                client.skills.Candidate { id: "review", name: "Code review", about: "Before a change is merged." }
+                client.skills.Candidate { id: "changelog", name: "Changelog", about: "When a version is done." }
+                client.skills.Candidate { id: "deploy", name: "Deploy checklist", is_there: true }
+            ])) })
+        }
+    }
+    fn act(deed: client.skills.Deed) -> core.RequestId {
+        world.with { mut w =>
+            match deed {
+                .Save { id, text } => for one in mut w.all { if one.0.id == id { one.1 = text.clone() } }
+                .Remove(id) => w.all.retain { one => one.0.id != id }
+                .Create { name, about, .. } => w.all.push(skill(std.text.lower(name), name, about, ""))
+                .Add { ids, .. } => for id in ids { w.all.push(skill(id, id, "", "")) }
+            }
+            w.later.answer({ id => .Done(id, .Ok(())) })
+        }
+    }
+    fn take_events() -> Vec<client.skills.Event> { world.with { mut w => w.later.run_turn() } }
+}

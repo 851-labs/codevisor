@@ -1,0 +1,11 @@
+/// Words: what the settings show of machines and of the account, made up, for pictures, tests and `--samples`.
+Package {
+    name: "client.samples.pages"
+    caps: []
+    deps: [
+        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.account" }, Dep { name: "client.harnesses" }
+        Dep { name: "client.machines" }, Dep { name: "client.plugins", allow_ffi: true }, Dep { name: "client.projects" }
+        Dep { name: "client.sandboxes", allow_ffi: true }, Dep { name: "client.settings.asked", allow_ffi: true }
+        Dep { name: "client.skills" }, Dep { name: "client.voice" }, Dep { name: "client.workspaces" }
+    ]
+}

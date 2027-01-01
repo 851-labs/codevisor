@@ -1,0 +1,33 @@
+/// Answers that come after so many turns of the window, as from a real machine.
+namespace client.samples.pages
+
+const ANSWER_TURNS: u64 = 1
+/// So long takes what a person can watch, such as an installation.
+const WORK_TURNS: u64 = 90
+/// A machine with this id takes forever to answer.
+pub const WAITING: str = "waiting"
+
+/// The layers of every feature that the settings show.
+pub bundle Everything = { Account, Harnesses, Machines, Plugins, Projects, Sandboxes, Skills, Voice }
+
+struct Later<Event: std.Storable> { last_id: u64 = 0, turn: u64 = 0, due: Vec<(u64, Event)> = [] }
+fn Later.at<Event: std.Storable>(mut l: Later<Event>, turns: u64, move event: Event) { l.due.push((l.turn + turns, event)) }
+/// The answer to a question, with the id that it gets now.
+fn Later.answer<Event: std.Storable>(mut l: Later<Event>, event: core.RequestId -> Event) -> core.RequestId {
+    let id = l.ask()
+    l.at(ANSWER_TURNS, event(id))
+    id
+}
+fn Later.ask<Event: std.Storable>(mut l: Later<Event>) -> core.RequestId {
+    l.last_id += 1
+    core.RequestId.new(l.last_id)
+}
+/// One turn passed. Gives what is due now, in the order in which it was asked for.
+fn Later.run_turn<Event: std.Storable>(mut l: Later<Event>) -> Vec<Event> {
+    l.turn += 1
+    let now = l.turn
+    let out: Vec<Event> = []
+    let all = std.mem.take(mut l.due)
+    for (at, event) in move all { if at > now { l.due.push((at, move event)) } else { out.push(move event) } }
+    out
+}

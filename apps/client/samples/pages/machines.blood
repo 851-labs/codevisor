@@ -1,0 +1,67 @@
+/// The studio has another key than before, and its projects can move to a second disk.
+namespace client.samples.pages
+
+priv struct MachineWorld {
+    later: Later<client.machines.Event> = Later {}
+    all: Vec<client.machines.Details> = [
+        details("laptop", "laptopcomputer", "26.2", true), client.machines.Details {
+            trust: .KeyChanged, ..details("studio", "macstudio", "26.1", false)
+        }
+        details("vps", "server.rack", "Ubuntu 24.04", false)
+    ]
+    disk: str = "internal"
+    moving: client.machines.Moving = .Rest
+}
+priv fn details(id: str, icon: str, system: str, is_this: bool) -> client.machines.Details {
+    client.machines.Details {
+        id: client.workspaces.MachineId { text: id.clone() }, icon: icon.clone(), version: "1.0 (sample)"
+        system: system.clone(), is_this
+    }
+}
+pub layer Machines: client.machines.MachineSettingsService {
+    let world: std.sync.Mutex<MachineWorld> = std.sync.Mutex.new(MachineWorld {})
+    fn details() -> core.RequestId {
+        world.with { mut w =>
+            let all = w.all.clone()
+            w.later.answer({ id => .Details(id, .Ok(all.clone())) })
+        }
+    }
+    fn storage(machine: client.workspaces.MachineId) -> core.RequestId {
+        world.with { mut w =>
+            if machine.text == "vps" {
+                return w.later.answer({ id => .Storage(id, .Err(.Unreachable { reason: "It hasn’t answered for 5 minutes" })) })
+            }
+            let now = client.machines.Storage { disk: w.disk.clone(), moving: w.moving.clone(), disks: [
+                client.machines.Disk { id: "internal", name: "Macintosh HD", free_bytes: .Some(412_300_000_000) }
+                client.machines.Disk { id: "work", name: "Work", free_bytes: .Some(1_850_000_000_000) }
+            ] }
+            w.later.answer({ id => .Storage(id, .Ok(now.clone())) })
+        }
+    }
+    fn act(machine: client.workspaces.MachineId, deed: client.machines.Deed) -> core.RequestId {
+        world.with { mut w =>
+            match deed {
+                .MoveTo(disk) => {
+                    w.moving = .Copying { to: disk.clone(), done_bytes: 31_000_000_000, all_bytes: 84_000_000_000 }
+                    w.later.at(WORK_TURNS, .StorageChanged(machine.clone()))
+                }
+                .Disconnect => w.all.retain { one => one.id != machine }
+                .TrustKey => for one in mut w.all { if one.id == machine { one.trust = .Known } }
+                .SetIcon(icon) => for one in mut w.all { if one.id == machine { one.icon = icon.clone() } }
+                .Rename(_) => {}
+            }
+            w.later.answer({ id => .Done(id, .Ok(())) })
+        }
+    }
+    fn take_events() -> Vec<client.machines.Event> {
+        world.with { mut w =>
+            let out = w.later.run_turn()
+            // The move is over once it is asked for the second time.
+            if out.any({ e => e is .StorageChanged(_) }) {
+                if w.moving is .Copying { to, .. } { w.disk = to.clone() }
+                w.moving = .Rest
+            }
+            out
+        }
+    }
+}

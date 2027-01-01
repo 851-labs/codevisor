@@ -2,7 +2,9 @@
 namespace client.samples
 
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
-pub bundle Everything = { SampleMachines, Documents, Files, Review, Terminals, Preferences, Computer, Harnesses }
+pub bundle Everything = {
+    SampleMachines, Documents, Files, Review, Terminals, Preferences, Computer, client.samples.pages.Everything
+}
 
 priv fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {
     client.workspaces.Tab {
@@ -39,11 +41,10 @@ pub const WITH_TABS: str = "add-skin-tones-to-the-picker"
     /// One that is away.
     Offline
 }
-const WAITING: str = "waiting"
 pub fn machines_of(world: World) -> client.workspaces.Snapshot {
     match world {
         .Usual => snapshot()
-        .Waiting => client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .Desktop, .Online)] }
+        .Waiting => client.workspaces.Snapshot { machines: [machine(client.samples.pages.WAITING, "Mac mini", .Desktop, .Online)] }
         .Offline => client.workspaces.Snapshot {
             machines: [machine("vps", "VPS", .Server, .Offline { reason: "It hasn’t answered for 5 minutes" })]
         }

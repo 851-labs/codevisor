@@ -11,8 +11,10 @@ namespace client.icons
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse, Upload
     Code, Image, Scope, Comment, Function, Dismiss
     Done, Warning, Again, Remove, Add, PlaySound, Key, Person
-    /// A coding agent, such as Claude Code.
-    Harness
+    /// A coding agent, such as Claude Code, and what it gets to work with.
+    Harness, Skill, Plugin
+    /// Talking with an agent.
+    Voice
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Developer
 }
@@ -31,7 +33,7 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
         .Project => .Folder, .Working => .Ellipsis, .Disconnected => .ExclamationmarkTriangle
         .Done => .CheckmarkCircleFill, .Warning => .ExclamationmarkTriangleFill, .Again => .ArrowClockwise
         .Remove => .Trash, .Add => .Plus, .PlaySound => .PlayFill, .Key => .Key, .Person => .PersonCropCircle
-        .Harness => .Cpu
+        .Harness => .Cpu, .Skill => .Book, .Plugin => .Puzzlepiece, .Voice => .Waveform
         .General => .Gearshape, .Appearance => .CircleLefthalfFilled, .Notifications => .SpeakerWave2
         .Shortcuts => .Keyboard, .Developer => .Wrench
     }
@@ -42,7 +44,11 @@ pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
 pub fn for_place(place: client.settings.places.Place) -> Icon {
     match place {
         .General => .General, .Appearance => .Appearance, .Notifications => .Notifications
-        .Shortcuts => .Shortcuts, .Developer => .Developer, .Harnesses | .Harness(_) => .Harness
+        .Shortcuts => .Shortcuts, .Developer => .Developer, .Account => .Person, .Voice => .Voice
+        .Harnesses | .Harness(_) => .Harness, .Skills | .Skill(_) | .AddSkills => .Skill
+        .Plugins | .Plugin(_) | .AddServer | .PluginCatalog | .InsidePlugin(_) => .Plugin
+        .Machines | .Machine(_) => .Desktop, .Projects | .Project(_) => .Project
+        .Sandboxes | .Size(_) | .Provider(_) | .Vendors | .NewProvider(_) | .NewSize(_) => .Sandbox
     }
 }
 pub fn for_tab(content: client.workspaces.TabContent) -> Icon {

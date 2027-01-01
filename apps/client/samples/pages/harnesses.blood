@@ -1,6 +1,6 @@
 /// Harnesses in every state that they can have, on the made-up machines. What somebody does with them takes a moment,
 /// as on a real one.
-namespace client.samples
+namespace client.samples.pages
 
 priv const PAGE: str = "https://example.com/sign-in"
 priv fn installed(id: str, name: str, version: str) -> client.harnesses.Harness {
@@ -35,7 +35,7 @@ priv fn codex() -> client.harnesses.Harness {
     }
 }
 /// What this machine has, or why it says nothing.
-pub fn harnesses_of(machine: client.workspaces.MachineId) -> Result<Vec<client.harnesses.Harness>, api.Failure> {
+priv fn harnesses_of(machine: client.workspaces.MachineId) -> Result<Vec<client.harnesses.Harness>, api.Failure> {
     let brew = client.harnesses.Way { id: "brew", name: "Homebrew", command: "brew install opencode" }
     let opencode = client.harnesses.Harness {
         wanted: .No, program: .Missing { ways: [brew] }, ..installed("opencode", "OpenCode", "")
@@ -61,9 +61,6 @@ pub fn harnesses_of(machine: client.workspaces.MachineId) -> Result<Vec<client.h
     }
 }
 
-/// So many turns of the window pass until something is done.
-priv const WORK_TURNS: u64 = 90
-priv const ANSWER_TURNS: u64 = 1
 priv struct HarnessWorld {
     last_id: u64 = 0
     turn: u64 = 0

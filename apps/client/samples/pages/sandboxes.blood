@@ -1,0 +1,75 @@
+/// A cloud with two sizes, of which one can't start, and a Mac without any.
+namespace client.samples.pages
+
+priv struct SandboxWorld { later: Later<client.sandboxes.Event> = Later {}, now: client.sandboxes.Setup = sandboxes() }
+priv fn sandboxes() -> client.sandboxes.Setup {
+    let token = client.settings.asked.Field { key: "token", title: "Token", kind: .Secret { is_saved: false } }
+    let cores = client.settings.asked.Field {
+        key: "cores", title: "Cores", kind: .Number { least: 1, most: 16, unit: "" }, start: "2"
+    }
+    let memory = client.settings.asked.Field {
+        key: "memory", title: "Memory", kind: .Number { least: 1, most: 64, unit: "GB" }, start: "4"
+    }
+    let gpu = client.settings.asked.Field { key: "gpu", title: "GPU", kind: .Choice([
+        client.settings.asked.Pick { id: "none", title: "None" }
+        client.settings.asked.Pick { id: "t4", title: "T4", about: "$0.59 for each hour that it runs." }
+    ]), start: "none" }
+    let image = client.settings.asked.Field { key: "image", title: "Image", need: .Advanced, prompt: "ubuntu:24.04" }
+    let size_fields = [cores, memory, gpu, image]
+    client.sandboxes.Setup {
+        vendors: [
+            client.sandboxes.Vendor {
+                id: "cloud", name: "Example Cloud", about: "Starts in seconds. You pay there for what runs."
+                fields: [token], size_fields: size_fields.clone()
+            }
+            client.sandboxes.Vendor { id: "mac", name: "A Mac of Yours", about: "Costs nothing. It has to be on.", size_fields }
+        ]
+        providers: [
+            client.sandboxes.Provider {
+                id: "cloud", vendor: "cloud", name: "Example Cloud", secrets: ["token"], running: ["Redesign the pricing page"]
+            }
+            client.sandboxes.Provider { id: "mac", vendor: "mac", name: "Mac Studio" }
+        ]
+        sizes: [
+            client.sandboxes.Size { id: "small", name: "Small", provider: "cloud", values: [("cores", "2"), ("memory", "4")] }
+            client.sandboxes.Size {
+                id: "gpu", name: "With a GPU", provider: "cloud", values: [("cores", "8"), ("memory", "32"), ("gpu", "t4")]
+                blocked: "Your plan there has no GPU."
+            }
+        ]
+    }
+}
+pub layer Sandboxes: client.sandboxes.SandboxService {
+    let world: std.sync.Mutex<SandboxWorld> = std.sync.Mutex.new(SandboxWorld {})
+    fn read() -> core.RequestId {
+        world.with { mut w =>
+            let now = w.now.clone()
+            w.later.answer({ id => .Read(id, .Ok(now.clone())) })
+        }
+    }
+    fn act(deed: client.sandboxes.Deed) -> core.RequestId {
+        world.with { mut w =>
+            match deed {
+                .Agree { .. } => w.now.consent = .Given
+                .SaveProvider { id, vendor, name, values } => {
+                    let id = id ?? "new-$name"
+                    w.now.providers.retain { one => one.id != id }
+                    w.now.providers.push(client.sandboxes.Provider {
+                        id, vendor: vendor.clone(), name: name.clone(), values: values.clone(), secrets: ["token"]
+                    })
+                }
+                .SaveSize { id, provider, name, values } => {
+                    let id = id ?? "new-$name"
+                    w.now.sizes.retain { one => one.id != id }
+                    w.now.sizes.push(client.sandboxes.Size {
+                        id, provider: provider.clone(), name: name.clone(), values: values.clone()
+                    })
+                }
+                .DeleteProvider(id) => w.now.providers.retain { one => one.id != id }
+                .DeleteSize(id) => w.now.sizes.retain { one => one.id != id }
+            }
+            w.later.answer({ id => .Done(id, .Ok(())) })
+        }
+    }
+    fn take_events() -> Vec<client.sandboxes.Event> { world.with { mut w => w.later.run_turn() } }
+}
