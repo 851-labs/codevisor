@@ -106,7 +106,7 @@ pub fn State.pane_bar(s: State, width: f32) -> client.workspaces.PaneBar {
     if t.leaves[0].content is .Simulator(part) && part.has_controls() { return .Window(0.0) }
     if t.leaves[0].content is .Editor(_) { return .Window(width - 240.0) }
     if t.leaves[0].content is .Review(_) {
-        return .Window(if s.title() == "Changes" { 76.0 } else { 140.0 })
+        return .Window(if s.title() == "Changes" { 71.0 } else { 140.0 })
     }
     .Pane
 }

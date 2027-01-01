@@ -16,7 +16,7 @@ const gapColor = [128, 128, 128]
 const visibleDifference = 12
 const markedColor = [255, 0, 80]
 const fadedShare = 0.25
-const worlds = { "sidebar-offline": "offline", "inspector-family": "family" }
+const worlds = { "sidebar-offline": "offline", "inspector-family": "family", "pane-tree": "panes" }
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
 const steps = JSON.parse(await readFile(join(root, "apps/client/reference.json"), "utf8"))

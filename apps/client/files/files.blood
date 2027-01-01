@@ -37,7 +37,8 @@ pub enum Out {
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
-            shows_status_marks: false, empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
+            shows_status_marks: false, shows_guides: false
+            empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
             can_drag: false, compacts_folders: true, keeps_order: true, row_height: 23.0
         })
         matches: kit.tree.State.new("Matches", kit.tree.Options {

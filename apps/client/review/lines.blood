@@ -16,22 +16,6 @@ fn lines_at(h: client.workspaces.Hunk, i: u64, layout: Layout) -> Pair {
     }
 }
 
-fn changed(line: str, other: str) -> (u64, u64) {
-    let (prefix, suffix) = shared(line, other)
-    let end = line.len() - suffix
-    let hi = end
-    while hi < line.len() && line.floor_char_boundary(hi) < hi { hi += 1 }
-    (line.floor_char_boundary(prefix), hi)
-}
-priv fn shared(a: [u8], b: [u8]) -> (u64, u64) {
-    let n = std.num.min(a.len(), b.len())
-    let lo: u64 = 0
-    let tail: u64 = 0
-    while lo < n && a[lo] == b[lo] { lo += 1 }
-    while tail < n - lo && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
-    (lo, tail)
-}
-
 /// Count the old and new ranges of the visible code following a gap, in either layout.
 fn State.hunk_label(s: State, gap: Block, hunks: [client.workspaces.Hunk]) -> Option<str> {
     let first = std.slice.partition_point(s.blocks, { b => b.start <= gap.start })

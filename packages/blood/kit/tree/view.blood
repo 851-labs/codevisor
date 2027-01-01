@@ -165,7 +165,7 @@ fn State.draw_row(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.Ro
     if l.node == NEW_NODE {
         let folder = match s.edit { .Some(e) => e.kind == .Create { is_folder: true }, .None => false }
         v.describe_name(if folder { "New folder" } else { "New file" })
-        draw_guides(mut v, f, r, l.depth)
+        if s.options.shows_guides { draw_guides(mut v, f, r, l.depth) }
         let typed = match s.edit { .Some(e) => e.field.value.clone(), .None => "" }
         let symbol = f.icons.of(if folder { Node.folder("", typed) } else { Node.file("", typed) }, false)
         draw_symbol(
@@ -203,13 +203,15 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
         ) { mut _v => }
     }
     r.draw_background(mut v, p, kit.SPACE_XS)
-    if r.is_selected || r.is_hovered || r.has_focus_ring || current {
-        // They lie over the fill, which is a box of its own.
-        let over = v.open_stack("guides", ui.Box { w: .Fill, h: .Fill })
-        draw_guides(mut v, f, r, l.depth)
-        v.end(move over)
-        v.decorative()
-    } else { draw_guides(mut v, f, r, l.depth) }
+    if s.options.shows_guides {
+        if r.is_selected || r.is_hovered || r.has_focus_ring || current {
+            // They lie over the fill, which is a box of its own.
+            let over = v.open_stack("guides", ui.Box { w: .Fill, h: .Fill })
+            draw_guides(mut v, f, r, l.depth)
+            v.end(move over)
+            v.decorative()
+        } else { draw_guides(mut v, f, r, l.depth) }
+    }
     // One spring for the arrow and the icon, with the shape of the one that moves the rows.
     let turn = if n.is_folder {
         draw_arrow(mut v, r, p, x, s.nodes.ref(l.node), e.is_open, name, s.turned(l.node, f.now))

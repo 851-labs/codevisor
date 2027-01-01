@@ -33,9 +33,11 @@ fn grouped(n: u64) -> str {
     }
     text
 }
-priv fn counts(c: Counts, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn counts(c: Counts, p: kit.Palette, mut v: ui.View<Msg>, limit: Option<f32> = .None) {
     let font = p.font(.Caption)
-    v.text("plus", "+${grouped(c.added)}", v.style(ui.Style { font, color: .Some(p.green) }))
+    let plus = "+${grouped(c.added)}"
+    let label = if limit is .Some(w) { kit.truncate(mut v, plus, font, w, .Tail) } else { plus.clone() }
+    v.text("plus", label, v.style(ui.Style { font, color: .Some(p.green) }))
     v.text("minus", "−${grouped(c.removed)}", v.style(ui.Style { font, color: .Some(p.red) }))
 }
 @derive(Copy) priv enum Choice { Scope, Base }
@@ -69,7 +71,7 @@ pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit
             kit.button(mut v, "save", "Save", button, p, .Save)
             kit.button(mut v, "cancel", "Cancel", button, p, .Cancel)
         } else {
-            if size.w >= 300.0 && !s.files.is_empty() { counts(s.total, p, mut v) }
+            if size.w >= 300.0 && !s.files.is_empty() { counts(s.total, p, mut v, .Some(38.0)) }
             space(mut v)
             let label = if s.load is .Ready(files, extent, _) {
                 comparison(title(s.mode), files.len(), extent)
@@ -255,19 +257,19 @@ priv fn State.draw_row(
                     r.describe(mut v, spoken(line), "")
                     old.mark = .None
                     new.mark = .None
-                    if s.layout is .Split { s.cell(old, f, line, "", p, mut v) }
-                    s.cell(new, f, line, "", p, mut v)
+                    if s.layout is .Split { s.cell(old, f, line, p, mut v) }
+                    s.cell(new, f, line, p, mut v)
                 }
                 .Replace { removed, added } => {
                     if pair.before is .Some(n) {
                         let i = n - h.old
                         r.describe(mut v, spoken(removed[i]), "Removed")
-                        s.cell(old, f, removed[i], if i < added.len() { added[i] } else { "" }, p, mut v)
+                        s.cell(old, f, removed[i], p, mut v)
                     }
                     if pair.after is .Some(n) {
                         let i = n - h.new
                         r.describe(mut v, spoken(added[i]), "Added")
-                        s.cell(new, f, added[i], if i < removed.len() { removed[i] } else { "" }, p, mut v)
+                        s.cell(new, f, added[i], p, mut v)
                     }
                 }
             }
@@ -287,7 +289,7 @@ fn Counts.syntax(c: Counts) -> Syntax {
     rect: ui.Rect, pair: Pair, digits: u64, mark: kit.GutterMark, syntax: Syntax, band: f32
 }
 priv fn State.cell(
-    s: State, c: Cell, f: client.workspaces.Change, line: str, other: str, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, c: Cell, f: client.workspaces.Change, line: str, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let Cell { rect, pair, digits, mark, .. } = c
     let tint = if mark is .Added { p.green } else if mark is .Deleted { p.red } else { ui.Color.clear() }
@@ -306,7 +308,7 @@ priv fn State.cell(
     kit.place_styled(mut v, key, rect, ui.Style { clip_children: true }) { mut v =>
         let ink = if mark is .None { p.tertiary } else { tint }
         let gutter = kit.GutterRow {
-            x: 2.0, y: 0.0, w: col, h: rect.h, number: pair.before, font: face.font(), color: ink
+            x: 2.0, y: -1.0, w: col, h: rect.h, number: pair.before, font: face.font(), color: ink
         }
         if s.layout is .Unified {
             kit.gutter_row(mut v, gutter, p)
@@ -316,27 +318,17 @@ priv fn State.cell(
         kit.gutter_row(mut v, gutter, p)
         if mark is .Added | .Deleted {
             let sign = if mark is .Added { "+" } else { "−" }
-            let at = ui.Rect.new(x - 14.0, 0.0, 14.0, rect.h)
+            let at = ui.Rect.new(x - 14.0, -1.0, 14.0, rect.h)
             let _ = v.paint_text(sign, ui.PaintText { at, color: tint, font: face.font() })
         }
-        let area = ui.Rect.new(x, 0.0, std.num.max(rect.w - x, 1.0), rect.h)
+        let area = ui.Rect.new(x, 1.0, std.num.max(rect.w - x, 1.0), rect.h)
         let spans: Vec<text.LineSpan> = []
         if c.syntax is .Colored {
             let lexer = text.LineLexer.start(f.language)
             lexer.line(line, mut spans)
+            spans.retain { token => !(token.role is .Punctuation) }
         }
         let seen = kit.cells.Viewport { scroll_x: s.left, w: area.w, tab_width: 4, char_width, face }
-        if !other.is_empty() {
-            let (lo, hi) = changed(line, other)
-            let part = kit.cells.LineLayout.of(line, .None, 4).visible_part(0, seen)
-            let run = kit.cells.TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
-            let a = std.num.max(0.0, run.x_of(lo) - s.left)
-            let end = run.x_of(hi) - s.left
-            if end > a {
-                let at = ui.Rect.new(x + a, 1.0, end - a, rect.h - 2.0)
-                let _ = v.paint_rect(ui.PaintRect { at, fill: tint.scale_alpha(0.24), radius: 3.0 })
-            }
-        }
         let palette = kit.Palette { foreground: p.label, ..p }
         kit.cells.paint_code(mut v, line, spans, seen, area, palette)
     }

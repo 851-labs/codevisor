@@ -61,7 +61,8 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     let end = std.num.min(w - right - side - kit.SPACE_S, w - f.right + kit.SPACE_S)
     let at = ui.Rect.new(end, y, side, side)
     s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
-    let room = std.num.min(end - kit.SPACE_M, w - f.right - kit.SPACE_L) - x
+    let trailing = if s.pages[i].place() is .Review { kit.SPACE_S } else { kit.SPACE_L }
+    let room = std.num.min(end - kit.SPACE_M, w - f.right - trailing) - x
     if room < MIN_TITLE_WIDTH { return }
     let menu = Msg.Page(s.pages[i].id().to_owned(), .TabMenu(s.pages[i].selected_id().to_owned()))
     let page = s.pages[i]
