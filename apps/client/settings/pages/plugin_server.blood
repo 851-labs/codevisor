@@ -200,6 +200,7 @@ fn Plugins.read_peers(
 fn Plugins.current_name(p: Plugins) -> Option<str> {
     let id = match p.screen {
         .Server(key) | .Chrome(key, _) | .Accounts(key, _, _) => key.clone()
+        .Account(d) if d.mode is .New(_) && d.spec.guide is .Some(_) => d.server.clone()
         .Account(_) | .SignIn(_, _, _, _) | .Installed | .Catalog(_, _) | .Entry(_, _) | .Tools(_, _)
         | .Events(_) | .Add(_) => return .None
     }

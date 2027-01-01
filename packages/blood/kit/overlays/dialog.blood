@@ -78,7 +78,7 @@ pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>
 ///     confirm_title: "Continue", can_confirm: false
 /// }
 /// ```
-@derive(Copy, Eq) pub enum DialogHeader { Leading, Form, Document, Setup, SetupTile }
+@derive(Copy, Eq) pub enum DialogHeader { Leading, Form, Document, Setup, SetupTile, Connect, Guide }
 
 pub struct Dialog {
     pub header: DialogHeader = .Leading
@@ -168,7 +168,7 @@ struct OpenDialog {
 @budget(max_heap_allocs: 0)
 fn Dialog.is_setup(o: Dialog) -> bool { o.header is .Setup | .SetupTile }
 @budget(max_heap_allocs: 0)
-fn Dialog.padding(o: Dialog) -> f32 { if o.is_setup() { SETUP_PADDING } else { DIALOG_PADDING } }
+fn Dialog.padding(o: Dialog) -> f32 { if o.connection() { 28.0 } else if o.is_setup() { SETUP_PADDING } else { DIALOG_PADDING } }
 priv fn Dialog.scroll(o: Dialog) -> kit.scroll.ScrollAreaStyle {
     kit.scroll.ScrollAreaStyle { pad: ui.Insets { left: o.padding(), right: o.padding() } }
 }
@@ -187,8 +187,10 @@ priv fn open_dialog<Msg>(
     }
     let on = v.open_col("on", ui.Box { h: .Hug })
     let w = at.w - o.padding() * 2.0
-    let head = if o.is_setup() { setup_header(mut v, o, w, p, side, icon) } else { dialog_title(mut v, o, w, p) }
-    let foot = if o.is_setup() { setup_footer_height(p) } else { dialog_footer_height(p) }
+    let head = if o.connection() { connection_header(mut v, o, w, p, icon) }
+        else if o.is_setup() { setup_header(mut v, o, w, p, side, icon) } else { dialog_title(mut v, o, w, p) }
+    let foot = if o.connection() { connection_footer(o, p) }
+        else if o.is_setup() { setup_footer_height(p) } else { dialog_footer_height(p) }
     let most = std.num.max(at.h - head - foot, MIN_DIALOG_BODY_HEIGHT)
     let area = kit.scroll.open_area(mut v, "inside", ui.Box { h: .Hug, max_h: most }, o.scroll())
     if !o.text.is_empty() {
@@ -205,12 +207,14 @@ priv fn open_dialog<Msg>(
 priv fn close_dialog<Msg: std.Clone>(
     mut v: ui.View<Msg>, move g: OpenDialog, o: Dialog, p: Palette, says: [Msg]
 ) {
-    let OpenDialog { scrim: veil, panel, on, area, body, .. } = move g
+    let OpenDialog { scrim: veil, panel, on, area, body, w } = move g
     v.end(move body)
     kit.scroll.close_area(mut v, move area, p, o.scroll())
-    if o.is_setup() { setup_buttons(mut v, o, p, says) } else { dialog_buttons(mut v, o, p, says) }
+    if o.connection() { connection_buttons(mut v, o, w, p, says) }
+    else if o.is_setup() { setup_buttons(mut v, o, p, says) } else { dialog_buttons(mut v, o, p, says) }
     dialog_keys(mut v, o, says)
     v.end(move on)
+    if o.connection() { connection_corners(mut v, o, p, says) }
     v.end(move panel)
     v.end(move veil)
 }

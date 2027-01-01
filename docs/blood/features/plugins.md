@@ -53,11 +53,13 @@ While Plugins is open, the client checks for completion every two seconds for th
 
 After sign-in starts from a form, Review and Try Again returns to the public answers with the credentials cleared. Both servers change a public revision on successful OAuth sign-in, even when the account name, identity and creation date stay the same. A different identity is refused in the browser. The client keeps the previous account and offers retry, including after the 15-minute timeout.
 
+The account install sheet pairs the app and service icons above the title and description. Close cancels, the full-width action adds the account and the terms link opens in the browser. As in Swift, Website is in the catalog card menu.
+
 Before install, Capabilities lists nonempty Tools, Skills, Events and Panes in that order. Each count opens a read-only list from the same catalog entry. Back or Escape returns to the review without installing. Tool effects stay visible where the server supplies them, so you can see what a tool can change.
 
 ### Guided accounts
 
-The setup sheet lets you go back or revisit reached steps. Required fields enable Continue and the final Connect action. Optional fields can stay empty at any step. A generated secret shows where it comes from, never its value. After a refusal the guide returns to the named field, keeps public answers and asks for cleared credentials again.
+The setup sheet shows every numbered step in order. The current step expands with its fields and receives keyboard focus. Return advances the guide. Back and completed steps let you revisit earlier answers. Required fields enable Continue and the final Connect action. Optional fields can stay empty at any step. A generated secret shows where it comes from, never its value. After a refusal the guide returns to the named field, keeps public answers and asks for cleared credentials again.
 
 On Linux a scratch provider exercised a three-step guide with required, optional and generated fields. It rejected an earlier key on the final call, accepted a retry and returned a connected account.
 
@@ -69,7 +71,7 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 
 ## Left
 
-- [ ] (M) Review the two icons, publisher, website, permissions and configuration in the Swift install sheet, and inspect skills, events and panes from a live plugin.
+- [ ] (M) Review configuration and restrictions during installation and inspect skills, events and panes from a live plugin.
 - [ ] (S) See saved credential hints and the same compact account fields as on Mac.
 - [ ] (S) See the other machines’ switches catch up after a disconnect or a refused change.
 - [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.

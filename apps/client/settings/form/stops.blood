@@ -34,7 +34,9 @@ fn State.follow_keyboard<M>(
             return
         }
         .Line(row) => {
-            v.key(.Enter, ui.Mods {}, .Save(row.clone()))
+            // A guide commits the current answer and advances on the same Return.
+            let guide = page.body is .Sections(groups) && groups.any({ g => g.layout is .Steps(_, _) })
+            if !guide { v.key(.Enter, ui.Mods {}, .Save(row.clone())) }
             if s.draft_of(row) is .Some(_) { v.key_first(.Escape, ui.Mods {}, .Revert(row.clone())) }
         }
         .Press => {
@@ -80,7 +82,15 @@ priv fn State.stops<M>(s: State, page: client.settings.rows.Page<M>, root: ui.Id
                 }
             }
         } else {
-            for r in all[i].rows { s.add_row_stops(r, row_id(sections, i, r.id), mut line, mut out) }
+            for r in all[i].rows {
+                let at = row_id(sections, i, r.id)
+                if all[i].layout is .Steps(_, _) && (r.control is .Field { .. } | .Secret { .. }) {
+                    let input = at.child("input")
+                    let field = if r.control is .Secret { .. } { input.child("field") } else { input }
+                    line += 1
+                    out.push(Stop { id: kit.field_id(field), line, takes: .Line(r.id.clone()) })
+                } else { s.add_row_stops(r, at, mut line, mut out) }
+            }
         }
         line += 1
         for k in 0..all[i].links.len() {

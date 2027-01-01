@@ -3,19 +3,17 @@ namespace client.settings.pages
 fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
     let label = row("label", "Name", .Field { value: d.label.clone(), prompt: "Optional", msg: .Plugin(.Answer("")) })
     let group = section("", [])
-    if d.setup is .Guide(_, _, _) { group = section("Add Account", [label.clone()]) }
     if d.setup is .Guide(guide, index, reached) {
         let step = guide.steps[index]
-        if index > 0 { group = section("", []) }
-        for other in 0..(reached + 1) {
-            if other == index { continue }
-            let status: client.settings.rows.Status = if other < index { .Done("Done") } else { .Words("Revisit") }
-            group.rows.push(client.settings.rows.Row.open(
-                "step-$other", guide.steps[other].title, move status, Msg.Plugin(.Earlier(other))
-            ))
+        group.layout = .Steps(index, guide.steps.len())
+        for i in 0..guide.steps.len() {
+            let title = guide.steps[i].title
+            if i != index && i <= reached {
+                group.rows.push(client.settings.rows.Row.open("step-$i", title, .Quiet, Msg.Plugin(.Earlier(i))))
+            } else {
+                group.rows.push(client.settings.rows.Row.value<Msg>("step-$i", title, "").about(guide.steps[i].detail))
+            }
         }
-        let number = "Step ${index + 1} of ${guide.steps.len()}"
-        group.rows.push(client.settings.rows.Row.value<Msg>("step-$index", step.title, number).about(step.detail))
         if step.link is .Some(link) {
             let url = link.url.clone()
             for (key, value) in d.answers.given(d.fields()) {
@@ -23,7 +21,7 @@ fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
             }
             group.rows.push(client.settings.rows.Row.button("link", link.title, plug_button("Open", .Ask(.Visit(url)))))
         }
-        group.note = (step.hint ?? guide.summary).clone()
+        group.note = (step.hint ?? "").clone()
     }
     for item in move d.answers.rows(d.current_fields(), { key => Msg.Plugin(.Answer(key.clone())) }) {
         group.rows.push(move item)
@@ -69,6 +67,10 @@ test "guided setup accepts an omitted optional field and never asks for a genera
     p.screen = .Account(d)
     assert p.account_dialog(.None, []) is .Some(.Guided { complete: false, .. })
     assert p.account_dialog(.Some(("name", "Project")), []) is .Some(.Guided { complete: true, .. })
+    let .Account(open) = p.screen else { return assert false }
+    let first_page = account_page(open)
+    assert first_page.row("label") is .None && first_page.row("step-1") is .Some(_)
+    assert first_page.row("asked-name") is .Some(_) && first_page.row("saved-callback") is .None
     p.on(.Earlier(1))
     assert p.screen is .Account(first) && first.setup is .Guide(_, 0, 0)
     p.on(.Write("name", "Project"))

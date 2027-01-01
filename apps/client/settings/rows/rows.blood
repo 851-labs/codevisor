@@ -41,7 +41,7 @@ pub fn Scope.title(s: Scope) -> str {
 /// What people call the machine that they are at.
 pub fn this_computer() -> str { if std.os.macos() { "This Mac" } else { "This computer" } }
 
-pub enum SectionLayout { Rows, Catalog(str) }
+pub enum SectionLayout { Rows, Catalog(str), Steps(u64, u64) }
 pub struct Section<M> {
     pub layout: SectionLayout = .Rows
     pub title: str

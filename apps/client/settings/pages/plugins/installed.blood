@@ -192,3 +192,21 @@ fn account_rows(
     group.buttons = [move add]
     group
 }
+
+/// Catalog connections are read-only. Keep credentials and command arguments out of this summary.
+fn connection_rows(s: api.McpServer, mut group: client.settings.rows.Section<Msg>) {
+    let transport = if s.transport is .Http { "HTTP" } else { "Local command" }
+    group.rows.push(client.settings.rows.Row.value<Msg>("transport", "Transport", transport))
+    if s.transport is .Http {
+        let label = match s.auth_type {
+            .Oauth => "OAuth", .Bearer => "Bearer token", .None => "None", .Unrecognized(_) => "Unknown"
+        }
+        group.rows.push(client.settings.rows.Row.value<Msg>("auth", "Authorization", label))
+        if s.header_names is .Some(names) && !names.is_empty() {
+            group.rows.push(client.settings.rows.Row.value<Msg>("headers", "HTTP Headers", "${names.len()} configured"))
+        }
+    } else if s.environment_names is .Some(names) && !names.is_empty() {
+        let label = if names.len() == 1 { "1 variable" } else { "${names.len()} variables" }
+        group.rows.push(client.settings.rows.Row.value<Msg>("env", "Environment Variables", label))
+    }
+}

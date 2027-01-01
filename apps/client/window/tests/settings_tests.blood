@@ -218,6 +218,11 @@ test "plugin credentials never reach the client.sqlite settings store" {
         d.type_text("store-probe-one")
         d.click("Continue")
         d.advance_ms(300)
+        d.press_with_keyboard("Back")
+        d.advance_ms(300)
+        assert d.tab_to("Workspace")
+        d.key(.Enter)
+        d.advance_ms(300)
         assert d.tab_to("Access token")
         d.type_text("store-probe-two")
         assert d.page.state.settings is .Some(page) && page.entered().len() == 2

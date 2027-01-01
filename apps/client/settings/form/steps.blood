@@ -1,0 +1,61 @@
+namespace client.settings.form
+
+fn State.draw_steps<M: std.Clone + std.Storable>(
+    s: State, group: client.settings.rows.Section<M>, index: u64, count: u64, w: f32, p: kit.Palette,
+    mut v: ui.View<Msg<M>>
+) {
+    kit.step_card(mut v, "group", p) { mut v =>
+        v.col("rows", ui.Box {}) { mut v =>
+            for i in 0..count {
+                let step = group.rows[i]
+                if i > 0 {
+                    v.col("before $i", ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        kit.divider(mut v, "line", p)
+                    }
+                }
+                let action: Option<Msg<M>> = if step.control is .Open { msg, .. } {
+                    .Some(.Send(msg.clone(), .Press))
+                } else { .None }
+                let pos: kit.StepPosition = if i == index { .Current } else if i < index { .Done } else { .Upcoming }
+                kit.step_heading(mut v, step.id, step.title, i, count, pos, p, move action)
+                if i != index { continue }
+                let words = ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }
+                let inset = ui.Insets { left: 46.0, right: 24.0 }
+                if !step.detail.is_empty() {
+                    v.col("detail", ui.Box { pad: inset }) { mut v =>
+                        v.text_box("words", step.detail, .Fill, .Hug, v.style(words))
+                    }
+                }
+                for j in count..group.rows.len() {
+                    let r = group.rows[j]
+                    if !(r.control is .Field { .. } | .Secret { .. }) {
+                        s.draw_row(r, RowPlace { is_first: true, is_enabled: !r.is_off(), w }, p, mut v)
+                        continue
+                    }
+                    let pad = ui.Insets { top: 10.0, ..inset }
+                    v.col(r.id, ui.Box { pad }) { mut v =>
+                        let look = kit.TextField {
+                            w: w - 70.0, prompt: r.title.clone(), error: problem_of(r)
+                            state: kit.ControlState { is_enabled: !r.is_off() }
+                        }
+                        if r.control is .Field { value, .. } {
+                            let shown = s.draft_of(r.id) ?? value.clone()
+                            kit.text_field(mut v, "input", r.title, shown, look, p) { move text =>
+                                .Type(r.id.clone(), move text)
+                            }
+                        } else {
+                            s.secret_input("input", r, look, p, mut v)
+                        }
+                        if !r.detail.is_empty() { v.text_box("help", r.detail, .Fill, .Hug, v.style(words)) }
+                    }
+                }
+                if !group.note.is_empty() {
+                    v.col("note", ui.Box { pad: inset }) { mut v =>
+                        v.text_box("words", group.note, .Fill, .Hug, v.style(words))
+                    }
+                }
+                v.spacer("below", .Fill, .Fixed(9.0))
+            }
+        }
+    }
+}
