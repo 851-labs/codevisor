@@ -49,6 +49,10 @@ fn sessions() -> Vec<client.workspaces.BotSession> {
 priv fn session(machine: str, name: str, move attention: client.workspaces.Attention,
     preview: str) -> client.workspaces.BotSession {
     client.workspaces.BotSession {
+        agents: if name == "Orbit" { [client.workspaces.BotAgent {
+            session: "audit", project: .Some("Client"), title: "Check keyboard navigation", harness: "codex"
+            attention: .Working
+        }] } else { [] }
         workspace: sample_workspace(name), position: match name {
             "Pixel" => "ffffffffffff1", "Orbit" => "ffffffffffff2", "Scout" => "ffffffffffff3"
             "Bramble" => "ffffffffffff4", "Echo" => "ffffffffffff5", _ => "ffffffffffff6"
@@ -110,6 +114,13 @@ priv fn sample_answer(
             id: id.clone(), server_id: "", project_id: "", name: id.clone(), handle: "", has_custom_name: false
             created_at: "", is_archived: false, sidebar_position: .Some(change.position.clone())
             sidebar_order_revision: .Some(1)
+        }))
+        .Threads(id) => return .Threads(.Ok(topics(id)))
+        .Conversation(id, _) => return .Conversation(.Ok(api.BotConversationPage {
+            messages: conversation(id), has_more: false, working: id == "Pixel"
+        }))
+        .Messages(_, _) => return .Messages(.Ok(client.workspaces.ThreadPage {
+            messages: [reply()], has_more: false
         }))
         .Options => return .Options(.Ok(choices()))
         .Models => return .Models(.Ok([
@@ -178,4 +189,36 @@ pub fn with_repository() -> api.Bot {
 priv fn sample_workspace(name: str) -> str {
     let n: u64 = match name { "Pixel" => 1, "Orbit" => 2, "Scout" => 3, "Bramble" => 4, "Echo" => 5, _ => 6 }
     "00000000-0000-4000-8000-00000000000$n"
+}
+
+priv fn speaker(name: str) -> api.ThreadParticipant {
+    api.ThreadParticipant { kind: .Bot, name: name.clone(), bot_id: .Some(name.clone()), agent_id: name.clone() }
+}
+priv fn reply() -> api.ThreadMessage {
+    api.ThreadMessage {
+        id: "reply", thread_id: "layout", sequence: 1, from_: speaker("Orbit"), created_at: ""
+        text: "The new icons are ready to review."
+    }
+}
+priv fn topics(id: str) -> Vec<api.Thread> {
+    if id != "Pixel" { return [] }
+    [api.Thread { thread_id: "layout", participants: [speaker(id), speaker("Orbit")], last_message: .Some(reply()) }]
+}
+
+priv fn conversation(id: str) -> Vec<api.BotMessage> {
+    let answer = match id {
+        "Pixel" => "The small portraits are in place. I’m checking the light and dark versions now."
+        "Orbit" => "Should I keep the original shortcuts?"
+        "Scout" => "All checks passed."
+        "Bramble" => "The new icons are ready."
+        "Echo" => "The build stopped while compiling the preview."
+        _ => return []
+    }
+    [
+        api.BotMessage {
+            id: "ask", session_id: id.clone(), sequence: 1, sender: .User, created_at: ""
+            text: "How is the sidebar review going?"
+        }
+        api.BotMessage { id: "reply", session_id: id.clone(), sequence: 2, sender: .Bot, text: answer, created_at: "" }
+    ]
 }

@@ -25,7 +25,11 @@ fn rows_of(c: client.chats.Chat, changed: Vec<str>) -> Vec<transcript.RowUpdate>
         for row in move rows { out.push(if is_new { .Changed(move row) } else { .Unchanged(row.id) }) }
     }
     if activity_row(c) is .Some(row) { out.push(.Changed(move row)) }
-    for w in c.waiting { for row in move waiting_rows(w) { out.push(.Changed(move row)) } }
+    // A bot can publish the user's message before the session takes it from the queue.
+    for w in c.waiting {
+        let shown = c.items.any({ item => item.id() == w.prompt.id })
+        for row in move waiting_rows(w, shown) { out.push(.Changed(move row)) }
+    }
     out
 }
 priv fn prompt_row(p: client.chats.Prompt) -> transcript.Row {
@@ -90,9 +94,10 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
 }
 priv fn first_line(text: str) -> str { text[..text.find("\n") ?? text.len()].clone() }
 /// A prompt on its way has the row that it keeps when its turn begins.
-priv fn waiting_rows(w: client.chats.WaitingPrompt) -> Vec<transcript.Row> {
+priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool) -> Vec<transcript.Row> {
     let id = row_id(w.prompt.id, "stage")
-    let out = [prompt_row(w.prompt)]
+    let out: Vec<transcript.Row> = []
+    if !shown { out.push(prompt_row(w.prompt)) }
     match w.stage {
         .Sending => {}
         .Queued => out.push(transcript.Row.note("Queued").with_id(id))
@@ -107,4 +112,12 @@ priv fn waiting_rows(w: client.chats.WaitingPrompt) -> Vec<transcript.Row> {
 test "how long a turn took reads short" {
     let all: Vec<u64> = [7, 60, 75, 3600, 5000]
     assert std.text.join([duration(s) for s in all], ", ") == "7s, 1m, 1m 15s, 1h 0m, 1h 23m"
+}
+
+test "a queued message that already arrived has one prompt and a queue label" {
+    let prompt = client.chats.Prompt { id: "one", text: "Review" }
+    let chat = client.chats.Chat {
+        items: [.Prompt(prompt.clone())], waiting: [client.chats.WaitingPrompt { prompt, stage: .Queued }]
+    }
+    assert rows_of(chat, ["one"]).len() == 2
 }

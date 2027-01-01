@@ -140,3 +140,18 @@ test "bot homes only appear on the bot side with their latest message and attent
     let bots = bot_sessions(all, client.workspaces.MachineId { text: "local" })
     assert bots.len() == 1 && bots[0].attention is .Question && bots[0].preview == "Which branch?"
 }
+
+test "hosted chats follow their parents and ignore archived and detached children" {
+    let chats: Vec<str> = [
+        session("a", ""), session("b", r#","createdByAgentId":"a""#)
+        session("c", r#","createdByAgentId":"b""#)
+        session("d", r#","createdByAgentId":"a","isDetached":true"#)
+        session("e", r#","createdByAgentId":"a","isArchived":true"#)
+    ]
+    let all = read_all(records(1, [workspace("w", "Bot", "")], chats, [], "")) ?? return assert false
+    let root = client.workspaces.BotSession {
+        machine: client.workspaces.MachineId { text: "local" }, id: "a", attention: .None, preview: ""
+    }
+    let found = hosted(all, [root]).lookup("a") ?? return assert false
+    assert [x.session.clone() for x in found] == ["b", "c"]
+}

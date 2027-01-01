@@ -89,7 +89,7 @@ priv fn tab_of(
 priv fn metadata_text(p: api.WorkspacePane, name: str) -> str {
     std.json.Cursor.new(p.metadata ?? "{}").str_or(name, "") ?? ""
 }
-priv fn attention_of(x: api.SessionSummary) -> client.workspaces.Attention {
+fn attention_of(x: api.SessionSummary) -> client.workspaces.Attention {
     if (x.action_required ?? false) || (x.pending_plan_approval ?? false) { return .Question }
     match x.sidebar_state ?? .Idle {
         .WaitingForUser => return .Question
@@ -147,5 +147,7 @@ fn bot_sessions(
             machine: machine.clone(), id: x.id.clone(), attention: attention_of(x), preview
         })
     }
+    let agents = hosted(all, rows)
+    for row in mut rows { row.agents = agents.lookup(row.id) ?? [] }
     rows
 }

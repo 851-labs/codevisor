@@ -28,14 +28,17 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     if updates.any({ u => u is .Missed { .. } }) { return [Msg.Machines(move updates)] }
     if !updates.is_empty() { out.push(.Machines(move updates)) }
     let events: Vec<client.contents.PaneEvent> = []
-    for e in move client.chats.Chats.take_events() { events.push(.Chat(move e)) }
+    for e in move client.chats.Chats.take_events() {
+        for m in move s.bots.chat_events(e) { out.push(.Bots(move m)) }
+        events.push(.Chat(move e))
+    }
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
     let bots = client.workspaces.Bots.take_events()
     if !bots.is_empty() { out.push(.Bots(.Answers(move bots))) }
-    for m in move s.bots.ask(s.known) { out.push(.Bots(move m)) }
+    for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
     s.deliver(mut events, mut out)
     if s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(space) {
         if move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
@@ -57,7 +60,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     for update in move updates {
         s.chosen.skills.observe(update)
         s.chosen.plugins.observe(update)
-        s.bots.hear(update, s.known)
+        s.bots.hear(update, s.known, now)
         // Several questions between two turns are one notice, and registering comes before any.
         let asks = update is .Workspaces { machine, workspaces } && !s.known.is_connecting(machine)
             && s.known.has_new_question(workspaces) && s.chosen.preferences.is_on(.Notifications)

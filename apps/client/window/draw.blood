@@ -111,7 +111,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
     kit.place(mut v, "content", room) { mut v =>
         if s.side is .Bots {
             v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
-                s.bots.page(s.known, p, mut v)
+                s.bots.page(s.known, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
         } else if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()

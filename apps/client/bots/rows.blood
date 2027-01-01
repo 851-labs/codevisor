@@ -28,6 +28,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             if sessions.lookup("${d.machine.text}:${b.session_id}") is .Some(at) {
                 let x = known.sessions[at]
                 describe(mut item, x)
+                s.pages.observe(item.id, x, now)
                 if x.workspace == b.workspace_id && !x.position.is_empty() && !b.is_archived {
                     item.is_fixed = false
                     let home = x.clone()
@@ -94,6 +95,8 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             if s.find(key) is .Some(b) && !b.is_archived { s.selected = .Some(key.clone()); break }
         }
     }
+    s.pages.retain(s.index)
+    s.open_page(now)
     s.list.apply(move rows, s.selected.clone(), .None, now)
 }
 priv fn State.section(
@@ -146,7 +149,7 @@ pub fn State.remember(mut s: State) needs { client.workspaces.MachineService } {
     }
     let records: Option<Vec<client.workspaces.BotDirectory>> = if s.cache is .Records {
         .Some([client.workspaces.BotDirectory {
-            machine: d.machine.text.clone(), records: d.records.clone()
+            machine: d.machine.text.clone(), records: d.records.clone(), history: s.pages.cache(d.machine)
         } for d in s.directories])
     } else { .None }
     client.workspaces.MachineService.remember_bots(layout, records)
@@ -159,8 +162,16 @@ pub fn State.restore(mut s: State, move lists: client.workspaces.BotLists, known
     for d in move lists.directories {
         let machine = client.workspaces.MachineId { text: move d.machine }
         if known.machine(machine) is .Some(_) {
+            s.pages.restore(move d.history)
             s.directories.push(Directory { machine, records: move d.records })
         }
     }
     s.rebuild(known, 0)
+}
+
+fn State.open_page(mut s: State, now: u64) {
+    let key = s.selected.clone() ?? return
+    let (i, j) = s.index.lookup(key) ?? return
+    s.pages.show(key, s.directories[i].machine, s.directories[i].records[j])
+    if s.homes.lookup(key) is .Some(x) { s.pages.observe(key, x, now) }
 }

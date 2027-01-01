@@ -9,6 +9,9 @@ impl client.calls.Question<client.workspaces.BotEvent> for Question {
                 r.body = std.json.encode(api.UpdateWorkspaceRequest { sidebar_order: .Some(patch.clone()) })
                 r
             }
+            .Threads(id) => api.Request.new(.Get, "/v1/bots/${api.segment(id)}/threads")
+            .Messages(id, before) => history("/v1/threads/${api.segment(id)}/messages", before)
+            .Conversation(id, before) => history("/v1/sessions/${api.segment(id)}/conversation", before)
             .Sections => api.get_sync("bot-sections")
             .Put(entries) => api.put_sync("bot-sections", api.PutSyncRequest { entries: entries.clone() })
             .Models => api.get_capabilities(api.GetCapabilitiesQuery {})
@@ -29,6 +32,9 @@ impl client.calls.Question<client.workspaces.BotEvent> for Question {
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.BotEvent {
         let answer: client.workspaces.BotAnswer = match q.ask {
             .Order(_, _) => .Ordered(reply.read())
+            .Threads(_) => .Threads(reply.read())
+            .Conversation(_, _) => .Conversation(reply.read())
+            .Messages(_, _) => .Messages(reply.read())
             .Sections | .Put(_) => .Sections(reply.read())
             .Models => .Models(models(reply))
             .Projects => .Projects(reply.read())
@@ -60,4 +66,11 @@ pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.Bo
         line.with { mut l => l.ask(machine, Question { ask: question.clone() }) }
     }
     fn take_events() -> Vec<client.workspaces.BotEvent> { line.with { mut l => l.take_events() } }
+}
+
+priv fn history(path: str, before: Option<i64>) -> api.Request {
+    let r = api.Request.new(.Get, path)
+    r.add_query("limit", "50")
+    if before is .Some(seq) { r.add_query("before", "$seq") }
+    r
 }

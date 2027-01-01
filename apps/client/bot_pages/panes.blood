@@ -1,0 +1,77 @@
+namespace client.bot_pages
+
+struct Pane { page: Page, chat: client.conversation.State }
+
+fn State.start(mut s: State) {
+    let id = s.session.clone()
+    s.add(.Full, id)
+    s.add(.Conversation, id)
+    s.present(0)
+}
+fn State.add(mut s: State, move page: Page, session: str) {
+    if s.panes.any({ p => p.page == page }) { return }
+    let chat = client.conversation.State.new(client.workspaces.ChatId { text: session.clone() })
+    s.panes.push(Pane { page, chat })
+}
+
+fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats } {
+    for pane in s.panes {
+        if pane.page is .Thread(_) { continue }
+        // The full transcript owns delivery for both presentations of the bot session.
+        let shows = pane.page is .Full || pane.page == s.page && !(pane.page is .Conversation)
+        if move pane.chat.ask(s.machine, shows) is .Some(m) { out.push(.Chat(pane.page.clone(), move m)) }
+    }
+}
+
+fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut cmds: ui.Cmds<Msg>) {
+    for pane in mut s.panes {
+        if pane.page != page { continue }
+        let _ = cmds.scope({ (move one: client.conversation.Msg) -> Msg => .Chat(page.clone(), move one) }) { mut c =>
+            pane.chat.on(move m, mut c)
+        }
+        return
+    }
+}
+
+priv fn reply(id: str, text: str) -> client.chats.Item {
+    let message = client.chats.Message { id: id.clone(), text: text.clone() }
+    .Turn(client.chats.Turn { id: id.clone(), messages: [message], progress: .Ended { seconds: 0 } })
+}
+fn State.present(mut s: State, now: u64) {
+    let items: Vec<client.chats.Item> = []
+    for m in s.history.messages {
+        if m.sender is .User {
+            items.push(.Prompt(client.chats.Prompt { id: m.id.clone(), text: m.text.clone() }))
+        } else { items.push(reply(m.id, m.text)) }
+    }
+    let progress: Option<client.chats.Progress> = match s.attention {
+        .Working => .Some(.Running(.Thinking))
+        .Question => .Some(.Running(.WaitingForAnswer))
+        .Failed { reason } => .Some(.Failed { reason: reason.clone() })
+        .None | .Unread => .None
+    }
+    if progress is .Some(current) {
+        items.push(.Turn(client.chats.Turn { id: "bot-activity", progress: current.clone() }))
+    }
+    for pane in mut s.panes {
+        if pane.page is .Conversation { pane.chat.present(move items, now); return }
+    }
+}
+fn Topic.present(t: Topic, mut panes: Vec<Pane>, now: u64) {
+    let items = [reply(m.id, "**${m.from_.name}**\n\n${m.text}") for m in t.history.messages]
+    for pane in mut panes {
+        if pane.page is .Thread(id) && id == t.id { pane.chat.present(move items, now); return }
+    }
+}
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    for pane in s.panes {
+        if pane.page != s.page { continue }
+        let page = pane.page.clone()
+        v.scope("conversation", { (move m: client.conversation.Msg) -> Msg => .Chat(page.clone(), move m) }) { mut v =>
+            if pane.page is .Thread(_) | .Full { pane.chat.read_only(size, p, mut v) }
+            else { pane.chat.draw(size, p, mut v) }
+            pane.chat.draw_tips(p, mut v)
+        }
+        return
+    }
+}

@@ -1,0 +1,54 @@
+namespace client.bot_pages
+
+/// The cursor always belongs to the oldest page. A reconnect refreshes the newest page without losing that cursor.
+enum Cursor { End, Older(i64) }
+enum Fetch { Latest, Before(i64) }
+enum Read {
+    Queued(Fetch), Waiting(core.RequestId, Fetch), Ready, Failed(Fetch, str)
+}
+struct History<T> {
+    messages: Vec<T> = []
+    cursor: Cursor = .End
+    read: Read = .Queued(.Latest)
+}
+
+fn History.request<T>(h: History<T>) -> Option<Fetch> {
+    if h.read is .Queued(query) { return .Some(query.clone()) }
+    .None
+}
+fn History.sent<T>(mut h: History<T>, id: core.RequestId) {
+    if h.read is .Queued(query) { h.read = .Waiting(id, query.clone()) }
+}
+fn History.older<T>(mut h: History<T>) {
+    if h.read is .Ready && h.cursor is .Older(seq) { h.read = .Queued(.Before(seq)) }
+    else if h.read is .Failed(query, _) { h.read = .Queued(query.clone()) }
+}
+fn History.insert<T>(mut h: History<T>, move item: T, sequence: T -> i64) {
+    let seq = sequence(item)
+    if h.messages.is_empty() || sequence(h.messages[h.messages.len() - 1]) < seq {
+        h.messages.push(move item)
+        return
+    }
+    let i = h.messages.find_index({ old => sequence(old) >= seq }) ?? return
+    if sequence(h.messages[i]) == seq { h.messages[i] = move item }
+    else {
+        // The search above found this index in the same array.
+        let _ = try h.messages.insert(i, move item)
+    }
+}
+fn History.page<T>(
+    mut h: History<T>, id: core.RequestId, move items: Vec<T>, more: bool, sequence: T -> i64
+) {
+    let .Waiting(ticket, query) = h.read else { return }
+    if ticket != id { return }
+    let earlier = h.messages.is_empty() || !items.is_empty() && sequence(items[0]) <= sequence(h.messages[0])
+    let extend = earlier || query is .Before(_)
+    for item in move items { h.insert(move item, sequence) }
+    if extend {
+        h.cursor = if more && !h.messages.is_empty() { .Older(sequence(h.messages[0])) } else { .End }
+    }
+    h.read = .Ready
+}
+fn History.error<T>(mut h: History<T>, id: core.RequestId, error: api.Failure) {
+    if h.read is .Waiting(ticket, q) && ticket == id { h.read = .Failed(q.clone(), error.message()) }
+}

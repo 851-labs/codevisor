@@ -12,7 +12,7 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
         }
     }
 }
-pub fn State.page(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.page(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.groups.draw(p, mut v) { return }
     if !(s.projects is .Closed) {
         v.scope("projects", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
@@ -22,29 +22,67 @@ pub fn State.page(s: State, known: client.workspaces.Snapshot, p: kit.Palette, m
     }
     if !(s.editor is .Closed) { s.draw_editor(known, p, mut v); return }
     if s.selected is .Some(key) && s.find(key) is .Some(b) {
-        let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
-        v.col("identity", box) { mut v =>
-            let working = s.list.item(key) is .Some(row) && row.indicator is .Dot(.Green)
-            let moving = working && !p.reduce_motion && v.springs.pref is .Full
-            mascot(mut v, b.mascot, 128.0, moving)
-            let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
-            v.text("name", b.name, v.style(ui.Style { font, color: .Some(p.label) }))
-            let about = b.about ?? b.harness_id
-            v.text("about", about, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
-            v.row("actions", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
-                if !b.is_archived && s.index.lookup(key) is .Some(place) {
-                    let id = s.directories[place.0].machine.clone()
-                    let show = Msg.Project(.Show(id, b.to_owned()))
-                    kit.button(mut v, "projects", "Projects", kit.Button {}, p, move show)
+        let page = s.pages.current(key) ?? return
+        let bar = ui.Box { w: .Fill, h: .Fixed(60.0), align: .Center, gap: kit.SPACE_S }
+        v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("bot", bar) { mut v =>
+                v.rect("left", ui.Box { w: .Fixed(kit.SPACE_M) })
+                let working = s.list.item(key) is .Some(row) && row.indicator is .Dot(.Green)
+                let moving = working && !p.reduce_motion && v.springs.pref is .Full
+                mascot(mut v, b.mascot, 58.0, moving)
+                let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
+                v.text("name", b.name, v.style(ui.Style { font, color: .Some(p.label) }))
+                if page.thread() is .Some(t) {
+                    let title = client.bot_pages.participants(t, b.id)
+                    for person in t.participants {
+                        if person.bot_id is .Some(id) && id != b.id { s.participant(id, mut v) }
+                    }
+                    v.text("thread", title, v.style(ui.Style { font, color: .Some(p.label) }))
                 }
-                let archive: Action = if b.is_archived { .Restore } else { .Archive }
-                for action in [Action.Edit, .Fork, archive, .Delete] {
-                    kit.button(mut v, action.title(), action.title(), kit.Button {}, p, .Editor(.Begin(action)))
+                v.rect("space", ui.Box { w: .Fill })
+                if size.w > 530.0 && !b.is_archived {
+                    kit.button(mut v, "projects", "Projects", kit.Button {}, p, .Manage(key.clone()))
                 }
+                let call = kit.Button { state: kit.ControlState { is_enabled: false } }
+                kit.button(mut v, "call", "Call", call, p, .Call)
+                if size.w > 450.0 {
+                    kit.button(mut v, "edit", "Edit Bot", kit.Button {}, p, .Editor(.Begin(.Edit)))
+                }
+                if b.is_archived {
+                    kit.button(mut v, "restore", "Unarchive Bot", kit.Button {}, p, .Editor(.Begin(.Restore)))
+                }
+                let menu = kit.PopUpButton { is_pull_down: true }
+                kit.pop_up_button(mut v, "more", "More", "More", menu, p, .More)
+                v.rect("right", ui.Box { w: .Fixed(kit.SPACE_L) })
+            }
+            let chat = ui.Size { w: size.w, h: std.num.max(1.0, size.h - 100.0) }
+            v.scope("topics", { (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut v =>
+                v.row("pages", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: kit.SPACE_S }) { mut v =>
+                    v.rect("left", ui.Box { w: .Fixed(kit.SPACE_L) })
+                    page.controls(p, mut v)
+                }
+                page.draw(chat, p, mut v)
             }
         }
         return
     }
     let empty = kit.EmptyState { title: "Choose a bot", action: "New Bot" }
     kit.empty_state(mut v, "bot", empty, p, .Some(.Editor(.Begin(.New))), .None)
+}
+
+priv fn State.participant(s: State, id: str, mut v: ui.View<Msg>) {
+    for d in s.directories {
+        for record in d.records {
+            if record.id == id {
+                v.col(id, ui.Box { w: .Hug, h: .Hug }) { mut v => mascot(mut v, record.mascot, 44.0, false) }
+                return
+            }
+        }
+    }
+}
+
+pub fn State.chat_events(s: State, e: client.chats.ChatEvent) -> Vec<Msg> {
+    let out: Vec<Msg> = []
+    for (key, m) in move s.pages.chat_events(e) { out.push(.Talk(key, move m)) }
+    out
 }

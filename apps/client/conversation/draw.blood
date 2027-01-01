@@ -98,3 +98,12 @@ pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         s.transcript.draw_tooltips(p, mut v)
     }
 }
+
+/// A spectator of a thread can read, select and copy, without a composer addressed to the wrong chat.
+pub fn State.read_only(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.draw_notice(p, mut v) { return }
+    s.watch_first(mut v)
+    v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
+        s.transcript.draw(p, mut v, size.w, size.h)
+    }
+}
