@@ -5,13 +5,13 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
     let rows: Vec<client.settings.rows.Row<Msg>> = []
     if k.device.facts.opens_at_login is .Some(on) {
         rows.push(
-            row("open-at-login", "Open at login", .Switch { is_on: on, msg: .SetOpenAtLogin })
+            row("open-at-login", "Open at login", .Switch { is_on: on, size: .Mini, msg: .SetOpenAtLogin })
                 .found_by("start launch boot").in_state(k.task_state(.OpenAtLogin(!on)))
         )
     }
     let is_on = k.preferences.is_on(.MenuBarMode)
     rows.push(
-        row("menu-bar-mode", background_mode(k), .Switch { is_on, msg: .Ask(.MenuBarMode(!is_on)) })
+        row("menu-bar-mode", background_mode(k), .Switch { is_on, size: .Mini, msg: .Ask(.MenuBarMode(!is_on)) })
             .found_by("background headless hide icon tray notifications").in_state(k.save_state(.MenuBarMode))
     )
     rows.push(

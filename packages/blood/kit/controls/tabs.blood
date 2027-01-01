@@ -131,7 +131,7 @@ pub fn tabs<Msg>(
         let mask = compact && ((thumb.x - to.x).abs() > 0.01 || (thumb.w - to.w).abs() > 0.01 || lit > 0.0)
         let look = TabTitles {
             emphasis: .Selected(under), symbol_width: lead, is_borderless: s.is_borderless, is_enabled: u.is_enabled
-            padding: p.metrics.paddings.of(s.size)
+            padding: p.metrics.paddings.of(s.size), rise: if compact { COMPACT_TITLE_RISE } else { 0.0 }
         }
         let ends = if inner >= tall / 2.0 { p.capsule_radius(thumb.h) } else { inner }
         if lit > 0.0 && !s.is_borderless {
@@ -147,8 +147,6 @@ pub fn tabs<Msg>(
         if lit <= 0.0 || s.is_borderless {
             // Glass covers what its own box has drawn.
             decoration(mut v, "titles", ui.Rect.new(0.0, 0.0, w, h), ui.Style {}) { mut v =>
-                // On a pane at night it has more light in it than glass on a page.
-                if p.dark && s.is_borderless { fill_rounded(mut v, thumb, inner, white(0.14 * (1.0 - lit))) }
                 if lit <= 0.0 && !mask { paint_tab_titles(mut v, items, rects, look, 0.0, 1.0, p) }
             }
         }
@@ -257,7 +255,13 @@ priv fn paint_tab_symbols<Msg>(
 }
 
 /// What all the titles of a control share.
-@derive(Copy) struct TabTitles { emphasis: TabEmphasis, symbol_width: f32, is_borderless: bool, is_enabled: bool, padding: f32 }
+@derive(Copy) struct TabTitles {
+    emphasis: TabEmphasis, symbol_width: f32, is_borderless: bool, is_enabled: bool, padding: f32
+    /// How far above the middle the words are.
+    rise: f32
+}
+/// SwiftUI puts small words beside a symbol this much above the middle.
+priv const COMPACT_TITLE_RISE: f32 = 0.5
 priv fn TabTitles.face(t: TabTitles, i: u64) -> u8 {
     if !t.is_borderless { ui.FACE_REGULAR } else if t.emphasis.lit(i) { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
 }
@@ -267,7 +271,9 @@ priv fn TabTitles.symbol_weight(t: TabTitles, i: u64) -> u8 {
 }
 @budget(max_heap_allocs: 0)
 priv fn TabTitles.color(t: TabTitles, i: u64, p: Palette) -> ui.Color {
-    if t.is_borderless && !t.emphasis.lit(i) && t.is_enabled { p.secondary } else { p.control_label(t.is_enabled) }
+    if !t.is_borderless || !t.is_enabled { return p.control_label(t.is_enabled) }
+    // On its glass the chosen one is as strong as the symbols of a toolbar.
+    if !t.emphasis.lit(i) { p.secondary } else if p.is_active { p.foreground } else { p.label }
 }
 /// Where the symbol of title `i` begins without a track. Both together are in the middle of `r`.
 priv fn TabTitles.symbol_x<Msg>(t: TabTitles, mut v: ui.View<Msg>, g: Segment, r: ui.Rect, i: u64, p: Palette) -> f32 {
@@ -285,7 +291,8 @@ priv fn paint_tab_titles<Msg>(
         let r = rects[i]
         // Its room grows as well, or it would be cut.
         let more = r.w * (by - 1.0)
-        paint_line(mut v, items[i].title, r.x - x + t.symbol_width - more / 2.0, r.w - t.symbol_width + more, font, ink)
+        let (left, room) = (r.x - x + t.symbol_width - more / 2.0, r.w - t.symbol_width + more)
+        paint_line(mut v, items[i].title, left, room, font, ink, 0.0 - t.rise)
     }
 }
 

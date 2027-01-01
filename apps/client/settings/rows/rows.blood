@@ -111,7 +111,8 @@ pub enum RowState<M> {
 
 /// What is at the end of a row, or under its title.
 pub enum Control<M> {
-    Switch { is_on: bool, msg: M }
+    /// `Mini`, or `Small` for a switch that decides about those after it.
+    Switch { is_on: bool, size: kit.Size, msg: M }
     /// One of a few. `more` is what else its menu has, such as “Add Sound…”.
     Choice { options: Vec<Choice>, selected: str, msg: M, more: Vec<Button<M>>, picker: Picker }
     /// The same with a picture for each, side by side under the title.

@@ -145,3 +145,12 @@ test "a click takes the light away at once, and it stays away until the pointer 
         if !calm { assert lights(d).0 == 0.0 }
     }
 }
+
+test "a title is weaker over a light page that scrolls, stronger over a dark one, and usual text over a still one" {
+    for dark in [false, true] {
+        let p = kit.standard_palette(dark)
+        assert kit.toolbar_title_color(p, .StillPage) == p.label
+        let ink = p.ink(if dark { 0.9 } else { 0.7 })
+        assert kit.toolbar_title_color(p, .ScrollingPage) == ink && ink != p.label
+    }
+}

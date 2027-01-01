@@ -96,7 +96,7 @@ priv fn Answers.row<M: std.Clone + std.Storable>(a: Answers, f: Field, move msg:
             status: if !value.is_empty() { .Done("Typed") } else if is_saved { .Done("Saved") } else { .Quiet }
             prompt: if is_saved { "Type to replace it" } else { f.prompt.clone() }, done: "Save", msg
         }
-        .Switch => .Switch { is_on: value == "true", msg }
+        .Switch => .Switch { is_on: value == "true", size: .Mini, msg }
         .Choice(options) => .Choice {
             options: [client.settings.rows.Choice.new(o.id, o.title).about(o.about) for o in options]
             selected: value, msg, more: [], picker: .PopUp

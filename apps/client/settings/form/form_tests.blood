@@ -287,3 +287,9 @@ test "a cancelled secret cannot reappear when a different integration opens the 
     d.key(.Enter)
     assert d.page.sent.is_empty()
 }
+
+test "a row with buttons is 40 tall with them level with its title, as in the Swift app, and another 37" {
+    let d = open()
+    let (play, more) = (d.rect_of("Play"), d.rect_of("More"))
+    assert (more.h - 37.0).abs() < 0.6 && (more.y - play.bottom() - 10.0).abs() < 0.6
+}

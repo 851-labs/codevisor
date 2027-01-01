@@ -14,8 +14,8 @@ fn State.draw_control<M: std.Clone + std.Storable>(
     let widest = kit.max_form_control_width(place.w)
     let key = "control"
     match r.control {
-        .Switch { is_on, msg } => {
-            kit.switch(mut v, key, r.title, is_on, kit.Switch { size: .Mini, state }, p) { on =>
+        .Switch { is_on, size, msg } => {
+            kit.switch(mut v, key, r.title, is_on, kit.Switch { size, state }, p) { on =>
                 .Send(msg.clone(), .Switch(on))
             }
         }
@@ -164,7 +164,7 @@ fn State.draw_button<M: std.Clone + std.Storable>(
     let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
     let role: kit.ButtonRole = match b.kind {
         .Toggle(on) => {
-            kit.switch(mut v, key, b.title, on, kit.Switch { state }, p) { value =>
+            kit.switch(mut v, key, b.title, on, kit.Switch { size: .Small, state }, p) { value =>
                 .Send(b.msg.clone(), .Switch(value))
             }
             return

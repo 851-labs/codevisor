@@ -42,7 +42,9 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
             archive_title(workspace.title, x, w - right - kit.SPACE_L - x, p, mut v)
         }
         if s.shown is .NewChat {
-            kit.toolbar_title(mut v, "title", s.draft.pending_title(), x, w - right - kit.SPACE_L - x, p, .None)
+            kit.toolbar_title(
+                mut v, "title", s.draft.pending_title(), x, w - right - kit.SPACE_L - x, p, .None, .StillPage
+            )
         }
         return
     }
@@ -92,7 +94,7 @@ priv fn State.draw_pane_button(
 priv fn archive_title(title: str, x: f32, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if w < MIN_TITLE_WIDTH { return }
     let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
-    let color = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.7) }
+    let color = kit.toolbar_title_color(p, .ScrollingPage)
     let text = kit.truncate(mut v, title, font, w, .Tail)
     let caption = kit.truncate(mut v, "Archived", p.font(.Caption), w, .Tail)
     kit.place(mut v, "archive-title", ui.Rect.new(x, 0.0, w, kit.TOOLBAR_HEIGHT)) { mut v =>

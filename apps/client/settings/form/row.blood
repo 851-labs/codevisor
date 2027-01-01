@@ -34,12 +34,15 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 title: r.title.clone(), detail: r.shown_detail(), is_first: place.is_first, w: place.w
                 tone: r.tone
                 lead: r.lead.clone()
-                is_top_aligned: is_level_with_title(r)
+                is_top_aligned: is_level_with_title(r), min_h: least_height(r)
                 is_led_by_control: r.is_led_by_control
             }
             kit.form_row(mut v, "row", line, p) { mut v =>
                 let w: ui.Sizing = if line.is_led_by_control { .Fill } else { .Hug }
-                let end = ui.Box { w, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: kit.SPACE_S }
+                // Buttons are level with the title, which is above the middle of a row that they make taller.
+                let is_lifted = r.control is .Buttons { .. } && p.metrics.form_row_height < least_height(r)
+                let pad = ui.Insets { bottom: if is_lifted { 4.0 } else { 0.0 } }
+                let end = ui.Box { w, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: kit.SPACE_S, pad }
                 v.row("end", end) { mut v =>
                     draw_saving(r, p, mut v)
                     s.draw_control(r, place, p, mut v)
@@ -71,6 +74,18 @@ fn State.draw_row<M: std.Clone + std.Storable>(
             let state = kit.ControlState { is_enabled: place.is_enabled }
             kit.hit_area(mut v, spoken_name(r), state, msg)
         }
+    }
+}
+/// A form of SwiftUI is as tall as its control with 8 points over and under it.
+priv fn least_height<M>(r: client.settings.rows.Row<M>) -> f32 {
+    if !r.shown_detail().is_empty() { return 0.0 }
+    match r.control {
+        .Buttons { buttons, .. } => if buttons.is_empty() { 0.0 } else { 40.0 }
+        .Switch { size, .. } => if size is .Small { 39.0 } else { 0.0 }
+        // The one with a button beside its menu, such as Play, is taller.
+        .Choice { .. } => if r.accessory is .Some(_) { 41.0 } else { 38.0 }
+        .Copyable { .. } | .Field { .. } | .Secret { .. } | .Keys { .. } | .Open { .. } | .Pictures { .. }
+            | .LongField { .. } => 0.0
     }
 }
 /// What is chosen stands beside the title, also over a detail of many lines. Buttons and a status are in the middle.
