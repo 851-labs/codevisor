@@ -131,6 +131,35 @@ On a busy Mac it only compares and saves instructions, idle frames, memory and s
 
 A frame has 8.3 ms at 120 Hz, and that includes the GPU.
 
+### Windows desktop measurements
+
+One visible sample window on InstaBox, Windows Server 2025 Datacenter build 26100 x64,
+AMD EPYC 9554P with 8 virtual processors and 16 GiB, using D3D12 WARP. The client opened
+`add-skin-tones-to-the-picker` with `--samples`, a fresh profile and only Windows on PATH.
+These numbers cover the client process. The sample used no server.
+
+| Measurement | Result |
+| --- | --- |
+| Process launch to responsive, uncloaked window and desktop compositor flush | 5,335 ms |
+| Private bytes / working set at that point | 400.35 / 112.44 MB |
+| After eight seconds to settle | 400.37 / 112.49 MB |
+| After another ten minutes untouched | 399.82 / 17.15 MB |
+| CPU time during those 600.017 seconds | 62.5 ms, or 0.0104% of one core |
+| Key down to compositor flush in command search | 19.57 ms median, 35.68 ms p95, 106.16 ms first and slowest |
+
+Startup and idle used the local build with the #2519 fix. Poll the window at 10 ms intervals during launch.
+Read process CPU time, private bytes and working set at each endpoint without polling during idle.
+The working set fell while private bytes barely changed. The process still owned that memory.
+
+For typing, a local build with #2521 timed 20 spaced foreground letters A through T with the
+performance counter. Start at `WM_KEYDOWN`, wait for the app to drain the text event and submit
+the next nonempty frame, then stop after `DwmFlush`. Verify the final text on screen. This includes
+composition on the virtual desktop and excludes physical keyboard and display latency.
+
+The checked-in M4 Max baseline (14 cores, `aaf8a0c65+`) records 48.874 MB with few workspaces,
+52.118 MB with many and zero idle frames. It measures headless footprint. It has no matching
+window startup, idle CPU or key-to-display measurements. A speed ratio would be misleading.
+
 ## The report of `--bench`
 
 Everything is in milliseconds. `frames_with_too_much_work` counts frames whose CPU work alone took longer than a refresh. `idle.frames` must be 0. A script can say `mark scroll`: what follows is then a part called `scroll` in `parts`, up to the next mark. `million_instructions` is what all threads ran in it.
