@@ -1,0 +1,41 @@
+namespace client.account_sync
+
+test "a saved edit keeps its date through a restart and an older reply" {
+    let b = Book.new()
+    b.saved(.ShareAnalytics, .On(false))
+    b.stamp("desk", 20)
+    let next = Book { record: std.json.decode<Record>(std.json.encode(b.record))? }
+    let id = core.RequestId.new(1)
+    let e = next.record.settings[0].clone()
+    e.timestamp.wall_ms = 10
+    e.value = api.Json.of(true)
+    let other = client.workspaces.MachineId { text: "other" }
+    next.links.push(Link { machine: other, list: "settings", transfer: .Waiting(id, 0) })
+    let doc = api.SyncDocument { namespace_: "settings", entries: [e] }
+    assert next.answer(id, .Ok(doc.clone()), 21).is_empty()
+    doc.entries[0].timestamp.wall_ms = 30
+    next.links[0].transfer = .Waiting(id, 0)
+    let changes = next.answer(id, .Ok(doc), 31)
+    assert changes.len() == 1 && changes[0].0 == .ShareAnalytics && changes[0].1 == .On(true)
+    next.saved(.ShareAnalytics, .On(true))
+    assert next.edits.is_empty()
+}
+
+test "equal times use a counter then the device, and a deletion resets the setting" {
+    let b = Book.new()
+    b.saved(.ShareCrashReports, .On(true))
+    b.stamp("one", 10)
+    b.saved(.KeepArchived, .Text(client.preferences.FOREVER))
+    b.stamp("one", 9)
+    let last = b.record.settings[1].clone()
+    assert last.timestamp.wall_ms == 10 && last.timestamp.counter == 1
+    let row = last.clone()
+    row.timestamp.device_id = "two"
+    row.deleted = .Some(true)
+    assert b.adopt("settings", row) && !b.adopt("settings", last)
+    assert value(.KeepArchived, row) == .Some(.Text(client.preferences.THIRTY_DAYS))
+    assert value(.ShareCrashReports, row) == .Some(.On(false))
+    row.deleted = .None
+    row.value = api.Json.of("invalid")
+    assert value(.KeepArchived, row).is_none() && value(.ShareCrashReports, row).is_none()
+}

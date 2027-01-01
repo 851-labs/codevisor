@@ -39,6 +39,7 @@ Package {
         Dep { name: "client.mascot", allow_ffi: true }
         Dep { name: "client.inspector", allow_ffi: true }, Dep { name: "client.pages", allow_ffi: true }
         Dep { name: "client.panes", allow_ffi: true }, Dep { name: "client.sidebar", allow_ffi: true }
+        Dep { name: "client.account_sync" }
         Dep { name: "client.device" }, Dep { name: "client.harnesses" }, Dep { name: "client.preferences" }
         Dep { name: "client.updates" }
         Dep { name: "client.settings", allow_ffi: true }, Dep { name: "client.settings.pages", allow_ffi: true }

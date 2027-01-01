@@ -5,7 +5,6 @@ namespace client.profile
 /// The value of `client_values` with every setting that is a `SettingsField`.
 priv const SETTINGS: str = "settings"
 /// Why a setting isn't kept so far.
-priv const NOT_SHARED: str = "This version can’t change what counts on all your machines yet."
 priv const NOT_HERE: str = "This version can’t keep this one yet."
 
 /// Everything that has to be written for it.
@@ -26,8 +25,8 @@ fn changes(
             .SettingsSwitch { field, on, .. } => {
                 out.push(field_of_settings(field, std.json.encode(value == .Text(on.clone()))))
             }
-            // Until the shared list comes, what is kept here too counts at least here.
-            .Synced { .. } => if out.is_empty() { fail client.storage.Problem { reason: NOT_SHARED } }
+            // The account worker merges the dated copy after this local transaction commits.
+            .Synced { .. } => {}
         }
     }
     out

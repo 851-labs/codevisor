@@ -1,0 +1,9 @@
+/// Part: account choices that follow a person between machines.
+Package {
+    name: "client.account_sync"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }
+        Dep { name: "client.preferences" }, Dep { name: "client.workspaces" }
+    ]
+}

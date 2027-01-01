@@ -130,7 +130,7 @@ priv fn load_once(folder: str) -> Kept needs { sqlite.Native, Defaults, std.sys.
         let folder = std.test.TempDir.with_prefix("profile")?
         defer std.test.TempDir.close_quiet(move folder)
         let chosen = choose_all(folder.path())?
-        assert chosen.len() + still_to_come().len() == client.preferences.Setting.values().len()
+        assert chosen.len() == client.preferences.Setting.values().len()
         let d = client.storage.Database.open(folder.path())?
         defer client.storage.Database.close(move d)
         let all = kept(d)?
@@ -160,18 +160,11 @@ priv fn choose_all(folder: str) -> Vec<(client.preferences.Setting, client.prefe
     }
     chosen
 }
-/// It needs the list that all machines share.
-priv fn still_to_come() -> Vec<client.preferences.Setting> { [.KeepArchived] }
-test "what can’t be kept yet says so, and nothing of it is written" {
-    for setting in still_to_come() {
-        assert (try changes(setting, setting.default_value())) is .Err(_)
-    }
-}
 
 test "the same explanation cannot turn a refusal or a privacy choice into a write report" {
     let id = core.RequestId.new(1)
     let secret = "fake-secret"
-    assert failed_choice(id, .KeepArchived, .Text("never"), secret) is .Failed(_, _)
+    assert failed_choice(id, .KeepArchived, .Text("never"), secret) is .WriteFailed(_, _)
     assert failed_choice(id, .MenuBarMode, .On(true), secret) is .Failed(_, _)
     assert failed_choice(id, .ShareCrashReports, .On(false), secret) is .Failed(_, _)
     assert failed_choice(id, .ShareAnalytics, .On(false), secret) is .WriteFailed(_, _)

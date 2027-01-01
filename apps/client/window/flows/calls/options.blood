@@ -71,6 +71,7 @@ priv fn State.flag_reply(mut s: State, id: u64, reply: client.voice.Reply, now: 
             .Ok(flag) => {
                 s.chosen.preferences.on(.Saved(request))
                 s.chosen.preferences.on(.Changed(.Voice, .On(flag.enabled)))
+                s.history.kept.account.saved(.Voice, .On(flag.enabled))
             }
             .Err(error) => s.chosen.preferences.on(.Failed(request, error.message()))
         }

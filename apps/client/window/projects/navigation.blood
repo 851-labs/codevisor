@@ -7,6 +7,7 @@ pub const NAVIGATION_KEY: str = "blood-navigation-v1"
     changes: Vec<client.workspaces.WorkspaceChange>
     closes: Vec<client.pages.PendingClose> = []
     filing: Option<client.sidebar.FilingRecord> = .None
+    account: Option<client.account_sync.Record> = .None
 }
 pub fn State.restore_navigation(mut s: State, json: Option<str>) {
     let .Some(text) = json else { return }
@@ -15,6 +16,7 @@ pub fn State.restore_navigation(mut s: State, json: Option<str>) {
         return
     } }
     s.history.kept.layouts.waiting = move saved.closes
+    if move saved.account is .Some(record) { s.history.kept.account.record = move record }
     if move saved.filing is .Some(record) { s.sidebar.resume_filing(move record) }
     s.sidebar.resume(move saved.changes)
     s.project_navigation(0)
@@ -24,9 +26,11 @@ pub fn State.restore_navigation(mut s: State, json: Option<str>) {
 fn State.navigation_write(mut s: State, batch: core.RequestId) -> Option<client.pages.LayoutWrite> {
     let closes = s.history.kept.layouts.waiting.clone()
     for page in s.pages { page.collect_closes(mut closes) }
-    if !s.history.kept.layouts.navigation_needed(batch, s.sidebar.serial(), closes.clone()) { return .None }
+    let version = s.sidebar.serial() + s.history.kept.account.revision
+    if !s.history.kept.layouts.navigation_needed(batch, version, closes.clone()) { return .None }
     let json = std.json.encode(Journal {
         changes: s.sidebar.pending(), closes: move closes, filing: .Some(s.sidebar.filing_record())
+        account: .Some(s.history.kept.account.record.clone())
     })
     .Some(client.pages.LayoutWrite { key: NAVIGATION_KEY, json })
 }

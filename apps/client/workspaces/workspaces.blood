@@ -205,6 +205,7 @@ test "a workspace shows the most urgent of its chats" {
 pub enum FilingRequest {
     Read(ChatId, i64)
     Preferences, SavePreferences(Vec<api.SyncEntry>)
+    Exchange(str, Vec<api.SyncEntry>)
     Git(WorkspaceId), Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange)
 }
 pub enum FilingEvent {

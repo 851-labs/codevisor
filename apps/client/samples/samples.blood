@@ -279,6 +279,12 @@ pub layer Filing: client.workspaces.Filing {
         queue.with { mut q =>
             q.serial += 1
             let id = core.RequestId.new(q.serial)
+            if request is .Exchange(list, entries) {
+                q.events.push(.Preferences(id, .Ok(api.SyncDocument {
+                    namespace_: list.clone(), entries: entries.clone()
+                })))
+                return id
+            }
             if request is .Preferences | .SavePreferences(_) {
                 if request is .SavePreferences(entries) {
                     for e in entries {

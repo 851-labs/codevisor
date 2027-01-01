@@ -62,6 +62,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     if s.sidebar.take_retry() { client.workspaces.MachineService.retry_offline() }
     let updates = client.workspaces.MachineService.take_updates()
+    for update in updates { s.history.kept.account.hear(update) }
     // Register no new request against a pane that is about to discard its previous read.
     if updates.any({ u => u is .Missed { .. } }) { out.push(.Machines(move updates)); return out }
     if s.desktop is .Some(.Managing(_, _)) {
@@ -169,7 +170,15 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for page in s.pages {
         if move page.publish(s.known) is .Some(m) { out.push(.Page(page.id().to_owned(), move m)) }
     }
-    for event in move client.workspaces.Filing.take_events() { out.push(.Sidebar(.Answer(move event))) }
+    s.history.kept.account.drive(s.known.machines)
+    for event in move client.workspaces.Filing.take_events() {
+        if event is .Preferences(id, result) && s.history.kept.account.owns(id) {
+            let now = client.workspaces.Filing.now_ms()
+            for (setting, choice) in move s.history.kept.account.answer(id, result, now) {
+                out.push(.Learned(.Shared(setting, move choice)))
+            }
+        } else { out.push(.Sidebar(.Answer(move event))) }
+    }
     // Pictures share the sample server. A grouping choice in one picture must stay local to it.
     if !s.tools.pictures.is_on && move s.sidebar.ask(s.known) is .Some(m) { out.push(.Sidebar(move m)) }
     if s.shows_code_sidebar() {
