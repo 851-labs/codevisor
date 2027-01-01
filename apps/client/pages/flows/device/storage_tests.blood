@@ -53,6 +53,11 @@ test "a failed write is retried explicitly and a reply cannot consume a later ch
 }
 
 test "moving a card only saves its settled position" {
+    check_card_save(true)
+    check_card_save(false)
+}
+
+priv fn check_card_save(release: bool) {
     let s = Layouts.read([], .None).open(scratch_workspace())
     let c = ui.Cmds.new<Msg>()
     let a = core.RequestId { number: 1 }
@@ -64,6 +69,7 @@ test "moving a card only saves its settled position" {
     let start = s.take_layout_write(a) ?? return assert false
     let size = ui.Size { w: 1000.0, h: 800.0 }
     for kind in [ui.DragKind.Start, .Move, .End] {
+        if kind == .End && !release { s.finish_layout_drags(); break }
         let event = ui.DragEvent {
             kind, x: 200.0, y: 180.0, rect: ui.Rect.new(34.0, 56.0, 430.0, 390.0)
             start_x: 100.0, start_y: 100.0, dx: 100.0, dy: 80.0
@@ -78,6 +84,11 @@ test "moving a card only saves its settled position" {
 }
 
 test "divider moves do not write intermediate sizes and the final shares survive reload" {
+    check_divider_save(true)
+    check_divider_save(false)
+}
+
+priv fn check_divider_save(release: bool) {
     let s = Layouts.read([], .None).open(scratch_workspace())
     let c = ui.Cmds.new<Msg>()
     let a = core.RequestId { number: 1 }
@@ -93,7 +104,7 @@ test "divider moves do not write intermediate sizes and the final shares survive
     let _ = s.on(.Panes(.StartResize { divider, at: 500.0, before_len: 500.0 }), mut c)
     let _ = s.on(.Panes(.Resize { at: 400.0 }), mut c)
     assert s.take_layout_write(b).is_none()
-    let _ = s.on(.Panes(.EndResize), mut c)
+    if release { let _ = s.on(.Panes(.EndResize), mut c) } else { s.finish_layout_drags() }
     let write = s.take_layout_write(b) ?? return assert false
     let back = Layouts.read([(write.key, write.json)], .None).open(scratch_workspace())
     let restored = back.tabs[0].panes.tree.store_shares() ?? return assert false

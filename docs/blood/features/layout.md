@@ -2,7 +2,7 @@
 
 ## Left
 
-- [ ] (M) Keep my last resize if I quit during a drag and reopen separate windows in the same places.
+- [ ] (M) Reopen separate windows at the same screen coordinates. Linux remembers their sizes and leaves placement to the window manager. waits for client-look
 - [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. waits for client-mac
 - [ ] (S) Match Swift’s New Tab spacing and selection in short splits, including the last choice and “No matching options”. waits for swift-reference
 - [ ] (S) See Desktop and Simulator appear and disappear as a remote machine changes what it supports. waits for client-mac
@@ -64,7 +64,7 @@ Many tabs remain navigable from the sidebar. Inactive chat controllers are evict
 
 **Split comparisons.** Run `./b compare pane-two pane-three`. Both start with the same chat and README as Swift. The second adds a terminal below the editor. The tours close the sample workspace’s two extra sidebar tabs and return focus to the chat. The sample shell supplies a live title, so its label differs from the idle Swift terminal.
 
-**Relaunch.** Before the first frame the client reads `workspace-layout.*` from client.sqlite. Changes go to the storage worker in batches. A failed read disables writes for this run to protect the saved arrangement. A failed save can be retried. Restored local drafts use the same Side Chat title as new ones so switching tabs after launch keeps the title consistent.
+**Relaunch.** Before the first frame the client reads `workspace-layout.*` from client.sqlite. Opening a cached workspace by ID also waits for this read. Otherwise the command line could mount separate tabs before their saved split tree was available. Changes go to the storage worker in batches. Quitting with the pointer down commits the visible divider or floating frame once. Detached windows have separate placement keys based on pane identity so resizing one no longer changes the others. A failed read disables writes for this run to protect the saved arrangement. A failed save can be retried. Restored local drafts use the same Side Chat title as new ones so switching tabs after launch keeps the title consistent.
 
 **Import from Swift.** The page loader takes a workspace record and an optional read-only copy of Swift’s `device-layout-v1`. Only a missing workspace record permits import. A matching machine and workspace supply the saved tab, group identities, focus and split fractions. The selected pane of each group takes its current contents from navigation. Other shared panes remain available as tabs. Stale references create no server writes. The loader skips previews and keeps the original pane ID for the composer to look up local drafts.
 

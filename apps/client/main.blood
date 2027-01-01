@@ -68,6 +68,7 @@ pub fn main() -> u8 {
                     a.window.skip_layout_writes()
                     a.first.push(.LayoutReadFailed(move reason))
                 } }
+                a.window.open_initial_workspace()
                 a.window.restore_projects(move record)
                 import_composers(folders.profile)
                 a.window.restore_drafts(profile.drafts(folders.profile))
@@ -168,6 +169,7 @@ pub fn main() -> u8 {
                         }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
                             a.window.tools.look(r)
                         }
+                        a.window.finish_layout_drags()
                         record_layouts(mut a.window, layouts)
                         a.window.record_drafts(true)
                         a.window.record_projects()

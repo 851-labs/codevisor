@@ -227,8 +227,13 @@ pub fn State.project_copies(s: State) -> Vec<client.projects.Inventory> {
 pub fn State.restore_copies(mut s: State, move copies: Vec<client.projects.Inventory>) {
     s.chosen.projects.restore(move copies)
 }
-pub fn State.open_or_wait(mut s: State, move id: client.workspaces.WorkspaceId) {
-    if s.known.workspace(id) is .Some(_) { s.open(id, 0) } else { s.request_workspace(move id) }
+/// Called after loading the device layout and before the first frame. Leave cold requests for desktop_link.
+pub fn State.open_initial_workspace(mut s: State) {
+    let .Some(id) = s.shell.requested else { return }
+    if s.known.workspace(id) is .Some(_) {
+        s.open(id.clone(), 0)
+        if s.page_index() is .Some(i) { s.pages[i].await_entry() }
+    }
 }
 
 /// At cold start the server may still be opening the database. A later
