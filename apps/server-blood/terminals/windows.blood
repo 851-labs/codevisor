@@ -10,7 +10,7 @@ fn windows_lines(launch: ShellLaunch, mut pid: i32) -> (Line, Line) needs { serv
 fn Pump.move_windows_bytes(mut pump: Pump) -> bool needs { server.conpty.Host } {
     let console = pump.line.console()
     let interest = if pump.cursor is .Some(_) { std.os.POLLIN } else { pump.interest() }
-    let ready = server.conpty.Host.poll(console, interest.to_i32(), -1)
+    let ready = server.conpty.Host.poll(console, interest.to_i32(), server.wire.Patience.Indefinite.poll_ms())
     if ready < 0 { return false }
     if ready == std.os.POLLOUT.to_i32() {
         let sent = server.conpty.Host.write(console, pump.unwritten.view_of())

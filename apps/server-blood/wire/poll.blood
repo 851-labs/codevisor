@@ -16,6 +16,13 @@ priv fn readiness(count: i32) -> PollResult {
 
 pub enum Patience { Indefinite, Timed { milliseconds: u64 } }
 
+pub fn Patience.poll_ms(patience: Patience) -> i32 {
+    match patience {
+        .Indefinite => -1,
+        .Timed { milliseconds } => milliseconds.to_i32(),
+    }
+}
+
 pub fn wait_for_socket(raw: i32, events: i16, patience_ms: i32) -> bool needs { std.os.Libc, std.sys.Poll } {
     let watched = std.os.poll_batch(raw, events)
     return wait_for_sockets(mut watched, 1, patience_ms).is_ready()
@@ -27,10 +34,7 @@ pub fn wait_for_sockets(mut watched: std.os.PollBatch, count: u64, patience_ms: 
 
 pub fn poll_sockets(mut watched: std.os.PollBatch, count: u64, patience: Patience) -> PollResult needs { std.os.Libc, std.sys.Poll } {
     if std.os.target() == .Windows { return readiness(wait_on_windows(mut watched, count, patience) ?? return .Failed) }
-    let patience_ms: i32 = match patience {
-        .Indefinite => -1,
-        .Timed { milliseconds } => milliseconds.to_i32(),
-    }
+    let patience_ms = patience.poll_ms()
     loop {
         match try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(count), patience_ms) {
             .Ok(ready) => return readiness(ready),
