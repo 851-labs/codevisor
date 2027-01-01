@@ -33,6 +33,11 @@ describe("session catalog routes", () => {
         }
       ]
     })
+
+    agents.timingOutInspections.clear()
+    agents.inspections.splice(0)
+    expect((await jsonRequest(server, capabilitiesPath)).body).toEqual(timedOut.body)
+    expect(agents.inspections).toEqual([])
   })
 
   it("leaves a harness without models when its first check times out", async () => {

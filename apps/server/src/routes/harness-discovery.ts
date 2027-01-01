@@ -129,13 +129,18 @@ const inspectHarnessCapability = async (
   let request: CapabilityRequest | undefined
   try {
     const account = await services.auth?.activeAccountContext(harness.id)
-    request = { harnessId: harness.id, accountId: account?.id, cwd, configSelections }
-    const metadata = await run(
-      services.agents.inspectHarness(harness.id, cwd, account, configSelections)
-    )
-    const capability = capabilityFromMetadata(harness, metadata)
-    capabilityMemory(services).remember(request, capability)
-    return capability
+    const checked = { harnessId: harness.id, accountId: account?.id, cwd, configSelections }
+    request = checked
+    const memory = capabilityMemory(services)
+    const capability = await memory.share(checked, async () => {
+      const metadata = await run(
+        services.agents.inspectHarness(harness.id, cwd, account, configSelections)
+      )
+      const inspected = capabilityFromMetadata(harness, metadata)
+      memory.remember(checked, inspected)
+      return inspected
+    })
+    return { ...capability, harness }
   } catch (cause) {
     const remembered = rememberedAfterTimeout(services, request, cause)
     if (remembered === undefined) return failedHarnessCapability(harness, cause)
