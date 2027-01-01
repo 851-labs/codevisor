@@ -102,6 +102,7 @@ void web_stop(void) {
 @property(nonatomic, copy) NSDictionary *link;
 @property(nonatomic, copy) NSString *initial;
 @property(nonatomic, copy) NSDictionary *device;
+@property(nonatomic) NSTimeInterval nextRefresh;
 - (void)changed;
 @end
 
@@ -342,13 +343,27 @@ static NSMutableDictionary *update(cef_browser_t *browser) {
     return updateSlot(slots[@(browser->get_identifier(browser))]);
 }
 static void resizePage(cef_browser_t *, NSNumber *, const uint8_t *, size_t);
+static NSMutableDictionary<NSNumber *, NSNumber *> *requests;
 @implementation WebContainer
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     [self changed];
 }
+- (void)viewDidHide {
+    [super viewDidHide];
+    // Covering a view need not end a scroll or cause any further input.
+    cef_browser_t *b = browsers[@(self.slot)].pointerValue;
+    if (b) update(b)[@"changed"] = @YES;
+}
 - (void)changed {
     if (!self.slot) return;
+    // Keep a recent frame under a moving page without queuing captures behind a slow one.
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (now >= self.nextRefresh && !requests[@(self.slot)]) {
+        self.nextRefresh = now + 0.25;
+        cef_browser_t *b = browsers[@(self.slot)].pointerValue;
+        if (b) update(b)[@"changed"] = @YES;
+    }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(settled) object:nil];
     [self performSelector:@selector(settled) withObject:nil afterDelay:0.09];
 }
@@ -364,7 +379,6 @@ static void resizePage(cef_browser_t *, NSNumber *, const uint8_t *, size_t);
 static NSMutableDictionary<NSNumber *, NSValue *> *registrations;
 static NSMutableDictionary<NSNumber *, NSData *> *pictures;
 static NSMutableDictionary<NSNumber *, NSArray *> *sizes;
-static NSMutableDictionary<NSNumber *, NSNumber *> *requests;
 static int sequence;
 
 // The observer also receives unrelated DevTools messages. Identify our own calls by id.

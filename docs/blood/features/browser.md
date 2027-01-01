@@ -115,6 +115,12 @@ Give each plugin installation and account its own isolated request context and s
 
 Use [client.sh](../../../packages/blood/scripts/browser/client.sh) and [embed.sh](../../../packages/blood/scripts/browser/embed.sh) as the development bundle reference. The release bundle needs the signed `WebPage.dylib` alongside the pinned Chromium framework and helper apps in its private Frameworks directory. The client loads the adapter before AppKit startup and starts Chromium only on the first page.
 
+Check the release bundle against [the embed script](../../../scripts/embed-chromium.mjs) and [the pinned helper names](../../../packages/devtools/src/chromium-artifact.ts).
+
+- `Contents/Frameworks` contains `WebPage.dylib`, `CodevisorBrowserStorage.dylib` and the complete `Chromium Embedded Framework.framework` with its executable, Libraries and Resources.
+- That same directory contains a helper app for every entry in `chromiumHelperSuffixes`. Use `chromiumHelperName` on the product name. For Codevisor the base helper is `Codevisor Browser Helper.app`. Each bundle needs its Info.plist and the corresponding executable in Contents/MacOS.
+- `Contents/Resources` contains `Chromium-DevTools.js`, `Chromium-DevTools-resources.json`, `Chromium-LICENSE.txt` and `Chromium-CREDITS.html`. The last two are distribution notices.
+
 The client itself chooses a fresh disposable root and mock keychain by default. Packaging needs no test-profile flag. Keep that default until a migration using only synthetic profiles has demonstrated that the Swift and Blood clients preserve sign-in and keep machines isolated. Never point a development or migration test at a person's profile.
 
 ### Chat-owned pages
