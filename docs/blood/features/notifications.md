@@ -26,7 +26,6 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry.
 - [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot, agent or split pane from a live banner.
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
-- [ ] (M) Keep my three switches and both sound choices after switching from Swift and after relaunch. Start with all three switches on in a new profile.
 - [ ] (M) See the round preview icons, muted empty list and spacing from Swift on the Mac notification page. (waits for client-mac-2)
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-mac-2)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test. (waits for client-windows)
@@ -40,6 +39,8 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 ## Linux verification
 
 With two loopback servers and the desktop notification service, an isolated audio monitor recorded a single 530 Hz tone for a finish in another chat and 850 Hz for an error. The focused chat stayed silent. With the window minimized, the switches gave a banner and tone, just a banner, just the tone, or neither with the master off. Each run began with the chat read. Repeated finishes before reading did not play a second sound.
+
+A fresh profile started with all three switches on, Glass for both sounds and an empty custom list. A scratch SQLite profile in the Swift format loaded two distinct CAF selections. After closing and reopening, those choices and the two disabled delivery switches remained. Separately turning off sound survived relaunch too.
 
 Both preview buttons and Send Test Notification used the same saved choices. The test did not navigate. On Linux the permission row is omitted because the desktop service has no app authorization prompt. The permission sample uses Mac device facts.
 
