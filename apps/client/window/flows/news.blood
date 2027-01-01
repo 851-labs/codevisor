@@ -266,7 +266,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.adding.state.observe(update)
         if s.draft.installing() && s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }
         s.draft.observe(update)
-        s.sidebar.hear(update)
+        s.sidebar.hear(update, s.known)
         s.chosen.skills.observe(update)
         s.voice_changed(update)
         s.chosen.plugins.observe(update)
@@ -336,17 +336,19 @@ pub fn State.test_sound(s: State) -> Option<str> {
 }
 pub fn State.notifications(
     mut s: State, host: u64, active: bool, news: Vec<Msg>
-) -> Vec<Msg> needs { client.notifications.Desktop, client.workspaces.Filing } {
-    let open = s.attention_chat()
+) -> Vec<Msg> needs { client.notifications.Desktop } {
+    let out: Vec<Msg> = []
+    let (open, outside) = (s.attention_chat(), s.chat_outside())
     s.alerts.follow(host, open)
-    if active && open is .Some(target) {
-        if s.inspector.reading() && s.inspector.readable_transcript() is .None {
+    let front = if outside.is_some() { outside.clone() } else { open.clone() }
+    if active && front is .Some(target) {
+        if outside.is_none() && s.inspector.reading() && s.inspector.readable_transcript() is .None {
             s.alerts.opening(host, target)
         } else if !s.alerts.watching(target) {
             let effect = s.alerts.focus(host, target)
             if effect is .ReadThrough(sequence) {
                 client.notifications.Desktop.send(.Clear(target.clone()))
-                let _ = client.workspaces.Filing.ask(target.machine, .Read(target.chat.clone(), sequence))
+                out.push(s.reads(target.machine, target.chat, sequence))
             }
         }
     } else { s.alerts.leave(host) }
@@ -354,11 +356,10 @@ pub fn State.notifications(
         let .Machines(updates) = m else { continue }
         for d in move s.alerts.batch(s.known, updates) {
             if d.effect.apply(d.target, d.title, d.bot, active, s.chosen.preferences) is .Some(n) {
-                let _ = client.workspaces.Filing.ask(d.target.machine, .Read(d.target.chat.clone(), n))
+                out.push(s.reads(d.target.machine, d.target.chat, n))
             }
         }
     }
-    let out: Vec<Msg> = []
     for event in move client.notifications.Desktop.take_events() {
         if move event is .Open(target) { out.push(.OpenAlert(move target)) }
     }

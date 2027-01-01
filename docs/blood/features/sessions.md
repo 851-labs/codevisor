@@ -6,9 +6,6 @@ Tried with a real server and an agent that only pretends. Starting a new chat is
 
 - [ ] (S) Hold a whole conversation with the real Claude Code, with a tool, a stop and a message in the middle of an answer. It was done with the real Codex.
 - [ ] (M) See that a message sent in the middle of the work waits for a tool, and send it now or delete it from its menu.
-- [ ] (M) Read an archived chat, and the chat that a fork came from, without a way to write in it.
-- [ ] (S) Keep a chat unread that I marked as unread while its machine was away.
-- [ ] (S) Have a chat count as read when I look at it in a window of its own, and when I quit before its machine heard of it.
 
 ## From draft to delivered turn
 

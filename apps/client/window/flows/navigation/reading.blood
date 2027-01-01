@@ -1,0 +1,79 @@
+/// What a person has read: all that is new in a chat in front of them, in whichever window has the keyboard. It waits
+/// for its machine in the sidebar's list of changes, so it isn't lost when the machine is away or the program ends.
+namespace client.window
+
+/// The chats in front of the person, and the window that they are in.
+struct Reading { window: WindowId = .Main, chats: Vec<Watched> = [] }
+struct Watched {
+    place: client.workspaces.ChatPlace
+    /// What came up to here was read. One that somebody marks as unread afterwards stays so, until more comes.
+    through: i64 = -1
+}
+
+/// Looks at what a window shows after each of its turns, and gives what has become read.
+pub fn State.look(mut s: State, id: WindowId, has_keyboard: bool) -> Vec<Msg> {
+    let out: Vec<Msg> = []
+    if !has_keyboard {
+        if s.windows.reading.window == id { s.windows.reading.chats.clear() }
+        return out
+    }
+    let places = if id is .Pane(key) { s.chats_outside(key) } else { s.chats_in_front() }
+    let before = std.mem.take(mut s.windows.reading.chats)
+    s.windows.reading.window = id
+    for place in move places {
+        let w = Watched { place: move place }
+        if before.find_index({ old => old.place == w.place }) is .Some(i) { w.through = before[i].through }
+        if s.known.unseen(w.place) is .Some(chat) && chat.latest > w.through {
+            w.through = chat.latest
+            if chat.is_unread { out.push(s.reads(w.place.machine, w.place.chat, chat.latest)) }
+        }
+        s.windows.reading.chats.push(move w)
+    }
+    out
+}
+/// The message that a chat was read up to `through`.
+fn State.reads(
+    s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, through: i64
+) -> Msg {
+    let place = client.workspaces.ChatPlace { machine: machine.clone(), chat: chat.clone() }
+    // An agent that another one started can be read without a tab. Then no workspace has to show it.
+    let workspace = if move s.known.unseen(place) is .Some(chat) { chat.workspace.clone() } else {
+        client.workspaces.WorkspaceId { text: "" }
+    }
+    let edit = client.workspaces.Edit.MarkRead(chat.clone(), through)
+    .Sidebar(.Edit(client.workspaces.WorkspaceChange { workspace, machine: machine.clone(), edit: move edit }))
+}
+
+/// What the main window shows. None while something is over the chats, or another window is in front of them.
+fn State.chats_in_front(s: State) -> Vec<client.workspaces.ChatPlace> {
+    if s.launch.covered() || !(s.windows.main is .Front(_)) || !s.controls_workspace() { return [] }
+    if s.inspector.reading() {
+        let child = s.inspector.readable_transcript() ?? return []
+        return [move child]
+    }
+    if s.side is .Bots { return match move s.bots.readable_chat() { .Some(one) => [move one], .None => [] } }
+    let i = s.page_index() ?? return []
+    let space = s.known.workspace(s.pages[i].id()) ?? return []
+    let chats = s.pages[i].readable_chats()
+    [client.workspaces.ChatPlace { machine: space.machine.clone(), chat: chat.clone() } for chat in chats]
+}
+/// What a pane shows that has a window of its own.
+priv fn State.chats_outside(s: State, key: ui.Id) -> Vec<client.workspaces.ChatPlace> {
+    if s.preview.shows_in(.Pane(key)) { return [] }
+    for page in s.pages { if page.readable_outside(key) is .Some(place) { return [move place] } }
+    []
+}
+/// The chat that the person reads in a window of its own, if they do. Then the one in the main window is behind it.
+fn State.chat_outside(s: State) -> Option<client.notifications.Target> {
+    if !(s.windows.reading.window is .Pane(_)) || s.windows.reading.chats.is_empty() { return .None }
+    let place = s.windows.reading.chats[0].place
+    .Some(client.notifications.Target { machine: place.machine.clone(), chat: place.chat.clone() })
+}
+/// The reader covers the workspace without changing the selected tab.
+fn State.attention_chat(s: State) -> Option<client.notifications.Target> {
+    if move s.inspector.transcript() is .Some((machine, chat)) {
+        if s.launch.covered() || !s.is_open() || !s.controls_workspace() { return .None }
+        return .Some(client.notifications.Target { machine, chat })
+    }
+    s.visible_chat()
+}

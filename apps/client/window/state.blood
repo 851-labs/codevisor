@@ -21,6 +21,7 @@ struct Windows {
     main: MainWindow = .Front(0)
     viewers: Vec<ViewerWindow> = []
     between: Between = Between {}
+    reading: Reading = Reading {}
 }
 /// What the main window and the settings have to do with each other.
 struct Between {

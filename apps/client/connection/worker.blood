@@ -11,7 +11,6 @@ struct Hub {
     removed: Vec<client.workspaces.MachineId> = []
     /// What the file has. A machine that doesn't answer stays in it as it was.
     seen: Vec<SeenMachine>
-    watched: Vec<Watched> = []
 }
 /// One machine. It has records once its server has answered.
 struct Known {
@@ -21,8 +20,6 @@ struct Known {
     /// As its server says it.
     icon: Option<str> = .None
     records: Option<api.NavigationSnapshot> = .None
-    /// What was read here and the server hasn't confirmed.
-    marks: Vec<ReadMark> = []
 }
 /// Up to where its records are, once it has some.
 priv fn Known.cursor(k: Known) -> Option<i64> { if k.records is .Some(all) { .Some(all.event_cursor) } else { .None } }
@@ -48,12 +45,10 @@ pub fn run_worker(
     let changed = std.sync.Channel.new<()>(1)
     let retries = [std.sync.Channel.new<()>(1) for _ in servers]
     let pending = std.sync.Mutex.new(Vec.new_linear<Start>())
-    let reads = [std.sync.Channel.new<()>(1) for _ in servers]
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for i in 0..servers.len() {
-            tasks.push(fork { stay_connected(i, servers[i], servers[0].place, state, changed, reads[i], retries[i]) })
-            tasks.push(fork { send_marks(i, servers[i], state, reads[i]) })
+            tasks.push(fork { stay_connected(i, servers[i], servers[0].place, state, changed, retries[i]) })
         }
         tasks.push(fork { save_changes(state, changed, folder) })
         let lists = last_bots(folder)
@@ -70,9 +65,10 @@ pub fn run_worker(
                     for start in starts {
                         let i = start.index
                         if running.any({ r => r.index == i }) { continue }
-                        let read = std.sync.Channel.unbounded<Direction>()
-                        let signal = read.sink()
-                        pending.with { mut list => list.push_linear(Start { plan: start.clone(), read: move read }) }
+                        let orders = std.sync.Channel.unbounded<Direction>()
+                        let signal = orders.sink()
+                        let plan = start.clone()
+                        pending.with { mut list => list.push_linear(Start { plan, orders: move orders }) }
                         let task = fork { follow_remote(i, pending, servers[0].place, state, changed) }
                         running.push_linear(Following {
                             index: i, server: start.server.clone(), task: move task, signal: move signal
@@ -97,13 +93,6 @@ pub fn run_worker(
                         }
                     }
                 }
-                .LookAt(chats) => {
-                    worker.shared_lock(state).with { mut l => l.state.watch(chats) }
-                    for i in 0..servers.len() { read_and_post(i, state, reads[i]) }
-                    for r in running {
-                        if mark_watched(r.index, state) { let _ = r.signal.try_send(.Read) }
-                    }
-                }
                 .Flush(id) => {
                     save(state, folder)
                     jobs.mark_flushed(id)
@@ -117,7 +106,6 @@ pub fn run_worker(
     std.Vec.drain_with(std.sync.Mutex.into_inner(move pending), { move start => start.release() })
     std.sync.Channel.release(move changed)
     for one in move retries { std.sync.Channel.release(move one) }
-    for one in move reads { std.sync.Channel.release(move one) }
     worker.release_state(move state)
     worker.JobReceiver.release(move jobs)
 }
@@ -126,7 +114,7 @@ pub fn run_worker(
 fn stay_connected(
     i: u64, server: Server, home: Place
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
-    changed: std.sync.Channel<()>, read: std.sync.Channel<()>, again: std.sync.Channel<()>
+    changed: std.sync.Channel<()>, again: std.sync.Channel<()>
 ) needs {
     api.Transport, AddressBook, Path, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
@@ -136,7 +124,7 @@ fn stay_connected(
         if (try std.tasks.sleep(std.time.millis(0))) is .Err(_) { return }
         retry.begin()
         let start = Path.generation()
-        match move follow(i, server, home, state, changed, read) {
+        match move follow(i, server, home, state, changed) {
             .Missed => worker.shared_lock(state).with { mut l =>
                 l.state.machines[i].records = .None
                 l.post(.Missed { machine: server.id.clone() })
@@ -157,7 +145,7 @@ priv enum End { Missed, Failed(api.Failure) }
 priv fn follow(
     i: u64, server: Server, home: Place
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
-    changed: std.sync.Channel<()>, read: std.sync.Channel<()>
+    changed: std.sync.Channel<()>
 ) -> End needs {
     api.Transport, AddressBook, worker.Wake
     std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
@@ -175,18 +163,15 @@ priv fn follow(
         .None => match move load(at) {
             .Ok((info, all)) => {
                 let cursor = all.event_cursor
-                let has_marks = worker.shared_lock(state).with { mut l =>
+                worker.shared_lock(state).with { mut l =>
                     l.state.machines[i].machine.name = info.name.clone()
                     apply_features(mut l.state.machines[i].machine, info, server)
                     l.state.machines[i].machine.kind = client.workspaces.reported_kind(info.icon)
                     l.state.machines[i].icon = info.icon.clone()
                     l.state.machines[i].records = .Some(move all)
-                    let has_marks = l.state.read_watched(i)
                     post_workspaces(l, i)
-                    has_marks
                 }
                 let _ = changed.try_send(())
-                if has_marks { let _ = read.try_send(()) }
                 cursor
             }
             .Err(why) => return .Failed(why)
@@ -198,7 +183,7 @@ priv fn follow(
         why => return .Failed(why)
     }
     worker.shared_lock(state).with { mut l => set_reach(mut l, i, .CatchingUp) }
-    let end = hear(mut stream, i, at, server, state, changed, read)
+    let end = hear(mut stream, i, at, server, state, changed)
     stream.close()
     match move end {
         .Missed => .Missed
@@ -253,7 +238,6 @@ priv fn load(at: api.Address) -> Result<(api.ServerInfo, api.NavigationSnapshot)
 priv fn hear(
     mut stream: api.live.EventStream, i: u64, at: api.Address, server: Server
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, changed: std.sync.Channel<()>
-    read: std.sync.Channel<()>
 ) -> api.live.StreamEnd needs { api.Transport, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random } {
     loop {
         match move (try stream.next()) {
@@ -280,7 +264,7 @@ priv fn hear(
                     continue
                 }
                 let delta = event.payload.read<api.NavigationDelta>() ?? return .Missed
-                let has_marks = worker.shared_lock(state).with { mut l =>
+                worker.shared_lock(state).with { mut l =>
                     if l.state.machines[i].machine.reach is .Online(_) && !delta.sessions.is_empty() {
                         l.post(.Sessions {
                             machine: l.state.machines[i].machine.id.clone(), origin: .Live
@@ -288,33 +272,15 @@ priv fn hear(
                         })
                     }
                     l.state.machines[i].take_in(move delta)
-                    let has_marks = l.state.read_watched(i)
                     // While it catches up nothing shows that is older than what the next event says.
                     if l.state.machines[i].machine.reach is .Online(_) { post_workspaces(l, i) }
-                    has_marks
                 }
                 let _ = changed.try_send(())
-                if has_marks { let _ = read.try_send(()) }
             }
         }
     }
 }
 
-/// Marks what is new in the chats in front of the person, and shows it.
-priv fn read_and_post(
-    i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, read: std.sync.Channel<()>
-) needs { worker.Wake } {
-    if mark_watched(i, state) { let _ = read.try_send(()) }
-}
-priv fn mark_watched(
-    i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
-) -> bool needs { worker.Wake } {
-    worker.shared_lock(state).with { mut l =>
-        let has_marks = l.state.read_watched(i)
-        if has_marks { post_workspaces(l, i) }
-        has_marks
-    }
-}
 /// Shows all that came while it caught up. The server says it again every now and then.
 priv fn catch_up(
     i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>

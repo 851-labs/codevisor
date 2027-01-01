@@ -121,7 +121,27 @@ fn State.open_chat(mut s: State, target: client.notifications.Target, mut cmds: 
         s.handle(.Page(workspace, .Panes(.Press(pane))), mut cmds)
         return true
     }
-    false
+    s.open_archived_chat(target, mut cmds)
+}
+/// The archive shows a chat without a field to write in, and restores it from there.
+priv fn State.open_archived_chat(
+    mut s: State, target: client.notifications.Target, mut cmds: ui.Cmds<Msg>
+) -> bool {
+    let i = s.known.archived.find_index({ w => w.machine == target.machine && tab_with(w, target.chat).is_some() })
+        ?? return false
+    let w = s.known.archived[i]
+    let workspace = w.id.clone()
+    if !s.sidebar.preview_tab(w, tab_with(w, target.chat)) { return false }
+    if s.inspector.reading() { s.handle(.Inspector(.History(.Close)), mut cmds) }
+    s.show_window()
+    s.side = .Code
+    s.panes.reveal_page(cmds.now())
+    s.show(.Archived(workspace), cmds.now())
+    true
+}
+priv fn tab_with(w: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> Option<str> {
+    for t in w.tabs { if t.content is .Chat { id, .. } && id == chat { return .Some(t.id.text.clone()) } }
+    .None
 }
 /// Owned sessions can have a title before they have a pane of their own.
 priv fn State.child_title(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) -> str {
@@ -162,33 +182,6 @@ fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
     let (machine, chat) = s.pages[i].visible_chat() ?? return .None
     .Some(client.notifications.Target { machine, chat })
 }
-/// The reader covers the workspace without changing the selected tab.
-fn State.attention_chat(s: State) -> Option<client.notifications.Target> {
-    if move s.inspector.transcript() is .Some((machine, chat)) {
-        if s.launch.covered() || !s.is_open() || !s.controls_workspace() { return .None }
-        return .Some(client.notifications.Target { machine, chat })
-    }
-    s.visible_chat()
-}
-
-/// Tells the machines which chats the person has in front of them. Who types into another window is not here.
-pub fn State.tell_what_is_read(s: State, has_keyboard: bool) needs { client.workspaces.MachineService } {
-    client.workspaces.MachineService.look_at(if has_keyboard { s.chats_in_front() } else { [] })
-}
-/// None while something is over the chats, or another window is in front of them.
-fn State.chats_in_front(s: State) -> Vec<client.workspaces.ChatPlace> {
-    if s.launch.covered() || !(s.windows.main is .Front(_)) || !s.controls_workspace() { return [] }
-    if s.inspector.reading() {
-        let child = s.inspector.readable_transcript() ?? return []
-        return [move child]
-    }
-    if s.side is .Bots { return match move s.bots.readable_chat() { .Some(one) => [move one], .None => [] } }
-    let i = s.page_index() ?? return []
-    let space = s.known.workspace(s.pages[i].id()) ?? return []
-    let chats = s.pages[i].readable_chats()
-    [client.workspaces.ChatPlace { machine: space.machine.clone(), chat: chat.clone() } for chat in chats]
-}
-
 fn child_target(m: client.pages.Msg) -> Option<client.notifications.Target> {
     if m is .Content { msg: .Chat(.VisitChild(machine, chat)), .. } {
         return .Some(client.notifications.Target { machine: machine.clone(), chat: chat.clone() })

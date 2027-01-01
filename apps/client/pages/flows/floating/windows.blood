@@ -39,6 +39,17 @@ priv fn State.outside(s: State, key: ui.Id) -> Option<u64> {
     s.cards.find_index({ c => c.frame is .Window(id, _) && key == id })
 }
 
+/// The chat that a person can read in this window.
+pub fn State.readable_outside(s: State, key: ui.Id) -> Option<client.workspaces.ChatPlace> {
+    let c = s.cards[s.outside(key)?]
+    for leaf in s.tabs[s.index_of(c.tab)?].leaves {
+        if leaf.pane != c.pane { continue }
+        let .Chat(part) = leaf.content else { return .None }
+        return .Some(client.workspaces.ChatPlace { machine: s.machine.clone(), chat: part.readable_chat()? })
+    }
+    .None
+}
+
 /// A native close sends the pane home. Close Pane still asks before stopping a working chat.
 fn State.return_window(mut s: State, key: ui.Id, mut cmds: ui.Cmds<Msg>) {
     let i = s.outside(key) ?? return

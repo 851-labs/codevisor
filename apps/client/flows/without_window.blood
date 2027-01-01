@@ -25,7 +25,7 @@ fn App.hear_without_main(mut a: App, host: u64, mut w: ui.Scene<window.Msg>) -> 
     let has_news = !news.is_empty()
     for m in move news { ui.app.send_alone(mut w, mut a, move m, on) }
     a.direct_without_window(mut w)
-    a.window.tell_what_is_read(false)
+    let _ = a.window.look(.Main, false)
     has_news || a.window.is_open()
 }
 /// What came from outside, with the alerts that it is worth. `host` shows those.

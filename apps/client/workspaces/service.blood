@@ -7,11 +7,28 @@ pub service MachineService {
     fn remember_bots(layout: BotLayout, records: Option<Vec<BotDirectory>>)
     fn retry_offline()
     fn take_updates() -> Vec<MachineUpdate>
-    /// Says which chats are in front of the person. What is new in them counts as read, until they are others. Saying
-    /// the same again does nothing.
-    fn look_at(chats: Vec<ChatPlace>)
 }
 @derive(Eq) pub struct ChatPlace { pub machine: MachineId, pub chat: ChatId }
+/// How far a chat goes, and whether there is something in it that the person hasn't seen.
+pub struct Unseen { pub workspace: WorkspaceId, pub latest: i64, pub is_unread: bool }
+/// Nothing for a chat that shows nowhere.
+pub fn Snapshot.unseen(s: Snapshot, at: ChatPlace) -> Option<Unseen> {
+    for w in s.workspaces {
+        if w.machine != at.machine { continue }
+        for t in w.tabs {
+            if t.content is .Chat { id, .. } && id == at.chat {
+                return .Some(Unseen { workspace: w.id.clone(), latest: t.attention_sequence, is_unread: t.is_unread })
+            }
+        }
+    }
+    for x in s.sessions {
+        if x.machine == at.machine && x.id == at.chat.text {
+            let workspace = WorkspaceId { text: x.workspace.clone() }
+            return .Some(Unseen { workspace, latest: x.attention_sequence, is_unread: x.is_unread })
+        }
+    }
+    .None
+}
 /// A recovered connection can retry interrupted reads. A gap also invalidates successful reads.
 @derive(Copy) pub enum Recovery { Reconnected, Missed }
 @derive(Copy, Eq) pub enum SessionOrigin { Baseline, Live }

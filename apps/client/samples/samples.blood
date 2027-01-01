@@ -122,7 +122,6 @@ pub layer SampleMachines: client.workspaces.MachineService, SampleWorld {
     fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {}
     fn retry_offline() {}
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { updates.with { mut all => std.mem.take(mut all) } }
-    fn look_at(_chats: Vec<client.workspaces.ChatPlace>) {}
 }
 
 priv struct Starts {
@@ -319,7 +318,7 @@ pub layer Filing: client.workspaces.Filing {
                 q.events.push(.Git(key.clone(), id, .Ok(move git)))
                 return id
             }
-            if request is .Change(_) | .Read(_, _) {
+            if request is .Change(_) {
                 q.events.push(.Changed(id, .Ok(())))
                 return id
             }

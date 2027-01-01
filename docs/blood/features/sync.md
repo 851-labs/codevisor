@@ -8,7 +8,7 @@
 
 The window opens with the last workspaces it saw on each machine. Tabs and splits are in [layout](layout.md), the switch from the Swift app is in [launch](launch.md).
 
-The sidebar, current page, search by typing and the Parent card all use the same local workspace name. On Linux an offline rename showed in a child’s inspector before the machine got it. Typing the new name selected the parent, including through a restart with an older listing.
+What was read waits in the same list as renames and archives, for chats in the sidebar and for bots. The sidebar, current page, search by typing and the Parent card all use the same local workspace name. On Linux an offline rename showed in a child’s inspector before the machine got it. Typing the new name selected the parent, including through a restart with an older listing.
 
 The client carries sidebar preferences, section positions and membership to the other servers. In a two-server trial, a change on the second machine reordered two sections in the open window. While disconnected, the two clients pinned different workspaces. Reconnecting kept the later choice and both servers reported identical keys, values and dates.
 

@@ -136,6 +136,7 @@ priv fn tab_of(
         tab.harness = session[0].harness_id.clone()
         tab.server_id = session[0].server_id.clone()
         tab.attention_sequence = session[0].latest_attention_sequence ?? 0
+        tab.is_unread = has_unread(session[0])
         tab.parent = parent_of(session[0], machine)
         tab.created = session[0].created_at.clone()
         if session[0].working_started_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(date) {
@@ -146,6 +147,10 @@ priv fn tab_of(
 }
 priv fn metadata_text(p: api.WorkspacePane, name: str) -> str {
     std.json.Cursor.new(p.metadata ?? "{}").str_or(name, "") ?? ""
+}
+priv fn has_unread(x: api.SessionSummary) -> bool {
+    (x.unread_count ?? 0) > 0 || (x.has_unread_error ?? false)
+        || (x.last_seen_attention_sequence ?? 0) < (x.latest_attention_sequence ?? 0)
 }
 fn attention_of(x: api.SessionSummary) -> client.workspaces.Attention {
     if x.pending_plan_approval ?? false { return .Approval }
@@ -224,6 +229,7 @@ fn bot_sessions(
         rows.push(client.workspaces.BotSession {
             workspace, position, revision, panes: move parts, server_id: x.server_id.clone()
             machine: machine.clone(), id: x.id.clone(), attention: attention_of(x), preview
+            attention_sequence: x.latest_attention_sequence ?? 0, is_unread: has_unread(x)
         })
     }
     let agents = hosted(all, rows)

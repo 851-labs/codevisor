@@ -18,16 +18,18 @@ pub fn State.parent_workspace(s: State, of: Subject) -> Option<view client.works
     let .Some(known) = of.known else { return .None }
     let source = parent_of(of.workspace, chat)
     if source is .Some(.Created { chat: target, machine }) | .Some(.Fork { chat: target, machine }) {
-        for space in known.workspaces {
-            for tab in space.tabs {
-                if tab.content is .Chat { id, .. } && id == target
-                    && (space.machine == machine || !tab.server_id.is_empty() && tab.server_id == machine.text) {
-                    return .Some(space)
-                }
-            }
-        }
+        for space in known.workspaces { if holds(space, target, machine) { return .Some(space) } }
+        for space in known.archived { if holds(space, target, machine) { return .Some(space) } }
     }
     .None
+}
+priv fn holds(
+    space: client.workspaces.Workspace, chat: client.workspaces.ChatId, machine: client.workspaces.MachineId
+) -> bool {
+    space.tabs.any({ tab =>
+        tab.content is .Chat { id, .. } && id == chat
+            && (space.machine == machine || !tab.server_id.is_empty() && tab.server_id == machine.text)
+    })
 }
 
 @derive(Copy) enum AgentDots { Idle(u64), Scheduled(u64) }
@@ -119,6 +121,7 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
                 }
             }
             row.add(of.parent_status)
+            if of.known is .Some(known) && known.archived.any({ w => w.id == parent.id }) { row.add("Archived") }
             row.add(parent.project.clone())
             row.add(parent.handle.clone())
             row.icon = if parent.attention() is .Working { .Working(s.dots) }
