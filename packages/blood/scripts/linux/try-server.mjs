@@ -69,8 +69,14 @@ async function removed() {
   assert.ok(!existsSync(`/proc/${pid}`), "the server runs on without its package")
   assert.deepEqual(processesOf("codevisor-server"), [])
   assert.ok(existsSync(join(data, "codevisor-server.sqlite")), "the person's data is gone")
-  assert.ok(!existsSync("/usr/lib/codevisor"), `left behind: ${existsSync("/usr/lib/codevisor") && readdirSync("/usr/lib/codevisor")}`)
+  const leftBehind = filesIn("/usr/lib/codevisor").join(", ")
+  assert.ok(!existsSync("/usr/lib/codevisor"), `left behind: ${leftBehind}`)
   if (hasSystemd) assert.notEqual(systemctl("is-enabled", UNIT), "enabled")
+}
+
+function filesIn(folder) {
+  if (!existsSync(folder)) return []
+  return readdirSync(folder)
 }
 
 async function kept() {
