@@ -41,7 +41,7 @@ priv fn State.participant(s: State, id: str, p: kit.Palette, mut v: ui.View<Msg>
     for d in s.directories {
         for record in d.records {
             if record.id == id {
-                badge(mut v, "other", record.mascot, ui.Rect.new(22.88, 22.88, 16.72, 16.72), p)
+                badge(mut v, "other", record.mascot, ui.Rect.new(22.88, 22.88, 16.72, 16.72))
                 return
             }
         }
@@ -52,9 +52,17 @@ priv fn State.participant(s: State, id: str, p: kit.Palette, mut v: ui.View<Msg>
     }
 }
 
-priv fn badge(mut v: ui.View<Msg>, key: str, look: api.BotMascot, at: ui.Rect, p: kit.Palette) {
-    let style = ui.Style { radius: at.w / 2.0, bg: .Some(p.fill), clip_children: true }
-    kit.place_styled(mut v, key, at, style) { mut v => client.mascot.draw(mut v, look, at.w) }
+/// BotMascotAvatar uses the same light backdrop in both appearances, with the feet below the crop.
+fn badge(
+    mut v: ui.View<Msg>, key: str, look: api.BotMascot, at: ui.Rect, pose: client.mascot.Activity = .Idle
+) {
+    let from = ui.Color.from_rgb(0xf7f7f7, 1.0)
+    let to = ui.Color.from_rgb(0xe0e0e0, 1.0)
+    let gradient = ui.Gradient { from, to, vertical: true }
+    let style = ui.Style { radius: at.w / 2.0, gradient: .Some(gradient), clip_children: true }
+    kit.place_styled(mut v, key, at, style) { mut v =>
+        client.mascot.draw(mut v, look, at.w, pose, .Portrait)
+    }
 }
 
 pub fn State.chat_events(s: State, e: client.chats.ChatEvent) -> Vec<Msg> {
@@ -156,7 +164,7 @@ priv fn State.header(
         kit.place_styled(mut v, "avatar", face, shadow) { mut v =>
             if page.thread() is .Some(t) {
                 v.glass("glass", p.glass(22.0), .Fill, .Fill)
-                badge(mut v, "owner", b.mascot, ui.Rect.new(4.84, 4.84, 24.64, 24.64), p)
+                badge(mut v, "owner", b.mascot, ui.Rect.new(4.84, 4.84, 24.64, 24.64))
                 for person in t.participants {
                     if person.bot_id is .Some(id) && id == b.id { continue }
                     s.participant(person.bot_id ?? "", p, mut v)
@@ -165,7 +173,8 @@ priv fn State.header(
             } else {
                 let working = s.list.item(key) is .Some(row) && row.preview is .Some(.Typing)
                 let animate = working && s.editor is .Closed && !p.reduce_motion && v.springs.pref is .Full
-                client.mascot.draw(mut v, b.mascot, 44.0, if animate { .Working } else { .Idle })
+                let pose: client.mascot.Activity = if animate { .Working } else { .Idle }
+                badge(mut v, "bot", b.mascot, ui.Rect.new(0.0, 0.0, 44.0, 44.0), pose)
             }
         }
         if page.thread() is .Some(_) { v.describe_name("Thread between $name") }

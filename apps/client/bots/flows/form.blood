@@ -115,11 +115,7 @@ priv fn Form.portrait(f: Form, size: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let state = kit.ControlState { is_enabled: ready }
     let preview = kit.ChoiceTile { side: size, radius: size / 2.0, inset: 0.0, role: .Button, state }
     kit.choice_tile(mut v, "portrait", "Edit Mascot", false, preview, p, .Editor(.Customize)) { mut v, side =>
-        let circle = ui.Style { radius: side / 2.0, bg: .Some(p.fill), clip_children: true }
-        v.stack("circle", ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(circle) }) { mut v =>
-            let at = ui.Rect.new(-side * 0.13, 0.0, side * 1.26, side * 1.26)
-            kit.place(mut v, "face", at) { mut v => client.mascot.draw(mut v, f.look, at.w) }
-        }
+        badge(mut v, "circle", f.look, ui.Rect.new(0.0, 0.0, side, side))
     }
 }
 priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {

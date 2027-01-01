@@ -14,6 +14,15 @@ pub fn State.hosted(w: client.workspaces.Workspace, title: str, chat: client.wor
     s
 }
 
+/// Renaming the host leaves the draft, focus and the other panes intact.
+pub fn State.rename_host(mut s: State, title: str) {
+    for i in 0..s.tabs.len() {
+        let j = s.tabs[i].leaves.find_index({ l => l.is_main(s.main_chat) }) ?? continue
+        s.tabs[i].leaves[j].title = title.clone()
+    }
+    s.refresh_strip()
+}
+
 pub fn State.draw_hosted<M: std.Storable>(
     s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<M>
     pane_msg: (move kit.dock.Msg) -> M from {}, send: (move Msg) -> M from {}

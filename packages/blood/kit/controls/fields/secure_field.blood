@@ -140,7 +140,7 @@ pub fn secure_field(mut v: ui.View<SecretMsg>, key: str, label: str, s: SecretSt
     v.stack(
         key,
         ui.Box {
-            w: .Fixed(o.w), h: .Fixed(h), style: o.ring(mut v, id, p)
+            w: .Fixed(o.w), h: .Fixed(h), style: field_ring(mut v, id, p)
         }
     ) { mut v =>
         o.box(mut v, f, h, p)
