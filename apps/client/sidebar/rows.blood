@@ -84,6 +84,13 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
             s.append_family(mut out, i, known, .None, .Some(key.clone()))
         }
     }
+    if s.preferences.transfer is .Failed(why) {
+        let row = kit.navigation.Item.new("retry-preferences", "Reload sidebar preferences", client.icons.Icon.Again.symbol())
+        row.is_fixed = true
+        row.subtitle = why.clone()
+        row.height = TWO_LINES
+        out.push(move row)
+    }
     if s.groups.sync is .Refused(why) | .Offline(why) {
         let item = kit.navigation.Item.new("retry-filing", "Reload sections", client.icons.Icon.Again.symbol())
         item.is_fixed = true

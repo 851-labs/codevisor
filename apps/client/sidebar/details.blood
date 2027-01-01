@@ -149,3 +149,61 @@ test "only visible workspace rows are asked about Git" {
 }
 
 pub fn State.tooltips(s: State, now: u64) -> Vec<(ui.Id, str)> { s.list.tooltips(now) }
+
+priv fn Property.key(one: Property) -> str {
+    match one {
+        .PullRequest => "pullRequest", .Machine => "machine", .Status => "status"
+        .Project => "project", .Branch => "branch", .Handle => "handle"
+    }
+}
+
+fn State.set_grouping(mut s: State, choice: Grouping) {
+    let value: Option<api.Json> = match choice {
+        .Automatic => .None, .None => .Some(api.Json.of("flat"))
+        .Project => .Some(api.Json.of("project")), .Machine => .Some(api.Json.of("machine"))
+    }
+    s.preferences.set("sidebar.grouping", move value)
+    s.choice = choice
+}
+
+fn State.toggle_detail(mut s: State, one: Property) {
+    let shown = !s.details.contains(one)
+    s.preferences.set("sidebar.rowDetail.${one.key()}", .Some(api.Json.of(shown)))
+    if shown { s.details.push(one) } else { s.details.retain { p => p != one } }
+}
+
+priv fn shown(p: client.filing.Preferences, one: Property) -> bool {
+    if p.get("sidebar.rowDetail.${one.key()}") is .Some(value) && (try value.read<bool>()) is .Ok(on) {
+        return on
+    }
+    if one == .Handle && p.get("sidebar.rowDetail.worktree") is .Some(value)
+        && (try value.read<bool>()) is .Ok(on) { return on }
+    if p.get("sidebar.rowDetails") is .Some(value) && (try value.read<Vec<str>>()) is .Ok(keys) {
+        return keys.contains(one.key()) || one == .Handle && keys.contains("worktree")
+    }
+    one != .Branch
+}
+
+fn State.read_choices(mut s: State) {
+    let mode = ""
+    if s.preferences.get("sidebar.grouping") is .Some(value) { mode = value.read<str>() ?? "" }
+    s.choice = match mode {
+        "flat" => .None, "machine" => .Machine, "project" => .Project, _ => .Automatic
+    }
+    s.details = [one for one in Property.values() if shown(s.preferences, one)]
+}
+
+test "individual properties override legacy details and the old worktree setting" {
+    let s = State.new()
+    let keys: Vec<str> = ["branch", "worktree"]
+    s.preferences.set("sidebar.rowDetails", .Some(api.Json.of(keys)))
+    s.read_choices()
+    assert s.details.contains(.Branch) && s.details.contains(.Handle) && !s.details.contains(.Machine)
+    s.preferences.set("sidebar.rowDetail.worktree", .Some(api.Json.of(false)))
+    s.read_choices()
+    assert !s.details.contains(.Handle)
+    s.toggle_detail(.Handle)
+    s.set_grouping(.None)
+    s.read_choices()
+    assert s.details.contains(.Handle) && s.choice == .None
+}

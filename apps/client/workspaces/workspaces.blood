@@ -137,8 +137,12 @@ test "a workspace shows the most urgent of its chats" {
 @derive(Eq, Show) pub struct WorkspaceChange {
     pub workspace: WorkspaceId, pub machine: MachineId, pub edit: Edit
 }
-pub enum FilingRequest { Git(WorkspaceId), Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange) }
+pub enum FilingRequest {
+    Preferences, SavePreferences(Vec<api.SyncEntry>)
+    Git(WorkspaceId), Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange)
+}
 pub enum FilingEvent {
+    Preferences(core.RequestId, Result<api.SyncDocument, api.Failure>)
     Git(WorkspaceId, core.RequestId, Result<api.WorkspaceGit, api.Failure>)
     Sections(core.RequestId, Result<api.SyncDocument, api.Failure>)
     Changed(core.RequestId, Result<(), api.Failure>)
