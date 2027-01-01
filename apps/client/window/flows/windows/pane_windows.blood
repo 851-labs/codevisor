@@ -53,13 +53,9 @@ fn State.draw_pane_window(s: State, key: ui.Id, mut v: ui.View<Msg>) {
                     s.preview.draw(size, p, mut v)
                 }
             }
-            let pane = page.id().to_owned()
-            v.scope("overlay", { (move m: client.pages.Msg) -> Msg => .Page(pane.clone(), move m) }) { mut v =>
-                page.window_overlays(key, p, mut v)
-            }
+            s.bind_everywhere([.Quit, .Settings], mut v)
+            s.draw_natives(.Pane(key), p, mut v)
         }
-        s.bind_quit(mut v)
-        s.draw_natives(.Pane(key), p, mut v)
         return
     }
 }

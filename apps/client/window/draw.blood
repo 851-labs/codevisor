@@ -43,7 +43,7 @@ pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
     s.tools.frame(Msg.ToggleHud, mut v) { mut v =>
         let p = s.tools.palette(v.look())
         s.draw(p, mut v)
-        if s.launch.covered() || s.preview.is_open() { s.bind_quit(mut v) }
+        if s.launch.covered() || s.preview.is_open() { s.bind_everywhere([.Quit], mut v) }
         s.draw_natives(.Main, p, mut v)
     }
 }

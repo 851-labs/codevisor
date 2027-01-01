@@ -15,6 +15,7 @@ fn Natives.on(mut n: Natives, id: WindowId, move m: kit.NativeMsg, mut cmds: ui.
     n.windows[i].state.on(move m, mut cmds) { move m => .Native(id, move m) }
 }
 
+/// Within the stack of its window: a question fills what it is drawn in.
 fn State.draw_natives(s: State, id: WindowId, p: kit.Palette, mut v: ui.View<Msg>) {
     let none = kit.NativeState.new()
     match s.overlays.natives.windows.find_index({ w => w.id == id }) {
@@ -22,14 +23,16 @@ fn State.draw_natives(s: State, id: WindowId, p: kit.Palette, mut v: ui.View<Msg
         .None => kit.native_layer(mut v, none, p) { move m => .Native(id, move m) }
     }
 }
-/// For a window or a page without the other keys: Quit has its key everywhere. On a Mac it is the menu bar's. Comes
-/// after all that is drawn, as what covers the window would keep the key from anything under it.
-fn State.bind_quit(s: State, mut v: ui.View<Msg>) {
-    let quit = Command.Quit.id()
-    let .Some(keys) = s.commands.keymap.keys_in(quit, []) else { return }
-    if keys.chords().len() != 1 { return }
-    let chord = keys.chords()[0]
-    v.stack("quit", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.key_first(chord.key, chord.mods, .Run(quit))
+/// For a window or a page without the other keys: Quit has its key everywhere, and the settings from each window. On a
+/// Mac they are the menu bar's. Comes after all that is drawn, as what covers the window would keep the keys from
+/// anything under it.
+fn State.bind_everywhere(s: State, commands: [Command], mut v: ui.View<Msg>) {
+    v.stack("everywhere", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        for command in commands {
+            let .Some(keys) = s.commands.keymap.keys_in(command.id(), []) else { continue }
+            if keys.chords().len() != 1 { continue }
+            let chord = keys.chords()[0]
+            v.key_first(chord.key, chord.mods, .Run(command.id()))
+        }
     }
 }
