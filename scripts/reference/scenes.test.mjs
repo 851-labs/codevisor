@@ -6,7 +6,7 @@ import { botsOn, conversation } from "./bots.mjs"
 import { paneAnswer, sampleDiff, simulatorList, terminalReplay } from "./panes.mjs"
 import { chatsOn, navigation } from "./records.mjs"
 import { tours } from "./scenes.mjs"
-import { newSandbox, sandboxLog } from "./setup.mjs"
+import { githubAnswer, newSandbox, sandboxLog } from "./setup.mjs"
 import { transcriptOf } from "./transcripts.mjs"
 import { machines } from "./world.mjs"
 
@@ -125,4 +125,21 @@ test("empty and paged recovery sessions keep the same existing chat", () => {
   assert.equal(page("older").nextBefore, "previous")
   assert.equal(page("older").hasMore, true)
   assert.equal(page("offline").hasMore, false)
+})
+
+test("the demo GitHub login stays on the code screen", () => {
+  assert.equal(githubAnswer("/v1/projects/clone-access").code, "auth_failed")
+  const login = githubAnswer("/v1/git/auth/login")
+  assert.equal(login.state, "waiting")
+  assert.equal(new URL(login.verificationUrl).hostname, "example.org")
+  assert.deepEqual(githubAnswer("/v1/git/auth/login/" + login.id), login)
+})
+
+test("disconnect the mock stream only after the transcript has loaded", () => {
+  const steps = tours["chat-reconnecting"].shots["chat-reconnecting"]
+  const loaded = steps.findIndex(
+    ([action, label]) => action === "await" && label.includes("variants")
+  )
+  assert.ok(loaded >= 0)
+  assert.deepEqual(steps[loaded + 1], ["interrupt", "this-mac"])
 })

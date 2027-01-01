@@ -27,8 +27,14 @@ The table includes planned captures. Run `./b compare --list` for available name
 | Synced mirror, timer and pull request        | `inspector-mirrors`, `inspector-automation`, `inspector-pr`                   | Inspector                              |
 | Connection and cached history                | `chat-reconnecting`, `chat-syncing`, `chat-offline`                           | Transcript                             |
 | Older messages, empty chat and removed tab   | `chat-older`, `chat-empty`, `chat-removed`                                    | Transcript, panes                      |
+| Launch progress and completion               | `launch-harnesses`, `launch-projects`, `launch-models`, `launch-ready`        | Setup                                  |
+| Git and access prompts                       | `setup-git`, `setup-folder`, `setup-disk`, `setup-keyboard`                   | Setup                                  |
+| Account prompts                              | `setup-github`, `setup-account`, `setup-harness`                              | Setup                                  |
+| Command palette                              | `command-palette`                                                             | Navigation                             |
+| Feed and thread                              | `sidebar-feed`, `feed`, `feed-thread`, `feed-empty`, `feed-post`              | Feed                                   |
+| Feed composer                                | `feed-compose`, `feed-mentions`                                               | Feed                                   |
 | Long draft at the scroll limit               | `chat-draft`                                                                  | Composer                               |
-| Slash commands and mentions                  | `chat-slash`, `chat-mentions`                                                 | Composer                               |
+| Slash commands                               | `chat-slash`                                                                  | Composer                               |
 | New Chat and selectors                       | `new-chat`, `new-project-menu`, `new-machine-menu`, `new-location-menu`       | Projects, composer                     |
 | Base branch in Project Settings              | `new-branch-menu`                                                             | Projects                               |
 | Add Project on Mac Studio                    | `new-project`, `new-clone`, `new-folder`                                      | Projects                               |

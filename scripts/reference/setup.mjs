@@ -43,3 +43,52 @@ export function worktreeActivity(mode) {
     ...(mode === "failed" && { message: "No room on the sample machine.", durationMs: 12000 })
   }
 }
+
+export function githubAnswer(path) {
+  if (path === "/v1/projects/clone-access") return { ok: false, code: "auth_failed" }
+  if (path === "/v1/git/auth/status")
+    return {
+      host: "github.com",
+      provider: "github",
+      supported: true,
+      cliInstalled: true,
+      signedIn: false
+    }
+  if (path === "/v1/git/auth/login" || path === "/v1/git/auth/login/sample")
+    return {
+      id: "sample",
+      host: "github.com",
+      provider: "github",
+      state: "waiting",
+      userCode: "DEMO-CODE",
+      verificationUrl: "https://example.org/device"
+    }
+  return undefined
+}
+
+export const launchTours = {
+  ...Object.fromEntries(
+    ["harnesses", "projects", "models", "ready"].map((step) => {
+      const name = "launch-" + step
+      return [
+        name,
+        { device: name, shots: { [name]: step === "ready" ? [["await", "Get Started"]] : [] } }
+      ]
+    })
+  ),
+  ...Object.fromEntries(
+    ["git", "folder", "disk", "account", "harness", "keyboard"].map((name) => [
+      "setup-" + name,
+      { shots: { ["setup-" + name]: [["say", "prompt " + name]] } }
+    ])
+  ),
+  "setup-github": {
+    machines: { "this-mac": { github: true } },
+    shots: {
+      "setup-github": [
+        ["say", "prompt github"],
+        ["await", "DEMO-CODE"]
+      ]
+    }
+  }
+}

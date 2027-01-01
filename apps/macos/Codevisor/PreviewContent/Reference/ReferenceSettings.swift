@@ -13,6 +13,8 @@
   final class ReferenceSheetState {
     static let shared = ReferenceSheetState()
     var selection: ReferenceSheet?
+    let palette = CommandPalette()
+    var prompt: ReferencePrompt?
     var showNewProject = false
     var computerUse = false
     var botEditor: BotEditorTarget?

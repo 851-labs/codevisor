@@ -24,13 +24,30 @@ export const chatScenes = {
   "chat-offline": recovery("offline", [
     ...loadedChat,
     ["cut", "this-mac"],
-    ["say", "disconnect this-mac"]
+    ["say", "disconnect this-mac"],
+    ["await", "Machine offline"]
   ]),
-  "chat-reconnecting": recovery("reconnecting", loadedChat),
-  "chat-syncing": recovery("syncing", loadedChat),
-  "chat-older": recovery("older", [...loadedChat, ["say", "older"]]),
+  "chat-reconnecting": recovery("reconnecting", [
+    ...loadedChat,
+    ["interrupt", "this-mac"],
+    ["await", "Reconnecting"]
+  ]),
+  "chat-syncing": recovery("syncing", [...loadedChat, ["await", "Syncing…"]]),
+  "chat-older": {
+    size: [1120, 640],
+    ...recovery("older", [
+      ...loadedChat,
+      ["say", "older"],
+      ["await", "Loading older messages"],
+      ["say", "older"]
+    ])
+  },
   "chat-empty": recovery("empty", [open("Cache prompt prefixes between runs"), open(doneChat)]),
-  "chat-removed": recovery("removed", [["say", "split removed"], open(doneChat)]),
+  "chat-removed": recovery("removed", [
+    open(doneChat),
+    ["press", "Removed chat"],
+    ["await", "Reset Tab"]
+  ]),
   "inspector-family": {
     preferences: { "workspace.inspectorPresented": true },
     machines: { "this-mac": { family: true } },
@@ -76,8 +93,7 @@ export const chatScenes = {
         ["await", "Ran 2 commands"],
         ["say", "draft /"],
         ["await", "Review the current changes"]
-      ],
-      "chat-mentions": [["say", "draft @"]]
+      ]
     }
   }
 }
