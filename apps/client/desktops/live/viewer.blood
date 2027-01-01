@@ -83,7 +83,6 @@ fn Viewer.next(mut v: Viewer, timeout_ms: u64) -> Update needs {
                     let _ = v.connection.on(.Refused(.StoppedOnHost), now())
                     fail End.Refused
                 }
-                let _ = v.connection.on(.Dropped(.NetworkBlocked), now())
                 fail End.Interrupted
             }
             .Err(.TimedOut) => fail End.TimedOut

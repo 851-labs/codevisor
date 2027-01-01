@@ -1,0 +1,17 @@
+namespace client.desktops
+
+pub service Desktops {
+    fn send(move request: Request)
+    fn take_events() -> Vec<Event>
+}
+pub enum Request {
+    SendClipboard, Open(client.workspaces.MachineId), Close, Control, Release
+    Pointer(u8, u16, u16), Key(u32, bool), Clipboard(str), Resize(u16, u16)
+}
+pub enum Event {
+    Connection(Connection)
+    Picture { frame: rfb.Bitmap, number: u64 }
+    Cursor { shape: rfb.Bitmap, x: u16, y: u16 }
+    Clipboard(str)
+    Notice(str)
+}
