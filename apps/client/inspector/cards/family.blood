@@ -55,7 +55,6 @@ priv fn agent_row(
             let open = Intent.Visit(machine.clone(), chat.clone())
             kit.ghost_button_action(mut v, row.title, true, Msg.Work(move open))
             v.describe_help(row.title, detail)
-            if child && enabled { v.on_menu(.Work(.ChildMenu(chat.text.clone()))) }
             kit.place(mut v, "icon", ui.Rect.new(5.0, 10.0, 30.0, 30.0)) { mut v =>
                 kit.draw_symbol(mut v, "symbol", row.icon, 15.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
             }
@@ -67,6 +66,7 @@ priv fn agent_row(
                 v.text_box("subtitle", sub, .Fill, .Fixed(14.0), style)
             }
         }
+        if child && enabled { v.on_menu(.Work(.ChildMenu(chat.text.clone()))) }
         let button = kit.IconButton { role: .Ghost, state: kit.ControlState { is_enabled: enabled } }
         let action = Msg.read(machine, chat, row.title)
         kit.icon_button(mut v, "read", "Full Transcript", row.machine_icon.clone(), button, p, move action)
