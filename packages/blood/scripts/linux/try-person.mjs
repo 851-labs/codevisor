@@ -10,18 +10,28 @@ export const PACKAGED = "/usr/lib/codevisor/app"
 export const hasSystemd = existsSync("/run/systemd/system")
 export const { uid, username, homedir: home } = userInfo()
 export const data = join(home, ".codevisor/data")
+export const tools = join(import.meta.dirname, "../../../..")
+export const FEED_PORT = 45871
+
+const settings = {
+  HTTPS_PROXY: `http://127.0.0.1:${FEED_PORT}`,
+  CURL_CA_BUNDLE: join(tools, "feed-certificate.pem"),
+  CODEVISOR_ENABLE_ANALYTICS: "0",
+  CODEVISOR_ENABLE_DIAGNOSTICS: "0"
+}
+if (hasSystemd) systemctl("set-environment", ...Object.entries(settings).map(([name, value]) => `${name}=${value}`))
 
 export function environment() {
   const folder = hasSystemd ? `/run/user/${uid}` : home
-  return { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, USER: username, DISPLAY: process.env.DISPLAY, UI_GPU: "software", XDG_RUNTIME_DIR: folder }
+  return { ...settings, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, USER: username, DISPLAY: process.env.DISPLAY, UI_GPU: "software", XDG_RUNTIME_DIR: folder }
 }
 
-export function start(program, words, settings = {}) {
-  return spawn(program, words, { cwd: home, env: { ...environment(), ...settings }, stdio: "ignore", detached: true })
+export function start(program, words) {
+  return spawn(program, words, { cwd: home, env: environment(), stdio: "ignore", detached: true })
 }
 
-export function openApp(settings) {
-  return start("/usr/bin/codevisor-app", [], settings)
+export function openApp() {
+  return start("/usr/bin/codevisor-app", [])
 }
 
 export async function closeApp(app) {
@@ -52,6 +62,15 @@ export async function health() {
   } catch {
     return undefined
   }
+}
+
+export async function ask(path, body) {
+  const headers = { "content-type": "application/json" }
+  const sent = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }
+  const answer = await fetch(`http://127.0.0.1:${port()}${path}`, { headers, ...sent })
+  const said = await answer.text()
+  assert.ok(answer.ok, `${path} answered ${answer.status}: ${said}`)
+  return JSON.parse(said)
 }
 
 export function startOf() {

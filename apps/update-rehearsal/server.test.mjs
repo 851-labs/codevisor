@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawn } from "node:child_process"
-import { createHash } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import {
   chmodSync,
   cpSync,
@@ -24,6 +24,8 @@ import { setTimeout as wait } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
+import { describePackage, signedFeed } from "../../scripts/release/blood-app/update-feed.mjs"
+
 const { PUBLISHED_SERVER, LAST_SERVER, NEW_SERVER, FEED_FOLDER, FEED_AUTHORITY } = process.env
 const skip =
   PUBLISHED_SERVER && LAST_SERVER && NEW_SERVER && FEED_FOLDER && FEED_AUTHORITY
@@ -45,6 +47,7 @@ const target = windows ? "windows-x64" : `${process.platform}-${process.arch}`
 const previous = windows ? join(data, "server-updates", `windows-${last}`) : installed + ".previous"
 const guard = join(update, windows ? "codevisor-update.exe" : "codevisor-update")
 const DAMAGES = ["the first page", "in the middle", "cut off"]
+const ours = keyPair()
 const GARDENS = ["Garden", "Spring garden", "Summer garden", "Autumn garden"]
 let port
 let lastRelease
@@ -136,7 +139,7 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
 
-  const info = await ask("/v1/update?refresh=1&channel=stable")
+  const info = await offer()
   assert.equal(info.updateAvailable, false)
   assert.match(info.lastApply.message, /did not work on this machine/)
   assert.deepEqual(copies(), [])
@@ -160,6 +163,66 @@ test("the next version still gets in, and the old one goes after a week", { skip
   assert.equal((await health()).buildNumber, blood + 5)
 })
 
+const skipSigned = windows ? "needs the feed under its real name" : skip
+
+test(
+  "the Blood server takes its next version from the signed feed",
+  { skip: skipSigned },
+  async () => {
+    await publishSigned(serverLike(blood + 6), keyPair())
+    assert.equal(
+      (await offer()).updateAvailable,
+      false,
+      "It takes a feed that somebody else signed"
+    )
+
+    await publishSigned(serverLike(blood + 6), ours)
+    const { updateAvailable, latestBuildNumber } = await offer()
+    assert.deepEqual([updateAvailable, latestBuildNumber], [true, blood + 6])
+    const asked = Date.now()
+    await ask("/v1/update/apply?channel=stable", {})
+    await answersAs(blood + 6)
+    await becomes(blood + 6, (state) => state === "healthy")
+    console.log(`Healthy after ${Date.now() - asked} ms`)
+    assert.equal(await hasProject("Orchard"), true)
+    assert.equal(buildIn(previous), blood + 5)
+  }
+)
+
+test("the Blood server comes back from one that doesn't start", { skip: skipSigned }, async () => {
+  await publishSigned(brokenServer(blood + 7), ours)
+  await ask("/v1/update/apply?channel=stable", {})
+  await becomes(blood + 7, (state) => state.restored?.why === "crashed")
+  await answersAs(blood + 6)
+  assert.equal(await hasProject("Orchard"), true)
+  const { updateAvailable, lastApply } = await offer()
+  assert.equal(updateAvailable, false)
+  assert.match(lastApply.message, /did not work on this machine/)
+  assert.equal(stateOfData(), "ok")
+})
+
+function keyPair() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519")
+  return { publicKey: rawKey(publicKey, "spki"), privateKey: rawKey(privateKey, "pkcs8") }
+}
+
+function rawKey(key, type) {
+  return key.export({ type, format: "der" }).subarray(-32).toString("base64")
+}
+
+async function publishSigned(folder, { publicKey, privateKey }) {
+  const { version, buildNumber, targets } = await release(folder)
+  const { archiveURL } = targets[target]
+  const archive = join(FEED_FOLDER, archiveURL.split("/rehearsal/")[1])
+  const packages = [describePackage(`${target}-server=${archive}=${archiveURL}`)]
+  const feed = signedFeed({ version, build: buildNumber, packages }, privateKey, publicKey)
+  writeFileSync(join(FEED_FOLDER, "blood.json"), feed)
+}
+
+function offer() {
+  return ask("/v1/update?refresh=1&channel=stable")
+}
+
 async function publish(next) {
   lastRelease ??= await release(LAST_SERVER)
   const manifest = { ...lastRelease, next: { crossesFrom: last, ...(await release(next)) } }
@@ -182,7 +245,12 @@ async function release(folder) {
 function serverLike(buildNumber) {
   const folder = join(root, `build-${buildNumber}`)
   cpSync(NEW_SERVER, folder, { recursive: true, verbatimSymlinks: true })
-  const metadata = JSON.stringify({ version: "2.0.0", buildNumber, target })
+  const metadata = JSON.stringify({
+    version: "2.0.0",
+    buildNumber,
+    target,
+    updateKey: ours.publicKey
+  })
   writeFileSync(join(folder, "BUILD.json"), metadata)
   if (windows) writeFileSync(join(folder, "apps/server/dist/BUILD.json"), metadata)
   return folder
@@ -267,7 +335,7 @@ function serverWords() {
 }
 
 function serverEnvironment() {
-  const home = { HOME: root, NODE_EXTRA_CA_CERTS: FEED_AUTHORITY }
+  const home = { HOME: root, NODE_EXTRA_CA_CERTS: FEED_AUTHORITY, CURL_CA_BUNDLE: FEED_AUTHORITY }
   if (!windows) return home
   return {
     ...home,

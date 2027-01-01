@@ -3,63 +3,106 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { openFeed } from "./try-feed.mjs"
-import { PACKAGED, UNIT, buildIn, connected, data, hasSystemd, healthyServer, home, openApp, processesOf, programOf, startOf, systemctl, until, username } from "./try-person.mjs"
+import { PACKAGED, UNIT, ask, buildIn, connected, data, hasSystemd, health, healthyServer, home, openApp, processesOf, programOf, startOf, until, username } from "./try-person.mjs"
 
 const own = join(home, ".codevisor")
+const ownServer = join(own, "server")
+const note = join(home, "trial.json")
 const installed = buildIn(PACKAGED)
 const feed = await openFeed()
-if (hasSystemd) systemctl("set-environment", ...Object.entries(feed.settings).map(([name, value]) => `${name}=${value}`))
-const steps = { update, "keep-own": keepOwn }
+const steps = { update, "keep-own": keepOwn, "own-server": updateOwnServer }
 await steps[process.argv[2]]()
 feed.close()
 
 async function update() {
-  const first = openApp(feed.settings)
+  const first = openApp()
   await healthyServer()
   await connected(first)
-  feed.publish(installed + 1, "works")
-  await ask(first.pid)
+  feed.publish("app", installed + 1, "works")
+  await updateFromElsewhere(installed + 1, first.pid)
   await becomes((state) => state === "healthy")
   await runs(installed + 1)
   assert.equal(plan().runs.desktop.server_unit, hasSystemd ? UNIT : null)
 
-  feed.publish(installed + 2, "crashes")
-  await ask(appNow())
+  feed.publish("app", installed + 2, "crashes")
+  await updateFromElsewhere(installed + 2, appNow())
   await becomes((state) => state.restored?.why === "crashed")
   await runs(installed + 1)
   assert.ok(!existsSync(folderOf(installed + 2)), "the version that crashed is still there")
+  assert.equal((await offer()).updateAvailable, false, "the version that crashed is offered again")
   process.kill(appNow(), "SIGTERM")
   console.log(`try-update: ${username}: ${installed} → ${installed + 1}, and back from ${installed + 2}`)
 }
 
 async function keepOwn() {
   const server = startOf().pid
-  const first = openApp(feed.settings)
+  const first = openApp()
   await connected(first)
-  feed.publish(installed + 1, "works")
-  await ask(first.pid)
+  feed.publish("app", installed + 1, "works")
+  const request = join(data, "app-update-request.json")
+  writeFileSync(request, JSON.stringify({ version: "9.9", requestedAt: new Date().toISOString(), pid: process.pid }))
+  await until("the app takes the request", () => !existsSync(request))
+  await ended(first.pid)
   await becomes((state) => state === "healthy")
   assert.equal(programOf(appNow()), join(folderOf(installed + 1), "bin/codevisor-app"))
   await connected({ pid: appNow(), exitCode: null })
   assert.equal(startOf().pid, server, "the person's own server was replaced")
-  assert.ok(programOf(server).startsWith(join(own, "server/")), `the person's own server is ${programOf(server)}`)
+  assert.ok(programOf(server).startsWith(`${ownServer}/`), `the person's own server is ${programOf(server)}`)
   assert.deepEqual(plan().databases.map(({ path }) => path), [join(data, "client/client.sqlite")])
   assert.equal(plan().runs.desktop.server_unit, null)
   process.kill(appNow(), "SIGTERM")
   console.log(`try-update: ${username}: ${installed} → ${installed + 1}, with the same server`)
 }
 
-async function ask(app) {
-  const before = record()?.begun_ms
-  const request = join(data, "app-update-request.json")
-  writeFileSync(request, JSON.stringify({ version: "9.9", requestedAt: new Date().toISOString(), pid: process.pid }))
-  await until("the app takes the request", () => !existsSync(request))
-  await until("the change begins", () => {
-    const said = status()
+async function updateOwnServer() {
+  const change = join(data, "update")
+  feed.publish("server", installed + 1, "works")
+  await takes(installed + 1)
+  await becomes((state) => state === "healthy", change)
+  await serves(installed + 1)
+  assert.equal(buildIn(`${ownServer}.previous`), installed)
+
+  feed.publish("server", installed + 2, "crashes")
+  await takes(installed + 2)
+  await becomes((state) => state.restored?.why === "crashed", change)
+  await serves(installed + 1)
+  const { updateAvailable, lastApply } = await offer()
+  assert.equal(updateAvailable, false, "the version that crashed is offered again")
+  assert.match(lastApply.message, /did not work on this machine/)
+  writeFileSync(note, JSON.stringify({ pid: startOf().pid }))
+  console.log(`try-update: ${username}: own server ${installed} → ${installed + 1}, and back from ${installed + 2}`)
+}
+
+async function takes(build) {
+  const old = startOf().pid
+  const { latestBuildNumber, updateAvailable } = await offer()
+  assert.deepEqual([latestBuildNumber, updateAvailable], [build, true])
+  await ask("/v1/update/apply?channel=stable", {})
+  await until("the old server ends", () => programOf(old) === "")
+}
+
+async function serves(build) {
+  await until(`the own server of ${build} works`, async () => (await health()) !== undefined && startOf().build === build)
+  assert.equal(programOf(startOf().pid), join(ownServer, "bin/codevisor-server"))
+}
+
+function offer() {
+  return ask("/v1/update?refresh=1&channel=stable")
+}
+
+async function updateFromElsewhere(build, app) {
+  const { latestBuildNumber, updateAvailable } = await offer()
+  assert.deepEqual([latestBuildNumber, updateAvailable], [build, true], "the server doesn't offer the app's version")
+  await ask("/v1/update/apply?channel=stable", {})
+  await ended(app)
+}
+
+async function ended(app) {
+  await until("the old app ends", () => {
+    const said = read(join(data, "app-update-status.json"))
     assert.notEqual(said?.state, "failed", said?.message)
-    return record() !== undefined && record().begun_ms !== before
+    return programOf(app) === ""
   })
-  await until("the old app ends", () => programOf(app) === "")
 }
 
 async function runs(build) {
@@ -70,22 +113,15 @@ async function runs(build) {
   await connected({ pid: appNow(), exitCode: null })
 }
 
-async function becomes(isIt) {
-  await until("the update is over", () => isIt(record().state)).catch((error) => {
+async function becomes(isIt, folder = join(own, "update")) {
+  const record = () => read(join(folder, "update.json"))
+  await until("the update is over", () => record() !== undefined && isIt(record().state)).catch((error) => {
     throw new Error(`${error.message}: ${JSON.stringify(record())}`)
   })
 }
 
-function record() {
-  return read(join(own, "update/update.json"))
-}
-
 function plan() {
   return read(join(own, "update/plan.json"))
-}
-
-function status() {
-  return read(join(data, "app-update-status.json"))
 }
 
 function read(path) {
