@@ -109,8 +109,13 @@ fn State.goal_result(mut s: State, id: core.RequestId, result: Result<(), api.Fa
 }
 
 /// Keep the objective out of the service queue until the agent has acknowledged leaving Plan.
-fn State.prepare_goal(mut s: State, move change: ChangeGoal) {
-    if !(change.action is .Set(_) | .Status(.Active)) {
+priv fn State.prepare_goal(mut s: State, move change: ChangeGoal) {
+    let starts_goal = match change.action {
+        .Set(_) => true
+        .Status(status) => status is .Active
+        .Clear => false
+    }
+    if !starts_goal {
         s.goal = .Pending(move change)
         return
     }
