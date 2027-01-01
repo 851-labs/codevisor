@@ -14,9 +14,11 @@ namespace client.sandboxes
     pub name: str
     pub size: Size
     pub image: str
+    pub custom: Image = .Default
     pub startup: Startup = .Prepare
     pub release: Release = .Current
 }
+@derive(Eq) pub enum Image { Default, Custom(str) }
 @derive(Copy, Eq) pub enum Size { Small, Large, Gpu }
 pub fn Size.cost(size: Size) -> str {
     match size {

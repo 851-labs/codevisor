@@ -33,6 +33,14 @@ pub fn State.on(
         }
         .AccountSheet(m) => return s.on_account_sheet(m, mut cmds)
         .SkillSheet(m) => return s.on_skill_sheet(m, mut cmds)
+        .CopyDockerfile => if s.sandbox is .Image(dialog, _) {
+            cmds.copy_text(std.text.join(dockerfile(), "\n"))
+            s.sandbox = .Image(dialog, .Copied(now))
+            cmds.after(std.time.millis(1500), .ClearCopy(now))
+        }
+        .ClearCopy(token) => if s.sandbox is .Image(dialog, .Copied(id)) && id == token {
+            s.sandbox = .Image(dialog, .Ready)
+        }
         .SandboxSheet(m) => return s.on_sheet(m, mut cmds)
         .Form(m) => {
             // A click can submit the page before the focused field sends its blur message.
@@ -83,6 +91,12 @@ priv fn State.here(s: State) -> Visit { Visit { place: s.place.clone(), offset: 
 priv fn State.run(
     mut s: State, move m: pages.Msg, given: rows.Given, mut cmds: ui.Cmds<Msg>
 ) -> Vec<Out> {
+    if m is .Sandbox(.InstallImage) {
+        let dialog = kit.DialogState.new()
+        dialog.open()
+        s.sandbox = .Image(dialog, .Ready)
+        return []
+    }
     let all = cmds.scope({ (move m: pages.Msg) -> Msg => .Form(.Send(move m, .Press)) }) { mut c =>
         pages.on(move m, given, mut c)
     }

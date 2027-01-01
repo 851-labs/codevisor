@@ -171,9 +171,15 @@ fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes
     let startup = s.startup(target.profile)
     if startup is .Refuse(why) { s.emit(id, .Failed(box, why)); return }
     s.machines.push(Instance { id: box.clone(), request: id, target: target.clone(), use: use.clone() })
+    let boot = "Started the system image"
+    for p in s.account.providers {
+        if p.profiles.find({ f => f.id == target.profile }) is .Some(f) && f.custom is .Custom(name) {
+            boot = "Started custom image $name"
+        }
+    }
     let stages = [
         (client.sandboxes.Stage.Create, "Allocated a Linux machine on Orchard")
-        (.Boot, "Started the system image"), (.Install, "Installed Codevisor")
+        (.Boot, move boot), (.Install, "Installed Codevisor")
         (.Sync, "Synced project settings"), (.Clone, "Cloning the project repository")
     ]
     for (stage, line) in stages { s.emit(id, .Progress(box.clone(), stage, line.clone())) }

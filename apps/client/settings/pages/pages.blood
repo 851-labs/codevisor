@@ -121,7 +121,6 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             return [.Project(move action)]
         }
         .Sandbox(action) => {
-            if action is .CopyImage { cmds.copy_text("RUN apt-get update && apt-get install -y git"); return [] }
             if action is .EditField(id, field) { return [.Sandbox(.Commit(id.clone(), field, given.text()))] }
             if action is .RemoveProfile(provider, id) {
                 return [

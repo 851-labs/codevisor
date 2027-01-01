@@ -187,3 +187,25 @@ test "a failed backup check keeps the machine and offers another check on the pr
     s.on(.Archive("box"))
     assert s.change is .Queued(.ArchiveCheck(box), _) && box == "box"
 }
+
+test "custom images save immediately and a provider refusal restores the default" {
+    let s = loaded()
+    let original = s.account.clone()
+    s.on(.Commit("small", .CustomImage, "  orchard/build:2  "))
+    assert s.account.providers[0].profiles[0].custom is .Custom(name) && name == "orchard/build:2"
+    let .Queued(op, before) = s.change else { return assert false }
+    let id = core.RequestId.new(14)
+    s.learn(.Started(id, op.clone(), before.clone()))
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("Image unavailable.") }))
+    assert s.account == original
+    s.on(.Commit("small", .CustomImage, "two words"))
+    assert s.change is .Invalid(_)
+    assert s.account == original
+}
+test "the menu names the hourly price and offers GPUs only on the Cloud host" {
+    let mac = sizes_for_host(true)
+    assert mac.len() == 2 && !mac.any({ size => size.id == "gpu" })
+    let cloud = sizes_for_host(false)
+    assert cloud.len() == 3 && cloud[2].menu_detail.contains("1 GPU")
+    for size in cloud { assert size.menu_detail.contains("/hour") }
+}
