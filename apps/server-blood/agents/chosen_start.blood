@@ -1,0 +1,29 @@
+namespace server.agents
+
+/// The session's metadata in the chosen mode. Nobody hears of the session before this, so a refusal leaves nothing behind.
+fn Entry.started_in(entry: Entry, chosen: Option<str>) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let metadata = described(entry.handle)
+    if chosen is .Some(mode) { entry.start_in(metadata, mode)? } else { metadata }
+}
+
+priv fn Entry.start_in(entry: Entry, metadata: server.values.Value, chosen: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let modes = metadata.record("modes")
+    if server.harness.offered_mode(modes, chosen) is .Some(mode) {
+        if modes.is_text("currentModeId", mode) { return metadata.clone() }
+        if (try entry.set_mode(mode)) is .Err(failure) { fail server.harness.mode_refused(modes, chosen, .Some(failure.message)) }
+        return metadata.clone().with("modes", modes.with_text("currentModeId", mode))
+    }
+    let .Some(option) = mode_option(metadata, chosen) else { fail server.harness.mode_refused(modes, chosen, .None) }
+    if option.is_text("currentValue", chosen) { return metadata.clone() }
+    match try entry.set_option(server.harness.CHOSEN_MODE, chosen) {
+        .Ok(options) => metadata.clone().with("configOptions", options.clone()),
+        .Err(failure) => fail server.harness.mode_refused(modes, chosen, .Some(failure.message)),
+    }
+}
+
+priv fn mode_option(metadata: server.values.Value, chosen: str) -> Option<server.values.Value> {
+    for option in metadata.items_of("configOptions") {
+        if option.is_text("id", server.harness.CHOSEN_MODE) && server.harness.offered_values(option).contains(chosen) { return .Some(option.clone()) }
+    }
+    .None
+}

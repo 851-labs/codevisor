@@ -60,7 +60,7 @@ priv fn whole_conversation(app: server.app.App, chat: str) -> Vec<server.values.
 }
 
 priv fn import_spec(app: server.app.App, source: server.values.Value, payload: server.values.Value, target: ForkTarget, messages: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let spec = fork_spec(source, payload)
+    let spec = fork_spec(app, source, payload)?
     server.values.object()
         .with_text("id", spec.id)
         .with_text("name", spec.name)

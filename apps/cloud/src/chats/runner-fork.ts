@@ -81,7 +81,10 @@ const forkSummary = (
   harnessId: session.harnessId,
   harnessAccountId: session.harnessAccountId,
   worktreeName: session.worktreeName,
-  configSelections: withCurrentMode(chat.attention, runnerStart.configSelections),
+  configSelections: withCurrentMode({
+    attention: chat.attention,
+    choices: runnerStart.configSelections
+  }),
   title: session.title.endsWith(suffix) ? session.title : session.title + suffix,
   origin: "codevisor",
   createdAt: new Date().toISOString(),

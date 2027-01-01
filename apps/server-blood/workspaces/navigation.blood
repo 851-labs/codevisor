@@ -41,10 +41,16 @@ pub fn runtime_state(mut db: server.db.Database, session: str) -> server.values.
     let metadata = state.record("runtime_metadata")
     let shown = server.values.object().with_text("sessionId", summary.owned("agentSessionId") ?? session).with_all(metadata)
     if metadata.object_of("modes") is .Some(modes) {
-        shown = shown.with("modes", modes.to_owned().with_some_text("currentModeId", state.record("current_mode_update").owned("currentModeId")))
+        let announced = state.record("current_mode_update").owned("currentModeId")
+        shown = shown.with("modes", modes.to_owned().with_some_text("currentModeId", server.text.either(chosen_mode_in(summary, modes.to_owned()), announced)))
     }
     if !shown.has("configOptions") { shown = shown.with("configOptions", server.values.list([])) }
     shown.with_copy("configOptions", state.record("config_option_update"))
+}
+
+priv fn chosen_mode_in(session: server.values.Value, modes: server.values.Value) -> Option<str> {
+    let chosen = server.harness.chosen_mode(session.record("configSelections"))?
+    if server.harness.is_named_mode(chosen) { .Some(chosen) } else { server.harness.offered_mode(modes, chosen) }
 }
 
 pub fn save_runtime_state(mut db: server.db.Database, session: str, metadata: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {

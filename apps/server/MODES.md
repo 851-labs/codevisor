@@ -28,6 +28,10 @@ interrupted goes on in the same mode, because the harness gets it before it resu
 When the harness doesn't offer the mode any more or refuses it, the session is closed and the message
 isn't sent. The chat says so and asks for another mode. It never falls back to full access.
 
+The Blood server does the same in `apps/server-blood`: the rules are in `harness/chosen_mode.blood`, a
+start in `agents/chosen_start.blood`, and choosing in `sessions/modes.blood`. `chosen-modes` in
+`apps/server-conformance/runner` gives both runners the same agents and compares them.
+
 A chat without a stored mode starts as the harness does by itself. That includes chats whose mode was
 chosen before the server stored it.
 

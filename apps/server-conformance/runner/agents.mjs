@@ -97,7 +97,9 @@ const failureOf = (error) => ({
   message: error.message,
   authRequired: error.authRequired,
   conversationMissing: error.conversationMissing,
-  timedOut: error.timedOut
+  timedOut: error.timedOut,
+  modeUnavailable: error.modeUnavailable,
+  modes: error.modes
 })
 
 const openSide = (name, harness, script) => {

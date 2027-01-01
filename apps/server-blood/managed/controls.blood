@@ -16,8 +16,8 @@ pub fn apply_mode(app: server.app.App, chat: str, request: server.values.Value) 
     let binding = assigned_chat(app, chat, .None)?
     let action = request.owned("clientActionId")
     if earlier_result(binding, "modeId", action) is .Some(earlier) { return server.values.object().with_copy("modeId", earlier) }
-    let agent = opened_or_replaced(app, chat, binding)?
     let change = server.values.object().with_copy("modeId", request)
+    let agent = opened_or_replaced(app, chat, binding.clone().with_all(change))?
     let _ = ask_agent(app, "setMode", agent, change)?
     remember_change(app, chat, change, action)
     change

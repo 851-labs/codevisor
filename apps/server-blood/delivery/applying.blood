@@ -17,6 +17,7 @@ pub fn apply_event(app: server.app.App, session: str, event: server.values.Value
     let change = prepared(app, session, event)
     let closed = app.with_store({ mut store => store.atomic({ mut store => saved(mut store, app.settings.id, session, change, receipt)? })? })?
     note_saved(app, session, event)
+    follow_mode(app, session, event)?
     report_failure(app, session, event)
     if closed.len() > 0 { capture_texts(app, session, closed)? }
 }
@@ -27,12 +28,18 @@ pub fn apply_events(app: server.app.App, session: str, events: Vec<Incoming>) ne
     let closed = save_together(app, session, entries)?
     for one in events {
         note_saved(app, session, one.event)
+        follow_mode(app, session, one.event)?
         report_failure(app, session, one.event)
     }
     if closed.len() > 0 { capture_texts(app, session, closed)? }
 }
 
 pub fn ends_turn(event: server.values.Value) -> bool { event.record("payload").is_text("turnState", "ended") }
+
+priv fn follow_mode(app: server.app.App, session: str, event: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let mode = server.harness.announced_mode(server.journal.Event { kind: event.said("kind"), subject: session.clone(), payload: payload_of(event) }) ?? return
+    server.sessions.follow_agent_mode(app, session, mode)?
+}
 
 priv fn report_failure(app: server.app.App, session: str, event: server.values.Value) needs { server.app.AppHost } {
     let payload = payload_of(event)

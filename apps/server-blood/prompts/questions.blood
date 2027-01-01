@@ -31,16 +31,6 @@ priv fn answer_prompt(question: server.values.Value, answer: server.values.Value
 
 pub fn leaves_plan_mode(question: server.values.Value, answer: server.values.Value) -> bool { plan_choice(question, answer) != "" }
 
-pub fn build_mode(modes: server.values.Value) -> Option<str> {
-    let current = modes.said("currentModeId")
-    let available = modes.items_of("availableModes")
-    let .Some(at) = available.find_index({ mode => mode.said("id") == current }) else { return .None }
-    if !is_plan_mode(available[at]) { return .None }
-    for mode in available { if mode.is_text("canonicalId", "fullAccess") { return mode.owned("id") } }
-    for mode in available { if !is_plan_mode(mode) { return mode.owned("id") } }
-    .None
-}
-
 priv fn settlement(app: server.app.App, question: server.values.Value, resolution: server.values.Value) -> server.values.Value {
     server.values.object()
         .with_text("sessionUpdate", "question_resolved")
@@ -50,8 +40,6 @@ priv fn settlement(app: server.app.App, question: server.values.Value, resolutio
         .with_copy("answers", resolution)
         .with_text("serverId", app.settings.id)
 }
-
-priv fn is_plan_mode(mode: server.values.Value) -> bool { mode.is_text("canonicalId", "plan") || server.harness.is_plan_mode_id(mode.said("id")) }
 
 priv fn plan_choice(question: server.values.Value, answer: server.values.Value) -> str {
     if !answer.is_text("outcome", "answered") { return "" }

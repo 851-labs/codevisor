@@ -1,12 +1,23 @@
 namespace server.sandboxes
 
+priv const AGENT_START: str = "codevisor.agents.start"
 priv const ATTEMPTS: u64 = 7
 priv const PAUSE_MS: u64 = 5000
 priv const LOOK_MS: u64 = 250
 
 fn call_tool(app: server.app.App, machine: str, tool: str, args: server.values.Value, chat: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.fleet.CallTrouble } {
     let origin = server.fleet.own_origin(app).with_some_text("sessionId", chat.clone())
-    tool_value(server.fleet.call_machine(app, machine, tool, args, origin, { => app.is_closing() })?)
+    tool_value(server.fleet.call_machine(app, machine, tool, in_starters_mode(app, tool, args, chat), origin, { => app.is_closing() })?)
+}
+
+priv fn in_starters_mode(app: server.app.App, tool: str, args: server.values.Value, chat: Option<str>) -> server.values.Value needs { server.app.AppHost } {
+    if tool != AGENT_START { return args.clone() }
+    let .Some(id) = chat else { return args.clone() }
+    let .Ok(starter) = try server.sessions.summary_of(app, id) else { return args.clone() }
+    let .Ok(mode) = try server.sessions.mode_for_agent_of(app, starter, args.said("harness")) else { return args.clone() }
+    let .Some(chosen) = mode else { return args.clone() }
+    let picks = server.values.object().with_text(server.harness.CHOSEN_MODE, chosen)
+    args.clone().with("callerDefaults", server.values.object().with_copy_as("harness", starter, "harnessId").with("configSelections", picks))
 }
 
 fn ask_sandbox(app: server.app.App, machine: str, tool: str, args: server.values.Value, is_repeatable: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {

@@ -7,8 +7,11 @@ pub struct Failure {
     pub conversation_missing: bool = false,
     pub timed_out: bool = false,
     pub was_cut_off: bool = false,
+    pub refused_mode: Option<RefusedMode> = .None,
     pub thrown: Option<server.thrown.Thrown> = .None,
 }
+
+pub struct RefusedMode { pub offered: server.values.Value }
 
 pub fn failed(operation: str, message: str) -> Failure { Failure { operation: operation.clone(), message: message.clone() } }
 
@@ -31,6 +34,7 @@ fn failure_from(error: server.values.Value) -> Failure {
         needs_sign_in: error.is_on("authRequired"),
         conversation_missing: error.is_on("conversationMissing"),
         timed_out: error.is_on("timedOut"),
+        refused_mode: if error.is_on("modeUnavailable") { .Some(RefusedMode { offered: error.record("modes") }) } else { .None },
     }
     let .Some(thrown) = error.object_of("thrown") else { return failure }
     failure.thrown = .Some(thrown_from(thrown))

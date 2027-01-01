@@ -176,7 +176,11 @@ const startChild = async (
   const id = crypto.randomUUID().toUpperCase()
   const checkout = agentCheckout(parent.checkout, id, input.checkout)
   const sameHarness = input.harness === parent.harnessId
-  const configSelections = childChoices(parent.chat.attention, input.model, sameHarness)
+  const configSelections = childChoices(
+    { attention: parent.chat.attention, choices: parent.runnerStart.configSelections },
+    input.model,
+    sameHarness
+  )
   const session: SessionSummary = {
     id,
     serverId: access.deviceId,

@@ -1,16 +1,24 @@
 namespace server.harness
 
-@derive(Eq, Show) pub struct Failure {
+@derive(Show) pub struct Failure {
     pub operation: str = "",
     pub message: str,
     pub auth_required: bool = false,
     pub conversation_missing: bool = false,
-    pub timed_out: bool = false,
+    pub reason: Reason = .Unnamed,
 }
+
+@derive(Show) pub enum Reason { Unnamed, TimedOut, ModeRefused { offered: server.values.Value } }
 
 pub fn failed(move message: str) -> Failure { Failure { message } }
 
 pub fn refused(operation: str, move message: str) -> Failure { Failure { operation: operation.clone(), message } }
+
+pub fn mode_refused(modes: server.values.Value, chosen: str, cause: Option<str>) -> Failure {
+    let name = mode_name(modes, chosen)
+    let message = if cause is .Some(reason) { "The agent couldn't switch to the mode “$name”: $reason" } else { "The agent doesn't offer the mode “$name”." }
+    Failure { operation: "setMode", message, reason: .ModeRefused { offered: modes.clone() } }
+}
 
 pub fn no_questions() -> Failure { failed("Questions are not supported by this harness") }
 
@@ -19,6 +27,7 @@ pub fn no_goals() -> Failure { failed("Goals are not supported by this harness")
 pub fn Failure.of(thrown: server.thrown.Thrown) -> Failure { Failure { message: thrown.message.clone() } }
 
 pub fn Failure.during(move failure: Failure, operation: str) -> Failure {
+    if failure.reason is .ModeRefused { .. } { return move failure }
     failure.operation = operation.clone()
     failure
 }
@@ -27,12 +36,16 @@ pub fn Failure.at_step(move failure: Failure, operation: str) -> Failure { if fa
 
 pub fn Failure.to_value(failure: Failure, method: str) -> server.values.Value {
     let operation = if failure.operation == "" { method.clone() } else { failure.operation.clone() }
-    server.values.object()
+    let told = server.values.object()
         .with_text("operation", operation)
         .with_text("message", failure.message)
         .with_some_flag("authRequired", when(failure.auth_required))
         .with_some_flag("conversationMissing", when(failure.conversation_missing))
-        .with_some_flag("timedOut", when(failure.timed_out))
+    match failure.reason {
+        .Unnamed => told,
+        .TimedOut => told.with_flag("timedOut", true),
+        .ModeRefused { offered } => told.with_flag("modeUnavailable", true).with_some("modes", if offered.has("availableModes") { .Some(offered.clone()) } else { .None }),
+    }
 }
 
 priv fn when(is_true: bool) -> Option<bool> { if is_true { .Some(true) } else { .None } }

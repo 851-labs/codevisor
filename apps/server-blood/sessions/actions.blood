@@ -20,7 +20,7 @@ pub fn cancel_turn(app: server.app.App, chat: str) -> server.values.Value needs 
 
 fn set_mode(app: server.app.App, chat: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let mode = payload.said("modeId")
-    let _ = ask_agent(app, "setMode", agent_of(app, chat)?.said("sessionId"), server.values.object().with_text("modeId", mode))?
+    choose_mode(app, chat, mode)?
     server.values.object().with_text("modeId", mode)
 }
 
@@ -61,12 +61,6 @@ priv fn answers_parked(app: server.app.App, chat: str, id: str, answer: server.v
     server.prompts.answer_parked(app, chat, question, answer)?
     server.prompts.drain_later(app, chat)
     true
-}
-
-priv fn leave_plan_mode(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let agent = agent_of(app, chat)?
-    let .Some(mode) = server.prompts.build_mode(agent.record("modes")) else { return }
-    let _ = ask_agent(app, "setMode", agent.said("sessionId"), server.values.object().with_text("modeId", mode))?
 }
 
 priv fn log_forced_cancel(app: server.app.App, session: server.values.Value, agent: str, asked_at: str) needs { server.app.AppHost } {

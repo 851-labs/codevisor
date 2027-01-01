@@ -1,0 +1,82 @@
+namespace server.sessions
+
+priv const CONFLICT: u16 = 409
+
+pub fn choose_mode(app: server.app.App, chat: str, mode: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    app.in_lane(mutation_lane(chat), { =>
+        let before = summary_of(app, chat)?.record("configSelections")
+        let agent = load_agent(app, chat, .InMode { mode: mode.clone() })?
+        keep_mode_choices(app, chat, server.harness.with_chosen_mode(before, agent.record("modes"), mode))?
+        if (try switch_mode(app, agent, mode)) is .Err(failure) {
+            keep_mode_choices(app, chat, before)?
+            fail failure
+        }
+    })?
+}
+
+pub fn leave_plan_mode(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    app.in_lane(mutation_lane(chat), { =>
+        let before = summary_of(app, chat)?.record("configSelections")
+        let agent = load_agent(app, chat, .Normal)?
+        let modes = agent.record("modes")
+        let .Some(mode) = server.harness.mode_after_plan(before, modes) else { return }
+        switch_mode(app, agent, mode)?
+        keep_mode_choices(app, chat, server.harness.with_chosen_mode(before, modes, mode))?
+    })?
+}
+
+pub fn follow_agent_mode(app: server.app.App, chat: str, announced: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let choices = summary_of(app, chat)?.record("configSelections")
+    if server.harness.chosen_mode(choices) is .None { return }
+    let .Some(changed) = server.harness.following_agent(choices, saved_modes(app, chat)?, announced) else { return }
+    keep_mode_choices(app, chat, changed)?
+}
+
+pub fn in_mode_of(app: server.app.App, starter: server.values.Value, harness: str, choices: Option<server.values.Value>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted = choices ?? server.values.object()
+    if server.harness.chosen_mode(wanted) is .Some(_) { return choices.clone() }
+    let .Some(mode) = mode_for_agent_of(app, starter, harness)? else { return choices.clone() }
+    .Some(wanted.clone().with_text(server.harness.CHOSEN_MODE, mode))
+}
+
+pub fn mode_for_agent_of(app: server.app.App, starter: server.values.Value, harness: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let choices = starter.record("configSelections")
+    if server.harness.chosen_mode(choices) is .None { return .None }
+    server.harness.mode_for_started(choices, saved_modes(app, starter.said("id"))?, starter.is_text("harnessId", harness))
+}
+
+fn settle_inherited_mode(app: server.app.App, chat: str, choices: server.values.Value, modes: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(chosen) = server.harness.chosen_mode(choices) else { return }
+    if server.harness.is_named_mode(chosen) || !modes.has("currentModeId") { return }
+    keep_mode_choices(app, chat, server.harness.with_chosen_mode(choices, modes, modes.said("currentModeId")))?
+}
+
+fn mode_refusal(app: server.app.App, chat: str, harness: str, start: Start, offered: server.values.Value) -> server.http.Refused needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted = start.wanted_mode()
+    let chosen = wanted ?? server.harness.chosen_mode(summary_of(app, chat)?.record("configSelections")) ?? ""
+    let mode = server.harness.mode_name(saved_modes(app, chat)?, chosen)
+    let name = server.catalog.name_of(harness)
+    if offered.has("availableModes") { offer_modes(app, chat, offered)? }
+    if wanted is .Some(_) { return server.http.refused(CONFLICT, "$name can't work in the mode “$mode” now. Choose another mode.") }
+    server.http.refused(CONFLICT, "This chat is set to “$mode”, and $name can't work in that mode now. Nothing was sent. Choose a mode for this chat, then send your message again.")
+}
+
+priv fn switch_mode(app: server.app.App, agent: server.values.Value, mode: str) needs { server.app.AppHost } fails { server.link.Failure } {
+    let _ = ask_agent(app, "setMode", agent.said("sessionId"), server.values.object().with_text("modeId", mode))?
+}
+
+priv fn keep_mode_choices(app: server.app.App, chat: str, choices: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.workspaces.set_config_selections(mut store.db, chat, choices, .None)? })?
+    publish_session(app, chat)?
+}
+
+priv fn saved_modes(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat)? })?.record("modes")
+}
+
+priv fn offer_modes(app: server.app.App, chat: str, modes: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        let runtime = server.workspaces.runtime_state(mut store.db, chat)?
+        server.workspaces.save_runtime_state(mut store.db, chat, runtime.with("modes", modes.clone()))?
+    })?
+}

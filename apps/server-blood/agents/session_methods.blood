@@ -85,12 +85,12 @@ priv fn Entry.plainly(entry: Entry, move prompt: server.harness.Prompt) -> serve
     prompt
 }
 
-priv fn Entry.set_mode(entry: Entry, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+fn Entry.set_mode(entry: Entry, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     if entry.emitter.guard() is .Some(guard) && guard.is_plan_mode(mode) { fail server.harness.failed(server.harness.PLAN_MODE_REFUSAL.clone()) }
     entry.handle.set_mode(mode)?
 }
 
-priv fn Entry.set_option(entry: Entry, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+fn Entry.set_option(entry: Entry, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     if entry.emitter.guard() is .Some(guard) && guard.is_plan_pick(id, value) { fail server.harness.failed(server.harness.PLAN_MODE_REFUSAL.clone()) }
     entry.handle.set_option(id, value)?
 }
