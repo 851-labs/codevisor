@@ -70,6 +70,23 @@ test "a pane splits, becomes something, and closes before its tab does" {
     rest(mut d)
     assert tabs(d) == ["Chart token spend per model"]
 }
+test "who goes to a tab or a pane with keys can type there at once" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewTab)
+    rest(mut d)
+    d.click("Terminal")
+    rest(mut d)
+    assert d.focused_name().starts_with("Terminal")
+    for (there, back) in [(Command.PreviousTab, Command.NextTab), (.SplitRight, .PreviousPane), (.NextPane, .Close)] {
+        press(mut d, there)
+        rest(mut d)
+        assert ("$there", d.focused_name().starts_with("Terminal")) == ("$there", false)
+        press(mut d, back)
+        rest(mut d)
+        assert ("$back", d.focused_name().starts_with("Terminal")) == ("$back", true)
+    }
+}
 test "the keys and the buttons do the same to the panes" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")

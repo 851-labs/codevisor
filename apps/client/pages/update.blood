@@ -29,11 +29,21 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
         .Some(.Opened(pane)) => s.tabs[i].leaves.push(
             Leaf { pane, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
         )
-        .Some(.Closed(pane)) => s.tabs[i].leaves.retain { l => l.pane != pane }
+        .Some(.Closed(pane)) => {
+            s.tabs[i].leaves.retain { l => l.pane != pane }
+            s.enter(mut cmds)
+        }
         .Some(.CloseLast(_)) => return s.close_tab(i)
-        .Some(.Focused(_)) | .None => {}
+        .Some(.Focused(_)) => s.enter(mut cmds)
+        .None => {}
     }
     .None
+}
+/// Gives the keyboard to what is in the pane, so that a person can type at once.
+priv fn State.enter(s: State, mut cmds: ui.Cmds<Msg>) {
+    let t = s.tabs[s.selected]
+    let leaf = t.leaves[t.focused_leaf()]
+    cmds.focus(leaf.content.surface() ?? t.panes.pane_id(leaf.pane))
 }
 /// A delayed save still belongs to the same tab after a switch or reorder.
 priv fn State.on_content(
@@ -84,13 +94,22 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         .Comment => s.send(client.contents.Msg.comment(), mut cmds)
         .SplitRight => s.command(.Split(.Right), mut cmds), .SplitDown => s.command(.Split(.Bottom), mut cmds)
         .NextPane => s.command(.Next, mut cmds), .PreviousPane => s.command(.Previous, mut cmds)
-        .Close => s.command(.Close, mut cmds)
+        .Close => {
+            let count = s.tabs.len()
+            let out = s.command(.Close, mut cmds)
+            if s.tabs.len() < count { s.enter(mut cmds) }
+            out
+        }
         .NewTab => {
             s.open_tab()
             s.refresh_strip()
             .None
         }
-        .NextTab => s.select((s.selected + 1) % count), .PreviousTab => s.select((s.selected + count - 1) % count)
+        .NextTab | .PreviousTab => {
+            let _ = s.select((s.selected + if a is .NextTab { 1 } else { count - 1 }) % count)
+            s.enter(mut cmds)
+            .None
+        }
     }
 }
 priv fn State.command(mut s: State, c: kit.dock.PaneCommand, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
