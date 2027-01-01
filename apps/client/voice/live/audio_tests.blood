@@ -1,0 +1,21 @@
+namespace client.voice.live
+
+test "the preview plays a whole mono frame at twice the sample rate and rejects invalid audio" {
+    let pcm = preview("UklGRigAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQQAAAAAgAEA") ?? return assert false
+    assert pcm.len() == 8 && pcm[1] == 128 && pcm[3] == 128 && pcm[4] == 1 && pcm[6] == 1
+    assert peak(pcm) == 1.0
+    assert peak([0, 64]) == 0.5
+    assert preview("UklGRg==") is .None
+}
+
+test "captions accumulate only inside a response and close reasons follow the peer" {
+    let caption = ""
+    let delta = "{\"type\":\"response.output_audio_transcript.delta\",\"delta\":\"Hi\"}"
+    assert message(delta, mut caption) is .Some(.Caption("Hi"))
+    assert message(delta, mut caption) is .Some(.Caption("HiHi"))
+    let _ = message("{\"type\":\"response.created\"}", mut caption)
+    assert caption == ""
+    let drop = "{\"type\":\"session.closed\",\"reason\":\"remote_hangup\"}"
+    assert message(drop, mut caption) is .Some(.Failed(.Disconnected))
+    assert message("{\"type\":\"session.closed\"}", mut caption) is .Some(.Finished)
+}

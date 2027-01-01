@@ -37,6 +37,7 @@ if (mac) {
 <key>CFBundleShortVersionString</key><string>${number}</string>
 <key>CFBundleVersion</key><string>${number}</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Codevisor uses the microphone so you can talk to a bot on a call.</string>
 </dict></plist>\n`)
   signMacBundle(execFileSync, signing, app, [library, host])
   execFileSync("ditto", ["-c", "-k", "--keepParent", app, join(output, `Codevisor-${version}-mac.zip`)])

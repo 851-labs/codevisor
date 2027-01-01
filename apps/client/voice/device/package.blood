@@ -1,0 +1,14 @@
+/// Adapter: the local microphone and speaker, owned by the voice worker.
+Package {
+    name: "client.voice.device"
+    caps: []
+    ffi: Ffi {
+        symbols: ["cv_voice_*"]
+        linux: Link { c_sources: ["linux/device.c"], c_flags: ["-std=c23"], libs: ["dl"] }
+        macos: Link {
+            c_sources: ["mac/device.m"], c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AVFoundation", "Foundation", "AudioToolbox", "CoreAudio"]
+        }
+        windows: Link { c_sources: ["windows/device.c"], libs: ["ole32", "uuid"] }
+    }
+}
