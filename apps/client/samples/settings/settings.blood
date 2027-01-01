@@ -50,11 +50,12 @@ pub layer Computer: client.device.Host, SampleDevice {
         .Done
     }
 }
-/// Where the system has permissions, each is in another state, to see them all.
+/// As in the pictures of the Swift app: all is allowed but the notifications, and a development build doesn't offer
+/// to open at login.
 pub fn computer(system: client.device.System) -> client.device.Facts {
     let access: Vec<(client.device.Permission, client.device.Access)> = match system {
         .Mac => [
-            (.FullDiskAccess, .Granted), (.ScreenRecording, .AfterRestart), (.Accessibility, .Denied)
+            (.FullDiskAccess, .Granted), (.ScreenRecording, .Granted), (.Accessibility, .Granted)
             (.Notifications, .NotAsked)
         ]
         .Windows | .Linux => [
@@ -67,7 +68,7 @@ pub fn computer(system: client.device.System) -> client.device.Facts {
         sounds.push(client.device.Sound { path: "/System/Library/Sounds/$name.aiff", name: name.clone() })
     }
     client.device.Facts {
-        number: 1, system, access, opens_at_login: .Some(true), sounds, version: "1.0 (sample)"
+        number: 1, system, access, opens_at_login: .None, sounds, version: "1.0 (sample)"
     }
 }
 
