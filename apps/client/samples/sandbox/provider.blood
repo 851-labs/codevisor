@@ -211,15 +211,15 @@ priv fn Orchard.publish(
     w.tabs = [chat(space.chat, title, .None)]
     out.push(.Workspaces { machine: w.machine.clone(), workspaces: [move w], archived: [] })
 }
-priv fn Orchard.roster(s: Orchard) -> client.workspaces.MachineUpdate {
+fn Orchard.roster(s: Orchard) -> client.workspaces.MachineUpdate {
     let all = snapshot().machines
     for m in s.machines {
         if !(m.visibility is .Published) { continue }
         let box = s.account.instances.find({ box => box.id == m.id }) ?? continue
         let (name, reach) = match box.power {
             .Running => ("Orchard · Linux", client.workspaces.Reach.Online)
-            .Paused => ("Paused · Send to wake", .Online)
-            .Waking => ("Waking sandbox…", .Connecting)
+            .Paused => ("Paused · Send to wake", client.workspaces.Reach.Online)
+            .Waking => ("Waking sandbox…", client.workspaces.Reach.Connecting)
         }
         all.push(machine(m.id, name, .Sandbox, reach))
     }
