@@ -83,10 +83,7 @@ pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
 /// A heading supplies the server ID. Keep the editor, and never redirect a send already in progress.
 pub fn State.seed(mut s: State, move machine: client.workspaces.MachineId, move project: str) {
     if !(s.progress is .Editing) || project.is_empty() { return }
-    s.place = .Host
-    s.machines = kit.ComboBox.new()
-    s.projects = kit.ComboBox.new()
-    s.locations = kit.ComboBox.new()
+    s.select_host()
     if s.machine == .Some(machine.clone()) {
         if s.catalog is .Ready(all) && all.any({ item => item.id == project }) {
             s.choose(project)
@@ -111,6 +108,13 @@ pub fn State.target_problem(s: State, machine: client.workspaces.MachineId, proj
     }
 }
 
+priv fn State.select_host(mut s: State) {
+    s.place = .Host
+    s.machines = kit.ComboBox.new()
+    s.projects = kit.ComboBox.new()
+    s.locations = kit.ComboBox.new()
+}
+
 pub fn State.target_host(mut s: State, move machine: client.workspaces.MachineId, move project: Option<str>) {
     if !(s.progress is .Editing) { return }
     if move project is .Some(id) { return s.seed(move machine, move id) }
@@ -120,6 +124,6 @@ pub fn State.target_host(mut s: State, move machine: client.workspaces.MachineId
         s.lookup = .Pending
     }
     s.machine = .Some(move machine)
-    s.place = .Host
+    s.select_host()
     s.target = .Scratch
 }

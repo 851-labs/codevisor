@@ -1,0 +1,32 @@
+namespace client.new_chat
+
+/// The Swift picker chip has a 12 point symbol, a 5 point gap and a callout label.
+/// Use the kit's menu anchor and keyboard actions for the entire chip.
+fn chip(mut v: ui.View<Msg>, key: str, label: str, box: kit.ComboBox, menu: kit.ComboMenu,
+    limit: f32, p: kit.Palette, send: (move kit.ComboMsg) -> Msg) {
+    let title = label.clone()
+    let symbol: kit.Symbol = .None
+    for o in menu.options {
+        if o.id == menu.selected { title = o.title.clone(); symbol = o.symbol.clone(); break }
+    }
+    let font = p.font(.Callout)
+    let sw = if symbol.is_none() { 0.0 } else { symbol.width() + 5.0 }
+    let width = std.num.min(limit, std.f32.ceil(v.measure_text(title, font)) + sw + 12.0)
+    let id = kit.anchor(v, key)
+    let style = ui.Style { radius: p.capsule_radius(26.0), focus_for: id }
+    if v.is_pressed(id) { style.bg = .Some(p.shade(kit.CONTROL_FILL_PRESSED)) }
+    else if v.is_hovered(id) { style.bg = .Some(p.label.scale_alpha(0.06)) }
+    let bounds = ui.Box { w: .Fixed(width), h: .Fixed(26.0), style: v.style(style) }
+    v.stack(key, bounds) { mut v =>
+        let says = kit.ComboAccessibility { name: label.clone(), value: title.clone() }
+        kit.make_combo_button(mut v, box, says, send)
+        if !symbol.is_none() {
+            let at = ui.Rect.new(6.0 + (sw - 5.0) / 2.0 - 12.0, 1.0, 24.0, 24.0)
+            kit.decoration(mut v, "icon", at, ui.Style {}) { mut v =>
+                v.system_symbol("symbol", symbol.name(), 24.0, 12.0, 0, .Color { color: p.secondary })
+            }
+        }
+        let at = ui.Rect.new(6.0 + sw, 6.0, std.num.max(0.0, width - sw - 11.0), 16.0)
+        kit.place_decorative_text(mut v, "title", title, at, font, p.label)
+    }
+}

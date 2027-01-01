@@ -85,27 +85,26 @@ priv fn State.pickers(s: State, known: client.workspaces.Snapshot, w: f32, p: ki
         && one.locations.any({ l => l.is_git_repository ?? false })
     let missing = s.machine is .Some(id) && known.machine(id) is .None
     let host = known.machines.len() > 1 || missing || (s.profiles is .Ready(all) && !all.is_empty())
-    let width = if host && tree { (w - 20.0) / 3.0 } else { (w - 16.0) / 2.0 }
-    let b = kit.ComboButton { label: "Machine", is_borderless: true, w: if width < 140.0 { width } else { 0.0 } }
+    let limit = if host && tree { (w - 8.0) / 3.0 } else { (w - 6.0) / 2.0 }
     v.glass_box("options", p.glass(15.0), ui.Box { w: .Hug, h: .Fixed(30.0) }) { mut v =>
-        let pad = ui.Insets { top: 2.0, bottom: 2.0 }
+        let pad = ui.Insets { top: 2.0, bottom: 2.0, left: 2.0, right: 2.0 }
         v.row("choices", ui.Box { w: .Hug, h: .Fill, align: .Center, pad }) { mut v =>
             if host {
                 shortcut(mut v, '1', "machine", { move m => .Machine(move m) })
-                kit.combo_button(mut v, "machine", s.machines, s.machine_menu(known), b, p) { move m => .Machine(move m) }
+                chip(mut v, "machine", "Machine", s.machines, s.machine_menu(known), limit, p) { move m =>
+                    .Machine(move m)
+                }
             }
             if s.catalog is .Ready(_) {
-                if host { split(mut v, "after machine", p) }
+                if host { split(mut v, "machine", "project", p) }
                 shortcut(mut v, '2', "project", { move m => .Project(move m) })
-                let project = kit.ComboButton { label: "Project", ..b.clone() }
-                kit.combo_button(mut v, "project", s.projects, s.project_menu(false), project, p) { move m =>
+                chip(mut v, "project", "Project", s.projects, s.project_menu(false), limit, p) { move m =>
                     .Project(move m)
                 }
                 if tree {
-                    split(mut v, "after project", p)
+                    split(mut v, "project", "location", p)
                     shortcut(mut v, '3', "location", { move m => .Location(move m) })
-                    let location = kit.ComboButton { label: "Run location", ..b }
-                    kit.combo_button(mut v, "location", s.locations, s.location_menu(), location, p) { move m =>
+                    chip(mut v, "location", "Run location", s.locations, s.location_menu(), limit, p) { move m =>
                         .Location(move m)
                     }
                 }
@@ -143,8 +142,10 @@ pub fn State.menus(s: State, known: client.workspaces.Snapshot, p: kit.Palette, 
         kit.combo_menu(mut v, "locations", s.locations, s.location_menu(), o, p) { move m => .Location(move m) }
     }
 }
-priv fn split(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
-    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
+priv fn split(mut v: ui.View<Msg>, left: str, right: str, p: kit.Palette) {
+    let hidden = v.is_hovered(kit.anchor(v, left)) || v.is_hovered(kit.anchor(v, right))
+    let style = ui.Style { bg: if hidden { .None } else { .Some(p.separator) } }
+    v.rect("after $left", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: v.style(style) })
     v.decorative()
 }
 fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {

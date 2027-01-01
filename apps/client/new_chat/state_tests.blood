@@ -162,3 +162,23 @@ test "the first project lookup cannot undo a folder added in the same turn" {
     s.hear(client.projects.Event { id, answer: .Listed(.Ok([])) })
     assert s.project() is .Some(p) && p.id == "fruit"
 }
+
+test "Target with a project uses the server ID and no project clears the checkout" {
+    let s = State.new()
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    s.machine = .Some(machine.clone())
+    s.catalog = .Ready([api.Project {
+        id: "p1", name: "ledger", origin: .Codevisor, created_at: "", locations: []
+    }])
+    s.target_host(machine.clone(), .Some("p1"))
+    assert s.project() is .Some(p) && p.name == "ledger"
+    s.place = .Sandbox("test")
+    s.target_host(machine.clone(), .None)
+    assert s.place is .Host && s.target is .Scratch && s.project() is .None
+    assert s.remembered() == .Some(client.projects.LastTarget { machine: "laptop", project: .None })
+    s.progress = .Preparing(Prompt { text: "Keep typing" })
+    s.target_host(move machine, .Some("p1"))
+    s.target_host(client.workspaces.MachineId { text: "studio" }, .None)
+    assert s.machine is .Some(m) && m.text == "laptop" && s.target is .Scratch
+    assert s.progress is .Preparing(prompt) && prompt.text == "Keep typing"
+}
