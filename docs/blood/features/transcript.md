@@ -42,7 +42,7 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 
 **Lists.** Siblings share the width of their widest marker. A nested checklist starts in the parent’s text column. In very narrow panes, deeper levels stop moving right once only 24 points remain for the words. This keeps them readable instead of pushing them outside the pane.
 
-**Plans and progress.** The proposed plan stays above the answer after the decision. It uses the same Markdown, selection and file links as a reply. The approval form keeps its preview only if the proposal is missing from the turn. Progress is a separate list above the composer. It shows the count and current step when folded. Opening it reveals the completed, current and pending steps. The list disappears when all steps are done.
+**Plans and progress.** The proposed plan stays above the answer after the decision. It uses the same Markdown, selection and file links as a reply. The approval form keeps its preview only if the proposal is missing from the turn. Progress is a separate list above the composer. It shows the count and current step when folded. Opening it reveals the completed, current and pending steps. The list disappears when all steps are done. Swift remembers the disclosure while the session store is alive. Blood also restores it after restarting, so an open checklist stays available while a long task runs. Only the machine and chat IDs of open lists go into local preferences. A failed save restores the last choice.
 
 **Reading by keyboard.** Page Up, Page Down and Space leave 60 points of the visible text in place so the composer cannot hide a line between pages. If less than 120 points fit, half a page stays visible. When the top edge falls between paragraphs, resizing keeps the next paragraph at the same height.
 
@@ -53,8 +53,6 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
-- [ ] (S) Check the proposed plan after choosing Implement Plan on a connected agent.
-- [ ] (S) Remember whether I opened Progress after I restart the app.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
 - [ ] (S) Copy a pending or bot message from its menu with the same text as a sent prompt.
 - [ ] (S) Tell a missing original from a connection failure and retry finding it when the machine returns.

@@ -1,7 +1,11 @@
 /// The current list of tasks belongs to this conversation. Changing its entries keeps the reader's disclosure.
 namespace client.conversation
 
-@derive(Copy, Eq) enum ProgressPanel { Collapsed, Expanded }
+@derive(Copy, Eq, Show) pub enum ProgressPanel { Collapsed, Expanded }
+
+pub fn State.progress_chat(s: State) -> view str { s.chat.text }
+
+pub fn State.restore_progress(mut s: State, panel: ProgressPanel) { s.progress_panel = panel }
 
 priv fn task_text(mut v: ui.View<Msg>, task: client.chats.Task, w: f32, font: ui.Font) -> ui.RichText {
     v.wrap_rich(task.text, [ui.RichSpan { end: task.text.len().to_u32(), font }], std.num.max(1.0, w - 42.0))

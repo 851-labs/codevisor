@@ -42,6 +42,7 @@ pub enum Out {
     OpenFile(str), NewTab
     Preview(Vec<client.chats.Attachment>, i64, ui.Id)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
+    Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 
 pub fn State.new(content: client.workspaces.TabContent) -> State {
@@ -126,6 +127,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             s = .Chat(move part)
             match out {
+                .Some(.Progress(chat, panel)) => .Some(.Progress(move chat, panel))
                 .Some(.AccountSettings(chat, issue)) => .Some(.AccountSettings(move chat, issue))
                 .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
                 .Some(.ResetTab) => {
