@@ -20,7 +20,6 @@ opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
 switches apps/server-blood/muse/state.blood State
-switches apps/server-blood/muse/state.blood Turn
 switches apps/server-blood/opencode/file_diffs.blood Hunk
 switches apps/server-blood/opencode/state.blood Turn
 switches apps/server-blood/opencode/subagents.blood AgentCall

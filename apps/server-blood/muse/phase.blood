@@ -1,0 +1,73 @@
+namespace server.muse
+
+enum Target {
+    Anonymous,
+    Starting { request: u64, command: str },
+    Known { id: str },
+}
+
+enum Phase {
+    Open { target: Target },
+    Answered { target: Target },
+    Cancelling { target: Target },
+}
+
+fn Target.id(target: Target) -> Option<str> {
+    match target {
+        .Anonymous => .None,
+        .Starting { command, .. } => .Some(command.clone()),
+        .Known { id } => .Some(id.clone()),
+    }
+}
+
+fn Phase.target(phase: Phase) -> Target {
+    match phase {
+        .Open { target } | .Answered { target } | .Cancelling { target } => target.clone(),
+    }
+}
+
+priv fn Phase.identify(mut phase: Phase, id: str) {
+    let target: Target = .Known { id: id.clone() }
+    phase = match phase {
+        .Open { .. } => .Open { target },
+        .Answered { .. } => .Answered { target },
+        .Cancelling { .. } => .Cancelling { target },
+    }
+}
+
+fn Phase.started(mut phase: Phase, id: Option<str>) {
+    if phase.target() is .Anonymous && id is .Some(known) { phase.identify(known) }
+}
+
+fn Phase.replied(mut phase: Phase, request_id: u64, reply: server.harness.Reply) {
+    let .Starting { request, command } = phase.target() else { return }
+    if request != request_id { return }
+    if reply is .Given { value } && value.owned("turnId") is .Some(id) { return phase.identify(id) }
+    phase.identify(command)
+}
+
+fn Phase.answer(mut phase: Phase) {
+    if phase is .Open { target } { phase = .Answered { target: target.clone() } }
+}
+
+fn Phase.cancel(mut phase: Phase) -> Option<str> {
+    let target = phase.target()
+    phase = .Cancelling { target: target.clone() }
+    target.id()
+}
+
+test "a late start reply cannot retarget the next agent turn" {
+    let phase: Phase = .Open { target: .Known { id: "agent" } }
+    phase.replied(10, .Given { value: server.values.object().with_text("turnId", "old") })
+    assert phase.target().id() == .Some("agent")
+}
+
+test "cancel captures the current command and survives its eventual reply and foreground completion" {
+    let phase: Phase = .Open { target: .Starting { request: 7, command: "command" } }
+    let sent = phase.cancel()
+    phase.replied(7, .Given { value: server.values.object().with_text("turnId", "confirmed") })
+    phase.answer()
+    assert sent == .Some("command")
+    assert phase is .Cancelling { .. }
+    assert phase.target().id() == .Some("confirmed")
+}
