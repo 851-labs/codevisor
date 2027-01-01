@@ -1,7 +1,7 @@
 namespace client.desktop
 
 pub enum Msg {
-    Mac(client.mac_viewer.controls.Msg)
+    Mac(client.mac_viewer.controls.Msg), Toast(kit.ToastMsg)
     Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
@@ -20,7 +20,7 @@ pub struct State {
     priv modifiers: ui.Mods = ui.Mods {}
     priv pointer: Pointer = .Away
     priv requests: Vec<client.desktops.Request> = []
-    priv notice: str = ""
+    priv toasts: kit.ToastState = kit.ToastState.new()
     priv timing: Timing = Timing {}
     priv details: Details = .Closed
     priv clipboard: Option<str> = .None
@@ -36,7 +36,6 @@ pub fn State.open(move machine: client.workspaces.MachineId, move transport: Tra
 }
 priv fn State.connect(mut s: State) {
     s.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
-    s.notice = ""
     s.picture = .None
     s.shape = .None
     s.pointer = .Away
@@ -69,8 +68,9 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Send => if s.connection.accepts_input() { s.requests.push(.SendClipboard) }
         .Get => if s.clipboard is .Some(text) { c.copy_text(text.clone()) }
         .Fit(w, h) => if s.connection.accepts_input() { s.requests.push(.Resize(w, h)) }
-        .Clipboard(text) => s.clipboard = .Some(move text)
-        .Notice(text) => s.notice = move text
+        .Clipboard(text) => if s.transport is .Vnc { s.clipboard = .Some(move text) }
+        .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }
+        .Toast(m) => { let _ = s.toasts.on(m, mut c) { m => .Toast(m) } }
         .Connection(state) => {
             if !state.accepts_input() {
                 s.pointer = .Away

@@ -1,0 +1,12 @@
+namespace client.samples
+
+test "native clipboard sample uses the UTF-8 byte limit and never offers the sent text back" {
+    provide { MacViewer } {
+        client.mac_viewer.MacViewer.send(.Clipboard("λ".repeat(32768)))
+        client.mac_viewer.MacViewer.send(.Clipboard("λ".repeat(32769)))
+        let events = client.mac_viewer.MacViewer.take_events()
+        assert events.len() == 2
+        assert events[0] is .Notice("Clipboard sent to the host.")
+        assert events[1] is .Notice("Clipboard text must be 64 KiB or smaller.")
+    }
+}

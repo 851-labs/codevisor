@@ -86,3 +86,20 @@ test "Control Option Escape releases a held key and drag without typing Escape o
     assert out[3] is .Pointer(0, 400, 300)
     assert s.connection.accepts_input()
 }
+
+test "the Mac clipboard only sends on explicit request while control is granted" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .Send)
+    send(mut s, .Clipboard("ignored"))
+    assert s.take_requests().is_empty() && s.clipboard is .None
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut s, .Send)
+    let jobs = s.take_requests()
+    assert jobs.len() == 1 && jobs[0] is .SendClipboard
+    send(mut s, .Mode(0))
+    let _ = s.take_requests()
+    send(mut s, .Send)
+    assert s.take_requests().is_empty()
+}
