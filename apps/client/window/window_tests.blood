@@ -685,8 +685,11 @@ test "a pinned workspace moves to a named section and keeps its open page when f
         assert d.shows("Today") && !d.shows("Pinned")
         d.click("Today")
         rest(mut d)
-        assert !d.shows("Add skin tones to the picker, unread")
+        assert d.shows("Add skin tones to the picker, unread")
         assert d.page.state.title() == "Add skin tones to the picker"
+        d.click("New Chat")
+        rest(mut d)
+        assert !d.shows("Add skin tones to the picker, unread")
         d.click("Today")
         rest(mut d)
         assert d.shows("Add skin tones to the picker, unread")

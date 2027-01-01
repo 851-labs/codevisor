@@ -151,3 +151,37 @@ test "quiet work stays visible without an owner and waits on a known owner only 
     known.workspaces[0].tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .Question }
     assert !family(known, groups, .NewChat).waiting.contains(1)
 }
+
+
+/// Folding a heading hides its other rows. A selected descendant stays beside its heading
+/// until the next selection, when the normal reveal path removes it.
+fn State.keep_selected(
+    mut s: State, mut rows: Vec<kit.navigation.Item>, key: client.workspaces.WorkspaceId,
+    selected: str, known: client.workspaces.Snapshot
+) {
+    let i = known.workspaces.find_index({ w => w.id == key }) ?? return
+    let at = i
+    while s.family.links[at].owner() is .Some(parent) { at = parent }
+    let root = known.workspaces[at]
+    let mode = s.grouping(known)
+    let heading = mode.heading()
+    let owner = if s.groups.parent(root.id.text) is .Some(section) { section.clone() }
+        else if s.folded.contains(heading) { heading.id() }
+        else if mode == .Machine { Group.Machine(root.machine.clone()).id() }
+        else if mode == .Project { Group.project(root).id() }
+        else { heading.id() }
+    let index = rows.find_index({ row => row.id == owner && row.is_expanded == .Some(false) }) ?? return
+    let w = known.workspaces[i]
+    let row = s.workspace_row(w, known, .None, .Some(owner.clone()))
+    row.is_fixed = true
+    let kept: Vec<kit.navigation.Item> = []
+    s.append_workspace(mut kept, w, move row)
+    let parent = Selection.Workspace(key.clone()).row_id()
+    let insert = index + 1
+    for one in kept {
+        if one.id != parent && one.id != selected { continue }
+        kit.reorder.insert_item(mut rows, insert, one.clone())
+        insert += 1
+    }
+    s.family.revealed = .Some(key.clone())
+}
