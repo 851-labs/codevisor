@@ -1,6 +1,8 @@
 namespace client.console
 
-pub enum Job { Drained(u64), Ask(core.RequestId, client.workspaces.Target, client.workspaces.TerminalRequest), Flush(u64) }
+pub enum Job {
+    Drained(u64), Ask(core.RequestId, client.workspaces.Target, client.workspaces.TerminalRequest), Flush(u64)
+}
 pub layer LiveTerminals(
     line: view worker.ClientEnd<Job, client.workspaces.TerminalEvent>
 ): client.workspaces.Terminals {
