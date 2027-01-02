@@ -7,6 +7,7 @@ struct Chosen {
     records: Records = Records {}
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     archive: SandboxArchive = .Idle
+    rentals: client.rentals.State = client.rentals.State.new()
     sandboxes: client.settings.pages.Sandboxes = client.settings.pages.Sandboxes.new()
     plugins: client.settings.pages.Plugins = client.settings.pages.Plugins.new()
     skills: client.settings.pages.Skills = client.settings.pages.Skills.new()

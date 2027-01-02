@@ -81,6 +81,15 @@ fn Hub.roster(mut h: Hub, fixed: u64, rows: Vec<Remote>) -> Vec<Plan> {
     }
     starts
 }
+/// A machine that sleeps or is away keeps what it had at the last start, until it answers.
+fn Hub.seen_from(h: Hub, first: u64) -> Vec<(client.workspaces.MachineId, api.NavigationSnapshot)> {
+    let out: Vec<(client.workspaces.MachineId, api.NavigationSnapshot)> = []
+    for i in first..h.machines.len() {
+        let id = h.machines[i].machine.id
+        if h.seen.find({ one => one.id == id.text }) is .Some(one) { out.push((id.clone(), one.records.clone())) }
+    }
+    out
+}
 fn follow_remote(
     i: u64, pending: std.sync.Mutex<Vec<Start>>, home: Place
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, changed: std.sync.Channel<()>

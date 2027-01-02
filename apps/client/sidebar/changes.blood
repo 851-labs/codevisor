@@ -338,6 +338,11 @@ pub fn State.take_sandbox_archive(mut s: State, known: client.workspaces.Snapsho
     .None
 }
 
+/// Machines that still have to hear that a chat of theirs is archived.
+pub fn State.archives_on(s: State) -> Vec<client.workspaces.MachineId> {
+    [one.change().machine.clone() for one in s.saving if !(one is .Refused(_, _)) && one.change().edit is .Archive]
+}
+
 const SETUP_ROW: str = "sandbox-setup"
 
 pub fn State.pending_setup(mut s: State, move row: Option<client.workspaces.Setup>) -> bool {

@@ -98,3 +98,25 @@ test "account names survive server info, and signing out restores the local name
     assert hub.machines[1].displayed().name == "Office" && hub.machines[1].displayed().kind is .Server
     assert hub.roster(1, []).is_empty() && hub.machines[0].displayed().name == "System"
 }
+
+test "a machine of the account that sleeps at the start keeps the chats it had, and one that left doesn't" {
+    let snapshot = std.json.decode<api.NavigationSnapshot>(
+        records(7, [workspace("w", "Sort the fruit", "")], [], [], "")
+    ) ?? return assert false
+    let local = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "local" }, name: "Desk", kind: .IMac, reach: .Online(.ThisComputer)
+    }
+    let asleep = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "cloud:asleep" }, name: "Linux", kind: .Sandbox
+        reach: .Offline { reason: "Offline", last_seen: .None }
+    }
+    let hub = Hub { machines: [Known { machine: local }], seen: [
+        SeenMachine { id: "cloud:gone", name: "Old", records: snapshot.clone() }
+        SeenMachine { id: "cloud:asleep", name: "Linux", records: snapshot }
+    ] }
+    let _ = hub.roster(1, [Remote { machine: asleep.clone() }])
+    let seen = hub.seen_from(1)
+    assert seen.len() == 1 && seen[0].0 == asleep.id && seen[0].1.workspaces.len() == 1
+    let _ = hub.roster(1, [Remote { machine: asleep }])
+    assert hub.seen_from(hub.machines.len()).is_empty()
+}

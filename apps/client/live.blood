@@ -61,6 +61,8 @@ struct Workers {
     devices: std.sync.Mutex<calls.Line<simulators.live.Question, simulators.Event>>
     starts: std.sync.Mutex<calls.Line<projects.live.Question, projects.Event>>
     feed: std.sync.Mutex<calls.Line<feed.live.Question, feed.posts.FeedEvent>>
+    rentals: std.sync.Mutex<calls.Line<rentals.live.Question, rentals.Event>>
+    priv rentals_end: std.sync.Channel<worker.WorkerEnd<calls.Job<rentals.live.Question>, rentals.Event>>
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
     priv bodies_end: std.sync.Channel<worker.WorkerEnd<calls.Job<chats.live.BodyQuestion>, chats.BodyEvent>>
     priv agents_end: std.sync.Channel<worker.WorkerEnd<calls.Job<harnesses.live.Operation>, harnesses.Event>>
@@ -133,6 +135,7 @@ fn Workers.open() -> Workers {
     let (devices, devices_end) = calls.Line.open<simulators.live.Question, simulators.Event>()
     let (feed, feed_end) = calls.Line.open<feed.live.Question, feed.posts.FeedEvent>()
     let (starts, starts_end) = calls.Line.open<projects.live.Question, projects.Event>()
+    let (rentals, rentals_end) = calls.Line.open<rentals.live.Question, rentals.Event>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let documents = checkout.DocumentLines.open()
     let (previews, preview_end) = worker.open<computer.Request, computer.Event>()
@@ -171,6 +174,7 @@ fn Workers.open() -> Workers {
         video_link: std.sync.Mutex.new([])
         devices: std.sync.Mutex.new(move devices), devices_end: move devices_end
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
+        rentals: std.sync.Mutex.new(move rentals), rentals_end: move rentals_end
         feed: std.sync.Mutex.new(move feed), feed_end: move feed_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
         archives: move archives, archives_end: move archives_end, uploads: move uploads, uploads_end: move uploads_end
@@ -181,220 +185,4 @@ fn Workers.open() -> Workers {
         web: std.sync.Mutex.new(move web), web_end: move web_end
         chats: move chats, chats_end: move chats_end, updates: move updates, updates_end: move updates_end
     }
-}
-/// Runs them while `body` runs, which is the loop of the window. `own` starts the server of an installed app.
-@inline
-fn Workers.run_while(
-    k: Workers, folders: Folders, controls_workspace: bool, own: installed.Launch,
-    testing: Option<Trial>, body: () -> ()
-) needs {
-    installed.Computer, std.sys.Stdio, errors.live.Symbols
-    mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
-    computer.permissions.Privacy, login_item.LoginItem, opener.Opener, sounds.Audio, erasure.System
-    projects.storage.Disk, sqlite.Native, profile.Defaults, saving.Image
-    api.Transport, calls.Addresses, connection.AddressBook, connection.Path, updates.OwnUpdates
-    worker.Wake, std.tasks.Tasks
-    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
-} {
-    let servers = folders.servers()
-    let version = installed.version()
-    scope {
-        let hosting = std.os.target_os() == MAC_OS && mac_host.start(folders.server_data)
-        let companion = fork { if hosting { run_companion(folders.server_data) } }
-        defer {
-            std.tasks.Task.cancel(move companion)
-            if hosting { mac_host.stop() }
-        }
-        let starting_server = fork { own.run() }
-        defer std.tasks.Task.cancel(move starting_server)
-        let searching = fork { find.live.run(k.search_end) }
-        defer std.tasks.Task.cancel(move searching)
-        let browsing = fork { links.live.run(k.browser_end) }
-        defer std.tasks.Task.cancel(move browsing)
-        let listening = fork { sounds.run(k.audio_end, folders.profile, version) }
-        let replay = fork { if testing is .Some(t) { send_pending(k.reports_end, folders.profile, t) } }
-        defer std.tasks.Task.cancel(move replay)
-        let opening = fork { profile.run(k.local_end, folders.profile, installed.Computer.info("CFBundleShortVersionString")) }
-        let keeping = fork { storage.run_worker(k.storage_end, folders.profile) }
-        defer std.tasks.Task.cancel(move keeping)
-        let downloading = fork { media.live.run(k.downloads_end, folders.cache) }
-        defer std.tasks.Task.cancel(move downloading)
-        let recording = fork { projects.storage.run(k.records_end, folders.project_folder()) }
-        let exporting = fork { saving.run(k.saves_end, folders.downloads, folders.cache) }
-        defer std.tasks.Task.cancel(move listening)
-        let captures = fork { simulators.capture.run(k.shots_end) }
-        defer std.tasks.Task.cancel(move captures)
-        let framing = fork { simulators.drawing.run(k.frames_end) }
-        defer std.tasks.Task.cancel(move framing)
-        defer std.tasks.Task.cancel(move opening)
-        defer std.tasks.Task.cancel(move recording)
-        defer std.tasks.Task.cancel(move exporting)
-        let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
-        defer std.tasks.Task.cancel(move connecting)
-        let carrying = fork {
-            provide { fleet_sync.LiveArchives } { fleet_sync.run(k.fleet_end, folders.profile) }
-        }
-        defer std.tasks.Task.cancel(move carrying)
-        let listing = fork { calls.run_worker<checkout.FileQuestion, workspaces.FileEvent>(k.files_end) }
-        let loading_pages = fork { calls.run_worker<web_host.Open, web_host.Answer>(k.web_end) }
-        defer std.tasks.Task.cancel(move listing)
-        defer std.tasks.Task.cancel(move loading_pages)
-        let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
-        defer std.tasks.Task.cancel(move downloading)
-        let uploading = fork { uploads.live.run(k.uploads_end, folders.profile, profile.drafts(folders.profile)) }
-        defer std.tasks.Task.cancel(move uploading)
-        let copying = fork { checkout.transfers(k.transfers_end) }
-        defer std.tasks.Task.cancel(move copying)
-        let filing = fork { calls.run_worker<sidebar_server.Question, workspaces.FilingEvent>(k.filing_end) }
-        let startup = fork { calls.run_worker<launch.live.Query, launch.Reply>(k.startup_end) }
-        let layouts = fork { calls.run_worker<pane_sync.live.Question, pane_sync.Answer>(k.layouts_end) }
-        let bots = fork { calls.run_worker<bot_server.Question, workspaces.BotEvent>(k.bots_end) }
-        let plugins = fork {
-            provide { library.PluginTransport } {
-                calls.run_worker<library.PluginQuestion, workspaces.PluginEvent>(k.plugins_end)
-            }
-        }
-        let bodies = fork { calls.run_worker<chats.live.BodyQuestion, chats.BodyEvent>(k.bodies_end) }
-        let setting_up = fork { calls.run_worker<desktop_setup.live.Question, desktop_setup.Event>(k.setup_end) }
-        defer std.tasks.Task.cancel(move setting_up)
-        let answers = fork { calls.run_worker<answers.live.Question, answers.Event>(k.answers_end) }
-        defer std.tasks.Task.cancel(move answers)
-        let agents = fork { calls.run_worker<harnesses.live.Operation, harnesses.Event>(k.agents_end) }
-        let models = fork { calls.run_worker<models.live.Question, models.Event>(k.models_end) }
-        let inspections = fork { inspections.live.run_worker(k.inspections_end) }
-        let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
-        let devices = fork { calls.run_worker<simulators.live.Question, simulators.Event>(k.devices_end) }
-        let simulating = fork { simulators.media.run(k.video_starts) }
-        defer std.tasks.Task.cancel(move simulating)
-        let starts = fork { calls.run_worker<projects.live.Question, projects.Event>(k.starts_end) }
-        defer std.tasks.Task.cancel(move plugins)
-        defer std.tasks.Task.cancel(move bodies)
-        defer std.tasks.Task.cancel(move agents)
-        defer std.tasks.Task.cancel(move models)
-        let phone = fork { calls.run_worker<voice.live.Question, voice.Event>(k.phone_end) }
-        defer std.tasks.Task.cancel(move phone)
-        let sound = fork { voice.live.run(k.sound_end) }
-        defer std.tasks.Task.cancel(move sound)
-        defer std.tasks.Task.cancel(move inspections)
-        defer std.tasks.Task.cancel(move skills)
-        defer std.tasks.Task.cancel(move devices)
-        defer std.tasks.Task.cancel(move starts)
-        let feeding = fork { calls.run_worker<feed.live.Question, feed.posts.FeedEvent>(k.feed_end) }
-        defer std.tasks.Task.cancel(move feeding)
-        let review = fork { calls.run_worker<checkout.ReviewQuestion, workspaces.ReviewEvent>(k.review_end) }
-        defer std.tasks.Task.cancel(move filing)
-        defer std.tasks.Task.cancel(move startup)
-        defer std.tasks.Task.cancel(move layouts)
-        defer std.tasks.Task.cancel(move bots)
-        defer std.tasks.Task.cancel(move review)
-        let documents = fork { k.documents.run(folders.profile) }
-        defer std.tasks.Task.cancel(move documents)
-        let watching = fork { provide { mac_host.ThisMac } { computer.live.run(k.preview_end) } }
-        defer std.tasks.Task.cancel(move watching)
-        let directing = fork {
-            if controls_workspace { control.live.run(k.control_end, [s.id.clone() for s in servers]) }
-        }
-        defer std.tasks.Task.cancel(move directing)
-        let macs = k.macs.starts()
-        let viewing = fork { mac_viewer.live.run(macs) }
-        defer std.tasks.Task.cancel(move viewing)
-        let screens = k.desktops.starts()
-        let sharing = fork { desktops.live.run(screens) }
-        defer std.tasks.Task.cancel(move sharing)
-        let streaming = fork { console.run(k.terminal_end) }
-        defer std.tasks.Task.cancel(move streaming)
-        let talking = fork { chats.live.run_worker(k.chats_end, folders.profile, folders.cache) }
-        defer std.tasks.Task.cancel(move talking)
-        let updating = fork { updates.live.run_worker(k.updates_end) }
-        defer std.tasks.Task.cancel(move updating)
-        body()
-        let deadline = worker.now_ms() + QUIT_TIMEOUT_MS
-        let _ = k.chats.flush(deadline, { id => .Flush(id) })
-        let _ = k.audio.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
-        let _ = k.local.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
-        let _ = k.storage.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
-        let _ = k.records.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
-        let _ = k.saves.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
-        let _ = k.shots.flush(deadline, { id => .Flush(id) })
-        let _ = k.terminals.flush(deadline, { id => .Flush(id) })
-        k.documents.flush(worker.now_ms() + QUIT_TIMEOUT_MS)
-        let _ = k.filing.with { mut l => l.flush(deadline) }
-        let _ = k.startup.with { mut l => l.flush(deadline) }
-        let _ = k.layouts.with { mut l => l.flush(deadline) }
-        let _ = k.bots.with { mut l => l.flush(deadline) }
-        let _ = k.plugins.with { mut l => l.flush(deadline) }
-        let _ = k.bodies.with { mut l => l.flush(deadline) }
-        let _ = k.setup.with { mut l => l.flush(deadline) }
-        let _ = k.agents.with { mut l => l.flush(deadline) }
-        let _ = k.models.with { mut l => l.flush(deadline) }
-        let _ = k.phone.with { mut l => l.flush(deadline) }
-        let _ = k.inspections.with { mut l => l.flush(deadline) }
-        let _ = k.skills.with { mut l => l.flush(deadline) }
-        let _ = k.devices.with { mut l => l.flush(deadline) }
-        let _ = k.starts.with { mut l => l.flush(deadline) }
-        let _ = k.feed.with { mut l => l.flush(deadline) }
-        let _ = k.review.with { mut l => l.flush(deadline) }
-        let _ = k.transfers.flush(deadline, { id => .Flush(id) })
-        let _ = k.files.with { mut l => l.flush(deadline) }
-        let _ = k.web.with { mut l => l.flush(deadline) }
-        let _ = k.machines.flush(deadline, { id => .Flush(id) })
-    }
-}
-fn Workers.close(move k: Workers) {
-    let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals,
-        terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end, records, records_end,
-        previews, preview_end, control_line, control_end, audio, audio_end, macs, sound, sound_end, phone,
-        phone_end, desktops: screens, machines, chats, chats_end, updates,
-        updates_end, documents, filing, filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup,
-        setup_end, bodies, bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models,
-        models_end, inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
-        frames, frames_end, answers, answers_end, starts, starts_end, archives, archives_end, feed, feed_end, web,
-        web_end, review, review_end, machines_end, fleet, fleet_end, files, files_end, uploads, uploads_end, transfers,
-        transfers_end }
-        = move k
-    calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move startup), move startup_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move layouts), move layouts_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move bots), move bots_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move plugins), move plugins_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move bodies), move bodies_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move setup), move setup_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move answers), move answers_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move agents), move agents_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move models), move models_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move inspections), move inspections_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move skills), move skills_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move devices), move devices_end)
-    simulators.media.close(move video_starts, move video_link)
-    calls.Line.close(std.sync.Mutex.into_inner(move starts), move starts_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move feed), move feed_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
-    checkout.DocumentLines.close(move documents)
-    fleet.close(move fleet_end)
-    search.close(move search_end)
-    browser.close(move browser_end)
-    audio.close(move audio_end)
-    reports.close(move reports_end)
-    local.close(move local_end)
-    storage.close(move storage_end)
-    downloads.close(move downloads_end)
-    records.close(move records_end)
-    saves.close(move saves_end)
-    shots.close(move shots_end)
-    frames.close(move frames_end)
-    previews.close(move preview_end)
-    control_line.close(move control_end)
-    worker.Sessions.close(move macs)
-    sound.close(move sound_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move phone), move phone_end)
-    worker.Sessions.close(move screens)
-    terminals.close(move terminal_end)
-    archives.close(move archives_end)
-    uploads.close(move uploads_end)
-    transfers.close(move transfers_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move web), move web_end)
-    machines.close(move machines_end)
-    chats.close(move chats_end)
-    updates.close(move updates_end)
 }

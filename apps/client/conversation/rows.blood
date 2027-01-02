@@ -17,7 +17,10 @@ fn message_row_id(turn: str, message: str) -> transcript.RowId { row_id(turn, me
 enum Changed { All, Items(Set<str>) }
 
 /// What the rows depend on that isn't said in the chat.
-struct Surroundings { access: Access = .Interactive, senders: Vec<Child> = [], clock: ResumeClock = .Unread }
+struct Surroundings {
+    access: Access = .Interactive, senders: Vec<Child> = [], clock: ResumeClock = .Unread
+    power: client.workspaces.Power = .Awake
+}
 
 /// All rows of a chat. Only the items in `changed` are made again.
 fn rows_of(
@@ -70,6 +73,7 @@ fn rows_of(
         let shown = c.items.any({ item => item.id() == w.prompt.id })
         for row in move waiting_rows(w, shown, tiles, now, around.senders) { out.push(.Changed(move row)) }
     }
+    if power_row(around.power, around.access) is .Some(row) { out.push(.Changed(move row)) }
     out
 }
 /// Keep the ids alone. In particular, never parse the notes of old turns for a new token.

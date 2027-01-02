@@ -1,0 +1,13 @@
+namespace client.rentals
+
+/// What a server can be asked about rented machines. It passes on what belongs to the Cloud.
+pub enum Task { List, Wake(str) }
+pub enum Answer {
+    Listed(Result<Vec<api.Sandbox>, api.Failure>)
+    Woken(str, Result<api.Sandbox, api.Failure>)
+}
+pub struct Event { pub id: core.RequestId, pub answer: Answer }
+pub service Rentals {
+    fn ask(machine: client.workspaces.MachineId, task: Task) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}

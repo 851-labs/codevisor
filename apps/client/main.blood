@@ -132,7 +132,7 @@ pub fn main() -> u8 {
                     inspections.live.Live(workers.inspections)
                     library.LiveSkills(workers.skills)
                     projects.storage.Disk, projects.storage.Live(workers.records)
-                    projects.live.Live(workers.starts)
+                    projects.live.Live(workers.starts), rentals.live.Live(workers.rentals)
                     library.LivePlugins(workers.plugins)
                     chats.live.LiveChats(workers.chats)
                     find.live.Live(workers.search)

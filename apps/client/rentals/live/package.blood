@@ -1,0 +1,9 @@
+/// Adapter: rented machines, asked from a server.
+Package {
+    name: "client.rentals.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "client.rentals" }, Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+}

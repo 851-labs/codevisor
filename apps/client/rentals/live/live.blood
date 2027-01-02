@@ -1,0 +1,24 @@
+namespace client.rentals.live
+
+pub struct Question { priv task: client.rentals.Task }
+impl client.calls.Question<client.rentals.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.task {
+            .List => api.get_sandboxes()
+            .Wake(box) => api.post_sandbox_wake(box)
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.rentals.Event {
+        let answer: client.rentals.Answer = match q.task {
+            .List => .Listed(reply.read())
+            .Wake(box) => .Woken(box.clone(), reply.read())
+        }
+        client.rentals.Event { id, answer }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.rentals.Event>>): client.rentals.Rentals {
+    fn ask(machine: client.workspaces.MachineId, task: client.rentals.Task) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { task: task.clone() }) }
+    }
+    fn take_events() -> Vec<client.rentals.Event> { line.with { mut l => l.take_events() } }
+}

@@ -1,0 +1,152 @@
+namespace client.rentals
+
+/// A rented machine says when it pauses only by going silent, so its provider's list is the one that knows.
+pub struct State {
+    priv boxes: Vec<api.Sandbox> = []
+    priv list: Listing = .Wanted
+    priv wakes: Vec<Wake> = []
+    priv serial: u64 = 0
+}
+priv enum Listing { Wanted, Asked(core.RequestId), Known }
+/// Somebody wants this machine to run. At most one for each.
+priv struct Wake { machine: str, serial: u64, phase: Phase }
+priv enum Phase {
+    Wanted
+    Asked(core.RequestId)
+    /// The provider starts it, and then it has to connect.
+    Coming
+    Failed(str)
+}
+pub enum Msg {
+    Listing(core.RequestId), Waking(str, core.RequestId), Event(Event)
+    /// Time to look how a start goes on, and the end of waiting for it.
+    Look, GiveUp(u64)
+}
+priv const LOOK_MS: i64 = 2000
+priv const LONGEST_WAKE_MS: i64 = 180_000
+priv const NOT_AWAKE: str = "The sandbox didn’t wake up. Try again in a moment."
+
+pub fn State.new() -> State { State {} }
+
+priv fn is_machine(box: api.Sandbox, machine: str) -> bool {
+    if box.device_id is .Some(device) && machine == "cloud:$device" { return true }
+    box.machine_id is .Some(id) && id == machine
+}
+priv fn State.box(s: State, machine: str) -> Option<view api.Sandbox> {
+    for box in s.boxes { if is_machine(box, machine) { return .Some(box) } }
+    .None
+}
+
+/// What is known without this list, as from a changed roster, can be out of date.
+pub fn State.look_again(mut s: State) { s.list = .Wanted }
+
+/// A message goes to this machine, or the person pressed Wake. It may run already: only the provider can say.
+pub fn State.wake(mut s: State, machine: client.workspaces.MachineId) {
+    if s.wakes.any({ w => w.machine == machine.text && !(w.phase is .Failed(_)) }) { return }
+    s.wakes.retain { w => w.machine != machine.text }
+    s.serial += 1
+    s.wakes.push(Wake { machine: machine.text.clone(), serial: s.serial, phase: .Wanted })
+    if s.box(machine.text) is .None { s.list = .Wanted }
+}
+
+/// For work that waits by itself. Unlike a person, it doesn't ask again after a start that failed.
+pub fn State.wake_once(mut s: State, machine: client.workspaces.MachineId) {
+    if s.power(machine) is .Paused(_) && !s.wakes.any({ w => w.machine == machine.text }) { s.wake(machine) }
+}
+
+pub fn State.power(s: State, machine: client.workspaces.MachineId) -> client.workspaces.Power {
+    let .Some(box) = s.box(machine.text) else { return .Awake }
+    let rests = box.power is .Some(.Paused | .Waking)
+    for w in s.wakes {
+        if w.machine != machine.text { continue }
+        match w.phase {
+            .Wanted | .Asked(_) => return if rests { .Waking } else { .Awake }
+            .Coming => return .Waking
+            .Failed(why) => return .Paused(why.clone())
+        }
+    }
+    match box.power {
+        .Some(.Paused) => .Paused(box.error.clone() ?? "")
+        .Some(.Waking) => .Waking
+        .Some(.Unrecognized(_)) | .None => .Awake
+    }
+}
+
+/// Asks for one thing that is to be asked, and gives the message that says so.
+pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { Rentals } {
+    let home = known.machines.find({ m => m.reach is .Online(_) && !(m.kind is .Sandbox) })?
+    for w in s.wakes {
+        if w.phase is .Wanted && s.box(w.machine) is .Some(box) {
+            return .Some(.Waking(w.machine.clone(), Rentals.ask(home.id, .Wake(box.id.clone()))))
+        }
+    }
+    if !(s.list is .Wanted) { return .None }
+    if s.wakes.is_empty() && !known.machines.any({ m => m.kind is .Sandbox }) { return .None }
+    .Some(.Listing(Rentals.ask(home.id, .List)))
+}
+
+pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Listing(id) => s.list = .Asked(id)
+        .Waking(machine, id) => for w in mut s.wakes {
+            if w.machine == machine && w.phase is .Wanted {
+                w.phase = .Asked(id)
+                cmds.after(std.time.millis(LONGEST_WAKE_MS), .GiveUp(w.serial))
+            }
+        }
+        .Look => s.list = .Wanted
+        .GiveUp(serial) => for w in mut s.wakes {
+            if w.serial == serial && !(w.phase is .Failed(_)) { w.phase = .Failed(NOT_AWAKE) }
+        }
+        .Event(e) => s.hear(move e, known, mut cmds)
+    }
+}
+
+priv fn State.hear(mut s: State, move e: Event, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
+    match move e.answer {
+        .Listed(result) => {
+            if !(s.list is .Asked(id) && id == e.id) { return }
+            s.list = .Known
+            if move result is .Ok(all) {
+                s.boxes = move all
+                s.follow_wakes(known)
+            }
+        }
+        .Woken(box, result) => {
+            let i = s.wakes.find_index({ w => w.phase is .Asked(id) && id == e.id }) ?? return
+            match move result {
+                .Ok(now) => {
+                    let rests = now.power is .Some(_)
+                    for known in mut s.boxes { if known.id == box { known = now.clone() } }
+                    if !rests {
+                        s.wakes.retain { w => !(w.phase is .Asked(id) && id == e.id) }
+                        return
+                    }
+                    s.wakes[i].phase = .Coming
+                }
+                .Err(why) => {
+                    s.wakes[i].phase = .Failed("Couldn’t wake it. ${why.message()}")
+                    s.list = .Wanted
+                }
+            }
+        }
+    }
+    if s.wakes.any({ w => w.phase is .Coming }) { cmds.after(std.time.millis(LOOK_MS), .Look) }
+}
+
+priv fn State.follow_wakes(mut s: State, known: client.workspaces.Snapshot) {
+    let left: Vec<Wake> = []
+    for w in move std.mem.take(mut s.wakes) {
+        let wake = move w
+        let .Some(box) = s.box(wake.machine) else { continue }
+        if wake.phase is .Coming {
+            if box.power is .Some(.Paused) { wake.phase = .Failed(box.error.clone() ?? NOT_AWAKE) }
+            else if box.power is .None && known.machines.any({ m =>
+                m.id.text == wake.machine && m.reach is .Online(_)
+            }) { continue }
+        }
+        if wake.phase is .Failed(_) && box.power is .None { continue }
+        left.push(move wake)
+    }
+    s.wakes = move left
+}

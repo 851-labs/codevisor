@@ -32,6 +32,10 @@ fn State.on_page_out(
                 .Chrome(_) => s.launch.chrome.choose(target, choice)
             }
         }
+        .Some(.Wake) => if s.known.workspace(s.pages[i].id()) is .Some(space) {
+            s.chosen.rentals.wake(space.machine)
+            s.follow_rentals(cmds.now())
+        }
         .Some(.PluginSettings(link)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
             s.chosen.plugins.follow(space.machine, link)

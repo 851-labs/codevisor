@@ -1,0 +1,8 @@
+/// Model: the machines that are rented for chats: which of them rest, and waking them.
+Package {
+    name: "client.rentals"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "ui", allow_ffi: true }
+    ]
+}

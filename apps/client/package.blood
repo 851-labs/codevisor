@@ -28,7 +28,8 @@ Package {
         Dep { name: "login_item", allow_ffi: true }, Dep { name: "opener", caps: [.Process], allow_ffi: true }
         Dep { name: "client.launch.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.launch" }
-        Dep { name: "client.sandboxes" }
+        Dep { name: "client.sandboxes" }, Dep { name: "client.rentals" }
+        Dep { name: "client.rentals.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.control" }
         Dep { name: "client.browser_control" }
         Dep { name: "client.computer" }, Dep { name: "client.live_view", allow_ffi: true }

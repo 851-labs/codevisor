@@ -1,0 +1,43 @@
+namespace client.conversation
+
+/// The line under everything that was said while the machine rests.
+fn power_row_id() -> transcript.RowId { transcript.RowId.from_key(3) }
+
+fn power_row(power: client.workspaces.Power, access: Access) -> Option<transcript.Row> {
+    let row = match power {
+        .Awake => return .None
+        .Waking => transcript.Row.status("Waking sandbox…")
+        .Paused(problem) => {
+            let card = transcript.Card {
+                style: .Failure(.Retry), symbol: .None, title: "Sandbox paused", detail: "Wake the sandbox to continue working."
+                accept_title: if access is .Interactive { "Wake" } else { "" }
+            }
+            if !problem.is_empty() {
+                card.symbol = client.icons.Icon.Warning.symbol()
+                card.detail = problem.clone()
+            }
+            transcript.Row.card(card)
+        }
+    }
+    .Some(row.with_id(power_row_id()))
+}
+
+pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
+    if s.power == power { return }
+    s.power = power.clone()
+    s.sync_rows(.Items(Set.new()), now)
+}
+
+test "a paused chat offers Wake, says why it failed and then only that it wakes" {
+    let s = State.new(client.workspaces.ChatId { text: "chat" })
+    let prompt = client.chats.Prompt { id: "first", text: "Sort the fruit" }
+    s.known.items = [.Prompt(prompt)]
+    s.rest(.Paused(""), 0)
+    assert power_row(s.power, .Interactive).is_some()
+    assert s.on_transcript(.Some(.RetryAnswer(power_row_id())), 0) is .Some(.Wake)
+    assert s.on_transcript(.Some(.RetryAnswer(row_id("first", "end"))), 0).is_none()
+    s.connection = .Offline
+    assert s.connection_title().is_none()
+    s.rest(.Awake, 0)
+    assert s.connection_title() == .Some("Machine offline")
+}

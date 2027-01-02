@@ -11,7 +11,7 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for provider access.
 - [ ] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice. Verification waits for Swift pictures and provider access.
 - [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
-- [ ] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects. Verification waits for Swift pictures and provider access.
+- [x] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
 - [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
 - [ ] (M) Keep my grouped providers, other profiles and backups across restarts on my host or in Cloud. Account storage waits for provider access.
 - [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes. Verification waits for Cloud access and a Swift picture.
