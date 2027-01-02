@@ -13,6 +13,9 @@ export const IDENTITY = {
 
 export const SERVER_PROGRAM = "Contents/Resources/server/darwin-arm64/bin/codevisor-server"
 
+export const MICROPHONE_REASON =
+  "Codevisor uses the microphone so you can talk to a bot on a call and dictate messages."
+
 export const DESIGNATED_REQUIREMENT = [
   `identifier "${IDENTITY.bundleIdentifier}"`,
   "anchor apple generic",
@@ -49,7 +52,8 @@ export function infoPlist({ version, build, publicKey, settings = {} }) {
     CFBundleSupportedPlatforms: ["MacOSX"],
     CFBundleVersion: String(build),
     LSMinimumSystemVersion: IDENTITY.minimumSystemVersion,
-    NSHighResolutionCapable: true
+    NSHighResolutionCapable: true,
+    NSMicrophoneUsageDescription: MICROPHONE_REASON
   }
 }
 

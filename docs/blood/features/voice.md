@@ -47,6 +47,34 @@ For the remaining checks a separate developer package replaced hardware I/O with
 - [x] Before the panel left the keyboard to the main window, tab to [End call](screens/voice-mac-keyboard.png), Shift-Tab back to the microphone and press Return to unmute. The peer measured input peaks above 12,000 before mute, 1 during mute and above 12,000 after unmuting. Generated audio from the peer continued reaching the client while muted. Tabbing back to End call and pressing Return hung up.
 - [x] Drag the call to a temporary second display and remove that display. The panel returned to the original display with the timer running. Hang up and start a new call. It opened at the recovered position.
 
+## How a Mac writes down speech
+
+The Swift library of the client has the microphone, the language and both recognisers, in `packages/swift/CodevisorMacHost/Sources/CodevisorMacHost/Dictation`. It needs macOS 26. `DictationStage` is the whole of what a dictation can be: asking, preparing, opening, listening, finishing or over. Everything that happens goes through it in one line, so nothing opens the microphone before the press, the permission and the language, and every end closes it.
+
+**Two recognisers, two analyzers.** `DictationTranscriber` has the live words and `SpeechTranscriber` the better text, which comes in pieces of 3 to 8 seconds. In one analyzer the better text was whole up to 2.8 s after the end of somebody who speaks without a pause, and in two of them after 0.1 to 0.6 s. When a better piece arrives, only the live one is asked to settle what it has up to there. Asked of both, the better text got dots and wrong words in place of what was said. What was said after that piece stays, cut by the time of each word.
+
+**Language.** It is the first of the person's preferred languages that the Mac can write down. A Mac keeps five languages for one app at most, so the app gives back the ones it no longer needs. The system said nothing about the progress of a download on macOS 26.6: it stayed at 0 for 55 to 82 s. After a download the recogniser gets ready before the microphone opens, because its first words came up to half a minute late otherwise.
+
+**From sound files**, with synthetic voices:
+
+| Mac                                 | Language                | First word after the microphone | Whole after the end |
+| ----------------------------------- | ----------------------- | ------------------------------- | ------------------- |
+| Apple silicon, macOS 27             | English, both           | 0.6 s                           | 0.04 to 0.14 s      |
+| Apple silicon, macOS 27             | English, the first only | 0.6 s                           | 0.03 to 0.6 s       |
+| Virtual, macOS 26.6, the first only | Italian                 | 0.6 s                           | not measured        |
+| Virtual, macOS 26.6, the first only | English                 | 5.5 s on a busy Mac             | 0.1 s               |
+
+Ten seconds of speech took about 0.15 s of the app's own processor time and 19 MB. The system's own process does the rest.
+
+**With a microphone**, on the virtual Mac with macOS 26.6, whose microphone is a virtual cable that the same recording was played into:
+
+- macOS asks for the microphone only, and for no permission to recognise speech. The app needs no `NSSpeechRecognitionUsageDescription`.
+- The microphone runs 0.2 s after the start, and up to 1 s on a busy Mac.
+- After finishing, the last words came within 0.08 s. After cancelling, the microphone was off within 0.03 s and no more words came.
+- Refused, a dictation ends with `microphone-denied`. So does the next one, without asking again.
+
+Not tried: a real voice, in a real room and with a real microphone. Nor what happens when a headset is taken off while somebody speaks. The next microphone should take over then.
+
 ## Blood implementation and differences from Swift
 
 The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or PipeWire’s echo canceller through the Pulse protocol on Linux. A missing echo filter fails the call before it sends microphone audio.

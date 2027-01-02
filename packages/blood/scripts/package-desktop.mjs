@@ -3,6 +3,7 @@ import { copyFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { parseArgs } from "node:util"
 import { clientLibraries } from "../../../scripts/release/blood-app/bundle.mjs"
+import { MICROPHONE_REASON } from "../../../scripts/release/blood-app/identity.mjs"
 import { embedBrowser, releaseApp } from "../../../scripts/release/blood-app/release-app.mjs"
 import { signApp } from "../../../scripts/release/blood-app/sign.mjs"
 import { writeNames } from "./windows-names.mjs"
@@ -57,7 +58,7 @@ function packageClient() {
 <key>CFBundleShortVersionString</key><string>${number}</string>
 <key>CFBundleVersion</key><string>${values.build}</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Codevisor uses the microphone so you can talk to a bot on a call.</string>
+<key>NSMicrophoneUsageDescription</key><string>${MICROPHONE_REASON}</string>
 </dict></plist>\n`)
   embedBrowser(app, PACKAGE_IDENTIFIER)
   signApp(app, { identity: "-" })
