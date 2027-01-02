@@ -154,30 +154,37 @@ fn Colors.ink(c: Colors, t: Tone) -> ui.Color {
 }
 
 @derive(Copy) struct Pen { place: Place, fine: bool }
+/// No layer has more corners, as the numbers of its triangles say.
+priv const MOST_CORNERS: u64 = 256
 priv fn Pen.lay<Msg>(p: Pen, mut v: ui.View<Msg>, part: Part, colors: Colors) {
     let run = if p.fine { part.large } else { part.small }
     let sides = std.bytes.of_str(TRIANGLES)
+    let all = std.bytes.of_str(CORNERS)
+    let points: [(f32, f32); 256] = [(0.0f32, 0.0f32); 256]
+    let inks: [ui.Color; 256] = [ui.Color.clear(); 256]
     for n in run.first..run.end {
         let layer = Layer.read(n)
         let (from, to) = (colors.ink(layer.from), colors.ink(layer.to))
+        let last = if (n + 1) * 15 < LAYERS.len() { Layer.read(n + 1).corner } else { all.len() / 2 }
+        // A corner is in several triangles, and only worked out once. They are in tenths of a point, from 150 points
+        // to the left of the artwork and above it.
+        for i in 0..std.num.min((last - layer.corner) / 3, MOST_CORNERS) {
+            let at = (layer.corner + i * 3) * 2
+            points[i] = p.place.at(
+                number(all, at, 2).to_f32() / 10.0 - 150.0, number(all, at + 2, 2).to_f32() / 10.0 - 150.0
+            )
+            let share = number(all, at + 4, 2)
+            inks[i] = if share == 0 { from } else { ui.Color.mix_srgb(from, to, share.to_f32() / 255.0) }
+        }
         for triangle in layer.first / 4..layer.end / 4 {
             let at = triangle * 8
-            let (a, ink_a) = p.corner(layer, number(sides, at, 2), from, to)
-            let (b, ink_b) = p.corner(layer, number(sides, at + 2, 2), from, to)
-            let (c, ink_c) = p.corner(layer, number(sides, at + 4, 2), from, to)
+            let (a, b, c) = (number(sides, at, 2), number(sides, at + 2, 2), number(sides, at + 4, 2))
             // Its sides inside of a shape have no soft edge, or they would show.
             let inner = number(sides, at + 6, 2).to_u32() * ui.engine.TRI_SHARP_AB
             v.tri(ui.engine.tri_inst(
-                a.0, a.1, b.0, b.1, c.0, c.1, ink_a, ink_b, ink_c, 1.0, ui.engine.NO_CLIP, inner
+                points[a].0, points[a].1, points[b].0, points[b].1, points[c].0, points[c].1
+                inks[a], inks[b], inks[c], 1.0, ui.engine.NO_CLIP, inner
             ))
         }
     }
-}
-/// Corners are in tenths of a point, from 150 points to the left of the artwork and above it.
-priv fn Pen.corner(p: Pen, l: Layer, corner: u64, from: ui.Color, to: ui.Color) -> ((f32, f32), ui.Color) {
-    let (all, at) = (std.bytes.of_str(CORNERS), (l.corner + corner * 3) * 2)
-    let x = number(all, at, 2).to_f32() / 10.0 - 150.0
-    let y = number(all, at + 2, 2).to_f32() / 10.0 - 150.0
-    let share = number(all, at + 4, 2)
-    (p.place.at(x, y), if share == 0 { from } else { ui.Color.mix_srgb(from, to, share.to_f32() / 255.0) })
 }

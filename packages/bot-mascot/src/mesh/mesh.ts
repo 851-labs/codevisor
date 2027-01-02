@@ -10,6 +10,7 @@ export interface Layer {
   readonly triangles: number[]
 }
 const UNIT = 10
+const MOST_CORNERS = 256
 
 export class Mesh {
   private readonly corners: number[] = []
@@ -19,6 +20,7 @@ export class Mesh {
 
   layer(stops: readonly [number, number]): Layer[] {
     this.spread()
+    if (this.corners.length / 3 > MOST_CORNERS) throw new Error("too many corners in one layer")
     return this.triangles.length
       ? [{ stops, corners: this.corners, triangles: this.triangles }]
       : []
