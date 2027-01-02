@@ -38,18 +38,20 @@ const chatWithAnswered = async (message: Partial<PromptQueueItem>) => {
     services.db.createPromptQueueItem(chat, text, [], undefined, undefined, origin, source)
   )
   await post(`/v1/sessions/${chat}/queue/${sent.id}/send-now`, {})
-  const messages = async () => {
-    const { body } = await jsonRequest(server, `/v1/sessions/${chat}/transcript`)
-    const { items } = Schema.decodeUnknownSync(TranscriptPage)(body)
-    return items.filter(({ role }) => role === "user")
+  const itemsBefore = async (before?: string): Promise<TranscriptPage["items"]> => {
+    const query = before === undefined ? "" : `?before=${before}`
+    const { body } = await jsonRequest(server, `/v1/sessions/${chat}/transcript${query}`)
+    const { items, nextBefore } = Schema.decodeUnknownSync(TranscriptPage)(body)
+    if (nextBefore === undefined) return items
+    return [...(await itemsBefore(nextBefore)), ...items]
   }
+  const messages = async () => (await itemsBefore()).filter(({ role }) => role === "user")
   const isIdle = async () => {
-    const { body } = await jsonRequest(server, `/v1/sessions/${chat}/transcript`)
-    const { items } = Schema.decodeUnknownSync(TranscriptPage)(body)
-    return items.at(-1)?.role === "assistant" && items.at(-1)?.isGenerating === false
+    const last = (await itemsBefore()).at(-1)
+    return last?.role === "assistant" && !last.isGenerating
   }
   await waitFor(isIdle)
-  const queue = async () => (await jsonRequest(server, `/v1/sessions/${chat}/queue`)).body
+  const queue = () => run(services.db.listPromptQueue(chat))
   return { agents, chat, id: sent.id, isIdle, messages, post, queue }
 }
 

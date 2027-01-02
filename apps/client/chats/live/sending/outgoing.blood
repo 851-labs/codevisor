@@ -163,7 +163,7 @@ test "who sent a message is known from the first moment, also when it waits and 
 
 test "a message that is to be answered again is asked for by an id of its own, and goes once the agent has it" {
     let old = client.chats.Prompt { id: "event", text: "Build failed", source: .Event }
-    let all = [Outgoing { prompt: old.clone(), stage: .Unsent, action: .Some("again") }]
+    let all: Vec<Outgoing> = [Outgoing { prompt: old.clone(), stage: .Unsent, action: .Some("again") }]
     note_answer(mut all, "event", accepted(.Queued))
     let waits = queued("event")
     waits.origin = .Some(.System)
