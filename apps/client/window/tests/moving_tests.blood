@@ -104,6 +104,24 @@ test "chat links open in a browser tab and relative files open in the workspace 
     }
 }
 
+test "a link of the inspector opens beside the chat in front, and closing it goes back to the chat" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
+        d.send_msg(.Inspector(.Show(.Links)))
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        d.click("Color guide")
+        rest(mut d)
+        assert tabs(d) == ["Chart token spend per model", "Browser"]
+        press(mut d, .Close)
+        rest(mut d)
+        assert tabs(d) == ["Chart token spend per model"] && d.shows("Color guide")
+    }
+}
+
 test "back and forward cross modes and a fresh selection discards forward history" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Add skin tones to the picker")

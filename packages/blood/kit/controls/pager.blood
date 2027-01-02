@@ -1,0 +1,222 @@
+/// Pages that lie side by side, one for each tab of a `ScrollingTabs`. A click on a tab slides to its page, and two
+/// fingers on a trackpad drag the pages. `between` says where that is, so that the thumb of the tabs goes along.
+///
+/// ```blood
+/// s.tabs.draw(mut v, "Inspector", items, s.panel, w, p, s.pager.between(s.panel, v.now_ns)) { m => .Tabs(m) }
+/// s.pager.draw(mut v, "pages", keys, s.panel, size, { m => .Pages(m) }) { mut v, i => … }
+/// // in `on`:
+/// if s.pager.on(m, s.panel, cmds.now()) is .Some(i) { s.panel = i }
+/// // and wherever else another page is chosen:
+/// s.pager.go(from, to, cmds.now())
+/// ```
+namespace kit
+
+/// A page on its way, and what the fingers do. Only together do they say where the pages are.
+@derive(Copy) pub struct Pager { priv slide: Option<PageSlide> = .None, priv fingers: PagerFingers = .Away }
+pub fn Pager.new() -> Pager { Pager {} }
+
+/// The chosen page comes in: `way` goes from 0, where it is out of sight, to 1. With `side` 1 it comes from the right
+/// and with -1 from the left. `from` goes out on the other side. There is none beyond the first and the last page.
+@derive(Copy) priv struct PageSlide { from: Option<u64>, side: f32, way: ui.motion.Track }
+
+@derive(Copy) priv enum PagerFingers {
+    Away
+    /// They hold the pages: `pull` is how far they went towards the next page, in pages. `way` is how far they went in
+    /// all, in points, and until that is `ui.engine.LOCK_WAY` the gesture can still turn out to go up or down.
+    Hold { pull: f32, speed: f32, way: f32, at_ns: u64 }
+    /// They have let go, and the momentum that macOS adds would turn a second page.
+    Coast
+}
+
+@derive(Copy, Eq) pub enum PagerMsg {
+    /// Fingers went `by` pages further, which is `points`.
+    Pull { by: f32, points: f32, count: u64 }
+    /// It goes up or down after all, which is for what is in the page.
+    GiveUp
+    LetGo { count: u64 }
+    CoastOver
+}
+
+/// The thumb is between two tabs: `part` of the way from `from` to `to`.
+@derive(Copy, Eq) pub struct TabsBetween { pub from: u64, pub to: u64, pub part: f32 }
+
+/// The same spring as the thumb of the tabs.
+priv const PAGE_TURN: motion.Spring = motion.Spring { duration: 0.3, bounce: 0.0 }
+/// A page this near its end is there. It is a fraction of a pixel.
+priv const PAGE_NEAR: f32 = 0.0005
+/// The first part of the way is in the frame that answers the click.
+priv const PAGE_LEAD_NS: u64 = 8_333_333
+/// How much the first and the last page give way, as on an iPhone.
+priv const END_GIVE: f32 = 0.55
+/// Fingers that let go count as if they had gone on for this long.
+priv const FLICK_S: f32 = 0.2
+
+/// Slides from one page to another, with none of those between them. From a page that is still on its way it goes on.
+pub fn Pager.go(mut s: Pager, from: u64, to: u64, now: u64) {
+    if from == to { return }
+    s.fingers = .Away
+    let at = s.places(from, now)
+    if at.other is .Some(i) && i == to {
+        // Back to the one that goes out.
+        let side: f32 = if at.other_x < 0.0 { -1.0 } else { 1.0 }
+        s.turn(.Some(from), side, 1.0 - at.other_x.abs(), 0.0 - at.speed * side, now)
+        return
+    }
+    let (start, x) = if at.other is .Some(i) && at.other_x.abs() < at.x.abs() { (i, at.other_x) } else { (from, at.x) }
+    let side: f32 = if to > start { 1.0 } else { -1.0 }
+    s.turn(.Some(start), side, 0.0 - x * side, 0.0 - at.speed * side, now)
+}
+/// The same without what slides by itself, for Reduce Motion. Fingers still move the pages.
+@budget(max_heap_allocs: 0)
+pub fn Pager.settled(s: Pager, calm: bool) -> Pager { if calm { Pager { slide: .None, fingers: s.fingers } } else { s } }
+/// Shows the chosen page at once, as in another workspace.
+pub fn Pager.stop(mut s: Pager) { s = Pager {} }
+
+priv fn Pager.turn(mut s: Pager, from: Option<u64>, side: f32, part: f32, speed: f32, now: u64) {
+    let way = ui.motion.Track.rest(part)
+    way.start_from(
+        motion.Pose { x: part, v: speed }, 1.0, .Spring(PAGE_TURN), now.saturating_sub(PAGE_LEAD_NS), PAGE_NEAR
+    )
+    s.slide = .Some(PageSlide { from, side, way })
+}
+
+/// Where the chosen page is, in pages to the right of its place, and the one beside it. `speed` is that of both.
+@derive(Copy) priv struct PagePlaces { x: f32 = 0.0, other: Option<u64> = .None, other_x: f32 = 0.0, speed: f32 = 0.0 }
+@budget(max_heap_allocs: 0)
+priv fn Pager.places(s: Pager, chosen: u64, now: u64, count: u64 = std.u64.MAX) -> PagePlaces {
+    if s.fingers is .Hold { pull, speed, .. } {
+        let side: f32 = if pull < 0.0 { -1.0 } else { 1.0 }
+        let other = page_beside(chosen, side, count)
+        // Past the first and the last page it gives way less and less.
+        let x = if other is .None { 0.0 - side * (1.0 - 1.0 / (END_GIVE * pull.abs() + 1.0)) } else { 0.0 - pull }
+        return PagePlaces { x, other, other_x: x + side, speed: 0.0 - speed }
+    }
+    let .Some(slide) = s.slide else { return PagePlaces {} }
+    if !slide.way.is_active(now) { return PagePlaces {} }
+    let at = slide.way.sample(now)
+    let x = slide.side * (1.0 - at.x)
+    PagePlaces { x, other: slide.from, other_x: x - slide.side, speed: 0.0 - slide.side * at.v }
+}
+@budget(max_heap_allocs: 0)
+priv fn page_beside(chosen: u64, side: f32, count: u64) -> Option<u64> {
+    if side < 0.0 { return if chosen == 0 { .None } else { .Some(chosen - 1) } }
+    if chosen + 1 < count { .Some(chosen + 1) } else { .None }
+}
+
+/// The page beside the chosen one that the fingers pull into sight, which may have nothing to show yet.
+@budget(max_heap_allocs: 0)
+pub fn Pager.pulled(s: Pager, chosen: u64, count: u64) -> Option<u64> {
+    let .Hold { pull, .. } = s.fingers else { return .None }
+    page_beside(chosen, if pull < 0.0 { -1.0 } else { 1.0 }, count)
+}
+
+/// Where the thumb of the tabs is while a page is on its way. `.None` leaves it at the chosen tab.
+@budget(max_heap_allocs: 0)
+pub fn Pager.between(s: Pager, chosen: u64, count: u64, now: u64) -> Option<TabsBetween> {
+    let at = s.places(chosen, now, count)
+    let .Some(other) = at.other else { return .None }
+    if s.fingers is .Hold { .. } { return .Some(TabsBetween { from: chosen, to: other, part: ui.clamp01(at.x.abs()) }) }
+    .Some(TabsBetween { from: other, to: chosen, part: ui.clamp01(at.other_x.abs()) })
+}
+
+/// Answers which page the fingers turned to.
+pub fn Pager.on(mut s: Pager, m: PagerMsg, chosen: u64, now: u64) -> Option<u64> {
+    match m {
+        .Pull { by, points, count } => {
+            let (pull, speed, way, at_ns): (f32, f32, f32, u64) = match s.fingers {
+                .Hold { pull, speed, way, at_ns } => (pull, speed, way, at_ns)
+                // They take hold of a page that is still on its way.
+                .Away | .Coast => (0.0 - s.places(chosen, now, count).x, 0.0, 0.0, now)
+            }
+            let seconds = now.saturating_sub(at_ns).to_f32() / 1.0e9
+            if seconds > 0.0 { speed = if seconds > 0.1 { 0.0 } else { speed * 0.4 + by / seconds * 0.6 } }
+            s.fingers = .Hold {
+                pull: std.num.clamp(pull + by, -1.0, 1.0), speed, way: way + points.abs(), at_ns: now
+            }
+            s.slide = .None
+        }
+        .GiveUp => {
+            s.release(chosen, std.u64.MAX, now)
+            s.fingers = .Away
+        }
+        .LetGo { count } => return s.let_go(chosen, count, now)
+        .CoastOver => if s.fingers is .Coast { s.fingers = .Away }
+    }
+    .None
+}
+
+/// It lands by how fast and how far the fingers went, one page further at most.
+priv fn Pager.let_go(mut s: Pager, chosen: u64, count: u64, now: u64) -> Option<u64> {
+    let .Hold { pull, speed: held_speed, at_ns, .. } = s.fingers else { return .None }
+    // Fingers that rested before they let go have no speed.
+    let speed = if now.saturating_sub(at_ns) > ui.engine.STALE_NS { 0.0 } else { held_speed }
+    let side: f32 = if pull < 0.0 { -1.0 } else { 1.0 }
+    let turns = (pull + speed * FLICK_S) * side >= 0.5
+    if turns && page_beside(chosen, side, count) is .Some(next) {
+        s.turn(.Some(chosen), side, pull.abs(), speed * side, now)
+        s.fingers = .Coast
+        return .Some(next)
+    }
+    s.release(chosen, count, now)
+    .None
+}
+/// The chosen page goes back to its place.
+priv fn Pager.release(mut s: Pager, chosen: u64, count: u64, now: u64) {
+    if !(s.fingers is .Hold { .. }) { return }
+    let at = s.places(chosen, now, count)
+    let side: f32 = if at.x < 0.0 { -1.0 } else { 1.0 }
+    s.turn(at.other, side, 1.0 - at.x.abs(), 0.0 - at.speed * side, now)
+    s.fingers = .Coast
+}
+
+/// Draws the chosen page, and the one beside it while one is on its way. `keys` names them all, so that each is found
+/// again where it was scrolled to.
+pub fn Pager.draw<Msg>(
+    s: Pager, mut v: ui.View<Msg>, key: str, keys: [str], chosen: u64, size: ui.Size, send: PagerMsg -> Msg
+    page: (mut ui.View<Msg>, u64) -> ()
+) {
+    let n = keys.len()
+    if n == 0 { return }
+    let chosen = std.num.min(chosen, n - 1)
+    let at = s.places(chosen, v.now_ns, n)
+    let moves = at.x != 0.0 || at.other.is_some()
+    if moves && !(s.fingers is .Hold { .. }) { v.keep_moving() }
+    let clip = v.style(ui.Style { clip_children: moves })
+    // What is wider than its room and centered sticks out on both sides, where the pages beside the chosen one are.
+    v.col(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, style: clip }) { mut v =>
+        v.stack("row", ui.Box { w: .Fixed(size.w * 3.0), h: .Fixed(size.h) }) { mut v =>
+            place(mut v, keys[chosen], ui.Rect.new(size.w * (1.0 + at.x), 0.0, size.w, size.h)) { mut v =>
+                page(mut v, chosen)
+            }
+            if at.other is .Some(i) && i < n {
+                place(mut v, keys[i], ui.Rect.new(size.w * (1.0 + at.other_x), 0.0, size.w, size.h)) { mut v =>
+                    page(mut v, i)
+                }
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), { (move e) -> ui.Reply<Msg> => s.wheel(e, n, size.w, send) })
+    // Only the pointer gets here. The keyboard has the tabs.
+    v.skip_tab()
+    v.keep_focus()
+}
+
+priv fn Pager.wheel<Msg>(s: Pager, e: ui.InputEvent, count: u64, w: f32, send: PagerMsg -> Msg) -> ui.Reply<Msg> {
+    let .Wheel { dx, dy, phase, momentum, .. } = e.kind else { return .Pass }
+    if !(momentum is .None) {
+        if !(s.fingers is .Coast) { return .Pass }
+        return if momentum is .Ended | .Cancelled { .Send(send(.CoastOver)) } else { .Take }
+    }
+    if phase is .Ended | .Cancelled {
+        return if s.fingers is .Hold { .. } { .Send(send(.LetGo { count })) } else { .Pass }
+    }
+    // A mouse has no gestures, and its wheel scrolls what is in the page.
+    if !(phase is .Began | .Changed) { return .Pass }
+    let sideways = dx.abs() > dy.abs()
+    if s.fingers is .Hold { way, .. } {
+        if !sideways && dy != 0.0 && way < ui.engine.LOCK_WAY { return .Send(send(.GiveUp)) }
+        return if dx == 0.0 { .Take } else { .Send(send(.Pull { by: dx / w, points: dx, count })) }
+    }
+    if !sideways || e.is_swipe_locked { return .Pass }
+    .Send(send(.Pull { by: dx / w, points: dx, count }))
+}

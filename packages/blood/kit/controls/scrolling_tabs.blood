@@ -13,8 +13,13 @@ namespace kit
     priv size: Size = .Large
     /// The tab that was last brought into sight.
     priv revealed_tab: Option<u64> = .None
+    /// While the thumb of a small row is held.
+    priv held: Option<HeldRow> = .None
 }
-/// Small keeps the same height and uses subheadline titles with ten-point symbols.
+/// How far along the row was when the thumb was pressed, and when it last scrolled under the pointer.
+@derive(Copy, Eq) priv struct HeldRow { from_x: f32, at_ns: u64 }
+/// Small keeps the same height, uses subheadline titles with ten-point symbols, and chooses each tab as soon as
+/// it is pressed or the held thumb comes over it.
 pub fn ScrollingTabs.new() -> ScrollingTabs { ScrollingTabs {} }
 pub fn ScrollingTabs.sized(size: Size) -> ScrollingTabs { ScrollingTabs { size } }
 
@@ -29,6 +34,11 @@ pub fn ScrollingTabs.sized(size: Size) -> ScrollingTabs { ScrollingTabs { size }
     /// A chevron was pressed.
     ScrollTo(ui.Id)
     Page(ui.Id, f32, bool)
+    /// The thumb is held in a row that is `x` along, and is let go.
+    Held { x: f32 }
+    Released
+    /// The thumb is held near an end, so the row goes on from `x` by `speed` points a second.
+    ScrollOn { view: ui.Id, x: f32, speed: f32, now: u64 }
 }
 
 /// Answers which tab the person chose.
@@ -46,6 +56,16 @@ pub fn ScrollingTabs.on<Msg>(mut s: ScrollingTabs, m: ScrollingTabsMsg, mut cmds
         .AllVisible => s.revealed_tab = .None
         .ScrollTo(at) => cmds.scroll(at, .Reveal, true)
         .Page(view, x, animate) => cmds.scroll(view, .To { y: 0.0, x }, animate)
+        .Held { x } => s.held = .Some(HeldRow { from_x: x, at_ns: 0 })
+        .Released => s.held = .None
+        .ScrollOn { view, x, speed, now } => if s.held is .Some(held) {
+            let since = now.saturating_sub(held.at_ns)
+            s.held = .Some(HeldRow { at_ns: now, ..held })
+            // The first frame near the end only starts the clock.
+            if since <= LONGEST_STEP_NS {
+                cmds.scroll(view, .To { y: 0.0, x: x + speed * since.to_f32() / 1.0e9 }, false)
+            }
+        }
     }
     .None
 }
@@ -59,15 +79,18 @@ priv const OVERFLOW_FADE_WIDTH: f32 = 44.0
 priv const OVERFLOW_CHEVRON_WIDTH: f32 = 26.0
 priv const COMPACT_FADE: f32 = 40.0
 priv const COMPACT_BUTTON: f32 = 32.0
+/// Points a second with the thumb at the very end of the row, and the longest time between two frames of that.
+priv const HELD_SCROLL_SPEED: f32 = 480.0
+priv const LONGEST_STEP_NS: u64 = 100_000_000
 
 /// Draws them `w` wide at most and as tall as `TAB_ROW_HEIGHT`. What is `SPACE_M` before and after the row is its own
 /// too.
 /// `label` is what VoiceOver calls all of it, and its key.
 pub fn ScrollingTabs.draw<Msg: std.Clone>(
     s: ScrollingTabs, mut v: ui.View<Msg>, label: str, items: [Segment], selected: u64, w: f32, p: Palette,
-    send: ScrollingTabsMsg -> Msg
+    between: Option<TabsBetween>, send: ScrollingTabsMsg -> Msg
 ) {
-    let look = Tabs { is_borderless: true, size: s.size }
+    let look = Tabs { is_borderless: true, size: s.size, between, chooses_on_the_way: s.size is .Small }
     let p = p
     if s.size is .Small { p.metrics.type.body = p.size(.Subheadline) }
     let (rects, all) = tab_rects(mut v, items, look, p.metrics)
@@ -90,31 +113,21 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
     let view = kit.scroll.content_id(v.scope_id().child("scroll"))
     let line = view.child("line")
     let long = all + inset * 2.0
+    let hand = line.child("all").child("at").child("tabs")
+    let is_held = compact && v.is_held(hit_id(hand))
+    let scroll_x: f32 = 0.0
     let reveal_rects = [reveal_rect(rects, i, long, wide, inset, compact) for i in 0..rects.len()]
+    // Once fingers have pulled more than half of the page beside it into sight, its tab shows too.
+    let aim = if between is .Some(b) && b.to < rects.len() && b.part >= 0.5 { b.to } else { selected_index }
     match s.revealed_tab {
-        .Some(tab) => if tab != selected_index {
-            v.tell(send(.Revealed { tab: selected_index, animate, at: line.child("aim-$selected_index").child("at") }))
+        // A row that moved by itself would take the thumb out of the hand.
+        .Some(tab) => if tab != aim && !is_held {
+            v.tell(send(.Revealed { tab: aim, animate, at: line.child("aim-$aim").child("at") }))
         }
         .None => v.tell_first(send(
             .StartAt { tab: selected_index, view, x: reveal_offset(reveal_rects[selected_index], 0.0, wide, long) }
         ))
     }
-    let size = ui.Box { w: .Fixed(wide), h: .Fixed(high) }
-    kit.scroll.area(
-        mut v, "scroll", p, size, kit.scroll.ScrollAreaStyle { axes: .Horizontal, hides_scrollers: true }
-    ) { mut v =>
-        v.stack("line", ui.Box { w: .Fixed(long), h: .Fixed(high) }) { mut v =>
-            for i in 0..rects.len() {
-                // In another room the chosen one stays in sight.
-                let style = ui.Style { blocks_input: false, stays_in_sight: i == selected_index }
-                decoration(mut v, "aim-$i", reveal_rects[i], style) { mut _v => }
-            }
-            place(mut v, "all", ui.Rect.new(inset, HELD_GLASS_MARGIN, all, TAB_ROW_HEIGHT)) { mut v =>
-                tabs(mut v, "tabs", label, items, selected, look, p) { i => send(.Choose(i)) }
-            }
-        }
-    }
-    let scroll_x: f32 = 0.0
     if v.place_of(view) is .Some(a) && v.place_of(line) is .Some(b) {
         scroll_x = a.rect.x - b.rect.x
         // That was the last frame. This one may have another room.
@@ -122,6 +135,32 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
             scroll_x = reveal_offset(reveal_rects[selected_index], scroll_x, wide, long)
         }
     } else { scroll_x = reveal_offset(reveal_rects[selected_index], 0.0, wide, long) }
+    if is_held {
+        if s.held is .Some(held) { look.scrolled = scroll_x - held.from_x }
+        else { v.tell(send(.Held { x: scroll_x })) }
+        if v.place_of(view) is .Some(a) {
+            let (pointer, _) = v.pointer_now()
+            let speed = held_scroll_speed(pointer - a.rect.x, wide)
+            if speed < 0.0 && scroll_x > 0.5 || speed > 0.0 && scroll_x + wide < long - 0.5 {
+                v.tell(send(.ScrollOn { view, x: scroll_x, speed, now: v.now_ns }))
+            }
+        }
+    } else if s.held is .Some(_) { v.tell(send(.Released)) }
+    let size = ui.Box { w: .Fixed(wide), h: .Fixed(high) }
+    kit.scroll.area(
+        mut v, "scroll", p, size, kit.scroll.ScrollAreaStyle { axes: .Horizontal, hides_scrollers: true }
+    ) { mut v =>
+        v.stack("line", ui.Box { w: .Fixed(long), h: .Fixed(high) }) { mut v =>
+            for i in 0..rects.len() {
+                // In another room the chosen one stays in sight.
+                let style = ui.Style { blocks_input: false, stays_in_sight: i == aim }
+                decoration(mut v, "aim-$i", reveal_rects[i], style) { mut _v => }
+            }
+            place(mut v, "all", ui.Rect.new(inset, HELD_GLASS_MARGIN, all, TAB_ROW_HEIGHT)) { mut v =>
+                tabs(mut v, "tabs", label, items, selected, look, p) { i => send(.Choose(i)) }
+            }
+        }
+    }
     // The compact strip pages by its unobscured width. The regular row advances one tab.
     let fade: f32 = if compact { COMPACT_FADE } else { OVERFLOW_FADE_WIDTH }
     let step = std.num.max(1.0, wide - 2.0 * fade)
@@ -157,6 +196,14 @@ priv fn reveal_rect(rects: [ui.Rect], i: u64, long: f32, wide: f32, inset: f32, 
     // The title and glass must both clear the fade, even when only a few points are obscured.
     // Paging by arrow can still move a selected tab out of sight until the selection changes.
     ui.Rect.new(from, HELD_GLASS_MARGIN, to - from, TAB_ROW_HEIGHT)
+}
+
+/// How fast a row `wide` points wide goes on with the held thumb at `x`: back below 0, and nothing between the chevrons.
+@budget(max_heap_allocs: 0)
+priv fn held_scroll_speed(x: f32, wide: f32) -> f32 {
+    let before = ui.clamp01((COMPACT_FADE - x) / COMPACT_FADE)
+    let after = ui.clamp01((x - wide + COMPACT_FADE) / COMPACT_FADE)
+    (after - before) * HELD_SCROLL_SPEED
 }
 
 /// How far along the row stands for `rect` to show, no farther from `x` than that takes.

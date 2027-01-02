@@ -94,6 +94,11 @@ fn State.browser_link(mut s: State, opener: str, address: str, background: bool)
     true
 }
 
+/// For a link from beside the page: in a tab after the one in front.
+pub fn State.open_web(mut s: State, address: str) {
+    let _ = s.browser_link(s.tabs[s.selected].id.text.clone(), address, false)
+}
+
 fn State.insert_browser(mut s: State, source: u64, address: str, background: bool, move part: client.browser.State) {
     let at = source + 1
     s.opened += 1

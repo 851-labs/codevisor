@@ -100,11 +100,11 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
     needs { client.inspections.Inspections, client.local_time.LocalTime } {
     let out: Vec<Msg> = []
     let r = s.readings
-    r.gallery.ask(s.section, space, mut out)
-    if s.section is .Info && r.activity.detail is .Automation(_, _) && r.clock is .Wanted(_) {
+    for section in [Section.Media, .Links] { if s.on_screen(section) { r.gallery.ask(section, space, mut out) } }
+    if s.on_screen(.Info) && r.activity.detail is .Automation(_, _) && r.clock is .Wanted(_) {
         out.push(.Wall(client.local_time.LocalTime.clock()))
     }
-    if s.section is .Harness && s.focus is .Chat(chat) | .Awaiting(chat, _) {
+    if s.on_screen(.Harness) && s.focus is .Chat(chat) | .Awaiting(chat, _) {
         if r.clock is .Wanted(_) { out.push(.Wall(client.local_time.LocalTime.clock())) }
         if r.limits is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Limits(chat.text.clone()))
@@ -115,7 +115,7 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
             out.push(.Started(.Context, id))
         }
     }
-    if s.section is .Info {
+    if s.on_screen(.Info) {
         r.activity.ask(space, s.focus, mut out)
         if r.git is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Git(space.id.text.clone()))
@@ -126,10 +126,10 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
             out.push(.Started(.Size, id))
         }
     }
-    if s.section is .Machine && r.latency is .Needed | .Due(_) {
+    if s.on_screen(.Machine) && r.latency is .Needed | .Due(_) {
         out.push(.Started(.Health, client.inspections.Inspections.ask(space.machine, .Health)))
     }
-    if s.section is .Machine && r.stats is .Needed | .Due(_) {
+    if s.on_screen(.Machine) && r.stats is .Needed | .Due(_) {
         out.push(.Started(.Stats, client.inspections.Inspections.ask(space.machine, .Stats)))
     }
     out
