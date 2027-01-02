@@ -127,7 +127,7 @@ An app can go on without a window, in the Dock or in the menu bar. The tree says
 
 `film` records what these actions do as an MP4 with 60 frames a second, and writes `toggle.png` beside it: up to twelve of its frames side by side, for whoever can't watch a film. It prints the time of each. `--more 2` goes on for two seconds after the last action, for what comes from a server or never rests. While it films, the app's clocks move by one frame of the film at a time, so the film is smooth and has every frame, however busy the Mac is. It says nothing about speed: that is what `./b speed` is for. A film takes a minute at most. The Mac uses its own encoder and Windows uses Media Foundation.
 
-What it can't show: the title bar, the shortcuts of the menu bar that macOS handles itself, input methods, and VoiceOver. The clipboard is the app's own and starts empty.
+What it can't show: the title bar, the shortcuts of the menu bar that macOS handles itself, the list of an input method, and VoiceOver. `compose` and `commit` mark and confirm text as an input method does, on a Mac and Linux. The clipboard is the app's own and starts empty.
 
 ## With a real server
 

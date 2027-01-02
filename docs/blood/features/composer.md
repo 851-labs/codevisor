@@ -82,9 +82,29 @@ They stand in a row over the words, as in the Swift app: pictures, videos and PD
 
 Photos and films can be dropped straight from the Photos app, and keep their names and formats. A file goes up as soon as it is there, with a ring that fills. Taking it out stops that, and the next file starts at once. When one fails, a line under the row says why, which the Swift app only does in a tip, and a press on the file tries again. A video shows its first picture, which this computer makes, or else the machine as soon as it has the file. A PDF shows its first page once the machine has it.
 
+## Input methods with a real keyboard
+
+Windows and Linux had theirs: [WINDOWS.md](../../../packages/blood/docs/WINDOWS.md) and [linux-day.md](linux-day.md). On a Mac it takes a person, because a program can't press keys for an input method without changing the keyboard of whoever sits there. Without one, `./b drive do "compose に[ほん]" "commit 日本"` goes through the same door of the window.
+
+Add Japanese – Romaji, Pinyin – Simplified, 2-Set Korean and ABC – Extended in System Settings → Keyboard → Input Sources. Start `./b server --fake-agent` and the client with it, so no account is used.
+
+| Try                                                                                                  | What to check                                                                                                           |
+| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Japanese: type `kyouhaiitenkidesu`, press Space, then → and Space again, Return, Return              | The part that Space changes is highlighted, and the list is under it. The first Return only confirms, the second sends. |
+| Type `nihon` while the agent works, and press Escape until nothing is underlined. Press it once more | Only the last Escape stops the agent.                                                                                   |
+| Type `nihon`, then click into earlier words. Again, then click another chat and come back            | What was underlined stays in the message as text, once.                                                                 |
+| Type `nihon`, then choose ABC in the input menu of the menu bar                                      | The same. macOS ends the composition by itself here.                                                                    |
+| Pinyin: write a sentence, select a word in it, type `zhongguo` and press 1. Then ⌘Z                  | 中国 replaces the word. One ⌘Z brings the word back, selected.                                                          |
+| ABC – Extended: ⌥E, E. Then ⌥E, Escape. Then ⌥E, Return                                              | One é. Escape and Return send nothing and stop nothing while the accent waits.                                          |
+| Korean: type `gksrmf`, then Return at once                                                           | 한글 is confirmed and sent once, with nothing lost or doubled.                                                          |
+| Write `/` and go on in Japanese. Then ⌘Return in the middle of a word                                | The list of commands stays closed while something is underlined, and nothing is queued half-written.                    |
+| Each of the first three in Search, in Find and in New Post                                           | The same there.                                                                                                         |
+
+Write down the version of macOS, the input method and the first step that goes wrong.
+
 ## Left
 
-- [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
+- [ ] (S) Go through the steps below with a real keyboard on a Mac.
 - [ ] (S) Check attachments, a remote chat and a side chat after updating the signed Mac app. Text in a chat and in a new chat came across, and back.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
