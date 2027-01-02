@@ -591,18 +591,26 @@ static void test_tray(uint64_t host) {
     dbus_connection_unref(tray);
 }
 
-// A second copy of the app is another process, which comes back here as `main COPY FILE WAIT_MS`.
+// A second copy of the app is another process, which comes back here as `main COPY FILE WAIT_MS LINK`.
 extern char **environ;
-static pid_t start_copy(const char *file, const char *wait_ms) {
+static pid_t start_copy(const char *file, const char *wait_ms, const char *link) {
     char self[4096] = { 0 };
     assert(readlink("/proc/self/exe", self, sizeof self - 1u) > 0);
     pid_t copy;
     assert(setenv("XDG_ACTIVATION_TOKEN", "token-of-the-start", 1) == 0);
-    assert(posix_spawn(&copy, self, NULL, NULL, (char *[]){ self, "COPY", (char *)file, (char *)wait_ms, NULL }, environ) == 0);
+    assert(posix_spawn(&copy, self, NULL, NULL, (char *[]){ self, "COPY", (char *)file, (char *)wait_ms, (char *)link, NULL }, environ) == 0);
     assert(unsetenv("XDG_ACTIVATION_TOKEN") == 0);
     return copy;
 }
-static uint64_t claim(const char *file, uint64_t wait_ms) { return blood_ui_app_claim((const uint8_t *)file, strlen(file), wait_ms); }
+static uint64_t claim_with(const char *file, const char *link, uint64_t wait_ms) {
+    return blood_ui_app_claim((const uint8_t *)file, strlen(file), (const uint8_t *)link, strlen(link), wait_ms);
+}
+static uint64_t claim(const char *file, uint64_t wait_ms) { return claim_with(file, "", wait_ms); }
+static bool has_link(const char *link) {
+    char out[64] = { 0 };
+    const uint64_t size = blood_ui_app_take_link(NULL, 0u);
+    return size == strlen(link) && (!size || (blood_ui_app_take_link((uint8_t *)out, sizeof out) == size && !strcmp(out, link)));
+}
 static uint64_t claim_of(pid_t copy) {
     int how;
     assert(waitpid(copy, &how, 0) == copy && WIFEXITED(how));
@@ -622,36 +630,47 @@ static void test_copies(uint64_t host) {
     assert(!claim("", 0u) && !claim("/nowhere/app.lock", 0u) && !symlink(another, link) && !claim(link, 0u));
     assert(claim(file, 0u) == UI_CLAIM_ALONE);
     raised[0] = 0;
-    pid_t copy = start_copy(file, "10000");
+    pid_t copy = start_copy(file, "10000", "");
     bus_wait(bus_session(), was_raised, blood_ui_probe_clock() + WAIT_NS);
     bus_read();
     assert(!strcmp(raised, "token-of-the-start") && claim_of(copy) == UI_CLAIM_TAKEN);
     const HostEvent asked = last_of(app, UI_EV_REOPEN);
-    assert(asked.kind && asked.a == 1);
+    assert(asked.kind && asked.a == 1 && has_link(""));
+    // The desktop starts another one for a link, and that one gives it on.
+    const char *const opened[] = { "codevisor://first", "codevisor://second?of=two" };
+    for (uint32_t i = 0; i < 2u; i++) {
+        raised[0] = 0;
+        copy = start_copy(file, "10000", opened[i]);
+        bus_wait(bus_session(), was_raised, blood_ui_probe_clock() + WAIT_NS);
+        bus_read();
+        assert(!strcmp(raised, "token-of-the-start") && claim_of(copy) == UI_CLAIM_TAKEN && last_of(app, UI_EV_REOPEN).a == 1);
+    }
+    assert(has_link(opened[0]) && has_link(opened[1]) && has_link(""));
     // Without a window to bring forward it is the app that hears it, also while it waits by itself.
     {
         BORROW(w, host);
         w->shown = WINDOW_HIDDEN;
     }
-    copy = start_copy(file, "10000");
+    copy = start_copy(file, "10000", "");
     HostEvent alone = { 0 };
     const uint64_t started = blood_ui_probe_clock();
     while (alone.kind != UI_EV_REOPEN && blood_ui_probe_clock() < started + WAIT_NS) (void)blood_ui_poll(app, 500u, &alone, 1u);
     assert(alone.kind == UI_EV_REOPEN && alone.a == 0 && claim_of(copy) == UI_CLAIM_TAKEN);
     // Now this one hangs.
-    copy = start_copy(file, "200");
+    copy = start_copy(file, "200", "");
     assert(claim_of(copy) == UI_CLAIM_TAKEN);
     (void)blood_ui_close(app);
     // And then it ends, without its lock and its line to the bus. The other copy goes on in its place.
-    copy = start_copy(file, "10000");
+    copy = start_copy(file, "10000", "");
     (void)usleep(300000u);
-    assert(claim(another, 0u) == UI_CLAIM_ALONE);
+    // The first copy of all can come from a link too.
+    assert(claim_with(another, opened[0], 0u) == UI_CLAIM_ALONE && has_link(opened[0]) && has_link(""));
     dbus_connection_close(bus_session());
     assert(claim_of(copy) == UI_CLAIM_ALONE);
 }
 
 int main(int count, char **words) {
-    if (count == 4) return (int)claim(words[2], strtoull(words[3], NULL, 10));
+    if (count == 5) return (int)claim_with(words[2], words[4], strtoull(words[3], NULL, 10));
     pthread_t thread;
     (void)dbus_threads_init_default();
     assert(pthread_create(&thread, NULL, other_side, NULL) == 0);

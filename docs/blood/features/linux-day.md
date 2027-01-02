@@ -19,6 +19,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Links, folders and saved files open in the apps of the system, which come to the front, also when the browser was open already. On small desktops such as sway, where a link's program is the browser itself, a second link opens too.
 - [x] Web pages in a pane, on Wayland and X11, at 100, 150 and 200 %: links, new tabs, pop-ups, forms, menus, the questions of a page, downloads, files for a page, full screen, copy and paste with other programs, and Chinese with an input method. The app's shortcuts work in a page, and Tab goes into it and out again. The package brings Chromium with its sandbox. Pages that can be dark are so while the app is. `browser.md` says how it works.
 - [x] Who signs in on a web page stays signed in after a restart of the app, a logout and a crash, separately for each machine. Settings → Delete app data removes it too. Only the installed app keeps anything, and a trial begins empty each time.
+- [x] Sign in to the Codevisor account in the browser of the system, which opens the app again with the answer. The sign-in stays after a restart, in files that only this person can read, and signing out takes it away. Tried with a made-up cloud.
 - [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
 - [x] A window that was on a larger screen before, and a first one, fit a small screen with their top in sight.
 - [x] Window buttons on the left or the right, as GNOME's setting says.

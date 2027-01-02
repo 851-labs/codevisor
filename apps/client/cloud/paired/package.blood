@@ -4,7 +4,7 @@ Package {
     caps: [.Fs, .Clock, .Random, .Scheduler]
     deps: [
         Dep { name: "api" }, Dep { name: "https", allow_ffi: true }
-        Dep { name: "client.cloud.vault", caps: [.Random], allow_ffi: true }
+        Dep { name: "client.cloud.vault", caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "client.storage", caps: [.Fs, .Clock], allow_ffi: true }
         Dep { name: "sqlite", allow_ffi: true }
     ]

@@ -188,7 +188,15 @@ static bool call_other(const WCHAR *link, DWORD length) {
     AllowSetForegroundWindow(process);
     return SendMessageTimeoutW(other, WM_COPYDATA, 0, (LPARAM)&ask, SMTO_ABORTIFHUNG, LONGEST_ANSWER_MS, &shows) && shows;
 }
-uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, uint64_t wait_ms) {
+// Nothing opens a link with the app here yet.
+uint64_t blood_ui_app_take_link(uint8_t *out, uint64_t capacity) {
+    (void)out;
+    (void)capacity;
+    return 0;
+}
+uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, const uint8_t *opened, uint64_t opened_len, uint64_t wait_ms) {
+    (void)opened;
+    (void)opened_len;
     WCHAR file[2048], link[ARRAYSIZE(app_link)];
     const int n = path && len && len < ARRAYSIZE(file) && !memchr(path, 0, len)
         ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)len, file, ARRAYSIZE(file) - 1) : 0;

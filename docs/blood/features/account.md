@@ -22,7 +22,7 @@
 
 ## Persistence and service
 
-Mac credentials use Keychain-backed storage. Account roster, identity and session validity refresh from cloud. Discard challenge and form state after completion. Use `/api/auth/get-session`, `/list-accounts`, `/apple/native/start` and `/complete`, `/one-time-token/{generate,verify}`, `/device` and `/delete-user` under `/api/auth`. Email suffixes `sign-in/email`, `sign-up/email`, `email-otp/{verify-email,send-verification-otp,request-password-reset,reset-password}`. Agents use `/api/connected-agents`. Observe URL callbacks, sign-in result and roster changes.
+Mac credentials use Keychain-backed storage. On Linux they are files that only this person can read, in `~/.codevisor/data/client/account` (`cloud/vault/files.blood`): not every desktop has a keyring, and one can ask for a password with each start. Account roster, identity and session validity refresh from cloud. Discard challenge and form state after completion. Use `/api/auth/get-session`, `/list-accounts`, `/apple/native/start` and `/complete`, `/one-time-token/{generate,verify}`, `/device` and `/delete-user` under `/api/auth`. Email suffixes `sign-in/email`, `sign-up/email`, `email-otp/{verify-email,send-verification-otp,request-password-reset,reset-password}`. Agents use `/api/connected-agents`. Observe URL callbacks, sign-in result and roster changes.
 
 **Reconsider** A provider sign-in can either link or switch identity. Name the intended account before redirecting.
 

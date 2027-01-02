@@ -79,16 +79,6 @@ pub fn show_app(session: str) needs { Native } {
     let _ = Native.call(119, 0, std.bytes.of_str(session), mut empty)
 }
 
-/// Only the application loop on the main thread drains these.
-pub fn opened_url() -> Option<str> needs { Native } {
-    let bytes: Vec<u8> = []
-    let size = Native.call(8, 0, [], mut bytes)
-    if size == 0 || size > 8192 { return .None }
-    bytes.resize_u8(size, 0)
-    if Native.call(8, 0, [], mut bytes) != size { return .None }
-    (try std.bytes.to_str(bytes)).ok()
-}
-
 /// Every form of what was copied, as Macs hand it to each other. Empty without the library, for an empty clipboard and
 /// for more than 32 MB. `is_automatic` leaves out what is marked as private. Only on the main thread.
 pub fn clipboard(is_automatic: bool) -> Vec<u8> needs { Native } {

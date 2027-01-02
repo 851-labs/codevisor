@@ -42,6 +42,11 @@ if [ -z "$key" ] || ! grep -qF "\"updateKey\":\"$key\"" /usr/lib/codevisor/app/B
     echo "try-package: BUILD.json doesn't have the key of the update feed" >&2
     exit 1
 fi
+# Signing in to the account ends with a link that the browser opens with the app.
+if ! grep -q '^x-scheme-handler/codevisor=.*dev.codevisor.Codevisor.desktop' /usr/share/applications/mimeinfo.cache; then
+    echo "try-package: nothing opens codevisor:// links" >&2
+    exit 1
+fi
 # Scripts and programs without libraries have none to miss.
 find /usr/lib/codevisor -type f \( -perm -100 -o -name '*.so' -o -name '*.node' \) | while read -r binary; do
     if ldd "$binary" 2>/dev/null | grep "not found"; then echo "try-package: $binary misses that" >&2; exit 1; fi

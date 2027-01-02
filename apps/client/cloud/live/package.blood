@@ -19,7 +19,7 @@ Package {
         Dep { name: "https", allow_ffi: true }
         Dep { name: "client.cloud" }
         Dep { name: "client.machines" }
-        Dep { name: "client.cloud.vault", caps: [.Random], allow_ffi: true }
+        Dep { name: "client.cloud.vault", caps: [.Fs, .Random], allow_ffi: true }
         Dep { name: "client.workspaces" }
     ]
 }
