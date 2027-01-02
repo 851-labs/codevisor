@@ -3,7 +3,7 @@ import { setTimeout } from "node:timers/promises"
 import { DaytonaError as V0Error } from "@daytona/sdk/v0"
 import { DaytonaError as V2Error } from "@daytona/sdk/v2"
 
-import { noV2Access } from "./daytona-access.js"
+import { cannotDelete, noV2Access } from "./daytona-access.js"
 import { v0Limits, v2Limits } from "./daytona-limits.js"
 import { daytonaLinux, isMissingImage, type DaytonaLinux, type Sleep } from "./daytona-linux.js"
 import { daytonaMac } from "./daytona-mac.js"
@@ -62,9 +62,10 @@ export const daytonaCloudClient = (
     access: async () => (await v2.key()).access,
     snapshotSize: (name) => v0.snapshotSize(name).catch(() => undefined),
     verify: async () => {
-      const { access, organization } = await v2.key()
+      const { access, deletes, organization } = await v2.key()
       if (access === "none" && !(await unlessRefused(v0.list(ownerFilter("codevisor-verify")))))
         throw new Error(noV2Access)
+      if (access !== "none" && !deletes) throw new Error(cannotDelete)
       return (await v0.email().catch(() => undefined)) ?? organization?.name
     },
     sandboxLimits: () => cloudLimits(credentials, v2)

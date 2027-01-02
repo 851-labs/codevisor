@@ -187,7 +187,12 @@ const followWork = async (deps: ManagerDeps, reach: SandboxReach, sandbox: Store
   if (sandbox.runner) return { sandbox, archived: false }
   try {
     const followed = await followAgent(deps, reach, sandbox)
-    return { sandbox: followed, archived: await linkedWorkArchived(reach, followed) }
+    const archived = await linkedWorkArchived(reach, followed)
+    if (archived || followed.undeletedFor !== "workspace") return { sandbox: followed, archived }
+
+    const { undeletedFor: _wanted, backupError: _backup, error: _error, ...restored } = followed
+    await deps.records.put(restored)
+    return { sandbox: restored, archived }
   } catch (cause) {
     await deps.log(sandbox.id, [`Checking whether it was archived failed: ${messageOf(cause)}`])
     return { sandbox, archived: false }

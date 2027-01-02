@@ -16,6 +16,8 @@ import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 import { linkedWorkArchived, workIsArchived } from "./workspace-archive.js"
 import { workspaceFor } from "./workspace-recovery.js"
 
+class WorkspaceRestored extends Error {}
+
 export const SANDBOX_ARCHIVE_PATH = "/v1/sandbox-archive"
 
 export interface ArchiveRecipient {
@@ -85,8 +87,8 @@ export const destroySandbox = async (
       if (sandbox.workspaceId)
         await deps.services.store.workspaces.attachChats(deps.userId, sandbox.workspaceId, deviceId)
       await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: isoNow(deps) })
-      await destroySaved(deps, sandbox, false)
     })
+    await reportingUndeleted(deps, sandbox, "explicit", () => destroySaved(deps, sandbox, false))
     await finishDestroy(deps, sandbox, {
       hasSavedChats: !!sandbox.workspaceId,
       hasSavedWork: false
@@ -115,13 +117,45 @@ export const destroySandbox = async (
     () => saveFirst(deps, sandbox, destroyingSince),
     "Archiving failed. The sandbox is still available."
   )
-  await failingWith(deps, saved.sandbox, "its chats are saved, but destroying it failed", () =>
+  await reportingUndeleted(deps, saved.sandbox, reason, () =>
     destroySaved(deps, saved.sandbox, destroyingForArchive)
   )
   await finishDestroy(deps, saved.sandbox, {
     hasSavedChats: field(saved.answer, "chats") !== 0,
     hasSavedWork: field(saved.answer, "work") === true
   })
+}
+
+const undeletedAdvice = {
+  workspace:
+    "Archived, but the sandbox couldn’t be deleted, so it can still cost money. Codevisor keeps trying.",
+  explicit: "The sandbox couldn’t be deleted, so it can still cost money. Delete it again."
+}
+
+const reportingUndeleted = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox,
+  wantedFor: "workspace" | "explicit",
+  destroy: () => Promise<void>
+): Promise<void> => {
+  try {
+    await destroy()
+  } catch (cause) {
+    const reason = `${sandbox.name}: its chats are saved, but destroying it failed: ${messageOf(cause)}`
+    await deps.log(sandbox.id, [reason])
+    const stillWanted = cause instanceof WorkspaceRestored
+    await deps.records.put({
+      ...sandbox,
+      error: reason,
+      ...(stillWanted
+        ? {}
+        : {
+            undeletedFor: wantedFor,
+            backupError: `${undeletedAdvice[wantedFor]} ${messageOf(cause)}`
+          })
+    })
+    throw new SandboxFailure(409, reason)
+  }
 }
 
 const failingWith = async <A>(
@@ -252,7 +286,7 @@ const destroySaved = async (
     destroyingForArchive &&
     !(await linkedWorkArchived(sandboxReach(provider, running), running))
   ) {
-    throw new Error("It is no longer archived")
+    throw new WorkspaceRestored("It is no longer archived")
   }
   await destroyMachines(deps, provider, running)
 }
@@ -282,6 +316,7 @@ const finishDestroy = async (
     checkpointAt: _saved,
     move: _move,
     backupError: _backup,
+    undeletedFor: _undeleted,
     replacingDevice,
     restoreFrom: _origin,
     ...rest

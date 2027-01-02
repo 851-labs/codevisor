@@ -39,7 +39,8 @@ export interface DaytonaResources {
 export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
   id: "daytona",
   displayName: "Daytona",
-  setupInstructions: "Create a project API key with Sandboxes and Images access.",
+  setupInstructions:
+    "Create a project API key that can write and delete Sandboxes and write Images.",
   sandboxNoun: "Daytona sandbox",
   platform: "linux",
   tested: true,
@@ -47,7 +48,7 @@ export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
     secretField("apiKey", "API key", {
       required: true,
       placeholder: "Paste API key",
-      help: "Linux needs write access to Sandboxes and Images. Add read access to Limits for larger sizes. Windows also needs the key allowed on Daytona v0."
+      help: "Linux needs write and delete access to Sandboxes and write access to Images. Add read access to Limits for larger sizes. Windows also needs the key allowed on Daytona v0."
     }),
     urlField("apiUrl", "API URL", {
       section: "advanced",

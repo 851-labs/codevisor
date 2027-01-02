@@ -286,7 +286,8 @@ Linux sandboxes and Macs run on Daytona v2, Windows and self-hosted Daytona on
 v0. The sandbox's ID tells the two apart. A v2 sandbox may only run for a limited
 time, 24 hours on Daytona's Starter plan. Codevisor creates it as persistent, so
 that it stops at the limit and keeps its disk, and renews the limit while it
-works. The API key needs write access to Sandboxes and Images.
+works. The API key needs write and delete access to Sandboxes and write access to Images.
+A key that can’t delete is refused, because archived sandboxes would keep costing money.
 
 Codevisor moves Linux sandboxes from v0 to v2 while they are paused, or first
 when someone wakes one. A sandbox that never pauses moves after 30 idle minutes.
