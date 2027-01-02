@@ -121,8 +121,10 @@ static void check_sizes(UiMetal *m) {
     // The last two were in sight.
     CHECK(g_painted == 3, "%d", g_painted);
     CHECK(width_shown(m, 79u, 119u, 7u, "solid:slow") == 119u);
-    // One that was given up is painted once a frame shows it again.
+    // One that was given up is painted once a frame shows it again. The painter rests until the old one was looked at.
+    dispatch_suspend(m->pictures->queue);
     CHECK(width_shown(m, 65u, 105u, 7u, "solid:slow") == 119u);
+    dispatch_resume(m->pictures->queue);
     dispatch_sync(m->pictures->queue, ^{});
     CHECK(width_shown(m, 65u, 105u, 7u, "solid:slow") == 105u);
 
