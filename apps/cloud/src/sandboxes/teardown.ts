@@ -98,6 +98,10 @@ export const destroySandbox = async (
     await finishLost(deps, sandbox)
     return
   }
+  if (sandbox.discardsChats) {
+    await discardSandbox(deps, sandbox)
+    return
+  }
   if ((await recipientsFor(deps, sandbox)).length === 0) {
     if (reason === "workspace") {
       await stopSandbox(deps, { ...sandbox, archiveMigration: { state: "pending", retryAt: 0 } })
@@ -138,15 +142,32 @@ export const destroySandbox = async (
   await finishDestroy(deps, saved.sandbox, kept)
 }
 
+const discardSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
+  await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: isoNow(deps) })
+  await reportingUndeleted(
+    deps,
+    sandbox,
+    () => destroySaved(deps, sandbox, false),
+    "destroying it failed"
+  )
+  await forgetDiscarded(deps, sandbox)
+}
+
+const forgetDiscarded = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
+  await finishDestroy(deps, sandbox, { hasSavedChats: false, hasSavedWork: false })
+  await forgetArchived(deps, sandbox)
+}
+
 const reportingUndeleted = async (
   deps: ManagerDeps,
   sandbox: StoredSandbox,
-  destroy: () => Promise<void>
+  destroy: () => Promise<void>,
+  failure = "its chats are saved, but destroying it failed"
 ): Promise<void> => {
   try {
     await destroy()
   } catch (cause) {
-    const reason = `${sandbox.name}: its chats are saved, but destroying it failed: ${messageOf(cause)}`
+    const reason = `${sandbox.name}: ${failure}: ${messageOf(cause)}`
     await deps.log(sandbox.id, [reason])
     await deps.records.put({
       ...sandbox,
@@ -346,7 +367,8 @@ export const recoverForCleanup = async (
   return undefined
 }
 
-export const finishLost = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+export const finishLost = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
+  if (sandbox.discardsChats) return forgetDiscarded(deps, sandbox)
   const kept = (await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined
   await finishDestroy(deps, sandbox, { hasSavedChats: kept, hasSavedWork: kept })
 }

@@ -19,7 +19,7 @@ impl client.calls.Question<client.providers.Event> for Question {
             .RemoveAccount(_, id) =>
                 api.delete_sandbox_account(id, api.DeleteSandboxAccountQuery { cascade: .Some("true") })
             .RemoveProfile(_, id) => api.delete_sandbox_profile(id)
-            .Release(_, id) => api.delete_sandbox(id)
+            .Release(_, id) => api.delete_sandbox(id, api.DeleteSandboxQuery {})
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.providers.Event {
