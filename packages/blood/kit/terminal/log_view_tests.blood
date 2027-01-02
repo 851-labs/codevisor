@@ -4,7 +4,7 @@ namespace kit.terminal
 priv const W: f32 = 400.0
 priv const H: f32 = 200.0
 
-priv struct Page { view: LogState = LogState.new(), opened: str = "", asked: str = "" }
+struct Page { view: LogState = LogState.new(), opened: str = "", asked: str = "" }
 impl ui.App<LogMsg> for Page {
     fn draw(a: Page, mut v: ui.View<LogMsg>) {
         v.stack("root", ui.Box { w: .Fixed(W), h: .Fixed(H) }) { mut v =>
@@ -17,7 +17,7 @@ impl ui.App<LogMsg> for Page {
     }
 }
 
-priv fn desk_with(bytes: [u8]) -> kit.testing.TestWindow<Page, LogMsg> {
+fn desk_with(bytes: [u8]) -> kit.testing.TestWindow<Page, LogMsg> {
     let d = kit.testing.TestWindow.open(W, H, Page {})
     feed(mut d, bytes)
     move d

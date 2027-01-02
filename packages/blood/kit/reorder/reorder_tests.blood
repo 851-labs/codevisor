@@ -85,7 +85,7 @@ priv fn test_list(s: TestPage, mut v: ui.View<TestMsg>, n: u64, items: [str]) {
         s.carry.on_drop(mut v, .Into { list: n, to })
     }
 }
-priv fn page() -> kit.testing.TestWindow<TestPage, TestMsg> {
+fn page() -> kit.testing.TestWindow<TestPage, TestMsg> {
     kit.testing.TestWindow.open(400.0, 300.0, TestPage { lists: (["a", "b", "c"], ["d"]) })
 }
 priv fn drag(mut d: kit.testing.TestWindow<TestPage, TestMsg>, from: (f32, f32), to: (f32, f32)) {
