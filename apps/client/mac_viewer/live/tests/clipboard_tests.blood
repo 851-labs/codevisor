@@ -197,3 +197,50 @@ test "a copy made while another goes over follows it, and only the newest" {
     m.control(.ViewOnly, 3)
     assert m.next_copy is .None
 }
+
+test "only the person who asked for a copy hears how it ended" {
+    for purpose in [client.desktops.Purpose.Asked, .Shared] {
+        let c = Clipboard.Idle
+        assert c.begin("abc", words("example"), 0, .Plain, purpose) is .Send(_)
+        let .Cancel(_, late) = c.check(10000) else { return assert false }
+        assert late.is_some() == (purpose is .Asked)
+        assert c.begin("abc", words("example"), 20000, .Plain, purpose) is .Send(_)
+        let .Cancel(_, broken) = c.receive(ack(7), 20001) else { return assert false }
+        assert broken.is_some() == (purpose is .Asked)
+        assert c.begin("abc", words("example"), 30000, .Plain, purpose) is .Send(_)
+        let ended = c.receive(r#"{"version":1,"message":{"cancel":{"id":"abc"}}}"#, 30001)
+        if purpose is .Asked { assert ended is .Notice("Clipboard transfer was canceled.") }
+        else { assert ended is .Ignore }
+        assert c is .Idle
+    }
+}
+
+test "an offer that is too large for a shared clipboard says nothing" {
+    let c = Clipboard.Idle
+    let offer = r#"{"version":1,"message":{"begin":{"id":"FA34A445-26AB-4B10-8782-FD401E1C5FFB","bytes":65537}}}"#
+    assert c.receive(offer, 0, .Listening) is .Cancel(_, .None) && c is .Idle
+}
+
+test "losing control says that the clipboard didn't get across, and only to who asked for it" {
+    for purpose in [client.desktops.Purpose.Asked, .Shared] {
+        let m = Media {
+            channel: .None, heart: .Resting(8000), answered: 0, first_frame: 0
+            connection: .Live { since_ms: 0, control: .Granted, tries: 0 }
+            lease: .Granted(Input { lease: "scratch", heartbeat: 1000 })
+        }
+        assert m.clipboard.begin("abc", words("example"), 0, .Plain, purpose) is .Send(_)
+        m.verdict(r#"{"version":1,"message":{"revoked":{"lease":"scratch","reason":"expired"}}}"#, 1)
+        assert m.events.any({ e => e is .Desktop(.Notice(_)) }) == (purpose is .Asked)
+    }
+}
+
+test "a copy that the connection cut short is told once the picture is back" {
+    let v = Viewing { display: "desk", connection: .Live { since_ms: 0, control: .Granted, tries: 0 } }
+    v.end(.NetworkBlocked, 1, true)
+    assert v.connection is .Reconnecting { .. } && v.news() is .None
+    v.connection = .Live { since_ms: 2, control: .ViewOnly, tries: 1 }
+    assert v.news() is .Some(_) && v.news() is .None
+    v.end(.NetworkBlocked, 3)
+    v.connection = .Live { since_ms: 4, control: .ViewOnly, tries: 2 }
+    assert v.news() is .None
+}

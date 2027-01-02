@@ -124,7 +124,7 @@ priv fn Viewer.follow(
                     .Pointer(buttons, x, y) => if v.connection.accepts_input() { v.input(rfb.pointer(buttons, x, y))? }
                     .Share(copy, _) => if v.connection.accepts_input() {
                         if rfb.clipboard(copy.text) is .Some(bytes) { v.input(bytes)? }
-                        else { line.post(.Notice("The clipboard exceeds 64 KiB.")) }
+                        else { line.post(.Notice("Clipboard text must be 64 KiB or smaller.")) }
                     }
                     .Resize(w, h) => v.resize(w, h, line)?
                     .OriginalSize => v.resize(size.0, size.1, line)?

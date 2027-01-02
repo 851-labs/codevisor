@@ -22,7 +22,12 @@ fn Media.control(mut m: Media, move next: Lease, now: u64) {
         .Requesting { .. } => .Requesting
         .Granted(_) => .Granted
     }
-    if next is .ViewOnly { m.clipboard = .Idle; m.receiving = .Manual; m.next_copy = .None }
+    if next is .ViewOnly {
+        if m.clipboard.purpose() is .Some(.Asked) {
+            m.events.push(.Desktop(.Notice("Control was interrupted before the clipboard got across. Try again.")))
+        }
+        m.clipboard = .Idle; m.receiving = .Manual; m.next_copy = .None
+    }
     m.lease = move next
     let _ = m.connection.on(.ControlChanged(control), now)
     m.events.push(.Desktop(.Connection(m.connection.clone())))
@@ -55,7 +60,7 @@ priv fn send_control(handle: u64, text: str) -> bool needs { screen_media.channe
 
 fn Media.release(mut m: Media, now: u64) needs { screen_media.channel.Native } {
     if m.receiving is .Listening { let _ = advertise(m.handle(), false) }
-    let cancel = m.clipboard.stop("Clipboard transfer was cancelled.")
+    let cancel = m.clipboard.stop(CANCELED)
     m.clip(move cancel)
     if m.lease is .Granted(input) {
         let id = std.json.encode(input.lease)

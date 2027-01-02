@@ -128,6 +128,10 @@ fn Stream.simulator(s: Stream, data: Vec<u8>) -> bool needs { screen_media.chann
     }
     false
 }
+/// Whether somebody waits for a copy that is on its way.
+fn Stream.has_asked_copy(s: Stream) -> bool {
+    s is .Connected { media, .. } && media.clipboard.purpose() is .Some(.Asked)
+}
 fn Stream.sound(s: Stream, volume: u8) needs { screen_media.channel.Native } {
     if s is .Connected { media, .. } {
         let _ = screen_media.channel.call(media.handle(), 7, [std.num.min(volume, 100u8)])
