@@ -5,10 +5,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <winsock2.h>
 #include <windows.h>
 #include <tlhelp32.h>
 
+#pragma comment(lib, "ws2_32")
+
 extern int32_t web_start(void);
+extern void web_keep(const uint8_t *profile, size_t length, const uint8_t *cache, size_t size);
 extern uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size);
 extern void web_action(uint32_t slot, int32_t action, const uint8_t *text, size_t length);
 extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
@@ -122,6 +126,69 @@ static bool page_gets_keyboard(bool is_page) {
     for (const ULONGLONG until = GetTickCount64() + PATIENCE_MS; IsChild(client, GetFocus()) != is_page && GetTickCount64() < until; Sleep(10))
         for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
     return GetFocus() && IsChild(client, GetFocus()) == is_page;
+}
+
+// ---- A machine whose only page says which cookies came with the request, and makes two
+
+static DWORD WINAPI serve(void *context) {
+    for (SOCKET one; (one = accept((SOCKET)context, NULL, NULL)) != INVALID_SOCKET; closesocket(one)) {
+        char asked[8192], page[512], whole[1024];
+        // Chromium opens one more in advance, which says nothing.
+        const DWORD patience = 200;
+        setsockopt(one, SOL_SOCKET, SO_RCVTIMEO, (const char *)&patience, sizeof patience);
+        const int size = recv(one, asked, sizeof asked - 1, 0);
+        asked[size > 0 ? size : 0] = 0;
+        const char *cookies = strstr(asked, "\r\nCookie: ");
+        cookies = cookies ? cookies + strlen("\r\nCookie: ") : "none\r";
+        const int length = sprintf_s(page, sizeof page, "<title>Came with: %.*s</title>", (int)strcspn(cookies, "\r"), cookies);
+        const int all = sprintf_s(whole, sizeof whole,
+                                  "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
+                                  "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", length, page);
+        if (size > 0) send(one, whole, all, 0);
+    }
+    return 0;
+}
+static int begin_machine(void) {
+    struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    int size = sizeof at;
+    WSADATA about;
+    assert(!WSAStartup(MAKEWORD(2, 2), &about));
+    const SOCKET server = socket(AF_INET, SOCK_STREAM, 0);
+    assert(!bind(server, (struct sockaddr *)&at, sizeof at) && !listen(server, 8) && !getsockname(server, (struct sockaddr *)&at, &size));
+    CloseHandle(CreateThread(NULL, 0, serve, (void *)server, 0, NULL));
+    return ntohs(at.sin_port);
+}
+static void visit_machine(uint32_t slot, int port, const char *title) {
+    static const char site[] = "http://page.test/";
+    char proxy[256];
+    const int size = sprintf_s(proxy, sizeof proxy, "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:%d\",\"username\":\"a\",\"password\":\"b\"}", port);
+    const uint64_t window = web_open(slot, (const uint8_t *)site, sizeof site - 1, (const uint8_t *)proxy, (size_t)size);
+    assert(window && web_attach(1, slot, window));
+    assert(hears(slot, "\"finished\":true") && strstr(said, title));
+}
+// Who signs in stays signed in, also when the next browser starts right behind the one before, and when one ends at once.
+static void stay_signed_in(int port) {
+    char folder[MAX_PATH], profile[MAX_PATH + 16], cache[MAX_PATH + 16], command[MAX_PATH + 32];
+    GetTempPathA(sizeof folder, folder);
+    sprintf_s(folder + strlen(folder), sizeof folder - strlen(folder), "page test %lu", GetCurrentProcessId());
+    assert(CreateDirectoryA(folder, NULL));
+    sprintf_s(profile, sizeof profile, "%s/browser", folder);
+    sprintf_s(cache, sizeof cache, "%s/again", folder);
+    web_keep((const uint8_t *)profile, strlen(profile), (const uint8_t *)cache, strlen(cache));
+    visit_machine(5, port, "Came with: none");
+    web_stop();
+    visit_machine(6, port, "Came with: lasting=1; session=2");
+    end_browser();
+    assert(hears(6, "\"error\":-1000"));
+    visit_machine(7, port, "Came with: lasting=1; session=2");
+    web_stop();
+    assert(GetFileAttributesA(cache) != INVALID_FILE_ATTRIBUTES);
+    // Until the browser has ended, it holds its files.
+    const ULONGLONG ending = GetTickCount64();
+    sprintf_s(command, sizeof command, "rmdir /s /q \"%s\" 2>nul", folder);
+    while (system(command), GetFileAttributesA(folder) != INVALID_FILE_ATTRIBUTES && GetTickCount64() < ending + PATIENCE_MS) Sleep(100);
+    printf("the profile was free after %llu ms\n", GetTickCount64() - ending);
+    assert(GetFileAttributesA(folder) == INVALID_FILE_ATTRIBUTES);
 }
 
 int main(void) {
@@ -241,5 +308,7 @@ int main(void) {
     web_stop();
     printf("ended after %llu ms\n", GetTickCount64() - ending);
     assert(GetTickCount64() - ending < 1500);
+
+    stay_signed_in(begin_machine());
     puts("the browser works");
 }

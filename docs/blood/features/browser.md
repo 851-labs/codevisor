@@ -61,7 +61,8 @@ On Linux no window of another program can lie in ours on Wayland, so Chromium dr
 - **Light and dark.** A page that can be either is what the app is, also when that isn't what the system is. Windows does the same.
 - **Input methods, the clipboard and the cursor** are those of the window.
 - **Menus, questions and files.** Without a window Chromium shows none of its own. The client shows them as its own menus and dialogs.
-- **What pages keep,** such as sign-ins, is in `~/.codevisor/data/client/browser`, and what they can load again in `~/.cache/codevisor/browser`. Only the installed app keeps them. Nobody else can open the folder. Cookies aren't in the system's keyring, which could ask for a password with each start. On Windows everything still goes when the app quits.
+- **What pages keep,** such as sign-ins, is in `~/.codevisor/data/client/browser`, and what they can load again in `~/.cache/codevisor/browser`. Only the installed app keeps them. Nobody else can open the folder. Cookies aren't in the system's keyring, which could ask for a password with each start.
+  On Windows the two are `%LOCALAPPDATA%\Codevisor\App\browser` and `…\Codevisor\Cache\browser`, and Chromium encrypts the cookies with a key of the Windows account. A browser that was killed leaves processes that hold these files a moment longer, so the next one waits until Windows lets it move the folder.
 - **The sandbox** stays on. Some systems, such as Ubuntu since 23.10, allow it only with a small helper that belongs to root, which the package brings. Without either way pages don't open, and the client says so.
 
 Keep presentation fixed for the life of a page. A page that moves between splits keeps its browser, history, selection and scroll position. Let a separate window host the same view only where reparenting works. Never silently reload a form.

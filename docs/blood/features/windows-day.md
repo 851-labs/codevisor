@@ -36,6 +36,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] The Notifications page has the sections, the order and the controls of the Mac's in both themes. Only what it says about permission is Windows' own.
 - [x] A screenshot, files copied in Explorer and files out of a ZIP can be pasted into a chat and a post, or dropped there. A photo from a phone stands upright. Copying a picture gives other programs the file, a PNG and a bitmap.
 - [x] Update from Settings with a chat open and its agent at work, in packages with the release programs and a signed feed of the rehearsal machine. The chat pauses and goes on by itself, the unsent message stays, and the new window is in front after about eight seconds. Go Back does the same in four.
+- [x] Who signs in on a web page stays signed in after a restart of the browser and after a crash, separately for each machine. `page_test.c` signs in, ends the browser with its app and by force, and is still signed in.
 
 ## Left
 

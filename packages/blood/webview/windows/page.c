@@ -17,6 +17,8 @@ extern uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t wi
 
 enum { PATH_ROOM = 2048, LONGEST_END_MS = 2000, LOOK_EVERY_MS = 10, FIRST_WIDTH = 960, FIRST_HEIGHT = 600 };
 #define PAGE_CLASS L"CodevisorPage"
+// Chromium's own.
+#define CACHE_SWITCH "--disk-cache-dir="
 // `LOST`: the browser ended by itself, and the client still has the page. `GONE`: nobody has it any more.
 typedef enum { LIVE, LOST, GONE } Life;
 typedef struct Slot {
@@ -38,7 +40,7 @@ static SRWLOCK guard = SRWLOCK_INIT;
 // Under `guard`.
 static Slot *slots;
 // `has_ended`: nobody listens at the other end of the pipes any more. The process can still be there for a moment.
-static struct { HANDLE process, to, listener; bool has_ended; } browser;
+static struct { HANDLE process, to, from, listener; bool has_ended; } browser;
 
 static Slot *find(uint32_t slot) {
     Slot *s = slots;
@@ -109,11 +111,14 @@ static DWORD WINAPI hear(void *pipe) {
         ReleaseSRWLockExclusive(&guard);
         blood_windows_wake();
     }
-    CloseHandle(pipe);
     AcquireSRWLockExclusive(&guard);
-    browser.has_ended = true;
-    for (Slot *s = slots; s; s = s->next) if (s->life == LIVE) lose(s);
+    // Another one can have started since web_stop.
+    if (browser.from == pipe) {
+        browser.has_ended = true;
+        for (Slot *s = slots; s; s = s->next) if (s->life == LIVE) lose(s);
+    }
     ReleaseSRWLockExclusive(&guard);
+    CloseHandle(pipe);
     blood_windows_wake();
     return 0;
 }
@@ -127,8 +132,11 @@ static bool is_running(void) {
     return is;
 }
 
+// The switches for the folders of web_keep, or nothing.
+static WCHAR kept[2 * PATH_ROOM + 64];
+
 static bool launch(HANDLE theirs[static 2]) {
-    WCHAR folder[PATH_ROOM], program[PATH_ROOM], command[PATH_ROOM + 512];
+    WCHAR folder[PATH_ROOM], program[PATH_ROOM], command[PATH_ROOM + 512 + ARRAYSIZE(kept)];
     const DWORD length = GetModuleFileNameW(NULL, folder, PATH_ROOM);
     WCHAR *end = length && length < PATH_ROOM ? wcsrchr(folder, L'\\') : NULL;
     if (!end) return false;
@@ -138,9 +146,9 @@ static bool launch(HANDLE theirs[static 2]) {
     // The switches of mac/page.m. Chromium would also stop drawing a page that it takes for covered, and then no
     // picture of it could be made.
     swprintf_s(command, ARRAYSIZE(command),
-               L"\"%ls\" " PIPES_SWITCH L"%llu,%llu%ls --disable-background-networking --disable-component-update --no-first-run "
+               L"\"%ls\" " PIPES_SWITCH L"%llu,%llu%ls%ls --disable-background-networking --disable-component-update --no-first-run "
                L"--disable-auto-reload --disable-chrome-login-prompt --disable-quic --disable-features=CalculateNativeWinOcclusion",
-               program, (unsigned long long)(uintptr_t)theirs[0], (unsigned long long)(uintptr_t)theirs[1], trial);
+               program, (unsigned long long)(uintptr_t)theirs[0], (unsigned long long)(uintptr_t)theirs[1], trial, kept);
     SIZE_T size = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     STARTUPINFOEXW how = {.StartupInfo = {.cb = sizeof how}, .lpAttributeList = calloc(1, size)};
@@ -163,7 +171,7 @@ static void forget_browser(void) {
         CloseHandle(browser.listener);
     }
     if (browser.process) CloseHandle(browser.process);
-    browser.process = browser.to = browser.listener = NULL;
+    browser.process = browser.to = browser.from = browser.listener = NULL;
     browser.has_ended = false;
 }
 static uint8_t is_dark;
@@ -176,7 +184,7 @@ static bool start_browser(void) {
     const bool is_started = has_pipes && SetHandleInformation(browser.to, HANDLE_FLAG_INHERIT, 0) &&
                             SetHandleInformation(from, HANDLE_FLAG_INHERIT, 0) && launch(theirs);
     for (int i = 0; i < 2; i++) if (theirs[i]) CloseHandle(theirs[i]);
-    if (is_started) browser.listener = CreateThread(NULL, 0, hear, from, 0, NULL);
+    if (is_started) browser.listener = CreateThread(NULL, 0, hear, browser.from = from, 0, NULL);
     if (browser.listener) {
         tell(0, ASK_DARK, &is_dark, 1, NULL, 0);
         return true;
@@ -235,12 +243,16 @@ static void drop_gone(void) {
 }
 
 void web_prepare(void) {}
-// Not yet: the browser always throws its profile away.
+static bool take_path(const uint8_t *path, size_t size, WCHAR out[static PATH_ROOM]) {
+    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)size, out, PATH_ROOM - 1);
+    out[length] = 0;
+    for (WCHAR *at = out; (at = wcschr(at, L'/'));) *at = L'\\';
+    return length;
+}
 void web_keep(const uint8_t *folder, size_t length, const uint8_t *cache, size_t size) {
-    (void)folder;
-    (void)length;
-    (void)cache;
-    (void)size;
+    WCHAR own[PATH_ROOM], again[PATH_ROOM];
+    if (!take_path(folder, length, own) || !take_path(cache, size, again)) return;
+    swprintf_s(kept, ARRAYSIZE(kept), L" \"" PROFILE_SWITCH "%ls\" \"" CACHE_SWITCH "%ls\"", own, again);
 }
 int32_t web_start(void) { return start_browser(); }
 void web_dark(int32_t is) {
@@ -389,5 +401,7 @@ void web_stop(void) {
     CloseHandle(browser.to);
     CloseHandle(browser.process);
     CloseHandle(browser.listener);
-    browser.process = browser.to = browser.listener = NULL;
+    AcquireSRWLockExclusive(&guard);
+    browser.process = browser.to = browser.from = browser.listener = NULL;
+    ReleaseSRWLockExclusive(&guard);
 }
