@@ -10,7 +10,7 @@ import { defaultServerConfig, startCodevisorServer } from "./server.js"
 import type { StartupWork } from "./startup-progress.js"
 import { makeServices, run, runningServers, tempDirs } from "./test-support.js"
 
-it("says what it has done while it gets ready, and nothing after that", async () => {
+it("looks only at unfinished chats while it gets ready, and says what it has done", async () => {
   const { services } = await makeServices("server-a")
   const folder = mkdtempSync(join(tmpdir(), "codevisor-startup-work-"))
   tempDirs.push(folder)
@@ -20,6 +20,9 @@ it("says what it has done while it gets ready, and nothing after that", async ()
       ({ id }) => id
     )
   const chats = [await chat(), await chat(), await chat()]
+  for (const id of chats.slice(0, 2)) {
+    await run(services.db.appendEvent("session.updated", id, { turnState: "started" }))
+  }
   const waiting = eventsThatWaited(chats[0]!, ["one", "two"])
   const onStartupWork = vi.fn<(work: StartupWork) => void>()
 
@@ -40,9 +43,8 @@ it("says what it has done while it gets ready, and nothing after that", async ()
   expect(counts).toEqual([
     ["runner-events", 1, 0],
     ["runner-events", 2, 0],
-    ["chats", 1, 3],
-    ["chats", 2, 3],
-    ["chats", 3, 3]
+    ["chats", 1, 2],
+    ["chats", 2, 2]
   ])
   expect(onStartupWork).toHaveBeenCalledTimes(counts.length)
 })
