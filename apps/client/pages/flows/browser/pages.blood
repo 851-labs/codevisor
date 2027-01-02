@@ -74,6 +74,7 @@ pub fn State.browser_turn(
             let i = s.index_of(source) ?? continue
             let child = window.adopt(slot) ?? continue
             let part = client.browser.State.popup(child, link.url)
+            s.hand_down(i, mut part)
             s.insert_browser(i, link.url, link.background, move part)
         } else { let _ = s.browser_link(source, link.url, link.background) }
     }
@@ -106,7 +107,9 @@ fn State.browser_link(mut s: State, opener: str, address: str, background: bool)
     let source = s.index_of(opener) ?? return false
     if !kit.is_web_url(address) { return false }
     let url = client.web.navigation(address) ?? return false
-    s.insert_browser(source, address, background, client.browser.State.new(url.href()))
+    let part = client.browser.State.new(url.href())
+    s.hand_down(source, mut part)
+    s.insert_browser(source, address, background, move part)
     true
 }
 

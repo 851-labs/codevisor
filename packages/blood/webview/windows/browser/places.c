@@ -170,6 +170,12 @@ bool is_there(const char *path) {
     free(wide);
     return is;
 }
+FILE *open_to_read(const char *path) {
+    WCHAR *wide = wide_of(path);
+    FILE *file = wide ? _wfopen(wide, L"rb") : NULL;
+    free(wide);
+    return file;
+}
 char *downloads_folder(void) {
     WCHAR *known = NULL;
     char *folder = calloc(4, WIDEST_PATH);

@@ -227,7 +227,8 @@ void desktop_sleep(uint64_t ms) {
         if (atomic_exchange(&told_to_end, false)) (void)ui_host_table_for_each(&g_windows, quits, NULL);
         const bool glass = windows_take_glass();
         input_run(blood_ui_probe_clock());
-        guests_run(app_was_first);
+        // A page that moves all the time would otherwise always have a frame on its way, and the workers never their turn.
+        if (app_was_first || !atomic_load(&nudged)) guests_run(app_was_first);
         Round r = { .now = blood_ui_probe_clock(), .due = end };
         (void)ui_host_table_for_each(&g_windows, look_around, &r);
         const uint64_t timer = input_due();

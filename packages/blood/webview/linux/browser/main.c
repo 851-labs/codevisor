@@ -131,6 +131,7 @@ bool is_there(const char *path) {
     struct stat is;
     return lstat(path, &is) == 0 || errno != ENOENT;
 }
+FILE *open_to_read(const char *path) { return fopen(path, "rbe"); }
 // As the desktop says it: a line such as XDG_DOWNLOAD_DIR="$HOME/Downloads".
 static bool named_downloads(const char *home, char out[static PATH_ROOM]) {
     static const char name[] = "XDG_DOWNLOAD_DIR=\"";

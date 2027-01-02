@@ -2,8 +2,10 @@ namespace client.browser_control.live
 
 pub enum Job {
     Watch(client.workspaces.MachineId), Send(client.browser_control.Outgoing), Activity
+    /// What this computer is called, which an agent reads when it chooses among several.
+    Called(str)
 }
-struct Host { id: str, activity: u64, boxes: Vec<Box> = [] }
+struct Host { id: str, name: str, activity: u64, boxes: Vec<Box> = [] }
 struct Box { machine: client.workspaces.MachineId, replies: Vec<client.browser_control.Outgoing> = [] }
 
 /// Persist only the identity of this installation. Authority and pending replies live for one socket.
@@ -25,8 +27,13 @@ pub fn run(
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Fs
 } {
     let id = identity(folder) ?? return
-    let host = Host { id: move id, activity: worker.now_ms() }
+    // Until its server says what the computer is called.
+    let name: str = match client.device.this_system() { .Mac => "Mac", .Windows => "Windows", .Linux => "Linux" }
+    let host = Host { id: move id, name, activity: worker.now_ms() }
     let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, move host)
+    // The bell of each box until its task has it. It rings when there is something to say to the machine.
+    let bells = std.sync.Mutex.new(Vec.new_linear<std.sync.Channel<()>>())
+    let ropes = Vec.new_linear<std.sync.Sink<()>>()
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while move jobs.next() is .Some(job) {
@@ -37,28 +44,48 @@ pub fn run(
                         l.state.boxes.push(Box { machine: machine.clone() })
                         .Some(l.state.boxes.len() - 1)
                     }
-                    if slot is .Some(i) { tasks.push(fork { follow(i, state) }) }
+                    if slot is .Some(i) {
+                        let bell = std.sync.Channel.new<()>(1)
+                        ropes.push_linear(bell.sink())
+                        bells.with { mut all => all.push_linear(move bell) }
+                        tasks.push(fork { follow(i, state, bells) })
+                    }
                 }
-                .Activity => worker.shared_lock(state).with { mut l => l.state.activity = worker.now_ms() }
-                .Send(reply) => worker.shared_lock(state).with { mut l =>
-                    let i = l.state.boxes.find_index({ b => b.machine == reply.link.machine }) ?? return
-                    l.state.boxes[i].replies.push(move reply)
+                .Called(name) => worker.shared_lock(state).with { mut l => l.state.name = name.clone() }
+                .Activity => {
+                    worker.shared_lock(state).with { mut l => l.state.activity = worker.now_ms() }
+                    for rope in ropes { let _ = rope.try_send(()) }
+                }
+                .Send(reply) => {
+                    let machine = reply.link.machine.clone()
+                    let slot = worker.shared_lock(state).with { mut l =>
+                        let i = l.state.boxes.find_index({ b => b.machine == machine })
+                        if i is .Some(at) { l.state.boxes[at].replies.push(move reply) }
+                        i
+                    }
+                    // Full means that it rings already.
+                    if slot is .Some(i) { let _ = ropes[i].try_send(()) }
                 }
             }
         }
         for task in move tasks { std.tasks.Task.cancel(move task) }
     }
+    std.Vec.drain_with(move ropes, { move rope => std.sync.Sink.release(move rope) })
+    std.Vec.drain_with(std.sync.Mutex.into_inner(move bells), { move bell => std.sync.Channel.release(move bell) })
     worker.release_state(move state)
     worker.JobReceiver.release(move jobs)
 }
 
 fn follow(
     index: u64, state: std.sync.Mutex<worker.SharedState<Host, client.browser_control.Incoming>>
+    bells: std.sync.Mutex<Vec<std.sync.Channel<()>>>
 ) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } {
     let machine = worker.shared_lock(state).with { mut l => l.state.boxes[index].machine.clone() }
+    let bell = bells.with { all => all[index].with_receiver { r => r.share() } }
+    defer std.sync.Receiver.release(move bell)
     let generation: u64 = 0
     loop {
         let delay: i64 = 1000
@@ -67,7 +94,7 @@ fn follow(
                 if info.features is .Some(all) && all.contains("browser-host-v1") {
                     generation += 1
                     let link = client.browser_control.Link { machine: machine.clone(), generation }
-                    connected(state, link, to)
+                    connected(state, link, to, bell)
                     worker.shared_lock(state).with { mut l =>
                         l.post_merged(client.browser_control.Incoming { link: link.clone(), packet: .Lost },
                             { old, mut _next => old.link == link })

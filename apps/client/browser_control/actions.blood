@@ -1,117 +1,147 @@
 namespace client.browser_control
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Target { target_id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct MaybeTarget { target_id: Option<str> = .None }
 @derive(std.Json) priv struct Url { url: str = "about:blank" }
-@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Metrics {
-    width: u64, height: u64, device_scale_factor: f64, mobile: bool
-}
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Info {
     target_id: str, title: str, url: str, @std.Json(rename: "type") kind: str = "page"
+    @std.Json(omit_empty: true) opener_id: Option<str> = .None
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Targets { target_infos: Vec<Info> }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Created { target_info: Info }
+@derive(std.Json) priv struct Event { method: str, params: api.Json }
+@derive(std.Json) priv struct Files { files: Option<Vec<str>> = .None }
+@derive(std.Json) priv struct Dragged { data: Option<Files> = .None }
+
+/// Why the client doesn't pass a question on. Chromium would answer some for the whole browser, or for another page.
+@derive(Copy) pub enum Trouble {
+    NoAddress, NoTab, NoSession, NotAttached, OtherTarget, TargetOperation, Downloads, WholeBrowser
+}
+pub fn Trouble.words(t: Trouble) -> str {
+    match t {
+        .NoAddress => "Invalid browser address"
+        .NoTab => "Browser tab closed"
+        .NoSession => "Unknown browser session"
+        .NotAttached => "Attach a browser tab before using this protocol method"
+        .OtherTarget => "Only this browser session's target is available"
+        .TargetOperation => "This target operation is unavailable in the built-in browser"
+        .Downloads => "Downloads of the built-in browser go to the person's folder"
+        .WholeBrowser => "This browser command is unavailable in the built-in browser"
+    }
+}
 
 pub fn Scope.owner(s: Scope) -> client.web.Channel {
     client.web.Channel {
         machine: s.machine.clone(), chat: s.chat.clone(), connection: s.serial, channel: s.channel.clone()
     }
 }
-
-@derive(std.Json) priv struct Expression { expression: str }
-@derive(std.Json) priv struct Page { title: str, url: str }
-@derive(std.Json) priv struct ObjectResult { @std.Json(rename: "type") kind: str = "object", value: Page }
-@derive(std.Json) priv struct Evaluation { result: ObjectResult }
-
-@derive(std.Json) priv struct Insert { text: str }
-@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Mouse {
-    @std.Json(rename: "type") kind: str
-    x: f64, y: f64, button: str = "none", buttons: u64 = 0, modifiers: u64 = 0
-    click_count: u64 = 0, delta_x: f64 = 0.0, delta_y: f64 = 0.0
+priv fn Scope.of(c: client.web.Channel) -> Scope {
+    Scope {
+        machine: c.machine.clone(), chat: c.chat.clone(), serial: c.connection, channel: c.channel.clone()
+    }
 }
 
-/// No protocol parameter can supply the owner. Only operations with a scoped page implementation reach the UI.
-pub fn Call.action(q: Call) -> Option<client.web.Action> {
+priv fn info_of(page: client.web.PageInfo) -> Info {
+    Info {
+        target_id: page.id.clone(), title: page.title.clone(), url: page.url.clone()
+        opener_id: page.opener.clone()
+    }
+}
+
+priv fn Call.trouble(q: Call) -> Option<Trouble> {
+    if q.method.starts_with("Target.") {
+        if q.method == "Target.setAutoAttach" { return .None }
+        if q.method == "Target.getTargetInfo" {
+            if move (try q.params.read<MaybeTarget>()) is .Ok(other) && other.target_id.is_none() { return .None }
+            return .Some(.OtherTarget)
+        }
+        return .Some(.TargetOperation)
+    }
     match q.method {
-        "Target.getTargets" | "Target.setDiscoverTargets" => .Some(.List)
+        "Browser.grantPermissions" | "Browser.setPermission" | "Browser.resetPermissions" => return .None
+        "Page.setDownloadBehavior" => return .Some(.Downloads)
+        _ => {}
+    }
+    if q.method.starts_with("Browser.") || q.method.starts_with("SystemInfo.") || q.method.starts_with("Codevisor.") {
+        return .Some(.WholeBrowser)
+    }
+    .None
+}
+/// Whether the page would read files of this computer.
+pub fn Call.names_files(q: Call) -> bool {
+    if q.method == "DOM.setFileInputFiles" {
+        return !(move (try q.params.read<Files>()) is .Ok(given) && given.files is .Some(all) && all.is_empty())
+    }
+    if q.method != "Input.dispatchDragEvent" { return false }
+    let .Ok(drag) = move (try q.params.read<Dragged>()) else { return false }
+    drag.data is .Some(d) && d.files is .Some(all) && !all.is_empty()
+}
+
+/// Whether the window looks the same afterwards, as far as the client has a part in it.
+pub fn Call.is_unseen(q: Call) -> bool {
+    match q.method {
+        "Emulation.setDeviceMetricsOverride" | "Emulation.clearDeviceMetricsOverride" => false
+        "Target.getTargets" | "Target.setDiscoverTargets" | "Target.setAutoAttach" => true
+        _ => !q.method.starts_with("Target.")
+    }
+}
+
+/// What the chat wants of its pages. No parameter can name another owner.
+pub fn Call.action(q: Call) -> Result<client.web.Action, Trouble> {
+    match q.method {
+        "Target.getTargets" | "Target.setDiscoverTargets" => return .Ok(.List)
         "Target.createTarget" => {
-            let uri = q.params.read<Url>() ?? return .None
-            .Some(.Open(uri.url.clone()))
+            let .Ok(to) = move (try q.params.read<Url>()) else { return .Err(.NoAddress) }
+            return .Ok(.Open(to.url.clone()))
         }
         "Target.activateTarget" | "Target.closeTarget" | "Target.attachToTarget" => {
-            let target = q.params.read<Target>() ?? return .None
-            if q.method == "Target.activateTarget" { return .Some(.Activate(target.target_id.clone())) }
-            if q.method == "Target.closeTarget" { return .Some(.Close(target.target_id.clone())) }
-            .Some(.Attach(target.target_id.clone()))
+            let .Ok(target) = move (try q.params.read<Target>()) else { return .Err(.NoTab) }
+            if q.method == "Target.activateTarget" { return .Ok(.Activate(target.target_id.clone())) }
+            if q.method == "Target.closeTarget" { return .Ok(.Close(target.target_id.clone())) }
+            return .Ok(.Attach(target.target_id.clone()))
         }
         "Target.detachFromTarget" => {
-            let attachment = q.params.read<Connect>() ?? return .None
-            .Some(.Detach(attachment.session_id.clone()))
+            let .Ok(to) = move (try q.params.read<Connect>()) else { return .Err(.NoSession) }
+            return .Ok(.Detach(to.session_id.clone()))
         }
-        "Page.enable" | "DOM.enable" | "Network.enable" | "Accessibility.enable" | "Runtime.enable" | "Log.enable" => {
-            let domain = match q.method {
-                "Page.enable" => "Page"
-                "DOM.enable" => "DOM"
-                "Network.enable" => "Network"
-                "Accessibility.enable" => "Accessibility"
-                "Runtime.enable" => "Runtime"
-                _ => "Log"
-            }
-            .Some(.Input(q.session.clone() ?? return .None, .Enable(domain)))
-        }
-        // The tools ask for the title and URL after an action. Read our own state without running script.
-        "Runtime.evaluate" => {
-            let e = q.params.read<Expression>() ?? return .None
-            if e.expression != "({ url: location.href, title: document.title })" { return .None }
-            .Some(.Info(q.session.clone() ?? return .None))
-        }
-        "Input.insertText" => {
-            let insert = q.params.read<Insert>() ?? return .None
-            if insert.text.len() > 65536 { return .None }
-            .Some(.Input(q.session.clone() ?? return .None, .Insert(insert.text.clone())))
-        }
-        "Input.dispatchMouseEvent" => {
-            let m = q.params.read<Mouse>() ?? return .None
-            match m.kind {
-                "mousePressed" | "mouseReleased" | "mouseMoved" | "mouseWheel" => {}
-                _ => return .None
-            }
-            match m.button {
-                "none" | "left" | "right" | "middle" => {}
-                _ => return .None
-            }
-            if m.buttons > 7 || m.modifiers > 15 || m.click_count > 3 { return .None }
-            .Some(.Input(q.session.clone() ?? return .None, .Mouse(std.json.encode(m))))
-        }
-        "Page.navigate" => {
-            let uri = q.params.read<Url>() ?? return .None
-            .Some(.Navigate(q.session.clone() ?? return .None, uri.url.clone()))
-        }
-        "Emulation.setDeviceMetricsOverride" => {
-            let size = q.params.read<Metrics>() ?? return .None
-            .Some(.Resize(q.session.clone() ?? return .None, client.web.Size {
-                width: size.width, height: size.height, ratio: size.device_scale_factor
-                mobile: size.mobile, touch: size.mobile
-            }))
-        }
-        "Emulation.clearDeviceMetricsOverride" => .Some(.Reset(q.session.clone() ?? return .None))
-        _ => .None
+        _ => {}
     }
+    let .Some(session) = q.session else { return .Err(.NotAttached) }
+    if q.trouble() is .Some(why) { return .Err(why) }
+    .Ok(.Ask(session.clone(), client.web.Question {
+        ticket: q.ticket, method: q.method.clone(), params: q.params.clone()
+    }))
 }
 
-pub fn Call.response(q: Call, move answer: client.web.Answer) -> Reply {
+/// Nothing if the page answers later.
+pub fn Call.response(q: Call, move answer: client.web.Answer) -> Option<Reply> {
     let empty = api.Json { text: "{}" }
     let body = match move answer {
-        .Done => if q.method == "Target.closeTarget" { api.Json { text: r#"{"success":true}"# } } else { empty.clone() }
-        .Refused(reason) => return .Error(q.scope.clone(), q.ticket, move reason)
+        .Later => return .None
+        .Done => if q.method == "Target.closeTarget" { api.Json { text: r#"{"success":true}"# } } else { move empty }
+        .Refused(reason) => return .Some(.Error(q.scope.clone(), q.ticket, move reason))
         .Created(id) => api.Json.of(Target { target_id: move id })
         .Attached(id) => api.Json.of(Connect { session_id: move id })
-        .Info(page) => api.Json.of(Evaluation {
-            result: ObjectResult { value: Page { title: page.title.clone(), url: page.url.clone() } }
-        })
-        .Targets(ids) => if q.method == "Target.setDiscoverTargets" { empty.clone() }
-            else { api.Json.of(Targets { target_infos: [Info {
-                target_id: page.id.clone(), title: page.title.clone(), url: page.url.clone()
-            } for page in ids] }) }
-        .Downloads(_) => return .Error(q.scope.clone(), q.ticket, "Unexpected browser download response")
+        .Targets(pages) => if q.method == "Target.setDiscoverTargets" { move empty }
+            else { api.Json.of(Targets { target_infos: [info_of(page) for page in pages] }) }
     }
-    .Result(q.scope.clone(), q.ticket, move body)
+    .Some(.Result(q.scope.clone(), q.ticket, move body))
+}
+
+/// What a page said by itself, or later.
+pub fn Reply.of(move heard: client.web.Heard) -> Reply {
+    let scope = Scope.of(heard.owner)
+    match move heard.what {
+        .Result(ticket, body) => .Result(move scope, ticket, move body)
+        .Refused(ticket, why) => .Error(move scope, ticket, move why)
+        .Event(body) => .Event(move scope, move body)
+        .Opened(page) => {
+            let params = api.Json.of(Created { target_info: info_of(page) })
+            .Event(move scope, api.Json.of(Event { method: "Target.targetCreated", params }))
+        }
+        .Gone(id) => {
+            let params = api.Json.of(Target { target_id: move id })
+            .Event(move scope, api.Json.of(Event { method: "Target.targetDestroyed", params }))
+        }
+    }
 }

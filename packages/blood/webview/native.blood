@@ -16,6 +16,8 @@ pub extern service Native {
     fn release(handle: u64) = "web_release"
     fn action(slot: u32, action: i32, url: [u8]) = "web_action"
     fn take(slot: u32, mut out: [u8]) -> u64 = "web_take"
+    /// What a page says to whoever drives it. The size of the next message, which counts as read if it had room.
+    fn heard(slot: u32, mut out: [u8]) -> u64 = "web_heard"
     fn pixels(slot: u32, mut out: [u8], mut width: u32, mut height: u32, mut scale: f64) -> u64 = "web_pixels"
     fn live(slot: u32, mut width: u32, mut height: u32, mut scale: f64, mut background: u32) -> u32 = "web_live"
     fn stop() = "web_stop"
@@ -124,9 +126,8 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     fn command(page: Page, command: Command) {
         match command {
             .Keyboard(has) => Native.action(page.slot, if has { 6 } else { 35 }, "")
-            .Mouse(params) => Native.action(page.slot, 30, params)
-            .Insert(text) => Native.action(page.slot, 31, text)
-            .Enable(domain) => Native.action(page.slot, 32, domain)
+            .Speak(message) => Native.action(page.slot, 30, message)
+            .Point(message) => Native.action(page.slot, 31, message)
             .Run(script) => Native.action(page.slot, 36, script)
             .Evaluate(script) => Native.action(page.slot, 37, script)
             .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
@@ -163,6 +164,17 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Reload => Native.action(page.slot, 3, "")
             .IgnoreCache => Native.action(page.slot, 4, "")
             .Stop => Native.action(page.slot, 5, "")
+        }
+    }
+    fn heard(page: Page) -> Vec<str> {
+        let all: Vec<str> = []
+        let none: [u8; 1] = [0]
+        loop {
+            let n = Native.heard(page.slot, mut none[..0])
+            if n == 0 { return all }
+            let bytes = Vec.filled(n, 0u8)
+            if Native.heard(page.slot, mut bytes) != n { return all }
+            all.push(std.text.from_utf8_lossy(bytes))
         }
     }
     fn take(page: Page, generation: u64, address: str) -> Vec<Event> {

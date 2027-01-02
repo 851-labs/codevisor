@@ -14,9 +14,19 @@ fn State.browser_command(mut s: State, move command: client.browser_control.Comm
         }
         .Run(call) => {
             let answer = s.control_browser(call, mut cmds)
-            s.shell.browser_replies.push(call.response(move answer))
+            if move call.response(move answer) is .Some(reply) { s.shell.browser_replies.push(move reply) }
         }
     }
+}
+
+/// Does what shows nowhere in the window, and says whether it did.
+pub fn State.takes_quietly(mut s: State, command: client.browser_control.Command) -> bool {
+    let .Run(call) = command else { return false }
+    if !call.is_unseen() { return false }
+    // Only tabs that come, go or show need one.
+    let cmds = ui.Cmds.new<Msg>()
+    s.browser_command(command.clone(), mut cmds)
+    true
 }
 
 priv fn State.control_browser(mut s: State, call: client.browser_control.Call, mut cmds: ui.Cmds<Msg>)
@@ -24,7 +34,11 @@ priv fn State.control_browser(mut s: State, call: client.browser_control.Call, m
     let w = call.scope.workspace(s.known) ?? return .Refused("Chat is unavailable")
     let id = w.id.clone()
     let i = s.pages.find_index({ page => page.id() == id }) ?? return .Refused("Browser workspace closed")
-    let action = call.action() ?? return .Refused("This browser command is unavailable or invalid")
+    let action = match move call.action() { .Ok(a) => move a, .Err(why) => return .Refused(why.words()) }
+    // A path of another machine would name another file here, which is none of its business.
+    if call.names_files() && call.scope.machine.text != "local" {
+        return .Refused("The built-in browser can’t take files from another machine yet")
+    }
     cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
         s.pages[i].browser_control(call.scope.owner(), action, mut c)
     }
@@ -37,5 +51,11 @@ pub fn State.disconnect_browser(mut s: State, key: client.browser_control.Scope)
 }
 
 pub fn State.take_browser_replies(mut s: State) -> Vec<client.browser_control.Reply> {
+    for page in mut s.pages {
+        for heard in move page.take_said() { s.shell.browser_replies.push(client.browser_control.Reply.of(move heard)) }
+    }
+    let said: Vec<client.web.Heard> = []
+    s.bots.docks { _, mut page => said.append_move(page.take_said()) }
+    for heard in move said { s.shell.browser_replies.push(client.browser_control.Reply.of(move heard)) }
     std.mem.take(mut s.shell.browser_replies)
 }

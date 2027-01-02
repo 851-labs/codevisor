@@ -3,6 +3,8 @@
 #pragma once
 #include "page.h"
 
+#include <stdio.h>
+
 // To the client. On any thread.
 void say(uint32_t slot, int32_t kind, const void *head, size_t head_size, const void *bytes, size_t size);
 extern bool is_trial;
@@ -48,6 +50,7 @@ void CEF_CALLBACK keyboard_left(cef_focus_handler_t *self, cef_browser_t *browse
 extern const char path_separator;
 bool make_folder(const char *path);
 bool is_there(const char *path);
+FILE *open_to_read(const char *path);
 // "" without one. The caller frees it.
 char *downloads_folder(void);
 void open_file(const char *path);

@@ -6,7 +6,7 @@ Package {
         Dep { name: "client.web" }
         Dep { name: "webview", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
-        Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "client.device" }
     ]
 }

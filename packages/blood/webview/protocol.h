@@ -15,7 +15,7 @@ enum {
     ACTION_CAPTURE, ACTION_SHOW, ACTION_END_FIND, ACTION_FIND, ACTION_FIND_NEXT, ACTION_FIND_BEFORE, ACTION_ZOOM_IN,
     ACTION_ZOOM_OUT, ACTION_ZOOM_RESET, ACTION_ANSWER, ACTION_CANCEL_FILE, ACTION_OPEN_FILE, ACTION_REVEAL_FILE,
     ACTION_CLEAR_FILE, ACTION_TOOLS, ACTION_CHECK, ACTION_FREEZE, ACTION_THAW, ACTION_DEVICE, ACTION_FETCH,
-    ACTION_ASK_CLOSE, ACTION_OFFER, ACTION_MOUSE, ACTION_INSERT, ACTION_ENABLE, ACTION_CHOOSE, ACTION_GIVE_FILES,
+    ACTION_ASK_CLOSE, ACTION_OFFER, ACTION_SPEAK, ACTION_POINT, ACTION_CHOOSE = 33, ACTION_GIVE_FILES,
     ACTION_LEAVE, ACTION_RUN, ACTION_EVALUATE,
     // `Opening`, then the address, then the session of a proxy as JSON.
     ASK_OPEN = 100,
@@ -61,6 +61,8 @@ enum {
     SAY_PICTURE,
     // Chromium is done with the page, and nothing needs its place in the client any more.
     SAY_GONE,
+    // A message for whoever drives the page over Chromium's protocol for developers, as JSON.
+    SAY_HEARD,
     // ---- Only on Linux
     // `Sheet`, and with it a file of memory that has the frames of the page from now on.
     SAY_SHEET = 200,
