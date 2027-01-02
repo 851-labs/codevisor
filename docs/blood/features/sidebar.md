@@ -2,10 +2,16 @@
 
 ## Left
 
-Compared point by point with the Swift sidebar on a scratch server, on January 1, 2027. What people do every hour comes first. Folding, pinning, sorting by hand, restoring, paging through the archive, keyboard steps and 2,000 rows already work as in Swift, and neither app selects several rows.
-
-- [ ] (S) Group by machine with a real account that has two.
-- [ ] (S) On the second test day with a Mac: the native menus of the rows, and dragging and scrolling with a trackpad.
+- [ ] (S) Tell which side chat or terminal agent is working, needs an answer, failed or has unread messages. Only made-up tabs have shown all these signs together. waits for Swift pictures of tab states
+- [ ] (M) See the split symbol on a side tab as soon as I reopen the app, before opening that workspace. waits for client-layout
+- [ ] (S) See the list group itself by machine when I connect a second computer and keep my own grouping choice after I restart. waits for a test account with two machines
+- [ ] (S) Start a chat from a shared project on my preferred computer, then on another copy when that computer is offline. Only sample projects cover this switch.
+- [ ] (S) See a pull request’s checks change in the list and read its number and title under the pointer. waits for a scratch repository with a pull request
+- [ ] (S) Use the Mac’s row menus to mark a chat read, move it to a section or close a tab. waits for client-mac
+- [ ] (S) Drag a workspace with its tabs, move a tab or reorder a section while scrolling with the trackpad. Check the moving card and drop line against Swift. waits for client-mac
+- [ ] (M) Archive a draft before its first chat reaches the server and keep it from reappearing when the connection returns. waits for client-foundation
+- [ ] (S) See a sandbox being set up, paused or failing in the list. waits for client-sandboxes and provider access
+- [ ] (M) Keep a sandbox workspace until its archive is accepted, then restore its saved chat on another machine. waits for client-sandboxes and provider access
 
 ## Find and organize work
 
@@ -33,7 +39,7 @@ The profile worker reads the local rows at launch and writes changes off the win
 
 GET `/v1/navigation` and `navigation.changed` on `/v1/events/socket` drive membership. PATCH `/v1/workspaces/{id}` for name/custom flag, archive or position with expected revision. Session read/unread goes to `/v1/sessions/{id}/read` or `/unread`. PUT `/v1/sync/{namespace}` and `sync.changed` carry preferences and sections.
 
-**Archive failures** The Blood client rolls back a refused archive, including HTTP 404 and 405, and shows the reason with a retry action. Treating either status as success can make work disappear and then return on refresh. If a newer navigation snapshot has already removed the workspace, its late HTTP reply cannot put the row back.
+**Archive failures** If the server says the workspace is already gone (HTTP 404), the archive is complete. A refusal such as HTTP 405 puts the row back with a reason and a retry action. A late refusal cannot bring back a workspace already removed by a newer listing.
 
 ## Parity check
 
