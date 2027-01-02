@@ -2,18 +2,31 @@
 /// arrive behind it and keep what is chosen.
 namespace client.composer
 
-enum Recheck { Resting, Due, Asking(core.RequestId) }
+enum Recheck { Resting, Due(client.models.Check), Asking(core.RequestId) }
 
 fn State.recheck_models(mut s: State) {
     if s.recheck is .Asking(_) { return }
-    if s.picker is .Ready(_) || s.picker is .Draft(d) && d.catalog is .Ready { .. } { s.recheck = .Due }
+    if s.picker is .Ready(_) || s.picker is .Draft(d) && d.catalog is .Ready { .. } { s.recheck = .Due(.Recent) }
+}
+/// An agent was installed or removed on this machine, or an account came or went. What shows stays until the answer
+/// is here, and so does what was chosen. An answer that is on its way can be from before, so it is asked for again.
+pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
+    if s.recheck is .Due(_) { return }
+    match s.picker {
+        // Asked as soon as no choice is on its way.
+        .Ready(_) | .Pending(_, _) | .Saving(_, _, _) | .Refused(_, _) => s.recheck = .Due(.Known)
+        .Draft(d) if d.target.machine == machine => {
+            if d.catalog is .Ready { .. } { s.recheck = .Due(.Known) } else { s.refresh_draft() }
+        }
+        .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) => {}
+    }
 }
 
 fn State.ask_again(
     s: State, machine: client.workspaces.MachineId, harness: Option<str>, cwd: Option<str>
 ) -> Option<Msg> needs { client.models.Models } {
-    if !(s.recheck is .Due) { return .None }
-    let request = client.models.Request.Catalog { harness: harness.clone(), cwd: cwd.clone(), check: .Recent }
+    let .Due(check) = s.recheck else { return .None }
+    let request = client.models.Request.Catalog { harness: harness.clone(), cwd: cwd.clone(), check }
     .Some(.Rechecking(client.models.Models.ask(machine, request)))
 }
 
@@ -78,13 +91,17 @@ fn State.unavailable(s: State) -> Option<ModelKey> {
     if s.picker is .Draft(d) && d.catalog is .Ready { all, selected } { return missing_model(all[selected]) }
     .None
 }
+/// What stands over the message: why a choice wasn't taken, or that the chosen model is gone.
 fn State.model_notice(s: State) -> Option<str> {
+    if s.picker is .Refused(_, why) { return .Some(why.clone()) }
     let key = s.unavailable()?
     if s.dismissed_model is .Some(old) && old == key { return .None }
-    .Some(key.model.clone())
+    .Some("${key.model} is no longer available. Select another model.")
 }
-fn draw_missing_model(model: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let message = "$model is no longer available. Select another model."
+fn State.dismiss_model_notice(mut s: State) {
+    if s.picker is .Refused(h, _) { s.picker = .Ready(h.clone()) } else { s.dismissed_model = s.unavailable() }
+}
+fn draw_model_notice(message: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     v.row("warning", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0 }) { mut v =>
         let font = p.font(.Callout)
         let short = kit.truncate(mut v, message, font, std.num.max(0.0, w - 30.0), .Tail)

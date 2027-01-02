@@ -108,10 +108,10 @@ priv fn State.card(
     if v.drop_over(v.scope_id().child("glass")) { glass.tint = .Some(p.accent.scale_alpha(0.16)) }
     v.glass_box("glass", glass, ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if s.model_notice() is .Some(model) {
+            if s.model_notice() is .Some(why) {
                 let w = c.w - PAD * 2.0
                 kit.place(mut v, "model notice", ui.Rect.new(PAD, PAD + c.notice - 34.0, w, 26.0)) { mut v =>
-                    draw_missing_model(model, w, p, mut v)
+                    draw_model_notice(why, w, p, mut v)
                 }
             }
             let goal = s.goal_height()

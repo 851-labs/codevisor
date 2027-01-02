@@ -13,13 +13,44 @@ fn model_key(h: client.models.Harness) -> ModelKey {
     ModelKey { harness: h.id.clone(), model }
 }
 
+priv fn is_effort(opt: client.models.Parameter) -> bool {
+    opt.topic is .Thinking || opt.id is .Config("effort") | .Config("reasoning_effort") | .Config("reasoningEffort")
+}
+/// The settings beside the model in the order of the Swift app: how much it thinks, its speed, those of the model, and
+/// the rest by name.
+fn settings_of(h: client.models.Harness) -> Vec<u64> {
+    let found: Vec<(u64, str, u64)> = []
+    for i in 0..h.options.len() {
+        let opt = h.options[i]
+        if opt.choices.is_empty() || is_mode(opt.id) || opt.id is .Config("model") { continue }
+        let rank = if is_effort(opt) { 0u64 } else {
+            match opt.topic { .Thinking => 0u64, .Speed => 1, .Model => 2, .Other => 3 }
+        }
+        found.push((rank, opt.title.clone(), i))
+    }
+    found.sort_by({ a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) })
+    [one.2 for one in found]
+}
+/// What they are set to. The usual speed goes without saying.
+fn settings_words(h: client.models.Harness) -> str {
+    let all = settings_of(h)
+    let words = ""
+    for i in all {
+        let opt = h.options[i]
+        if opt.topic is .Speed && opt.current == "standard" { continue }
+        if !words.is_empty() { words.push(" · ") }
+        words.push(choice_name(opt))
+    }
+    if words.is_empty() && !all.is_empty() { "Options" } else { words }
+}
+
 /// A selection in New Chat is local until the session starts. Live sessions take their values from the reply.
 fn change_option(
     mut h: client.models.Harness, key: client.models.OptionId, value: str, mut efforts: Efforts
 ) {
     let i = h.options.find_index({ opt => opt.id == key }) ?? return
     if !offers(h.options[i], value) || h.options[i].current == value { return }
-    if matches(h.options[i], .Effort) && !efforts.defaults.contains(h.id) {
+    if is_effort(h.options[i]) && !efforts.defaults.contains(h.id) {
         let _ = efforts.defaults.insert(h.id.clone(), h.options[i].current.clone())
     }
     if !(key is .Config("model")) { set_option(mut h.options[i], value); return }
@@ -27,11 +58,28 @@ fn change_option(
     h.options[i].current = value.clone()
     let next = model_key(h)
     for opt in mut h.options {
-        if !matches(opt, .Effort) { continue }
+        if !is_effort(opt) { continue }
         if !old.model.is_empty() { let _ = efforts.selected.insert(old.clone(), opt.current.clone()) }
         let fallback = efforts.defaults.get(h.id) ?? opt.current
         let saved = efforts.selected.get(next) ?? fallback
         if offers(opt, saved) { opt.current = saved.clone() }
         break
     }
+}
+
+priv fn setting(id: str, topic: client.models.Topic, now: str) -> client.models.Parameter {
+    client.models.Parameter {
+        id: .Config(id.clone()), title: id.clone(), current: now.clone(), topic
+        choices: [client.models.Choice { value: now.clone(), title: now.clone() }]
+    }
+}
+test "the settings of an agent stand together, and the usual speed goes without saying" {
+    let h = client.models.Harness { id: "test", title: "Test", options: [
+        setting("model", .Other, "a"), setting("speed", .Speed, "standard")
+    ] }
+    assert settings_of(h) == [1] && settings_words(h) == "Options"
+    h.options = [setting("web", .Other, "On"), setting("speed", .Speed, "fast"), setting("depth", .Thinking, "High")]
+    assert settings_of(h) == [2, 1, 0] && settings_words(h) == "High · fast · On"
+    h.options = [setting("model", .Other, "a")]
+    assert settings_of(h).is_empty() && settings_words(h).is_empty()
 }

@@ -171,6 +171,7 @@ export const resolveShellEnv = async (
   }
   const home = base.HOME || options.homedir || osHomedir() || userInfo().homedir
   const env = { ...base, HOME: home }
+  if (base.CODEVISOR_DEV_EXACT_PATH === "1") return env
   const runShell = options.runShell ?? runShellCommand
   const timeoutMs = options.timeoutMs ?? 5000
   const shell = chooseShell(

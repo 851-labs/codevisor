@@ -50,6 +50,17 @@ pub enum MachineUpdate {
     /// Events of a machine are lost. Whoever shows something else than its workspaces asks again.
     Missed { machine: MachineId }
 }
+/// The machine whose agents or their accounts are different now, or may be.
+pub fn MachineUpdate.changed_harnesses(u: MachineUpdate) -> Option<MachineId> {
+    match u {
+        .Event { machine, event } => {
+            let is_about_them = event.kind is .HarnessLifecycleUpdated | .HarnessAuthUpdated | .HarnessAccountUpdated
+            if is_about_them { .Some(machine.clone()) } else { .None }
+        }
+        .Missed { machine } => .Some(machine.clone())
+        .Sessions { .. } | .Machines(_) | .BotSessions { .. } | .Workspaces { .. } => .None
+    }
+}
 /// Times without a server's answer are from just now.
 priv fn latest_first(a: Option<str>, b: Option<str>) -> std.Ordering {
     match a {

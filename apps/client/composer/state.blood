@@ -94,7 +94,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Streaming => s.usage = .Streaming(s.usage.current())
         .ReadUsage(id) => s.usage = .Reading(id, s.usage.current())
         .DismissModel => {
-            s.dismissed_model = s.unavailable()
+            s.dismiss_model_notice()
             if !s.field.is_none() { cmds.focus(s.field) }
         }
         .CancelQueueEdit => { s.leave_queue(); cmds.focus(s.field) }

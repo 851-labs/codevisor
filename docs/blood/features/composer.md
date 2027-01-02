@@ -12,6 +12,10 @@
 
 The model button opens a searchable menu anchored to the button. Return, Up and Down open it from the keyboard. Escape leaves the draft and its selection intact. Manage Harnesses opens Settings. The button’s context menu keeps the account, refresh and extra parameters available.
 
+Beside it one button shows all settings of the agent, such as “High · Fast”, and opens them in one menu. The usual speed goes without saying, and “Options” stands there when nothing else does. While a choice is on its way to the machine the controls stay as they are. If the machine refuses it, the one from before is back and the reason stands above the message until it is dismissed or another choice is made.
+
+When an agent or an account changes on the machine, a new chat and the open ones read the list anew behind what shows. An open menu, the words in its search and the choice stay. A model that is gone stays chosen by name with a notice, and nothing is sent until another is picked. The server reads a list of models again after five minutes at the earliest.
+
 Return accepts a suggestion or submits, ⌘Return queues during work, ⇧Return or ⌥Return inserts a line break. Marked text gets confirmation first. Arrows move suggestions, Esc dismisses or backs out of goal/queue edit. Tab accepts a highlighted suggestion, otherwise advances focus. ⇧Tab holds an active selection or moves focus back. At the first or last line use ↑/↓ to recall prompts. Start only with an empty, attachment-free composer outside goal editing. Skip events, external text resources, blanks and adjacent duplicates. Return to empty past the newest prompt. ⌘L adds selected text from supported surfaces.
 
 The server may supply a text resource alongside even a short prompt. Up and Down include it when the text field’s full UTF-16 byte count matches the inline text. Swift skips all such entries, which can leave the history empty after reopening a chat. Partial and unknown previews stay out of history.
@@ -82,9 +86,8 @@ Photos and films can be dropped straight from the Photos app, and keep their nam
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
-- [ ] (M) Switch harnesses and accounts with a live server. Check effort per model, mode, a rejected pick and retry after an account goes away. Keep the confirmed choices in the first chat.
-- [ ] (S) Search across several installed harnesses and parameters by keyboard, pick Default and get back to my text. Check loading, unavailable, no models and a required choice.
-- [ ] (M) Refresh after an account, installation or session change without replacing a choice I just made. Check a running chat after the server retires its model.
+- [ ] (S) Switch accounts with a live server, and see what a chat does after its account goes away.
+- [ ] (S) Check the model menu while it loads, without any models and with a choice that is required.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
 - [ ] (M) See account limits without reopening the chat.
 - [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.

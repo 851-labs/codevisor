@@ -331,6 +331,12 @@ pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
     part.rest(power, now)
     s = .Chat(move part)
 }
+pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
+    if !(s is .Chat(_)) { return }
+    let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.harnesses_changed(machine)
+    s = .Chat(move part)
+}
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     s = match move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) {
         .Picker(part) => { part.recover(why); .Picker(move part) }

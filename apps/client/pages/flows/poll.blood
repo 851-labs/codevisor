@@ -110,3 +110,8 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
         for leaf in mut tab.leaves { leaf.content.recover(why) }
     }
 }
+pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineId) {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves { leaf.content.harnesses_changed(machine) }
+    }
+}

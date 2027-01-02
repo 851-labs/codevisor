@@ -173,16 +173,24 @@ fn State.hear(mut s: State, move e: client.models.Event) {
                     s.picker = .Ready(move h)
                 }
                 .Err(why) => {
+                    let wanted = title_of(h, pick)
                     for opt in mut h.options {
                         if opt.id != pick.option { continue }
                         opt.current = pick.previous.clone()
                         opt.before_plan = pick.before_plan.clone()
                     }
-                    s.picker = .Refused(move h, why.message())
+                    s.picker = .Refused(move h, "Couldn’t switch to $wanted. ${why.message()}")
                 }
             }
         }
     }
+}
+priv fn title_of(h: client.models.Harness, pick: Pick) -> str {
+    for opt in h.options {
+        if opt.id != pick.option { continue }
+        for c in opt.choices { if c.value == pick.value { return c.title.clone() } }
+    }
+    pick.value.clone()
 }
 fn State.choose(mut s: State, option: client.models.OptionId, value: str) {
     if s.picker is .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _)
@@ -250,9 +258,7 @@ fn Picker.title(picker: Picker) -> str {
         .Initial | .Reading(_) => "Loading harness…"
         .NeedCatalog(_) | .Loading(_, _) => "Loading models…"
         .Failed(reason) => "$reason · Retry"
-        .Ready(h) => selected_title(h)
-        .Pending(h, _) | .Saving(_, h, _) => "${selected_title(h)}…"
-        .Refused(h, _) => "${selected_title(h)} · Change failed"
+        .Ready(h) | .Pending(h, _) | .Saving(_, h, _) | .Refused(h, _) => selected_title(h)
     }
 }
 /// A model change can also replace the effort options. The mode has its own endpoint.

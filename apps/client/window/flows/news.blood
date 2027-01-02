@@ -269,6 +269,11 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.adding.state.observe(update)
         if s.draft.installing() && s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }
         s.draft.observe(update)
+        if update.changed_harnesses() is .Some(machine) {
+            for page in mut s.pages {
+                if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.harnesses_changed(machine) }
+            }
+        }
         s.sidebar.hear(update, s.known)
         s.chosen.skills.observe(update)
         s.voice_changed(update)
