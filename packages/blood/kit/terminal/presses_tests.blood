@@ -43,3 +43,18 @@ test "a terminal under every kind of press" {
         "\"${d.page.term.selected_text().replace("\n", "|")}\"${if d.page.opened.is_empty() { "" } else { " opened" }}"
     }
 }
+
+test "only a drag past an edge scrolls, and only its own timer" {
+    let (h, strip) = (SelectionDrag {}, terminal.StyledLine {})
+    let (from, to) = (PointerCell { line: 0, col: 0, edge: 0 }, PointerCell { line: 1, col: 2, edge: 2 })
+    assert h.drag(to, 5.0, strip) is .None && h.hold(to, 0.0) == .Free
+    h.press(from, 1, false, strip)
+    assert h.hold(from, 0.0) == .Rests && h.hold(to, 0.0) == .Drags
+    let .Some(first) = h.drag(to, 5.0, strip) else { assert false; return }
+    assert h.drag(to, 10.0, strip) is .None && h.autoscroll_step(first) == .Some(4.0)
+    assert h.drag(to, 0.0, strip) is .None && h.autoscroll_step(first) is .None
+    let .Some(second) = h.drag(to, -5.0, strip) else { assert false; return }
+    assert h.autoscroll_step(first) is .None && h.autoscroll_step(second) == .Some(-2.0)
+    let _ = h.release()
+    assert h.autoscroll_step(second) is .None && h.hold(to, 0.0) == .Free
+}
