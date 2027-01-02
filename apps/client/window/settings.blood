@@ -4,6 +4,7 @@ namespace client.window
 /// Everything the settings are about. It is there without their window, because other parts read it too.
 struct Chosen {
     voice: client.voice.line.State = client.voice.line.State.new()
+    writer: client.dictation.Writer = .Provider
     records: Records = Records {}
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     archive: SandboxArchive = .Idle
@@ -20,7 +21,7 @@ struct Chosen {
 fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
         account: s.chosen.cloud.account, roster: s.chosen.cloud.roster
-        voice: s.chosen.voice.options, calling: s.chosen.voice.call.attempt() is .Some(_)
+        voice: s.chosen.voice.options, calling: s.chosen.voice.call.attempt() is .Some(_), writer: s.chosen.writer
         projects: s.chosen.projects, sandboxes: s.chosen.sandboxes, plugins: s.chosen.plugins
         preferences: s.chosen.preferences, device: s.chosen.device
         keymap: s.commands.keymap, shortcuts: s.commands.menu_bar.groups

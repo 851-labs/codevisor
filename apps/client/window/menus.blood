@@ -55,7 +55,7 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         e.line()
         for one in [ui.MenuCommand.Cut, .Copy, .Paste, .SelectAll] { e.standard(one) }
         e.line()
-        s.add_items(mut e, [Command.AddToChat])
+        s.add_items(mut e, [Command.AddToChat, .Dictate])
         e.line()
         let find = if s.can_run(.FindChat) { Command.FindChat } else { Command.ShowFind }
         s.add_items(mut e, [find, .FindNext, .FindPrevious])

@@ -297,6 +297,7 @@ fn State.settle(mut s: State, now: u64) {
 /// Once in each turn of the window's loop, also while another page shows: the sidebar counts what is new.
 pub fn State.ask(s: State) -> Vec<Msg> needs {
     posts.FeedService, client.local_time.LocalTime, client.links.Browser, client.uploads.Uploads
+    client.dictation.Dictation
 } {
     let out: Vec<Msg> = []
     if s.clock_state is .Wanted { out.push(.Clock(client.local_time.LocalTime.clock())) }

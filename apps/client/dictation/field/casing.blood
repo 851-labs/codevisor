@@ -1,5 +1,5 @@
 /// A recogniser writes its first word with a capital, as if a sentence began there. In the middle of one it is wrong.
-namespace client.composer
+namespace client.dictation.field
 
 /// Only these words lose their capital. A name or a German noun looks no different from them to us, so any word that
 /// isn't here keeps what the recogniser wrote. Left out is what is a name too, such as Will, Mark and May, and "Sie".

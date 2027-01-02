@@ -33,7 +33,7 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
         takes_typing: true
         selection_text: s.copy_selection()
     }
-    if s.unsure_words() is .Some((lo, hi)) { look.tints.push(ui.AreaTint { lo, hi, color: p.secondary }) }
+    if s.dictation.unsure() is .Some((lo, hi)) { look.tints.push(ui.AreaTint { lo, hi, color: p.secondary }) }
     let reserve = if bot { s.bot_buttons() } else { 0.0 }
     let flow = s.editor.flow(look, std.num.max(1.0, width - PAD * 2.0 - reserve), mut v)
     let extra = if s.editing_goal() { 0.0 } else { s.files_height() }
@@ -47,7 +47,7 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     let c = Layout {
         w: width, surface: s.surface, menu, controls, reserve, speaking, extra, look: move look, flow: move flow
     }
-    if s.dictation_refusal() is .Some(_) || s.model_notice() is .Some(_) { c.reserve_notice() }
+    if s.dictation.refusal() is .Some(_) || s.model_notice() is .Some(_) { c.reserve_notice() }
     c
 }
 pub fn Layout.reserve_notice(mut c: Layout) { c.notice += 34.0; c.extra += 34.0 }
@@ -112,10 +112,12 @@ priv fn State.card(
     if v.drop_over(v.scope_id().child("glass")) { glass.tint = .Some(p.accent.scale_alpha(0.16)) }
     v.glass_box("glass", glass, ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if s.dictation_refusal() is .Some(why) {
+            if s.dictation.refusal() is .Some(_) {
                 let w = c.w - PAD * 2.0
                 kit.place(mut v, "dictation notice", ui.Rect.new(PAD, PAD + c.notice - 34.0, w, 26.0)) { mut v =>
-                    draw_refusal(why, w, p, mut v)
+                    v.scope("speech", { (move m: client.dictation.field.Msg) -> Msg => .Dictate(move m) }) { mut v =>
+                        s.dictation.draw_refusal(w, p, mut v)
+                    }
                 }
             } else if s.model_notice() is .Some(model) {
                 let w = c.w - PAD * 2.0
@@ -154,11 +156,13 @@ priv fn State.card(
             let pad = if bot { (MESSAGE_HEIGHT - SIDE) / 2.0 } else { PAD }
             let x = c.w - SIDE - pad
             let y = h - SIDE - pad
-            if s.take() is .Some(take) {
+            if s.is_dictating() {
                 let w = c.w - 2.0 * PAD
                 let low = if bot { h - SIDE - INSET } else { y }
                 kit.place(mut v, "dictation", ui.Rect.new(PAD, low, w, SIDE)) { mut v =>
-                    s.draw_dictation(take, w, p, mut v)
+                    v.scope("speech", { (move m: client.dictation.field.Msg) -> Msg => .Dictate(move m) }) { mut v =>
+                        s.dictation.draw_row(w, p, mut v)
+                    }
                 }
                 if c.controls > 0.0 {
                     let row = ui.Rect.new(PAD, y - c.controls, w, SIDE)
@@ -169,9 +173,13 @@ priv fn State.card(
             let words = (!s.editing_goal() && !s.files.is_empty()) || !std.text.trim(s.editor.text).is_empty()
             let send = editing || (!bot && !availability.is_working()) || words
             let room = x - PAD - 4.0 - if editing || availability.is_working() && send { SIDE + 4.0 } else { 0.0 }
-            if !(s.dictation is .Hidden) && !s.editing_goal() {
+            if s.dictation.is_offered() && !s.editing_goal() {
                 let beside = if send || availability.is_working() { PAD + room - SIDE } else { x }
-                s.draw_microphone(ui.Rect.new(beside, y, SIDE, SIDE), p, mut v)
+                kit.place(mut v, "microphone", ui.Rect.new(beside, y, SIDE, SIDE)) { mut v =>
+                    v.scope("speech", { (move m: client.dictation.field.Msg) -> Msg => .Dictate(move m) }) { mut v =>
+                        s.dictation.draw_microphone(s.can_dictate(), "Dictate", p, mut v)
+                    }
+                }
                 room -= SIDE + 4.0
             }
             if !bot && s.usage.current() is .Some(context) && room >= SIDE + 28.0 {
@@ -242,7 +250,7 @@ priv fn State.card(
     }
 }
 /// What a bot's line leaves free for the buttons in it.
-priv fn State.bot_buttons(s: State) -> f32 { (SIDE + 4.0) * if s.dictation is .Hidden { 2.0 } else { 3.0 } }
+priv fn State.bot_buttons(s: State) -> f32 { (SIDE + 4.0) * if s.dictation.is_offered() { 3.0 } else { 2.0 } }
 priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let text = c.field_rect(h)
     if s.editor.text.is_empty() && !s.composing() {
@@ -302,4 +310,7 @@ pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     s.draw_commands(p, mut v)
     s.draw_models(p, mut v)
     kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+    v.scope("speech", { (move m: client.dictation.field.Msg) -> Msg => .Dictate(move m) }) { mut v =>
+        s.dictation.draw_tips(p, mut v)
+    }
 }

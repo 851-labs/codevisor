@@ -42,7 +42,7 @@ pub struct State {
     /// Formatted once per configuration change, including while a reply streams.
     priv picker_title: str = ""
     priv field: ui.Id = ui.Id.none()
-    priv dictation: Dictation = .Hidden
+    priv dictation: client.dictation.field.State = client.dictation.field.State.new()
 }
 @derive(Copy, Eq, Show) pub enum Availability {
     Unavailable, Blocked(Destination), Ready, Running
@@ -70,7 +70,7 @@ pub enum Msg {
     File(FileMsg), FileNews(FileNews), Uploaded(client.uploads.Event)
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }
     SendPressed, QueuePressed, StopPressed, StopButton
-    Dictate(DictationMsg)
+    Dictate(client.dictation.field.Msg)
 }
 pub enum Out {
     Preview(Gallery)
@@ -166,13 +166,13 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             if s.editor.focused { s.search = .Closed }
             if out is .Edited {
                 // Somebody types: what was said stays, and the microphone goes off.
-                s.end_dictation()
+                s.dictation.end()
                 s.recall = .Writing
                 s.quotes.refresh(s.editor.text)
             }
             s.insert_quotes(mut cmds)
             s.find_suggestions()
-            if out is .Submit && s.is_dictating() { s.keep_dictation(); return .None }
+            if out is .Submit && s.is_dictating() { s.dictation.keep(); return .None }
             if out is .Submit { return s.submit(availability) }
         }
         // Without a turn to wait for it is sent as with Return.

@@ -1,0 +1,9 @@
+/// Part: what somebody says into a text field: its microphone, the row while they speak, and what comes of it.
+Package {
+    name: "client.dictation.field"
+    caps: []
+    deps: [
+        Dep { name: "client.dictation" }, Dep { name: "core" }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+    ]
+}

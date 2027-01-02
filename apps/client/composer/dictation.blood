@@ -1,0 +1,62 @@
+/// How the message field uses what somebody says into it.
+namespace client.composer
+
+pub fn State.is_dictating(s: State) -> bool { s.dictation.is_on() }
+fn State.can_dictate(s: State) -> bool { s.dictation.is_offered() && !s.editing_goal() && !s.composing() }
+pub fn State.accepts_dictation(s: State, e: client.dictation.Event) -> bool { s.dictation.accepts(e) }
+fn State.ask_dictation(s: State) -> Option<Msg> needs { client.dictation.Dictation } {
+    .Some(.Dictate(s.dictation.ask()?))
+}
+fn State.dictate(mut s: State, move m: client.dictation.field.Msg, mut cmds: ui.Cmds<Msg>) {
+    if m is .Toggle {
+        if !s.is_dictating() && !s.can_dictate() { return }
+        s.suggestions = .Closed
+        s.search = .Closed
+        if !s.field.is_none() { cmds.focus(s.field) }
+    }
+    let _ = cmds.scope({ (move m: client.dictation.field.Msg) -> Msg => .Dictate(move m) }) { mut c =>
+        s.dictation.on(move m, mut s.editor, mut c)
+    }
+}
+
+/// Somebody speaks into it, and "Ship it" was heard.
+priv fn State.hears(mut s: State) {
+    let cmds = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    let steps: Vec<client.dictation.field.Msg> = [.Offered(true), .Toggle, .Started(id)]
+    for m in move steps { let _ = s.on(.Dictate(move m), .Ready, mut cmds) }
+    let news: Vec<client.dictation.Heard> = [.Listening, .Words { settled: "Ship it", unsure: "" }]
+    for heard in move news { s.picks_up(move heard) }
+}
+priv fn State.picks_up(mut s: State, move heard: client.dictation.Heard) {
+    let cmds = ui.Cmds.new<Msg>()
+    let e = client.dictation.Event { id: core.RequestId.new(1), heard: move heard }
+    let _ = s.on(.Dictate(.Heard(move e)), .Ready, mut cmds)
+}
+
+test "a message can't be sent while somebody speaks" {
+    let s = State.new()
+    s.hears()
+    assert s.is_dictating() && s.submission(.Ready) is .Dictating
+    s.picks_up(.Done)
+    assert s.submission(.Ready) is .Send && s.text() == "Ship it"
+}
+
+test "no waiting message is taken up while somebody speaks, and words never land in another one" {
+    let s = State.new()
+    s.host = .Connected(client.workspaces.MachineId { text: "demo" })
+    s.hears()
+    s.edit_queue(client.chats.Prompt { id: "waiting", text: "Review" })
+    assert s.queued_id().is_none() && s.text() == "Ship it"
+    s.picks_up(.Done)
+    s.editor.reset("My draft")
+    s.edit_queue(client.chats.Prompt { id: "waiting", text: "Review" })
+    s.hears()
+    assert s.text() == "Review Ship it"
+    s.edit_queue(client.chats.Prompt { id: "next", text: "And then" })
+    assert s.queued_id() == .Some("waiting")
+    // It was sent meanwhile, so the draft comes back.
+    s.leave_queue()
+    s.picks_up(.Words { settled: "Ship it now", unsure: "" })
+    assert !s.is_dictating() && s.text() == "My draft"
+}

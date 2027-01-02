@@ -36,7 +36,8 @@ struct Answered { lines: Vec<str>, h: f32 }
 priv const TEXT_X: f32 = PADDING + FACE + FACE_GAP
 
 fn Sheet.lay_out(
-    s: Sheet, people: Vec<client.feed.posts.Person>, images: client.feed.images.Images, w: f32, p: kit.Palette
+    s: Sheet, people: Vec<client.feed.posts.Person>, images: client.feed.images.Images
+    speech: client.dictation.field.State, w: f32, p: kit.Palette
     mut v: ui.View<Msg>
 ) -> SheetPage {
     let room = std.num.max(w - TEXT_X - PADDING, 1.0)
@@ -46,6 +47,11 @@ fn Sheet.lay_out(
     let top = if answered is .Some(one) { one.h } else { 0.0 }
     let suggested = s.suggested(people)
     let look = s.editor_look(people, suggested.is_some(), p)
+    if speech.unsure() is .Some((lo, hi)) {
+        look.tints.retain { t => t.hi <= lo || t.lo >= hi }
+        look.tints.push(ui.AreaTint { lo, hi, color: p.secondary })
+        look.tints.sort_by({ a, b => a.lo.cmp(b.lo) })
+    }
     let text_h = s.draft.editor.flow(look, room, mut v).height()
     let y = top + TEXT_DROP + text_h
     let list_y = y + GAP
@@ -53,7 +59,9 @@ fn Sheet.lay_out(
     let tiles = tile_frames(s.draft.files, images, TEXT_X, y + GAP, room)
     if !tiles.is_empty() { y = tiles[tiles.len() - 1].bottom() }
     let why_y = y + GAP
-    let why = if s.refusal is .Some(_) { s.refusal.clone() } else { client.feed.attached.problem(s.draft.files) }
+    let why: Option<str> = if s.refusal is .Some(_) { s.refusal.clone() } else if speech.refusal() is .Some(reason) {
+        .Some(reason.message())
+    } else { client.feed.attached.problem(s.draft.files) }
     if why is .Some(_) { y = why_y + p.line_height(.Subheadline) }
     let h = std.num.max(y, top + MIN_WRITING) + GAP
     SheetPage { room, look, answered, suggested, tiles, why, top, text_h, list_y, why_y, h }

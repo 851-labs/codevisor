@@ -223,6 +223,7 @@ priv fn State.dictation_host(s: State) -> Option<client.workspaces.MachineId> {
 fn State.phone_news(mut s: State, mut out: Vec<Msg>) needs { client.voice.Voice, client.dictation.Dictation } {
     s.sync_voice_flag()
     client.dictation.Dictation.offer(s.dictation_host())
+    s.chosen.writer = client.dictation.Dictation.writer()
     let show = s.settings is .Some(panel) && panel.is_at(.Voice) && s.chosen.preferences.has_voice_page()
     if show && s.chosen.voice.options.settings is .Unknown { s.voice_choice(.Reload) }
     if !show { s.chosen.voice.options.stop() }

@@ -358,6 +358,12 @@ fn State.remember(mut s: State, move content: client.contents.State) {
     }
 }
 
+/// Starts or ends dictation in the message field of the pane with the keyboard, if it has one.
+pub fn State.dictate(s: State) -> Option<Msg> {
+    let t = s.tabs[s.selected]
+    let leaf = t.leaves[t.focused_leaf()]
+    .Some(.Content { tab: t.id.text.clone(), pane: leaf.pane, msg: leaf.content.dictate()? })
+}
 priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let t = s.tabs[s.selected]
     let pane = t.leaves[t.focused_leaf()].pane

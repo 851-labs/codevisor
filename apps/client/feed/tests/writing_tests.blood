@@ -180,3 +180,38 @@ test "a long post scrolls in its sheet, with the caret in sight, and a press out
         assert d.focused_name() == "Posts, list"
     }
 }
+
+/// The sheet hears what somebody says, as the samples have it.
+priv fn hear_speech(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
+    for _ in 0..3 {
+        hear(mut d)
+        for e in move client.dictation.Dictation.take_events() {
+            if d.page.state.accepts_dictation(e) { d.send_msg(.Compose(.Speech(.Heard(move e)))) }
+        }
+    }
+}
+
+test "somebody says a post, Return keeps the words, and Escape brings back what was there" {
+    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser, client.samples.Uploads
+        client.samples.Dictation } {
+        let d = open_feed()
+        d.click("New Post")
+        hear(mut d)
+        d.advance_ms(400)
+        d.type_text("Today:")
+        d.click("Dictate")
+        hear_speech(mut d)
+        assert d.page.state.compose.text() == "Today: ${client.samples.SAID}"
+        assert d.shows("Keep dictation")
+        assert !d.shows("Mention an Agent")
+        plain(mut d, .Escape)
+        hear_speech(mut d)
+        assert d.page.state.compose.text() == "Today:" && d.page.state.compose.is_open()
+        d.click("Dictate")
+        hear_speech(mut d)
+        plain(mut d, .Enter)
+        hear_speech(mut d)
+        assert d.page.state.compose.is_open() && d.shows("Mention an Agent")
+        assert d.page.state.compose.text() == "Today: ${client.samples.SAID}"
+    }
+}

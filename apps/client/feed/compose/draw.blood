@@ -14,6 +14,8 @@ priv const CLOSE_ROW: f32 = 52.0
 priv const TOOL_ROW: f32 = 52.0
 priv const TOOL: f32 = 32.0
 priv const TOOL_GAP: f32 = 4.0
+/// The buttons of a dictation.
+priv const SPEECH: f32 = 26.0
 priv const CLOSE: f32 = 28.0
 /// From the edge of the sheet to its buttons, and to everything else.
 priv const BUTTON_MARGIN: f32 = 12.0
@@ -29,7 +31,7 @@ pub fn State.draw(s: State, around: Around, p: kit.Palette, mut v: ui.View<Msg>)
     let .Some(sheet) = s.sheet else { return }
     let (all_w, all_h) = (v.width(), v.height())
     let w = std.num.max(std.num.min(WIDTH, all_w - SIDE * 2.0), 1.0)
-    let page = sheet.lay_out(s.directory.all, around.images, w, p, mut v)
+    let page = sheet.lay_out(s.directory.all, around.images, s.speech, w, p, mut v)
     let most = std.num.max(all_h * TALLEST - CLOSE_ROW - TOOL_ROW - 1.0, page.h.min(MIN_WRITING))
     let seen = std.num.min(page.h, most)
     let veil = ui.Style {
@@ -59,12 +61,18 @@ pub fn State.draw(s: State, around: Around, p: kit.Palette, mut v: ui.View<Msg>)
             }
         }
         sheet.draw_close(p, mut v)
-        sheet.draw_tools(ui.Rect.new(0.0, CLOSE_ROW + seen + 1.0, w, TOOL_ROW), p, mut v)
+        let tools = ui.Rect.new(0.0, CLOSE_ROW + seen + 1.0, w, TOOL_ROW)
+        if s.speech.is_on() { s.draw_speech(tools, p, mut v) } else {
+            sheet.draw_tools(tools, p, mut v)
+            s.draw_microphone(sheet, tools, p, mut v)
+        }
+        if s.speech.is_on() { v.key_first(.Escape, ui.Mods {}, .Speech(.Cancel)) }
         v.key(.Escape, ui.Mods {}, .Close)
         // The window hears no keys under a dialog.
         v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
     }
     kit.tooltip_layer(mut v, sheet.tips, p) { move m => .Tip(move m) }
+    v.scope("speech tips", Msg.Speech) { mut v => s.speech.draw_tips(p, mut v) }
     v.end(move g)
     v.describe_dialog()
     v.describe_name(if sheet.to is .Reply(_) { "Reply" } else { "New Post" })
@@ -74,6 +82,25 @@ pub fn State.draw(s: State, around: Around, p: kit.Palette, mut v: ui.View<Msg>)
     v.on_drop { move event =>
         if event.items.any({ item => item.kind is .Words }) { return .Pass }
         if event.phase is .Land { .Send(.Files(.Add(move event.items))) } else { .Take }
+    }
+}
+
+/// As in a message field, left of the button that posts.
+priv fn State.draw_microphone(s: State, sheet: Sheet, row: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    if !s.speech.is_offered() { return }
+    let post = std.f32.ceil(v.measure_text("Post", p.font_with_face(.Body, ui.FACE_SEMIBOLD))) + 32.0
+    let x = row.w - BUTTON_MARGIN - post - TOOL_GAP * 2.0 - SPEECH
+    kit.place(mut v, "microphone", ui.Rect.new(x, row.y + (row.h - SPEECH) / 2.0, SPEECH, SPEECH)) { mut v =>
+        v.scope("speech", Msg.Speech) { mut v =>
+            s.speech.draw_microphone(!sheet.draft.editor.composing(), "Dictate", p, mut v)
+        }
+    }
+}
+priv fn State.draw_speech(s: State, row: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    let w = row.w - BUTTON_MARGIN * 2.0
+    let at = ui.Rect.new(BUTTON_MARGIN, row.y + (row.h - SPEECH) / 2.0, w, SPEECH)
+    kit.place(mut v, "dictation", at) { mut v =>
+        v.scope("speech", Msg.Speech) { mut v => s.speech.draw_row(w, p, mut v) }
     }
 }
 

@@ -1,29 +1,33 @@
 /// The microphone beside Send, and the row that takes the place of the controls while somebody speaks.
-namespace client.composer
+namespace client.dictation.field
 
+/// The round buttons of a message field are as large.
+priv const SIDE: f32 = 26.0
 priv const BAR: f32 = 2.0
 priv const PITCH: f32 = 4.0
 /// Silence is a row of dots.
 priv const LEAST_BAR: f32 = 2.0
 priv const MOST_BAR: f32 = 20.0
 
-fn State.draw_microphone(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
-    kit.place(mut v, "dictate", at) { mut v =>
+/// `tip` has the shortcut.
+pub fn State.draw_microphone(s: State, is_enabled: bool, tip: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.place(mut v, "dictate", ui.Rect.new(0.0, 0.0, SIDE, SIDE)) { mut v =>
         let button = kit.IconButton {
             side: SIDE, role: .Ghost, symbol_size: 14.0, symbol_weight: ui.SYMBOL_MEDIUM
-            state: kit.ControlState { is_enabled: s.can_dictate() }
+            state: kit.ControlState { is_enabled }
         }
-        kit.icon_button(mut v, "main", "Dictate", client.icons.Icon.Dictate.symbol(), button, p, .Dictate(.Toggle))
-        kit.tooltip(mut v, "main", s.tips, "Dictate") { move t => .Tip(move t) }
+        kit.icon_button(mut v, "main", "Dictate", client.icons.Icon.Dictate.symbol(), button, p, .Toggle)
+        kit.tooltip(mut v, "main", s.tips, tip) { move t => .Tip(move t) }
     }
 }
 
 /// Cancel at the left, far from the button that started it. The check is where Send was.
-fn State.draw_dictation(s: State, take: Take, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw_row(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let take = s.take() ?? return
     let keeping = take.stage is .Keeping { .. }
     let button = kit.IconButton { side: SIDE, role: .Ghost, symbol_size: 12.0, symbol_weight: ui.SYMBOL_SEMIBOLD }
     kit.place(mut v, "cancel dictation", ui.Rect.new(0.0, 0.0, SIDE, SIDE)) { mut v =>
-        kit.icon_button(mut v, "main", "Cancel dictation", .Xmark, button, p, .Dictate(.Cancel))
+        kit.icon_button(mut v, "main", "Cancel dictation", .Xmark, button, p, .Cancel)
         kit.tooltip(mut v, "main", s.tips, "Cancel (Esc)") { move t => .Tip(move t) }
     }
     let clock = p.font(.Callout)
@@ -63,7 +67,7 @@ fn State.draw_dictation(s: State, take: Take, w: f32, p: kit.Palette, mut v: ui.
             side: SIDE, symbol_size: 13.0, symbol_weight: ui.SYMBOL_BOLD
             capsule: .Some(kit.Capsule { width: SIDE, fill: p.accent.scale_alpha(0.9), tint: kit.white(1.0) })
         }
-        kit.icon_button(mut v, "main", "Keep dictation", .Checkmark, keep, p, .Dictate(.Keep))
+        kit.icon_button(mut v, "main", "Keep dictation", .Checkmark, keep, p, .Keep)
         kit.tooltip(mut v, "main", s.tips, "Keep (↩)") { move t => .Tip(move t) }
     }
 }
@@ -85,11 +89,12 @@ priv fn draw_waveform(levels: Vec<f32>, w: f32, p: kit.Palette, mut v: ui.View<M
     }
 }
 
-fn State.dictation_refusal(s: State) -> Option<view client.dictation.Failure> {
-    if s.dictation is .Refused(why) { .Some(why) } else { .None }
+pub fn State.refusal(s: State) -> Option<view client.dictation.Failure> {
+    if s.now is .Refused(why) { .Some(why) } else { .None }
 }
-/// Why nothing was written down, over the message. A refused microphone has a way to its settings.
-fn draw_refusal(why: client.dictation.Failure, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+/// Why nothing was written down, over the text. A refused microphone has a way to its settings.
+pub fn State.draw_refusal(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let why = s.refusal() ?? return
     let message = why.message()
     // Linux has no such page.
     let allows = why is .MicrophoneDenied && !(ui.key_style() is .Linux)
@@ -100,9 +105,13 @@ fn draw_refusal(why: client.dictation.Failure, w: f32, p: kit.Palette, mut v: ui
         v.text_box("reason", short, .Fill, .Hug, v.style(ui.Style { color: .Some(p.secondary), font }))
         v.describe_help(message, message)
         if allows {
-            kit.button(mut v, "allow", "Settings", kit.Button { size: .Small }, p, .Dictate(.ShowPermissions))
+            kit.button(mut v, "allow", "Settings", kit.Button { size: .Small }, p, .ShowPermissions)
         }
         let button = kit.IconButton { side: 26.0, symbol_size: 11.0 }
-        kit.icon_button(mut v, "close", "Dismiss", .Xmark, button, p, .Dictate(.CloseRefusal))
+        kit.icon_button(mut v, "close", "Dismiss", .Xmark, button, p, .CloseRefusal)
     }
+}
+/// What its buttons say while the pointer is over them, at the end of the owner's root.
+pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
 }

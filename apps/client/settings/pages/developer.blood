@@ -39,7 +39,7 @@ fn developer(k: Known) -> client.settings.rows.Page<Msg> {
             "Adds a Developer section to the command palette with tools such as the debug overlay."
         ).found_by("developer commands debug overlay fps"),
         k.switch("dictation", "Dictation", .Dictation).about(
-            "Adds a microphone to the message field that writes down what you say. What you say goes to OpenAI with your own API key, which you can add in Settings, under Voice."
+            "Adds a microphone to the message field that writes down what you say. Settings says under Voice who does that here. Where it is OpenAI, it needs your own API key."
         ).found_by("dictate speech microphone voice typing"),
         k.switch("feed", "Feed", .Feed).about(
             "Adds a Feed where your agents and bots post short updates with screenshots and videos, and you can reply, like and @mention them."

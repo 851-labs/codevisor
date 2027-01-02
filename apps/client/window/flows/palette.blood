@@ -18,7 +18,7 @@ fn palette_commands() -> Vec<(client.palette.Section, Vec<(Command, client.icons
         ])
         (.Find, [
             (Command.FindChat, client.icons.Icon.Search), (.FindNext, .NextChange), (.FindPrevious, .PreviousChange)
-            (.Save, .Download), (.ShowFind, .Search), (.Jump, .ToLine), (.AddToChat, .Reply)
+            (.Save, .Download), (.ShowFind, .Search), (.Jump, .ToLine), (.AddToChat, .Reply), (.Dictate, .Dictate)
         ])
         (.Changes, [
             (Command.Scope, client.icons.Icon.Scope), (.Files, .ChangedFiles), (.Switch, .SplitDiff)

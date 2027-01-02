@@ -1,0 +1,39 @@
+/// Dictation from the keys, in each place where somebody writes.
+namespace client.window
+
+priv const SPEAK: ui.Mods = ui.Mods { cmd: true, shift: true }
+
+/// The window hears its services for a few turns.
+priv fn listen(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+    for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    rest(mut d)
+}
+priv fn speak(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+    listen(mut d)
+    d.key(.Space, SPEAK)
+    listen(mut d)
+}
+
+test "the keys start and end dictation in New Chat, a chat and a bot, and do nothing while it is off" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.tools.headless.is_on = true
+        press(mut d, .NewChat)
+        speak(mut d)
+        assert !d.shows("Keep dictation")
+        d.page.state.chosen.preferences.choose(.Dictation, .On(true))
+        for place in ["new chat", "chat", "bot"] {
+            if place == "chat" { d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "redesign-the-pricing-page" })) }
+            if place == "bot" {
+                press(mut d, .Bots)
+                listen(mut d)
+                d.click("Scout, Unread All checks passed.")
+            }
+            speak(mut d)
+            assert d.shows("Keep dictation")
+            d.key(.Space, SPEAK)
+            listen(mut d)
+            assert !d.shows("Keep dictation") && d.shows("Dictate")
+        }
+    }
+}

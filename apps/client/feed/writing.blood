@@ -138,6 +138,8 @@ fn State.watch_files(mut s: State) {
 pub fn State.expects_file(s: State, e: client.uploads.Event) -> bool {
     s.compose.expects_file(e) || s.outbox.expects_file(e)
 }
+pub fn Msg.dictate() -> Msg { .Compose(.Speech(.Toggle)) }
+pub fn State.accepts_dictation(s: State, e: client.dictation.Event) -> bool { s.compose.accepts_dictation(e) }
 /// Lets go of posts that a machine has, and of replies to what was deleted.
 fn State.settle_outbox(mut s: State) {
     if s.outbox.all().is_empty() { return }

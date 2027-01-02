@@ -6,6 +6,7 @@ Package {
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.drafts" }, Dep { name: "client.feed.posts" }, Dep { name: "client.feed.attached" }
         Dep { name: "client.feed.images" }, Dep { name: "client.media" }, Dep { name: "client.uploads" }
+        Dep { name: "client.dictation" }, Dep { name: "client.dictation.field", allow_ffi: true }
         Dep { name: "client.uploads.marks", allow_ffi: true }
         Dep { name: "client.local_time" }
         Dep { name: "client.feed.post", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }

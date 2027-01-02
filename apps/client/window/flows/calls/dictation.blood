@@ -1,0 +1,12 @@
+/// Dictation starts and ends with its keys in the message field that is in front.
+namespace client.window
+
+/// What those keys do now, or nothing where there is no message field or nobody switched dictation on.
+fn State.speaks_into(s: State) -> Option<Msg> {
+    if !s.chosen.preferences.is_on(.Dictation) || !(s.front() is .Main) { return .None }
+    if s.feed.is_writing() { return .Some(.Feed(client.feed.Msg.dictate())) }
+    if s.side is .Bots { return .Some(.Bots(s.bots.dictate()?)) }
+    if s.shown is .NewChat { return .Some(.Draft(.Compose(.Dictate(.Toggle)))) }
+    let i = s.page_index() ?? return .None
+    .Some(.Page(s.pages[i].id().to_owned(), s.pages[i].dictate()?))
+}

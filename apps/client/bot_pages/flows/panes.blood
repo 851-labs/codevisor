@@ -193,3 +193,8 @@ pub fn State.readable_chat(s: State) -> Option<client.workspaces.ChatPlace> {
     }
     .None
 }
+/// Starts or ends dictation in the message of the chat that shows, if it has one.
+pub fn State.dictate(s: State) -> Option<Msg> {
+    if s.page is .Thread(_) | .Full { return .None }
+    .Some(.Chat(s.page.clone(), .Composer(.Dictate(.Toggle))))
+}

@@ -17,7 +17,7 @@ fn Command.mac_keys(c: Command) -> (str, str) {
         .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
         .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "ctrl+tab", .PreviousTab => "shift+ctrl+tab"
         .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"
-        .AddToChat => "cmd+l"
+        .AddToChat => "cmd+l", .Dictate => "shift+cmd+space"
         .FindChat | .SearchSettings => "cmd+f", .FindNext => "cmd+g", .FindPrevious => "shift+cmd+g"
         .NextRegion => "f6", .PreviousRegion => "shift+f6", .FocusLeft => "ctrl+cmd+left"
         .FocusRight => "ctrl+cmd+right", .FocusUp => "ctrl+cmd+up", .FocusDown => "ctrl+cmd+down"
@@ -57,7 +57,7 @@ fn Command.pc_keys(c: Command) -> (str, str) {
         .NextTab => ("cmd+tab or cmd+pagedown", "cmd+tab or cmd+pagedown")
         .PreviousTab => ("shift+cmd+tab or cmd+pageup", "shift+cmd+tab or cmd+pageup")
         .NextWorkspace => ("opt+down", "shift+cmd+down"), .PreviousWorkspace => ("opt+up", "shift+cmd+up")
-        .AddToChat => ("cmd+l", "")
+        .AddToChat => ("cmd+l", ""), .Dictate => ("shift+cmd+space", "")
         .FindChat | .SearchSettings => ("cmd+f", ""), .FindNext => ("cmd+g", ""), .FindPrevious => ("shift+cmd+g", "")
         .NextRegion => ("f6", ""), .PreviousRegion => ("shift+f6", "")
         .FocusLeft => ("shift+opt+left", ""), .FocusRight => ("shift+opt+right", "")
@@ -82,7 +82,7 @@ fn Command.place(c: Command) -> str {
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
         .OpenLocation | .DevTools | .Reload | .LoadAnew | .ZoomIn | .ZoomOut | .ResetZoom => "browser"
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => "workspace"
-        .Back | .Forward => "navigation"
+        .Back | .Forward => "navigation", .Dictate => ""
         .ArchiveBot => "bots", .ArchiveWorkspace | .PinWorkspace | .RenameWorkspace => "workspace"
         .NextRow | .PreviousRow | .NewProject | .NewBot
         | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar

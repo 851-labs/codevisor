@@ -1,0 +1,7 @@
+namespace client.contents
+
+/// Starts or ends dictation in the message field of the pane, if it has one.
+pub fn State.dictate(s: State) -> Option<Msg> {
+    if s is .Chat(_) { .Some(.Chat(.Composer(.Dictate(.Toggle)))) }
+    else if s is .Side(_) { .Some(.Side(.Compose(.Dictate(.Toggle)))) } else { .None }
+}

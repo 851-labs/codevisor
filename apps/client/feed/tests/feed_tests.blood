@@ -1,8 +1,10 @@
 /// The feed as somebody reads it, with the machines of the samples.
 namespace client.feed
 
-bundle News = { posts.FeedService, client.local_time.LocalTime, client.links.Browser, client.uploads.Uploads }
-bundle Samples = { client.samples.Feed, client.samples.SampleTime, client.samples.Browser, client.samples.Uploads }
+bundle News = { posts.FeedService, client.local_time.LocalTime, client.links.Browser, client.uploads.Uploads
+    client.dictation.Dictation }
+bundle Samples = { client.samples.Feed, client.samples.SampleTime, client.samples.Browser, client.samples.Uploads
+    client.dictation.Nothing }
 struct Reader { state: State, outs: Vec<Out> = [] }
 impl ui.App<Msg> for Reader {
     fn draw(page: Reader, mut v: ui.View<Msg>) {

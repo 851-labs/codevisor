@@ -11,7 +11,7 @@ pub fn State.queued_id(s: State) -> Option<str> {
 }
 /// Another message can be taken up in the middle of an edit. What was changed of the first is given up then.
 pub fn State.can_edit_queue(s: State) -> bool {
-    s.purpose is .Message | .Queue(_) && !s.composing() && s.host is .Connected(_)
+    s.purpose is .Message | .Queue(_) && !s.composing() && !s.is_dictating() && s.host is .Connected(_)
         && !s.files.any({ f => f.stage is .Held | .Sending { .. } })
 }
 pub fn State.edit_queue(mut s: State, prompt: client.chats.Prompt) {
@@ -36,6 +36,8 @@ pub fn State.edit_queue(mut s: State, prompt: client.chats.Prompt) {
 }
 pub fn State.leave_queue(mut s: State) {
     if s.composing() || !(s.purpose is .Queue(_)) { return }
+    // Words that still come belong to the message that goes, and not to the one that comes back.
+    s.dictation.end()
     let .Queue(old) = std.mem.replace(mut s.purpose, .Message) else { return }
     old.editor.focused = s.editor.focused
     s.editor = move old.editor

@@ -21,6 +21,8 @@ pub struct Known {
     pub harnesses: view client.harnesses.Harnesses
     pub skills: view Skills
     pub voice: view client.voice.line.Options, pub calling: bool
+    /// Who makes words of what somebody dictates here.
+    pub writer: client.dictation.Writer
     pub updates: Updates
 }
 pub struct ShortcutGroup { pub title: str, pub rows: Vec<ShortcutRow> }

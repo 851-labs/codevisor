@@ -1,6 +1,6 @@
-/// What somebody says goes into the message at the caret while they speak. What was there before stays as it was, and
+/// What somebody says goes into the text at the caret while they speak. What was there before stays as it was, and
 /// comes back whole if they change their mind.
-namespace client.composer
+namespace client.dictation.field
 
 @derive(Copy, Eq) enum TakeStage {
     /// The service wasn't asked yet.
@@ -24,8 +24,8 @@ struct Take {
     /// The newest last.
     levels: Vec<f32> = []
 }
-enum Dictation {
-    /// Nobody switched it on, so there is no microphone beside Send.
+enum Now {
+    /// Nobody switched it on, so there is no microphone beside the text.
     Hidden
     Ready, On(Take), Refused(client.dictation.Failure)
     /// Nobody wants this one any more, and the service has to hear that.
@@ -33,12 +33,15 @@ enum Dictation {
     /// The person wants the settings of the system where the microphone is allowed.
     Allowing
 }
-pub enum DictationMsg {
+/// The owner has the editor, and gives it along with each message.
+pub struct State { priv now: Now = .Hidden, priv tips: kit.TooltipState = kit.TooltipState.new() }
+pub fn State.new() -> State { State {} }
+pub enum Msg {
     /// The button and the shortcut: starts it, or keeps what was said.
     Toggle
     Keep, Cancel, CloseRefusal, ShowPermissions, Allowed
     Offered(bool), Started(core.RequestId), Told(core.RequestId)
-    Heard(client.dictation.Event)
+    Heard(client.dictation.Event), Tip(kit.TooltipMsg)
 }
 /// As many as the widest row shows.
 priv const MOST_LEVELS: u64 = 400
@@ -50,99 +53,102 @@ fn TakeStage.id(t: TakeStage) -> Option<core.RequestId> {
     }
 }
 /// What the service has to hear of a dictation that ends now.
-priv fn Take.stopped(t: Take) -> Dictation { if t.stage.id() is .Some(id) { .Stopping(id) } else { .Ready } }
-fn State.take(s: State) -> Option<view Take> { if s.dictation is .On(take) { .Some(take) } else { .None } }
-/// Whether what somebody says goes into this message now.
-pub fn State.is_dictating(s: State) -> bool { s.dictation is .On(_) }
-pub fn State.can_dictate(s: State) -> bool { !(s.dictation is .Hidden) && !s.editing_goal() && !s.composing() }
-pub fn State.accepts_dictation(s: State, e: client.dictation.Event) -> bool {
+priv fn Take.stopped(t: Take) -> Now { if t.stage.id() is .Some(id) { .Stopping(id) } else { .Ready } }
+fn State.take(s: State) -> Option<view Take> { if s.now is .On(take) { .Some(take) } else { .None } }
+/// Whether what somebody says goes into this text now.
+pub fn State.is_on(s: State) -> bool { s.now is .On(_) }
+/// Whether there is a microphone to press.
+pub fn State.is_offered(s: State) -> bool { !(s.now is .Hidden) }
+pub fn State.accepts(s: State, e: client.dictation.Event) -> bool {
     s.take() is .Some(take) && take.stage.id() == .Some(e.id)
 }
 
 /// What the service has to hear.
-pub fn State.ask_dictation(s: State) -> Option<Msg> needs { client.dictation.Dictation } {
-    if s.dictation is .Stopping(id) {
+pub fn State.ask(s: State) -> Option<Msg> needs { client.dictation.Dictation } {
+    if s.now is .Stopping(id) {
         client.dictation.Dictation.cancel(id)
-        return .Some(.Dictate(.Told(id)))
+        return .Some(.Told(id))
     }
-    if s.dictation is .Allowing {
+    if s.now is .Allowing {
         client.dictation.Dictation.show_permissions()
-        return .Some(.Dictate(.Allowed))
+        return .Some(.Allowed)
     }
     let offered = client.dictation.Dictation.is_offered()
-    if offered == (s.dictation is .Hidden) { return .Some(.Dictate(.Offered(offered))) }
+    if offered == (s.now is .Hidden) { return .Some(.Offered(offered)) }
     let take = s.take() ?? return .None
     match take.stage {
-        .Wanted => .Some(.Dictate(.Started(client.dictation.Dictation.start())))
+        .Wanted => .Some(.Started(client.dictation.Dictation.start()))
         .Keeping { id, told: false, .. } => {
             client.dictation.Dictation.finish(id)
-            .Some(.Dictate(.Told(id)))
+            .Some(.Told(id))
         }
         .Opening(_) | .Preparing { .. } | .Listening { .. } | .Keeping { told: true, .. } => .None
     }
 }
 
-fn State.dictate(mut s: State, move m: DictationMsg, mut cmds: ui.Cmds<Msg>) {
+/// Whether the text changed. After `Toggle` the owner gives the keyboard to the text.
+pub fn State.on(mut s: State, move m: Msg, mut editor: ui.TextArea, mut cmds: ui.Cmds<Msg>) -> bool {
     match move m {
         .Offered(is_on) => {
             // The service has switched the microphone off by itself.
-            s.end_dictation()
-            s.dictation = if is_on { .Ready } else { .Hidden }
+            s.end()
+            s.now = if is_on { .Ready } else { .Hidden }
         }
-        .Toggle => if s.is_dictating() { s.keep_dictation() } else if s.can_dictate() {
-            let before = s.editor.clone()
-            let at = s.editor.begin_stream()
-            s.dictation = .On(Take { before: move before, at })
-            s.suggestions = .Closed
-            s.search = .Closed
-            if !s.field.is_none() { cmds.focus(s.field) }
+        .Toggle => if s.is_on() { s.keep() } else if s.is_offered() && !editor.composing() {
+            let before = editor.clone()
+            let at = editor.begin_stream()
+            s.now = .On(Take { before: move before, at })
         }
-        .Started(id) => if s.dictation is .On(take) && take.stage is .Wanted { s.move_take(.Opening(id)) }
-            else { s.dictation = .Stopping(id) }
+        .Started(id) => if s.now is .On(take) && take.stage is .Wanted { s.move_take(.Opening(id)) }
+            else { s.now = .Stopping(id) }
         .Told(id) => {
-            if s.dictation is .Stopping(gone) && gone == id { s.dictation = .Ready; return }
+            if s.now is .Stopping(gone) && gone == id { s.now = .Ready; return false }
             if s.take() is .Some(take) && take.stage is .Keeping { id: mine, since, .. } && mine == id {
                 s.move_take(.Keeping { id, since, told: true })
             }
         }
-        .Keep => s.keep_dictation()
-        .Cancel => s.cancel_dictation()
-        .CloseRefusal => if s.dictation is .Refused(_) { s.dictation = .Ready }
-        .ShowPermissions => if s.dictation is .Refused(.MicrophoneDenied) { s.dictation = .Allowing }
-        .Allowed => if s.dictation is .Allowing { s.dictation = .Ready }
-        .Heard(e) => if s.accepts_dictation(e) { s.hear_words(move e.heard, cmds.now()) }
+        .Keep => s.keep()
+        .Cancel => { s.cancel(mut editor); return true }
+        .CloseRefusal => if s.now is .Refused(_) { s.now = .Ready }
+        .ShowPermissions => if s.now is .Refused(.MicrophoneDenied) { s.now = .Allowing }
+        .Allowed => if s.now is .Allowing { s.now = .Ready }
+        .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
+        .Heard(e) => if s.accepts(e) { return s.hear(move e.heard, mut editor, cmds.now()) }
     }
+    false
 }
 priv fn State.move_take(mut s: State, stage: TakeStage) {
-    if !s.is_dictating() { return }
-    if move std.mem.replace(mut s.dictation, .Ready) is .On(take) {
+    if !s.is_on() { return }
+    if move std.mem.replace(mut s.now, .Ready) is .On(take) {
         take.stage = stage
-        s.dictation = .On(move take)
+        s.now = .On(move take)
     }
 }
-/// What was heard so far stays, and nothing more comes.
-fn State.end_dictation(mut s: State) {
-    let .On(take) = s.dictation else { return }
-    s.dictation = take.stopped()
+/// Somebody types, or the text is somewhere else now: what was heard so far stays, and nothing more comes.
+pub fn State.end(mut s: State) {
+    let .On(take) = s.now else { return }
+    s.now = take.stopped()
 }
-fn State.keep_dictation(mut s: State) {
+pub fn State.keep(mut s: State) {
     let take = s.take() ?? return
     match take.stage {
-        .Wanted | .Opening(_) | .Preparing { .. } => s.cancel_dictation()
+        .Wanted | .Opening(_) | .Preparing { .. } => s.end()
         .Listening { id, since } => s.move_take(.Keeping { id, since, told: false })
         .Keeping { .. } => {}
     }
 }
-priv fn State.cancel_dictation(mut s: State) {
-    if !s.is_dictating() { return }
-    let .On(take) = std.mem.replace(mut s.dictation, .Ready) else { return }
-    s.dictation = take.stopped()
+priv fn State.cancel(mut s: State, mut editor: ui.TextArea) {
+    if !s.is_on() { return }
+    let .On(take) = std.mem.replace(mut s.now, .Ready) else { return }
+    s.now = take.stopped()
     let before = move take.before
-    before.take_over(mut s.editor)
-    s.editor = move before
+    before.take_over(mut editor)
+    editor = move before
 }
-priv fn State.hear_words(mut s: State, move heard: client.dictation.Heard, now: u64) {
-    let .On(take) = std.mem.replace(mut s.dictation, .Ready) else { return }
+/// Whether the text changed.
+priv fn State.hear(mut s: State, move heard: client.dictation.Heard, mut editor: ui.TextArea, now: u64) -> bool {
+    let .On(take) = std.mem.replace(mut s.now, .Ready) else { return false }
+    let writes = heard is .Words { .. }
     match move heard {
         .Preparing(done) => if take.stage is .Opening(id) | .Preparing { id, .. } {
             take.stage = .Preparing { id, done: ui.clamp01(done) }
@@ -154,18 +160,19 @@ priv fn State.hear_words(mut s: State, move heard: client.dictation.Heard, now: 
             if take.levels.len() >= MOST_LEVELS { let _ = take.levels.try_remove(0) }
             take.levels.push(ui.clamp01(level))
         }
-        .Words { settled, unsure } => take.write(mut s.editor, settled, unsure)
+        .Words { settled, unsure } => take.write(mut editor, settled, unsure)
         .Done => {
-            take.settle(mut s.editor)
-            return
+            take.settle(mut editor)
+            return true
         }
         .Failed(why) => {
-            take.settle(mut s.editor)
-            s.dictation = .Refused(move why)
-            return
+            take.settle(mut editor)
+            s.now = .Refused(move why)
+            return true
         }
     }
-    s.dictation = .On(move take)
+    s.now = .On(move take)
+    writes
 }
 /// What was said so far, apart from what stands around it by a space.
 priv fn Take.write(mut t: Take, mut editor: ui.TextArea, settled: str, unsure: str) {
@@ -199,7 +206,7 @@ priv fn is_space(text: str, at: u64) -> bool {
     b == ' ' || b == '\n' || b == '\t'
 }
 /// The words that may still change, in the text.
-fn State.unsure_words(s: State) -> Option<(u64, u64)> {
+pub fn State.unsure(s: State) -> Option<(u64, u64)> {
     let take = s.take() ?? return .None
     if take.unsure == 0 { return .None }
     let end = take.at + take.len

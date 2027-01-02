@@ -326,6 +326,10 @@ priv fn talk(move found: Option<(str, client.bot_pages.Msg)>) -> Option<Msg> {
     .Some(.Talk(move key, move m))
 }
 pub fn State.uploaded(s: State, e: client.uploads.Event) -> Option<Msg> { talk(s.pages.uploaded(e)) }
+pub fn State.dictate(s: State) -> Option<Msg> {
+    let key = s.selected?
+    talk(.Some((key.clone(), s.pages.current(key)?.dictate()?)))
+}
 pub fn State.heard(s: State, e: client.dictation.Event) -> Option<Msg> { talk(s.pages.heard(e)) }
 pub fn State.answered(s: State, e: client.answers.Event) -> Option<Msg> { talk(s.pages.answered(e)) }
 

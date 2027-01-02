@@ -119,7 +119,7 @@ test "a file that a machine refuses says why, and posting tries it again" {
     }
 }
 test "a post doesn't wait for its pictures to be seen, and says after a while that it is on its way" {
-    provide { Busy, client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Busy, client.dictation.Nothing, client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
         let d = open_feed()
         begin(mut d)
         d.type_text("Look")
@@ -172,7 +172,7 @@ test "a file that is taken out on its way doesn't hold up the others" {
     }
 }
 test "a photo and a film dropped from Photos keep their names, and the post says what they are" {
-    provide { Busy, client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Busy, client.dictation.Nothing, client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
         let d = open_feed()
         begin(mut d)
         let photo = ui.Parcel { source: "held:7", name: "IMG_0042.HEIC", ..WIDE }
@@ -187,7 +187,10 @@ test "a photo and a film dropped from Photos keep their names, and the post says
 }
 test "pictures are still there after the next start, in a draft and in a post that no machine has" {
     let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
-    provide { Busy, client.samples.Feed, client.samples.SampleTime, client.samples.Browser, Kept(store) } {
+    provide {
+        Busy, client.dictation.Nothing, client.samples.Feed, client.samples.SampleTime, client.samples.Browser
+        Kept(store)
+    } {
         let d = open_feed()
         begin(mut d)
         drop(mut d, [picture("a.png")])

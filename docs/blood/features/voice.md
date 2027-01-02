@@ -16,6 +16,10 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 
 - [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
 - [ ] (M) Keep hearing a call when changing audio devices on Windows.
+- [ ] (M) Dictate with the real OpenAI service. So far a stand-in on this computer answered, because nobody has given a key for it.
+- [ ] (M) Dictate on a Mac with its own recognisers, also in German, with a microphone that was refused and with a language that has to be downloaded first.
+- [ ] (M) Dictate on Windows. The microphone opens together with the speakers there, as for a call, and nobody has tried it.
+- [ ] (S) Write the dictation socket for the Blood server. The Node server has it.
 - [ ] (M) Let clicks beside the call panel reach the window behind it on Windows. Today its clear margin takes them. Captions in the floating panel stay off there until this works.
 - [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
@@ -91,3 +95,26 @@ In a private X11 desktop the panel stayed above another page and worked with the
 The Swift reference runner targets the main window and Settings. Its server provides the voice settings fixture, with no live call or simulated audio peer to create the separate floating panel. In `./b compare --list`, `chat-calls` is a transcript of tool calls and `settings-voice` is the settings page. Neither captures the Swift panel. Until there is an in-call Swift fixture, use the Swift views above for geometry and compare desktop captures of a synthetic call.
 
 The 52-point capsule has a 36-point bot portrait, 32-point microphone and 48 by 32 end button. The window leaves 24 points on every side for the shadow. Composited X11 uses an alpha surface and limits pointer input to the capsule. On X11 without compositing the server clips the window itself to that outline, giving up the shadow to keep the surrounding desktop visible.
+
+## Dictation
+
+A microphone beside Send writes what somebody says into the message, in a chat, New Chat, a side chat, with a bot and in the sheet of the feed. It is behind a switch of its own under Developer, off at first.
+
+**In the field.** A waveform takes the place of the bottom row, with Cancel at the far left, the time, and a check where Send was. A second press where the microphone was hits nothing, so nobody throws words away by accident. Words that may still change are paler. They land at the caret with the spaces they need, in small letters inside a sentence. Only words that are surely no names lose their capital, because a name looks the same to us.
+
+**Ending it.** Return, the check or ⇧⌘Space keep the words. Escape brings back the text, the selection and the steps to undo, and doesn't stop a working agent. Typing keeps the words and ends it, and so does going to another page. Silence never ends it. All of it is one step to undo.
+
+**Who writes.** `client.dictation.field` is the part that every text field holds, and it only knows the service `client.dictation`. Behind that `dictation/live/worker.blood` chooses the recogniser, and each has a file. All of them tell the same news, which `dictation/live/news.blood` describes.
+
+|            | The Mac's own                                     | OpenAI                                                           |
+| ---------- | ------------------------------------------------- | ---------------------------------------------------------------- |
+| Where      | macOS 26 and newer                                | everywhere else, and for languages the Mac can't                 |
+| Sound goes | nowhere                                           | from this computer's server to OpenAI, with the person's own key |
+| Costs      | nothing                                           | $0.017 a minute in January 2027, while the microphone is on      |
+| First word | 0.6 s, measured on a Mac with macOS 27 in English | not measured with the real service                               |
+
+On the Mac two recognisers run together. `DictationTranscriber` writes the live words, and `SpeechTranscriber` replaces each piece once it is settled, because its text is better and comes later. Where that one isn't available, as on virtual Macs, the first does it alone. A first word within a third of a second was the aim, and neither gets there.
+
+The key never leaves the server. The app sends it sound over `/v1/voice/dictation/socket`, and hears back which words are settled. OpenAI's live model finds no pauses itself, so the server ends a piece after 0.6 s of quiet.
+
+The whole way was tried on Linux with a virtual microphone, the real server and a stand-in for OpenAI: words, a long silence, a missing key and the microphone going off.

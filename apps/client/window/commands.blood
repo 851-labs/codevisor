@@ -23,7 +23,7 @@ fn Commands.new() -> Commands {
     SplitLeft, SplitUp, CloseTab, Reopen
     Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
-    FindChat, FindNext, FindPrevious, AddToChat
+    FindChat, FindNext, FindPrevious, AddToChat, Dictate
     NextRegion, PreviousRegion, FocusLeft, FocusRight, FocusUp, FocusDown
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom
@@ -60,7 +60,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .PreviousTab => ("tab.previous", "Previous Tab in Workspace")
         .NextWorkspace => ("workspace.next", "Next Workspace")
         .PreviousWorkspace => ("workspace.previous", "Previous Workspace")
-        .AddToChat => ("chat.quote", "Add Selection to Chat")
+        .AddToChat => ("chat.quote", "Add Selection to Chat"), .Dictate => ("chat.dictate", "Dictate")
         .FindChat => ("chat.find", "Find in Chat…"), .FindNext => ("chat.next", "Find Next")
         .FindPrevious => ("chat.previous", "Find Previous")
         .NextRegion => ("focus.next", "Next Part of the Window")
@@ -122,7 +122,7 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         | .Bots | .Code | .Feed | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .NextWorkspace | .PreviousWorkspace | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp
         | .FocusDown | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit
-        | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay | .SearchSettings => .None
+        | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay | .SearchSettings | .Dictate => .None
     }
 }
 /// Whether it works while the main window is closed or behind the settings. It brings that to the front then.
@@ -138,6 +138,8 @@ fn State.first_chord(s: State, c: Command) -> Option<kit.Chord> {
 }
 /// Whether it can be done now.
 fn State.can_run(s: State, c: Command) -> bool {
+    // Also in the sheet of the feed, which lies over everything else.
+    if c is .Dictate { return s.speaks_into() is .Some(_) }
     if c is .ShowWindow | .Quit { return true }
     if c is .Settings | .Updates | .Shortcuts { return s.controls_workspace() }
     if s.front() is .Settings && c is .Close | .CloseWindow { return true }
@@ -277,6 +279,10 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if s.side is .Bots && c.page_action() is .Some(a) && s.bots.dock_command(a) is .Some(m) {
         return s.handle(.Bots(move m), mut cmds)
     }
+    if c is .Dictate {
+        if s.speaks_into() is .Some(m) { s.handle(move m, mut cmds) }
+        return
+    }
     if c.page_action() is .Some(action) && s.page_index() is .Some(i) { return s.run_in_page(i, action, mut cmds) }
     match c {
         .Back | .Forward => {}
@@ -352,7 +358,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.open_settings(.Some(client.settings.places.Link { place: .Updates }), now)
         }
         .Shortcuts => s.open_settings(.Some(client.settings.places.Link.to(.Shortcuts, "")), now)
-        .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
+        .Dictate | .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}
         .OpenLocation | .DevTools | .Reload | .LoadAnew | .ZoomIn | .ZoomOut | .ResetZoom => {}
         .NewTab | .SplitLeft | .SplitRight | .SplitUp | .SplitDown | .NextPane | .PreviousPane => {}

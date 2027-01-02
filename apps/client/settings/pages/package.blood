@@ -5,7 +5,7 @@ Package {
     deps: [
         Dep { name: "client.account" }, Dep { name: "client.account.settings", allow_ffi: true }
         Dep { name: "client.machines" }, Dep { name: "client.machines.settings", allow_ffi: true }
-        Dep { name: "client.voice.line" }
+        Dep { name: "client.dictation" }, Dep { name: "client.voice.line" }
         Dep { name: "client.projects" }, Dep { name: "client.sandboxes" }
         Dep { name: "client.media" }
         Dep { name: "api" }, Dep { name: "core" }

@@ -10,7 +10,7 @@ pub enum Msg {
     Close, Post
     /// A press beside the words.
     Press
-    Edit(ui.AreaMsg), Suggestions(SuggestionMsg), Files(FileMsg)
+    Edit(ui.AreaMsg), Suggestions(SuggestionMsg), Files(FileMsg), Speech(client.dictation.field.Msg)
     /// Writes an `@`, for somebody who wants to mention an agent and doesn't know how.
     StartMention
     Tip(kit.TooltipMsg)
@@ -59,6 +59,8 @@ pub struct State {
     /// Pasted pictures that have no file yet.
     priv pasted: Vec<Pasted> = []
     priv directory: Directory = Directory {}
+    /// What somebody says into the sheet. It outlives the sheet until the microphone is off.
+    priv speech: client.dictation.field.State = client.dictation.field.State.new()
 }
 /// The drafts of the feed are kept under this name, and that of a reply under this and the post that it answers.
 priv const PLACE: str = "feed"
@@ -130,8 +132,11 @@ pub fn State.answers(s: State) -> Option<str> {
 /// the post.
 pub fn State.ask(
     s: State, online: Vec<client.workspaces.MachineId>, machine: Option<client.workspaces.MachineId>
-) -> Vec<Msg> needs { client.feed.posts.FeedService, client.uploads.Uploads } {
+) -> Vec<Msg> needs {
+    client.feed.posts.FeedService, client.dictation.Dictation, client.uploads.Uploads
+} {
     let out: Vec<Msg> = []
+    if s.speech.ask() is .Some(m) { out.push(.Speech(move m)) }
     if s.directory.is_wanted() {
         out.push(.Asked([(client.feed.posts.FeedService.load_people(m), m.clone()) for m in online]))
     }
@@ -198,6 +203,11 @@ pub fn State.on(mut s: State, move m: Msg, limit: Option<u64>, mut cmds: ui.Cmds
         s.on_files(.Add(items.clone()), limit, mut cmds)
         return .None
     }
+    if m is .Speech(_) {
+        let .Speech(said) = move m else { return .None }
+        s.on_speech(move said, mut cmds)
+        return .None
+    }
     if !(m is .Files(_)) { return s.on_sheet(move m, mut cmds) }
     let .Files(m) = move m else { return .None }
     s.on_files(move m, limit, mut cmds)
@@ -207,7 +217,12 @@ priv fn State.on_sheet(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
     let .Some(sheet) = s.sheet.take() else { return .None }
     match sheet.on(move m, s.directory.all, mut cmds) {
         .Nothing => {}
-        .Edited => s.mark_changed(sheet.to.place())
+        .Edited => {
+            s.mark_changed(sheet.to.place())
+            s.speech.end()
+        }
+        // Return keeps what was said, and the next one posts it.
+        .Post if s.speech.is_on() => s.speech.keep()
         .Post => {
             // A picture that was just pasted gets its file in the next turn.
             let written = sheet.written(s.directory.all)
@@ -216,6 +231,7 @@ priv fn State.on_sheet(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
             return if is_ready { written } else { .None }
         }
         .Close => {
+            s.speech.end()
             sheet.give_back(mut cmds)
             if !sheet.draft.is_empty() { let _ = s.drafts.insert(sheet.to.place(), sheet.draft.at_rest()) }
             return .None
@@ -224,6 +240,19 @@ priv fn State.on_sheet(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Opt
     s.sheet = .Some(move sheet)
     .None
 }
+priv fn State.on_speech(mut s: State, move m: client.dictation.field.Msg, mut cmds: ui.Cmds<Msg>) {
+    let .Some(sheet) = s.sheet.take() else {
+        // There is nothing to write into, and only the microphone may still have to be switched off.
+        let nowhere = ui.TextArea {}
+        let _ = cmds.scope(Msg.Speech) { mut c => s.speech.on(move m, mut nowhere, mut c) }
+        return
+    }
+    if m is .Toggle { sheet.take_keyboard(mut cmds) }
+    let has_changed = cmds.scope(Msg.Speech) { mut c => s.speech.on(move m, mut sheet.draft.editor, mut c) }
+    if has_changed { s.mark_changed(sheet.to.place()) }
+    s.sheet = .Some(move sheet)
+}
+pub fn State.accepts_dictation(s: State, e: client.dictation.Event) -> bool { s.speech.accepts(e) }
 /// The keyboard goes back to who had it.
 priv fn Sheet.give_back<M>(s: Sheet, mut cmds: ui.Cmds<M>) {
     if s.stage is .Shown { back, .. } && !back.is_none() { cmds.focus_back(back) }
@@ -253,7 +282,7 @@ priv fn Sheet.on(
             s.edit(ui.AreaMsg { act: .Insert { text: if is_apart { "@" } else { " @" } } }, mut cmds)
         }
         .Tip(m) => { s.tips.on(move m, mut cmds) { move m => .Tip(move m) }; .Nothing }
-        .Asked(_) | .Files(_) => .Nothing
+        .Asked(_) | .Files(_) | .Speech(_) => .Nothing
     }
 }
 /// Only what is in sight can get the keyboard, so the caret comes back there. Nothing moves for somebody who types.
