@@ -6,34 +6,45 @@ fn State.plan(s: State, prompt: Prompt, host: client.workspaces.Machine) -> Opti
     let target = s.remembered()?
     let project = target.project.clone() ?? ""
     let tree: Option<str> = .None
-    if s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) {
+    if s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) && s.place is .Host {
         tree = .Some(client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID.")))
     }
     let step = start(prompt.text, project, .None, s.composer.selection()?)
         ?? return .Some(.Failed("Couldn’t create a chat ID."))
     let .Start(session) = move step else { return .None }
+    let rental: Option<api.CreateSandboxRequest> = .None
+    if s.place is .Sandbox(profile) {
+        rental = .Some(s.rental(profile, prompt.text) ?? return .Some(.Failed("Couldn’t create a sandbox ID.")))
+    }
     .Some(.Plan(client.projects.FirstMessage {
         target: move target, body: move session.body, mode: move session.mode, checkout: move tree
-        text: prompt.text.clone(), attachments: prompt.attachments.clone()
+        text: prompt.text.clone(), attachments: prompt.attachments.clone(), rental: move rental
     }))
 }
 
 pub fn State.first_message(s: State) -> Option<client.projects.FirstMessage> {
     let saved = s.first?.intent.clone()
+    // The machine can be there already, so what it costs must not be forgotten.
+    if saved.rental is .Some(_) { return .Some(move saved) }
     if s.progress is .Failed(_, .Worktree(_, _), why) { saved.checkout_error = .Some(why.clone()) }
     else if s.progress is .Failed(_, _, _) { return .None }
     .Some(move saved)
 }
-fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
-    let .Some(chat) = saved.body.id else { return }
-    let .Some(space) = saved.body.workspace_id else { return }
+/// Where the message stays when its chat opens.
+fn State.use_chat_column(mut s: State) {
     s.landing.page.top = 28.0
     s.landing.page.side_margins = 48.0
     s.landing.page.column_width = 832.0
     s.landing.bottom_margin = 0.0
+}
+fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
+    let .Some(chat) = saved.body.id else { return }
+    let .Some(space) = saved.body.workspace_id else { return }
+    s.use_chat_column()
     let project = saved.body.project_id
     let step: Step = if saved.checkout is .Some(id) { .Worktree(project.clone(), id.clone()) }
         else if project.is_empty() { .Scratch }
+        else if saved.rental is .Some(request) { .Look(Rental { request: request.clone() }) }
         else { .Start(client.projects.Start {
             workspace: client.workspaces.WorkspaceId { text: space.clone() }
             chat: client.workspaces.ChatId { text: chat.clone() }
@@ -53,7 +64,7 @@ fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
 }
 
 pub fn State.restore_first(mut s: State, move saved: client.projects.FirstMessage) {
-    if saved.target.sandbox is .Some(_) || saved.target.machine.is_empty() { return }
+    if saved.target.sandbox is .Some(_) && saved.rental is .None || saved.target.machine.is_empty() { return }
     s.restore(saved.target.clone())
     let draft = client.composer.SavedDraft { text: saved.text.clone() }
     let machine = saved.target.machine

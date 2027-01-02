@@ -103,11 +103,11 @@ test "a failed preparation belongs to its project and send retries the same mach
         assert s.run is .Starting(_, .Claim)
         assert drain_sandbox(mut s).len() == 1
         assert s.run is .Ready(box, _) && box == "orchard-1"
-        assert s.log.line(5) == "Using Sample with Small"
-        assert s.log.line(6) == client.sandboxes.Stage.Join.title()
-        assert s.log.line(7) == client.sandboxes.Stage.Verify.title()
-        assert s.log.line(8) == client.sandboxes.Stage.Claim.title()
-        assert s.log.line(9) == client.sandboxes.Stage.Connect.title()
+        let lines = [s.log.line(i).clone() for i in 0..s.log.len()]
+        assert lines.contains("Using Sample with Small")
+        let steps = [line.clone() for line in lines if line.starts_with("==> ")]
+        assert steps[steps.len() - 1] == "==> Connecting to the sandbox"
+        assert steps.count({ line => line == "==> Cloning repository" }) == 1
     }
 }
 

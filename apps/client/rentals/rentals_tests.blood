@@ -37,7 +37,7 @@ priv fn settle(mut s: State, known: client.workspaces.Snapshot, mut c: ui.Cmds<M
     let last = core.RequestId.new(0)
     for _ in 0..4 {
         let m = s.ask(known) ?? return last
-        if m is .Listing(id) | .Waking(_, id) { last = id }
+        if m is .Listing(id) | .Waking(_, id) | .Returning(_, id) { last = id }
         s.on(move m, known, mut c)
     }
     last
@@ -185,5 +185,22 @@ test "an agent shows from the first step of its machine until it has a chat, and
         s.arrivals.remove(left[0])
         for m in move s.arrivals.ask(known) { s.on(move m, known, mut c) }
         assert Notes.asked().contains("remove 1") && !Notes.asked().contains("list on cloud:one")
+    }
+}
+
+test "a machine that nobody wants is given back until its server has answered" {
+    provide { Silent } {
+        let (s, c) = (State.new(), ui.Cmds.new<Msg>())
+        let known = world(.Connecting)
+        s.release("box")
+        s.release("box")
+        let id = settle(mut s, known, mut c)
+        s.on(.Event(Event { id, answer: .Removed(.Err(.Interrupted { reason: "Away" })) }), known, mut c)
+        assert s.unreturned() == ["box"]
+        s.on(.ReturnAgain("box"), known, mut c)
+        let .Some(.Returning(_, again)) = s.ask(known) else { return assert false }
+        s.on(.Returning("box", again), known, mut c)
+        s.on(.Event(Event { id: again, answer: .Removed(.Ok(())) }), known, mut c)
+        assert s.unreturned().is_empty() && Notes.asked().count({ a => a == "remove box" }) == 2
     }
 }

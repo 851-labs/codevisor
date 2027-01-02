@@ -33,6 +33,8 @@ pub struct DefaultChange {
     pub copies: Vec<Inventory>
     pub first: Option<FirstMessage> = .None
     pub sending: Option<Vec<FirstMessage>> = .None
+    /// Rented machines that nobody wants and that no server has taken back yet.
+    pub returns: Option<Vec<str>> = .None
 }
 
 /// A local send intent. Retrying uses the same checkout, session and message identities.
@@ -44,6 +46,8 @@ pub struct DefaultChange {
     pub checkout_error: Option<str> = .None
     pub text: str
     pub attachments: Vec<client.chats.Attachment>
+    /// The machine that this message rents. Its id is made here, so asking again never rents a second one.
+    pub rental: Option<api.CreateSandboxRequest> = .None
 }
 pub enum Receipt { Stored(u64), Failed(u64) }
 pub service ProjectStore {

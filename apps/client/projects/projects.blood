@@ -9,7 +9,7 @@ pub struct Start {
 pub enum Request {
     Manage(Manage)
     History(History)
-    Profiles, Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
+    Profiles, Sandbox(api.CreateSandboxRequest), Look(str), Retry(str), Log(str)
     Default(str, api.ProjectRunLocation)
     Git(Git)
     List, Scratch, Worktree(str, str), CheckTree(str, str), Start(Start), Mode(str, str)
@@ -20,6 +20,7 @@ pub enum Answer {
     History(HistoryAnswer)
     Profiles(Result<api.SandboxProfilesResponse, api.Failure>)
     Sandbox(Result<api.Sandbox, api.Failure>)
+    Log(Result<Vec<api.SandboxSetupLog>, api.Failure>)
     Saved(Result<(), api.Failure>)
     Git(GitAnswer)
     Recent(Result<Vec<api.ProjectRecommendation>, api.Failure>)

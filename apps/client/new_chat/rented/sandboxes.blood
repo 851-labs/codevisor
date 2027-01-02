@@ -75,18 +75,22 @@ priv fn State.agent(s: State, text: str) -> Option<api.SandboxAgentStart> {
     if !model.is_empty() { agent.model = .Some(model.clone()) }
     .Some(move agent)
 }
-fn State.sandbox(s: State, profile: str, text: str, project: str) -> Option<Step>
+fn State.rental(s: State, profile: str, text: str) -> Option<api.CreateSandboxRequest>
     needs { client.projects.Projects } {
-    let id = client.projects.Projects.identity()?
-    let agent = s.agent(text)?
-    .Some(.Sandbox(api.CreateSandboxRequest {
-        id: .Some(id), profile_id: profile.clone(), project_id: project.clone()
-        agent: .Some(move agent)
-    }))
+    let request = api.CreateSandboxRequest {
+        id: .Some(client.projects.Projects.identity()?), profile_id: profile.clone(), project_id: ""
+        agent: .Some(s.agent(text)?)
+    }
+    if s.project() is .Some(p) {
+        request.project_id = p.id.clone()
+        request.project_name = .Some(p.name.clone())
+        request.repo_url = p.repo_url.clone()
+    }
+    .Some(move request)
 }
 fn received(text: Prompt, box: api.Sandbox) -> Progress {
     match box.state {
-        .Creating | .Bootstrapping | .Syncing | .Cloning => .Next(text.clone(), .Wait(box.id.clone()))
+        .Creating | .Bootstrapping | .Syncing | .Cloning => .SettingUp(text.clone(), box.id.clone())
         .Ready => {
             if box.workspace_id is .Some(space) && box.agent_id is .Some(chat) {
                 return .Remote(text.clone(), client.workspaces.WorkspaceId { text: space.clone() },

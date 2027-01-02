@@ -28,7 +28,14 @@ pub struct Source {
 }
 pub enum Step {
     Scratch, Worktree(str, str), CheckTree(str, str), Start(client.projects.Start), Mode(client.projects.Start, str)
-    Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
+    /// Look comes before Rent: the machine can be there from an answer that got lost, or from before a restart.
+    Look(Rental), Rent(Rental), Wait(str), Retry(str)
+}
+struct Rental {
+    request: api.CreateSandboxRequest
+    /// Why it was refused, unless the machine turns out to be there.
+    refusal: Option<str> = .None
+    tries: u64 = 0
 }
 struct Prompt {
     text: str
@@ -41,6 +48,8 @@ enum Progress {
     Installing(Prompt, str)
     Preparing(Prompt)
     Building(Prompt, str, str)
+    /// The rented machine is being set up, until it is time to look again.
+    SettingUp(Prompt, str)
     Disconnected(Prompt, Step, core.RequestId)
     Checkout(Prompt, str, Option<str>), Next(Prompt, Step)
     Waiting(Prompt, Step, core.RequestId)
@@ -65,6 +74,7 @@ pub struct State {
     priv recent: Vec<client.projects.LastTarget> = []
     priv setup: client.sandbox_setup.State = client.sandbox_setup.State.new()
     priv lines: kit.terminal.LogState = kit.terminal.LogState.new()
+    priv line_count: u64 = 0
     priv timing: SetupClock = .Stopped
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
@@ -81,6 +91,8 @@ pub enum Out {
     Preview(client.composer.Gallery)
     AddProject, ManageProjects(Option<str>), ManageMachines, ManageSandboxes
     Open(client.workspaces.WorkspaceId, client.workspaces.ChatId, Option<client.models.Selection>)
+    /// Nobody waits for this rented machine any more.
+    Release(str)
     Setup(client.workspaces.MachineId, Source)
 }
 pub enum Msg {
@@ -96,6 +108,7 @@ pub enum Msg {
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
     FollowUp(client.composer.Msg), CheckoutDetails
+    ReadingLog(core.RequestId), LookAgain(str), HostAway
     Plan(client.projects.FirstMessage)
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
     SentToMachine, CheckTree(str), Resume(core.RequestId), Folder, Retry, Edit, Reload, Failed(str)
@@ -176,17 +189,17 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
         && (visible || s.progress is .Preparing(_)) {
         return .Some(.Loading(host.id.clone(), client.projects.Projects.ask(host.id, .List)))
     }
-    if s.first is .Some(_) && (!stored || !(host.reach is .Online(_))) { return .None }
+    if s.first is .Some(_) && !(host.reach is .Online(_)) {
+        return if s.rental_id().is_some() && s.progress is .Next(_, _) { .Some(.HostAway) } else { .None }
+    }
+    if s.first is .Some(_) && !stored { return .None }
+    if move s.ask_log(host.id) is .Some(m) { return .Some(move m) }
     let step: Step = match s.progress {
         .Preparing(text) => {
             if !(s.catalog is .Ready(_)) || s.lookup is .Pending { return .None }
             if s.composer.selection() is .None { return .Some(.Edit) }
             if s.target is .Default | .Remembered(_) | .Missing(_) { return .None }
-            if s.place is .Host { return s.plan(text, host) }
-            let .Sandbox(profile) = s.place else { return .None }
-            if s.target is .Project { id, .. } {
-                s.sandbox(profile, text.text, id) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
-            } else { .Scratch }
+            return s.plan(text, host)
         }
         .Checkout(text, project, tree) => {
             if s.first is .Some(saved) {
@@ -194,13 +207,14 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
                 next.body.project_id = project.clone()
                 next.body.worktree_name = tree.clone()
                 next.checkout = .None
+                if next.rental is .Some(wanted) {
+                    let request = wanted.clone()
+                    request.project_id = project.clone()
+                    next.rental = .Some(move request)
+                }
                 return .Some(.Plan(move next))
             }
-            if s.place is .Sandbox(profile) {
-                s.sandbox(profile, text.text, project) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
-            } else {
-                start(text.text, project, tree, s.composer.selection()?) ?? return .Some(.Failed("Couldn’t create a chat ID."))
-            }
+            start(text.text, project, tree, s.composer.selection()?) ?? return .Some(.Failed("Couldn’t create a chat ID."))
         }
         .Next(_, step) => step.clone()
         .Remote(_, _, _) | .Unlinked(_, _, _) | .Halted(_, _, _) | .OpeningBackups(_) => return .None
@@ -217,12 +231,13 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
             client.chats.Chats.open(host.id, session.chat)
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
-        .Editing | .Installing(_, _) | .Building(_, _, _) | .Sandbox(_, _) | .NeedsHost(_)
+        .Editing | .Installing(_, _) | .Building(_, _, _) | .SettingUp(_, _) | .Sandbox(_, _) | .NeedsHost(_)
         | .Waiting(_, _, _) | .Disconnected(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
         .Mode(session, mode) => .Mode(session.chat.text.clone(), mode.clone())
-        .Sandbox(body) => .Sandbox(body.clone()), .Wait(id) => .Wait(id.clone()), .Retry(id) => .Retry(id.clone())
+        .Look(r) => .Look(r.request.id.clone() ?? ""), .Rent(r) => .Sandbox(r.request.clone())
+        .Wait(id) => .Look(id.clone()), .Retry(id) => .Retry(id.clone())
         .Scratch => .Scratch, .Worktree(p, id) => .Worktree(p.clone(), id.clone())
         .CheckTree(p, id) => .CheckTree(p.clone(), id.clone())
         .Start(session) => .Start(session.clone())

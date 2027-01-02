@@ -186,7 +186,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                         s.adding.state.setup(move machine, move source.machine, move source.project)
                         cmds.focus_in(client.add_project.region_id())
                     }
-                    .None => {}
+                    .Some(.Release(box)) => s.give_back(move box), .None => {}
                 }
             }
         }

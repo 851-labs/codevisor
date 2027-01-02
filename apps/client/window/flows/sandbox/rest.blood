@@ -13,7 +13,12 @@ fn State.follow_rentals(mut s: State, now: u64) {
         }
     }
 }
+fn State.give_back(mut s: State, move box: str) {
+    s.chosen.rentals.release(move box)
+    s.chosen.records.disk.changed()
+}
 fn State.on_rentals(mut s: State, move m: client.rentals.Msg, mut cmds: ui.Cmds<Msg>) {
+    if m is .Event(e) && e.answer is .Removed(_) { s.chosen.records.disk.changed() }
     cmds.scope({ (move m: client.rentals.Msg) -> Msg => .Rentals(move m) }) { mut c =>
         s.chosen.rentals.on(move m, s.known, mut c)
     }

@@ -28,6 +28,8 @@ pub fn Stage.title(stage: Stage) -> str {
     }
 }
 
+pub fn Stage.heading(stage: Stage) -> str { stage.title().replace("…", "") }
+
 @derive(Copy, Eq) pub enum Problem {
     Full, Unavailable, NoHost, Rejected, Clone, MissingFolder, Link, Stopped, Timeout, UnknownMachine
     NoConnection, LostReply, Destroying, Archived, Unknown

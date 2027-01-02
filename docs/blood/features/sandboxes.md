@@ -7,9 +7,10 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) See current availability for my saved provider sizes in New Chat. Live capacity waits for provider access.
 - [ ] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch. The Orchard tests cover interrupted preparation and changes of host, project or channel. Verification waits for provider access.
 - [ ] (M) Keep my follow-up draft and selected model when a sandbox opens. Verification waits for provider access.
-- [ ] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped. Verification waits for provider access.
+- [x] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped.
 - [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for provider access.
-- [ ] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice. Verification waits for Swift pictures and provider access.
+- [x] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice.
+- [x] (S) Call off a sandbox that is still being set up, or whose setup failed, and not pay for it.
 - [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
 - [x] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
 - [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.

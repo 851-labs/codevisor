@@ -1,0 +1,136 @@
+namespace client.new_chat
+
+priv fn message() -> client.projects.FirstMessage {
+    client.projects.FirstMessage {
+        target: client.projects.LastTarget { machine: "laptop", project: .None, sandbox: .Some("small") }
+        body: api.CreateSessionRequest {
+            id: .Some("chat"), workspace_id: .Some("space"), project_id: "scratch", harness_id: "codex"
+            title: .Some("Sort the fruit")
+        }
+        mode: .None, checkout: .None, text: "Sort the fruit", attachments: []
+        rental: .Some(api.CreateSandboxRequest { id: .Some("box"), profile_id: "small", project_id: "scratch" })
+    }
+}
+priv fn starting() -> State {
+    let s = State.new()
+    s.restore_first(message())
+    s
+}
+priv fn box(move state: api.SandboxState) -> api.Sandbox {
+    api.Sandbox { id: "box", name: "Linux", provider: .Daytona, project_id: "scratch", state, created_at: "" }
+}
+/// Sends the step that is due and gives it this answer.
+priv fn answer(mut s: State, move result: Result<api.Sandbox, api.Failure>) {
+    let .Next(text, step) = s.progress else { return assert false }
+    let id = core.RequestId.new(7)
+    s.progress = .Waiting(text.clone(), step.clone(), id)
+    s.hear(client.projects.Event { id, answer: .Sandbox(move result) })
+}
+priv fn refused(status: u16, why: str) -> Result<api.Sandbox, api.Failure> {
+    .Err(.Refused { status, message: why.clone() })
+}
+
+test "a lost reply looks for the machine with the same ID before it rents again" {
+    let s = starting()
+    assert s.progress is .Next(_, .Look(r)) && r.request.id == .Some("box")
+    answer(mut s, refused(404, "No sandbox box"))
+    assert s.progress is .Next(_, .Rent(r)) && r.request.id == .Some("box")
+    answer(mut s, .Err(.Interrupted { reason: "The connection ended" }))
+    assert s.progress is .Disconnected(_, .Look(r), _) && r.request.id == .Some("box")
+    s.resume(core.RequestId.new(7))
+    answer(mut s, .Ok(box(.Creating)))
+    assert s.progress is .SettingUp(p, id) && id == "box" && p.text == "Sort the fruit"
+}
+
+test "a machine that is there already is followed, and a real refusal says why" {
+    let s = starting()
+    answer(mut s, refused(404, ""))
+    answer(mut s, refused(409, "A sandbox box already exists"))
+    answer(mut s, .Ok(box(.Cloning)))
+    assert s.progress is .SettingUp(_, id) && id == "box"
+
+    s = starting()
+    answer(mut s, refused(404, ""))
+    answer(mut s, refused(409, "Enable sandboxes first"))
+    answer(mut s, refused(404, ""))
+    assert s.progress is .Failed(_, .Look(r), why) && why == "Enable sandboxes first" && r.refusal.is_none()
+
+    s = starting()
+    answer(mut s, refused(404, ""))
+    answer(mut s, refused(400, "This profile is full."))
+    assert s.progress is .Failed(_, .Look(_), why) && why == "This profile is full."
+}
+
+test "a provider that keeps failing stops after a few tries and says why" {
+    let s = starting()
+    let rented: u64 = 0
+    for _ in 0..20 {
+        if s.progress is .Failed(_, _, _) { break }
+        if s.progress is .Disconnected(_, _, id) { s.resume(id) }
+        if s.progress is .Next(_, .Rent(_)) {
+            rented += 1
+            answer(mut s, refused(503, "Codevisor Cloud is away"))
+        } else { answer(mut s, refused(404, "")) }
+    }
+    assert rented == MOST_TRIES && s.progress is .Failed(_, .Look(_), why) && why == "Codevisor Cloud is away"
+}
+
+test "a connection that drops during setup goes on, and a machine that somebody removed says so" {
+    let s = starting()
+    answer(mut s, .Ok(box(.Cloning)))
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.LookAgain("other"), client.workspaces.Snapshot {}, [], mut c)
+    assert s.progress is .SettingUp(_, _)
+    let _ = s.on(.LookAgain("box"), client.workspaces.Snapshot {}, [], mut c)
+    answer(mut s, .Err(.Unreachable { reason: "Offline" }))
+    assert s.progress is .Disconnected(_, .Wait(id), request) && id == "box"
+    s.resume(core.RequestId.new(7))
+    answer(mut s, refused(404, "No sandbox box"))
+    assert s.progress is .Failed(_, .Look(r), why) && why.contains("removed") && r.request.id == .Some("box")
+}
+
+test "after a restart the same machine is followed with the same words" {
+    let s = starting()
+    answer(mut s, .Ok(box(.Cloning)))
+    let saved = std.json.encode(s.first_message() ?? return assert false)
+    let again = State.new()
+    let read = std.json.decode<client.projects.FirstMessage>(saved) ?? return assert false
+    again.restore_first(move read)
+    assert again.progress is .Next(p, .Look(r)) && r.request.id == .Some("box") && p.text == "Sort the fruit"
+    assert again.pending_row() is .Some(row) && row.phase is .Running
+    let old = message()
+    old.rental = .None
+    again = State.new()
+    again.restore_first(move old)
+    assert again.progress is .Editing
+}
+
+test "editing the message gives the machine back and keeps the words" {
+    let s = starting()
+    let box_state = box(.Failed)
+    box_state.error = .Some("The disk is full.")
+    answer(mut s, .Ok(move box_state))
+    assert s.progress is .Failed(_, .Retry(id), why) && id == "box" && why == "The disk is full."
+    assert s.first_message().is_some()
+    let c = ui.Cmds.new<Msg>()
+    let out = s.on(.Edit, client.workspaces.Snapshot {}, [], mut c)
+    assert out is .Some(.Release(id)) && id == "box"
+    assert s.composer.text() == "Sort the fruit" && s.first.is_none() && s.place is .Sandbox(_)
+}
+
+test "a server that is away is said at once, and the setup goes on when it is back" {
+    let known = client.samples.snapshot()
+    let s = starting()
+    let c = ui.Cmds.new<Msg>()
+    provide { client.samples.Everything } {
+        known.machines[0].reach = .Offline { reason: "Off", last_seen: .None }
+        let .Some(away) = s.ask(known, true) else { return assert false }
+        let _ = s.on(move away, known, [], mut c)
+        assert s.progress is .Disconnected(_, .Look(_), _)
+        let _ = s.on(.Resume(core.RequestId.new(0)), known, [], mut c)
+        assert s.progress is .Disconnected(_, _, _)
+        known.machines[0].reach = .Online(.ThisComputer)
+        let _ = s.on(.Resume(core.RequestId.new(0)), known, [], mut c)
+        assert s.progress is .Next(_, .Look(r)) && r.request.id == .Some("box")
+    }
+}
