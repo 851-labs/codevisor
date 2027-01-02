@@ -55,6 +55,7 @@ fn State.on_page_out(
             }
             s.open_settings(.Some(move link), cmds.now())
         }
+        .Some(.AgentSettings(obstacle)) => s.open_agent(obstacle, cmds.now())
         .Some(.Preview(files, at, me)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
             let machine = space.machine.text.clone()

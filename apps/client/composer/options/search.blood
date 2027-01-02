@@ -38,7 +38,7 @@ fn Picker.choices(picker: Picker, key: client.models.OptionId) -> Option<(str, k
             else { choice_list(all[selected], key) }
         }
         .Ready(h) | .Refused(h, _) => choice_list(h, key)
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_)
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_) | .Barred(_)
         | .Pending(_, _) | .Saving(_, _, _) => .None
     }
 }

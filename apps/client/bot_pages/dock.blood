@@ -43,9 +43,11 @@ fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>)
         page.on(move m, mut c)
     }
     page.fold_hosted()
-    if out is .Some(.WentIn) { cmds.send(.WentIn) }
-    if move out is .Some(.Preview(files, at, focus)) {
-        cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
+    match move out {
+        .Some(.WentIn) => cmds.send(.WentIn)
+        .Some(.Preview(files, at, focus)) => cmds.send(.Preview(s.machine.text.clone(), move files, at, focus))
+        .Some(.AgentSettings(obstacle)) => cmds.send(.AgentSettings(move obstacle))
+        _ => {}
     }
     s.deck = .Mounted(move w, move page)
 }

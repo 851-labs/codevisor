@@ -207,6 +207,7 @@ priv fn State.on_content(
         .Some(.Wake) => return .Some(.Wake)
         .Some(.PluginSettings(link)) => return .Some(.PluginSettings(move link))
         .Some(.AccountSettings(chat, issue)) => return .Some(.AccountSettings(move chat, issue))
+        .Some(.AgentSettings(obstacle)) => return .Some(.AgentSettings(move obstacle))
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.NewTab) => {
             s.open_tab()

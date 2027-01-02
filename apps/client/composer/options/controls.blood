@@ -16,7 +16,7 @@ fn State.open_control(s: State, control: Control, mut cmds: ui.Cmds<Msg>) {
         .Ready(h) | .Refused(h, _) => open_control_menu(h, control, mut cmds)
         .Draft(d) => if d.catalog is .Ready { all, selected } { open_control_menu(all[selected], control, mut cmds) }
         .Pending(_, _) | .Saving(_, _, _) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_)
-        | .Checking(_) | .Failed(_) => {}
+        | .Checking(_) | .Failed(_) | .Barred(_) => {}
     }
 }
 priv fn open_control_menu(h: client.models.Harness, control: Control, mut cmds: ui.Cmds<Msg>) {
@@ -41,12 +41,13 @@ fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         .Draft(d) => if d.catalog is .Ready { all, selected } {
             s.draw_options(all[selected], room, p, mut v)
         } else { s.notice(room, p, mut v) }
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_) =>
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_)
+        | .Barred(_) =>
             s.notice(room, p, mut v)
     }
 }
 priv fn State.notice(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let enabled = s.picker is .Failed(_)
+    let enabled = s.picker is .Failed(_) | .Barred(_)
         || s.picker is .Draft(d) && (d.catalog is .Failed(_, _) | .Empty | .Checking { .. } | .Ready { .. })
     let label = kit.GhostLabel { icon_width: 0.0, leading: 6.0, trailing: 6.0, metrics: p.metrics }
     let w = std.num.min(room, label.width(mut v, s.picker_title))
@@ -142,6 +143,12 @@ pub fn State.model_section(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>
                 let row = kit.FormRow { title: why.clone(), w, is_first: true }
                 kit.form_row(mut v, "error", row, p) { mut v =>
                     kit.button(mut v, "retry", "Retry", kit.Button {}, p, .OpenPicker)
+                }
+            }
+            .Barred(obstacle) => {
+                let row = kit.FormRow { title: obstacle.words(), w, is_first: true }
+                kit.form_row(mut v, "barred", row, p) { mut v =>
+                    kit.button(mut v, "settings", "Open Settings", kit.Button {}, p, .OpenPicker)
                 }
             }
             .Ready(h) | .Refused(h, _) => model_rows(h, true, w, p, mut v)

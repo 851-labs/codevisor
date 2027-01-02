@@ -109,7 +109,7 @@ test "a chat whose harness is being checked says so, and then shows its model or
         s.recheck = .Asking(second)
         let now = if is_signed_in { example("demo") } else { client.models.Harness { access: .SignIn, ..checked.clone() } }
         s.hear(client.models.Event { id: second, answer: .Catalog(.Ok([now])) })
-        assert s.picker is .Ready(_) == is_signed_in && s.picker is .Failed(_) != is_signed_in
+        assert s.picker is .Ready(_) == is_signed_in && s.picker is .Barred(_) != is_signed_in
     }
 }
 
@@ -121,9 +121,15 @@ test "a chat whose harness isn't offered asks why, and tries again after the har
     s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([])) })
     assert s.picker is .Absent(session) && session.harness_id == "demo" && s.picker.title() == "Loading models…"
     s.asked(second)
-    assert s.accepts(client.models.Event { id: second, answer: .Absence(.Ok("")) })
-    s.hear(client.models.Event { id: second, answer: .Absence(.Ok("Demo is turned off in Settings")) })
-    assert s.picker.title() == "Demo is turned off in Settings · Retry"
+    assert s.accepts(client.models.Event { id: second, answer: .Absence(.Ok(.Unclear(""))) })
+    s.hear(client.models.Event { id: second, answer: .Absence(.Ok(.Barred(client.models.Obstacle {
+        harness: "demo", name: "Demo", need: .TurnOn
+    }))) })
+    assert s.picker.title() == "Demo is turned off · Open Settings"
+    let cmds = ui.Cmds.new<Msg>()
+    // Trying again can't help, so it leads to where that changes, and waits there.
+    let out = s.on(.OpenPicker, .Ready, mut cmds)
+    assert out is .Some(.AgentSettings(one)) && one.harness == "demo" && s.picker is .Barred(_)
     s.harnesses_changed(client.workspaces.MachineId { text: "laptop" })
     assert s.picker is .Initial
 }

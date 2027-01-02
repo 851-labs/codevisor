@@ -30,9 +30,24 @@ pub enum Answer {
     Skills(Result<api.ComposerSkills, api.Failure>)
     Session(Result<Session, api.Failure>)
     Catalog(Result<Vec<Harness>, api.Failure>)
-    /// In the words of a person, such as “Codex is turned off in Settings”.
-    Absence(Result<str, api.Failure>)
+    Absence(Result<Absence, api.Failure>)
     Chosen(Result<Confirmation, api.Failure>)
+}
+pub enum Absence {
+    /// Only a person can change that, in the settings.
+    Barred(Obstacle)
+    /// It can be there the next time.
+    Unclear(str)
+}
+/// What a person has to do before an agent can work on a machine.
+@derive(Eq, Show) pub struct Obstacle { pub harness: str, pub name: str, pub need: Need }
+@derive(Copy, Eq, Show) pub enum Need { TurnOn, Install, SignIn }
+pub fn Obstacle.words(o: Obstacle) -> str {
+    match o.need {
+        .TurnOn => "${o.name} is turned off"
+        .Install => "${o.name} isn’t installed on this machine"
+        .SignIn => "${o.name} needs you to sign in"
+    }
 }
 pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 // Not a state: what a server says, read once and then turned into what it means.

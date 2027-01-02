@@ -21,7 +21,7 @@ fn State.find_suggestions(mut s: State) {
             }
             t.matches(s.skills, all[selected], all[selected].skills)
         }
-        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_)
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Absent(_) | .Checking(_) | .Failed(_) | .Barred(_)
         | .Pending(_, _) | .Saving(_, _, _) => {
             s.suggestions = .Closed
             return

@@ -60,7 +60,9 @@ pub layer Models: client.models.Models needs { Catalog } {
                         }
                     ]
                 }]))
-                .Absence(_) => .Absence(.Ok("The agent is turned off in Settings"))
+                .Absence(harness) => .Absence(.Ok(.Barred(client.models.Obstacle {
+                    harness: harness.clone(), name: "The agent", need: .TurnOn
+                })))
                 .Choose { .. } => .Chosen(.Ok(.Accepted))
             }
             d.events.push(client.models.Event { id, answer: move answer })

@@ -48,6 +48,7 @@ pub enum Msg {
     TurnSetup(client.chats.SetupChoice), Wake
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
+    AgentSettings(client.models.Obstacle)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
 

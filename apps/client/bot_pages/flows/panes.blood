@@ -39,8 +39,12 @@ fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut 
         let out = cmds.scope({ (move one: client.conversation.Msg) -> Msg => .Chat(page.clone(), move one) }) { mut c =>
             pane.chat.on(move m, mut c)
         }
-        if move out is .Some(.Preview(files, at, focus)) {
-            cmds.send(.Preview(pane.machine.text.clone(), move files, at, focus))
+        match move out {
+            .Some(.Preview(files, at, focus)) => {
+                cmds.send(.Preview(pane.machine.text.clone(), move files, at, focus))
+            }
+            .Some(.AgentSettings(obstacle)) => cmds.send(.AgentSettings(move obstacle))
+            _ => {}
         }
         break
     }
