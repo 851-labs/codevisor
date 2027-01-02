@@ -10,6 +10,7 @@
 #include <tlhelp32.h>
 
 #pragma comment(lib, "ws2_32")
+#pragma comment(lib, "advapi32")
 
 extern int32_t web_start(void);
 extern void web_keep(const uint8_t *profile, size_t length, const uint8_t *cache, size_t size);
@@ -19,6 +20,7 @@ extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
 extern uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height, double *scale);
 extern int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view);
 extern void web_stop(void);
+extern void web_dark(int32_t is);
 
 #include "../protocol.h"
 
@@ -177,6 +179,36 @@ static bool page_gets_keyboard(bool is_page) {
     return GetFocus() && IsChild(client, GetFocus()) == is_page;
 }
 
+static COLORREF on_screen(int x, int y) {
+    POINT at = {x, y};
+    ClientToScreen(client, &at);
+    const HDC screen = GetDC(NULL);
+    const COLORREF color = GetPixel(screen, at.x, at.y);
+    ReleaseDC(NULL, screen);
+    return color;
+}
+// In a dark app on a light Windows, no page turns light when the next one takes its place, or for the developer tools.
+static void stay_dark(uint32_t slot) {
+    static const char as_the_app[] = "<style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>";
+    visit(slot, as_the_app);
+    wait_for_page(slot);
+    for (int i = 0; i < 5; i++) {
+        visit(slot, as_the_app);
+        for (const ULONGLONG until = GetTickCount64() + 500; GetTickCount64() < until;) {
+            for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+            assert(on_screen(WIDTH / 2, HEIGHT / 2) != RGB(255, 255, 255));
+        }
+    }
+    visit(slot, "<body><script>const m = matchMedia('(prefers-color-scheme: dark)'), t = () => document.title += m.matches ? "
+                "'D' : 'L'; m.onchange = t; t()</script>");
+    assert(hears(slot, "\"title\":\"D\""));
+    act(slot, ACTION_TOOLS, "");
+    for (const ULONGLONG until = GetTickCount64() + 3000; GetTickCount64() < until;) take_news(slot);
+    assert(!strstr(pages[slot].text, "\"title\":\"DL"));
+    web_dark(0);
+    assert(hears(slot, "\"title\":\"DL\""));
+}
+
 // ---- A machine whose only page says which cookies came with the request, and makes two
 
 static DWORD WINAPI answer(void *context) {
@@ -261,6 +293,7 @@ int main(void) {
     // Chromium gives the wheel to the window that lies there, whoever got its message.
     client = CreateWindowExW(WS_EX_TOPMOST, L"PageTest", L"Browser test", WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 40, 40, WIDTH + 40, HEIGHT + 60, NULL, NULL, kind.hInstance, NULL);
     const ULONGLONG begun = GetTickCount64();
+    web_dark(1);
     assert(client && web_start());
 
     open_page(1, "data:text/html,<title>First %22page%22</title><body style='background:rgb(0,128,255)'>");
@@ -346,6 +379,8 @@ int main(void) {
     assert(hears(1, "\"error\":-1000"));
     visit(1, "<title>After the crash</title>");
     assert(hears(1, "\"title\":\"After the crash\""));
+
+    stay_dark(1);
 
     // Each machine has a proxy. Without one that answers nothing may be reached, not even this computer.
     static const char proxy[] = "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:45874\",\"username\":\"a\",\"password\":\"b\"}";
