@@ -142,7 +142,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
     if allow && move a.recorder.take_reports() is .Some(h) {
         let failed: Option<errors.live.Failure> = match a.window.launch.gate {
             .Problem(.Server(_)) | .Server(_, .Offline(_)) => .Some(.ServerStart)
-            .Problem(.Upgrade(_)) => .Some(.Upgrade)
+            .Problem(.Upgrade(_) | .DamagedChats) => .Some(.Upgrade)
             .Problem(.FirstRun(_)) => .Some(.Setup)
             .Ready | .Opening | .Reading | .Server(_, .Starting | .Slow | .Late)
             | .Health(_, _, _) | .Checking | .Asking(_) | .Setup(_, _) | .Saving | .Writing

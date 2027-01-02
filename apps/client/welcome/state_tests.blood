@@ -103,7 +103,7 @@ test "an update of the data shows every step, and goes on when the server is sil
     let _ = s.on(.Probe)
     let _ = s.on(.Sent(core.RequestId.new(10)))
     let _ = s.on(.Health(core.RequestId.new(10), .Ok(move health)))
-    assert title(s.gate) == "Codevisor Couldn’t Update Your Data" && s.what_went_wrong() == "The disk is full"
+    assert title(s.gate) == "Codevisor Couldn’t Update Your Data" && s.what_went_wrong() == client.launch.NO_ROOM
     assert s.on(.Continue) is .Reveal && !s.covered()
 }
 /// How often a server is asked that falls silent, and where that ends.
@@ -348,4 +348,19 @@ test "a successful scan with no recent projects is complete" {
     assert finished.projects is .Done(items) && items.is_empty() && finished.finished()
     status.state = .Failed
     assert progress(status, .Done(["Demo"])).projects is .Failed(_)
+}
+
+test "damaged chats have a page of their own, and the other machines can be used" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(.Online(.ThisComputer)))
+    let _ = s.on(.Sent(core.RequestId.new(1)))
+    let broken = api.HealthResponseMigration {
+        id: "check", name: "Checking", completed: 0, total: 1, error: .Some("database disk image is malformed")
+    }
+    let health = api.HealthResponse { ok: false, version: "1", database: .Failed, migration: .Some(broken) }
+    let _ = s.on(.Health(core.RequestId.new(1), .Ok(move health)))
+    assert title(s.gate) == "Codevisor Couldn’t Open Your Chats"
+    assert s.what_went_wrong() == client.launch.DAMAGED_CHATS && s.can_continue()
 }

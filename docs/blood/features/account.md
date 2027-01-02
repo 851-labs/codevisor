@@ -10,7 +10,7 @@
 - [x] (M) Sign out, and have this computer leave my account. Explain what stays here and which machines I lose access to.
 - [x] (M) See the sign-ins of my account, add another one and try again when the list can’t be read. Linking must keep me in the same account.
 - [x] (M) With Connected agents on, copy the MCP address, see which agents are connected and disconnect one after a question.
-- [ ] (S) Approve a device that asks to join, with its name and where it asks from.
+- [x] (S) Approve a device that asks to join. On a computer its link opens the page of Codevisor Cloud in the browser, as with the Swift app for the Mac. Only the iPhone app has a sheet for it. The cloud knows neither the name of the device nor where it asks from.
 - [x] (S) Delete my cloud account for good after a clear question, and see that it is being deleted or why it wasn't.
 
 ## Identify the user

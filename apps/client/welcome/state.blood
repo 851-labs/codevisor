@@ -35,7 +35,7 @@ fn State.is_slow(s: State) -> bool {
 }
 /// Whether the other machines can be used all the same.
 fn State.can_continue(s: State) -> bool {
-    s.is_slow() || s.gate is .Server(_, .Offline(_)) | .Problem(.Server(_) | .Upgrade(_))
+    s.is_slow() || s.gate is .Server(_, .Offline(_)) | .Problem(.Server(_) | .Upgrade(_) | .DamagedChats)
 }
 priv const DAMAGED: str = "The file with your settings and drafts on this computer is damaged. Codevisor can start with a new one and keeps the damaged file beside it. Your chats and projects aren’t in there."
 fn State.can_start_fresh(s: State) -> bool { s.gate is .Problem(.DamagedData) }
@@ -43,6 +43,7 @@ fn State.what_went_wrong(s: State) -> str {
     if s.gate is .Problem(.LocalData(why) | .Upgrade(why) | .Server(why) | .FirstRun(why) | .Save(why))
         | .Server(_, .Offline(why)) { return why.clone() }
     if s.gate is .Problem(.DamagedData) { return DAMAGED }
+    if s.gate is .Problem(.DamagedChats) { return client.launch.DAMAGED_CHATS }
     ""
 }
 pub fn State.question(s: State) -> Option<client.launch.Question> {
@@ -303,7 +304,8 @@ priv fn State.health(mut s: State, profile: client.launch.Profile, detail: clien
     health: api.HealthResponse) -> Out {
     if health.database is .Failed | .Unrecognized(_) {
         let why = if health.migration is .Some(m) { m.error.clone() ?? m.name.clone() } else { "The update failed." }
-        s.gate = .Problem(.Upgrade(move why))
+        s.gate = if client.launch.ServerTrouble.of(why) == .DamagedChats { .Problem(.DamagedChats) }
+            else { .Problem(.Upgrade(client.launch.in_plain_words(why))) }
     } else if health.database is .Migrating {
         let steps: Vec<client.launch.Upgrade> = if detail is .Upgrade(old) { old.clone() } else { [] }
         if health.migration is .Some(m) { note_upgrade(mut steps, m) }
