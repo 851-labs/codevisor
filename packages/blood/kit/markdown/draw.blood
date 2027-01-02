@@ -32,23 +32,49 @@ pub fn DocPainter.has_controls(a: DocPainter) -> bool {
     if !l.panels.is_empty() || !l.tables.is_empty() || !l.images.is_empty() || !a.doc.links.is_empty() { return true }
     a.doc.blocks.any({ b => b.heading > 0 })
 }
-/// Draws code with its buttons and tables that move sideways, and makes the headings and links elements.
-pub fn DocPainter.draw_controls<M: std.Clone>(a: DocPainter, mut v: ui.View<M>, send: (move DocAction) -> M) {
-    for panel in a.layout.panels {
-        if panel.h > 0.0 && a.is_visible(a.y + panel.y, panel.h) { draw_panel(mut v, a, panel, send) }
-    }
-    for t in a.layout.tables { if a.is_visible(a.y + t.y, t.h) { draw_scrolling_table(mut v, a, t, send) } }
-    for shown in a.layout.images {
-        if a.is_visible(a.y + shown.rect.y, shown.rect.h) { draw_image(mut v, a, shown, send) }
-    }
+/// Draws code with its buttons and tables that move sideways, and makes the headings and links elements. With `says`
+/// the texts are elements too. All of it comes in the order in which somebody reads, as a screen reader goes by that.
+pub fn DocPainter.draw_controls<M: std.Clone>(
+    a: DocPainter, mut v: ui.View<M>, says: bool, send: (move DocAction) -> M
+) {
+    let l = a.layout
     let root = v.scope_id()
-    for i in 0..a.layout.texts.len() {
-        let b: view LaidText = a.layout.texts[i]
-        if b.is_clipped { continue }
-        describe_heading(mut v, a, i)
-        describe_note(mut v, a, i)
-        draw_links(mut v, a, root, i, a.x + b.x, a.y + b.y, send)
+    let (from, to) = if says { a.texts_to_say() } else { (0u64, 0u64) }
+    let (panel, table, image): (u64, u64, u64) = (0, 0, 0)
+    for i in 0..l.texts.len() {
+        let b: view LaidText = l.texts[i]
+        while image < l.images.len() && l.images[image].block < b.block {
+            a.draw_image_in_sight(mut v, l.images[image], send)
+            image += 1
+        }
+        while table < l.tables.len() && l.tables[table].from <= i {
+            if a.is_visible(a.y + l.tables[table].y, l.tables[table].h) {
+                draw_scrolling_table(mut v, a, l.tables[table], send)
+            }
+            table += 1
+        }
+        let is_said = i >= from && i < to
+        if is_said { a.describe_text(mut v, i) }
+        if !b.is_clipped {
+            if is_said || a.is_visible(a.y + b.y, b.height()) { describe_heading(mut v, a, i) }
+            describe_note(mut v, a, i)
+            draw_links(mut v, a, root, i, a.x + b.x, a.y + b.y, send)
+        }
+        while panel < l.panels.len() && l.panels[panel].text <= i {
+            let one = l.panels[panel]
+            if one.h > 0.0 && a.is_visible(a.y + one.y, one.h) { draw_panel(mut v, a, one, send) }
+            panel += 1
+        }
     }
+    while image < l.images.len() {
+        a.draw_image_in_sight(mut v, l.images[image], send)
+        image += 1
+    }
+}
+priv fn DocPainter.draw_image_in_sight<M: std.Clone>(
+    a: DocPainter, mut v: ui.View<M>, shown: ImageFrame, send: (move DocAction) -> M
+) {
+    if a.is_visible(a.y + shown.rect.y, shown.rect.h) { draw_image(mut v, a, shown, send) }
 }
 
 /// Draws the cells of a table that is wider than its room.
@@ -75,46 +101,12 @@ priv fn draw_scrolling_table<M: std.Clone>(
     v.end(move at)
 }
 
-/// Makes each paragraph, list item, piece of code and row of a table an element, for a screen reader to go through an
-/// answer one by one and to its end, however long it is. Headings come with `draw_controls`.
-pub fn DocPainter.describe_texts<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
-    for i in 0..a.layout.texts.len() {
-        let b: view LaidText = a.layout.texts[i]
-        let block: view Block = a.doc.blocks[b.block]
-        let (top, tall) = (a.y + b.y, b.height())
-        if block.heading > 0 || !a.is_visible(top, tall) { continue }
-        let words = a.doc.piece_text(a.doc.pieces[b.piece])
-        let said = match block.kind {
-            .Table { columns } => {
-                if (b.piece - block.first) % columns.len() > 0 { continue }
-                let cells = [a.doc.piece_text(a.doc.pieces[k]).to_owned() for k in b.piece..b.piece + columns.len()]
-                std.text.join(cells, ", ")
-            }
-            .Code { .. } => "Code: $words"
-            .Prose { .. } | .ToolOutput | .CodeLine => {
-                // A bullet only marks an item, and a number is a part of it.
-                let numbered = b.piece == block.first && !block.marker.is_empty()
-                    && std.text.is_ascii_digit(block.marker.byte(0))
-                if numbered { "${block.marker} $words" } else { words.to_owned() }
-            }
-            .Rule | .Image(_) => continue
-        }
-        if said.is_empty() { continue }
-        let at = kit.open_place_at(mut v, "said$i", a.x + std.num.max(b.x, 0.0), top)
-        let text = v.open_stack("words", ui.Box { w: .Fixed(std.num.min(b.w, a.w)), h: .Fixed(tall) })
-        v.describe_role(.Label)
-        v.describe_name(said)
-        v.end(move text)
-        v.end(move at)
-    }
-}
-
 /// Makes a heading an element of its own, so that VoiceOver can go from one to the next.
 priv fn describe_heading<M>(mut v: ui.View<M>, a: DocPainter, index: u64) {
     let b: view LaidText = a.layout.texts[index]
     let level = a.doc.blocks[b.block].heading
     let (top, tall) = (a.y + b.y, b.height())
-    if level == 0 || !a.is_visible(top, tall) { return }
+    if level == 0 { return }
     let at = kit.open_place_at(mut v, "heading$index", a.x + b.x, top)
     let words = v.open_stack("words", ui.Box { w: .Fixed(b.w), h: .Fixed(tall) })
     v.describe_heading(std.num.min(level, 6).to_u8())

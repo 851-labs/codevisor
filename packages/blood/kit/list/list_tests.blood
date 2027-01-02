@@ -332,3 +332,14 @@ test "a mouse wheel goes on with the page once the list has been at its end for 
     d.advance_ms(300)
     assert d.scene.scroll_of(page) == 20.0
 }
+
+test "the cursor of a screen reader comes to every row, and the list follows it both ways" {
+    let s = State.new("Numbers", allows_multiple: true)
+    s.set_items([Item.new("$i", "Row $i") for i in 0..200])
+    let d = kit.testing.TestWindow.open(W, H, Page { list: move s })
+    let down = d.walk_reader(d.reader_rows()[0].id, true) { d => d.reader_rows() }
+    assert down.len() == 199 && down[198] == "Row 199"
+    let rows = d.reader_rows()
+    let up = d.walk_reader(rows[rows.len() - 1].id, false) { d => d.reader_rows() }
+    assert up.len() == 199 && up[198] == "Row 0"
+}

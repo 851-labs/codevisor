@@ -241,7 +241,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, name: str, w: f
     a.paint(mut v)
     if a.has_controls() {
         root = v.scope_id()
-        a.draw_controls(mut v) { move act => .Action(move act) }
+        a.draw_controls(mut v, false) { move act => .Action(move act) }
         for panel in layout.panels { describe_panel(mut v, a, panel) }
     }
     v.end(move box)

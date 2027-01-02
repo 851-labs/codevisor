@@ -24,6 +24,8 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Long messages.** Put Show full message above a shortened prompt or answer so it stays within reach when reading from the start. Fetch the remaining content on demand and swap the full text into the same row once all pages arrive. This keeps Find, selection and Copy on the same text and avoids moving the reader for each page. Show less drops the loaded body. A short message can also have a text resource, so compare its UTF-16 length with the resource size before offering the control.
 
+**Reading with a screen reader.** Its cursor knows only what is in the tree, so there is always something beyond the window: a window of messages on each side, and one message more however long those are. The page follows the cursor and keeps a quarter of the window in front of it, and older messages load on the way back. Every paragraph, list item, heading, link, row of a table and button is an element, in the order of the text. Code of more than six lines is one element to step past, or to go into and read line by line. Without a screen reader nothing of this is laid out.
+
 **Find in Chat.** Count matches in every page. The window sends the worker its local rows and the stored item ID at the history boundary. GET `/v1/sessions/{id}/transcript/search?q=…` counts non-overlapping occurrences in message source. With `window=1` the server returns at most 128 messages per batch, newest first, with a count and the next exclusive `before` cursor. The worker checks formatted candidates against the same visible text as selection, so link destinations stay hidden. On machines without search, the worker scans regular pages. Selecting a result loads through its message and opens the full body when necessary. Keep the ordinal within the message so a repeated word still lands on the right occurrence after a prepend.
 
 Find counts Markdown in answers, including code and table cells. The count excludes questions, quoted prompts and folded work, just as in Swift. Quote lookup can still start on either side of the conversation. The current result stays orange while the others are yellow, even across a selection. The glass covers only the 340 by 36 point capsule. Results stay clear of it without extending the header blur over the text. In a split the capsule can cover nearly the whole line. Keep the first line being read below the 60 points reserved for Find, and clip scrolling messages there so they never show through the controls.
@@ -71,6 +73,8 @@ Server-attributed task results, updates and messages from other agents stand in 
 - [x] (M) Read quoted text in a message from another agent and see whether a queued message is waiting on a tool.
 - [x] (S) Retry an answer that an event or another agent started without its words looking like mine.
 - [x] (M) Recognize a machine that went offline before a preview loaded.
+- [ ] (M) Jump by headings, links and messages through the whole chat with VoiceOver, and turn pages with its keys.
+- [ ] (S) Hear an answer that arrives with VoiceOver without losing my place.
 - [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [x] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [x] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.

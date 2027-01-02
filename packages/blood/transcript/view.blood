@@ -214,8 +214,8 @@ priv fn draw_entry(
     // What of the row is in the window, from its own top.
     let low = 0.0 - shown.y
     let r = RowDrawing {
-        row, shown, doc: shown.doc(g.s), x: g.plan.page_size.x, y: shown.gap_above, visible_top: low
-        visible_bottom: low + g.plan.page_size.h
+        row, shown, doc: shown.doc(g.s), x: g.plan.page_size.x, y: shown.gap_above, visible_top: low - g.plan.reach
+        visible_bottom: low + g.plan.page_size.h + g.plan.reach
     }
     let group = v.open_stack(row.id.view_key(), ui.Box { w: .Fill, h: .Fixed(shown.h), style })
     v.describe_name(row.accessibility_name())
@@ -279,7 +279,6 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
     let a = g.text_drawing(r, matches)
     if r.row.outgoing() { a.p.foreground = g.p.on_accent }
     a.paint(mut v)
-    if r.row.shape is .Reply { a.describe_texts(mut v) }
     if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)
     if r.row.delivery is .Sending(since) {
@@ -296,7 +295,10 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
             text_tooltip(mut v, g, "name", title)
         }
     }
-    if a.has_controls() { a.draw_controls(mut v) { move act => g.text_message(r.row.id, move act) } }
+    let says = r.row.shape is .Reply
+    if a.has_controls() {
+        a.draw_controls(mut v, says) { move act => g.text_message(r.row.id, move act) }
+    } else if says { a.describe_texts(mut v) }
 }
 
 /// What a screen reader calls a row, before what it says.

@@ -52,6 +52,10 @@ pub fn State.draw(
     v.end(move g)
 
     let (from, to) = shown
+    if v.has_reader() {
+        from = std.num.max(t.first(), from.saturating_sub(READER_LINES))
+        to = std.num.min(t.end(), to + READER_LINES)
+    }
     v.describe(0, t.text_between(terminal.Place { line: from, col: 0 }, terminal.Place { line: to, col: 0 }))
     v.describe_role(.TextArea)
     v.describe_name(name)

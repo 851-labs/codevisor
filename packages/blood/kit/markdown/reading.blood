@@ -1,0 +1,112 @@
+/// What a screen reader finds in a text: each paragraph, list item, block of code and row of a table is an element, to
+/// go through an answer one by one and to its end, however long it is. `DocPainter.draw_controls` puts them in order with
+/// the headings, links and buttons.
+namespace kit.markdown
+
+/// Code up to this long is read as one element. Longer code is one to step past, or to go into line by line.
+priv const WHOLE_CODE: u64 = 6
+
+/// For a text without anything that `draw_controls` draws.
+pub fn DocPainter.describe_texts<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
+    let (from, to) = a.texts_to_say()
+    for i in from..to { a.describe_text(mut v, i) }
+}
+/// Makes text `i` an element, if it is one of its own.
+fn DocPainter.describe_text<Msg>(a: DocPainter, mut v: ui.View<Msg>, i: u64) {
+    let b: view LaidText = a.layout.texts[i]
+    let block: view Block = a.doc.blocks[b.block]
+    if !a.is_element(i) || block.heading > 0 { return }
+    let words = a.doc.piece_text(a.doc.pieces[b.piece])
+    let said = match block.kind {
+        .Table { columns } => {
+            let cells = [a.doc.piece_text(a.doc.pieces[k]).to_owned() for k in b.piece..b.piece + columns.len()]
+            std.text.join(cells, ", ")
+        }
+        .Code { language, .. } => {
+            if b.visible_lines > WHOLE_CODE { describe_code(mut v, a, i, language); return }
+            "Code: $words"
+        }
+        .Prose { .. } | .ToolOutput | .CodeLine => {
+            // A bullet only marks an item, and a number is a part of it.
+            let numbered = b.piece == block.first && !block.marker.is_empty()
+                && std.text.is_ascii_digit(block.marker.byte(0))
+            if numbered { "${block.marker} $words" } else { words.to_owned() }
+        }
+        .Rule | .Image(_) => return
+    }
+    if said.is_empty() { return }
+    let at = kit.open_place_at(mut v, "said$i", a.x + std.num.max(b.x, 0.0), a.y + b.y)
+    let text = v.open_stack("words", ui.Box { w: .Fixed(std.num.min(b.w, a.w)), h: .Fixed(b.height()) })
+    v.describe_role(.Label)
+    v.describe_name(said)
+    v.end(move text)
+    v.end(move at)
+}
+/// Whether text `i` is an element of its own: of a row in a table only the first cell is.
+@budget(max_heap_allocs: 0)
+priv fn DocPainter.is_element(a: DocPainter, i: u64) -> bool {
+    let b: view LaidText = a.layout.texts[i]
+    let block: view Block = a.doc.blocks[b.block]
+    match block.kind {
+        .Table { columns } => (b.piece - block.first) % columns.len() == 0
+        .Rule | .Image(_) => false
+        .Code { .. } | .Prose { .. } | .ToolOutput | .CodeLine => b.visible_lines > 0
+    }
+}
+/// The texts in sight. For a reader also the next element before and after them: without it the cursor stays where the
+/// window ends.
+@budget(max_heap_allocs: 0)
+fn DocPainter.texts_to_say(a: DocPainter) -> (u64, u64) {
+    let n = a.layout.texts.len()
+    // Those before `from` are over the window, and those from `to` on under it.
+    let (from, to) = (n, 0u64)
+    let over: u64 = 0
+    for i in 0..n {
+        let b: view LaidText = a.layout.texts[i]
+        if a.is_visible(a.y + b.y, b.height()) {
+            from = std.num.min(from, i)
+            to = i + 1
+        } else if a.y + b.y + b.height() <= a.visible_top { over = i + 1 }
+    }
+    if from >= to { from = over; to = over }
+    if !a.for_reader { return (from, to) }
+    while from > 0 { from -= 1; if a.is_element(from) { break } }
+    while to < n { to += 1; if a.is_element(to - 1) { break } }
+    (from, to)
+}
+
+/// A long block of code: one element that says what it is, with its lines in it.
+priv fn describe_code<Msg>(mut v: ui.View<Msg>, a: DocPainter, index: u64, language: str) {
+    let b: view LaidText = a.layout.texts[index]
+    let words = a.doc.piece_text(a.doc.pieces[b.piece])
+    let top = a.y + b.y
+    let w = std.num.min(b.w, a.w)
+    let at = kit.open_place_at(mut v, "said$index", a.x + std.num.max(b.x, 0.0), top)
+    let code = v.open_stack("words", ui.Box { w: .Fixed(w), h: .Fixed(b.height()) })
+    v.describe_role(.Group)
+    let named = if language.is_empty() { "" } else { ", $language" }
+    v.describe_name("Code$named, ${b.visible_lines} lines")
+    let (from, to) = a.lines_to_say(b, top)
+    for l in from..to {
+        let line = b.text.lines[l]
+        let said = std.text.trim(words[line.start..line.end])
+        let here = kit.open_place_at(mut v, "line$l", 0.0, b.line_top(l))
+        let text = v.open_stack("words", ui.Box { w: .Fixed(w), h: .Fixed(b.line_height_at(l)) })
+        v.describe_role(.Label)
+        v.describe_name(if said.is_empty() { "blank" } else { said })
+        v.end(move text)
+        v.end(move here)
+    }
+    v.end(move code)
+    v.end(move at)
+}
+/// The same for the lines of a block whose top is at `top`.
+@budget(max_heap_allocs: 0)
+priv fn DocPainter.lines_to_say(a: DocPainter, b: LaidText, top: f32) -> (u64, u64) {
+    let (from, to) = (b.visible_lines, 0u64)
+    for l in 0..b.visible_lines {
+        if a.is_visible(top + b.line_top(l), b.line_height_at(l)) { from = std.num.min(from, l); to = l + 1 }
+    }
+    if from >= to { return (0, 0) }
+    if a.for_reader { (from.saturating_sub(1), std.num.min(to + 1, b.visible_lines)) } else { (from, to) }
+}
