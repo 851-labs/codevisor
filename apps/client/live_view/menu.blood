@@ -15,21 +15,26 @@ fn View.menu(v: View) -> ui.Menu<Msg> {
     menu.item("Refresh", .Retry)
     kit.add_menu_symbol(mut menu, client.icons.Icon.Again.symbol())
     menu.line()
-    let corner = v.placement.corner()
-    kit.submenu(mut menu, "Move to", client.icons.Icon.MoveTo.symbol()) { mut sub =>
-        for (one, name, icon) in CORNERS {
-            sub.item(name, .Move(one))
-            kit.add_menu_symbol(mut sub, icon.symbol())
-            sub.checked(one == corner)
-        }
-    }
-    menu.item("Reset Size", .ResetSize)
-    kit.add_menu_symbol(mut menu, client.icons.Icon.UsualSize.symbol())
-    menu.enabled(v.sizing.area() is .Chosen(_))
+    add_places(mut menu, v.placement.corner(), { corner => .Move(corner) }, .ResetSize, v.sizing.area() is .Chosen(_))
     menu.line()
     menu.item("Close", .Dismiss)
     kit.add_menu_symbol(mut menu, client.icons.Icon.Dismiss.symbol())
     menu
+}
+/// The corners, and the way back to the usual size.
+pub fn add_places<M: std.Storable>(
+    mut menu: ui.Menu<M>, at: Corner, go: (Corner) -> M from {}, move reset: M, can_reset: bool
+) {
+    kit.submenu(mut menu, "Move to", client.icons.Icon.MoveTo.symbol()) { mut sub =>
+        for (one, name, icon) in CORNERS {
+            sub.item(name, go(one))
+            kit.add_menu_symbol(mut sub, icon.symbol())
+            sub.checked(one == at)
+        }
+    }
+    menu.item("Reset Size", move reset)
+    kit.add_menu_symbol(mut menu, client.icons.Icon.UsualSize.symbol())
+    menu.enabled(can_reset)
 }
 /// The app that it shows, or that broke off.
 priv fn Playback.title(p: Playback) -> Option<str> {

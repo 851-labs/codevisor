@@ -1,11 +1,12 @@
 namespace client.live_view
 
 @derive(Copy, Eq) pub enum Corner { TopLeft, TopRight, BottomRight, BottomLeft }
-@derive(Copy) enum Placement { Card(Corner), Moving(Corner, ui.Rect, ui.Rect) }
+/// Where a small view over a chat is. The app of a plugin has one too.
+@derive(Copy) pub enum Placement { Card(Corner), Moving(Corner, ui.Rect, ui.Rect) }
 
-fn Placement.corner(p: Placement) -> Corner { match p { .Card(c) | .Moving(c, _, _) => c } }
+pub fn Placement.corner(p: Placement) -> Corner { match p { .Card(c) | .Moving(c, _, _) => c } }
 
-fn Placement.drag(mut p: Placement, e: ui.DragEvent, rect: ui.Rect, room: ui.Size) {
+pub fn Placement.drag(mut p: Placement, e: ui.DragEvent, rect: ui.Rect, room: ui.Size) {
     if e.kind is .Start && p is .Card(c) { p = .Moving(c, rect, rect); return }
     let .Moving(c, start, _) = p else { return }
     if e.kind is .Cancel { p = .Card(c); return }
@@ -27,6 +28,9 @@ fn Placement.rect(p: Placement, room: ui.Size, aspect: f32, area: Area) -> ui.Re
     let w = std.num.min(std.num.max(120.0, width * 0.6), desired).round()
     // Of what is left in a narrow split. Otherwise bars would show above and under the picture.
     let h = std.num.min(height, std.num.max(120.0, w / aspect)).round()
+    c.rect(room, w, h)
+}
+pub fn Corner.rect(c: Corner, room: ui.Size, w: f32, h: f32) -> ui.Rect {
     let x = if c is .TopLeft | .BottomLeft { 12.0 } else { room.w - w - 12.0 }
     let y = if c is .TopLeft | .TopRight { 12.0 } else { room.h - h - 12.0 }
     ui.Rect.new(x, y, w, h)

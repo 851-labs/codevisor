@@ -63,6 +63,8 @@ All apps share one store, which is gone when Codevisor quits. Otherwise their pa
 
 **An app has one page, which moves.** When an app asks for more room, its page goes on in a pane beside its chat, or in a tab after it where a split has no room (`apps/client/pages/flows/browser/apps.blood`). Nothing is loaded anew, so what somebody typed in it stays. Its place in the chat then says where it is and leads there. It comes back when the app asks for that or to be closed, or when its pane closes. Reopen and another device that opens the tab take the page out of the chat again. Each app is in one place at a time: whether the chat shows it follows from whether the workspace has a pane for it, so both survive a restart.
 
+**Picture in picture** is a card over the chat of the app (`apps/client/chat_apps/card.blood`). It stays while somebody reads elsewhere in the chat, and each chat has room for one: the newest, which can also be the live view of computer use. Its handle and its cross stand over the page and not on it, because nothing can be drawn over a native view. The handle drags it into a corner and has the menu, and its edges make it wider. Its height is that of the app. An app that wants to be closed there goes back into the chat.
+
 What pages of plugins stored in the Swift app stays in its WebKit folder. Chromium can't read it, so a page starts there as on its first day. Only plugins that somebody made themselves have pages.
 
 ## Left
@@ -77,9 +79,9 @@ What pages of plugins stored in the Swift app stays in its WebKit folder. Chromi
 - [x] (S) Let an app write into the chat in its own name, also while the machine is away.
 - [ ] (S) Use an app in the conversation with a bot, where it stands like one of its messages.
 - [x] (M) Move the same app beside chat or into a tab and bring it back without losing its state.
-- [ ] (M) Move the same app into picture in picture and bring it back with Show Here without losing its state.
+- [x] (M) Move the same app into picture in picture and bring it back with Show Here without losing its state.
 - [x] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked.
 - [ ] (L) Watch live browser activity, refresh it and keep a still picture when the machine goes offline. Apps that an agent uses show already: see [computer use](computer-use.md).
-- [ ] (M) Drag, resize, pin or reset a preview, move it between chat, a tab and full screen, and close it without losing typing focus.
+- [x] (M) Drag, resize, pin or reset a preview, move it between chat and a tab, and close it without losing typing focus.
 - [ ] (M) See whether an app moved, was hidden or closed, expired or was uninstalled and reopen it only when available.
 - [x] (M) Retry failed loads and recover from missing plugin details or invalid addresses without old updates replacing the current view.

@@ -32,18 +32,19 @@ fn State.hear_app(mut s: State, view: str, move m: client.plugin_page.Message) {
         .Said { text, view: own } => if own == view {
             let _ = s.with_chat({ chat => chat.has_app(view) }) { mut chat => chat.app_says(text, view) }
         }
-        .Wants(.Inline, request) => s.app_leaves(view, request)
+        .Wants(.Inline, request) => s.app_leaves(view, .Inline, request)
+        .Wants(.Pip, request) => s.app_leaves(view, .Pip, request)
         .Wants(_, request) => s.app_stays(view, request)
-        .Ends => s.app_leaves(view, .None)
+        .Ends => s.app_leaves(view, .Inline, .None)
         .Height(_) | .HasBorder(_) | .Knows(_) | .Link(_) | .Missing => {}
     }
 }
 /// Without its chat there is nowhere to go back to.
-priv fn State.app_leaves(mut s: State, view: str, request: Option<str>) {
+priv fn State.app_leaves(mut s: State, view: str, mode: client.web.DisplayMode, request: Option<str>) {
     if !s.tabs.any({ tab => tab.leaves.any({ l => l.content is .Chat(chat) && chat.has_app(view) }) }) {
         return s.app_stays(view, request)
     }
-    s.tell_app(view, .Inline, request)
+    s.tell_app(view, mode, request)
     s.app_moves.want(.Back(view.clone()))
 }
 priv fn State.app_stays(mut s: State, view: str, request: Option<str>) { s.tell_app(view, .Fullscreen, request) }
@@ -163,7 +164,6 @@ fn State.settle_apps(mut s: State) -> bool {
         let waiting: Option<client.plugin_page.State> = .Some(move page)
         let _ = s.with_chat({ chat => chat.has_app(view) }) { mut chat =>
             if move std.mem.replace(mut waiting, .None) is .Some(one) {
-                if one.mode() is .Fullscreen { one.moves(.Inline, .None) } else { one.moves(one.mode(), .None) }
                 chat.app_back(move one)
             }
         }

@@ -3,6 +3,7 @@ Package {
     name: "client.chat_apps"
     caps: []
     deps: [
+        Dep { name: "client.live_view", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.plugin_page", allow_ffi: true }, Dep { name: "client.web" }
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
         Dep { name: "transcript", allow_ffi: true }, Dep { name: "webview", allow_ffi: true }, Dep { name: "core" }

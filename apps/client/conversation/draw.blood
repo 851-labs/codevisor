@@ -86,14 +86,15 @@ pub fn State.draw(
             )
         }
         draw_fade(y - above - extra, size, p, mut v)
+        let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header.h) }
         if live.of(s.chat) is .Some(one) && one.visible() && one.number() is .Some(number) {
-            let room = ui.Size { w: size.w, h: std.num.max(0.0, y - above - extra - header.h) }
             kit.place(mut v, "live", ui.Rect.new(0.0, header.h, room.w, room.h)) { mut v =>
                 v.scope("view", { (move m: client.live_view.Msg) -> Msg => .Live(number, move m) }) { mut v =>
                     one.draw(room, p, mut v)
                 }
             }
         }
+        s.draw_small_app(ui.Rect.new(0.0, header.h, room.w, room.h), live.of(s.chat), p, mut v)
         s.draw_offline(ui.Rect.new(x, header.h, column, std.num.max(0.0, y - above - header.h)), p, mut v)
         match recovery {
             .Hidden => {}

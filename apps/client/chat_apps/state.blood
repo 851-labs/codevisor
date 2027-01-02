@@ -22,11 +22,16 @@ struct App {
 }
 enum Stage {
     Inline
+    /// In a small card over the chat.
+    Small(Company)
     /// A pane has its page.
     InPane(Place)
     /// It asked to be closed. Somebody can open it again.
     Closed
 }
+/// The live view of computer use has the same place. The newer of the two stays, and this is new until it was seen
+/// without one.
+@derive(Copy, Eq) enum Company { New, Alone }
 /// Where the pane of an app is.
 @derive(Copy, Eq, Show) pub enum Place { Beside, OwnTab }
 /// What only the panes around the chat can do.
@@ -49,6 +54,7 @@ pub struct State {
     priv links: Vec<str> = []
     priv messages: Vec<Message> = []
     priv asks: Vec<Ask> = []
+    priv card: Card = Card {}
 }
 /// What an app says in the chat.
 @derive(Eq, Show) pub struct Message { pub text: str, pub view: str, pub name: str }
@@ -60,7 +66,7 @@ pub fn State.take_messages(mut s: State) -> Vec<Message> { std.mem.take(mut s.me
 pub fn State.take_asks(mut s: State) -> Vec<Ask> { std.mem.take(mut s.asks) }
 /// Whether a page is on the screen, which lies over what the window draws.
 pub fn State.has_page(s: State) -> bool {
-    s.apps.any({ a => s.in_sight.contains(a.row) && a.page.slot().is_some() })
+    s.apps.any({ a => (a.stage is .Small(_) || s.in_sight.contains(a.row)) && a.page.slot().is_some() })
 }
 /// Whether there is anything to run.
 pub fn State.is_idle(s: State) -> bool { s.in_sight.is_empty() && s.apps.is_empty() && s.ending.is_empty() }
@@ -86,7 +92,7 @@ priv fn State.drop_pages(mut s: State) {
     let running = s.apps.count({ a => a.page.runs() || s.in_sight.contains(a.row) })
     for a in mut s.apps {
         if running <= MOST_PAGES { break }
-        if !a.page.runs() || s.in_sight.contains(a.row) { continue }
+        if !a.page.runs() || a.stage is .Small(_) || s.in_sight.contains(a.row) { continue }
         let old = std.mem.replace(mut a.page, page_of(a.about))
         old.end("The chat no longer shows this app.")
         s.ending.push(move old)
@@ -111,18 +117,33 @@ pub fn State.take_page(mut s: State, view: str) -> Option<client.plugin_page.Sta
     let fresh = page_of(s.apps[i].about)
     .Some(std.mem.replace(mut s.apps[i].page, move fresh))
 }
-/// The page of an app goes on in the chat.
+/// The page of an app goes on in the chat, or over it.
 pub fn State.come_back(mut s: State, one: Shown, move page: client.plugin_page.State) {
     let i = s.apps.find_index({ a => a.row == one.row }) ?? {
         s.apps.push(App { row: one.row, page: page_of(one.app), about: one.app.clone() })
         s.apps.len() - 1
     }
-    if s.apps[i].at is .Some(id) { page.stands_at(id) }
     let shape = page.shape()
     if shape.height is .Some(h) { s.apps[i].height = h }
     if shape.has_frame is .Some(has) { s.apps[i].has_frame = has }
     s.apps[i].page = move page
-    s.apps[i].stage = .Inline
+    if s.apps[i].page.mode() is .Pip {
+        s.apps[i].page.moves(.Pip, .None)
+        s.apps[i].stage = .Small(.New)
+        s.keep_one_card()
+    } else { s.apps[i].go_home(.None) }
+}
+/// Its page is in its row again.
+fn App.go_home(mut a: App, request: Option<str>) {
+    a.page.moves(.Inline, request)
+    if a.at is .Some(id) { a.page.stands_at(id) }
+    a.stage = .Inline
+}
+/// The newest. The others go back into their rows.
+priv fn State.keep_one_card(mut s: State) {
+    if s.apps.count({ a => a.stage is .Small(_) }) < 2 { return }
+    let last = s.apps.find_index({ a => a.stage is .Small(.New) }) ?? return
+    for i in 0..s.apps.len() { if i != last && s.apps[i].stage is .Small(_) { s.apps[i].go_home(.None) } }
 }
 pub fn State.ground(s: State) -> Option<Ground> { s.ground }
 /// Something about the machine or its plugins changed, so what went wrong before can work now.
@@ -135,9 +156,10 @@ pub fn State.turn(
 ) -> bool needs { webview.Pages, client.web.Routes } {
     let changed = false
     for a in mut s.apps {
-        let in_sight = visible && s.in_sight.contains(a.row)
-        if !(a.stage is .Inline) || !in_sight && !a.page.runs() { continue }
-        if s.ground is .Some(g) { a.page.behind(if a.has_frame { g.framed } else { g.plain }) }
+        let in_sight = visible && (a.stage is .Small(_) || s.in_sight.contains(a.row))
+        let is_here = match a.stage { .Inline | .Small(_) => true, .InPane(_) | .Closed => false }
+        if !is_here || !in_sight && !a.page.runs() { continue }
+        if s.ground is .Some(g) { a.page.behind(if a.has_frame || a.stage is .Small(_) { g.framed } else { g.plain }) }
         if a.page.turn(mut window, in_sight, machine, replies, outside) { changed = true }
         s.links.append_move(a.page.take_links())
         for m in move a.page.take_messages() {
@@ -151,7 +173,14 @@ pub fn State.turn(
                     s.asks.push(.Open(a.about.clone(), request))
                     changed = true
                 }
-                .Wants(_, request) => a.page.shows_as(.Inline, request)
+                .Wants(.Pip, request) if a.stage is .Inline && a.page.can_show_as(.Pip) => {
+                    a.page.moves(.Pip, request)
+                    a.stage = .Small(.New)
+                    changed = true
+                }
+                .Wants(.Inline, request) if a.stage is .Small(_) => a.go_home(request)
+                .Wants(_, request) => a.page.shows_as(a.page.mode(), request)
+                .Ends if a.stage is .Small(_) => a.go_home(.None)
                 .Ends => {
                     let old = std.mem.replace(mut a.page, page_of(a.about))
                     old.end("The app asked to close.")
@@ -162,6 +191,7 @@ pub fn State.turn(
             }
         }
     }
+    s.keep_one_card()
     for old in mut s.ending { let _ = old.turn(mut window, false, machine, replies, .None) }
     s.ending.retain { old => !old.has_ended() }
     changed
@@ -172,14 +202,17 @@ pub enum Msg {
     Row(transcript.RowId, transcript.AppMsg), Page(transcript.RowId, client.plugin_page.Msg)
     /// The colors of the app changed, or the chat was drawn for the first time.
     StandOn(Ground)
+    Card(CardMsg)
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .StandOn(ground) => s.ground = .Some(ground)
+        .Card(m) => s.on_card(move m, mut cmds)
         .Page(row, what) => s.pass(row, move what, mut cmds)
         .Row(row, .Act) => {
             for a in mut s.apps {
                 if a.row != row { continue }
+                if a.stage is .Small(_) { a.go_home(.None); return }
                 if a.stage is .InPane(_) { s.asks.push(.Show(a.about.view.clone())); return }
                 a.stage = .Inline
             }
@@ -192,7 +225,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Row(row, .Keyboard(has)) => s.pass(row, .Keyboard(has), mut cmds)
     }
 }
-priv fn State.pass(
+fn State.pass(
     mut s: State, row: transcript.RowId, move what: client.plugin_page.Msg, mut cmds: ui.Cmds<Msg>
 ) {
     let i = s.apps.find_index({ a => a.row == row }) ?? return
@@ -214,6 +247,10 @@ pub fn State.card(s: State, row: transcript.RowId, about: client.chats.PluginApp
         if a.row != row { continue }
         let content: transcript.AppContent = if a.stage is .Closed {
             .Note { symbol: client.icons.Icon.Dismiss.symbol(), text: "App closed.", action: "Reopen" }
+        } else if a.stage is .Small(_) {
+            .Note {
+                symbol: client.icons.Icon.FloatPane.symbol(), text: "Showing in picture in picture.", action: "Show Here"
+            }
         } else if a.stage is .InPane(.Beside) {
             .Note { symbol: client.icons.Icon.SplitRight.symbol(), text: "Open beside the chat.", action: "Show" }
         } else if a.stage is .InPane(.OwnTab) {

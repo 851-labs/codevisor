@@ -1,0 +1,177 @@
+/// An app in picture in picture: a small card over its chat. Nothing can be drawn over a native page without hiding it,
+/// so the handle and the button stand over the page, and the edges beside it.
+namespace client.chat_apps
+
+priv const USUAL_WIDTH: f32 = 360.0
+priv const LEAST_WIDTH: f32 = 240.0
+priv const STRIP: f32 = 24.0
+priv const GRIP: f32 = 6.0
+
+/// How wide somebody made it. While an edge is dragged, with what it was before and at the start.
+@derive(Copy) enum Width { Usual, Chosen(f32), Dragging(Option<f32>, f32, f32) }
+// Independent: where the card is, and how wide.
+struct Card { placement: client.live_view.Placement = .Card(.TopRight), width: Width = .Usual }
+pub enum CardMsg {
+    Home, Enlarge, Refresh, Menu, Move(client.live_view.Corner), ResetSize, Grow(f32)
+    Drag(ui.DragEvent, ui.Rect, ui.Size)
+    /// An edge of a card that is so wide, to the right or to the left.
+    Resize(ui.DragEvent, f32, f32)
+    At(ui.Id), Keyboard(bool)
+    /// It shows, and no live view is beside it.
+    Alone
+}
+
+fn Width.now(w: Width) -> f32 { match w { .Usual => USUAL_WIDTH, .Chosen(own) | .Dragging(_, _, own) => own } }
+fn Width.drag(mut w: Width, e: ui.DragEvent, width: f32, side: f32) {
+    if e.kind is .Start {
+        let before: Option<f32> = if w is .Chosen(own) { .Some(own) } else { .None }
+        w = .Dragging(before, width, width)
+        return
+    }
+    let .Dragging(before, start, _) = w else { return }
+    if e.kind is .Cancel { w = if before is .Some(own) { .Chosen(own) } else { .Usual }; return }
+    let next = std.num.max(LEAST_WIDTH, start + e.dx * side)
+    w = if e.kind is .Move { .Dragging(before, start, next) } else { .Chosen(next) }
+}
+/// As tall as the app wants, as far as there is room.
+fn Card.rect(c: Card, room: ui.Size, page_height: f32) -> ui.Rect {
+    if c.placement is .Moving(_, _, current) { return current }
+    let wide = std.num.max(1.0, room.w - 24.0)
+    let tall = std.num.max(1.0, room.h - 24.0)
+    let w = std.num.min(std.num.clamp(c.width.now(), LEAST_WIDTH, std.num.max(LEAST_WIDTH, wide * 0.6)), wide)
+    let h = std.num.min(std.num.max(client.plugin_page.MIN_HEIGHT, page_height) + STRIP, tall)
+    c.placement.corner().rect(room, w.round(), h.round())
+}
+
+priv fn State.small_app(s: State) -> Option<view App> {
+    for a in s.apps { if a.stage is .Small(_) { return .Some(a) } }
+    .None
+}
+pub fn State.has_card(s: State) -> bool { s.small_app().is_some() }
+/// The live view of computer use has the same place as the card. Which of the two is older, and has to go.
+@derive(Copy, Eq, Show) pub enum Older { Neither, LiveView, Card }
+pub fn State.older(s: State, has_live_view: bool) -> Older {
+    let .Some(a) = s.small_app() else { return .Neither }
+    if !has_live_view { return .Neither }
+    if a.stage is .Small(.New) { .LiveView } else { .Card }
+}
+/// Whether it still has to hear that it is alone.
+pub fn State.card_is_new(s: State) -> bool { s.small_app() is .Some(a) && a.stage is .Small(.New) }
+
+fn State.on_card(mut s: State, move m: CardMsg, mut cmds: ui.Cmds<Msg>) {
+    let i = s.apps.find_index({ a => a.stage is .Small(_) }) ?? return
+    match move m {
+        .Home => s.apps[i].go_home(.None)
+        .Enlarge => s.asks.push(.Open(s.apps[i].about.clone(), .None))
+        .Refresh => s.pass(s.apps[i].row, .Retry, mut cmds)
+        .Menu => cmds.context_menu(s.card_menu(s.apps[i].page.can_show_as(.Fullscreen)))
+        .Move(corner) => s.card.placement = .Card(corner)
+        .ResetSize => s.card.width = .Usual
+        .Grow(by) => s.card.width = .Chosen(std.num.max(LEAST_WIDTH, s.card.width.now() * by))
+        .Drag(e, rect, room) => s.card.placement.drag(e, rect, room)
+        .Resize(e, width, side) => if s.card.placement is .Card(_) { s.card.width.drag(e, width, side) }
+        .At(id) => s.apps[i].page.stands_at(id)
+        .Keyboard(has) => s.pass(s.apps[i].row, .Keyboard(has), mut cmds)
+        .Alone => s.apps[i].stage = .Small(.Alone)
+    }
+}
+priv fn State.card_menu(s: State, can_enlarge: bool) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    menu.item("Show in Chat", .Card(.Home))
+    kit.add_menu_symbol(mut menu, client.icons.Icon.ReturnPane.symbol())
+    if can_enlarge {
+        menu.item("Open Beside Chat", .Card(.Enlarge))
+        kit.add_menu_symbol(mut menu, client.icons.Icon.SplitRight.symbol())
+    }
+    menu.item("Refresh", .Card(.Refresh))
+    kit.add_menu_symbol(mut menu, client.icons.Icon.Again.symbol())
+    menu.line()
+    let can_reset = !(s.card.width is .Usual)
+    client.live_view.add_places(
+        mut menu, s.card.placement.corner(), { corner => .Card(.Move(corner)) }, .Card(.ResetSize), can_reset
+    )
+    menu
+}
+
+/// Draws it in the open container, which is a stack as large as `room`.
+pub fn State.draw_card(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(a) = s.small_app() else { return }
+    if room.w < 150.0 || room.h < 94.0 { return }
+    let r = s.card.rect(room, a.height + kit.web.page_room() * 2.0)
+    // The same as its page has behind it.
+    let ground = if s.ground is .Some(g) { g.framed } else { p.window_background }
+    let style = ui.Style {
+        bg: .Some(ground), radius: p.clamped_radius(12.0), clip_children: true
+        border: .Some(p.ink(0.12)), border_w: 1.0, shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.25
+    }
+    kit.place_styled(mut v, "small app", r, style) { mut v =>
+        let id = v.scope_id()
+        v.on_key(.Escape, ui.Mods {}, .Card(.Home))
+        // An edge can't be dragged with the keyboard.
+        v.on_key(.Char('+'), ui.Mods {}, .Card(.Grow(1.25)))
+        v.on_key(.Char('='), ui.Mods {}, .Card(.Grow(1.25)))
+        v.on_key(.Char('-'), ui.Mods {}, .Card(.Grow(0.8)))
+        kit.place(mut v, "handle", ui.Rect.new(0.0, 0.0, r.w, STRIP)) { mut v =>
+            let all = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }
+            v.row("grabber", all) { mut v =>
+                let ink = if v.hover_within(id) { p.secondary } else { p.ink(0.2) }
+                let look = v.style(ui.Style { bg: .Some(ink), radius: p.capsule_radius(5.0) })
+                v.rect("capsule", ui.Box { w: .Fixed(36.0), h: .Fixed(5.0), style: look })
+            }
+            v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.Card(.Drag(e, r, room))) })
+            v.on_menu(.Card(.Menu))
+            v.decorative()
+        }
+        kit.place(mut v, "close", ui.Rect.new(4.0, 2.0, 20.0, 20.0)) { mut v =>
+            let look = kit.IconButton { side: 20.0, symbol_size: 10.0, symbol_weight: ui.SYMBOL_SEMIBOLD }
+            let symbol = client.icons.Icon.Dismiss.symbol()
+            kit.icon_button(mut v, "button", "Show ${a.about.name} in the chat", symbol, look, p, .Card(.Home))
+            v.on_menu(.Card(.Menu))
+        }
+        kit.place(mut v, "content", ui.Rect.new(0.0, STRIP, r.w, r.h - STRIP)) { mut v => a.draw_page(p, mut v) }
+        v.describe_name("${a.about.name} in picture in picture")
+    }
+    for (key, x, side) in [("left edge", r.x - GRIP, -1.0f32), ("right edge", r.x + r.w, 1.0)] {
+        kit.place(mut v, key, ui.Rect.new(x, r.y, GRIP, r.h)) { mut v =>
+            v.rect("edge", ui.Box { w: .Fill, h: .Fill })
+            v.cursor(.ResizeEW)
+            v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.Card(.Resize(e, r.w, side))) })
+            v.decorative()
+        }
+    }
+}
+priv fn App.draw_page(a: App, p: kit.Palette, mut v: ui.View<Msg>) {
+    if a.page.problem() is .Some(why) {
+        v.col("status", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+            v.text("reason", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+            kit.button(mut v, "retry", "Try Again", kit.Button { size: .Small }, p, .Card(.Refresh))
+        }
+        return
+    }
+    let me = v.scope_id().child("page")
+    if me != a.page.control() { v.tell(.Card(.At(me))) }
+    kit.web.surface_with_spinner(mut v, "page", a.about.name, a.page.slot(), a.page.snapshot(), p) { has =>
+        .Card(.Keyboard(has))
+    }
+}
+
+priv fn pulled(kind: ui.DragKind, dx: f32) -> ui.DragEvent {
+    let rect = ui.Rect.new(0.0, 0.0, 6.0, 200.0)
+    ui.DragEvent { kind, x: dx, y: 0.0, start_x: 0.0, start_y: 0.0, dx, dy: 0.0, rect }
+}
+test "a card is as tall as its app, stays within the chat, and keeps the width that somebody gave it" {
+    let c = Card {}
+    let room = ui.Size { w: 700.0, h: 500.0 }
+    assert c.rect(room, 200.0) == ui.Rect.new(328.0, 12.0, 360.0, 224.0)
+    assert c.rect(room, 2000.0).h == 476.0 && c.rect(room, 10.0).h == 104.0
+    assert c.rect(ui.Size { w: 200.0, h: 500.0 }, 200.0).w == 176.0
+    // The left edge goes outwards to the left.
+    c.width.drag(pulled(.Start, 0.0), 360.0, -1.0)
+    c.width.drag(pulled(.Move, 50.0), 360.0, -1.0)
+    assert c.rect(room, 200.0).w == 310.0
+    c.width.drag(pulled(.Cancel, 0.0), 360.0, -1.0)
+    assert c.width is .Usual
+    c.width.drag(pulled(.Start, 0.0), 360.0, 1.0)
+    c.width.drag(pulled(.End, -300.0), 360.0, 1.0)
+    assert c.width is .Chosen(own) && own == LEAST_WIDTH
+}

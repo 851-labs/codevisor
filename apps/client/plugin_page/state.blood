@@ -19,9 +19,6 @@ fn Load.page(l: Load) -> Option<webview.Page> {
 /// device that opened the tab. So that is asked only if this one doesn't have it.
 enum Home { Here, Perhaps(client.workspaces.MachineId), There(client.workspaces.MachineId) }
 
-/// The ways that we have to show an app.
-priv const MODES: [client.web.DisplayMode; 2] = [.Inline, .Fullscreen]
-
 // Independent: how tall an app is, and whether it wants a frame.
 /// How an app wants to stand in a chat, as far as it said.
 @derive(Copy) pub struct Shape { pub height: Option<f32> = .None, pub has_frame: Option<bool> = .None }
@@ -101,9 +98,9 @@ pub fn State.shows_as(mut s: State, mode: client.web.DisplayMode, request: Optio
     let id = if request is .Some(one) { std.json.encode(one) } else { "null" }
     s.commands.push(.Run("window.codevisorHost?.displayModeChanged('${mode.name()}', $id)"))
 }
-/// Whether it can go on like this, as far as we and the app know.
+/// Whether it can go on like this, as far as the app said. We have all of the ways.
 pub fn State.can_show_as(s: State, mode: client.web.DisplayMode) -> bool {
-    [m for m in MODES].contains(mode) && (s.knows is .None || s.knows is .Some(known) && known.contains(mode))
+    s.knows is .None || s.knows is .Some(known) && known.contains(mode)
 }
 pub fn State.shape(s: State) -> Shape { s.shape }
 pub fn State.mode(s: State) -> client.web.DisplayMode { s.mode }
@@ -115,6 +112,7 @@ pub fn State.moves(mut s: State, mode: client.web.DisplayMode, request: Option<s
 }
 /// The control that it is in a place where it has been before.
 pub fn State.stands_at(mut s: State, id: ui.Id) { s.surface.moved(id) }
+pub fn State.control(s: State) -> ui.Id { s.surface.id() }
 /// Lets the app save what it has. Its page goes once `has_ended` says so.
 pub fn State.end(mut s: State, why: str) {
     if s.inbox is .Open(_) && s.load is .Loaded(_) | .Ready(_) {
@@ -197,7 +195,7 @@ priv fn State.open(mut s: State, route: client.web.Route, mut window: webview.Wi
             s.inbox = .Shut
             if s.launch is .App { .. } {
                 display.mode = s.mode
-                display.modes = [m for m in MODES]
+                display.modes = [m for m in client.web.DisplayMode.values()]
                 display.max_height = .Some(MAX_HEIGHT.to_u64())
                 home = .App { script: HANDLER.clone() }
                 s.inbox = .Open("")
