@@ -1125,10 +1125,11 @@ fn glass_tinted(c: vec3f, tint: vec4f, dark: bool) -> vec3f {
 }
 
 // `tex` is the blur of the whole window, and `near_tex` the window with a texel for each point.
+// Where the window is clear there is nothing to see, which isn't black: what is there counts alone.
 fn glass_seen(uv: vec2f, lod: f32) -> vec3f {
-    let wide = textureSampleLevel(tex, linear_s, uv, max(lod - 1.0, 0.0)).rgb;
-    if (lod >= 1.0) { return wide; }
-    return mix(textureSampleLevel(near_tex, linear_s, uv, 0.0).rgb, wide, max(lod, 0.0));
+    var c = textureSampleLevel(tex, linear_s, uv, max(lod - 1.0, 0.0));
+    if (lod < 1.0) { c = mix(textureSampleLevel(near_tex, linear_s, uv, 0.0), c, max(lod, 0.0)); }
+    return c.rgb / max(c.a, 1.0e-3);
 }
 
 fn glass_body(pt: vec2f, a: GlassAt, frost: f32, dark: bool, plain: bool, flat: bool) -> vec3f {
@@ -1175,7 +1176,7 @@ fn glass_unblurred(pt: vec2f, a: GlassAt, dark: bool, flat: bool) -> vec3f {
     return glass_tone(at_sharp(at), 1.0, glass_press(a.half_min), dark, true, flat);
 }
 
-fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, fallen: f32, lanes: vec4f, clear: bool) -> QuadFOut {
+fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec4f, a: GlassAt, fallen: f32, lanes: vec4f, clear: bool) -> QuadFOut {
     let tone = u32(lanes.y);
     let solid = (tone & 2u) != 0u;
     let contrast = (tone & 4u) != 0u;
@@ -1229,14 +1230,15 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, falle
 
     var shadow = 0.0;
     if (lift > 0.0 || clear) { shadow = sat(glass_shadow(fallen, lift, dark) * shade); }
-    let page = under * (1.0 - shadow);
+    let page = under.rgb * (1.0 - shadow);
     var c = face;
     var hidden = cov;
     if (cov < 1.0) {
         let toned = min(glass_tone(page, frost, glass_press(a.half_min), dark, plain, flat), page);
         c = face * cov + mix(page, toned, line) * (1.0 - cov);
         c = sat3(c * (1.0 - select(0.25, 0.1875, flat) * line * (3.0 - 2.0 * c)));
-        hidden = cov + (1.0 - cov) * min(max(line, light), 1.0);
+        // Over nothing the line is a shadow, as dark as it is over white.
+        hidden = cov + (1.0 - cov) * min(max(line * mix(0.25, 1.0, under.a), light), 1.0);
     }
     c = sat3(c * (1.0 - light) + glass_shine(c, frost) * light) - page * (1.0 - hidden);
     if (solid || contrast) {
@@ -1365,7 +1367,7 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
 // the general path without compiling refraction through a moving lens,
 // merged outlines, ripples or both ends of a theme transition.
 @fragment fn fs_glass_single(in: BoxOut) -> QuadFOut {
-    let under = textureLoad(under_tex, vec2i(in.pos.xy) - vec2i(d.under_place.xy), 0).rgb;
+    let under = textureLoad(under_tex, vec2i(in.pos.xy) - vec2i(d.under_place.xy), 0);
     let pt = frag_pt(in.pos);
     let aa = 0.5 / max(u.scale, 1.0);
     let ix = piece_of(0u);
@@ -1380,7 +1382,7 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
 }
 
 @fragment fn fs_glass(in: BoxOut) -> QuadFOut {
-    let under = textureLoad(under_tex, vec2i(in.pos.xy) - vec2i(d.under_place.xy), 0).rgb;
+    let under = textureLoad(under_tex, vec2i(in.pos.xy) - vec2i(d.under_place.xy), 0);
     let pt = frag_pt(in.pos);
     let aa = 0.5 / max(u.scale, 1.0);
     var a = glass_at(pt, aa);
@@ -1404,7 +1406,7 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
         a.away = e.away;
         fallen = glass_pulled(p - vec2f(0.0, 8.0), half_size, pull).d;
     }
-    if (lens && !clear) { return glass_lens(in.pos, pt, under, a, fallen, lanes); }
+    if (lens && !clear) { return glass_lens(in.pos, pt, under.rgb, a, fallen, lanes); }
     if (a.night <= 0.0 || a.night >= 1.0) { return glass_draw(a.night > 0.5, in.pos, pt, under, a, fallen, lanes, clear); }
     let day = glass_draw(false, in.pos, pt, under, a, fallen, lanes, clear);
     let night = glass_draw(true, in.pos, pt, under, a, fallen, lanes, clear);

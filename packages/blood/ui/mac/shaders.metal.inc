@@ -1490,10 +1490,12 @@ static inline float3 glass_tinted(float3 c, float4 tint, bool dark) {
 }
 
 // The blurs of glass are steps: `near` has a texel for each point, and each level of `blur` is wider than the one
-// before. Between two of them it is a mix, also in AppKit.
+// before. Between two of them it is a mix, also in AppKit. Where the window is clear there is nothing to see, which isn't
+// black: what is there counts alone.
 static inline float3 glass_seen(texture2d<float> near, texture2d<float> blur, float2 uv, float lod) {
-    float3 wide = blur.sample(GLASS_SAMPLER, uv, level(max(lod - 1.0f, 0.0f))).rgb;
-    return lod >= 1.0f ? wide : mix(near.sample(GLASS_SAMPLER, uv).rgb, wide, max(lod, 0.0f));
+    float4 c = blur.sample(GLASS_SAMPLER, uv, level(max(lod - 1.0f, 0.0f)));
+    if (lod < 1.0f) c = mix(near.sample(GLASS_SAMPLER, uv), c, max(lod, 0.0f));
+    return c.rgb / max(c.a, 1e-3f);
 }
 
 // What is seen through the glass at `pt`, before any light on it.
@@ -1542,10 +1544,10 @@ static inline float3 glass_unblurred(float2 pt, GlassAt a, bool dark, bool flat,
 }
 
 // Glass: see glass_body. Light runs along its rim, and a thin dark line and a soft shadow lie around it.
-// `under` is what the pixel shows without the glass, when the GPU can read it. `clear` glass is glass_unblurred. `fallen`
+// `below` is what the pixel shows without the glass, when the GPU can read it. `clear` glass is glass_unblurred. `fallen`
 // is how far the pixel is from the outline of the glass 8 points further down.
 static inline QuadFOut glass_draw(
-    bool dark, float4 pos, float2 pt, float3 under, GlassAt a, float fallen, float4 lanes, constant FrameUniforms &u, texture2d<float> blur, texture2d<float> near,
+    bool dark, float4 pos, float2 pt, float4 below, GlassAt a, float fallen, float4 lanes, constant FrameUniforms &u, texture2d<float> blur, texture2d<float> near,
     bool clear, float4 place, texture2d<float> sharp
 ) {
     uint tone = uint(lanes.y);
@@ -1593,14 +1595,15 @@ static inline QuadFOut glass_draw(
     }
 
     float shadow = lift > 0.0f || clear ? saturate(glass_shadow(fallen, lift, dark) * shade) : 0.0f;
-    under *= 1.0f - shadow;
+    float3 under = below.rgb * (1.0f - shadow);
     float3 c = face;
     float hidden = cov;
     if (cov < 1.0f) {
         float3 toned = min(glass_tone(under, frost, glass_press(a.half_min), dark, plain, flat), under);
         c = face * cov + mix(under, toned, line) * (1.0f - cov);
         c = saturate(c * (1.0f - (flat ? 0.1875f : 0.25f) * line * (3.0f - 2.0f * c)));
-        hidden = cov + (1.0f - cov) * min(max(line, light), 1.0f);
+        // Over nothing the line is a shadow, as dark as it is over white.
+        hidden = cov + (1.0f - cov) * min(max(line * mix(0.25f, 1.0f, below.a), light), 1.0f);
     }
     c = saturate(c * (1.0f - light) + glass_shine(c, frost) * light) - under * (1.0f - hidden);
     if (solid || contrast) {
@@ -1739,7 +1742,7 @@ static inline float glass_pulled(float2 p, float2 half_size, float2 pull, thread
     texture2d<float> sharp         [[texture(2)]]
 
 static inline QuadFOut glass_pixel(
-    float4 pos, float3 under, device const QuadInst *quads, constant FrameUniforms &u, device const ClipRect *clips,
+    float4 pos, float4 under, device const QuadInst *quads, constant FrameUniforms &u, device const ClipRect *clips,
     constant uint *ix, float2 target_px, uint count, texture2d<float> blur, texture2d<float> near,
     float4 place, texture2d<float> sharp
 ) {
@@ -1764,7 +1767,7 @@ static inline QuadFOut glass_pixel(
         float2 out;
         fallen = glass_pulled(p - float2(0.0f, 8.0f), half_size, pull, out);
     }
-    if (lens && !clear) return glass_lens(pos, pt, under, a, fallen, quads[ix[0]], lanes, u, place, sharp);
+    if (lens && !clear) return glass_lens(pos, pt, under.rgb, a, fallen, quads[ix[0]], lanes, u, place, sharp);
     if (a.night <= 0.0f || a.night >= 1.0f) return glass_draw(a.night > 0.5f, pos, pt, under, a, fallen, lanes, u, blur, near, clear, place, sharp);
     // On its way from one look to the other.
     QuadFOut day = glass_draw(false, pos, pt, under, a, fallen, lanes, u, blur, near, clear, place, sharp);
@@ -1773,12 +1776,12 @@ static inline QuadFOut glass_pixel(
 }
 
 fragment QuadFOut fs_glass(GLASS_ARGS, float4 under [[color(0)]]) {
-    return glass_pixel(in.pos, under.rgb, quads, u, clips, ix, target_px, count, blur, near, place, sharp);
+    return glass_pixel(in.pos, under, quads, u, clips, ix, target_px, count, blur, near, place, sharp);
 }
 
 // For GPUs that can't read what they draw on.
 fragment QuadFOut fs_glass_plain(GLASS_ARGS) {
-    float3 under = blur.sample(GLASS_SAMPLER, in.pos.xy / target_px, level(0.0f)).rgb;
+    float4 under = blur.sample(GLASS_SAMPLER, in.pos.xy / target_px, level(0.0f));
     return glass_pixel(in.pos, under, quads, u, clips, ix, target_px, count, blur, near, place, sharp);
 }
 
