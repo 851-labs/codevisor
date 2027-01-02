@@ -8,6 +8,9 @@ priv layer OwnerOf(computer: Owner): Computer {
     fn has_own_server(_data: str) -> bool { computer.has_server }
     fn info(_name: str) -> str { "the key" }
     fn can_replace(_folder: str) -> bool { computer.can_replace }
+    fn run_as_admin(command: str, _words: str) -> AdminAnswer {
+        match command { "'/a b/updater' root" => .Ran, "cancel" => .Cancelled, _ => .Failed(" $command\n") }
+    }
     fn is_own(_process: i64) -> bool { false }
     fn start_agent(_name: str) {}
     fn agent_answer() -> AgentAnswer { .Pending }
@@ -158,12 +161,11 @@ priv const ASKS: str = r#"#!/bin/sh
 here=$(dirname "$0")
 echo "$*" >> "$here/asked"
 case "$1" in
-can-replace) cat "$here/answer" ;;
-allow) echo "It didn't work" >&2; exit "$(cat "$here/code")" ;;
+rights) cat "$here/answer" ;;
 *) exit 64 ;;
 esac
 "#
-@tag("live") test "the updater says who may replace the app, and has the system ask for an administrator" {
+@tag("live") test "the updater says what an administrator has to run, and nothing else is run" {
     provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(Owner { can_replace: false }) } {
         let dir = std.r#test.TempDir.with_prefix("rights")?
         defer dir.close_quiet()
@@ -172,26 +174,26 @@ esac
         let chmod = std.sys.command("/bin/chmod")
         chmod.args = ["755", setup.program.clone()]
         let _ = std.sys.Process.run(chmod)?
-        for (answer, expected) in [
-            ("yes\n", client.updates.Rights.Enough), ("after a question\n", client.updates.Rights.NeedsAdmin)
-            ("no\n", client.updates.Rights.Impossible), ("what?\n", client.updates.Rights.Impossible)
+        let not_allowed = client.updates.Trouble.NotAllowed.reason()
+        for (answer, rights, permission) in [
+            (r#""none""#, client.updates.Rights.Enough, client.updates.Permission.Given)
+            (r#"{"ask":{"command":"'/a b/updater' root"}}"#, .NeedsAdmin, .Given)
+            (r#"{"ask":{"command":"cancel"}}"#, .NeedsAdmin, .Cancelled)
+            (r#"{"ask":{"command":"No disk"}}"#, .NeedsAdmin, .Refused("No disk"))
+            (r#"{"impossible":{"why":"Move it"}}"#, .Impossible("Move it"), .Refused("Move it"))
+            ("what?", .Impossible(not_allowed.clone()), .Refused(not_allowed))
         ] {
             std.sys.write_text("${dir.path()}/answer", answer)?
-            assert setup.rights() == expected
+            assert setup.rights("/a b/plan.json").shown() == rights
+            assert setup.ask_admin("/a b/plan.json", "Let it") == permission
         }
-        for (code, expected) in [
-            ("0", client.updates.Permission.Given), ("78", client.updates.Permission.Cancelled)
-            ("1", client.updates.Permission.Refused("It didn't work"))
-        ] {
-            std.sys.write_text("${dir.path()}/code", code)?
-            assert setup.ask_admin("/a b/plan.json", "Let it") == expected
-        }
-        assert std.sys.Fs.read_text("${dir.path()}/asked")?.contains("allow /a b/plan.json Let it\n")
-        // One that doesn't know the question yet leaves it at what this account may do by itself.
+        assert std.sys.Fs.read_text("${dir.path()}/asked")?.contains("rights /a b/plan.json\n")
+        // One that doesn't know the question yet refuses it.
         std.sys.write_text(setup.program, UPDATER)?
-        assert setup.rights() is .Impossible
+        assert setup.rights("/plan.json") is .Impossible { .. }
     }
+    // This account may do it by itself, so nobody is asked.
     provide { std.sys.Host, std.tasks.PoolTasks, OwnerOf(Owner {}) } {
-        assert setup_in("/nobody").rights() is .Enough
+        assert setup_in("/nobody").rights("/plan.json") is .None
     }
 }

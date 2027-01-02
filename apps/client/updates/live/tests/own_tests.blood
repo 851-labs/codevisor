@@ -22,7 +22,7 @@ layer Scripted(script: std.sync.Shared<std.sync.Mutex<Script>>): client.updates.
     fn fetch(channel: str) -> client.updates.Found {
         script.with_mutex { mut s => s.calls.push("fetch $channel"); s.fetched.clone() }
     }
-    fn rights() -> client.updates.Rights { script.with_mutex { s => s.rights } }
+    fn rights(_wanted: client.updates.Exchange) -> client.updates.Rights { script.with_mutex { s => s.rights.clone() } }
     fn ask_admin(wanted: client.updates.Exchange) -> client.updates.Permission {
         let call = match wanted { .Update(release) => "ask ${release.build}", .Return => "ask to go back" }
         script.with_mutex { mut s => s.calls.push(move call); s.permission.clone() }
