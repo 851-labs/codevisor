@@ -52,3 +52,17 @@ A normal socket close without expiry uses its close code. Shutdown takes precede
 | Any attempt             | Stop                              | End worker. Leave owns socket cleanup                               |
 
 Initial, Retry and Recheck display connecting, reconnecting and revoked respectively, including during the greeting. Only a member owns a machine list, retained across retries.
+
+## Two computers with one identity
+
+A copy of the data folder on another computer has the same device, the same key and the same server ID. The relay lets in whoever connects last and closes the other connection with 4003.
+
+| From      | Input                                                     | To and effect                                                                     |
+| --------- | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Alone     | Closed with 4003                                          | Alone, try again as after any loss. From the second time within a minute in doubt |
+| Alone     | Closed with 4003 for the third time within a minute       | Contested. Wait 30 seconds, and tell the apps                                     |
+| Contested | Closed with 4003                                          | Contested. Wait twice as long as before, up to ten minutes                        |
+| Contested | Connected for 15 minutes, longer than the other one waits | Alone, and tell the apps                                                          |
+| Contested | A machine joins the account that this one has added       | Alone, and tell the apps. The other one has become a computer of its own          |
+
+While contested or in doubt, what comes from outside and changes something gets 503, as from a server that starts. It can be meant for the other computer, and whoever asks tries again. Reading goes on. `/v1/info` has the feature `shared-identity-v1`, and `/v1/cloud` says `sharedIdentity` then.

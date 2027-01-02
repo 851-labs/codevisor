@@ -119,6 +119,19 @@ fn Enrollment.update(mut membership: Enrollment, expected: u64, move update: Upd
     }
 }
 
+fn Enrollment.meet(mut membership: Enrollment, expected: u64, encounter: Encounter, now: u64) -> Option<f64> {
+    if !(membership is .Member { .. }) || membership.generation() != expected { return .None }
+    let old = std.mem.replace(mut membership, .Away { generation: expected })
+    match move old {
+        .Member { generation, joined } => {
+            let wait = joined.rivalry.on(encounter, now)
+            Enrollment.release(std.mem.replace(mut membership, .Member { generation, joined: move joined }))
+            wait
+        },
+        .Away { .. } | .Joining { .. } => .None,
+    }
+}
+
 priv fn Joined.apply(mut joined: Joined, move update: Update) -> bool {
     match move update {
         .Machines { machines } => {

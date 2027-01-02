@@ -105,6 +105,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine, title: str) ->
         .KeyChanged | .UpdateNeeded => .Warning(m.reach.label())
         .Connecting | .CatchingUp | .Starting | .Updating | .Restarting => .Busy(m.reach.label())
     }
+    if m.identity is .Shared { status = .Warning("In use twice") }
     let buttons: Vec<client.settings.rows.Button<Msg>> = []
     if m.reach is .Offline { .. } | .UpdateNeeded { buttons.push(.new("Try Again", .Act(.Look))) }
     if has_new_key && details is .Some(one) && one.changed_key is .Some(key) {
@@ -142,6 +143,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine, title: str) ->
     }
     if m.reach is .UpdateNeeded { about = "Update Codevisor on $title, then try again." }
     else if has_new_key { about = "Nothing is sent to it until you trust its new key." }
+    else if m.identity is .Shared { about = shared(details) }
     else if m.reach is .Offline { reason, .. } { about = offline(reason) }
     let state: client.settings.rows.RowState<Msg> = .Ready
     if k.settings.deed_on(m.id) is .Some((deed, ask)) {
@@ -154,6 +156,25 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine, title: str) ->
     client.settings.rows.Row.new("machine ${m.id.text}", title, .Buttons { status, buttons: move buttons })
         .with_icon(client.icons.for_machine(m.kind)).with_close_icon().about(about).found_by("computer server device rename disconnect")
         .in_state(move state)
+}
+
+/// Said of two that are one machine for everybody else, because one has a copy of the other's folder.
+priv fn shared(details: Option<view client.machines.Details>) -> str {
+    let wait = "Messages from your other devices wait until they are told apart."
+    if details is .Some(one) && one.origin is .ThisComputer { return "Another computer uses the same Codevisor identity. $wait" }
+    "Two computers use this Codevisor identity. $wait"
+}
+
+test "the computer itself reads that there is another one, and every other device that there are two" {
+    let own = client.machines.Details {
+        machine: client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: "local" }, name: "Studio", kind: .Server, reach: .Connecting
+        }
+        origin: .ThisComputer
+    }
+    assert shared(.Some(own)).starts_with("Another computer uses") && shared(.None).starts_with("Two computers use")
+    own.origin = .Account
+    assert shared(.Some(own)).contains("wait until they are told apart")
 }
 
 /// What the account says of a machine that is away: when it was there last.

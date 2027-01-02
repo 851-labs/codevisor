@@ -1,0 +1,40 @@
+namespace server.cloud
+
+test "being replaced now and then is no rivalry" {
+    let rivalry = Rivalry.new()
+    for minute in 0..10 { assert rivalry.on(.Ousted, minute * 31000) is .None }
+    assert !rivalry.is_contested()
+}
+
+test "the third time within a minute makes each wait longer, up to ten minutes" {
+    let rivalry = Rivalry.new()
+    assert rivalry.on(.Ousted, 1000) is .None && rivalry.on(.Ousted, 1500) is .None
+    let waits: Vec<f64> = []
+    for turn in 0..8 { waits.push(rivalry.on(.Ousted, 2000 + turn * 1000) ?? 0.0) }
+    assert waits == [30000.0, 60000.0, 120000.0, 240000.0, 480000.0, 600000.0, 600000.0, 600000.0]
+    assert rivalry.is_contested()
+}
+
+test "it ends when the other one stays away longer than it ever waits, or has an entry of its own" {
+    let rivalry = Rivalry.new()
+    for at in 0..3 { let _ = rivalry.on(.Ousted, at) }
+    let _ = rivalry.on(.Connected, 750002)
+    assert rivalry.is_contested()
+    let _ = rivalry.on(.Connected, 900002)
+    assert !rivalry.is_contested()
+    for at in 0..3 { let _ = rivalry.on(.Ousted, 9000000 + at) }
+    assert rivalry.is_contested()
+    let _ = rivalry.on(.ToldApart, 9000004)
+    assert !rivalry.is_contested()
+}
+
+test "the second time within a minute is enough to doubt what comes from outside" {
+    let rivalry = Rivalry.new()
+    let _ = rivalry.on(.Ousted, 1000)
+    assert !rivalry.is_in_doubt(1500)
+    let _ = rivalry.on(.Ousted, 2000)
+    assert rivalry.is_in_doubt(2000) && rivalry.is_in_doubt(60999) && !rivalry.is_in_doubt(61001)
+    let _ = rivalry.on(.Ousted, 61000)
+    let _ = rivalry.on(.Ousted, 61500)
+    assert rivalry.is_contested() && rivalry.is_in_doubt(600000)
+}

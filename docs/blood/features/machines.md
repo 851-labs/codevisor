@@ -18,6 +18,8 @@
 - [x] (S) Adopt an old direct connection into my account without seeing the machine twice.
 - [x] (S) Find a machine in a long list when I choose where to work.
 - [x] (S) Be offered only what a machine can do, such as steering, simulators or search.
+- [x] (M) Read it when two computers use one identity, because a new Mac was set up from the old one. Messages from my other devices wait visibly and reach neither of them.
+- [ ] (M) Make one of them a new computer with one button. A new Mac does it by itself at its first start, and my waiting messages go out.
 
 ## Reach a machine
 
