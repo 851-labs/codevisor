@@ -44,6 +44,7 @@ pub enum Out {
     /// A file of the workspace, in a tab of its own.
     OpenFile(str), OpenBrowser(str), NewTab
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
+    UseFile(client.chats.PreviewFile, client.workspaces.FileAction)
     TurnSetup(client.chats.SetupChoice), Wake
     PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
@@ -169,6 +170,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
                 .Some(.AccountSettings(chat, issue)) => .Some(.AccountSettings(move chat, issue))
                 .Some(.AgentSettings(obstacle)) => .Some(.AgentSettings(move obstacle))
                 .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
+                .Some(.UseFile(file, action)) => .Some(.UseFile(move file, action))
                 .Some(.ResetTab) => {
                     s = State.new(.Empty)
                     .Some(.Becomes { title: "New Tab", content: .Empty })

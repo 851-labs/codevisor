@@ -61,6 +61,10 @@ fn State.on_page_out(
             let machine = space.machine.text.clone()
             s.preview_files(machine, files, at, me, mut cmds, host)
         }
+        .Some(.UseFile(file, action)) => {
+            let space = s.known.workspace(s.pages[i].id()) ?? return
+            s.offer(preview_source(file, space.machine.text), action, mut cmds, host)
+        }
         .Some(.Attention(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Some(.ClosedLast) => {
             let alert = ui.Alert.new<Msg>("Close this window?", "Are you sure you want to close this window?")
@@ -85,7 +89,7 @@ fn State.on_page_out(
     }
 }
 
-priv fn preview_source(file: client.chats.PreviewFile, machine: str) -> client.media.Source {
+fn preview_source(file: client.chats.PreviewFile, machine: str) -> client.media.Source {
     match file {
         .Stored(a) => client.media.Source {
             origin: .Attachment { machines: [machine.clone()], file: a.file_id.clone() }

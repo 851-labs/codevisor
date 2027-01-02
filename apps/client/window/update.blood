@@ -235,11 +235,11 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .MoveCall(e, rect, size) => s.move_call(e, rect, size, mut cmds)
         .Voice(m) => s.voice_update(move m, cmds.now())
         .Bots(.Talk(_, .Preview(machine, files, at, focus))) => s.preview_files(machine, files, at, focus, mut cmds)
+        .Bots(.Talk(_, .UseFile(machine, file, action))) => s.offer(preview_source(file, machine), action, mut cmds)
         .Bots(.Talk(_, .AgentSettings(obstacle))) => s.open_agent(obstacle, now)
         .Bots(.Talk(_, .WentIn)) => s.go_to(.Page, mut cmds)
         .Bots(.Call) => s.dial(cmds.now())
-        .Bots(.Transcript(bot)) => s.open_transcript(bot, cmds.now())
-        .CloseTranscript(id) => s.close_transcript(id)
+        .Bots(.Transcript(bot)) => s.open_transcript(bot, cmds.now()), .CloseTranscript(id) => s.close_transcript(id)
         .Bots(.Mark(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Bots(m) => {
             if m is .Talk(_, .Dock(.Content { msg: .Desktop(.Setup), .. })) { s.show_desktop_setup(now) }

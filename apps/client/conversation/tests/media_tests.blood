@@ -202,3 +202,30 @@ test "a film and a PDF have the shape of their kind, and say under it what they 
         assert page.y > below_film.y + below_film.h
     }
 }
+
+test "a right click on a picture offers what today's app does, and nothing before there is a file" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(answer_with("![Page](/tmp/Page.png)", [], .Running(.Writing))))
+        d.advance_ms(2000)
+        assert file_menu(mut d, "Open Page.png").is_empty()
+        let page = kept_picture("page", "Page.png")
+        say(mut d, .Whole(answer_with("![Page](${KEPT_FILE}page)", [page.clone()], .Ended { seconds: 1 })))
+        d.advance_ms(2000)
+        let all = file_menu(mut d, "Open Page.png")
+        assert all[..4].to_vec() == ["Preview", "Download", "Save As…", "Copy"]
+        d.send_msg(.UseFile(.Stored(page.clone()), .SaveAs))
+        assert d.page.out is .Some(.UseFile(.Stored(file), .SaveAs)) && file == page
+    }
+}
+priv fn file_menu(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> Vec<str> {
+    let r = d.rect_of(name)
+    d.right_click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    let out: Vec<str> = []
+    for errand in std.mem.take(mut d.scene.menus.errands) {
+        let .Popup { wire, .. } = errand else { continue }
+        let .Ok(nodes) = (try ui.decode_menu(wire.view_of())) else { assert false; return out }
+        for node in nodes { if node is .Item { label, .. } { out.push(label.clone()) } }
+    }
+    out
+}

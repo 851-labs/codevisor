@@ -3,6 +3,7 @@ namespace client.bot_pages
 pub enum Msg {
     Dock(client.pages.Msg)
     Preview(str, Vec<client.chats.PreviewFile>, i64, ui.Id)
+    UseFile(str, client.chats.PreviewFile, client.workspaces.FileAction)
     AgentSettings(client.models.Obstacle)
     /// A pane beside the conversation has the keyboard from now on.
     WentIn
@@ -39,7 +40,7 @@ pub fn State.new(machine: client.workspaces.MachineId, b: api.Bot) -> State {
 }
 fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Preview(_, _, _, _) | .AgentSettings(_) | .WentIn => {} // The window does these.
+        .Preview(_, _, _, _) | .UseFile(_, _, _) | .AgentSettings(_) | .WentIn => {} // The window does these.
         .Dock(m) => s.on_dock(move m, mut cmds)
         .Clock(clock) => s.clock = move clock
         .Published(messages) => {
