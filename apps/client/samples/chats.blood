@@ -253,9 +253,11 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
             "work", ["Flags are two letters each. I can match the letters, or the names of the countries."]
             .Running(.WaitingForAnswer)
         )
-        "rotate-the-tls-certificates" => turn(
-            "work", ["I’ll check which certificates expire first."], .Running(.Working(""))
-        )
+        "rotate-the-tls-certificates" => .Turn(client.chats.Turn {
+            id: "work", elapsed: .Fixed(108), progress: .Running(.Working("")), parts: [
+                .Said(client.chats.Message { id: "start", text: "I’ll check which certificates expire first." })
+            ]
+        })
         "add-rate-limiting-to-the-api" => turn(
             "work", ["I’ve drafted a plan for the API limits."], .Ended { seconds: 16 }
         )
@@ -282,7 +284,10 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
         chat.items[1] = .Turn(move proposal)
         chat.request = .Some(.PlanApproval(rate_limit_plan()))
     }
+    // An address has no capitals.
+    if name == "add-an-rss-feed-to-the-blog" { chat.items[0] = prompt("ask", "Add an RSS feed to the blog.") }
     if name == "rotate-the-tls-certificates" {
+        chat.items[0] = prompt("ask", "Rotate the TLS certificates.")
         chat.goal = .Some(client.chats.Goal {
             objective: "Rotate the TLS certificates", status: .Active, budget: .Some(8000), used: 1400, seconds: 95
         })

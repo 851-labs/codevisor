@@ -29,7 +29,7 @@ priv const LINE_GAP: f32 = 15.0
 priv fn Line.gap_above(line: Line, above: LineAbove) -> f32 {
     if line.placement is .RunChip { return 0.0 }
     if line.placement is .Entry | .Thinking {
-        return match above { .Nothing => 0.0, .Title => 13.0, .Line(_) => if line.is_text() { 6.5 } else { 5.0 } }
+        return match above { .Nothing => 0.0, .Title => 13.0, .Line(_) => if line.is_text() { 7.5 } else { 5.0 } }
     }
     match above {
         .Nothing => 0.0
@@ -57,7 +57,8 @@ priv fn layout_section<Msg>(
         if line.is_text() {
             if !(c.doc.blocks[line.first_block].kind is .ToolOutput) { y += line.gap_above(above) }
             if line.output_style is .Patch { y += 2.0 } else if !(line.output_style is .Plain) { y += 6.0 }
-            y += layout_text(mut v, s, mut shown, c, i, y, top)
+            // What follows words in the timeline is a point closer to them than they are to what is above.
+            y += layout_text(mut v, s, mut shown, c, i, y, top) - if line.placement is .Entry { 1.0 } else { 0.0 }
             above = .Line(if line.is_in_group { 1.0 } else { 0.0 })
         } else if line.is_strip() {
             y += line.gap_above(above)

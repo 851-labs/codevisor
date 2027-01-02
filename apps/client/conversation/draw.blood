@@ -136,7 +136,7 @@ pub fn State.draw(
             let top = y - above_questions + goal + strip
             // The answer stays reachable when reading earlier messages or when there are other controls.
             if inline && s.transcript.is_at_end() && above == ask + 8.0 && end is .Some(last) {
-                top = std.num.min(top, std.num.max(header, last + 32.0))
+                top = std.num.min(top, std.num.max(header, last + 30.0))
             }
             let revision = s.questions.revision()
             v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>

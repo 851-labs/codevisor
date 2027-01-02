@@ -91,6 +91,14 @@ pub fn Row.proposal(markdown: str) -> Row {
 pub fn Row.reply(markdown: str) -> Row { Row { shape: .Reply, text: markdown.clone() } }
 /// The buttons under a reply. `copies` is what they copy and read aloud.
 pub fn Row.actions(copies: str) -> Row { Row { shape: .Actions, text: copies.clone() } }
+/// Swift ends an answer with the letters of its last line, where ours has the rest of that line under them. A table ends
+/// half a point further down, and a row begins on a whole one.
+fn Row.actions_height(actions: Row) -> f32 {
+    let answer = actions.text.trim()
+    if answer.ends_with("|") { ACTIONS_HEIGHT + 1.0 } else if answer.ends_with("```") { ACTIONS_HEIGHT } else {
+        ACTIONS_HEIGHT - 2.0
+    }
+}
 /// What goes on now, such as "Thinking…". A spinner turns beside it, so take it away when that is over.
 pub fn Row.history(header: HistoryHeader) -> Row { Row { shape: .History(header) } }
 pub fn Row.status(words: str) -> Row { Row { shape: .Status, text: words.clone() } }

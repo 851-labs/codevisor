@@ -112,9 +112,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if has_saved_work(t) { out.push(.Unchanged(row_id(t.id, "work"))) }
     let end = split_end(t)
     if split_at_plan(t) is .None {
-        if end > 0 || t.progress is .Running(.Reasoning | .WaitingForAnswer) {
-            out.push(.Unchanged(row_id(t.id, "working")))
-        }
+        if shows_time(t, end) { out.push(.Unchanged(row_id(t.id, "working"))) }
         keep_proposal(mut out, t)
     }
     for i in 0..t.parts.len() {
@@ -214,7 +212,7 @@ priv fn turn_rows(
     let is_writing = t.progress is .Running(.Writing)
     let end = split_end(t)
     if split_at_plan(t) is .None {
-        if end > 0 || t.progress is .Running(.Reasoning | .WaitingForAnswer) { out.push(working_row(t, end, bodies)) }
+        if shows_time(t, end) { out.push(working_row(t, end, bodies)) }
         proposal_rows(mut out, t, bodies)
     }
     for i in 0..n {

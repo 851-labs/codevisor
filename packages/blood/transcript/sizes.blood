@@ -39,6 +39,8 @@ fn DrawContext.row_baseline(g: DrawContext, h: f32) -> f32 { h / 2.0 + 4.5 * g.p
 /// The space under a message that a person sent.
 const HISTORY_HEIGHT: f32 = 56.0
 const PROMPT_GAP: f32 = 18.0
+/// The buttons under an answer, and the room to the next message.
+const ACTIONS_HEIGHT: f32 = 26.0
 
 /// Space before a row, between it and the one above.
 @budget(max_heap_allocs: 0)

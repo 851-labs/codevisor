@@ -92,8 +92,10 @@ pub fn layout_blocks<Msg>(
                     place = lists[i - start]
                 }
                 let body = layout_prose(mut v, c, i, key, size, ends, place)
-                body.y = at
-                at += body.height()
+                // Only between the lines of a paragraph: over the first and under the last the room stays.
+                body.slack = if c.doc.presentation is .Conversation && b.heading == 0 { CHAT_LINE_SLACK } else { 0.0 }
+                body.y = at + body.slack / 2.0
+                at += body.height() + body.slack
                 layout.texts.push(move body)
             }
             .ToolOutput => {
@@ -219,7 +221,7 @@ priv fn layout_code_text<Msg>(
     let piece = c.doc.blocks[i].first
     let chat = c.doc.presentation is .Conversation
     let inset: f32 = if chat { 10.0 } else { 20.0 }
-    let drop = if chat { CHAT_HEADER + 10.0 } else { PANEL_HEADER_HEIGHT + c.theme.code_drop() }
+    let drop = if chat { CHAT_CODE_TOP } else { PANEL_HEADER_HEIGHT + c.theme.code_drop() }
     let room = std.num.max(1.0, c.w - inset * 2.0)
     let (k, t) = wrap_piece(mut v, c.doc, key, piece, if wraps { room } else { 1.0e8 }, c.theme)
     let max_scroll = if wraps { 0.0 } else { std.num.max(0.0, t.width - room) }

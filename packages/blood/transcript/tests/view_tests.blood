@@ -329,8 +329,8 @@ test "the actions take the working line's place without a jump" {
     d.draw_frames(1)
     assert ((top_of(mut d, 19) ?? 0.0) - before).abs() < 2.0
     d.draw_frames(60)
-    // The buttons are ten points shorter.
-    assert ((top_of(mut d, 19) ?? 0.0) - before - 10.0).abs() < 0.5
+    // The buttons are twelve points shorter.
+    assert ((top_of(mut d, 19) ?? 0.0) - before - 12.0).abs() < 0.5
 }
 
 test "a screen reader hears each thing once" {

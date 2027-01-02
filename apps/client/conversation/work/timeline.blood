@@ -120,6 +120,13 @@ fn add_steps(
     }
 }
 
+/// Whether "Working for 12s" is over a turn that runs: from its first word on, and not only from its first step. It
+/// stays there as "Worked for 12s", so the answer doesn't move when it ends.
+fn shows_time(t: client.chats.Turn, end: u64) -> bool {
+    if end > 0 || t.progress is .Running(.Reasoning | .WaitingForAnswer) { return true }
+    t.progress is .Running(_) && t.parts.any({ part => part is .Said(m) && !m.text.trim().is_empty() })
+}
+
 fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0) -> transcript.Row {
     let notes: Vec<transcript.WorkStep> = []
     add_steps(mut notes, t, end, bodies, start)
@@ -138,7 +145,7 @@ fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 
 fn State.observe_timer(mut s: State, now: u64) {
     let n = s.known.items.len()
     if n > 0 && s.known.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.elapsed is .Live(initial) {
-        let timed = t.progress is .Running(.Reasoning | .WaitingForAnswer) || timeline_end(t) > 0
+        let timed = shows_time(t, timeline_end(t))
             || has_tasks(s.known) && t.progress is .Running(.Writing | .Thinking)
         s.transcript.watch_work(working_id(t), now, implementation_seconds(t, initial), timed)
     } else { s.transcript.stop_clock() }

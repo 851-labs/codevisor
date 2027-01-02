@@ -72,11 +72,8 @@ fn align_script_lines(mut t: ui.RichText, value: str, spans: [ui.RichSpan], lead
 @budget(max_heap_allocs: 0)
 pub fn LaidText.line_top(b: LaidText, l: u64) -> f32 {
     let before = if l >= 64 { b.tall_lines } else { b.tall_lines & ((1 << l) - 1) }
-    before.popcount().to_f32() * b.extra_height + if b.text.extra.is_empty() {
-        l.to_f32() * b.line_height
-    } else {
-        b.text.extra[l * 2]
-    }
+    let whole = if b.text.extra.is_empty() { l.to_f32() * b.line_height } else { b.text.extra[l * 2] }
+    before.popcount().to_f32() * b.extra_height + whole - l.to_f32() * b.slack
 }
 @budget(max_heap_allocs: 0)
 pub fn LaidText.line_height_at(b: LaidText, l: u64) -> f32 { b.line_top(l + 1) - b.line_top(l) }
@@ -84,7 +81,7 @@ pub fn LaidText.line_height_at(b: LaidText, l: u64) -> f32 { b.line_top(l + 1) -
 @budget(max_heap_allocs: 0)
 pub fn LaidText.baseline_in_line(b: LaidText, l: u64) -> f32 {
     let more = if l < 64 && (b.tall_lines >> l) & 1 == 1 { b.extra_height / 2.0 } else { 0.0 }
-    more + if b.text.extra.is_empty() { b.baseline } else { b.text.extra[l * 2 + 1] }
+    more - b.slack / 2.0 + if b.text.extra.is_empty() { b.baseline } else { b.text.extra[l * 2 + 1] }
 }
 /// The line at `y` below the text's top, or the nearest one.
 pub fn LaidText.line_at(b: LaidText, y: f32) -> u64 {
