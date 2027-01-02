@@ -109,7 +109,7 @@ pub fn draw_thread_line<M>(mut v: ui.View<M>, avatar: ui.Rect, end: f32, p: kit.
 /// Where the parts of a line with somebody's name are that something can be done with.
 @derive(Copy) pub struct Byline { pub name_w: f32, pub age_x: f32, pub age_w: f32 }
 /// The line over the words: who wrote them, and when. It begins at the left of `at` and is as high as a line of text.
-pub fn draw_byline<M>(
+pub fn draw_byline<M: std.Clone>(
     mut v: ui.View<M>, author: client.feed.posts.Person, people: client.feed.posts.People, age: str, at: ui.Rect
     p: kit.Palette
 ) -> Byline {
@@ -178,7 +178,9 @@ priv fn PostLayout.draw_header<M: std.Clone>(
     }
 }
 /// What stands for somebody.
-pub fn draw_avatar<M>(mut v: ui.View<M>, at: ui.Rect, face: client.feed.posts.Face, p: kit.Palette) {
+pub fn draw_avatar<M: std.Clone>(
+    mut v: ui.View<M>, at: ui.Rect, face: client.feed.posts.Face, p: kit.Palette
+) {
     if face is .Mascot(look) {
         kit.place_styled(mut v, "avatar", at, client.mascot.portrait_style(at.w)) { mut v =>
             client.mascot.draw(mut v, look, at.w, .Idle, .Avatar)

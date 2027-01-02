@@ -39,10 +39,9 @@ pub fn draw<Msg: std.Clone>(
     }
 }
 priv fn stamp_of(b: api.BotMascot, side: f32, activity: Activity, framing: Framing) -> u64 {
-    let out = ui.Stamp.stamp(side)
-    for word in [b.color.clone(), b.hat.clone(), b.hat_color ?? "", b.eyewear.clone(), b.eyewear_color ?? ""] {
-        out = ui.stamp_mix(out, ui.Stamp.stamp(word))
-    }
+    let hat = ui.Stamp.stamp((b.hat.clone(), b.hat_color.clone()))
+    let eyewear = ui.Stamp.stamp((b.eyewear.clone(), b.eyewear_color.clone()))
+    let out = ui.stamp_mix(ui.stamp_mix(ui.Stamp.stamp(b.color), hat), ui.stamp_mix(eyewear, ui.Stamp.stamp(side)))
     let pose: u64 = match activity { .Idle => 0, .Asleep => 1, .Working | .StillWorking => 2 }
     let cut: u64 = match framing { .Figure => 0, .Portrait => 1, .Avatar => 2 }
     ui.stamp_mix(out, pose * 3 + cut)

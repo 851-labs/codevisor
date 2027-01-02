@@ -4,7 +4,7 @@ namespace client.mascot
 struct Shown { look: api.BotMascot, activity: Activity = .Idle, framing: Framing = .Figure }
 impl ui.App<u64> for Shown {
     fn draw(s: Shown, mut v: ui.View<u64>) { draw(mut v, s.look, 48.0, s.activity, s.framing) }
-    fn update(mut _s: Shown, move _m: u64, mut _c: ui.Cmds<u64>) {}
+    fn on(mut _s: Shown, _m: u64, mut _c: ui.Cmds<u64>) {}
 }
 priv fn look(color: str, hat: str = "none", eyewear: str = "none") -> api.BotMascot {
     api.BotMascot { color: color.clone(), hat: hat.clone(), eyewear: eyewear.clone() }
@@ -33,7 +33,8 @@ test "what only a newer version knows is left out, and a new color looks like th
     let newer = triangles(Shown { look: look("future", "halo", "contacts") })
     assert newer.len() == known.len()
     for i in 0..known.len() {
-        assert std.simd.f16x4.to_array(newer[i].ink_a) == std.simd.f16x4.to_array(known[i].ink_a)
+        let (a, b) = (std.simd.f16x4.to_array(newer[i].ink_a), std.simd.f16x4.to_array(known[i].ink_a))
+        for c in 0..4 { assert a[c].to_f32() == b[c].to_f32() }
     }
 }
 test "a hat has the color that was chosen, or else one that goes with the body" {
