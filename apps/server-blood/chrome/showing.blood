@@ -1,6 +1,6 @@
 namespace server.chrome
 
-priv const CHROME: str = "com.google.Chrome"
+priv const OPENS_WITHIN_NS: u64 = 30000000000
 priv const EXTENSIONS_PAGE: str = "chrome://extensions/"
 priv const LINUX_NAMES: [str; 4] = ["google-chrome-stable", "google-chrome", "chromium-browser", "chromium"]
 priv const LINUX_OPENER: str = "xdg-open"
@@ -40,8 +40,20 @@ priv fn show_in_chrome(address: str) needs { server.app.AppHost } fails { server
         return launch(program, [address.clone()])?
     }
     if std.os.target() != .MacOs { fail unavailable() }
-    if !has_chrome() { fail server.thrown.Thrown.plain("Google Chrome is not installed") }
-    launch("open", ["-b", CHROME.clone(), address.clone()])?
+    let chrome = mac_chrome() ?? fail server.thrown.Thrown.plain("Google Chrome is not installed")
+    open_on_mac(chrome, address)?
+}
+
+/// macOS says only at the end of `open` whether the app opened.
+priv fn open_on_mac(chrome: str, address: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let asked = server.processes.Launch { program: "open", args: ["-a", chrome.clone(), address.clone()], timeout_ns: .Some(OPENS_WITHIN_NS) }
+    let output = asked.asked() catch { thrown => fail unopened(thrown.message) }
+    if output.status != .Code(0) { fail unopened(output.stderr) }
+}
+
+priv fn unopened(said: str) -> server.thrown.Thrown {
+    let reason = std.text.trim(said)
+    server.thrown.Thrown.plain("Google Chrome didn’t open${if reason == "" { "." } else { ": $reason" }}")
 }
 
 priv fn require_extension(app: server.app.App) needs { std.sys.Fs } fails { server.thrown.Thrown } { if !is_prepared(app) { fail server.thrown.Thrown.plain("The Codevisor Chrome extension is missing") } }

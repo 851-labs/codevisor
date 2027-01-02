@@ -16,9 +16,13 @@ pub fn state_word(app: server.app.App) -> str needs { server.app.AppHost } {
     if found.is_uncertain { "not_connected" } else { "not_installed" }
 }
 
+fn mac_chrome() -> Option<str> needs { std.sys.Fs, std.sys.ProcSys } {
+    ["/$MAC_APP", server.files.join(home_folder(), MAC_APP)].to_vec().find({ path => server.files.exists(path) })
+}
+
 pub fn has_chrome() -> bool needs { std.sys.Fs, std.sys.ProcSys } {
     match std.os.target() {
-        .MacOs => server.files.exists("/$MAC_APP") || server.files.exists(server.files.join(home_folder(), MAC_APP)),
+        .MacOs => mac_chrome() is .Some(_),
         .Linux => LINUX_PROGRAMS.to_vec().any({ path => server.files.exists(path) }),
         .Windows => server.chromium.windows_browser(server.environment.Environment.inherited()) is .Some(_),
         _ => false,
