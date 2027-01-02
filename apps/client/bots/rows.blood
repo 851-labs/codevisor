@@ -65,12 +65,15 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
                 .Failed(reason) => {
                     let label = kit.navigation.Item.new("retry:${m.id.text}", "Retry loading bots",
                         client.icons.Icon.Again.symbol())
+                    label.is_fixed = true
                     label.subtitle = reason.clone()
                     label.height = 48.0
                     active.push(move label)
                 }
                 .Waiting(_) | .Needed => if active.is_empty() {
-                    active.push(kit.navigation.Item.heading("status:${m.id.text}", "Loading bots…"))
+                    let waits = kit.navigation.Item.heading("status:${m.id.text}", "Loading bots…")
+                    waits.drop_policy = .None
+                    active.push(move waits)
                 }
                 .Ready => {}
             }
@@ -87,12 +90,14 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     rows.append_move(move offline)
     if s.groups.sync is .Refused(why) | .Offline(why) {
         let retry = kit.navigation.Item.new("sync", "Reload sections", client.icons.Icon.Again.symbol())
+        retry.is_fixed = true
         retry.subtitle = why.clone()
         retry.height = 48.0
         rows.push(move retry)
     }
     if s.placement is .Failed(why) {
         let item = kit.navigation.Item.new("order-error", "Move failed · Dismiss", .None)
+        item.is_fixed = true
         item.subtitle = why.clone()
         item.height = 48.0
         rows.push(move item)
@@ -119,8 +124,10 @@ priv fn State.section(
 ) {
     if children.is_empty() { return }
     let heading = kit.navigation.Item.heading(id, name)
-    if id == "archive" { heading.drop_policy = .None }
-    else { children.sort_by({ a, b => s.position(a.id).cmp(s.position(b.id)) }) }
+    // Only people's own sections take bots and change places.
+    heading.can_move = id.starts_with("section:")
+    if !heading.can_move { heading.drop_policy = .None }
+    if id != "archive" { children.sort_by({ a, b => s.position(a.id).cmp(s.position(b.id)) }) }
     let closed = s.folded.contains(id)
     heading.is_expanded = .Some(!closed)
     rows.push(move heading)

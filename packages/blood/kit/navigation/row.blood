@@ -41,7 +41,7 @@ fn State.marks(s: State, item: Item, m: RowMetrics, w: f32) -> RowGuides {
 }
 
 /// What is left and right of the fill of a row.
-priv fn State.side(s: State, item: Item) -> f32 {
+fn State.side(s: State, item: Item) -> f32 {
     let is_plain = item.role is .Item && item.preview.is_none()
     if s.style is .Conversations && is_plain { Style.Sidebar.inset() } else { s.style.inset() }
 }
@@ -68,7 +68,7 @@ fn State.draw_row(
     // With Reduce Motion a new row is in its place at once and only fades in.
     let alpha = if f.is_motion_reduced && s.transition.is_some() && slot.from.opacity < 1.0 {
         s.transition_progress(f.now)
-    } else { row.metrics.opacity }
+    } else { row.metrics.opacity } * s.row_opacity(item.id, f.now)
     let editing = match s.rename { .Some(r) => r.id == item.id, .None => false }
     let points = hovered || s.shows_actions_beside_detail && f.is_list_focused && live && s.is_focused(item)
     let l = RowStyle {
@@ -170,10 +170,7 @@ priv fn drag_msg(id: str, e: ui.DragEvent, hold: Hold) -> Option<Msg> {
         return if !hold.opens && e.kind is .End && e.rect.contains(e.x, e.y) { .Some(.Press(id.clone())) } else { .None }
     }
     if e.kind is .End { return .Some(.Drop) }
-    let out = e.x < e.rect.x || e.x >= e.rect.right()
-    .Some(.Drag {
-        id: id.clone(), drag: RowDrag { row: e.rect, grab: e.start_y - e.rect.y, dx: e.dx, dy: e.dy, is_outside: out }
-    })
+    .Some(.Drag { id: id.clone(), drag: RowDrag { row: e.rect, grab: e.start_y - e.rect.y, dy: e.dy } })
 }
 
 /// The line where something dragged between two rows would be dropped.
@@ -210,7 +207,7 @@ fn State.draw_background(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowSt
         p.accent
     } else if l.is_selected {
         p.selection(l.is_list_focused).fill
-    } else if l.is_hovered && !(l.item.role is .Heading) {
+    } else if l.is_hovered && !(l.item.role is .Heading) || s.takes_drop(l.item.id) {
         p.fill
     } else {
         return

@@ -30,9 +30,7 @@ pub fn State.draw_with(
         )
     }
     if s.transition.is_some() { if s.transition_progress(now) >= 1.0 { v.tell(.Settled) } else { v.keep_moving() } }
-    if s.drag is .Some(d) && d.return_start_ns is .Some(since) {
-        if now >= since + RETURN_DURATION_NS { v.tell(.ReturnEnded) } else { v.keep_moving() }
-    }
+    match s.card_fade(now) { .None => {}, .Moving => v.keep_moving(), .Over => v.tell(.CardGone) }
     if s.scroll.is_animating(now) || !s.fading_items.is_empty() && now < s.fade_start_ns + CONTENT_FADE_NS {
         v.keep_moving()
     }
@@ -92,7 +90,6 @@ pub fn State.draw_with(
         v.keep_focus()
         v.decorative()
     }
-    s.draw_insertion_line(mut v, p, w)
     if s.scroll.vertical_scroller(
         ui.Rect.new(0.0, s.top, w, h - s.top), s.content_height_now(now), at, now, v.scrollers_take_room
     ) is .Some(k) {

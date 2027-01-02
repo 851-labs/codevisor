@@ -219,6 +219,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                     for d in mut s.directories { if id == "retry:${d.machine.text}" { d.load = .Needed } }
                 }
                 .Some(.Dropped { id, group, before }) => s.drop(id, group, before)
+                .Some(.Filed { id, group }) => { let _ = s.file(id, group) }
                 .Some(.Menu(key)) => { s.row_menu(key, known, mut cmds); return false }
                 .Some(.Toggled(id)) => {
                     s.changed()

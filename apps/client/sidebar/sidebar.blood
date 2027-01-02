@@ -362,11 +362,12 @@ pub fn State.on(
             s.show(known, selection, cmds.now())
         }
         .Some(.Dropped { id, group, before }) => {
-            if s.tab(id) is .Some(tab) {
-                if group != .Some(Selection.Workspace(tab.workspace.clone()).row_id()) { return .None }
-                return s.on(.Move(move id, move before), known, selection, mut cmds)
-            }
+            if s.tab(id) is .Some(_) { return s.on(.Move(move id, move before), known, selection, mut cmds) }
             s.drop(id, group, before, known)
+            s.show(known, selection, cmds.now())
+        }
+        .Some(.Filed { id, group }) => {
+            s.file(id, group, known)
             s.show(known, selection, cmds.now())
         }
         .Some(.Toggled(id)) => {

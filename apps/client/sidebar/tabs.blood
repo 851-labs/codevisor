@@ -73,6 +73,7 @@ fn nested(
     row.parent = .Some(owner.clone())
     row.indentation = indent
     row.height = 29.0
+    row.kind = 1
     if symbol.has_colors() { row.symbol_size = symbol.tab_size() }
     row.accessibility_label = "$title, nested tab"
     if can_close {

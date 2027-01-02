@@ -40,6 +40,7 @@ fn State.add_setup(s: State, mut out: Vec<kit.navigation.Item>) {
     }
     let row = kit.navigation.Item.new(SETUP_ROW, setup.project, icon.symbol())
     row.symbol_tint = tint
+    row.is_fixed = true
     if setup.phase is .Running {
         row.symbol = .None
         row.leading_room = kit.navigation.SYMBOL_ROOM

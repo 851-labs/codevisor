@@ -8,8 +8,9 @@ namespace kit.navigation
 /// a chevron of their own (`Item`). A `Gap` is only room between two groups that have no heading.
 @derive(Copy, Eq) pub enum Role { Item, Heading, Group, Gap }
 
-/// Where a dragged row can be dropped in a group: nowhere, at a place among its rows, or only somewhere in it.
-@derive(Copy, Eq) pub enum DropPolicy { None, Reorder, Into }
+/// What a heading or a group does with a dragged row: nothing, as its rows only move among themselves, or it takes it
+/// among them. One of the `Rest` stands over the rows that nothing like it has as their `parent`.
+@derive(Copy, Eq) pub enum DropPolicy { None, Reorder, Rest }
 
 /// The color of a symbol or an indicator, in whatever look the list is drawn.
 @derive(Copy, Eq) pub enum Tint {
@@ -88,8 +89,10 @@ pub fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub actions: Vec<Action> = []
     /// The row is out of use, such as one in an archive.
     pub is_dimmed: bool = false
-    /// For a group: what a row dragged onto it does.
+    /// For a heading or a group.
     pub drop_policy: DropPolicy = DropPolicy.Reorder
+    /// Rows in another row are dragged among those with the same number, such as its tabs.
+    pub kind: u8 = 0
     /// A row that stays where it is in a list whose rows can be dragged.
     pub is_fixed: bool = false
     /// For a heading or a group at the top of the list: it is dragged among the others that say so, with the rows in

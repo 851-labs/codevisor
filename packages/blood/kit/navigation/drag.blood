@@ -1,4 +1,6 @@
-/// Dragging a row to another place, as `SidebarDrag` does it.
+/// Dragging a row to another place, as the lists of the Swift app do it. The row stays pale where it was. A card with
+/// its name follows the pointer up and down, and where the middle of the card is counts, however far the pointer is to
+/// the side.
 namespace kit.navigation
 
 /// A press that moves this far is a drag.
@@ -6,21 +8,23 @@ const DRAG_THRESHOLD: f32 = 4.0
 /// This close to the top or the bottom, the list scrolls.
 priv const AUTOSCROLL_MARGIN: f32 = 28.0
 priv const AUTOSCROLL_INTERVAL_MS: i64 = 16
-/// The line between two rows where a dragged one would be dropped.
+/// The line between two rows where something dragged would be dropped.
 const INSERTION_LINE_HEIGHT: f32 = 2.0
+/// The ring that the line of a dragged row begins with.
+priv const RING: f32 = 7.0
+/// So much of a row stays where it was.
+priv const PALE: f32 = 0.4
+/// So long the card takes to come and to go.
+priv const CARD_FADE_NS: u64 = 200_000_000
 
 /// How a row is dragged: where it was in the window, where in it the pointer pressed it, and how far that went.
-@derive(Copy) struct RowDrag {
-    row: ui.Rect
-    grab: f32
-    dx: f32
-    dy: f32
-    /// The pointer is to the left or the right of the row's place.
-    is_outside: bool
-}
+@derive(Copy) struct RowDrag { row: ui.Rect, grab: f32, dy: f32 }
 
-/// Where a drop would go, and where the line that says so is, in the list's own box.
-@derive(Eq) struct DropPosition { group: Option<str>, before: Option<str>, line: f32 }
+/// What shows where it would go: a line before or after a row, or the heading that would take it.
+@derive(Copy, Eq) enum Mark { Line { x: f32, y: f32, w: f32 }, Heading(u64) }
+@derive(Eq) struct DropPosition { event: Event, mark: Mark }
+/// The card fades in, and fades out from as far as it came.
+@derive(Copy) enum Hand { Holds { since: u64 }, LetGo { since: u64, from: f32 } }
 struct DragState {
     id: str
     /// The list in the window: its left edge, its top and its width.
@@ -30,26 +34,56 @@ struct DragState {
     /// The pointer in the list's box where the row was taken, and where in the row.
     from_y: f32
     grab: f32
-    dx: f32 = 0.0
+    hand: Hand
     dy: f32 = 0.0
-    /// The pointer is beside the list.
-    is_outside: bool = false
     /// How fast the list scrolls under the row, up or down. `generation` tells its timer when to stop.
     autoscroll_speed: f32 = 0.0
     generation: u64 = 0
     drop: Option<DropPosition> = .None
-    /// When a row that isn't dropped anywhere began to move back.
-    return_start_ns: Option<u64> = .None
 }
 @budget(max_heap_allocs: 0)
 priv fn DragState.y(d: DragState) -> f32 { d.from_y + d.dy }
+@budget(max_heap_allocs: 0)
+priv fn faded(since: u64, now: u64) -> f32 {
+    let left = 1.0 - ui.clamp01(now.saturating_sub(since).to_f32() / CARD_FADE_NS.to_f32())
+    1.0 - left * left * left
+}
+/// How much of the card shows.
+@budget(max_heap_allocs: 0)
+priv fn State.card_opacity(s: State, d: DragState, now: u64) -> f32 {
+    match d.hand {
+        .Holds { since } => if s.is_motion_reduced { 1.0 } else { faded(since, now) }
+        .LetGo { since, from } => from * (1.0 - faded(since, now))
+    }
+}
+/// How much of a row shows in its place.
+@budget(max_heap_allocs: 0)
+fn State.row_opacity(s: State, id: str, now: u64) -> f32 {
+    if s.drag is .Some(d) && d.id == id { 1.0 - (1.0 - PALE) * s.card_opacity(d, now) } else { 1.0 }
+}
+/// Whether the card still comes or goes, or has just gone.
+enum Fade { None, Moving, Over }
+@budget(max_heap_allocs: 0)
+fn State.card_fade(s: State, now: u64) -> Fade {
+    let .Some(d) = s.drag else { return .None }
+    match d.hand {
+        .Holds { since } => if s.is_motion_reduced || now >= since + CARD_FADE_NS { .None } else { .Moving }
+        .LetGo { since, .. } => if now >= since + CARD_FADE_NS { .Over } else { .Moving }
+    }
+}
 
 /// A row is under the pointer.
-fn State.is_dragging(s: State) -> bool { match s.drag { .Some(d) => d.return_start_ns is .None, .None => false } }
+fn State.is_dragging(s: State) -> bool { s.drag is .Some(d) && d.hand is .Holds { .. } }
 
 /// The row under the pointer.
 pub fn State.dragged_id(s: State) -> Option<str> {
     if s.is_dragging() && s.drag is .Some(d) { .Some(d.id.clone()) } else { .None }
+}
+/// Whether the heading or group would take what is dragged.
+@budget(max_heap_allocs: 0)
+fn State.takes_drop(s: State, id: str) -> bool {
+    s.drag is .Some(d) && d.drop is .Some(to) && to.mark is .Heading(at) && at < s.layout.slots.len()
+        && s.layout.slots[at].item.id == id
 }
 
 fn State.drag_to(mut s: State, id: str, by: RowDrag, now: u64, mut cmds: ui.Cmds<Msg>) {
@@ -58,18 +92,17 @@ fn State.drag_to(mut s: State, id: str, by: RowDrag, now: u64, mut cmds: ui.Cmds
         s.finish()
         let .Some(r) = s.rect(id, now) else { return }
         let from_y = r.y + by.grab
-        s.drag = .Some(
-            DragState { id: id.clone(), x: by.row.x, top: by.row.y - r.y, w: by.row.w, from_y, grab: by.grab }
-        )
+        s.drag = .Some(DragState {
+            id: id.clone(), x: by.row.x, top: by.row.y - r.y, w: by.row.w, from_y, grab: by.grab
+            hand: .Holds { since: now }
+        })
     }
     let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
-    d.dx = by.dx
     d.dy = by.dy
-    d.is_outside = by.is_outside || d.y() < s.top || d.y() > s.scroll.viewport_len
     let still = d.autoscroll_speed == 0.0
-    let above = std.num.max(0.0, AUTOSCROLL_MARGIN - (d.y() - s.top))
-    let below = std.num.max(0.0, AUTOSCROLL_MARGIN - (s.scroll.viewport_len - d.y()))
-    d.autoscroll_speed = if d.is_outside { 0.0 } else { below - above }
+    let above = std.num.clamp(AUTOSCROLL_MARGIN - (d.y() - s.top), 0.0, AUTOSCROLL_MARGIN)
+    let below = std.num.clamp(AUTOSCROLL_MARGIN - (s.scroll.viewport_len - d.y()), 0.0, AUTOSCROLL_MARGIN)
+    d.autoscroll_speed = below - above
     if d.autoscroll_speed == 0.0 && !still { d.generation += 1 }
     let begins = still && d.autoscroll_speed != 0.0
     let turn = d.generation
@@ -88,145 +121,191 @@ fn State.auto_scroll(mut s: State, turn: u64, now: u64, mut cmds: ui.Cmds<Msg>) 
     }
     s.update_drop(now)
 }
-priv fn State.update_drop(mut s: State, now: u64) {
+/// Where it would go now, also after the rows changed under the pointer.
+fn State.update_drop(mut s: State, now: u64) {
     let to = s.drop_position(now)
     let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
     d.drop = move to
     s.drag = .Some(move d)
 }
 
-/// On a group a row goes right after its heading, on another row before or after it.
-priv fn State.drop_position(s: State, now: u64) -> Option<DropPosition> {
-    let .Some(d) = s.drag else { return .None }
-    if d.is_outside || d.return_start_ns is .Some(_) { return .None }
-    let shift = s.top - s.scroll.offset(now)
-    let y = d.y() - shift
-    if s.item(d.id) is .Some(item) && item.can_move && !(item.role is .Item) {
-        return s.drop_position_among(d.id, y, shift)
-    }
-    let r = s.layout.visible(y, y + 0.01)
-    if r.start >= r.end { return .None }
-    let slot = s.layout.slots[r.start]
-    let middle = (slot.origin + slot.bottom()) / 2.0
-    let heads = !(slot.item.role is .Item)
-    let group: Option<str> = if heads { .Some(slot.item.id.clone()) } else { slot.item.parent.clone() }
-    // A row can't go into itself, once it has become a group.
-    if slot.item.id == d.id || group == .Some(d.id.clone()) { return .None }
-    let after = heads || y >= middle
-    let line = std.num.clamp(
-        (if after { slot.bottom() } else { slot.origin }) + shift - 1.0, s.top
-        s.scroll.viewport_len - INSERTION_LINE_HEIGHT
-    )
-    let drops = match group {
-        .Some(id) => match s.item(id) { .Some(item) => item.drop_policy, .None => DropPolicy.None }
-        .None => DropPolicy.Reorder
-    }
-    if drops is .None { return .None }
-    let before: Option<str> = .None
-    if drops is .Reorder {
-        for i in r.start + (if after { 1 } else { 0 })..s.layout.slots.len() {
-            let next = s.layout.slots[i].item
-            if next.parent != group || !(next.role is .Item) { break }
-            if next.id != d.id {
-                before = .Some(next.id.clone())
-                break
-            }
+/// Something that what is dragged can go before or after, or the heading that takes it: slots `at..end`, which are
+/// a row with what is in it. `home` is the heading or group that took it, or none for the rest of the list.
+@derive(Copy) struct Stop { at: u64, end: u64, home: Option<u64>, is_heading: bool }
+
+/// All those for `moved`, in order, with itself among them. A row in another row only moves among its like there. Any
+/// other goes among the rows of its own group, and of every heading that takes rows. What folds goes among its like.
+priv fn State.stops(s: State, moved: Item) -> Vec<Stop> {
+    let slots = s.layout.slots
+    let folds = !(moved.role is .Item)
+    let owner: Option<u64> = if moved.parent is .Some(p) { s.layout.index.get_cloned(p) } else { .None }
+    let is_nested = owner is .Some(o) && slots[o].item.role is .Item
+    let is_bound = owner is .Some(o) && slots[o].item.drop_policy is .None
+    let out: Vec<Stop> = []
+    let heading: Option<u64> = .None
+    let i = 0u64
+    while i < slots.len() {
+        let at = i
+        let item = slots[at].item
+        i += 1
+        if slots[at].is_removing() { continue }
+        if !folds && !(item.role is .Item) {
+            if item.role is .Gap { continue }
+            heading = .Some(at)
+            if is_nested || item.drop_policy is .None { continue }
+            let home: Option<u64> = if item.drop_policy is .Rest { .None } else { .Some(at) }
+            out.push(Stop { at, end: i, home, is_heading: true })
+            continue
         }
+        let home: Option<u64> = .None
+        if folds {
+            if item.id != moved.id && (!item.can_move || item.role != moved.role) { continue }
+        } else {
+            if heading is .Some(h) && item.parent is .Some(p) && slots[h].item.id == p
+                && slots[h].item.drop_policy is .Reorder { home = heading }
+            let takes = if item.parent == moved.parent { item.kind == moved.kind }
+                else if item.parent.is_none() { !is_nested && !is_bound } else { !is_nested && home.is_some() }
+            if !takes || item.is_fixed && item.id != moved.id { continue }
+        }
+        while i < slots.len() && (slots[i].is_removing() || s.is_part(slots[i].item, at, i, folds)) { i += 1 }
+        out.push(Stop { at, end: i, home, is_heading: false })
     }
-    .Some(DropPosition { group: move group, before: move before, line })
+    out
+}
+/// Whether `item`, which comes right after slots `at..end`, belongs to the first of them.
+priv fn State.is_part(s: State, item: Item, at: u64, end: u64, folds: bool) -> bool {
+    let .Some(p) = item.parent else { return false }
+    if folds { return item.role is .Item }
+    for i in at..end { if s.layout.slots[i].item.id == p { return true } }
+    false
 }
 
-/// A group goes before or after one of its like with all rows of that, whichever edge is closer.
-priv fn State.drop_position_among(s: State, id: str, y: f32, shift: f32) -> Option<DropPosition> {
-    let slots = s.layout.slots
-    let heads = [
-        i for i in 0..slots.len() if slots[i].item.can_move && !(slots[i].item.role is .Item) && !slots[i].is_removing()
-    ]
-    for k in 0..heads.len() {
-        let end = heads[k] + 1
-        while end < slots.len() && slots[end].item.parent.is_some() { end += 1 }
-        let (top, bottom) = (slots[heads[k]].origin, slots[end - 1].bottom())
-        if y >= bottom && k + 1 < heads.len() { continue }
-        let after = y >= (top + bottom) / 2.0
-        let before: Option<str> = .None
-        for i in k + (if after { 1 } else { 0 })..heads.len() {
-            if slots[heads[i]].item.id != id {
-                before = .Some(slots[heads[i]].item.id.clone())
-                break
-            }
+/// Where the card is now would put the row, or none where it is already.
+priv fn State.drop_position(s: State, now: u64) -> Option<DropPosition> {
+    let .Some(d) = s.drag else { return .None }
+    if !(d.hand is .Holds { .. }) { return .None }
+    let moved = s.item(d.id)?
+    let shift = s.top - s.scroll.offset(now)
+    let middle = d.y() - d.grab + (moved.height + s.layout.extra_height - moved.space_below) / 2.0 - shift
+    let others = s.stops(moved)
+    let place = others.find_index({ o => s.layout.slots[o.at].item.id == d.id })?
+    let home = (others.try_remove(place) ?? return .None).home
+    for o in others {
+        let slot = s.layout.slots[o.at]
+        if o.is_heading && o.home != home && middle >= slot.origin && middle < slot.bottom() {
+            let group: Option<str> = if o.home.is_some() { .Some(slot.item.id.clone()) } else { .None }
+            return .Some(DropPosition { event: .Filed { id: d.id.clone(), group }, mark: .Heading(o.at) })
         }
-        let line = std.num.clamp(
-            (if after { bottom } else { top }) + shift - 1.0, s.top, s.scroll.viewport_len - INSERTION_LINE_HEIGHT
-        )
-        return .Some(DropPosition { group: .None, before: move before, line })
     }
-    .None
+    let index: u64 = if !others.is_empty() && others[0].is_heading { 1 } else { 0 }
+    while index < others.len() && s.middle_of(others[index]) < middle { index += 1 }
+    if index == place || others.is_empty() { return .None }
+    let group: Option<str> = .None
+    let before: Option<str> = .None
+    if index < others.len() {
+        let next = others[index]
+        if !next.is_heading && (index == 0 || others[index - 1].home == next.home) {
+            before = .Some(s.layout.slots[next.at].item.id.clone())
+            group = s.layout.slots[next.at].item.parent.clone()
+        }
+    }
+    if before.is_none() && index > 0 {
+        let last = others[index - 1]
+        group = if !last.is_heading { s.layout.slots[last.at].item.parent.clone() }
+            else if last.home.is_some() { .Some(s.layout.slots[last.at].item.id.clone()) } else { .None }
+    }
+    .Some(DropPosition {
+        event: .Dropped { id: d.id.clone(), group: move group, before: move before }, mark: s.line(others, index, shift)
+    })
+}
+@budget(max_heap_allocs: 0)
+priv fn State.end_of(s: State, o: Stop) -> f32 {
+    let last = s.layout.slots[o.end - 1]
+    last.bottom() - last.item.space_below
+}
+@budget(max_heap_allocs: 0)
+priv fn State.middle_of(s: State, o: Stop) -> f32 { (s.layout.slots[o.at].origin + s.end_of(o)) / 2.0 }
+/// A line in the gap, or right at the next one when the gap is where the row was.
+priv fn State.line(s: State, others: Vec<Stop>, index: u64, shift: f32) -> Mark {
+    let o = others[if index < others.len() { index } else { index - 1 }]
+    let item = s.layout.slots[o.at].item
+    let top = s.layout.slots[o.at].origin
+    let gap = if index == 0 || index == others.len() { 2.0 } else { top - s.end_of(others[index - 1]) }
+    let y = if index == others.len() { s.end_of(o) + 1.0 } else { top - if gap > 20.0 { 1.0 } else { gap / 2.0 } }
+    let x = s.side(item) + item.indentation
+    let w = (if s.drag is .Some(d) { d.w } else { 0.0 }) - s.side(item) - x
+    .Line { x, y: std.num.clamp(y + shift, s.top, s.scroll.viewport_len), w }
 }
 
 fn State.drop(mut s: State, now: u64) -> Option<Event> {
     s.is_drag_cancelled = false
     if !s.is_dragging() { return .None }
     s.update_drop(now)
-    if s.drag is .Some(d) && d.drop is .Some(l) {
-        let e = Event.Dropped { id: d.id.clone(), group: l.group.clone(), before: l.before.clone() }
-        s.drag = .None
-        return .Some(move e)
-    }
+    let to: Option<Event> = if s.drag is .Some(d) && d.drop is .Some(l) { .Some(l.event.clone()) } else { .None }
     s.cancel_drag(now)
-    .None
+    move to
 }
-/// So long it takes to move back.
-const RETURN_DURATION_NS: u64 = 215_000_000
-/// Sends a row that isn't dropped anywhere back to its place.
+/// Lets go of the row. Its card fades where it is.
 fn State.cancel_drag(mut s: State, now: u64) {
     if !s.is_dragging() { return }
     let .Some(d) = std.mem.replace(mut s.drag, .None) else { return }
     if s.is_motion_reduced { return }
     d.autoscroll_speed = 0.0
     d.drop = .None
-    d.return_start_ns = .Some(now)
+    d.hand = .LetGo { since: now, from: s.card_opacity(d, now) }
     s.drag = .Some(move d)
 }
 
-/// The line where a dragged row would be dropped.
-fn State.draw_insertion_line(s: State, mut v: ui.View<Msg>, p: kit.Palette, w: f32) {
-    if s.drag is .Some(d) && d.drop is .Some(to) {
-        let style = ui.Style { bg: .Some(p.accent), radius: 1.0 }
-        kit.decoration(
-            mut v, "line", ui.Rect.new(kit.SPACE_M, to.line, w - kit.SPACE_M * 2.0, INSERTION_LINE_HEIGHT), style
-        ) { mut _v => }
-    }
+/// A dragged row with only its symbol and its words.
+priv fn Item.on_card(i: Item) -> Item {
+    let out = i.clone()
+    out.role = .Item
+    out.is_expanded = .None
+    out.detail = ""
+    out.trailing_symbol = .None
+    if !(out.indicator is .Dot(_)) { out.indicator = .None }
+    out
 }
-
-/// The row under the pointer, over everything in the window. Call it at the end of the window's root,
-/// with the same messages as `draw`. The list itself cuts off what leaves it.
-pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+/// The card with the row under the pointer, over everything in the window, and the line where it would go. Call it at
+/// the end of the window's root, with the same messages as `draw`: the list itself cuts off what leaves it. `decorate`
+/// is that of `draw_with`.
+@inline
+pub fn State.draw_dragged(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, decorate: (mut ui.View<Msg>, Item, f32, bool) -> ()
+) {
     let .Some(d) = s.drag else { return }
-    let .Some(i) = s.layout.index.get_cloned(d.id) else { return }
-    let now = v.now_ns
-    let x = d.x + d.dx
-    let y = d.y() - d.grab
-    if d.return_start_ns is .Some(since) && s.rect(d.id, now) is .Some(home) {
-        let t = if now > since { std.num.min(1.0, (now - since).to_f32() / RETURN_DURATION_NS.to_f32()) } else { 0.0 }
-        if t >= 1.0 { return }
-        let left = (1.0 - t) * (1.0 - t) * (1.0 - t)
-        x = d.x + d.dx * left
-        y = home.y + (y - home.y) * left
-    }
-    let item: view Item = s.layout.slots[i].item
-    let m = s.layout.slots[i].target
-    let l = RowStyle {
-        item, metrics: m, w: d.w, is_selected: s.is_focused(item), is_list_focused: v.is_focused(s.focus_id())
-    }
+    let .Some(item) = s.item(d.id) else { return }
     let sky = v.open_stack(
         "sky", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) },
     )
-    kit.decoration(mut v, "row", ui.Rect.new(x, y + d.top, d.w, m.height), ui.Style { opacity: 0.8 }) { mut v =>
-        s.draw_background(mut v, p, l)
+    let m = RowMetrics.of(item, s.layout.extra_height)
+    let at = ui.Rect.new(d.x, d.top + d.y() - d.grab, d.w, m.height)
+    kit.decoration(mut v, "row", at, ui.Style { opacity: s.card_opacity(d, v.now_ns) }) { mut v =>
+        let x = s.side(item) + item.indentation
+        let card = ui.Rect.new(x, 0.0, d.w - s.side(item) - x, m.height - item.space_below)
+        let radius = p.metrics.radii.row
+        let shadow = ui.Style { radius, shadow_blur: 6.0, shadow_dy: 2.0, shadow_alpha: p.shadow(0.18) }
+        kit.decoration(mut v, "card", card, shadow) { mut v =>
+            v.glass("glass", ui.GlassLook { shadow: 0.0, ..p.glass(radius) }, .Fill, .Fill)
+        }
         let face = v.open_stack("face", ui.Box { w: .Fixed(d.w), h: .Fixed(m.height) })
-        if item.preview is .Some(kind) { s.draw_preview(mut v, p, l, kind, false) }
-        else { s.draw_content(mut v, p, l, now) }
+        let shown = item.on_card()
+        let l = RowStyle { item: shown, metrics: m, w: d.w }
+        if item.preview is .Some(kind) { s.draw_preview(mut v, p.on_glass(), l, kind, false) }
+        else { s.draw_content(mut v, p.on_glass(), l, v.now_ns) }
+        decorate(mut v, item, m.height, true)
         v.end(move face)
+    }
+    if d.drop is .Some(to) && to.mark is .Line { x, y, w } {
+        let line = ui.Rect.new(d.x + x, d.top + y - RING / 2.0, w, RING)
+        kit.decoration(mut v, "line", line, ui.Style {}) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0, 0.0, RING, RING), radius: RING / 2.0, fill: ui.Color.clear()
+                border_w: INSERTION_LINE_HEIGHT, border_color: p.accent
+            })
+            let top = (RING - INSERTION_LINE_HEIGHT) / 2.0
+            kit.fill_rounded(mut v, ui.Rect.new(RING, top, w - RING, INSERTION_LINE_HEIGHT), 0.0, p.accent)
+        }
     }
     v.end(move sky)
     v.decorative()

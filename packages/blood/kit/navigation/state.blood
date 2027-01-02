@@ -9,7 +9,7 @@
 /// }
 /// // At the end of the window's root, if rows can be dragged:
 /// v.scope("dragged", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
-///     s.list.draw_dragged(p, mut v)
+///     s.list.draw_dragged(p, mut v) { mut _v, _, _, _ => }
 /// }
 /// ```
 namespace kit.navigation
@@ -124,6 +124,9 @@ struct Rename { id: str, text: str, had_focus: bool = false }
     Menu(Option<str>)
     /// A row was dropped in `group`, or at the top of the list, in front of `before`, or at the end.
     Dropped { id: str, group: Option<str>, before: Option<str> }
+    /// A row was dropped on the heading `group`, or on that of the rest: it belongs there now, and its place is where
+    /// the order puts it.
+    Filed { id: str, group: Option<str> }
     Renamed { id: str, title: str }
     /// Typed while the list has the keyboard, with `State.forwards_typing`.
     Typed(str)
@@ -256,6 +259,7 @@ priv fn State.change(
         }
         if s.transition is .None && s.scroll.is_at_rest(now) { s.scroll.jump_to(at) }
         if s.drag is .Some(d) && !s.layout.index.contains(d.id) { s.drag = .None }
+        if s.is_dragging() { s.update_drop(now) }
         if s.rename is .Some(r) && !s.layout.index.contains(r.id) { s.rename = .None }
     } else if pace is .Instant { s.finish() }
     s.selection = move selected
