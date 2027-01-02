@@ -62,7 +62,7 @@ pub enum Msg {
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick), DraftAction(DraftAction)
-    Asked(core.RequestId), Model(client.models.Event), OpenPicker, OpenControl(Control)
+    Asked(core.RequestId), Model(client.models.Event), OpenPicker, PickerMenu, OpenControl(Control)
     Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
     Setting(client.models.OptionId)
@@ -129,6 +129,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         }
         .OpenControl(control) => s.open_control(control, mut cmds)
         .Setting(option) => s.setting(option, mut cmds)
+        .PickerMenu => cmds.context_menu(s.picker_menu())
         .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
         .Mounted { field } => s.field = field

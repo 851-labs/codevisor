@@ -86,9 +86,8 @@ Photos and films can be dropped straight from the Photos app, and keep their nam
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
-- [ ] (S) Switch accounts with a live server, and see what a chat does after its account goes away.
 - [ ] (S) Check the model menu while it loads, without any models and with a choice that is required.
-- [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
+- [ ] (S) Come back from the Sign In page after signing in and find the new models in the message field.
 - [ ] (M) See account limits without reopening the chat.
 - [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Use /compact and /fork to the end, and keep a side chat from forking. /plan and /persistent go on and off on a live server and restore the effort from before, and bots have no commands.
