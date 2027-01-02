@@ -110,9 +110,9 @@ describe("@codevisor/server", () => {
       ...services,
       db: {
         ...services.db,
-        listSessions: Effect.promise(async () => {
+        listUnsettledSessions: Effect.promise(async () => {
           await recoveryGate
-          return await run(services.db.listSessions)
+          return await run(services.db.listUnsettledSessions)
         })
       }
     }
@@ -258,7 +258,7 @@ describe("@codevisor/server", () => {
       ...services,
       db: {
         ...services.db,
-        listSessions: Effect.sync(() => {
+        listUnsettledSessions: Effect.sync(() => {
           throw new Error("recovery database unavailable")
         })
       }
