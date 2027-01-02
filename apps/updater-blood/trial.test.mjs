@@ -29,14 +29,14 @@ const record = join(root, "update/update.json")
 const lifetime = join(root, "trial-running")
 const data = join(root, "data.sqlite")
 const network = join(root, "network")
+const given = process.env.CODEVISOR_UPDATER
 const { privateKey, publicKey } = signingKeys()
 let server
 let running
 
 before(async () => {
   for (const folder of ["update", "network"]) mkdirSync(join(root, folder))
-  const given = process.env.CODEVISOR_UPDATER
-  if (given === undefined) buildUpdater()
+  if (given === undefined) buildProgram(updater)
   else copyFileSync(given, updater)
   if (isWindows) writeFileSync(lifetime, "")
   writeFileSync(data, "precious")
@@ -51,6 +51,12 @@ after(async () => {
   else for (const build of [2, 1]) endVersion(build)
   await wait(500)
   rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+})
+
+test("the program can be built for Windows", { skip: isWindows || given !== undefined }, () => {
+  const place = join(root, "for Windows")
+  buildProgram(place, "--target", "x86_64-pc-windows-msvc", "--emit", "ir")
+  assert.ok(existsSync(place))
 })
 
 test("a newer version takes over, and can give its place back", async () => {
@@ -168,12 +174,10 @@ test("a change that was cut off goes on when the next version starts", async () 
   assert.equal(currentBuild(), 1)
 })
 
-function buildUpdater() {
-  execFileSync(
-    process.execPath,
-    [join(import.meta.dirname, "../../scripts/blood.mjs"), "build", "-o", updater, "."],
-    { cwd: import.meta.dirname, stdio: "inherit" }
-  )
+function buildProgram(place, ...options) {
+  const blood = join(import.meta.dirname, "../../scripts/blood.mjs")
+  const args = [blood, "build", "-o", place, ...options, "."]
+  execFileSync(process.execPath, args, { cwd: import.meta.dirname, stdio: "inherit" })
 }
 
 function signingKeys() {

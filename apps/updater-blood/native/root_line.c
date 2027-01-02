@@ -1,6 +1,7 @@
 #include "text.h"
 
 #ifdef __APPLE__
+#include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -25,11 +26,21 @@ int64_t codevisor_ask_root(
     close(line);
     return count;
 }
+
+int32_t codevisor_has_news(int32_t line, int32_t patience_ms) {
+    struct pollfd watched = {.fd = line, .events = POLLIN};
+    return poll(&watched, 1, patience_ms) > 0 ? 1 : 0;
+}
 #else
 int64_t codevisor_ask_root(
     const uint8_t *path, size_t path_length, const uint8_t *word, size_t word_length, uint8_t *answer, size_t room
 ) {
     (void)path; (void)path_length; (void)word; (void)word_length; (void)answer; (void)room;
     return -1;
+}
+
+int32_t codevisor_has_news(int32_t line, int32_t patience_ms) {
+    (void)line; (void)patience_ms;
+    return 0;
 }
 #endif

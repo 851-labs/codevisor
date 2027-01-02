@@ -136,16 +136,17 @@ pub fn Order.put(order: Order, version: updater.Waiting, mut rooms: Rooms) -> st
 
 /// The new one belongs to whom the old one belonged, so nobody gains or loses a right with an update.
 priv fn Order.copy_to_room(order: Order, version: str, mut rooms: Rooms) -> Option<str> needs { Native, std.sys.Fs, std.sys.Process } {
-    let copy = rooms.next()?
-    if !version.starts_with("/") || copy_tree(version, copy) != .Done {
-        forget(copy)
-        return .None
-    }
     let owner = tool("/usr/bin/stat", ["-f", "%u:%g", order.place.clone()], SHORT_MS)?
-    // The rights that came with the copy go before it belongs to anybody. What its owner may read, everybody may.
-    let is_plain = run("/bin/chmod", ["-RPN", copy.clone()]) && run("/bin/chmod", ["-RP", "ug-s,go=u,go-w", copy.clone()])
-        && run("/usr/sbin/chown", ["-RP", owner.trim(), copy.clone()])
-    if is_plain { .Some(copy) } else { .None }
+    let copy = rooms.next()?
+    if version.starts_with("/") && copy_tree(version, copy) == .Done && hand_over(copy, owner.trim()) { return .Some(copy) }
+    forget(copy)
+    .None
+}
+
+/// The rights that came with the copy go before it belongs to anybody. What its owner may read, everybody may.
+priv fn hand_over(copy: str, owner: str) -> bool needs { std.sys.Process } {
+    run("/bin/chmod", ["-RPN", copy.clone()]) && run("/bin/chmod", ["-RP", "ug-s,go=u,go-w", copy.clone()])
+        && run("/usr/sbin/chown", ["-RP", owner.clone(), copy.clone()])
 }
 
 /// What root believes of a folder: a whole app of this build, signed by the one that `signed_by` names. Nothing else can
@@ -166,16 +167,15 @@ priv fn run(program: str, args: [str]) -> bool needs { std.sys.Process } { tool(
 /// Not with our own loop: the person's programs can still hold a folder in it open, and `rm` knows what they could do.
 priv fn forget(path: str) needs { std.sys.Process } { let _ = run("/bin/rm", ["-rf", path.clone()]) }
 
-priv fn next_caller(line: std.os.Fd) -> Option<std.os.Fd> needs { std.os.Libc } {
+priv fn next_caller(line: std.os.Fd) -> Option<std.os.Fd> needs { Native, std.os.Libc } {
     if !has_news(line, LOOK_MS) { return .None }
     let accepted: Option<std.os.Fd> = move try std.os.unix_accept(line)
     move accepted
 }
-priv fn has_news(line: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc } {
-    let watched = std.os.poll_batch(line.borrow().raw_fd(), std.os.POLLIN)
-    (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms) ?? 0) > 0
+priv fn has_news(line: std.os.Fd, patience_ms: i32) -> bool needs { Native } {
+    Native.has_news(line.borrow().raw_fd(), patience_ms) == 1
 }
-priv fn hear(line: std.os.Fd, patience_ms: i32) -> Option<str> needs { std.os.Libc } {
+priv fn hear(line: std.os.Fd, patience_ms: i32) -> Option<str> needs { Native, std.os.Libc } {
     if !has_news(line, patience_ms) { return .None }
     let heard: [u8; 256] = [0; 256]
     let count = std.os.Fd.read(line, mut heard) ?? 0
