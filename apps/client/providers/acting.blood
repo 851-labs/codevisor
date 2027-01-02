@@ -51,7 +51,10 @@ pub fn State.run(mut s: State, act: Act) {
             s.deeds.begin(.Account(place.clone(), account.clone()))
         }
         .RemoveProfile(profile) => s.deeds.begin(.Profile(profile.clone()))
-        .Release(machine) => s.deeds.begin(.Machine(machine.clone()))
+        .Release(machine) => {
+            s.releases.retain { r => r.machine != machine }
+            s.deeds.begin(.Machine(machine.clone()))
+        }
     }
 }
 /// The page of a profile shows, so what its account may rent matters.
@@ -137,6 +140,10 @@ pub fn State.on(mut s: State, u: Update) -> Option<Turn> {
     match u {
         .Sent(q, id) => s.sent(q, id)
         .Event(e) => if s.take(e) is .Some(turn) { return .Some(turn) }
+        .LookAgain => {
+            s.rented.want()
+            s.running.want(.None)
+        }
     }
     s.end_lookup()
 }
@@ -193,6 +200,7 @@ priv fn State.take(mut s: State, e: Event) -> Option<Turn> {
         .Machines(answer) => {
             s.rented.take(e.id, answer.clone())
             let _ = s.running.take(e.id, answer.clone())
+            return s.follow_releases()
         }
         .Options(answer) => for one in mut s.options { one.1.take(e.id, answer.clone()) }
         .AccountSaved(answer) => if s.open is .Setup(f) {
@@ -267,10 +275,9 @@ priv fn State.did(mut s: State, deed: Deed) -> Option<Turn> {
             s.own.profiles.change { mut all => all.retain { p => p.id != id } }
             s.page = .None
         }
-        .Machine(_) => {
-            s.rented.want()
-            s.running.want(.None)
-            return .None
+        .Machine(id) => {
+            s.releases.push(Release { machine: id.clone(), phase: .Deleting })
+            return .Some(.LookSoon)
         }
     }
     .Some(.ProfilesChanged)

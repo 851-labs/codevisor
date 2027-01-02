@@ -11,6 +11,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for provider access.
 - [x] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice.
 - [x] (M) Send files and pictures with my first message to a sandbox.
+- [x] (S) Hear it where I archive when a sandbox couldn’t be deleted and goes on costing money, and try again.
 - [x] (S) Call off a sandbox that is still being set up, or whose setup failed, and not pay for it.
 - [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
 - [x] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
@@ -131,7 +132,8 @@ when the server names one, and above the fields otherwise.
 
 Before a provider goes, the app counts its profiles and the workspaces in its machines and says what is
 lost. If a machine can't be deleted, the provider stays and the reason is above the list with Try Again.
-A machine that outlived its archived chat stays in the list under Chat Backups, also with Try Again.
+A machine that outlived its archived chat stays in the list under Chat Backups, also with Try Again. The app
+looks for some minutes after archiving, and a card says it when the machine stays.
 
 In the sample app Orchard takes any key and rents nothing. What is changed there lasts until the app closes.
 

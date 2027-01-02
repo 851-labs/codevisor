@@ -153,12 +153,25 @@ test "the question before a provider goes waits for its machines, and says when 
 }
 test "a machine that couldn’t be deleted stays in the list until it is released" {
     let s = loaded()
-    let stuck = rented("x", .Archived)
+    let stuck = rented("x", .Ready)
     stuck.backup_error = .Some("The key can’t delete.")
-    s.rented = .Known([stuck], .Rest)
+    s.rented = .Known([stuck.clone()], .Rest)
     assert s.undeleted().len() == 1
-    s.run(.Release("x"))
-    let _ = s.on(.Sent(.Deed(.Machine("x")), request(1)))
-    let _ = s.on(.Event(Event { id: request(1), answer: .Done(.Ok(())) }))
-    assert s.rented.is_wanted() && s.release_progress("x") == .Rest
+    for (state, stays) in [(api.SandboxState.Ready, true), (.Archived, false)] {
+        s.run(.Release("x"))
+        let _ = s.on(.Sent(.Deed(.Machine("x")), request(1)))
+        assert s.on(.Event(Event { id: request(1), answer: .Done(.Ok(())) })) is .Some(.LookSoon)
+        for (at, now) in [(2u64, api.SandboxState.Destroying), (3, state.clone())] {
+            let _ = s.on(.LookAgain)
+            let _ = s.on(.Sent(.Rented, request(at)))
+            let _ = s.on(.Sent(.Running(client.workspaces.MachineId { text: "desk" }), request(at + 10)))
+            let _ = s.on(.Event(Event { id: request(at + 10), answer: .Machines(.Ok([])) }))
+            let box = stuck.clone()
+            box.state = now.clone()
+            let turn = s.on(.Event(Event { id: request(at), answer: .Machines(.Ok([box])) }))
+            assert (turn is .Some(.LookSoon)) == (now is .Destroying)
+        }
+        assert s.undeleted().len() == if stays { 1 } else { 0 }
+        assert (s.release_progress("x") is .Failed(_)) == stays
+    }
 }

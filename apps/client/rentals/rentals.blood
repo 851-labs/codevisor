@@ -6,6 +6,9 @@ pub struct State {
     priv list: Listing = .Wanted
     priv wakes: Vec<Wake> = []
     priv returns: Vec<Return> = []
+    priv departures: Vec<Departure> = []
+    priv next_look: NextLook = .Unset
+    priv news: Vec<News> = []
     priv serial: u64 = 0
     pub arrivals: Arrivals = Arrivals {}
 }
@@ -25,7 +28,7 @@ priv enum Phase {
 pub enum Msg {
     Listing(core.RequestId), Waking(str, core.RequestId), Event(Event)
     /// Time to look how a start goes on, and the end of waiting for it.
-    Look, GiveUp(u64)
+    Look, LookAfter, GiveUp(u64)
     Returning(str, core.RequestId), ReturnAgain(str)
     Arrival(ArrivalMsg)
 }
@@ -40,7 +43,7 @@ priv fn is_machine(box: api.Sandbox, machine: str) -> bool {
     if box.device_id is .Some(device) && machine == "cloud:$device" { return true }
     box.machine_id is .Some(id) && id == machine
 }
-priv fn State.box(s: State, machine: str) -> Option<view api.Sandbox> {
+fn State.box(s: State, machine: str) -> Option<view api.Sandbox> {
     for box in s.boxes { if is_machine(box, machine) { return .Some(box) } }
     .None
 }
@@ -97,7 +100,8 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg> nee
         if r.phase is .Wanted { return .Some(.Returning(r.box.clone(), Rentals.ask(home.id, .Remove(r.box.clone())))) }
     }
     if !(s.list is .Wanted) { return .None }
-    if s.wakes.is_empty() && !known.machines.any({ m => m.kind is .Sandbox }) { return .None }
+    let has_any = known.machines.any({ m => m.kind is .Sandbox })
+    if s.wakes.is_empty() && s.departures.is_empty() && !has_any { return .None }
     .Some(.Listing(Rentals.ask(home.id, .List)))
 }
 
@@ -111,6 +115,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             }
         }
         .Look => s.list = .Wanted
+        .LookAfter => s.look_after()
         .Returning(box, id) => for r in mut s.returns { if r.box == box { r.phase = .Asked(id) } }
         .ReturnAgain(box) => for r in mut s.returns { if r.box == box && r.phase is .Later { r.phase = .Wanted } }
         .GiveUp(serial) => for w in mut s.wakes {
@@ -130,6 +135,12 @@ priv fn State.hear(mut s: State, move e: Event, known: client.workspaces.Snapsho
                 s.returns.retain { r => r.box != box }
                 return
             }
+            // Another time would count as the person saying yes, so only who is busy is asked again by itself.
+            if result is .Err(.Refused { status: 409, message }) && !message.contains("busy") {
+                s.returns.retain { r => r.box != box }
+                s.news.push(.Unseen { box, why: message.clone() })
+                return
+            }
             s.returns[i].phase = .Later
             cmds.after(std.time.millis(RETURN_AGAIN_MS), .ReturnAgain(move box))
         }
@@ -139,6 +150,11 @@ priv fn State.hear(mut s: State, move e: Event, known: client.workspaces.Snapsho
             if move result is .Ok(all) {
                 s.boxes = move all
                 s.follow_wakes(known)
+                s.follow_departures()
+            }
+            if !s.departures.is_empty() && s.next_look is .Unset {
+                s.next_look = .Set
+                cmds.after(std.time.millis(DEPARTURE_LOOK_MS), .LookAfter)
             }
         }
         .Woken(box, result) => {

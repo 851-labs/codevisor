@@ -174,6 +174,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         out.push(.Draft(move m))
     }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
+    for id in s.sidebar.archives_on() {
+        if s.known.machine(id) is .Some(m) && m.kind is .Sandbox { s.chosen.rentals.leaves(id) }
+    }
     for e in move client.rentals.Rentals.take_events() { out.push(.Rentals(.Event(move e))) }
     if move s.chosen.rentals.ask(s.known) is .Some(m) { out.push(.Rentals(move m)) }
     for m in move s.chosen.rentals.arrivals.ask(s.known) { out.push(.Rentals(move m)) }
