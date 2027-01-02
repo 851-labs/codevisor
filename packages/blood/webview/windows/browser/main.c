@@ -15,7 +15,10 @@
 #include "include/cef_api_hash.h"
 #include "include/cef_sandbox_win.h"
 
-enum { PATH_ROOM = 1024, MOST_ORDER = 1 << 24, MOST_TRIES = 5, RETRY_MS = 100, LONGEST_HAND_OVER_MS = 10000 };
+enum { PATH_ROOM = 1024, MOST_ORDER = 1 << 24, MOST_TRIES = 5, RETRY_MS = 100 };
+// A browser ends within seconds. Beside builds that use every core it took up to half a minute, and who doesn't wait for
+// it is signed out of every page until the next start.
+enum { LONGEST_HAND_OVER_MS = 60000 };
 #define PROFILES L"codevisor-browser-"
 
 bool is_trial;
@@ -129,7 +132,7 @@ static bool is_profile_free(void) {
     }
     return false;
 }
-// The one of the switch, if there is one. The browser of the run before can take a few seconds to end.
+// The one of the switch, if there is one. The browser of the run before can still have it.
 static bool keep_profile(const WCHAR *line) {
     static const WCHAR name[] = L"" PROFILE_SWITCH;
     const size_t length = ARRAYSIZE(name) - 1;
