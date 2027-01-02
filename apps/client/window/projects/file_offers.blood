@@ -27,6 +27,12 @@ fn State.offer_file(
     host: client.preview.Host = .Main
 ) {
     let w = s.known.workspace(s.pages[i].id()) ?? return
+    s.offer_space_file(w.to_owned(), path, action, mut cmds, host)
+}
+fn State.offer_space_file(
+    mut s: State, w: client.workspaces.Workspace, path: str, action: client.workspaces.FileAction
+    mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
+) {
     let .Some(item) = move file_source(w, path) else {
         cmds.alert(ui.Alert.new<Msg>("File unavailable", "Choose a file inside this workspace."))
         return

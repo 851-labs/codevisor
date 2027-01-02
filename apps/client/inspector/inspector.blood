@@ -18,7 +18,7 @@ fn Section.title(s: Section) -> str {
         .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
 @derive(Copy, Eq, std.Variants) pub enum Card {
-    Desktop, PullRequest, Details, Stats, Usage, Context, Tasks, Mirrors, Parent, Children, Subscriptions
+    Desktop, Debug, Bot, PullRequest, Details, Stats, Usage, Context, Tasks, Mirrors, Parent, Children, Subscriptions
 }
 pub enum Retry { Info, Stats, Usage, Context }
 pub enum Msg {
@@ -29,7 +29,7 @@ pub enum Msg {
     Wall(client.local_time.WallClock), CheckClock(i64)
     RemoteMenu(client.conversation.Child), ArchiveRemote(client.conversation.Child)
     Work(Intent)
-    RemoveArrival(client.rentals.Arrival)
+    RemoveArrival(client.rentals.Arrival), Bot(BotAction)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Retry(Retry), Resample(core.RequestId)
     CheckDetails(core.RequestId)
@@ -43,7 +43,7 @@ pub enum Out {
     Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
     Renamed(str, str), Open(str, kit.tree.Opening), Link(str)
-    RemoveArrival(client.rentals.Arrival)
+    RemoveArrival(client.rentals.Arrival), Bot(BotAction)
     Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
     priv reader: history.State = .Closed
@@ -53,6 +53,8 @@ pub struct State {
     priv focus: Focus = .Other
     priv readings: Readings = Readings {}
     priv section: Section = .Info
+    /// The one of a bot. Those of the sidebar come with `change_workspace`.
+    priv space: str = ""
     priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.sized(.Small)
     priv pager: kit.Pager = kit.Pager.new()
     priv other_cards: Vec<str> = []
@@ -104,6 +106,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .ArchiveRemote(_) => {}
         .RemoveArrival(one) => return .Some(.RemoveArrival(move one))
+        .Bot(action) => return .Some(.Bot(action))
         .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
         .Gallery(m) => return s.readings.gallery.on(move m, mut cmds)
         .Show(section) => s.turn_to(section, cmds.now())
@@ -193,7 +196,14 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
     .Some(.Files(move m))
 }
 pub fn State.attach(mut s: State, chat: Option<client.workspaces.ChatId>) { s.files.attach(chat) }
+/// Shows the workspace of another bot, or goes on with the same one. Without a name it is back at those of the sidebar.
+pub fn State.enter(mut s: State, space: str) {
+    if s.space == space { return }
+    s.change_workspace()
+    s.space = space.clone()
+}
 pub fn State.change_workspace(mut s: State) {
+    s.space = ""
     if s.files.attachment() is .Some(id) { s.cancel.push(id) }
     s.reader = .Closed
     s.pager.stop()
@@ -212,6 +222,8 @@ pub struct Subject {
     pub parent_status: str = ""
     pub known: Option<view client.workspaces.Snapshot> = .None
     pub workspace: view client.workspaces.Workspace, pub machine: Option<view client.workspaces.Machine>
+    /// For the workspace of a bot.
+    pub bot: Option<BotCard> = .None
     /// How much of its top the bar of the window covers.
     pub bar: f32 = kit.TOOLBAR_HEIGHT
 }

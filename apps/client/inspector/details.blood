@@ -164,6 +164,11 @@ fn State.draw_details(s: State, section: Section, of: Subject, w: f32, p: kit.Pa
             }
             if is_open { s.draw_desktop(of, w, p, mut v) }
         }
+        if section is .Info && of.bot is .Some(bot) && bot.is_developer && s.heading(.Debug, w, p, mut v) {
+            kit.group(mut v, "debug", "", "", ui.Box { w: .Fixed(w) }, p) { mut v =>
+                bot_row(mut v, "transcript", "Show Full Transcript", client.icons.Icon.File.symbol(), .Transcript, w, p)
+            }
+        }
         if section is .Info && s.readings.git.data() is .Some(git)
             && git.pull_request is .Some(.Some(pr)) && s.heading(.PullRequest, w, p, mut v) {
             let status = s.readings.git.caption(online)
@@ -190,6 +195,7 @@ fn State.draw_details(s: State, section: Section, of: Subject, w: f32, p: kit.Pa
             }
         }
         if section is .Info { s.draw_activity(of, online, w, p, mut v) }
+        if section is .Info && of.bot is .Some(bot) && s.heading(.Bot, w, p, mut v) { bot_rows(mut v, bot, w, p) }
     }
     if !online { return }
     let a = s.readings.activity

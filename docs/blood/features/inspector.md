@@ -16,7 +16,7 @@ Items checked only with sample data stay here until they work against a real ser
 - [x] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request.
 - [x] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails.
 - [x] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary.
-- [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on. waits for client-bots to expose a bot workspace to the inspector
+- [x] (S) Open the bot’s full transcript from Debug when Developer Mode is on.
 - [x] (M) Slide from tab to tab with a click, with two fingers on a trackpad, or by dragging the pill.
 - [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end. waits for the phone client
 - [ ] (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag. waits for the phone client
@@ -74,6 +74,12 @@ Items checked only with sample data stay here until they work against a real ser
 - A gesture that turns out to go up or down scrolls the page. A mouse wheel only scrolls.
 - Links and pull requests open in a browser tab beside the chat in front. The context menu offers the default browser.
 - A sandbox that is still being set up has no workspace, so there is no inspector and no Machine tab until it is there.
+
+## Beside a bot
+
+- The inspector of a bot is the one of its workspace, as in Swift. That workspace isn't in the sidebar, so `client.bots` makes it from the bot's record. With Developer Mode it has the card Debug with its full transcript.
+- A bot has no tabs. Links go to the browser of this computer, files to the preview and the desktop to a window. A task's Show in Chat opens the transcript, because the conversation leaves tool calls out.
+- The card Bot leads to threads, agents and More. Nothing else does yet. It goes once client-bots has a better place for them.
 
 ## Storage and service
 

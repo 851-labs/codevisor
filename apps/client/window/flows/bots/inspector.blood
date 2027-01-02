@@ -1,0 +1,64 @@
+/// The inspector beside a bot is the one of its workspace, as in the Swift app. That workspace has no row in the
+/// sidebar and no page with tabs, so what opens from there goes to the browser of this computer or to a window.
+namespace client.window
+
+/// The workspace that the inspector is about when a bot is in front.
+fn State.bot_space(s: State) -> Option<client.workspaces.Workspace> {
+    if !(s.side is .Bots) || s.shows_feed() { return .None }
+    s.bots.workspace()
+}
+/// After each message: the same inspector goes from one to the other, and takes nothing along.
+fn State.follow_bot(mut s: State, now: u64) {
+    let .Some(space) = s.bot_space() else { return s.inspector.enter("") }
+    s.inspector.enter(space.id.text)
+    s.inspector.follow(.Some(s.bots.inspected_chat() ?? return))
+    s.inspector.follow_file(.None, now)
+}
+fn State.ask_bot_inspector(mut s: State, now_ms: u64, mut out: Vec<Msg>) needs {
+    client.desktop_setup.Setup, client.inspections.Inspections, client.local_time.LocalTime, client.media.Library
+    client.workspaces.Files
+} {
+    let .Some(space) = s.bot_space() else { return }
+    if s.panes.placement(.Inspector) is .Hidden { return }
+    s.ask_inspector(space, now_ms, mut out)
+    if s.reaches(space.machine) && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
+}
+/// What the inspector shows of the workspace in front.
+fn State.ask_inspector(mut s: State, space: client.workspaces.Workspace, now_ms: u64, mut out: Vec<Msg>) needs {
+    client.desktop_setup.Setup, client.inspections.Inspections, client.local_time.LocalTime, client.media.Library
+} {
+    let .Some(host) = s.known.machine(space.machine) else { return }
+    if s.inspector.reading() || s.panes.placement(.Inspector) is .Hidden || !(host.reach is .Online(_)) { return }
+    if s.desktop is .None && s.inspector.poll_desktop(host) { out.push(.Inspector(.Desktop(.Changed))) }
+    for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
+    s.inspector.poll_activity(space, now_ms)
+    for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
+}
+fn State.bot_card(s: State) -> client.inspector.BotCard {
+    client.inspector.BotCard { threads: s.bots.jump_label(), is_developer: s.chosen.preferences.is_on(.DeveloperMode) }
+}
+
+/// Answers whether it was for a bot.
+fn State.on_bot_inspector(mut s: State, out: client.inspector.Out, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(space) = s.bot_space() else { return false }
+    match out {
+        .Link(url) => s.handle(.Inspector(.Gallery(.Open(url.clone()))), mut cmds)
+        .Desktop(target) | .Window(target) => if s.known.machine(space.machine) is .Some(machine) {
+            let (key, title) = (machine.id.clone(), machine.name.clone())
+            s.open_viewer(key, title, target.clone())
+        }
+        .Open(path, _) => if move s.inspector.preview(space, path) is .Some((items, at, from)) {
+            s.on_preview(.Open(move items, at, from), mut cmds)
+        } else { s.offer_space_file(space, path, .Preview, mut cmds) }
+        .CopyFile(path) => s.offer_space_file(space, path, .Copy, mut cmds)
+        // A bot's conversation leaves its tool calls out. Its transcript has them.
+        .Tool(_, _, _) | .Bot(.Transcript) => if s.bots.destination() is .Some(bot) {
+            s.open_transcript(bot, cmds.now())
+        }
+        .Bot(.Threads) => s.handle(.Bots(.Pick), mut cmds)
+        .Bot(.More) => s.handle(.Bots(.More), mut cmds)
+        .Visit(_, _) | .Preview(_, _, _) | .RemoveArrival(_) => return false
+        .Attach | .Copies(_, _) | .Terminal(_) | .Renamed(_, _) => {}
+    }
+    true
+}

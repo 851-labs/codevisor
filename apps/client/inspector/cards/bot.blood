@@ -1,0 +1,32 @@
+namespace client.inspector
+
+/// What the inspector of a bot has besides that of any workspace.
+// Independent: whether it has threads has nothing to do with Developer Mode.
+pub struct BotCard {
+    /// What leads to its threads and agents, or nothing while it has none.
+    pub threads: Option<str> = .None
+    pub is_developer: bool = false
+}
+@derive(Copy, Eq) pub enum BotAction { Transcript, Threads, More }
+
+fn bot_row(
+    mut v: ui.View<Msg>, key: str, title: str, icon: kit.Symbol, action: BotAction, w: f32, p: kit.Palette
+) {
+    let row = kit.GhostLabel { metrics: p.metrics, icon_width: 20.0, leading: 10.0, trailing: 10.0 }
+    let shown = kit.truncate(mut v, title, p.font(.Body), row.title_width(w), .Tail)
+    let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(true) }
+    kit.ghost_button(mut v, key, w, 36.0, colors) { mut v, words =>
+        kit.ghost_button_action(mut v, title, true, Msg.Bot(action))
+        row.draw(mut v, icon, shown, w, 36.0, words)
+    }
+}
+/// Nothing else leads there.
+fn bot_rows(mut v: ui.View<Msg>, bot: BotCard, w: f32, p: kit.Palette) {
+    kit.group(mut v, "bot", "", "", ui.Box { w: .Fixed(w) }, p) { mut v =>
+        if bot.threads is .Some(title) {
+            bot_row(mut v, "threads", title, client.icons.Icon.BotThreads.symbol(), .Threads, w, p)
+            kit.divider(mut v, "line", p)
+        }
+        bot_row(mut v, "more", "More", client.icons.Icon.BotActions.symbol(), .More, w, p)
+    }
+}

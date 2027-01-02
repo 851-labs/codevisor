@@ -17,10 +17,14 @@ pub fn State.desktops(s: State) -> Vec<View> {
     }
     if s.desktop is .Some(.Viewing(_)) { out.push(View { route: .Dedicated, showing: .Visible, window: .Main }) }
     if !s.controls_workspace() { return move out }
+    let previews = !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop()
+    if previews && s.bot_space() is .Some(space) {
+        out.push(View { route: .Preview(space.id), showing: .Previewing, window: .Main })
+    }
     let front = s.page_index()
     for i in 0..s.pages.len() {
         let space = s.pages[i].id().to_owned()
-        if front == .Some(i) && !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop() {
+        if front == .Some(i) && previews {
             out.push(View { route: .Preview(space.clone()), showing: .Previewing, window: .Main })
         }
         for (tab, pane, is_front) in move s.pages[i].desktops() {

@@ -369,3 +369,33 @@ test "a hidden sidebar puts the bot name over the unsplit conversation only" {
         assert !d.shows("Edit Bot") && d.shows("Pane header, Pixel")
     }
 }
+
+test "a bot has the inspector of its workspace, and its transcript with Developer Mode" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .Bots)
+    provide { client.samples.Everything } {
+        deliver_bots(mut d)
+        d.click("Scout, Unread All checks passed.")
+        deliver_bots(mut d)
+        press(mut d, .ToggleInspector)
+        deliver_bots(mut d)
+        rest(mut d)
+        assert d.shows("Project: Scout") && d.shows("Harness") && !d.shows("Show Full Transcript")
+        // That of Code would name the chat of another workspace.
+        assert !d.shows("Open Parent") && !d.says("Compare token prices")
+        d.page.state.chosen.preferences.choose(.DeveloperMode, .On(true))
+        d.redraw()
+        rest(mut d)
+        d.click("Show Full Transcript")
+        assert d.page.state.windows.transcripts.len() == 1
+        d.send_msg(.Inspector(.Gallery(.Visit("https://example.org/colors"))))
+        // It has no tabs, so the browser of this computer gets it.
+        assert d.page.state.inspector.ask_browser().is_some()
+    }
+    d.send_msg(.Inspector(.Show(.Machine)))
+    assert d.page.state.desktops().is_empty()
+    press(mut d, .Code)
+    rest(mut d)
+    assert !d.shows("Project: Scout")
+}
