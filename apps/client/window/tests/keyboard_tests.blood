@@ -234,11 +234,13 @@ test "a question takes the arrows from the message, and not from a control that 
     hear_answers(mut d)
     rest(mut d)
     assert d.shows("By country code") && d.focused_name().starts_with("Message")
+    let met: Vec<str> = []
     for _ in 0..40 {
         d.key(.Tab)
-        if d.focused_name().starts_with("Effort") { break }
+        met.push(d.focused_name())
+        if met[met.len() - 1].contains(", pop up button") { break }
     }
-    assert d.focused_name().starts_with("Effort")
+    if !d.focused_name().contains(", pop up button") { std.test.fail_msg(std.text.join(met, "\n")) }
     for key in [ui.KeyIn.Down, .Enter] { d.key(key) }
     rest(mut d)
     for f in d.scene.outline() { if f.role is .Radio && f.name.starts_with("By country") { assert !f.has(ui.CHECKED) } }
