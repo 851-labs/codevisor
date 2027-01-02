@@ -152,10 +152,11 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] The sheet says that System Settings asks for an administrator’s password or Touch ID, until both permissions are there.
 - [x] Click by position in an app behind four other windows of three apps, in full and partly covered: every window is back in its place afterwards, with the client, another app and an app beside it as the active one.
 - [x] See a full-screen window from another Space, and a window behind a full-screen app.
-- [x] Two chats side by side each show the app of their agent, with its pointer. Moving, closing or clicking one leaves the other alone.
+- [x] Two chats side by side each show the app of their agent, with its pointer: [live-view-two-chats.png](screens/live-view-two-chats.png). Moving, closing or clicking one leaves the other alone.
+- [x] A click on the live view brings the app to the front, above all others, and the menu calls it by its name, also after the agent went on to another app.
 
 ## Left
 
-- [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work.
+- [ ] (M) Watch an agent that uses an app on another computer, with its pointer, and open that desktop from the live view. Simulated answers work. The pointer isn't sent yet: the host films the window alone, in both apps.
 - [ ] (S) Keep the order of the windows after a click by position when the active app has no window at all, such as the Finder after a click on the desktop. macOS then puts the others below the clicked one, in both apps.
-- [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
+- [ ] (S) Show a recording in the chat where the agent put it. The tool gives the agent a picture in Markdown that names the video. A practice agent that answered with exactly that got only its alternative text, and no video.
