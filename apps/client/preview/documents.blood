@@ -160,7 +160,7 @@ fn why_read_only(item: client.media.Source) -> view str {
     match item.origin {
         .Local(_) => "This file has not been sent yet and is read-only."
         .Attachment { .. } | .Post { .. } => "This attachment is a saved copy and is read-only."
-        .Workspace { .. } | .LinkPreview { .. } | .PluginIcon { .. } | .SiteIcon { .. }
+        .Workspace { .. } | .Named { .. } | .LinkPreview { .. } | .PluginIcon { .. } | .SiteIcon { .. }
         | .AppIcon { .. } | .BuildIcon { .. } => ""
     }
 }

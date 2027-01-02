@@ -179,6 +179,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     }
     if id == "check-totals-chat" { return delegated_totals() }
     if id == "review-the-palette-chat" { return setup_chat() }
+    if id == ANSWER_WITH_FILES { return answer_with_files() }
     if id.starts_with("draft-") { return client.chats.Chat {} }
     if id.starts_with("earlier-work") { return long_chat(LONG_CHAT_TURNS) }
     let name = id.strip_suffix("-chat") ?? id.clone()

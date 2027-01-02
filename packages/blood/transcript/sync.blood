@@ -367,7 +367,7 @@ fn State.parse_reply(mut s: State, index: u64, move source: str, now: u64) {
     row.prepare(s.assets)
     row.text = move source
     row.is_unfinished = true
-    let next = kit.markdown.Doc.from_markdown_with_assets(row.text, s.assets)
+    let next = row.parse_doc(s.assets)
     s.replace_doc(index, mut row, move next, true, now)
     s.rows[index] = move row
 }

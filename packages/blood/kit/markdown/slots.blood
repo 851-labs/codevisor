@@ -1,0 +1,107 @@
+/// Files in a text that the app draws itself, such as a film or a picture that it has to load first. Each stands where
+/// the text names it, on lines of its own, and its description is still there to be copied and found.
+namespace kit.markdown
+
+/// A paragraph that gave its place to number `slot` of what the app draws.
+struct SlotPlace { block: u64, slot: u64, source: str }
+/// The room that it has in the layout.
+@derive(Copy) pub struct SlotFrame { pub slot: u64, pub rect: ui.Rect }
+
+/// A text with room for `sources`: what it calls the files that the app draws, as in `![name](source)`. What is named
+/// in a heading or a table stays as it is, and so does the second mention of a file.
+pub fn Doc.from_markdown_with_slots(source: str, assets: Assets, sources: [str]) -> Doc {
+    linked(Doc.from_markdown(source, assets.presentation, sources), assets)
+}
+
+/// Which of its sources got a place. Nothing is in a heading or a table.
+pub fn Doc.slots_with_room(d: Doc) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for b in d.blocks { if b.kind is .Slot(n) { out.push(n) } }
+    out
+}
+
+/// Cuts each paragraph at the images and links that go to one of `sources`.
+fn split_at_slots(mut parsed: text.MarkdownDocument, sources: [str]) -> Vec<SlotPlace> {
+    let places: Vec<SlotPlace> = []
+    if sources.is_empty() { return places }
+    let units = Utf16Index.of(parsed.text)
+    let words: [u8] = parsed.text
+    let out: Vec<text.MarkdownBlock> = []
+    for block in parsed.blocks {
+        if !(block.kind is .Paragraph) { out.push(block.clone()); continue }
+        let first = out.len()
+        let at = block.range.start
+        let end = block.range.end()
+        for one in parsed.inlines {
+            if one.range.start < at || one.range.end() > end { continue }
+            let to: view str = match one.kind {
+                .Image { source } => source, .Link { destination } => destination
+                .Emphasis | .Strong | .Code | .Strikethrough => continue
+            }
+            let slot = sources.find_index({ s => s == to }) ?? continue
+            if places.any({ p => p.slot == slot }) { continue }
+            add_words(mut out, block, trimmed(words, units, at, one.range.start), first)
+            places.push(SlotPlace { block: out.len(), slot, source: to.to_owned() })
+            add_block(mut out, block, one.range, first)
+            at = one.range.end()
+        }
+        add_words(mut out, block, trimmed(words, units, at, end), first)
+        if out.len() == first { out.push(block.clone()) }
+    }
+    parsed.blocks = move out
+    places
+}
+priv fn add_words(mut out: Vec<text.MarkdownBlock>, block: text.MarkdownBlock, range: text.Range, first: u64) {
+    if range.length > 0 { add_block(mut out, block, range, first) }
+}
+/// Only the first part of a list item has its bullet.
+priv fn add_block(mut out: Vec<text.MarkdownBlock>, block: text.MarkdownBlock, range: text.Range, first: u64) {
+    let part = text.MarkdownBlock { range, ..block.clone() }
+    if out.len() > first {
+        part.list_marker = .None
+        part.task_checked = .None
+    }
+    out.push(move part)
+}
+/// Without the spaces and line breaks at both ends, which stood between the words and the file.
+priv fn trimmed(words: [u8], units: Utf16Index, from: u64, to: u64) -> text.Range {
+    let (start, end) = (from, to)
+    while start < end && is_space(words[units.byte(start)]) { start += 1 }
+    while end > start && is_space(words[units.byte(end - 1)]) { end -= 1 }
+    text.Range { start, length: end - start }
+}
+priv fn is_space(c: u8) -> bool { c is ' ' | '\n' | '\t' | '\r' }
+
+priv fn slots_of(d: Doc) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for b in d.blocks { if b.kind is .Slot(n) { out.push((n, b.image.clone())) } }
+    out
+}
+priv fn words_of(d: Doc) -> Vec<str> {
+    [if b.kind is .Slot(n) { "[$n]" } else { d.piece_text(d.pieces[b.first]).to_owned() } for b in d.blocks]
+}
+
+test "a file stands where the answer names it, and the words around it keep their own lines" {
+    let d = Doc.from_markdown_with_slots(
+        "Done.\n![The page](a:1) as you **asked ![](a:2) for**.\n\nAnd [the plan](a:3).", Assets {}, ["a:1", "a:2", "a:3"]
+    )
+    assert words_of(d) == ["Done.", "[0]", "as you asked", "[1]", "for.", "And", "[2]", "."]
+    assert slots_of(d) == [(0, "a:1"), (1, "a:2"), (2, "a:3")]
+    assert d.copy_range(0, d.text.len(), .Text).contains("The page")
+}
+
+test "a file alone in a list item takes its bullet, and one in a table or named again stays a word" {
+    let d = Doc.from_markdown_with_slots(
+        "- ![One](a:1)\n- two ![Three](a:2) ![One](a:1)\n\n| A |\n|---|\n| ![Cell](a:1) |", Assets {}, ["a:1", "a:2"]
+    )
+    assert slots_of(d) == [(0, "a:1"), (1, "a:2")]
+    assert !d.blocks[0].marker.is_empty() && !d.blocks[1].marker.is_empty() && d.blocks[2].marker.is_empty()
+    assert words_of(d)[3] == "One" && d.blocks[4].kind is .Table { .. }
+}
+
+test "what the app doesn't draw stays as it was" {
+    let source = "See ![that](b:1) and [this](https://a.test)."
+    let plain = Doc.from_markdown_with_assets(source, Assets {})
+    let d = Doc.from_markdown_with_slots(source, Assets {}, ["a:1"])
+    assert d.text == plain.text && d.blocks == plain.blocks
+}

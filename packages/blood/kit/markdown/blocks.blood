@@ -4,6 +4,8 @@ namespace kit.markdown
 /// Where blocks go in a row, and the document they are from. Text past byte `visible_bytes` has not appeared.
 pub struct TextColumn {
     pub doc: view Doc, pub x: f32 = 0.0, pub w: f32, pub visible_bytes: u32 = TEXT_END, pub theme: TextTheme
+    /// How large each thing is that the app draws in the text itself.
+    pub slots: Vec<ui.Size> = []
 }
 
 @derive(Copy) enum LineWeight { Plain, Heading }
@@ -123,6 +125,11 @@ pub fn layout_blocks<Msg>(
                 let room = ui.Size { w: std.num.min(c.w - b.indent, own.w), h: std.num.min(MAX_IMAGE_HEIGHT, own.h) }
                 let size = image.fit(room)
                 layout.images.push(ImageFrame { block: i, rect: ui.Rect.new(c.x + b.indent, at, size.w, size.h) })
+                at += size.h
+            }
+            .Slot(slot) => if slot < c.slots.len() {
+                let size = c.slots[slot]
+                layout.slots.push(SlotFrame { slot, rect: ui.Rect.new(c.x + b.indent, at, size.w, size.h) })
                 at += size.h
             }
             .Rule => {

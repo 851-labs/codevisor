@@ -32,7 +32,7 @@ fn Doc.as_markdown(d: Doc, from: u32, to: u32) -> str {
             "![${escape_markdown(d.piece_text(d.pieces[b.first]))}](${link_destination(b.image)})"
         } else { match b.kind {
             .Prose { .. } => d.prose_source(b, from, to)
-            .Image(_) => ""
+            .Image(_) | .Slot(_) => ""
             .Code { language, .. } => d.code_source(b, language, from, to, first)
             .ToolOutput | .CodeLine => d.text_in(d.pieces[b.first], from, to).to_owned()
             .Table { columns } => d.table_source(b, columns, from, to)

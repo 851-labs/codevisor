@@ -204,7 +204,7 @@ fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64)
         .Some(.OpenImage(source)) => return s.open_shot(source)
         .Some(.LoadAttachment(file)) => s.want_image(file, now)
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
-        .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
+        .Some(.OpenLink(to)) => return s.follow_link(to)
         .Some(.AccountSettings(row)) => if s.access is .Interactive && s.stage is .Open {
             for item in s.known.items {
                 if item is .Turn(t) && t.progress is .Account(issue, _) && row == row_id(t.id, "end") {

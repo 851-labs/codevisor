@@ -14,6 +14,8 @@ namespace client.media
     /// A file of a post in the feed. The post can be there before its files are on all of these machines.
     Post { machines: Vec<str>, file: str }
     Workspace { machine: str, path: str }
+    /// What an answer calls a file that the server has no copy of. A path can start in the folder of the chat.
+    Named { machine: str, chat: str, path: str }
 }
 @derive(Copy, Eq, Show) pub enum Kind { Picture, Video, Audio, Pdf, Model, Markdown, Html, Other }
 @derive(Eq, Show) pub struct Source {

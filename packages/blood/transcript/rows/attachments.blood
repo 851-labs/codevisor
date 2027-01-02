@@ -1,14 +1,36 @@
-/// The files of a message: over its bubble, on the side of the bubble, pictures before the others.
+/// The files of a message: over its bubble, on the side of the bubble. Those of an answer stand where it names them, and
+/// the others under it.
 namespace transcript
 
 /// A preview is requested when the attachment first enters the viewport.
 @derive(Eq) pub enum AttachmentFace {
-    File, OnDemand, Loading, Picture(kit.images.Image), Film(kit.images.Image), Unavailable(str)
+    File, OnDemand, Loading, Picture(kit.images.Image), Unavailable(str)
+}
+/// What a preview is of.
+@derive(Copy, Eq) pub enum Still { Picture, Film, Page }
+/// Whether an answer says under it what it is. A picture speaks for itself.
+pub fn Still.has_caption(still: Still) -> bool { match still { .Picture => false, .Film | .Page => true } }
+/// Its shape as long as nobody knows its own, as width by height.
+priv fn Still.usual_ratio(still: Still) -> f32 {
+    match still { .Picture | .Film => 16.0 / 9.0, .Page => 8.5 / 11.0 }
+}
+
+/// Where a file stands.
+@derive(Eq) pub enum FilePlace {
+    Beside
+    /// In the words of an answer, where they have this address.
+    InText(str)
 }
 
 @derive(Eq) pub struct RowAttachment {
     pub name: str
+    pub place: FilePlace = .Beside
+    /// How large the picture is, where somebody knows that before it is loaded. Then nothing moves when it comes.
+    pub pixels: Option<(u64, u64)> = .None
     pub face: AttachmentFace = .File
+    pub still: Still = .Picture
+    /// What an answer says about it, under its preview.
+    pub caption: str = ""
     pub symbol: kit.Symbol = kit.Symbol.None
     /// What a click opens, or empty.
     pub path: str = ""
@@ -18,12 +40,17 @@ priv const IMAGE_HEIGHT: f32 = 280.0
 priv const CHIP_HEIGHT: f32 = 28.0
 priv const MAX_CHIP_WIDTH: f32 = 240.0
 const ATTACHMENT_GAP: f32 = 8.0
+priv const CAPTION_GAP: f32 = 4.0
 /// Before the name in a chip, and after it.
 priv const CHIP_TEXT_LEFT: f32 = 28.0
 priv const CHIP_RIGHT_PADDING: f32 = 10.0
 
 priv fn RowAttachment.size<Msg>(one: RowAttachment, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> ui.Size {
-    if !(one.face is .File) { return one.face.size(w) }
+    if !(one.face is .File) {
+        let size = one.preview_size(w)
+        if one.caption.is_empty() { return size }
+        return ui.Size { w: size.w, h: size.h + CAPTION_GAP + m.line_height(.Caption) }
+    }
     let name = std.f32.ceil(v.measure_text(one.name, m.font(.Body))) + 1.0
     ui.Size {
         w: std.num.min(std.num.min(MAX_CHIP_WIDTH, w), CHIP_TEXT_LEFT + name + CHIP_RIGHT_PADDING), h: CHIP_HEIGHT
@@ -32,10 +59,16 @@ priv fn RowAttachment.size<Msg>(one: RowAttachment, mut v: ui.View<Msg>, w: f32,
 /// Puts them into lines that end at the right of `w`, or begin at the left. Gives how tall that is, with the space to
 /// the bubble.
 fn layout_attachments<Msg>(
-    mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics, mut out: Vec<ui.Rect>, from_left: bool = false
+    mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics, mut out: Vec<ui.Rect>, from_left: bool = false,
+    in_text: [u64] = []
 ) -> f32 {
-    let y: f32 = 0.0
+    let (y, number): (f32, u64) = (0.0, 0)
     for one in all {
+        if one.place is .InText(_) {
+            number += 1
+            // What is only named in a table or a heading has no room there, and stands with the others.
+            if in_text.any({ slot => slot + 1 == number }) { out.push(ui.Rect.zero()); continue }
+        }
         let size = one.size(mut v, w, m)
         let x = if from_left { 0.0 } else { w - size.w }
         out.push(ui.Rect.new(x, y, size.w, size.h))
@@ -48,27 +81,44 @@ fn layout_attachments<Msg>(
 fn estimate_attachments_height(all: [RowAttachment]) -> f32 {
     let total: f32 = 0.0
     for one in all {
-        let h = if one.face is .File { CHIP_HEIGHT } else { one.face.size(360.0).h }
-        total += h + ATTACHMENT_GAP
+        total += if one.face is .File { CHIP_HEIGHT } else { one.preview_size(360.0).h } + ATTACHMENT_GAP
+        if !one.caption.is_empty() { total += CAPTION_GAP + kit.TextStyle.Caption.line_height() }
     }
     total
 }
 
-priv fn AttachmentFace.size(face: AttachmentFace, column: f32) -> ui.Size {
-    match face {
-        .Picture(image) | .Film(image) => preview_size(image, column)
-        .File | .OnDemand | .Loading | .Unavailable(_) => {
-            let w = std.num.min(320.0, std.num.max(1.0, column - 40.0))
-            ui.Size { w, h: std.f32.round(w * 9.0 / 16.0) }
-        }
+/// What an answer calls the files that stand in its words.
+fn sources_in_text(all: [RowAttachment]) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in all { if one.place is .InText(source) { out.push(source.clone()) } }
+    out
+}
+/// The room for each of them, in the same order.
+fn sizes_in_text<Msg>(mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics) -> Vec<ui.Size> {
+    let out: Vec<ui.Size> = []
+    for one in all { if one.place is .InText(_) { out.push(one.size(mut v, w, m)) } }
+    out
+}
+/// Gives each of them the place that the words left for it.
+fn place_in_text(all: [RowAttachment], slots: [kit.markdown.SlotFrame], mut given: Vec<ui.Rect>) {
+    let number: u64 = 0
+    for i in 0..all.len() {
+        if !(all[i].place is .InText(_)) { continue }
+        if slots.find_index({ s => s.slot == number }) is .Some(k) { given[i] = slots[k].rect }
+        number += 1
     }
 }
 
-priv fn preview_size(image: kit.images.Image, column: f32) -> ui.Size {
-    let width = std.num.min(320.0, std.num.max(1.0, column - 40.0))
-    let ratio = if image.height == 0 || image.width == 0 { 16.0f32 / 9.0 }
-        else { image.width.to_f32() / image.height.to_f32() }
-    let h = std.num.min(IMAGE_HEIGHT, width / ratio)
+priv fn RowAttachment.preview_size(one: RowAttachment, column: f32) -> ui.Size {
+    let (width, height): (u64, u64) = if one.pixels is .Some(known) { known }
+        else if one.face is .Picture(image) { (image.width, image.height) } else { (0, 0) }
+    fitted(width, height, column, one.still)
+}
+
+priv fn fitted(width: u64, height: u64, column: f32, still: Still = .Picture) -> ui.Size {
+    let w = std.num.min(320.0, std.num.max(1.0, column - 40.0))
+    let ratio = if width == 0 || height == 0 { still.usual_ratio() } else { width.to_f32() / height.to_f32() }
+    let h = std.num.min(IMAGE_HEIGHT, w / ratio)
     ui.Size { w: std.num.max(1.0, std.f32.round(h * ratio)), h: std.num.max(1.0, std.f32.round(h)) }
 }
 
@@ -76,19 +126,29 @@ fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     for i in 0..r.shown.given.len() {
         let at = r.shown.given[i]
         let one: view RowAttachment = r.row.attachments[i]
-        if !r.is_visible(r.y + at.y, at.h) { continue }
+        if at.w <= 0.0 || !r.is_visible(r.y + at.y, at.h) { continue }
         if one.face is .OnDemand { v.tell(.LoadAttachment(one.path.clone())) }
         kit.place_at(mut v, "given$i", r.x + at.x, r.y + at.y) { mut v =>
             let me = kit.hit_id(v.scope_id().child("file"))
             let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
-            let size = ui.Size { w: at.w, h: at.h }
+            let below = if one.caption.is_empty() { 0.0 } else { CAPTION_GAP + g.p.line_height(.Caption) }
+            let size = ui.Size { w: at.w, h: at.h - below }
             match one.face {
-                .Picture(image) | .Film(image) => {
+                .Picture(image) => {
                     kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
-                    if one.face is .Film(_) { play_badge(mut v, at) }
+                    one.still.draw_marks(mut v, size, g.p)
                 }
                 .File => draw_chip(mut v, g, one, at.w, me, move open)
                 .OnDemand | .Loading | .Unavailable(_) => preview_notice(mut v, g.p, one, size, me, move open)
+            }
+            if below > 0.0 {
+                let room = std.num.max(1.0, g.plan.page_size.column - at.x)
+                let line = ui.Rect.new(0.0, size.h + CAPTION_GAP, room, g.p.line_height(.Caption))
+                kit.place(mut v, "caption", line) { mut v =>
+                    let font = g.p.font(.Caption)
+                    let words = kit.truncate(mut v, one.caption, font, room, .Tail)
+                    v.text("words", words, v.style(ui.Style { color: .Some(g.p.secondary), font }))
+                }
             }
             kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
         }
@@ -111,9 +171,30 @@ priv fn draw_chip(mut v: ui.View<Msg>, g: DrawContext, one: RowAttachment, w: f3
     }
 }
 
-priv fn play_badge(mut v: ui.View<Msg>, at: ui.Rect) {
-    if at.w < 24.0 || at.h < 24.0 { return }
-    let badge = ui.Rect.new((at.w - 24.0) / 2.0, (at.h - 24.0) / 2.0, 24.0, 24.0)
+/// What lies over a preview that is no picture itself: an edge, and what it is.
+priv fn Still.draw_marks(still: Still, mut v: ui.View<Msg>, size: ui.Size, p: kit.Palette) {
+    if still is .Picture { return }
+    let edge = ui.Style { radius: p.clamped_radius(8.0), border: .Some(p.separator), border_w: 1.0 }
+    kit.decoration(mut v, "edge", ui.Rect.new(0.0, 0.0, size.w, size.h), edge) { mut _v => }
+    match still {
+        .Picture => {}
+        .Film => play_badge(mut v, size)
+        .Page => page_badge(mut v, size, p)
+    }
+}
+priv fn page_badge(mut v: ui.View<Msg>, size: ui.Size, p: kit.Palette) {
+    let font = p.font_with_face(.Caption, ui.FACE_BOLD)
+    let (w, h) = (std.f32.ceil(v.measure_text("PDF", font)) + 8.0, p.line_height(.Caption) + 4.0)
+    if size.w < w + 8.0 || size.h < h + 8.0 { return }
+    let style = ui.Style { radius: 4.0, bg: .Some(ui.Color.from_rgb(0, 0.55)) }
+    kit.decoration(mut v, "page", ui.Rect.new(4.0, size.h - h - 4.0, w, h), style) { mut v =>
+        let at = ui.Rect.new(4.0, 2.0, w - 4.0, h - 4.0)
+        let _ = v.paint_text("PDF", ui.PaintText { at, color: ui.Color.from_rgb(0xffffff, 1.0), font })
+    }
+}
+priv fn play_badge(mut v: ui.View<Msg>, size: ui.Size) {
+    if size.w < 24.0 || size.h < 24.0 { return }
+    let badge = ui.Rect.new((size.w - 24.0) / 2.0, (size.h - 24.0) / 2.0, 24.0, 24.0)
     kit.decoration(mut v, "play", badge, ui.Style {}) { mut v =>
         let white = ui.Color.from_rgb(0xffffff, 1.0)
         kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, 24.0, 24.0), white.with_alpha(0.3), 12.0)
@@ -123,12 +204,24 @@ priv fn play_badge(mut v: ui.View<Msg>, at: ui.Rect) {
 }
 
 test "attachment previews fit the opposite inset and keep their aspect ratio" {
-    let image = kit.images.Image { name: "Square", source: "", width: 256, height: 256 }
-    assert preview_size(image, 640.0) == ui.Size { w: 280.0, h: 280.0 }
-    assert preview_size(image, 190.0) == ui.Size { w: 150.0, h: 150.0 }
-    image.width = 640
-    image.height = 360
-    assert preview_size(image, 640.0) == ui.Size { w: 320.0, h: 180.0 }
+    assert fitted(256, 256, 640.0) == ui.Size { w: 280.0, h: 280.0 }
+    assert fitted(256, 256, 190.0) == ui.Size { w: 150.0, h: 150.0 }
+    assert fitted(640, 360, 640.0) == ui.Size { w: 320.0, h: 180.0 }
+    assert fitted(0, 0, 640.0) == ui.Size { w: 320.0, h: 180.0 }
+    assert fitted(0, 0, 640.0, .Page) == ui.Size { w: 216.0, h: 280.0 }
+}
+
+test "a picture takes the room it was given before it came" {
+    let image = kit.images.Image { name: "Tall", source: "", width: 240, height: 480 }
+    let one = RowAttachment { name: "Tall", face: .OnDemand, pixels: .Some((1170, 2532)) }
+    let before = one.preview_size(640.0)
+    assert before == ui.Size { w: 129.0, h: 280.0 }
+    for face in [AttachmentFace.Loading, .Unavailable("Gone"), .Picture(image)] {
+        one.face = face.clone()
+        assert one.preview_size(640.0) == before
+    }
+    one.pixels = .None
+    assert one.preview_size(640.0) == ui.Size { w: 140.0, h: 280.0 }
 }
 
 /// A missing preview need not mean a missing original. Keep its target and keyboard focus.
@@ -159,9 +252,10 @@ priv fn preview_notice(
 }
 
 test "failure keeps the loading frame even in a narrow pane" {
-    let missing = AttachmentFace.Unavailable("File not found")
+    let missing = RowAttachment { name: "a.png", face: .Unavailable("File not found") }
     for width in [190.0f32, 640.0f32] {
-        assert missing.size(width) == AttachmentFace.OnDemand.size(width)
-        assert missing.size(width) == AttachmentFace.Loading.size(width)
+        for face in [AttachmentFace.OnDemand, .Loading] {
+            assert missing.preview_size(width) == (RowAttachment { name: "a.png", face: face.clone() }).preview_size(width)
+        }
     }
 }

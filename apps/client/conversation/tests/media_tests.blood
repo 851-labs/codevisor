@@ -96,3 +96,109 @@ test "generating an image keeps the working header, note and one separate panel"
     assert rows[0] is .Changed(r) && r.shape is .Work
     assert rows[1] is .Changed(r) && r.shape is .Generation(.Generating)
 }
+
+priv fn answer_with(
+    words: str, move files: Vec<client.chats.Attachment>, move progress: client.chats.Progress
+) -> client.chats.Chat {
+    let said = client.chats.Message { id: "m", text: words.clone(), attachments: move files }
+    client.chats.Chat { items: [
+        .Turn(client.chats.Turn { id: "t", progress: move progress, parts: [.Said(move said)] })
+    ] }
+}
+priv fn kept_picture(id: str, name: str) -> client.chats.Attachment {
+    client.chats.Attachment {
+        file_id: id.clone(), name: name.clone(), mime_type: "image/png", size_bytes: 25, kind: .Image
+        width: .Some(1170), height: .Some(2532)
+    }
+}
+
+test "a picture stands between the words that name it, and nothing moves when it comes" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let words = "Before.\n![The page](${KEPT_FILE}page)\nAfter, with [the plan](${KEPT_FILE}plan?name=plan.pdf)."
+        let plan = client.chats.Attachment {
+            file_id: "plan", name: "plan.pdf", mime_type: "application/pdf", size_bytes: 25, kind: .File
+        }
+        say(mut d, .Whole(answer_with(words, [kept_picture("page", "Page.png"), plan], .Ended { seconds: 1 })))
+        d.advance_ms(3000)
+        assert !d.shows("Open plan.pdf")
+        let machine = client.workspaces.MachineId { text: "studio" }
+        let .Some(m) = d.page.state.thumbnail(machine) else { assert false; return }
+        let before = d.rect_of("Open Page.png")
+        assert before.w == 129.0 && before.h == 280.0
+        d.send_msg(m)
+        for e in move client.media.Library.take_events() { d.send_msg(.Image(move e)) }
+        d.advance_ms(3000)
+        // The end of the chat stays in place, so more or less room would move it.
+        assert d.rect_of("Page.png") == before
+        d.press_with_keyboard("Page.png")
+        assert d.page.out is .Some(.Preview(files, 0, _)) && files.len() == 1
+    }
+}
+
+test "a picture has its place while the answer is still written" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(answer_with("Look:\n\n![The page](/tmp/out/Page.png)", [], .Running(.Writing))))
+        d.advance_ms(2000)
+        assert d.shows("Open Page.png")
+        let done = "Look:\n\n![The page](${KEPT_FILE}page)"
+        say(mut d, .Whole(answer_with(done, [kept_picture("page", "Page.png")], .Ended { seconds: 1 })))
+        d.advance_ms(2000)
+        let machine = client.workspaces.MachineId { text: "studio" }
+        assert d.shows("Open Page.png") && d.page.state.thumbnail(machine) is .Some(_)
+    }
+}
+
+test "a picture that is only named in a table stands under the words" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let words = "| Page |\n|---|\n| ![The page](${KEPT_FILE}page) |\n\nThe last words."
+        say(mut d, .Whole(answer_with(words, [kept_picture("page", "Page.png")], .Ended { seconds: 1 })))
+        d.advance_ms(2000)
+        let words_end = d.rect_of("The last words.")
+        assert d.rect_of("Open Page.png").y >= words_end.y + words_end.h
+    }
+}
+
+test "a picture without a copy on the server comes from the machine, or says with its name that it can't" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let words = "![Before](/Users/me/a%20b.png) and ![After](out/missing.png), not ![this](https://a.test/c.png)."
+        say(mut d, .Whole(answer_with(words, [], .Ended { seconds: 1 })))
+        d.advance_ms(2000)
+        let machine = client.workspaces.MachineId { text: "studio" }
+        while d.page.state.thumbnail(machine) is .Some(m) {
+            d.send_msg(m)
+            for e in move client.media.Library.take_events() { d.send_msg(.Image(move e)) }
+        }
+        d.advance_ms(2000)
+        assert d.shows("Open missing.png, preview unavailable. The file was removed") && !d.says("c.png")
+        d.press_with_keyboard("a b.png")
+        let .Some(.Preview(files, 0, _)) = d.page.out else { assert false; return }
+        assert files.len() == 2
+        let .OnMachine { chat, path } = files[0] else { assert false; return }
+        assert path == "/Users/me/a b.png" && chat == "chart-token-spend-per-model-chat"
+    }
+}
+
+test "a film and a PDF have the shape of their kind, and say under it what they are" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let words = "![How it moves](${KEPT_FILE}film)\n\n[](${KEPT_FILE}plan)"
+        let film = client.chats.Attachment {
+            file_id: "film", name: "Fix.mp4", mime_type: "video/mp4", size_bytes: 25, kind: .File
+            width: .Some(1280), height: .Some(720)
+        }
+        let plan = client.chats.Attachment {
+            file_id: "plan", name: "plan.pdf", mime_type: "application/pdf", size_bytes: 25, kind: .File
+        }
+        say(mut d, .Whole(answer_with(words, [film, plan], .Ended { seconds: 1 })))
+        d.advance_ms(3000)
+        let (moves, page) = (d.rect_of("Open Fix.mp4"), d.rect_of("Open plan.pdf"))
+        assert moves.w == 320.0 && moves.h == 180.0 && page.w == 216.0 && page.h == 280.0
+        let (below_film, below_page) = (d.rect_of("How it moves"), d.rect_of("plan.pdf"))
+        assert below_film.y == moves.y + moves.h + 4.0 && below_page.y == page.y + page.h + 4.0
+        assert page.y > below_film.y + below_film.h
+    }
+}
