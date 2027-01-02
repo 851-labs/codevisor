@@ -1,0 +1,27 @@
+namespace kit.toolbar_title_tests
+
+@derive(Copy) priv enum Msg { Menu }
+priv struct Page { menus: u32 = 0 }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let p = kit.standard_palette(false)
+            kit.toolbar_title(mut v, "title", "Add skin tones", 20.0, 300.0, p, .Some(.Menu))
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .Menu => s.menus += 1 } }
+}
+
+test "a press on a title moves the window, all along the bar, and a right click brings its menu" {
+    let d = kit.testing.TestWindow.open(400.0, 200.0, Page {})
+    let y = kit.TOOLBAR_HEIGHT / 2.0
+    for x in [30.0f32, 300.0] {
+        let press = ui.engine.HostEvent {
+            kind: ui.engine.EV_DOWN, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0
+        }
+        assert ui.engine.press_is_free(d.scene, press)
+    }
+    d.right_click_at(300.0, y)
+    assert d.page.menus == 1
+}

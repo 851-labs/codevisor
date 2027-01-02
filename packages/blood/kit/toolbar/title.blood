@@ -32,6 +32,8 @@ pub fn toolbar_title<Msg>(
         v.describe_heading(1)
         if move menu is .Some(m) {
             v.on_menu(move m)
+            // A right click is all that it takes. With the left button it is a part of the bar.
+            v.moves_window()
             // The keyboard reaches what is in it where it also is, such as in the menu of a row.
             v.skip_tab()
         }
