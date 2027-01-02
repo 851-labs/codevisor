@@ -87,6 +87,8 @@ On macOS, `./b client` and `./b package` stage the same in-process CodevisorMacH
 
 The local package uses an ad hoc signature and a development bundle identifier. On a release Mac with `APPLE_CODESIGN_IDENTITY` set to the authorized Developer ID certificate, `./b package --sign` signs both native libraries and the app. It verifies the package against the Swift app's designated requirement before archiving. A signed update from the last Swift version preserved both Accessibility and Screen Recording access without another prompt.
 
+The releases are built with Xcode 27. With Xcode 26, Swift 6.3 leaves out the type of a task-local value that is an optional closure, in optimized builds only. The first action of an agent ended the app with it, and neither the tests nor a release showed it. So such a closure is in a type of its own, as in `ComputerUseConsent`.
+
 ### One set of hands for both apps
 
 `packages/swift/ComputerUse` reads other apps and operates them: the Accessibility tree, screenshots, clicks, keys, menus, windows, and the lock that keeps an agent off the keyboard while a person types. The Swift app uses it as a target of its own package, and our client through `CodevisorMacHost`. An agent gets the same answer from both, letter by letter, and a repair counts for both. When the Swift app goes, nothing here has to move.
