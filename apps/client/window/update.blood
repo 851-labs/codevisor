@@ -113,7 +113,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.run(.NewChat, mut cmds)
         }
         .Viewer(id, action) => s.viewer_action(id, move action, mut cmds)
-        .Simulator(m) => if move std.mem.replace(mut s.alone, .No) is .Simulator(part) {
+        .Simulator(m) => if s.alone is .Simulator(_) && move std.mem.replace(mut s.alone, .No) is .Simulator(part) {
             cmds.scope({ (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut c =>
                 part.on(move m, mut c)
             }
