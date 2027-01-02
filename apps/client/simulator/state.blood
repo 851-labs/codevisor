@@ -162,6 +162,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
         .Panel(event) => {
             if s.manager.running() is .None { return }
             s.popover.on(event, mut c)
+            if event is .Shown { .. } { c.focus_in(settings_region()) }
             if s.popover.is_open() && s.settings is .Closed { s.settings = .Opening }
             s.finish_settings()
         }

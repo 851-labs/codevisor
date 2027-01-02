@@ -122,6 +122,8 @@ pub struct FormRow {
     pub is_led_by_control: bool = false
     /// What a row with this control is at least. The title stays where it is in a usual row.
     pub min_h: f32 = 0.0
+    /// The widest that the control gets. 0 is `max_form_control_width`. More is for a short title beside a long choice.
+    pub max_control_w: f32 = 0.0
     /// The width of the group.
     pub w: f32
 }
@@ -189,7 +191,7 @@ pub fn form_row<Msg>(
     })
     if !r.is_led_by_control { draw_row_words(r, above, below, p, mut v) }
     let room = if r.is_led_by_control { ui.Box { w: .Fill } } else {
-        ui.Box { w: .Hug, max_w: max_form_control_width(r.w) }
+        ui.Box { w: .Hug, max_w: if r.max_control_w > 0.0 { r.max_control_w } else { max_form_control_width(r.w) } }
     }
     let inset = v.style(ui.Style { pad: ui.Insets.xy(0.0, beside) })
     let end = v.open_col("trailing", ui.Box { h: .Hug, style: inset, ..room })

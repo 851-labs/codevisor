@@ -243,6 +243,34 @@ test "Device Settings edits fractional glass and closes on Escape" {
     assert !d.page.pane.popover.is_open()
 }
 
+test "no key reaches the device while its settings are open, and Escape gives the keyboard back to it" {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
+    let d = kit.testing.TestWindow.open(900.0, 660.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    let target = d.page.pane.manager.target() ?? return assert false
+    let id = client.simulators.StreamId { number: 2 }
+    let slot = ui.ExternalSlot.new(1) ?? return assert false
+    let frame = kit.video.Surface { width: 402, height: 874, image: ui.ImageId.external(slot) }
+    d.send_msg(.Screen(.Attach(move target, id)))
+    d.send_msg(.Screen(.Picture(id, frame)))
+    d.advance_ms(100)
+    d.click("iPhone 17 screen")
+    d.advance_ms(100)
+    let screen = d.scene.focused()
+    assert !screen.is_none()
+    d.click("Device Settings…")
+    d.advance_ms(300)
+    d.page.delivered.clear()
+    d.key(.Char('a'))
+    assert d.page.delivered.is_empty() && d.scene.focused() != screen
+    d.key(.Escape)
+    d.advance_ms(300)
+    assert !d.page.pane.popover.is_open() && d.scene.focused() == screen
+    d.page.delivered.clear()
+    d.key(.Char('a'))
+    assert !d.page.delivered.is_empty()
+}
+
 test "Only the focused running screen owns shortcuts and cancelling Save writes nothing" {
     let pane = State.new(client.workspaces.MachineId { text: "studio" }, client.simulators.Preferences {})
     let d = kit.testing.TestWindow.open(600.0, 500.0, PageUnderTest { pane })
