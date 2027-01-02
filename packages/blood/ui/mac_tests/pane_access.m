@@ -121,7 +121,9 @@ int main(int argc, char **argv) {
         one = start_pane(1u, "one", 0);
         two = start_pane(2u, "two", 200);
         CHECK(until(^bool { return groups().count == 2u && child(groups()[0], @"Send") && child(groups()[1], @"Send"); }));
-        CHECK(until(^bool { return title_of(one).length > 0u && title_of(two).length > 0u; }));
+        // A window is "Test" as soon as it opens. An app says more only after its caret.
+        bool (^ready)(uint64_t) = ^bool(uint64_t pane) { return title_of(pane).length > 0u && ![title_of(pane) isEqualToString:@"Test"]; };
+        CHECK(until(^bool { return ready(one) && ready(two); }));
 
         // Each app is an element with its name, its place and what it shows.
         id first = groups()[0], second = groups()[1], send = child(second, @"Send"), fruit = child(second, @"Fruit"), find = child(g_view, @"Find");
@@ -142,7 +144,8 @@ int main(int argc, char **argv) {
         CHECK(heard(fruit, NSAccessibilityFocusedUIElementChangedNotification));
 
         // Text of the field with the keyboard can be read and selected.
-        CHECK(NSEqualRanges([fruit accessibilitySelectedTextRange], NSMakeRange(4, 0)));
+        NSRange caret = [fruit accessibilitySelectedTextRange];
+        CHECK(NSEqualRanges(caret, NSMakeRange(4, 0)), "%s", NSStringFromRange(caret).UTF8String);
         [fruit setAccessibilitySelectedTextRange:NSMakeRange(1, 2)];
         SAYS(two, @"select 1 3");
 
