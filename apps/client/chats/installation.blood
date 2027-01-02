@@ -15,16 +15,16 @@ namespace client.chats
 /// What went wrong, in one line. An installer's last words come after "Exited with status 1", and the first of them
 /// that names an error says more than the lines around it.
 pub fn install_problem(name: str, reason: str) -> str {
-    let lines = [std.text.trim(line).to_owned() for line in reason.split("\n") if !std.text.trim(line).is_empty()]
+    let lines: Vec<str> = [std.text.trim(line).clone() for line in reason.split("\n") if !std.text.trim(line).is_empty()]
     if lines.is_empty() { return "Couldn’t install $name" }
     let at: u64 = 0
     if lines[0].starts_with("Exited with status") {
         at = lines.len() - 1
         for i in 1..lines.len() { if std.text.lower(lines[i]).contains("error") { at = i; break } }
     }
-    let cause = lines[at]
-    for start in ["Error: ", "error: "] { if cause.starts_with(start) { cause = cause[start.len..].to_owned(); break } }
-    "Couldn’t install $name: $cause"
+    let cause = lines[at].clone()
+    let start: u64 = if cause.starts_with("Error: ") || cause.starts_with("error: ") { 7 } else { 0 }
+    "Couldn’t install $name: ${cause[start..]}"
 }
 
 test "a failed install says in one line what went wrong" {
