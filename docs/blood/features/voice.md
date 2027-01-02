@@ -17,8 +17,6 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 - [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
 - [ ] (M) Keep hearing a call when changing audio devices on Windows.
 - [ ] (M) Let clicks beside the call panel reach the window behind it on Windows. Today its clear margin takes them. Captions in the floating panel stay off there until this works.
-- [ ] (M) Let clicks beside the call panel reach the window behind it on a Mac too. The clear strip around the panel takes them.
-- [ ] (S) Count the first click in the main window after the panel was touched on a Mac. Today it is lost.
 - [ ] (S) Look at the floating panel with a caption on a Mac in dark. In light on macOS 26 it looks right.
 
 ## Parity check
@@ -45,7 +43,7 @@ For the remaining checks a separate developer package replaced hardware I/O with
 
 - [x] Allow the [first microphone request](screens/voice-mac-prompt.png) and connect. In another bundle, deny it, open Settings from [the permission warning](screens/voice-mac-denied.png) and enable only that app. macOS required the app to quit. Choosing Later and retrying still showed the warning. After quitting and reopening, the call connected.
 - [x] Keep [the panel visible above another app in light and dark appearances](screens/voice-mac-panels.png). Click the bot name to bring its conversation back. The panel used to draw [a blank rectangle below the controls](screens/voice-mac-before.png) when there was no caption.
-- [x] Tab to [End call](screens/voice-mac-keyboard.png), Shift-Tab back to the microphone and press Return to unmute. The peer measured input peaks above 12,000 before mute, 1 during mute and above 12,000 after unmuting. Generated audio from the peer continued reaching the client while muted. Tabbing back to End call and pressing Return hung up.
+- [x] Before the panel left the keyboard to the main window, tab to [End call](screens/voice-mac-keyboard.png), Shift-Tab back to the microphone and press Return to unmute. The peer measured input peaks above 12,000 before mute, 1 during mute and above 12,000 after unmuting. Generated audio from the peer continued reaching the client while muted. Tabbing back to End call and pressing Return hung up.
 - [x] Drag the call to a temporary second display and remove that display. The panel returned to the original display with the timer running. Hang up and start a new call. It opened at the recovered position.
 
 ## Blood implementation and differences from Swift
@@ -70,7 +68,7 @@ The speaker monitor received decoded audio. With synthetic input connected to th
 
 The summary takes a click back to the original machine and bot. As in the Swift handle, a movement of up to three points still counts as a click. Dragging farther only moves the controls, even if the pointer returns to the start. Keyboard activation opens the bot directly. A call stays muted and keeps its start time through these moves.
 
-Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. On X11 and Wayland only the capsule and the caption take the pointer. On Mac and Windows the whole panel window still takes it, and on Windows the floating panel has no captions yet, see Left.
+Captions float above the controls in the same glass. They show the newest two lines, and go five seconds after the last word. The window keeps room for them during the whole call, so the controls don't move when somebody speaks. On the Mac, X11 and Wayland only the capsule and the caption take the pointer, and a press beside them goes to the window below. On the Mac a press on the panel leaves the keyboard with the window that has it, as in the Swift app, so Tab no longer reaches the panel there. On Windows the whole panel takes it, and has no captions yet, see Left.
 
 The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
 

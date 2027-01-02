@@ -55,6 +55,8 @@
 #define BENCH_MAX 512
 #define HOTKEYS_INIT_CAP 32u
 #define OWN_KEYS_MAX 16
+// A panel has at most so many parts, and each is x, y, width, height and the radius of its corners.
+enum { PANEL_PARTS_MAX = 4, PART_NUMBERS = 5 };
 // Max lead accepted from CADisplayLink.targetTimestamp ahead of mach_absolute_time (covers 24-120 Hz
 // displays with triple buffering while rejecting stale or bogus post-sleep/mock timestamps).
 #define UI_DISPLAY_LINK_MAX_LEAD_NS 100000000uLL
@@ -103,6 +105,9 @@ typedef struct MacShell {
     bool               no_key;
     bool               ignores_mouse;
     bool               activating;
+    bool               in_parts;
+    float              parts[PANEL_PARTS_MAX * PART_NUMBERS];
+    uint32_t           part_n;
     bool               tabbed;
     // Cmd chords that go to the app and not to the menu bar: a key in the low 24 bits, its modifiers above.
     uint32_t           own_keys[OWN_KEYS_MAX];
@@ -1023,6 +1028,7 @@ static void set_display_link_active(MacShell *s, bool active) {
 }
 
 #include "cover_mac.inc"
+#include "panel_parts_mac.inc"
 
 // A borderless panel takes key when allowsKey is YES (default), or stays non-key when NO
 // (UI_WINDOW_NO_KEY / OverlayHud); it never becomes the app's main window.
@@ -1532,6 +1538,7 @@ static bool is_title_press(NSEvent *e) {
         float bs = (float)s->window.backingScaleFactor;
         if (bs >= 1.0f) s->scale = bs;
     }
+    shape_panel(s);
     if (s->resizing_programmatic) {
         s->sync_next_present = true;
         s->shadow_dirty = true;
@@ -2816,6 +2823,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
     s->no_key = (kind & UI_WINDOW_NO_KEY) != 0 || s->is_overlay;
     s->ignores_mouse = (kind & UI_WINDOW_IGNORES_MOUSE) != 0;
     s->activating = (kind & UI_WINDOW_ACTIVATING) != 0 && !s->no_key;
+    s->in_parts = base_kind == UI_WINDOW_FLOATING_PANEL && (kind & UI_WINDOW_IN_PARTS) != 0;
     s->headless = headless;
     s->custom_headless = custom_headless;
     s->headless_daemon = headless_daemon;
@@ -2904,7 +2912,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             if (s->activating) mask &= ~NSWindowStyleMaskNonactivatingPanel;
             UiPanel *panel = [[UiPanel alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
             panel.floatingPanel = YES;
-            if ((kind & UI_WINDOW_IN_PARTS)) panel.hasShadow = NO;
+            if (s->in_parts) panel.hasShadow = NO;
             panel.allowsKey = !s->no_key;
             panel.level = NSFloatingWindowLevel;
             panel.hidesOnDeactivate = NO;
@@ -2961,7 +2969,8 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             win.backgroundColor = [NSColor windowBackgroundColor];
         }
         win.appearance = [NSAppearance appearanceNamed:start_light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
-        win.ignoresMouseEvents = s->ignores_mouse ? YES : NO;
+        // Even NO would make the window take the presses on its clear pixels (panel_parts_mac.inc).
+        if (s->ignores_mouse) win.ignoresMouseEvents = YES;
         win.delegate = del;
         [win center];
 
@@ -3855,9 +3864,6 @@ uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys, uint64_t n) 
     if (s->in_pane) (void)guest_say((PaneSays){ .kind = PANE_OWN_KEYS }, keys, (size_t)n * sizeof *keys);
     return 1uLL;
 }
-
-// Nothing uses them here yet, so the clear strip around a panel takes the presses for what is behind it.
-uint64_t blood_ui_set_panel_parts(uint64_t host, const float *parts, uint64_t n) { return 0; }
 
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
     return blood_ui_poll_impl(host, wait_ms, ev_buf, ev_cap, NULL, 0u);

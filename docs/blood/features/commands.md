@@ -50,4 +50,5 @@ Related Swift tests include [Catalog](../../../packages/swift/Autocomplete/Tests
 
 What the Mac app does here and the new client doesn't yet, or what was only tried with made-up data. The first lines matter most.
 
+- [ ] (S) Mute and end a call from the keyboard on the Mac, where the panel of the call doesn't take the keyboard. The Swift app has no way either.
 - [ ] (S) Listen to the window with Orca, along the path in [VOICEOVER.md](../../../apps/client/docs/VOICEOVER.md). Narrator has its own list in [WINDOWS.md](../../../packages/blood/docs/WINDOWS.md).

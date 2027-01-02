@@ -143,6 +143,13 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     }
 }
 
+@tag("live") @tag("screen") test "A press beside the parts of a panel goes to the window below, and none takes the keyboard" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes("panel_presses")?
+    }
+}
+
 @tag("live") @tag("screen") test "A window draws every step while it zooms and while its edge is dragged" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {

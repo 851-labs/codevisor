@@ -547,7 +547,7 @@ test "all 10 macOS host hooks, ShaderReloadStatus packing, atomic CATransaction 
             "panel.allowsKey = !s->no_key;", "panel.level = NSStatusWindowLevel;",
             "NSWindowCollectionBehaviorIgnoresCycle;", "panel.canHide = NO;",
             "panel.animationBehavior = NSWindowAnimationBehaviorNone;",
-            "win.ignoresMouseEvents = s->ignores_mouse ? YES : NO;",
+            "if (s->ignores_mouse) win.ignoresMouseEvents = YES;",
             "if (s->activating) mask &= ~NSWindowStyleMaskNonactivatingPanel;",
             "} else if (s->no_key) {", "if (visible && !s->no_key && s->metal_view && !s->window.attachedSheet)",
             "unregister_hotkey_shell(s, s->hotkeys[i].id);",
