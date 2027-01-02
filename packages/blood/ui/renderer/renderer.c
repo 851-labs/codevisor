@@ -123,6 +123,7 @@ struct UiRenderer {
     bool                   copies; // It shows a frame by copying it.
     UiExtent               extent;
     float                  width, height; // in points
+    bool                   is_clear; // The desktop can show through this frame.
     Texture                target;
     Tiles                  tiles;
     Texture                page;      // The last frame without its menus, for a computer without a GPU.
@@ -1143,6 +1144,7 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     const float a = (float)(frame->clear_rgba & 255u) / 255.0f, by = a / 255.0f;
     Frame f = { .r = r, .clear_ix = layers[1].quads.end };
     f.clear = (WGPUColor){ (float)(frame->clear_rgba >> 24) * by, (float)(frame->clear_rgba >> 16 & 255u) * by, (float)(frame->clear_rgba >> 8 & 255u) * by, a };
+    r->is_clear = a < 1.0f;
     find_glass(&f, layers[1].quads.end);
     if (!note_clips(&f, clip_n)) return 0;
     const uint32_t page_end = plan_frame(&f, layers);
