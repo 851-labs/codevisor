@@ -34,8 +34,14 @@ const smallRun = (sha, conclusion, started) => ({
   conclusion,
   started
 })
-const dailyAt = (now, last) =>
-  dueDaily({ settings, now, lastOf: () => last }).map(({ check }) => check)
+const nightly = (started, conclusion = "success") => ({
+  check: "large",
+  scope: "daily",
+  isOnMain: true,
+  conclusion,
+  started
+})
+const dailyAt = (now, runs) => dueDaily({ settings, now, runs }).map(({ check }) => check)
 const names = (input) =>
   nextRuns({ settings, active: [], isReleaseWaiting: false, ...input }).map(({ check }) => check)
 
@@ -96,11 +102,19 @@ test("documents and approved pictures start nothing", () => {
 
 test("a daily run is due once a night", () => {
   const night = Date.parse("2027-01-02T08:00:00Z")
-  const yesterday = night - 24 * 3_600_000
-  assert.deepEqual(dailyAt(night, yesterday), ["large", "mac"])
-  assert.deepEqual(dailyAt(night, undefined), ["large", "mac"])
-  assert.deepEqual(dailyAt(night, night - 3_600_000), [])
-  assert.deepEqual(dailyAt(night + 9 * 3_600_000, yesterday), [])
+  const hour = 3_600_000
+  assert.deepEqual(dailyAt(night, [nightly(night - 24 * hour)]), ["large", "mac"])
+  assert.deepEqual(dailyAt(night, []), ["large", "mac"])
+  assert.deepEqual(dailyAt(night, [nightly(night - hour / 2)]), ["mac"])
+  assert.deepEqual(dailyAt(night, [nightly(night - hour / 2, "cancelled")]), ["large", "mac"])
+  assert.deepEqual(dailyAt(night + 9 * hour, []), [])
+})
+
+test("the nightly checks go before what came in by merges", () => {
+  const night = Date.parse("2027-01-02T08:00:00Z")
+  const tonight = dueDaily({ settings, now: night, runs: [] })
+  const started = names({ due: [due("large", night - 3_600_000), ...tonight] })
+  assert.deepEqual(started, ["large", "mac"])
 })
 
 test("a run says what it covers in its title", () => {
@@ -120,15 +134,38 @@ const folder = join(import.meta.dirname, "../.github/workflows")
 const usesMac = (text) => /\b(macos|xcode)-\d/.test(text.replaceAll(/^\s*key:.*$/gm, ""))
 const textOf = (name) => readFileSync(join(folder, `${name}.yml`), "utf8")
 
+const gate =
+  "(github.ref == 'refs/heads/main' || (inputs.scope == 'branch' && github.actor == 'github-actions[bot]'))"
+const jobsIn = (text) => text.split("\njobs:\n")[1].split(/\n(?= {2}[\w-]+:\n)/)
+
 test("only the queue starts the checks it knows, and it hears when one ends", () => {
   const starter = textOf("start-blood-checks")
-  for (const check of Object.keys(queue.checks)) {
+  for (const [check, { paths }] of Object.entries(queue.checks)) {
     const text = textOf(check)
     const title = /^name: (.*)$/m.exec(text)[1]
     assert.doesNotMatch(text, /^ {2}(push|pull_request|schedule):/m, check)
-    assert.match(text, /options: \[all, merges, daily\]/, check)
-    assert.ok(text.includes(`run-name: ${title} (\${{ inputs.scope }})`), check)
+    if (paths.length > 0) assert.match(text, /options: \[all, merges, daily(?:, branch)?\]/, check)
+    const runName = /^run-name: "?(.*?)"?$/m.exec(text)[1]
+    assert.ok(runName.startsWith(title) && runName.endsWith(" (${{ inputs.scope }})"), check)
     assert.ok(starter.includes(`- ${title}\n`), check)
+  }
+})
+
+test("a run that somebody starts on a branch uses no machine, and the queue's does", () => {
+  for (const [check, { onlyMain, paths }] of Object.entries(queue.checks)) {
+    if (onlyMain) continue
+    for (const block of jobsIn(textOf(check))) {
+      const condition = /^ {4}if: (.*)$/m.exec(block.split("\n    steps:")[0])?.[1] ?? ""
+      const isOnlyForMain =
+        condition.includes("github.ref == 'refs/heads/main'") && !condition.includes(gate)
+      const isOnlyForQueue = condition.includes(
+        "inputs.scope == 'branch' && github.actor == 'github-actions[bot]'"
+      )
+      assert.ok(
+        isOnlyForMain || (paths.length > 0 ? condition.includes(gate) : isOnlyForQueue),
+        `${check}: ${block.slice(0, 30)}`
+      )
+    }
   }
 })
 

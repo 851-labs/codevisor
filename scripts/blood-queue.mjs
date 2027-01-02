@@ -1,11 +1,21 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import {
+  expectedUse,
+  nameOf,
+  narrowed,
+  nextBranchRuns,
+  replacedBy,
+  wishesIn
+} from "./blood-queue-branches.mjs"
+
 const root = join(import.meta.dirname, "..")
 const HOUR_MS = 3_600_000
-const DAILY_EVERY_MS = 22 * HOUR_MS
+const DAY_MS = 24 * HOUR_MS
+const REMEMBERED_MS = 12 * HOUR_MS
 const DAILY_HOURS = { from: 7, until: 14 }
 const RUNS_PER_PAGE = 100
 const SETTLED_AFTER_MS = 10 * 60_000
@@ -13,9 +23,8 @@ const SETTLED_AFTER_MS = 10 * 60_000
 export const queue = JSON.parse(readFileSync(join(import.meta.dirname, "blood-queue.json"), "utf8"))
 
 export function useOf({ settings, run, jobs, now }) {
+  if (!isSettled(run, now)) return expectedUse(settings, run)
   const open = jobs.filter(({ status }) => status !== "completed")
-  const isSettled = now - run.started > SETTLED_AFTER_MS
-  if (!isSettled) return settings.checks[run.check]
   return {
     jobs: open.length,
     macs: open.filter(({ labels }) => labels.some((label) => /^(?:macos|xcode)-/.test(label)))
@@ -23,12 +32,14 @@ export function useOf({ settings, run, jobs, now }) {
   }
 }
 
-export function nextRuns({ settings, active, isReleaseWaiting, due }) {
-  if (isReleaseWaiting) return []
-  const wanted = { jobs: settings.jobs, macs: settings.macs }
-  for (const { check, use = settings.checks[check] } of active) {
-    wanted.jobs -= use.jobs
-    wanted.macs -= use.macs
+const isSettled = (run, now) => now - run.started > SETTLED_AFTER_MS
+
+export function roomLeft({ settings, active, due }) {
+  const left = { jobs: settings.jobs, macs: settings.macs }
+  for (const run of active) {
+    const use = run.use ?? settings.checks[run.check]
+    left.jobs -= use.jobs
+    left.macs -= use.macs
   }
   const starts = []
   const ahead = due
@@ -36,16 +47,22 @@ export function nextRuns({ settings, active, isReleaseWaiting, due }) {
     .toSorted((one, other) => one.since - other.since)
   for (const run of ahead) {
     const { jobs, macs } = settings.checks[run.check]
-    if (jobs > wanted.jobs) break
-    if (macs > wanted.macs) {
-      wanted.macs = 0
+    if (jobs > left.jobs) return { starts, left: { jobs: 0, macs: 0 } }
+    if (macs > left.macs) {
+      left.macs = 0
       continue
     }
-    wanted.jobs -= jobs
-    wanted.macs -= macs
+    left.jobs -= jobs
+    left.macs -= macs
     starts.push(run)
   }
-  return starts
+  return { starts, left }
+}
+
+export function nextRuns({ isReleaseWaiting, wishes = [], ...input }) {
+  if (isReleaseWaiting) return []
+  const { starts, left } = roomLeft(input)
+  return [...starts, ...nextBranchRuns({ ...input, wishes, left })]
 }
 
 const isSame = (one, other) =>
@@ -58,7 +75,10 @@ export function pathsOf(settings, check) {
 }
 
 export function dueAfterMerges({ settings, runs, changedSince }) {
-  return Object.keys(settings.checks).flatMap((check) => {
+  const checks = Object.keys(settings.checks).filter(
+    (check) => settings.checks[check].paths.length > 0
+  )
+  return checks.flatMap((check) => {
     const last = runs.find(
       (run) => run.check === check && run.scope === "merges" && run.conclusion !== "cancelled"
     )
@@ -67,22 +87,36 @@ export function dueAfterMerges({ settings, runs, changedSince }) {
   })
 }
 
-export function dueDaily({ settings, now, lastOf }) {
-  const hour = new Date(now).getUTCHours()
+export function dueDaily({ settings, now, runs }) {
+  const date = new Date(now)
+  const hour = date.getUTCHours()
   if (hour < DAILY_HOURS.from || hour >= DAILY_HOURS.until) return []
+  const tonight = date.setUTCHours(DAILY_HOURS.from, 0, 0, 0)
+  const wasStarted = (check) =>
+    runs.some(
+      (run) =>
+        run.isOnMain &&
+        run.check === check &&
+        run.scope === "daily" &&
+        run.conclusion !== "cancelled" &&
+        run.started >= tonight
+    )
   return Object.keys(settings.checks)
-    .filter((check) => settings.checks[check].daily)
-    .map((check) => ({ check, scope: "daily", since: lastOf(check) ?? 0 }))
-    .filter(({ since }) => now - since > DAILY_EVERY_MS)
+    .filter((check) => settings.checks[check].daily && !wasStarted(check))
+    .map((check) => ({ check, scope: "daily", since: tonight - DAY_MS }))
 }
 
 export function runFrom(run) {
+  const title = /^[^:]*(?:: (.+))? \((\w+)\)$/.exec(run.display_title)
   return {
     id: run.id,
     check: run.path.replace(/^.*\/|\.yml.*$/g, ""),
-    scope: /\((\w+)\)$/.exec(run.display_title)?.[1],
+    scope: title?.[2],
+    ...narrowed(title?.[1]),
     sha: run.head_sha,
+    branch: run.head_branch,
     isOnMain: run.head_branch === "main",
+    isFromQueue: run.actor?.login === "github-actions[bot]",
     conclusion: run.conclusion,
     started: Date.parse(run.created_at)
   }
@@ -105,16 +139,39 @@ function activeRuns() {
   return ["queued", "in_progress"].flatMap((status) => runsWith(`status=${status}`))
 }
 
+function recentRuns(now) {
+  const since = new Date(now - REMEMBERED_MS).toISOString()
+  const query = `event=workflow_dispatch&created=${encodeURIComponent(`>=${since}`)}`
+  const found = []
+  for (let page = 1; page <= 10; page++) {
+    const runs = runsWith(`${query}&page=${page}`)
+    found.push(...runs)
+    if (runs.length < RUNS_PER_PAGE) break
+  }
+  return found
+}
+
+function withLastMerges(recent) {
+  const isKnown = (check) =>
+    recent.some((run) => run.isOnMain && run.check === check && run.scope === "merges")
+  if (Object.keys(queue.checks).every(isKnown)) return recent
+  return [...recent, ...runsWith("branch=main&event=workflow_dispatch")]
+}
+
+function branchesOnGitHub() {
+  const words = ["ls-remote", "--heads", "origin"]
+  const heads = execFileSync("git", words, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024
+  })
+  return new Set(heads.split("\n").map((line) => line.replace(/^.*refs\/heads\//, "")))
+}
+
 const jobsOf = (run) => ask(`runs/${run.id}/jobs?per_page=${RUNS_PER_PAGE}`).jobs
 
 function waitsForGitHub(run) {
   return jobsOf(run).some((job) => job.status === "queued" && !job.labels.includes("self-hosted"))
-}
-
-function lastDaily(check) {
-  return ask(`workflows/${check}.yml/runs?branch=main&per_page=${RUNS_PER_PAGE}`)
-    .workflow_runs.map(runFrom)
-    .find((run) => run.scope === "daily" && run.conclusion !== "cancelled")?.started
 }
 
 function hasChanges(sha, paths) {
@@ -126,12 +183,25 @@ function hasChanges(sha, paths) {
   }
 }
 
-function start({ check, scope }) {
-  execFileSync("gh", ["workflow", "run", `${check}.yml`, "--ref", "main", "-f", `scope=${scope}`], {
-    stdio: "inherit"
-  })
-  console.log(`Started ${check} (${scope})`)
+function start(run) {
+  const { check, branch = "main" } = run
+  const fields = Object.entries({
+    scope: run.scope,
+    ...(run.system ? { system: run.system } : {}),
+    ...(run.tests ? { tests: run.tests } : {})
+  }).flatMap(([name, value]) => ["-f", `${name}=${value}`])
+  const words = ["workflow", "run", `${check}.yml`, "--ref", branch, ...fields]
+  const { status } = spawnSync("gh", words, { stdio: "inherit" })
+  console.log(`${status === 0 ? "Started" : "COULDN'T START"} ${nameOf(run)}`)
+  return status === 0
 }
+
+function end(run) {
+  spawnSync("gh", ["run", "cancel", String(run.id)], { stdio: "inherit" })
+  console.log(`Ended ${nameOf(run)}, as its branch asked anew`)
+}
+
+const list = (runs) => runs.map(nameOf).join(", ")
 
 function main() {
   const isDryRun = process.argv.includes("--dry-run")
@@ -139,22 +209,34 @@ function main() {
   const now = Date.now()
   const active = everything
     .filter((run) => run.check in queue.checks)
-    .map((run) => ({ ...run, use: useOf({ settings: queue, run, jobs: jobsOf(run), now }) }))
+    .map((run) => {
+      const jobs = isSettled(run, now) ? jobsOf(run) : []
+      return { ...run, use: useOf({ settings: queue, run, jobs, now }) }
+    })
   const releases = everything.filter((run) => queue.first.includes(run.check))
   const isReleaseWaiting = releases.some(waitsForGitHub)
   if (isReleaseWaiting) console.log("Build or a release waits for a machine, so nothing starts.")
-  const runs = runsWith("branch=main&event=workflow_dispatch")
+  const recent = recentRuns(now)
+  const merges = withLastMerges(recent).filter(({ isOnMain }) => isOnMain)
   const due = [
-    ...dueAfterMerges({ settings: queue, runs, changedSince: hasChanges }),
-    ...dueDaily({ settings: queue, now, lastOf: lastDaily })
+    ...dueAfterMerges({ settings: queue, runs: merges, changedSince: hasChanges }),
+    ...dueDaily({ settings: queue, now, runs: recent })
   ]
-  const used = active.map(({ check, scope, use }) => `${check} (${scope}): ${use.jobs}`)
-  console.log(`Active, with the machines they use: ${used.join(", ")}`)
-  console.log(`Due: ${due.map(({ check, scope }) => `${check} (${scope})`).join(", ")}`)
-  for (const run of nextRuns({ settings: queue, active, isReleaseWaiting, due })) {
-    if (isDryRun) console.log(`Would start ${run.check} (${run.scope})`)
-    else start(run)
+  const asked = wishesIn({ settings: queue, runs: recent })
+  const branches = asked.length === 0 ? new Set() : branchesOnGitHub()
+  const wishes = asked.filter(({ branch }) => branches.has(branch))
+  console.log(`Active: ${active.map((run) => `${nameOf(run)}: ${run.use.jobs}`).join(", ")}`)
+  console.log(`Due on main: ${list(due)}`)
+  console.log(`Asked for by branches: ${list(wishes)}`)
+  const outdated = replacedBy({ settings: queue, active, wishes })
+  for (const run of outdated) {
+    if (isDryRun) console.log(`Would end ${nameOf(run)}`)
+    else end(run)
   }
+  const starts = nextRuns({ settings: queue, active, isReleaseWaiting, due, wishes })
+  if (isDryRun) for (const run of starts) console.log(`Would start ${nameOf(run)}`)
+  else if (starts.filter((run) => !start(run)).some(({ branch }) => branch === undefined))
+    process.exitCode = 1
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()

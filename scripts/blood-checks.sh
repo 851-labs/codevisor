@@ -21,11 +21,11 @@ merges_since_pass() {
     base="$(git merge-base origin/main HEAD)"
     since="$base"
   elif [[ "${SCOPE:-}" == merges ]]; then
-    base="$(last_pass "$workflow" ".")"
+    base="$(last_pass "$workflow" "^[^:]*$")"
     since="$base"
   else
     since="$(last_pass "$workflow" "[(]daily[)]$")"
-    since="${since:-$(last_pass "$workflow" ".")}"
+    since="${since:-$(last_pass "$workflow" "^[^:]*$")}"
   fi
   if [[ -z "$base" ]] || ! git merge-base --is-ancestor "$base" HEAD; then
     base=""
