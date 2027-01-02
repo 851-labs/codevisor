@@ -276,3 +276,44 @@ describe("an archived sandbox that its provider won't delete", () => {
     expect((await world.deps.records.existing(id)).backupError).toBeUndefined()
   })
 })
+
+const withBackup = async (world: FakeSandboxWorld) => {
+  world.workspaces = [{ id: "ws-1", isArchived: false }]
+  await round(world)
+  const before = saves(world)
+  world.workspaces = []
+  return before
+}
+
+describe("a sandbox whose chats the person has deleted too", () => {
+  it("is deleted without saving anything, with the backup of before", async () => {
+    const { world, id, allow } = await refusingWorld()
+    const before = await withBackup(world)
+    allow()
+
+    await world.manager.destroy(id, { discardsChats: true })
+    await world.settled()
+
+    expect(saves(world)).toBe(before)
+    expect(world.provider.machines.size).toBe(0)
+    expect(await world.deps.records.get(id)).toBeUndefined()
+    expect(await world.deps.services.store.archive(world.deps.userId, id)).toBeUndefined()
+  })
+
+  it("says that it is still there when the provider refuses, and goes at the next try", async () => {
+    const { world, id, allow } = await refusingWorld()
+    const before = await withBackup(world)
+
+    await world.manager.destroy(id, { discardsChats: true })
+    await world.settled()
+    const kept = await world.deps.records.existing(id)
+    expect(kept.state).toBe("ready")
+    expect(kept.backupError).toMatch(/can still cost money/)
+
+    allow()
+    await world.manager.destroy(id)
+    await world.settled()
+    expect(saves(world)).toBe(before)
+    expect(await world.deps.records.get(id)).toBeUndefined()
+  })
+})

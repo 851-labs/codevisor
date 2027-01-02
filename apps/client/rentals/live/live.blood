@@ -6,7 +6,7 @@ impl client.calls.Question<client.rentals.Event> for Question {
         match q.task {
             .List => api.get_sandboxes()
             .Wake(box) => api.post_sandbox_wake(box)
-            .Remove(box) => api.delete_sandbox(box)
+            .Remove(box) => api.delete_sandbox(box, api.DeleteSandboxQuery {})
             .Log(box) => api.get_sandbox_log(box, api.GetSandboxLogQuery {})
         }
     }

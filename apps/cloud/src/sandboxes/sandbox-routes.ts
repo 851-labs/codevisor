@@ -174,7 +174,8 @@ sandboxRoutes.delete("/api/sandboxes/:id", (c) =>
   settledSandboxRequest(c, async () => {
     const { caller, services, context } = await openSandboxRequest(c)
     await requireConsent(services, caller.userId)
-    return c.json(await context.manager.destroy(c.req.param("id")), 202)
+    const discardsChats = c.req.query("discardChats") === "true"
+    return c.json(await context.manager.destroy(c.req.param("id"), { discardsChats }), 202)
   })
 )
 

@@ -60,7 +60,7 @@ export interface SandboxManager {
     deviceId: string,
     workspaceId: string
   ) => Promise<void>
-  readonly destroy: (id: string) => Promise<Sandbox>
+  readonly destroy: (id: string, options?: { readonly discardsChats?: boolean }) => Promise<Sandbox>
   readonly resumeDestroy: (id: string) => Promise<void>
   readonly retry: (id: string) => Promise<Sandbox>
   readonly wait: (id: string, timeoutMs: number) => Promise<WaitForSandboxResponse>
@@ -327,7 +327,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       await checkRunnerArchive(deps, sandbox, deviceId, workspaceId)
       await exclusively(id, () => destroySandbox(deps, sandbox))
     },
-    destroy: async (id) => {
+    destroy: async (id, { discardsChats = false } = {}) => {
       let sandbox = await standing(id)
       if (sandbox.provisionId && sandbox.state !== "failed") {
         if (await deps.services.store.cancelProvision(deps.userId, id, sandbox.provisionId))
@@ -344,7 +344,9 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         return { ...sandbox, state: "destroying" }
       }
       await confirmUnseen(deps, sandbox)
-      await exclusively(id, () => removeSandbox(deps, sandbox))
+      const leaving = discardsChats ? { ...sandbox, discardsChats: true as const } : sandbox
+      if (discardsChats) await deps.records.put(leaving)
+      await exclusively(id, () => removeSandbox(deps, leaving))
       return { ...sandbox, state: "destroying" }
     },
     resumeDestroy: async (id) => {
