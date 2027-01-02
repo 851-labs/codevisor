@@ -124,7 +124,7 @@ priv fn State.section(
     heading.can_move = id.starts_with("section:")
     if !heading.can_move { heading.drop_policy = .None }
     if id != "archive" { children.sort_by({ a, b => s.position(a.id).cmp(s.position(b.id)) }) }
-    let closed = s.folded.contains(id)
+    let closed = s.closed(id)
     heading.is_expanded = .Some(!closed)
     rows.push(move heading)
     if !closed { rows.append_move(move children) }
@@ -164,13 +164,36 @@ priv fn sleeps(x: client.workspaces.BotSession) -> bool {
     !x.agents.any({ agent => agent.attention is .Working | .Question | .Approval })
 }
 
+/// Swift stores UUID.uuidString. The section entries can arrive in either case, even after the folds.
+priv fn fold_key(id: str) -> str {
+    if id.starts_with("section:") { return "section:${std.text.upper(id[8..])}" }
+    id.clone()
+}
+fn State.closed(s: State, id: str) -> bool { s.folded.contains(fold_key(id)) }
+fn State.fold(mut s: State, id: str, closed: bool) {
+    let key = fold_key(id)
+    if s.folded.contains(key) == closed { return }
+    s.fold_revision += 1
+    if closed { s.folded.push(move key) } else { s.folded.retain { one => one != key } }
+}
+pub fn State.archive_open(s: State) -> bool { !s.folded.contains("archive") }
+pub fn State.closed_sections(s: State) -> Vec<str> {
+    [id[8..].clone() for id in s.folded if id.starts_with("section:")]
+}
+pub fn State.restore_folds(mut s: State, ids: Vec<str>, archive: bool, known: client.workspaces.Snapshot) {
+    s.folded.clear()
+    for id in ids { s.folded.push("section:${std.text.upper(id)}") }
+    if !archive { s.folded.push("archive") }
+    s.rebuild(known, 0)
+}
+
 fn State.changed(mut s: State) {
     if s.cache is .Clean { s.cache = .Selection }
 }
 pub fn State.remember(mut s: State) needs { client.workspaces.MachineService } {
     if s.cache is .Clean { return }
     let layout = client.workspaces.BotLayout {
-        folded: s.folded.clone(), selected: s.selected.clone(), sections: s.groups.entries.clone()
+        selected: s.selected.clone(), sections: s.groups.entries.clone()
     }
     let records: Option<Vec<client.workspaces.BotDirectory>> = if s.cache is .Records {
         .Some([client.workspaces.BotDirectory {
@@ -182,7 +205,7 @@ pub fn State.remember(mut s: State) needs { client.workspaces.MachineService } {
 }
 pub fn State.restore(mut s: State, move lists: client.workspaces.BotLists, known: client.workspaces.Snapshot) {
     s.groups.read(move lists.layout.sections)
-    s.folded = move lists.layout.folded
+    // Section UUIDs and the archive belong to the profile. A late cache read must preserve them.
     s.selected = move lists.layout.selected
     for d in move lists.directories {
         let machine = client.workspaces.MachineId { text: move d.machine }

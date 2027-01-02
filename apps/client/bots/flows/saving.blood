@@ -128,7 +128,7 @@ priv fn State.saved(mut s: State, f: Form, move b: api.Bot) {
     let .Some(i) = s.directories.find_index({ d => d.machine == f.machine }) else { return }
     s.cache = .Records
     if f.action is .New | .Fork {
-        if s.groups.parent(b.id) is .Some(group) { s.folded.retain { one => one != group } }
+        if s.groups.parent(b.id) is .Some(group) { s.fold(group, false) }
     }
     s.selected = .Some(bot_key(f.machine, b))
     match s.directories[i].records.find_index({ old => old.id == b.id }) {

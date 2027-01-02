@@ -5,11 +5,16 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let loading = s.launch.gate is .Setup(p, _) && p.models is .Running(_)
     let local = !(m is .Learned(.Preference(_)))
     let side = s.side
+    let folds = s.bots.fold_revision
     let pending = s.history.restore is .Waiting(_, _)
     let before = s.shown.clone()
     let models = m.model_action()
     s.handle(move m, mut cmds)
     s.model_action(models, cmds.now())
+    if local && folds != s.bots.fold_revision {
+        s.chosen.preferences.choose(.SidebarBotSections, .Text(std.json.encode(s.bots.closed_sections())))
+        s.chosen.preferences.choose(.SidebarBotArchive, .On(s.bots.archive_open()))
+    }
     if local && side != s.side {
         s.chosen.preferences.choose(.SidebarMode, .Text(if s.side is .Bots { "chat" } else { "code" }))
     }

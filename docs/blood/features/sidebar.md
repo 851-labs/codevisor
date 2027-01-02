@@ -3,7 +3,6 @@
 ## Left
 
 - [ ] (S) Tell which side chat or terminal agent is working, needs an answer, failed or has unread messages. Checked on a side chat against a scratch server. Terminal agents still need a live check. waits for Swift pictures of tab states
-- [ ] (S) Keep my folded bot sections and open bot archive when I restart or switch from Swift.
 - [ ] (M) See the split symbol on a side tab as soon as I reopen the app, before opening that workspace. waits for client-layout
 - [ ] (S) See the list group itself by machine when I connect a second computer and keep my own grouping choice after I restart. waits for a test account with two machines
 - [ ] (S) Start a chat from a shared project on my preferred computer, then on another copy when that computer is offline. Only sample projects cover this switch.
@@ -34,7 +33,7 @@
 
 ## Relaunch and service
 
-Client preferences in `client.sqlite` retain `sidebar.mode` (legacy `chat` means Bots), `sidebar.lastSelections`, `sidebar.collapsed`, `sidebar.collapsedGroups` and expansion flags. Sync `sidebar.grouping`, `sidebar.pinnedWorkspaces`, `sidebar.machineOrder`, `sidebar.projectOrder` and row details. `machines.lastKnownAccountMachineCount` stays on this computer, so that the list is grouped before the account answers. Per-property keys override the legacy list. Handle honors the former worktree preference. Sync `workspace-sections` entries by `section:` and `member:`. Back stack, drag and archive page depth are transient.
+Client preferences in `client.sqlite` retain `sidebar.mode` (legacy `chat` means Bots), `sidebar.lastSelections`, `sidebar.collapsed`, `sidebar.collapsedGroups` and expansion flags. Bots uses local `sidebar.collapsedBotSections` (uppercase UUIDs without the `section:` prefix) and `sidebar.botArchivedExpanded` (closed by default). Sync `sidebar.grouping`, `sidebar.pinnedWorkspaces`, `sidebar.machineOrder`, `sidebar.projectOrder` and row details. `machines.lastKnownAccountMachineCount` stays on this computer, so that the list is grouped before the account answers. Per-property keys override the legacy list. Handle honors the former worktree preference. Sync `workspace-sections` entries by `section:` and `member:`. Back stack, drag and archive page depth are transient.
 
 The profile worker reads the local rows at launch and writes changes off the window thread. A narrow window temporarily hides a column without changing the saved collapse preference. A saved session can reopen through its parent workspace. A late reply for another machine cannot clear a pending selection. Changing the Code selection preserves the existing Bots record.
 
