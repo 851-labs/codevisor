@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+
+import { clearAway } from "./clear-away.mjs"
 
 const ARCHITECTURES = { "darwin-x64": "x86_64", "darwin-arm64": "arm64" }
 const PATIENCE_MS = 90_000
@@ -82,7 +84,7 @@ async function main(archive, target) {
     assert.equal(health.version, readFileSync(join(root, "VERSION"), "utf8").trim())
     console.log(`The ${target} server ${health.version} starts, and every program in it fits`)
   } finally {
-    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
+    clearAway(folder)
   }
 }
 
