@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { exitWithoutWaitingForTerminalThreads } from "./exiting.js"
 import { parentTransport } from "./process-transport.js"
 import { runRunnerProcess } from "./runner-process.js"
 
@@ -8,4 +9,4 @@ if (dataDir === undefined) throw new Error("The runner needs --data-dir")
 
 process.title = "codevisor-runner"
 await runRunnerProcess(parentTransport(), dataDir)
-process.exit(0)
+exitWithoutWaitingForTerminalThreads(0)
