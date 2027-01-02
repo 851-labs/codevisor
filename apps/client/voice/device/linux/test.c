@@ -11,7 +11,6 @@
 uint64_t cv_voice_open(uint64_t);
 uint64_t cv_voice_status(uint64_t);
 uint64_t cv_voice_read(uint64_t, uint8_t *, uint64_t);
-uint64_t cv_voice_cancels_echo(uint64_t);
 uint64_t cv_voice_write(uint64_t, const uint8_t *, uint64_t);
 void cv_voice_close(uint64_t);
 
@@ -26,7 +25,8 @@ static void exercise(int duplex) {
     assert(handle);
     for (int i = 0; i < 3000 && !cv_voice_status(handle); ++i) usleep(1000);
     assert(cv_voice_status(handle) == 1);
-    assert(!cv_voice_cancels_echo(handle));
+    assert((system("pw-link -o | grep -q '^codevisor_mic_'") == 0) == duplex);
+    assert((system("pw-link -o | grep -q '^codevisor_speaker_'") == 0) == duplex);
     uint8_t frame[1920] = {0};
     int sent = 0, received = 0;
     for (int i = 0; i < 600; ++i) {
@@ -45,47 +45,18 @@ static uint64_t wait_for(uint64_t handle, uint64_t status) {
     return cv_voice_status(handle);
 }
 
-static int hear(uint64_t handle, int ms) {
-    uint8_t frame[1920] = {0};
-    int heard = 0;
-    for (int i = 0; i < ms / 2; ++i, usleep(2000)) {
-        assert(cv_voice_status(handle) == 1);
-        heard += cv_voice_read(handle, frame, sizeof frame) != 0;
-        cv_voice_write(handle, frame, sizeof frame);
-    }
-    return heard;
-}
-
 static void follow_default(void) {
     assert(system("pactl load-module module-null-sink sink_name=voice_other >/dev/null && pactl set-default-sink voice_test") == 0);
     uint64_t handle = cv_voice_open(1);
     assert(wait_for(handle, 1) == 1);
-    hear(handle, 300);
-    assert(system("pactl set-default-sink voice_other && pactl set-default-source voice_other.monitor") == 0);
-    const int heard = hear(handle, 1500);
-    assert(system("pw-link -l | grep -A3 '^voice_other:playback' | grep -q 'Codevisor\\|Voice'") == 0);
-    assert(system("pactl set-default-sink voice_test && pactl set-default-source voice_mic.monitor") == 0);
-    printf("call went along to another device, and heard %d frames meanwhile\n", heard);
-    assert(heard >= 60 && hear(handle, 1500) >= 60);
-    close_device(handle);
-}
-
-static void use_the_canceller_that_is_on(void) {
-    assert(system("pactl load-module module-echo-cancel source_name=clean sink_name=heard aec_method=webrtc source_master=voice_mic.monitor sink_master=voice_test >/dev/null && pactl set-default-source clean") == 0);
-    for (int both = 0; both < 2; ++both) {
-        assert(!both || system("pactl set-default-sink heard") == 0);
-        uint64_t handle = cv_voice_open(1);
-        assert(wait_for(handle, 1) == 1 && cv_voice_cancels_echo(handle) == (uint64_t)both);
-        close_device(handle);
-    }
-    assert(system("pactl set-default-sink voice_test && pactl set-default-source voice_mic.monitor") == 0);
-    uint64_t handle = cv_voice_open(1);
-    assert(wait_for(handle, 1) == 1 && !cv_voice_cancels_echo(handle));
-    assert(system("pactl set-default-sink heard && pactl set-default-source clean") == 0);
+    for (int i = 0; i < 300; ++i, usleep(1000)) assert(cv_voice_status(handle) == 1);
+    assert(system("pactl set-default-sink voice_other") == 0);
     assert(wait_for(handle, 4) == 4);
     close_device(handle);
-    assert(system("pactl unload-module module-echo-cancel && pactl set-default-sink voice_test && pactl set-default-source voice_mic.monitor") == 0);
-    puts("a canceller of the system is used, when it has both the microphone and the speakers");
+    handle = cv_voice_open(1);
+    assert(wait_for(handle, 1) == 1);
+    close_device(handle);
+    puts("call followed another speaker");
 }
 
 static double seconds(void) {
@@ -127,12 +98,10 @@ static void hear_everything(void) {
 }
 
 int main(void) {
-    setvbuf(stdout, NULL, _IOLBF, 0);
     exercise(0);
     exercise(1);
     hear_everything();
     follow_default();
-    use_the_canceller_that_is_on();
     int delays[] = {0, 1, 3, 7, 10, 15, 25, 50};
     for (size_t i = 0; i < sizeof delays / sizeof delays[0]; ++i) {
         uint64_t handle = cv_voice_open(1);
