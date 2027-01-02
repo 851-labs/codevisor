@@ -81,11 +81,12 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
 struct Sleeper { box: str, queued: Vec<client.chats.Prompt> = [] }
 fn ChatDesk.deliver(mut d: ChatDesk, chat: client.workspaces.ChatId, move p: client.chats.Prompt) {
     let turn = "answer-${p.id}"
+    let reply: Reply = if p.text == "Show the board" { .Board } else { .Advice }
     let rest = d.queue_of(chat)
     rest.retain { w => w.prompt.id != p.id }
     d.tell(chat, .Item(.Prompt(move p)))
     d.tell_queue(chat, move rest)
-    d.answers.push(Answer { chat: chat.clone(), turn })
+    d.answers.push(Answer { chat: chat.clone(), turn, reply })
 }
 struct ChatDesk {
     asleep: Vec<Sleeper> = []
@@ -114,11 +115,6 @@ priv fn ChatDesk.deliver_next(mut d: ChatDesk, chat: client.workspaces.ChatId) {
     let next = all.find({ w => w.stage is .Accepted }) ?? all.find({ w => w.stage is .Queued }) ?? return
     d.deliver(chat, next.prompt.clone())
 }
-/// An answer on its way, and how much of it was said.
-priv struct Answer { chat: client.workspaces.ChatId, turn: str, said: u64 = 0, is_stopped: bool = false }
-/// About what a quick agent writes between two frames.
-priv const BYTES_A_TURN: u64 = 4
-
 priv fn ChatDesk.tell(mut d: ChatDesk, chat: client.workspaces.ChatId, move change: client.chats.Change) {
     if (try d.history.get(chat.text)) is .Ok(copy) {
         let saved = copy.clone()
@@ -133,27 +129,16 @@ priv fn ChatDesk.take_events(mut d: ChatDesk) -> Vec<client.chats.ChatEvent> {
     let answers = std.mem.take(mut d.answers)
     for a in move answers {
         d.tell(a.chat, .Item(.Turn(a.words())))
-        if a.said < ANSWER.len() && !a.is_stopped {
-            a.said = std.num.min(ANSWER.len(), a.said + BYTES_A_TURN)
+        let text = a.reply.text()
+        if a.said < text.len() && !a.is_stopped {
+            a.said = std.num.min(text.len(), a.said + BYTES_A_TURN)
             // A letter of several bytes comes whole.
-            while a.said < ANSWER.len() && ANSWER.byte(a.said) & 0xc0 == 0x80 { a.said += 1 }
+            while a.said < text.len() && text.byte(a.said) & 0xc0 == 0x80 { a.said += 1 }
             d.answers.push(move a)
         } else { d.deliver_next(a.chat) }
     }
     std.mem.take(mut d.events)
 }
-priv fn Answer.words(a: Answer) -> client.chats.Turn {
-    let text = ANSWER[..a.said].clone()
-    client.chats.Turn {
-        id: a.turn.clone()
-        parts: if text.is_empty() { [] } else { [.Said(client.chats.Message { id: "text", text: move text })] }
-        progress: if a.is_stopped { .Stopped }
-            else if a.said == 0 { .Running(.Thinking) }
-            else if a.said < ANSWER.len() { .Running(.Writing) }
-            else { .Ended { seconds: 4 } }
-    }
-}
-
 fn prompt(id: str, text: str) -> client.chats.Item {
     .Prompt(client.chats.Prompt { id: id.clone(), text: text.clone() })
 }
@@ -314,16 +299,6 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     }
     move chat
 }
-
-priv const ANSWER: str = """
-Good idea. I looked at what is there, and this is the shortest way:
-
-1. **Keep the choice** beside the other settings, so that it is there after a restart.
-2. **Show it** where people already look, in the menu of the emoji.
-3. **Test it** with a name that has a tone and one that has none.
-
-Nothing else has to change. The tests pass, and it is in one commit.
-"""
 
 pub layer Bodies: client.chats.Bodies {
     let desk: std.sync.Mutex<BodyDesk> = std.sync.Mutex.new(BodyDesk {})
