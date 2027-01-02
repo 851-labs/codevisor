@@ -106,7 +106,7 @@ Write down the version of macOS, the input method and the first step that goes w
 
 - [ ] (S) Go through the steps below with a real keyboard on a Mac.
 - [ ] (S) Check attachments, a remote chat and a side chat after updating the signed Mac app. Text in a chat and in a new chat came across, and back.
-- [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
+- [ ] (S) Install and update an agent once with an actual installer, and see that a provider’s refusal doesn’t suggest a retry. With made-up ones, messages wait for both, and for an update of Codevisor itself, and then go out by themselves.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
 - [ ] (S) Check spoken names, availability and progress with a screen reader.
 
