@@ -33,6 +33,8 @@ process.exitCode = runKit(kit, given)
 
 function runKit(name, options) {
   if (name === "runner") return runnerKit(options)
+  if (name === "compare")
+    return start(process.execPath, [join(here, "compare/compare.mjs"), ...options], process.cwd())
   if (KITS[name] === undefined) return explain()
   return vitestKit(KITS[name], options)
 }
@@ -85,7 +87,7 @@ function environment() {
 
 function explain() {
   console.error(
-    `Say which kit to run: runner, ${Object.keys(KITS).join(", ")}. See README.md in this folder.`
+    `Say which kit to run: runner, compare, ${Object.keys(KITS).join(", ")}. See README.md in this folder.`
   )
   return 1
 }

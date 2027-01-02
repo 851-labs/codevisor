@@ -3,7 +3,15 @@
     {
       "name": "Chats and turns",
       "reason": "Hold a turn, a job or a retry inside the process, or watch calls to a fake agent runtime",
-      "coveredBy": ["chat-agents", "chat-accounts", "gateway", "usage-limits", "remote-work"],
+      "coveredBy": [
+        "chat-agents",
+        "chat-accounts",
+        "gateway",
+        "usage-limits",
+        "remote-work",
+        "events-while-reading",
+        "two-at-once"
+      ],
       "tests": {
         "routes/session-actions": [
           "session action routes > queues prompts and routes actions, goals, questions, archive, deletion, and replay"
@@ -167,7 +175,7 @@
     {
       "name": "Projects and workspaces",
       "reason": "Wait for a job inside the process, move its clock, or break a step in the middle",
-      "coveredBy": ["branch-pull-requests", "remote-work"],
+      "coveredBy": ["branch-pull-requests", "remote-work", "a-minute-later"],
       "tests": {
         "archive-jobs": [
           "archive jobs > does nothing when the workspace is unarchived before its job runs"
@@ -254,7 +262,8 @@
         "managed-plugins",
         "mcps",
         "native-mcps",
-        "skills"
+        "skills",
+        "two-at-once"
       ],
       "tests": {
         "plugins/accounts/github-sign-out": [
@@ -488,7 +497,14 @@
     {
       "name": "Starting, updating and pages",
       "reason": "Start parts of the server by hand, or hand it a fake updater or page reader",
-      "coveredBy": ["serve", "updates", "app-update-progress", "web-pages", "machine-doors"],
+      "coveredBy": [
+        "serve",
+        "updates",
+        "app-update-progress",
+        "web-pages",
+        "machine-doors",
+        "awake"
+      ],
       "tests": {
         "startup-work": [
           "looks only at unfinished chats while it gets ready, and says what it has done"
