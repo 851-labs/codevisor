@@ -1,7 +1,7 @@
 namespace client.conversation
 
 pub enum QueueAction {
-    Edit(str), Now(str), Delete(str), Earlier(str), Later(str), Page(u64), Drag(kit.reorder.DragMsg), Drop(str)
+    Edit(str), Now(str), Delete(str), Earlier(str), Later(str), Menu(str), Drag(kit.reorder.DragMsg), Drop(str)
 }
 
 /// Keep the machine's order. A bot can publish a prompt before removing it from its queue.
@@ -21,29 +21,65 @@ fn State.queue_action(mut s: State, move action: QueueAction, mut cmds: ui.Cmds<
         s.move_queued(held.id, to)
         return
     }
-    if action is .Page(at) { s.queue_start = at; return }
     let rows = queued(s.known)
     let earlier = action is .Earlier(_)
     for i in 0..rows.len() {
         let prompt = s.known.waiting[rows[i]].prompt
         match action {
             .Edit(id) if prompt.id == id => {
-                if !s.composer.can_edit_queue() { return }
+                // Only the words of a person are theirs to change.
+                if !s.composer.can_edit_queue() || is_notice(prompt) { return }
                 s.composer.edit_queue(prompt)
                 cmds.focus(s.composer.surface_id())
             }
             .Now(id) if prompt.id == id => s.asks.push(.ChangeQueue(.SendNow(id.clone())))
-            .Delete(id) if prompt.id == id => s.asks.push(.ChangeQueue(.Delete(id.clone())))
+            .Delete(id) if prompt.id == id => {
+                if s.composer.queued_id() == .Some(id.clone()) {
+                    s.composer.leave_queue()
+                    cmds.focus(s.composer.surface_id())
+                }
+                s.asks.push(.ChangeQueue(.Delete(id.clone())))
+            }
             .Earlier(id) | .Later(id) if prompt.id == id => {
                 if earlier && i == 0 || !earlier && i + 1 == rows.len() { return }
                 let next = if earlier { i - 1 } else { i + 1 }
                 let other = s.known.waiting[rows[next]].prompt.id.clone()
                 s.move_queued(id, other)
             }
-            .Edit(_) | .Now(_) | .Delete(_) | .Earlier(_) | .Later(_) | .Page(_) | .Drag(_) | .Drop(_) => continue
+            .Menu(id) if prompt.id == id => s.queue_menu(id, !is_notice(prompt), i, rows.len(), mut cmds)
+            .Edit(_) | .Now(_) | .Delete(_) | .Earlier(_) | .Later(_) | .Menu(_) | .Drag(_) | .Drop(_) => continue
         }
         return
     }
+}
+
+/// All that can be done with a message of the queue, also without a pointer.
+priv fn State.queue_menu(s: State, id: str, is_own: bool, i: u64, count: u64, mut cmds: ui.Cmds<Msg>) {
+    let is_edited = s.composer.queued_id() == .Some(id.clone())
+    let menu = ui.Menu.new<Msg>()
+    if is_own {
+        menu.item("Edit", .Queue(.Edit(id.clone())))
+        menu.enabled(!is_edited && s.composer.can_edit_queue())
+    }
+    if s.can_send_queued() {
+        menu.item("Send Now", .Queue(.Now(id.clone())))
+        menu.enabled(!is_edited)
+    }
+    if count > 1 {
+        menu.line()
+        menu.item("Move Up", .Queue(.Earlier(id.clone())))
+        menu.enabled(i > 0)
+        menu.item("Move Down", .Queue(.Later(id.clone())))
+        menu.enabled(i + 1 < count)
+    }
+    menu.line()
+    menu.item("Remove", .Queue(.Delete(id.clone())))
+    menu.destructive()
+    cmds.context_menu(move menu)
+}
+/// Whether a waiting message can go to the agent in the middle of its turn. A bot takes them all in order.
+fn State.can_send_queued(s: State) -> bool {
+    s.composer.can_steer() && s.known.gate is .None && !(s.composer.surface is .Bot)
 }
 
 test "queue order excludes unaccepted prompts and moves only the requested message" {
@@ -100,7 +136,6 @@ priv fn State.move_queued(mut s: State, id: str, other: str) {
         else { ids.push(w.prompt.id.clone()) }
     }
     s.asks.push(.ChangeQueue(.Order(move ids)))
-    s.queue_start = to / PAGE * PAGE
 }
 
 test "dragging across two queue positions keeps the intervening order and ignores departed targets" {

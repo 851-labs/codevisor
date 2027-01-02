@@ -9,6 +9,7 @@ import {
   done,
   models,
   notify,
+  skills,
   startedItem
 } from "../../../apps/server-conformance/runner/codex-scripts.mjs"
 
@@ -87,21 +88,27 @@ const question = {
     ]
   }
 }
-const turnWithQuestion = [
+const turnWithQuestion = (...before) => [
   ...streamed("$turn-first", "commentary", firstWords),
+  ...before,
   question,
   ...streamed("$turn-last", "final_answer", answer),
   done()
 ]
+const efforts = ["low", "medium", "xhigh", "persistent"].map((reasoningEffort) => ({
+  reasoningEffort
+}))
 const account = { type: "chatgpt", email: "someone@example.com", planType: "plus" }
 const script = {
   uniqueIds: true,
-  models,
+  models: models.map((model, i) => (i ? model : { ...model, supportedReasoningEfforts: efforts })),
+  skills,
   turns: {
     "": turnWithCommand(1500),
     "Take your time": turnWithCommand(30_000),
     "Reach the limit": turnAtLimit,
-    "Ask me something": turnWithQuestion
+    "Ask me something": turnWithQuestion(),
+    "Ask me later": turnWithQuestion({ wait: 12_000 })
   },
   title: [],
   responses: {

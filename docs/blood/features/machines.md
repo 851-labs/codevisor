@@ -32,7 +32,7 @@
 - **Restarting…** A machine says over its events that it restarts, for an update or because someone asked for it. When it is gone after that, it is restarting for up to two minutes, and then offline. Pausing one agent for its own update doesn’t count.
 - **Updating…** The server of this computer answers 503 while it brings its data to a new version.
 - **Offline** An account machine says when it was there last. The Cloud takes about a minute to notice that one has gone, so a short restart often doesn’t show.
-- **What it can do** comes from the machine. “Send now” on a waiting message is only there for an agent that takes words while it works, as in Swift. Until the machine has said so it isn’t.
+- **What it can do** comes from the machine. “Send Now” on a waiting message is only there for an agent that takes words while it works, as in Swift. Until the machine has said so it isn’t.
 
 ## State and wire
 

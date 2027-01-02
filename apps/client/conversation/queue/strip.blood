@@ -1,14 +1,15 @@
 namespace client.conversation
 
-const PAGE: u64 = 3
 /// Around the rows, how tall one is, and from the card to what is under it.
 priv const INSET: f32 = 6.0
 priv const ROW_HEIGHT: f32 = 32.0
 priv const UNDER: f32 = 8.0
+priv const CARD_RADIUS: f32 = 22.0
+/// A longer list scrolls. The last row that fits shows by half, which says that there is more.
+priv const MOST_ROWS_H: f32 = 220.0
 fn queue_space(count: u64) -> f32 {
     if count == 0 { return 0.0 }
-    let rows = INSET * 2.0 + ROW_HEIGHT * std.num.min(count, PAGE).to_f32() + UNDER
-    if count > PAGE { rows + 26.0 } else { rows }
+    INSET * 2.0 + std.num.min(ROW_HEIGHT * count.to_f32(), MOST_ROWS_H) + UNDER
 }
 
 fn State.draw_queue(
@@ -16,29 +17,23 @@ fn State.draw_queue(
 ) {
     if rows.is_empty() { return }
     let p = p.on_card()
-    let start = std.num.min(s.queue_start, (rows.len() - 1) / PAGE * PAGE)
-    let end = std.num.min(start + PAGE, rows.len())
-    v.glass_box("queue", p.glass(p.clamped_radius(22.0)), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            for i in start..end {
-                let prompt = s.known.waiting[rows[i]].prompt
-                let y = INSET + (i - start).to_f32() * ROW_HEIGHT
-                let room = w - INSET * 2.0
-                kit.place(mut v, prompt.id, ui.Rect.new(INSET, y, room, ROW_HEIGHT)) { mut v =>
-                    s.draw_queued(prompt, i, rows.len(), room - ROW_END, p, mut v)
-                }
-            }
-            if rows.len() > PAGE {
-                kit.place(mut v, "pages", ui.Rect.new(10.0, h - 30.0, w - 20.0, 26.0)) { mut v =>
-                    v.row("buttons", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                        let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Caption) })
-                        v.text_box("range", "${start + 1}–$end of ${rows.len()}", .Fill, .Fixed(16.0), style)
-                        let prev = if start >= PAGE { start - PAGE } else { 0 }
-                        button("Previous messages", .ChevronBackward, start > 0, .Page(prev), p, mut v)
-                        button("Next messages", .ChevronRight, end < rows.len(), .Page(end), p, mut v)
+    let room = w - INSET * 2.0
+    v.glass_box("queue", p.glass(p.clamped_radius(CARD_RADIUS)), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(INSET) }) { mut v =>
+            let look = kit.scroll.ScrollAreaStyle { clip_radius: p.clamped_radius(CARD_RADIUS) - INSET }
+            kit.scroll.area(mut v, "rows", p, ui.Box { w: .Fixed(room), h: .Fill }, look) { mut v =>
+                v.stack("all", ui.Box { w: .Fixed(room), h: .Fixed(ROW_HEIGHT * rows.len().to_f32()) }) { mut v =>
+                    for i in 0..rows.len() {
+                        let prompt = s.known.waiting[rows[i]].prompt
+                        let at = ui.Rect.new(0.0, i.to_f32() * ROW_HEIGHT, room, ROW_HEIGHT)
+                        kit.place(mut v, prompt.id, at) { mut v =>
+                            s.draw_queued(prompt, i, rows.len(), room, p, mut v)
+                        }
                     }
                 }
             }
+            v.describe_role(.List)
+            v.describe_name("Queued messages")
         }
     }
 }
@@ -52,66 +47,82 @@ fn queued_label(prompt: client.chats.Prompt, senders: Vec<Child>) -> str {
     if from.is_empty() { label } else if prompt.source is .Event { from } else { "$from · $label" }
 }
 
-priv const QUEUE_BUTTON: f32 = 26.0
-/// From the last button of a row to its end.
+/// Before the symbol, which has 14 points, from it to the words, and from the last button to the end of the row.
+priv const LEADING: f32 = 6.0
+priv const WORDS: f32 = 28.0
 priv const ROW_END: f32 = 3.0
+priv const SIDE: f32 = 26.0
 priv fn State.draw_queued(
     s: State, prompt: client.chats.Prompt, i: u64, count: u64, w: f32, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let id = prompt.id
-    let can = s.composer.queued_id() != .Some(id.clone())
-    // Only the words of a person are theirs to change.
-    let edit = s.composer.can_edit_queue() && !is_notice(prompt)
-    let can_steer = s.composer.can_steer()
-    let buttons = (if count > 1 { 3.0 } else { 1.0 }) + if can_steer { 1.0 } else { 0.0 }
-    let width = std.num.max(0.0, w - buttons * QUEUE_BUTTON)
-    let label = queued_label(prompt, s.surroundings().senders)
-    if !prompt.attachments.is_empty() {
-        let count = prompt.attachments.len()
-        label.push(if count == 1 { " · 1 file" } else { " · $count files" })
+    let row = v.scope_id().child("message")
+    let is_edited = s.composer.queued_id() == .Some(id.clone())
+    let is_over = v.hover_within(row)
+    let drops = s.queue_drag.hover_rect(mut v, row) is .Some(_)
+    // The first and the last follow the corners of the card.
+    let (own, nested) = (p.clamped_radius(8.5), p.clamped_radius(CARD_RADIUS) - INSET)
+    let (top, bottom) = (if i == 0 { nested } else { own }, if i + 1 == count { nested } else { own })
+    let fill = if drops { p.accent.scale_alpha(0.18) } else if is_edited { p.ink(0.14) }
+        else if is_over { p.secondary.scale_alpha(0.12) } else { p.ink(0.0) }
+    let ground = ui.Style {
+        bg: .Some(fill), radii: .Some(ui.CornerRadii.new(top, top, bottom, bottom)), focus_for: row.child("edit")
     }
-    v.row("message", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-        let node = v.scope_id().child("edit")
-        let colors = p.ghost_colors(edit)
-        if s.queue_drag.hover_rect(mut v, node) is .Some(_) {
-            colors.fill = p.accent.scale_alpha(0.18)
-            s.queue_drag.on_drop(mut v, .Queue(.Drop(id.clone())))
-        }
-        kit.ghost_button(mut v, "edit", width, ROW_HEIGHT, colors) { mut v, _ =>
-            kit.ghost_button_action(mut v, "Edit queued message $label", edit, .Queue(.Edit(id.clone())))
-            kit.place(mut v, "list", ui.Rect.new(6.0, 8.0, 14.0, 16.0)) { mut v =>
+    let label = queued_label(prompt, s.surroundings().senders)
+    let name = if is_notice(prompt) { "Queued message $label" } else { "Edit queued message $label" }
+    let files = prompt.attachments.len()
+    if files > 0 { name.push(if files == 1 { " · 1 file" } else { " · $files files" }) }
+    v.row("message", ui.Box { w: .Fixed(w), h: .Fill, align: .Center, style: v.style(ground) }) { mut v =>
+        let steers = s.can_send_queued()
+        let badge = if files == 0 { 0.0 } else { SIDE + 14.0 }
+        let width = std.num.max(0.0, w - ROW_END - badge - if steers { SIDE * 2.0 } else { SIDE })
+        let color = if is_edited { p.label } else { p.secondary }
+        v.stack("edit", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+            kit.place(mut v, "list", ui.Rect.new(LEADING, 8.0, 14.0, 16.0)) { mut v =>
                 kit.draw_symbol(mut v, "queued", client.icons.Icon.Queued.symbol(), 7.0, 10.0, 0, p.tertiary)
             }
-            let room = std.num.max(0.0, width - 34.0)
-            kit.place(mut v, "content", ui.Rect.new(28.0, 8.0, room, 16.0)) { mut v =>
-                let font = p.font(.Callout)
-                let short = kit.truncate(mut v, label, font, room, .Tail)
-                v.text("words", short, v.style(ui.Style { font, color: .Some(p.secondary) }))
-            }
+            let (font, room) = (p.font(.Callout), std.num.max(0.0, width - WORDS - 8.0))
+            let short = kit.truncate(mut v, label, font, room, .Tail)
+            kit.place_text(mut v, "words", short, ui.Rect.new(WORDS, 8.0, room, 16.0), font, color)
         }
-        if count > 1 && edit {
+        let node = v.scope_id().child("edit")
+        // Also for one that can't be edited, as the keys and the menu do more than that.
+        v.on_click(.Queue(.Edit(id.clone())))
+        v.describe_role(.Button)
+        v.describe_name(name)
+        if is_edited { v.describe(ui.SELECTED, "") }
+        v.on_menu(.Queue(.Menu(id.clone())))
+        if count > 1 {
+            v.on_key(.Up, ui.Mods { opt: true }, .Queue(.Earlier(id.clone())))
+            v.on_key(.Down, ui.Mods { opt: true }, .Queue(.Later(id.clone())))
             let click = Msg.Queue(.Edit(id.clone()))
             kit.reorder.draggable(mut v, node, s.queue_drag, id, .Click(move click)) { move m => .Queue(.Drag(move m)) }
         }
-        if count > 1 {
-            button("Move earlier", .ArrowUp, i > 0, .Earlier(id.clone()), p, mut v)
-            button("Move later", .ArrowDown, i + 1 < count, .Later(id.clone()), p, mut v)
+        if badge > 0.0 { draw_badge(files, badge, p, mut v) }
+        // What is being edited isn't sent from under the edit.
+        if steers {
+            if is_edited { v.rect("sending", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE) }) }
+            else { button("Send Now", client.icons.Icon.SendNow.symbol(), is_over, .Now(id.clone()), p, mut v) }
         }
-        if can_steer {
-            button("Send now", client.icons.Icon.SendNow.symbol(), can, .Now(id.clone()), p, mut v)
-        }
-        button("Delete queued message", .Trash, can, .Delete(id.clone()), p, mut v)
+        button("Remove", .Trash, is_over, .Delete(id.clone()), p, mut v)
+    }
+    if drops { s.queue_drag.on_drop(mut v, .Queue(.Drop(id.clone()))) }
+}
+/// How many files it has, in a capsule.
+priv fn draw_badge(count: u64, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(p.secondary.scale_alpha(0.16)), radius: p.capsule_radius(SIDE) })
+    v.stack("files", ui.Box { w: .Fixed(w), h: .Fixed(SIDE), style: ground }) { mut v =>
+        kit.draw_symbol(mut v, "clip", .Paperclip, 15.0, 10.0, ui.SYMBOL_SEMIBOLD, p.secondary)
+        let font = p.font_with_face(.Caption, ui.FACE_SEMIBOLD)
+        kit.place_text(mut v, "count", "$count", ui.Rect.new(24.0, 6.5, w - 24.0, 13.0), font, p.secondary)
     }
 }
 
 priv fn button(
-    label: str, icon: kit.Symbol, enabled: bool, move action: QueueAction, p: kit.Palette, mut v: ui.View<Msg>
+    label: str, icon: kit.Symbol, is_over: bool, move action: QueueAction, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    let b = kit.IconButton {
-        role: .Ghost, side: QUEUE_BUTTON, symbol_size: 12.0, symbol_weight: ui.SYMBOL_SEMIBOLD
-        state: kit.ControlState { is_enabled: enabled }
-    }
-    // Quiet until the pointer comes, so that the message stays what is read.
-    let ink = kit.Palette { secondary: p.tertiary, ..p }
+    let b = kit.IconButton { role: .Ghost, side: SIDE, symbol_size: 11.0, symbol_weight: ui.SYMBOL_SEMIBOLD }
+    // Quiet until the pointer comes to the row, so that the message stays what is read.
+    let ink = kit.Palette { secondary: if is_over { p.secondary } else { p.tertiary }, ..p }
     kit.icon_button(mut v, label, label, icon, b, ink, .Queue(move action))
 }

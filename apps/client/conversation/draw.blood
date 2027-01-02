@@ -36,6 +36,8 @@ pub fn State.draw(
     let goal = s.composer.goal_space()
     above += goal + strip
     let above_questions = above
+    // A question of the turn belongs to what the agent says, over what waits for the agent.
+    let asked = if s.questions.in_turn() && ask > 0.0 { ask + 8.0 } else { 0.0 }
     if s.known.problem is .Some(_) { above += 28.0 }
     let progress = s.progress_height(column, y, p, mut v)
     if progress > 0.0 { above += progress + 8.0 }
@@ -108,14 +110,14 @@ pub fn State.draw(
             }
         }
         if strip > 0.0 {
-            let at = ui.Rect.new(x, y - above_questions + goal, column, strip - 8.0)
+            let at = ui.Rect.new(x, y - above_questions + asked + goal, column, strip - 8.0)
             kit.place(mut v, "queued", at) { mut v =>
                 s.draw_queue(queue, column, at.h, p, mut v)
             }
         }
         s.queue_drag.on_drop_outside(mut v, .Queue(.Drag(.Cancel))) { move m => .Queue(.Drag(move m)) }
         if goal > 0.0 {
-            kit.place(mut v, "objective", ui.Rect.new(x, y - above_questions, column, goal - 8.0)) { mut v =>
+            kit.place(mut v, "objective", ui.Rect.new(x, y - above_questions + asked, column, goal - 8.0)) { mut v =>
                 v.scope("goal", { (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut v =>
                     s.composer.draw_goal(column, s.availability(v.now_ns), p, mut v)
                 }
@@ -133,7 +135,7 @@ pub fn State.draw(
         if ask > 0.0 {
             let inline = s.questions.in_turn()
             let width = if inline { std.num.min(column, 620.0) } else { column }
-            let top = y - above_questions + goal + strip
+            let top = y - above_questions + if inline { 0.0 } else { goal + strip }
             // The answer stays reachable when reading earlier messages or when there are other controls.
             if inline && s.transcript.is_at_end() && above == ask + 8.0 && end is .Some(last) {
                 top = std.num.min(top, std.num.max(header, last + 30.0))
