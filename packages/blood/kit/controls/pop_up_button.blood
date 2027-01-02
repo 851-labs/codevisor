@@ -1,6 +1,8 @@
 /// The pop-up button's face. macOS draws its menu.
 namespace kit
 
+@derive(Copy, Eq) pub enum Chevrons { Regular, Quiet, Hidden }
+
 pub struct PopUpButton {
     pub w: f32 = 0.0
     pub size: Size = .Regular
@@ -11,8 +13,8 @@ pub struct PopUpButton {
     /// As in a grouped form: only its chevrons have a background, a small circle, until the pointer is on it. Then all
     /// of it is one button.
     pub is_borderless: bool = false
-    /// Its chevrons are small and weak, as on a button that opens a list with a search.
-    pub has_quiet_chevrons: bool = false
+    /// Quiet for searchable lists, hidden for a label that opens a menu.
+    pub chevrons: Chevrons = .Regular
     pub state: ControlState = ControlState {}
 }
 
@@ -20,6 +22,7 @@ pub struct PopUpButton {
 pub fn pop_up_button_width<Msg>(mut v: ui.View<Msg>, value: str, o: PopUpButton, m: Metrics) -> f32 {
     let lead = if !o.symbol.is_none() { o.symbol.width(m.type.body) + SYMBOL_GAP } else { 0.0 }
     let around = lead + o.circle_width() + m.paddings.of(o.size) * 2.0
+    if o.chevrons is .Hidden { return std.f32.ceil(v.measure_text(value, m.font(.Body)) + around) }
     std.f32.ceil(
         half_up(v.measure_text(value, m.font(.Body))) + around + match o.size {
             .Mini | .Small => 19.5, .Regular => 23.5, .Large | .ExtraLarge => 27.5
@@ -65,7 +68,7 @@ priv const POP_UP_CIRCLE_SHRINK: f32 = 4.0
 /// How much wider a plain one is, so its value keeps clear of the circle.
 @budget(max_heap_allocs: 0)
 priv fn PopUpButton.circle_width(o: PopUpButton) -> f32 {
-    if !o.is_borderless || o.size is .Mini | .Small { 0.0 } else { 2.5 }
+    if o.chevrons is .Hidden || !o.is_borderless || o.size is .Mini | .Small { 0.0 } else { 2.5 }
 }
 
 @budget(max_heap_allocs: 0)
@@ -88,17 +91,21 @@ fn PopUpButton.paint<Msg>(
         p.shade_between(CONTROL_FILL, CONTROL_FILL_PRESSED, press)
     } else { p.shade(CONTROL_FILL_DISABLED) }
     if o.is_borderless && !(on && (f.is_hovered || down || press > 0.01)) {
-        let side = r.h - POP_UP_CIRCLE_SHRINK
-        let circle = ui.Rect.new(w - o.chevrons_inset() - side / 2.0, POP_UP_CIRCLE_SHRINK / 2.0, side, side)
-        fill_rounded(mut v, circle, p.capsule_radius(side), fill)
-        outline(mut v, circle, p.capsule_radius(side), p)
+        if !(o.chevrons is .Hidden) {
+            let side = r.h - POP_UP_CIRCLE_SHRINK
+            let x = w - o.chevrons_inset() - side / 2.0
+            let circle = ui.Rect.new(x, POP_UP_CIRCLE_SHRINK / 2.0, side, side)
+            fill_rounded(mut v, circle, p.capsule_radius(side), fill)
+            outline(mut v, circle, p.capsule_radius(side), p)
+        }
     } else {
         fill_rounded(mut v, r, round, fill)
         outline(mut v, r, round, p)
     }
     preview_focus_ring(mut v, f, r, round, p)
     // A set width can be too small for the value. VoiceOver reads all of it.
-    let room = std.num.max(w - from - 24.0, 0.0)
+    let tail = if o.chevrons is .Hidden { p.metrics.paddings.of(o.size) } else { 24.0 }
+    let room = std.num.max(w - from - tail, 0.0)
     paint_line(mut v, truncate(mut v, value, font, room, .Middle), from, room, font, p.control_label(on))
 }
 
@@ -111,6 +118,7 @@ fn PopUpButton.draw_symbols<Msg>(o: PopUpButton, mut v: ui.View<Msg>, w: f32, p:
             mut v, "symbol", o.symbol, p.metrics.paddings.of(o.size) + o.symbol.width(size) / 2.0, size, 0, color
         )
     }
+    if o.chevrons is .Hidden { return }
     let scale: f32 = match o.size {
         .Mini | .Small => 0.85, .Regular => 1.0, .Large | .ExtraLarge => 1.3
     }
@@ -118,7 +126,7 @@ fn PopUpButton.draw_symbols<Msg>(o: PopUpButton, mut v: ui.View<Msg>, w: f32, p:
     decoration(mut v, "chevrons", at, ui.Style {}) { mut v =>
         v.canvas("mark", ui.Size { w: 10.0, h: 14.0 }) { mut c, _ =>
             if o.is_pull_down { paint_chevron_down(mut c, scale, color) }
-            else if o.has_quiet_chevrons { paint_chevrons(mut c, scale * 0.9, p.secondary, 1.2) }
+            else if o.chevrons is .Quiet { paint_chevrons(mut c, scale * 0.9, p.secondary, 1.2) }
             else { paint_chevrons(mut c, scale, color) }
         }
     }

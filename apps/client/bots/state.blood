@@ -16,12 +16,13 @@ pub enum Msg {
     /// The chat of a bot was read, or is to be read again. The window files it with those of Code.
     Mark(client.workspaces.WorkspaceChange)
     Editor(Edit), Sent(Purpose, core.RequestId)
-    List(kit.navigation.Msg)
+    List(kit.navigation.Msg), Categories(kit.navigation.Msg)
     Asked(client.workspaces.MachineId, core.RequestId)
     Answers(Vec<client.workspaces.BotEvent>)
 }
 enum Cache { Clean, Selection, Records }
 pub struct State {
+    priv categories: kit.navigation.State = kit.navigation.State.new("Categories", kit.navigation.Options { top: 10.0 })
     priv development: Option<str> = .None
     priv cache: Cache = .Clean
     priv saved_positions: Map<str, client.bot_order.Place> = Map.new<str, client.bot_order.Place>()
@@ -123,10 +124,8 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
 pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
     defer { if !s.sheet_open() && s.sheet.is_open() { s.sheet.close(mut cmds) } }
     match move msg {
-        .Sheet(m) => {
-            s.sheet_on(m, known, mut cmds)
-            return false
-        }
+        .Categories(m) => { s.choose_category(move m, mut cmds); return false }
+        .Sheet(m) => { s.sheet_on(m, known, mut cmds); return false }
         .Manage(key) => {
             if s.editor is .Queued(_) | .Saving(_, _) { return false }
             if !s.index.contains(key) { return false }

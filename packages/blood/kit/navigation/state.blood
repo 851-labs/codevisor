@@ -22,6 +22,8 @@ const TYPE_AHEAD_TIMEOUT_NS: u64 = 700_000_000
 pub struct State {
     /// What VoiceOver calls the list.
     pub name: str = ""
+    /// Keep the active category highlighted while the detail controls have the keyboard.
+    pub keeps_highlight: bool = false
     pub style: Style = .Sidebar
     /// The small second line may use a caption when the list is dense.
     pub subtitle_style: kit.TextStyle = .Subheadline

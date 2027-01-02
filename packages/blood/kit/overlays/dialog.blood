@@ -318,14 +318,15 @@ priv fn title_bar<Msg>(mut v: ui.View<Msg>, title: str, p: Palette) -> f32 {
 priv const SHEET_BAR_HEIGHT: f32 = 48.0
 
 priv fn dialog_buttons<Msg: std.Clone>(
-    mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]
+    mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg],
+    padding: f32 = DIALOG_PADDING, spacing: f32 = SPACE_M
 ) {
     // The buttons of an alert have a width of their own. Those of a sheet are as wide as their titles.
     let is_alert = o.header is .Leading
     let b = Button { size: .Large, min_w: if is_alert { MIN_DIALOG_BUTTON_WIDTH } else { 0.0 } }
-    let insets = ui.Insets.all(DIALOG_PADDING)
-    let gap = if is_alert { SPACE_S } else { SPACE_M }
-    v.row("buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap, pad: insets }) { mut v =>
+    let insets = ui.Insets.all(padding)
+    let gap = if is_alert { SPACE_S } else { spacing }
+    v.row("buttons", ui.Box { h: .Fixed(p.height(.Large) + padding * 2.0), gap, pad: insets }) { mut v =>
         if !o.alternate_title.is_empty() { button(mut v, "other", o.alternate_title, Button { role: o.alternate_role, ..b.clone() }, p, says[1].clone()) }
         v.space()
         if !o.cancel_title.is_empty() { button(mut v, "cancel", o.cancel_title, b, p, says[2].clone()) }
@@ -338,4 +339,51 @@ priv fn dialog_buttons<Msg: std.Clone>(
 priv fn dialog_keys<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, says: [Msg]) {
     v.key(.Escape, ui.Mods {}, says[2].clone())
     if o.can_confirm && !o.is_destructive { v.key(.Enter, ui.Mods {}, says[0].clone()) }
+}
+
+/// A two-column editor. The sidebar returns the control to focus. Only the detail column has a footer.
+/// The title names the dialog for VoiceOver without taking space above the two columns.
+@inline
+pub fn sidebar_sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: DialogState, o: Dialog, p: Palette, sidebar_width: f32, height: f32,
+    send: DialogMsg -> Msg, sidebar: (mut ui.View<Msg>, f32, f32) -> ui.Id,
+    body: (mut ui.View<Msg>, f32, f32) -> ()
+) {
+    if !s.is_open() { return }
+    let back = v.focused_id()
+    let at = dialog_frame(mut v, o)
+    let h = std.num.max(1.0, std.num.min(height, at.h))
+    let side = std.num.min(sidebar_width, at.w * 0.36)
+    let w = std.num.max(1.0, at.w - side - 1.0)
+    let room = std.num.max(1.0, h - p.height(.Large) - SPACE_L * 2.0)
+    let veil = dialog_scrim(mut v, key, o, at, p)
+    let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Fixed(h), style: v.style(dialog_motion(o, p)) })
+    sheet_surface(mut v, p)
+    let columns = v.open_row("columns", ui.Box { h: .Fill })
+    let radius = p.clamped_radius(SHEET_RADIUS)
+    // The sidebar sits on the opaque sheet. Window sidebar material would show the scrim through it.
+    let sidebar_fill = ui.Color.mix_srgb(p.content_background, p.foreground, if p.dark { 0.18 } else { 0.086 })
+    let look = ui.Style { bg: .Some(sidebar_fill), radii: .Some(ui.CornerRadii.new(radius, 0.0, 0.0, radius)) }
+    let tools = v.open_stack("sidebar", ui.Box { w: .Fixed(side), h: .Fill, style: v.style(look) })
+    let focus = sidebar(mut v, side, h)
+    v.end(move tools)
+    v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.separator) }) })
+    let says: Vec<Msg> = []
+    let shown = DialogMsg.Shown { back, focus }
+    for m in [DialogMsg.Close(.Confirm), .Close(.Alternate), .Close(.Cancel), .Close(.Back), shown] {
+        says.push(send(m))
+    }
+    v.col("on", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+        v.col("detail", ui.Box { w: .Fill, h: .Fixed(room) }) { mut v => body(mut v, w, room) }
+        let fill = ui.Color.mix_srgb(p.content_background, p.foreground, if p.dark { 0.05 } else { 0.0 })
+        let bar = ui.Style { bg: .Some(fill), radii: .Some(ui.CornerRadii.new(0.0, 0.0, radius, 0.0)) }
+        v.col("footer", ui.Box { h: .Hug, style: v.style(bar) }) { mut v =>
+            dialog_buttons(mut v, o, p, says, SPACE_L, SPACE_S)
+        }
+    }
+    v.end(move columns)
+    dialog_keys(mut v, o, says)
+    v.end(move panel)
+    v.end(move veil)
+    if s.stage is .Opening | .Refocusing(_) { v.tell(says[4].clone()) }
 }

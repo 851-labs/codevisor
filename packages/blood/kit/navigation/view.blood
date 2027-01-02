@@ -49,7 +49,7 @@ pub fn State.draw_with(
     }
     let f = FrameContext {
         w, now, is_motion_reduced: calm, folder_animation: turning
-        is_list_focused: v.is_focused(s.focus_id()) && (s.touch is .Keys
+        is_list_focused: s.keeps_highlight || v.is_focused(s.focus_id()) && (s.touch is .Keys
             || !(s.style is .Sections) && v.focus_moved_by_keys())
     }
     let g = v.open_stack(

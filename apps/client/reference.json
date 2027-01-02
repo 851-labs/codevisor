@@ -379,7 +379,7 @@
   ],
   "pane-changes": ["press Changes, nested tab", "move 620 28"],
   "bots": ["press Bots"],
-  "bots-new": ["press Bots", "press New Bot"],
+  "bots-new": ["press Bots", "press New Bot", "move 620 28"],
   "bots-thread": [
     "press Bots",
     "press Pixel, Working…",
@@ -414,7 +414,7 @@
     "press Bots",
     "press Pixel, Working…",
     "rightclick 85 128",
-    { "menu": "Edit Bot", "index": 3 }
+    { "menu": "Edit", "index": 2 }
   ],
   "pane-tree": [
     "press Add skin tones to the picker, unread",
@@ -428,7 +428,7 @@
     "press Bots",
     "press Pixel, Working…",
     "rightclick 85 128",
-    { "menu": "Edit Bot", "index": 3 },
+    { "menu": "Edit", "index": 2 },
     "press Edit Mascot"
   ],
   "files-image": [

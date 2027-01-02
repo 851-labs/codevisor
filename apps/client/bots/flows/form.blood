@@ -42,13 +42,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
                 let label = if n == 1 { "project" } else { "projects" }
                 o.subtitle = "${machine.name} · $n $label"
             }
-            if f.appearance is .Customizing(_, _) {
-                o.subtitle = ""
-                o.title = "Edit Mascot"
-                o.w = 680.0
-                o.confirm_title = "Done"
-                o.can_confirm = true
-            }
+            if f.appearance is .Customizing(_, category) { return s.mascot_sheet(f, category, p, mut v) }
         }
         .Confirm(f) => {
             o.title = "Delete ${f.name}?"
@@ -71,11 +65,11 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
             if f.action is .Edit { o.can_confirm = f.valid() && !s.projects.changing() }
         }
     }
-    if s.editor is .Loading(f) | .Editing(f) && f.action is .New && !(f.appearance is .Customizing(_, _)) {
+    if s.editor is .Loading(f) | .Editing(f) && f.action is .New {
         o.focus = ["setup", "identity", "rows", "name", "line", "trailing", "value", "field"]
     }
     let side = match s.editor {
-        .Editing(f) | .Loading(f) => if f.appearance is .Customizing(_, _) { 0.0 } else { 72.0 }
+        .Editing(f) | .Loading(f) => 72.0
         .Failed(f, _) => if f.action is .Edit { 72.0 } else { 0.0 }
         .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) => 0.0
     }
@@ -85,8 +79,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         if s.editor is .Loading(f) { s.identity(f, known, w, p, mut v) }
         if s.editor is .Failed(f, _) && f.action is .Edit { s.identity(f, known, w, p, mut v) }
         if s.editor is .Editing(f) {
-            if f.appearance is .Customizing(_, category) { f.customize(category, w, p, mut v) }
-            else if f.action is .Edit {
+            if f.action is .Edit {
                 v.col("settings", ui.Box { w: .Fixed(w), h: .Hug, gap: 20.0 }) { mut v =>
                     s.identity(f, known, w, p, mut v)
                     v.scope("attached", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
@@ -126,7 +119,7 @@ priv fn State.identity(
                 else { client.icons.Icon.Machines }
             if f.action is .New {
                 kit.form_row(mut v, "machine", row, p) { mut v =>
-                    let look = kit.PopUpButton { is_borderless: true, symbol: icon.symbol() }
+                    let look = kit.PopUpButton { is_borderless: true, symbol: icon.symbol(), chevrons: .Hidden }
                     let width = kit.pop_up_button_width(mut v, machine, look, p.metrics)
                     look.w = std.num.min(kit.max_form_control_width(w), width)
                     kit.pop_up_button(mut v, "pick", "Machine", machine, look, p, .Editor(.Machines))
