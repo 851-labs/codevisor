@@ -66,6 +66,8 @@ export interface HarnessLifecycleManager {
   readonly beginUninstall: (harnessId: string) => Promise<void>
   readonly canUninstall: (harness: Harness) => Promise<boolean>
   readonly clearFailure: (harnessId: string) => void
+  readonly waitsToInstall: (harnessId: string) => Promise<boolean>
+  readonly onInstallDue: (listener: (harnessId: string) => void) => () => void
   readonly decorateHarnesses: (harnesses: ReadonlyArray<Harness>) => Promise<ReadonlyArray<Harness>>
   readonly checkForUpdates: (
     force?: boolean,

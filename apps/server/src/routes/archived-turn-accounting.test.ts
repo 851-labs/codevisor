@@ -29,6 +29,8 @@ describe("archived chats and update turn accounting", () => {
       isGated: () => false,
       notifyTurnEnded: (harnessId: string) => turns.push(`end ${harnessId}`),
       notifyTurnStarted: (harnessId: string) => turns.push(`start ${harnessId}`),
+      onInstallDue: () => () => {},
+      waitsToInstall: async () => false,
       onGateReleased: () => () => {},
       finishPendingSetup: async () => {},
       startPeriodicChecks: () => () => {},

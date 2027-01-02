@@ -318,6 +318,9 @@
         "routes/feature-flags": [
           "/v1/feature-flags > refreshes chat tools on local and synced changes to iOS Distribution"
         ],
+        "routes/failed-installs": [
+          "an installer that always fails > is started once by the sync, not again with each one or after a restart"
+        ],
         "routes/sync": ["/v1/sync > reconciles harnesses over HTTP with auth and lifecycle gates"],
         "routes/sync-readiness": [
           "/v1/sync/harness-readiness > uninstalls only where this machine can, and never reports the rest as blocked",

@@ -192,7 +192,7 @@ export const makeBinDir = (names: ReadonlyArray<string>): string => {
   const dir = mkdtempSync(join(tmpdir(), "codevisor-bin-"))
   directories.push(dir)
   for (const name of names) {
-    const path = join(dir, name)
+    const path = join(dir, process.platform === "win32" ? `${name}.exe` : name)
     writeFileSync(path, "#!/bin/sh\n")
     chmodSync(path, 0o755)
   }

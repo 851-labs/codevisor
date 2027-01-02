@@ -160,6 +160,28 @@ export const makeHarnessUpdateDetection = (core: HarnessLifecycleCore) => {
     return { harnessId: definition.id, info }
   }
 
+  const newestVersion = async (definition: HarnessDefinition): Promise<string | undefined> => {
+    const source = matchSource(definition, "unknown") ?? definition.update?.sources[0]
+    if (source === undefined) return undefined
+    return (await checkSource(source)).latestVersion
+  }
+
+  const noticeNewestVersion = async (harnessId: string): Promise<void> => {
+    const definition = config.agents.catalog.find((candidate) => candidate.id === harnessId)
+    if (definition === undefined) return
+    const version = await newestVersion(definition).catch(() => undefined)
+    if (core.failedInstalls.noticeVersion(harnessId, version) === "same") return
+    core.allowInstall(harnessId)
+  }
+
+  const noticeNewestVersions = async (
+    harnessIds: ReadonlySet<string> | undefined
+  ): Promise<void> => {
+    const failed = await core.failedInstalls.loaded
+    const asked = [...failed.keys()].filter((id) => harnessIds?.has(id) !== false)
+    await Promise.all(asked.map(noticeNewestVersion))
+  }
+
   const runChecks = async (
     harnessIds: ReadonlySet<string> | undefined
   ): Promise<ReadonlyArray<HarnessUpdateCheckOutcome>> => {
@@ -200,6 +222,7 @@ export const makeHarnessUpdateDetection = (core: HarnessLifecycleCore) => {
         } catch {}
       })
     )
+    await noticeNewestVersions(harnessIds)
     return outcomes
   }
 
@@ -284,6 +307,7 @@ export const makeHarnessUpdateDetection = (core: HarnessLifecycleCore) => {
     checkForUpdates,
     checkForUpdatesFresh,
     checkSource,
+    noticeNewestVersion,
     recordVerifiedInstalledVersion,
     waitForInstalledTarget
   }
