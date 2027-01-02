@@ -138,3 +138,15 @@ test "a language that is downloaded first shows how far it is, and can be cancel
     s.picks_up(.Listening)
     assert s.field.take() is .Some(t) && t.stage is .Listening { .. }
 }
+
+test "a caret that somebody put into earlier words stays there while later ones change" {
+    let s = speaking("", 0, 0)
+    s.says("für die Prüfung", " heute")
+    s.editor.anchor = 5
+    s.editor.head = 5
+    s.says("für die Prüfung", " heute Abend")
+    assert s.editor.head == 5 && s.editor.text == "für die Prüfung heute Abend"
+    // The last common byte is the first half of a letter.
+    s.says("für die Präfung", "")
+    assert s.editor.head == 5 && s.editor.text == "für die Präfung"
+}

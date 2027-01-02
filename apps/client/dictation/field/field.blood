@@ -190,7 +190,18 @@ priv fn Take.write(mut t: Take, mut editor: ui.TextArea, settled: str, unsure: s
     }
     let was = std.text.from_utf8_lossy(std.bytes.of_str(editor.text)[t.at..end])
     t.len = now.len
-    if now != was { editor.stream(t.at, end, now) }
+    if now == was { return }
+    // What stays the same isn't touched, and neither is a caret in it.
+    let same = common_start(was, now)
+    editor.stream(t.at + same, end, std.text.from_utf8_lossy(std.bytes.of_str(now)[same..]))
+}
+/// So many bytes both begin with, up to a whole letter.
+priv fn common_start(a: str, b: str) -> u64 {
+    let (x, y) = (std.bytes.of_str(a), std.bytes.of_str(b))
+    let n: u64 = 0
+    while n < x.len() && n < y.len() && x[n] == y[n] { n += 1 }
+    while n > 0 && (n < x.len() && (x[n] & 0xC0) == 0x80 || n < y.len() && (y[n] & 0xC0) == 0x80) { n -= 1 }
+    n
 }
 priv fn Take.settle(mut t: Take, mut editor: ui.TextArea) {
     t.unsure = 0
