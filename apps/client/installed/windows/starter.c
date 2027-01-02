@@ -9,7 +9,7 @@
 #include <tlhelp32.h>
 
 enum Problem { Fine, Unusable, BadWords, Missing, StillOpen };
-enum { LONGEST_END_MS = 5000, LONGEST_WAIT_MS = 60000 };
+enum { LONGEST_END_MS = 5000, LONGEST_WAIT_MS = 60000, MOST_ROUNDS = 5 };
 
 static bool version_of(WCHAR out[static PATH_ROOM], const WCHAR *root, long long build) {
     return build > 0 && swprintf(out, PATH_ROOM, L"%ls" VERSIONS L"%lld", root, build) > 0 && build_in(out) == build;
@@ -79,24 +79,37 @@ static enum Problem make_shortcut(const WCHAR *file, const WCHAR *program) {
     return is_made ? Fine : Unusable;
 }
 
-static enum Problem end_programs(const WCHAR *root) {
-    WCHAR versions[PATH_ROOM], path[PATH_ROOM];
+typedef enum { NothingRuns, AppIsOpen, Ended } Round;
+static Round end_what_runs(const WCHAR *versions) {
+    WCHAR path[PATH_ROOM];
     PROCESSENTRY32W entry = {.dwSize = sizeof entry};
     const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (!join(versions, root, L"\\versions") || all == INVALID_HANDLE_VALUE) return Unusable;
-    enum Problem problem = Fine;
+    if (all == INVALID_HANDLE_VALUE) return NothingRuns;
+    Round round = NothingRuns;
     for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry))
         if (program_of(entry.th32ProcessID, path) && is_within(path, versions) && !_wcsicmp(wcsrchr(path, L'\\'), L"\\Codevisor.exe"))
-            problem = StillOpen;
-    for (BOOL more = Process32FirstW(all, &entry); more && !problem; more = Process32NextW(all, &entry)) {
+            round = AppIsOpen;
+    for (BOOL more = Process32FirstW(all, &entry); more && round != AppIsOpen; more = Process32NextW(all, &entry)) {
         if (!program_of(entry.th32ProcessID, path) || !is_within(path, versions)) continue;
         const HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, entry.th32ProcessID);
         if (!process) continue;
-        if (TerminateProcess(process, 0)) WaitForSingleObject(process, LONGEST_END_MS);
+        round = Ended;
+        TerminateProcess(process, 0);
+        WaitForSingleObject(process, LONGEST_END_MS);
         CloseHandle(process);
     }
     CloseHandle(all);
-    return problem;
+    return round;
+}
+
+static enum Problem end_programs(const WCHAR *root) {
+    WCHAR versions[PATH_ROOM];
+    if (!join(versions, root, L"\\versions")) return Unusable;
+    for (int rounds = 0; rounds < MOST_ROUNDS; rounds++) {
+        const Round round = end_what_runs(versions);
+        if (round != Ended) return round == AppIsOpen ? StillOpen : Fine;
+    }
+    return Fine;
 }
 
 static void wait_for(DWORD process) {

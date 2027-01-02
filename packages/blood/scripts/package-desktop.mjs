@@ -36,7 +36,7 @@ if (mac) {
   copyFileSync("build/client.exe", join(bin, "Codevisor.exe"))
   openWithoutConsole(join(bin, "Codevisor.exe"))
   copyFileSync("build/screen_channel.dll", join(bin, "screen_channel.dll"))
-  cpSync("build/browser", join(bin, "browser"), { recursive: true, filter: (file) => basename(file) !== "stamp" })
+  cpSync("build/browser", join(bin, "browser"), { recursive: true, filter: (file) => !["stamp", "debug.log"].includes(basename(file)) })
   writeNames("build/client.map", "build/client.exe", join(bin, "Codevisor.names"))
   writeFileSync(join(bin, "report-build.json"), JSON.stringify({ version: values.version.split(/[+-]/)[0], number: values.build, system: "Windows" }))
   stageRuntime(bin, process.env.VCToolsRedistDir)

@@ -37,6 +37,21 @@ Var IsInstalled
 !define LAUNCH '"$INSTDIR\Codevisor.exe"'
 !define COMMAND '"$INSTDIR\Codevisor.exe" --url "%1"'
 
+; A program that is just ending holds its files for a moment longer, above all Chromium with its many parts.
+!define LOCKED_TRIES 40
+!define LOCKED_PAUSE_MS 250
+!macro RemoveFolder FOLDER
+  StrCpy $2 0
+  ${Do}
+    RMDir /r "${FOLDER}"
+    ${IfNot} ${FileExists} "${FOLDER}\*.*"
+      ${ExitDo}
+    ${EndIf}
+    Sleep ${LOCKED_PAUSE_MS}
+    IntOp $2 $2 + 1
+  ${LoopUntil} $2 >= ${LOCKED_TRIES}
+!macroend
+
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
@@ -92,7 +107,7 @@ Section
         MessageBox MB_OK "Quit Codevisor and run its installer again." /SD IDOK
         Abort
       ${EndIf}
-      RMDir /r "${VERSIONFOLDER}"
+      !insertmacro RemoveFolder "${VERSIONFOLDER}"
     ${EndIf}
   ${Else}
     System::Call 'kernel32::CreateDirectoryW(w "$INSTDIR", p 0) i.r0'
@@ -166,7 +181,7 @@ Section "Uninstall"
     Abort
   ${EndIf}
   SetOutPath "$TEMP"
-  RMDir /r "$INSTDIR\versions"
+  !insertmacro RemoveFolder "$INSTDIR\versions"
   IfFileExists "$INSTDIR\versions\*.*" locked
   RMDir /r "$INSTDIR\fetch"
   Delete "$INSTDIR\windows-build"
