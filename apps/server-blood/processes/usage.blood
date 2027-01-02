@@ -1,0 +1,44 @@
+namespace server.processes
+
+/// The processes that write to a file whose path ends so, and that path. Only Linux knows.
+pub struct Writers { pub pids: Vec<i32>, pub path: Option<str> }
+
+priv const MOST_WRITERS: u64 = 64
+priv const LONGEST_OUTPUT_PATH: u64 = 4096
+
+pub fn writers_to(end: str) -> Writers needs { ProcessTable } {
+    let pids: Vec<i32> = Vec.filled(MOST_WRITERS, 0)
+    let path: Vec<u8> = Vec.filled(LONGEST_OUTPUT_PATH, 0)
+    let lengths: Vec<u64> = [0]
+    let count = provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(end) {
+            .Ok(text) => ProcessTable.writers(text, mut pids, mut path, mut lengths),
+            .Err(_) => 0,
+        }
+    }
+    let found: Option<str> = if lengths[0] == 0 { .None } else { .Some(std.text.from_utf8_lossy(path[..lengths[0]])) }
+    Writers { pids: pids[..count].to_vec(), path: found }
+}
+
+/// What these processes and all that they started have computed so far.
+pub fn worked_ms(roots: Vec<i32>, table: Vec<Process>) -> u64 needs { ProcessTable } {
+    let total: u64 = 0
+    for pid in descendants_of(table, roots).items_view() { total += ProcessTable.worked_ms(pid) }
+    total
+}
+
+/// What programs of this name have started themselves, without the programs.
+pub fn started_by(program: str, table: Vec<Process>) -> Vec<i32> needs { ProcessTable } {
+    let parents = std.Set.new<i32>()
+    for process in table { if is_named(process.pid, program) { parents.insert(process.pid) } }
+    [process.pid for process in table if parents.contains(process.parent) && !parents.contains(process.pid)]
+}
+
+priv fn is_named(pid: i32, program: str) -> bool needs { ProcessTable } {
+    provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(program) {
+            .Ok(name) => ProcessTable.is_named(pid, name) == 1,
+            .Err(_) => false,
+        }
+    }
+}

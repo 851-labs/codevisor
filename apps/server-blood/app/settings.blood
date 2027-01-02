@@ -50,6 +50,9 @@ pub struct Settings {
     pub sandboxes_every_ms: f64,
     pub restart_snapshot: Option<str>,
     pub paused_turns: Option<str>,
+    pub sandbox_pause: Option<str>,
+    /// A pause of the machine ends what runs here.
+    pub is_in_sandbox: bool,
     pub storage_move: Option<str>,
     pub mounts: Option<str>,
     pub updater: Option<server.values.Value>,
@@ -122,6 +125,8 @@ pub fn settings_in(given: server.values.Value) -> Settings needs { std.sys.Clock
         sandboxes_every_ms: given.number_of("sandboxesEveryMs") ?? SANDBOXES_EVERY_MS,
         restart_snapshot: given.owned("restartSnapshotPath"),
         paused_turns: given.owned("pausedTurnsPath"),
+        sandbox_pause: given.owned("sandboxPausePath"),
+        is_in_sandbox: given.is_on("isInSandbox"),
         storage_move: given.owned("storageMovePath"),
         mounts: given.owned("mountTable"),
         updater: if given.object_of("updater") is .Some(_) { .Some(given.record("updater")) } else { .None },

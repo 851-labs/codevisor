@@ -25,6 +25,7 @@ const OWN_SOURCES = [
   "pty_host.c",
   "child_host.c",
   "process_table.c",
+  "process_usage.c",
   "screen_host.c",
   "preview_host.c",
   "disk.c",

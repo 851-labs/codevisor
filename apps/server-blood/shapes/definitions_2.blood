@@ -3,6 +3,7 @@ namespace server.shapes
 priv fn definition_2(name: str) -> str {
     match name {
         "ResolvedPluginAccountGuideStep" => r##"["o",["title","s"],["detail","s"],["hint?","s"],["symbol?","s"],["link?",["o",["title","s"],["url","s"]]],["fields",["a","s"]]]"##,
+        "RestartDrainRequest" => r##"["o",["reason?","s"]]"##,
         "RestartDrainState" => r##"["o",["state",["l","idle","draining","drained"]],["remaining","n"],["startedAt","s"],["pausedSessionIds",["a","s"]],["harnessIds?",["a","s"]],["harnessNames?",["r","s"]]]"##,
         "RoleAvailability" => r##"["l","always-on","portable","ephemeral"]"##,
         "RoleHolderView" => r##"["o",["role","s"],["version","n"],["holder?","s"]]"##,

@@ -78,15 +78,16 @@ priv fn continue_turn(app: server.app.App, chat: str, turn: server.values.Value)
     if server.sessions.has_live_turn(app, chat)? || server.sessions.is_archived(app, session)? { return }
     let stopped = turn.texts_of("stoppedTasks")
     if stopped.len() == 0 && server.prompts.parked_question(app, chat)? is .Some(_) { return }
-    if !has_resumed_itself(app, session, turn) { server.prompts.queue_restart_notice(app, chat, update_notice(turn))? }
+    let notice = notice_for(app, turn)
+    note_told(app, chat)
+    if !has_resumed_itself(app, session, turn, notice) { server.prompts.queue_restart_notice(app, chat, notice)? }
 }
 
-priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, turn: server.values.Value) -> bool needs { server.app.AppHost } {
+priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, turn: server.values.Value, notice: str) -> bool needs { server.app.AppHost } {
     let chat = session.said("id")
     let agent = session.owned("agentSessionId") ?? chat.clone()
     if !turn.is_on("resumesInterruptedTurn") || server.sessions.is_loaded(app, .Some(agent.clone())) { return false }
 
-    let notice = update_notice(turn)
     let following = app.feed.follow(["session.updated"])
     // Opening can fail after the agent went on, so only what it does counts.
     let _ = try {
@@ -106,7 +107,7 @@ priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, tu
         if (try server.archives.close_agent(app, opened)) is .Err(failure) { log("Could not close the agent of $chat: ${failure.message}") }
         return false
     }
-    let told: Option<()> = try server.prompts.record_prompt(app, chat, server.delivery.Prompt { message: server.db.new_id(), text: notice, origin: .Some("system") })
+    let told: Option<()> = try server.prompts.record_prompt(app, chat, server.delivery.Prompt { message: server.db.new_id(), text: notice.clone(), origin: .Some("system") })
     if told is .None { log("Could not note the update in $chat") }
     true
 }
@@ -125,6 +126,8 @@ priv fn turn_starts(following: server.app.Following, chat: str) -> bool needs { 
         if event.said("subjectId") == chat && event.record("payload").is_text("turnState", "started") { return true }
     }
 }
+
+priv fn notice_for(app: server.app.App, turn: server.values.Value) -> str { notice_after_pause(app, turn) ?? update_notice(turn) }
 
 priv fn update_notice(turn: server.values.Value) -> str {
     let stopped = turn.texts_of("stoppedTasks")

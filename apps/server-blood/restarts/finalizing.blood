@@ -9,8 +9,10 @@ fn finalize(app: server.app.App, generation: u64, scope: Scope) needs { server.a
 priv fn prepare_restart(app: server.app.App, generation: u64) needs { server.app.AppHost } fails { server.db.Failure, server.thrown.Thrown } {
     let required = app.with_store({ mut store => server.workspaces.sessions_requiring_resume(mut store.db)? })?
     let stopping: Vec<Stopped> = []
-    for chat in required {
+    let commands = if is_pausing_sandbox(app) { app.tasks.running() } else { [] }
+    for chat in with_chats_of(commands, required) {
         let tasks = server.prompts.task_names(latest_page(app, chat)?.items_of("backgroundTasks"))
+        for task in commands { if task.command.chat == .Some(chat.clone()) { tasks.push(command_line(task.command.description, .Some(task.command.text.clone()))) } }
         if tasks.len() > 0 { stopping.push(Stopped { chat: chat.clone(), tasks }) }
     }
     if !app.restarts.is_current(generation) { return }
@@ -20,6 +22,13 @@ priv fn prepare_restart(app: server.app.App, generation: u64) needs { server.app
     close_agents(app, generation, [loaded.said("sessionId") for loaded in app.runner.loaded()])
     if app.restarts.is_current(generation) { for stopped in stopping { mark_stopped(app, stopped) } }
     log("Restart drain complete: ${counted(resuming.len(), "session")} will resume after the restart")
+}
+
+/// A pause of the sandbox ends the commands that chats started through Codevisor too.
+priv fn with_chats_of(commands: Vec<server.tasks.Task>, required: Vec<str>) -> Vec<str> {
+    let all = required.clone()
+    for task in commands { if task.command.chat is .Some(chat) && !all.contains(chat) { all.push(chat.clone()) } }
+    all
 }
 
 priv fn close_for_agent_update(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } {
