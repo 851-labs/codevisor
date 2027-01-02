@@ -1,0 +1,198 @@
+/// The order of a paragraph with Hebrew or Arabic in it. `View.wrap_rich` breaks it into lines as it is read. Here each
+/// line gets its order from left to right, as the Unicode rules for both directions (UAX #9) want it.
+namespace ui
+
+/// A quick look at the first bytes of letters, as nearly every text has none that go to the left. False is certain.
+@budget(max_heap_allocs: 0)
+fn may_go_left(b: [u8]) -> bool {
+    // Hebrew to N’Ko (D6..DF), the marks and what was added later (E0 A0.., E2 80 8F.., EF AC..BB), and the old scripts.
+    for i in 0..b.len {
+        let c = b[i]
+        if c < 0xD6 { continue }
+        if c <= 0xDF { return true }
+        if i + 1 == b.len { return false }
+        let next = b[i + 1]
+        if c == 0xE0 && next < 0xA4 || c == 0xEF && next >= 0xAC || c == 0xF0 && (next == 0x90 || next == 0x9E) {
+            return true
+        }
+        if c == 0xE2 && next == 0x80 && i + 2 < b.len && b[i + 2] == 0x8F { return true }
+    }
+    false
+}
+
+/// The letters of a paragraph: where each starts, and its level. An even one goes to the right.
+priv struct Levels { starts: Vec<u32> = [], levels: Vec<u8> = [], way: ui.RichWay = .Right, has_left: bool = false }
+
+priv fn Levels.of(b: [u8], spans: [ui.RichSpan], from: u64, to: u64) -> Levels {
+    let out = Levels {}
+    let first: Option<ui.RichWay> = .None
+    let s: u64 = 0
+    while s < spans.len && spans[s].end.to_u64() <= from { s += 1 }
+    let i = from
+    while i < to {
+        while s < spans.len && spans[s].end.to_u64() <= i { s += 1 }
+        let next = std.num.min(std.text.next_grapheme_bytes(b, i), to)
+        out.starts.push(i.to_u32())
+        if s < spans.len && spans[s].pad > 0.0 {
+            // What has room around it, such as code, is one thing in the line, like a picture. Whichever way its letters
+            // go, the words around it don't follow them.
+            out.levels.push(ui.tokens.BIDI_ON)
+            i = std.num.min(to, spans[s].end.to_u64())
+            continue
+        }
+        let letter = ui.tokens.BidiCluster.new()
+        let k = i
+        while k < next {
+            let (c, n) = scalar_at(b, k)
+            letter.push(c)
+            k += n
+        }
+        if first is .None { first = way_of(b, i, next) }
+        out.levels.push(letter.finish())
+        i = next
+    }
+    out.way = first ?? .Right
+    ui.tokens.bidi_resolve_implicit_in_place(mut out.levels, out.way is .Left)
+    out.has_left = out.way is .Left || out.levels.any({ l => l % 2 == 1 })
+    move out
+}
+/// The way of the first letter that has one.
+@budget(max_heap_allocs: 0)
+priv fn way_of(b: [u8], from: u64, to: u64) -> Option<ui.RichWay> {
+    let i = from
+    while i < to {
+        let (c, n) = scalar_at(b, i)
+        let class = ui.tokens.bidi_class(c)
+        if class == ui.tokens.BIDI_L { return .Some(.Right) }
+        if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL { return .Some(.Left) }
+        i += n
+    }
+    .None
+}
+/// The letter that byte `at` is in.
+@budget(max_heap_allocs: 0)
+priv fn Levels.index(l: Levels, at: u32) -> u64 {
+    let (low, high) = (0u64, l.starts.len())
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if l.starts[mid] <= at { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// Cuts the runs where the direction changes and gives each its place. Lines without such letters stay as they are.
+fn View.order_rich<Msg>(mut v: ui.View<Msg>, mut t: ui.RichText, b: [u8], spans: [ui.RichSpan]) {
+    let old = std.mem.take(mut t.runs)
+    let runs: Vec<ui.RichRun> = Vec.with_capacity<ui.RichRun>(old.len() + 8)
+    let (levels, until) = (Levels {}, 0u64)
+    for l in 0..t.lines.len() {
+        let line = t.lines[l]
+        let first = runs.len().to_u32()
+        if l == 0 || line.start.to_u64() >= until {
+            let from = line.start.to_u64()
+            until = from
+            while until < b.len && b[until] != '\n' { until += 1 }
+            levels = if may_go_left(b[from..until]) { Levels.of(b, spans, from, until) } else { Levels {} }
+            until += 1
+        }
+        let on = old[line.first.to_u64()..line.last.to_u64()]
+        let w = line.w
+        if levels.has_left { w = v.order_line(mut runs, mut t.exact, on, b, spans, levels) }
+        else { for run in on { runs.push(run) } }
+        t.lines[l] = ui.RichLine { first, last: runs.len().to_u32(), w, way: levels.way, ..line }
+        t.width = std.num.max(t.width, w)
+    }
+    t.runs = move runs
+}
+
+/// Adds the runs of one line and gives how wide it is. A space between two runs becomes one of its own, so that
+/// whatever goes through the runs finds all of the line in them.
+priv fn View.order_line<Msg>(
+    mut v: ui.View<Msg>, mut out: Vec<ui.RichRun>, mut exact: bool, on: [ui.RichRun], b: [u8], spans: [ui.RichSpan]
+    levels: Levels
+) -> f32 {
+    let parts: Vec<Part> = []
+    let first = out.len()
+    for r in 0..on.len {
+        let run = on[r]
+        let pad = spans[run.span.to_u64()].pad
+        if r > 0 && run.start > on[r - 1].end {
+            let last = on[r - 1]
+            let w = run.x - pad - last.x - last.w - spans[last.span.to_u64()].pad
+            let level = levels.levels[levels.index(last.end)]
+            let span = last.span
+            while span < run.span && spans[span.to_u64()].end <= last.end { span += 1 }
+            out.push(ui.RichRun { start: last.end, end: run.start, span, line: run.line, x: 0.0, w, way: way_at(level) })
+            parts.push(Part { level, pad: 0.0 })
+        }
+        let i = levels.index(run.start)
+        let from = run.start
+        while from < run.end {
+            let level = levels.levels[i]
+            i += 1
+            while i < levels.starts.len() && levels.starts[i] < run.end && levels.levels[i] == level { i += 1 }
+            let to = if i < levels.starts.len() { std.num.min(levels.starts[i], run.end) } else { run.end }
+            let w = run.w
+            if from != run.start || to != run.end {
+                let (own, known) = v.measure_known(b[from.to_u64()..to.to_u64()], spans[run.span.to_u64()].font)
+                if !known { exact = false }
+                w = own
+            }
+            let way = if pad > 0.0 { way_of(b, from.to_u64(), to.to_u64()) ?? .Right } else { way_at(level) }
+            out.push(ui.RichRun { start: from, end: to, x: 0.0, w, way, ..run })
+            parts.push(Part { level, pad })
+            from = to
+        }
+    }
+    let order = [ui.tokens.BidiRun { start: i, len: 1, level: parts[i].level } for i in 0..parts.len()]
+    ui.tokens.bidi_reorder_runs_in_place(mut order)
+    let x: f32 = 0.0
+    for one in order {
+        let (i, pad) = (first + one.start, parts[one.start].pad)
+        out[i].x = x + pad
+        x += out[i].w + pad * 2.0
+    }
+    x
+}
+/// Independent: a space between two runs has the level of the text around it, and never room of its own.
+@derive(Copy) priv struct Part { level: u8, pad: f32 }
+@budget(max_heap_allocs: 0)
+priv fn way_at(level: u8) -> ui.RichWay { if level % 2 == 1 { .Left } else { .Right } }
+
+/// Right-to-left mark. Nobody sees it, and brackets after it turn around.
+pub const LEFTWARD_MARK: str = "\u{200F}"
+/// Whether what draws `part` of a run can't see from its letters that it goes to the left, as with a bracket alone.
+@budget(max_heap_allocs: 0)
+pub fn RichRun.hides_its_way(run: ui.RichRun, part: str) -> bool {
+    run.way is .Left && way_of(part, 0, part.len()) is .None
+}
+
+/// What bytes `from..to` of a line cover: its left and right ends, from left to right. Where the line goes both ways
+/// these can be several.
+pub fn View.rich_parts<Msg>(
+    mut v: ui.View<Msg>, t: ui.RichText, text: str, spans: [ui.RichSpan], line: ui.RichLine, from: u32, to: u32
+) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    for r in line.first.to_u64()..line.last.to_u64() {
+        let run = t.runs[r]
+        let (a, z) = (std.num.max(from, run.start), std.num.min(to, run.end))
+        if a >= z { continue }
+        let (x, end) = (v.rich_run_x(run, text, spans, a), v.rich_run_x(run, text, spans, z))
+        out.push((std.num.min(x, end), std.num.max(x, end)))
+    }
+    out.sort_by({ a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    let joined: Vec<(f32, f32)> = []
+    for part in out {
+        let n = joined.len()
+        if n > 0 && part.0 <= joined[n - 1].1 + 0.5 { joined[n - 1].1 = std.num.max(joined[n - 1].1, part.1) }
+        else { joined.push(part) }
+    }
+    joined
+}
+/// Whether all of it goes to the right, so that what is between two places is between their offsets.
+@budget(max_heap_allocs: 0)
+pub fn RichText.goes_right(t: ui.RichText, line: ui.RichLine) -> bool {
+    if line.way is .Left { return false }
+    for r in line.first.to_u64()..line.last.to_u64() { if t.runs[r].way is .Left { return false } }
+    true
+}

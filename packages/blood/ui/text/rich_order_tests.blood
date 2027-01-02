@@ -1,0 +1,107 @@
+/// Hebrew and Arabic between Latin words, in lines of several fonts. Hebrew letters in the comments are in the order
+/// they are read.
+namespace ui
+
+priv const ROOM: f32 = 1000.0
+/// The parts of the first line from left to right, with a bar between them.
+priv fn in_sight(value: str, spans: [ui.RichSpan]) -> str {
+    let t = wrapped(value, spans, ROOM)
+    let line = t.lines[0]
+    let runs = t.runs[line.first.to_u64()..line.last.to_u64()].to_vec()
+    runs.sort_by({ a, b => if a.x < b.x { .Less } else if a.x > b.x { .Greater } else { .Equal } })
+    std.text.join([value[r.start.to_u64()..r.end.to_u64()].clone() for r in runs], "|")
+}
+/// Spans that end at these places, each in another font than the one before.
+priv fn styled(ends: [u64], chip: Option<u64>) -> Vec<ui.RichSpan> {
+    let out: Vec<ui.RichSpan> = []
+    for i in 0..ends.len {
+        let font = ui.Font.sized(13.0, if i % 2 == 0 { ui.FACE_REGULAR } else { ui.FACE_BOLD })
+        out.push(ui.RichSpan { end: ends[i].to_u32(), font, pad: if chip == .Some(i) { 4.0 } else { 0.0 } })
+    }
+    out
+}
+
+test "text without such letters keeps its runs, and nothing is looked at twice" {
+    let value = "bold “quotes” → é 漢字 🎉"
+    let t = wrapped(value, one(value), ROOM)
+    assert !may_go_left(value) && t.runs.len() == 1 && t.goes_right(t.lines[0])
+    for left in ["שלום", "مرحبا", "a\u{200F}b", "\u{FB1D}"] { assert may_go_left(left) }
+}
+test "bold words of a Hebrew sentence follow each other to the left" {
+    // אחת **שתיים** שלוש
+    let value = "אחת שתיים שלוש"
+    assert in_sight(value, styled([7, 17, value.len()], .None)) == "שלוש| |שתיים| |אחת"
+}
+test "an English word and a number keep their own order in a Hebrew sentence" {
+    let value = "יש 12 קבצים ב src/main.ts עכשיו"
+    assert in_sight(value, one(value)) == " עכשיו|src/main.ts| קבצים ב |12|יש "
+}
+test "code in a Hebrew sentence stays one piece, with its room on both sides" {
+    // הרץ `npm test --all` שוב
+    let value = "הרץ npm test --all שוב"
+    let spans = styled([7, 21, value.len()], .Some(1))
+    assert in_sight(value, spans) == "שוב| |npm test --all| |הרץ"
+    let t = wrapped(value, spans, ROOM)
+    let code = t.runs.find({ r => r.start == 7 }) ?? ui.RichRun { start: 0, end: 0, span: 0, line: 0, x: 0.0, w: 0.0 }
+    let before = t.runs.find({ r => r.start == 0 }) ?? code
+    assert code.way is .Right && before.way is .Left
+    // The space and the room of the code are between the two.
+    assert before.x - code.x - code.w > 4.0
+}
+test "code before an English word doesn’t pull it to its other side" {
+    // הפונקציה `tone()`. README מסביר
+    let value = "הפונקציה tone(). README מסביר"
+    assert in_sight(value, styled([17, 23, value.len()], .Some(1))) == " מסביר|README|. |tone()| |הפונקציה"
+}
+test "a wrapped line that starts with an English word is still a line of its Hebrew paragraph" {
+    let value = "אחת שתיים README שלוש"
+    for w in 40..200u64 {
+        let t = wrapped(value, one(value), w.to_f32())
+        for line in t.lines { assert line.way is .Left }
+        for line in t.lines {
+            if line.start != 18 || line.last - line.first < 2 { continue }
+            let (readme, next) = (t.runs[line.first.to_u64()], t.runs[line.first.to_u64() + 1])
+            assert readme.way is .Right && next.x < readme.x
+        }
+    }
+}
+test "each paragraph goes its own way" {
+    let value = "hello\nשלום README\nworld"
+    let t = wrapped(value, one(value), ROOM)
+    assert [line.way for line in t.lines] == [.Right, .Left, .Right]
+}
+test "every place of a mixed line is found again where it is" {
+    let w = ui.Scene.new<u32>(400.0, 300.0)
+    for value in ["see שלום עולם (now) 12", "שלום README, עולם!", "مرحبا a b"] {
+        let spans = one(value)
+        let t = w.slab.v.wrap_rich(value, spans, ROOM)
+        let line = t.lines[0]
+        for run in t.runs {
+            let i = run.start.to_u64()
+            while i < run.end.to_u64() {
+                let next = std.text.next_grapheme_bytes(value, i)
+                let (a, z) = (w.slab.v.rich_run_x(run, value, spans, i.to_u32()), w.slab.v.rich_run_x(run, value, spans, next.to_u32()))
+                // Nearer to where the letter begins than to where it ends.
+                assert w.slab.v.rich_offset(t, value, spans, line, a * 0.7 + z * 0.3) == i.to_u32()
+                i = next
+            }
+        }
+    }
+}
+test "a selection across both ways is where its letters are" {
+    let w = ui.Scene.new<u32>(400.0, 300.0)
+    let value = "abc שלום def"
+    let spans = one(value)
+    let t = w.slab.v.wrap_rich(value, spans, ROOM)
+    let line = t.lines[0]
+    assert w.slab.v.rich_parts(t, value, spans, line, 0, value.len().to_u32()).len() == 1
+    // From inside of the English word to inside of the Hebrew one: two parts with the rest of the Hebrew between them.
+    let parts = w.slab.v.rich_parts(t, value, spans, line, 1, 8)
+    assert parts.len() == 2 && parts[1].1 <= line.w && parts[0].1 < parts[1].0
+}
+test "a bracket alone can’t say which way it goes" {
+    let value = "שלום (README)"
+    let t = wrapped(value, one(value), ROOM)
+    let hidden = [value[r.start.to_u64()..r.end.to_u64()].clone() for r in t.runs if r.hides_its_way(value[r.start.to_u64()..r.end.to_u64()])]
+    assert hidden == [")"]
+}

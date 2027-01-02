@@ -925,7 +925,10 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
             if l.end == l.start { continue }
             let is_tinted = look.tints_line(flow, l)
             if !l.tabs && !is_tinted {
-                let _ = v.paint_text(cut(shown, l.start, l.end), ui.PaintText { at: ui.Rect.new(l.x, y, l.w + 80.0, flow.line_h), color: look.color, font: look.font })
+                let words: view str = cut(shown, l.start, l.end)
+                let led = if l.lead is .Own { "" } else { "${l.lead.mark()}$words" }
+                if !(l.lead is .Own) { words = led }
+                let _ = v.paint_text(words, ui.PaintText { at: ui.Rect.new(l.x, y, l.w + 80.0, flow.line_h), color: look.color, font: look.font })
                 continue
             }
             let k = l.first

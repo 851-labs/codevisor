@@ -53,6 +53,16 @@ priv fn LinePainter.x_of<Msg>(t: LinePainter, mut v: ui.View<Msg>, at: u32) -> f
     t.left + v.rich_x(t.text.text, t.value, t.text.spans(t.piece)[0..], t.line, at)
 }
 
+/// The same for a byte of this run, also right behind it.
+priv fn LinePainter.x_in<Msg>(t: LinePainter, mut v: ui.View<Msg>, run: ui.RichRun, at: u32) -> f32 {
+    t.left + v.rich_run_x(run, t.value, t.text.spans(t.piece)[0..], at)
+}
+/// What bytes `from..to` of the piece cover in this line, from left to right. It is one range unless the line goes both
+/// ways.
+priv fn LinePainter.parts<Msg>(t: LinePainter, mut v: ui.View<Msg>, from: u32, to: u32) -> Vec<(f32, f32)> {
+    let all = v.rich_parts(t.text.text, t.value, t.text.spans(t.piece)[0..], t.line, from, to)
+    [(t.left + one.0, t.left + one.1) for one in all]
+}
 /// The bytes of the piece that are selected. One past the end is its line break.
 priv fn selected_in_piece(picked: Option<(u32, u32)>, piece: Piece) -> Option<(u32, u32)> {
     let .Some((from, to)) = picked else { return .None }
@@ -122,9 +132,6 @@ priv fn paint_match<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, byt
     let (start, end) = bytes
     let line = t.line
     if end <= line.start || start > line.end || start == end { return }
-    let from = if start <= line.start { t.left } else { t.x_of(mut v, start) }
-    let to = if end >= line.end { t.left + line.w } else { t.x_of(mut v, end) }
-    if to <= from { return }
     // As tall as its letters, which a line has more room than.
     let size = a.p.size(.Body)
     for i in line.first.to_u64()..line.last.to_u64() {
@@ -132,8 +139,17 @@ priv fn paint_match<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, byt
         if run.start <= start && start < run.end { size = t.text.spans(t.piece)[run.span.to_u64()].font.size_pt }
     }
     let y = std.f32.round(t.baseline - size * kit.ASCENT)
-    let at = ui.Rect.new(from - 1.0, y, to - from + 2.0, std.f32.ceil(size * (kit.ASCENT + kit.DESCENT)))
-    kit.fill_rect(mut v, at, ink.scale_alpha(t.text.opacity), MATCH_RADIUS)
+    let h = std.f32.ceil(size * (kit.ASCENT + kit.DESCENT))
+    let color = ink.scale_alpha(t.text.opacity)
+    if !t.text.text.goes_right(line) {
+        for (from, to) in t.parts(mut v, start, end) {
+            kit.fill_rect(mut v, ui.Rect.new(from - 1.0, y, to - from + 2.0, h), color, MATCH_RADIUS)
+        }
+        return
+    }
+    let from = if start <= line.start { t.left } else { t.x_of(mut v, start) }
+    let to = if end >= line.end { t.left + line.w } else { t.x_of(mut v, end) }
+    if to > from { kit.fill_rect(mut v, ui.Rect.new(from - 1.0, y, to - from + 2.0, h), color, MATCH_RADIUS) }
 }
 priv const MATCH_RADIUS: f32 = 3.0
 priv fn paint_range<Msg>(
@@ -142,11 +158,24 @@ priv fn paint_range<Msg>(
     let (start, end) = bytes
     let (b, line) = (t.text, t.line)
     if end <= line.start || start > line.end || start == end { return }
-    let from = if start <= line.start { t.left } else { t.x_of(mut v, start) }
     // A selection that goes on reaches the edge, as it does in a text view.
     let goes_on = end > line.end && (
         t.line_index + 1 < b.visible_lines || end > t.piece.end - t.piece.start
     ) && b.align == 0.0
+    let (h, color) = (b.line_height_at(t.line_index), ink.scale_alpha(b.opacity))
+    if !b.text.goes_right(line) {
+        let parts = t.parts(mut v, start, end)
+        // It goes on where the line ends, which is at the left if its paragraph started at the right.
+        let is_left = line.way is .Left
+        if goes_on && !parts.is_empty() {
+            let last = parts.len() - 1
+            if is_left { parts[0].0 = std.num.min(edge, parts[0].0) }
+            else { parts[last].1 = std.num.max(edge + b.w, parts[last].1) }
+        }
+        for (from, to) in parts { kit.fill_rect(mut v, ui.Rect.new(from, top, to - from, h), color) }
+        return
+    }
+    let from = if start <= line.start { t.left } else { t.x_of(mut v, start) }
     let to = if goes_on {
         std.num.max(edge + b.w, t.left + line.w)
     } else if end >= line.end {
@@ -154,10 +183,7 @@ priv fn paint_range<Msg>(
     } else {
         t.x_of(mut v, end)
     }
-    if to > from {
-        let color = ink.scale_alpha(b.opacity)
-        kit.fill_rect(mut v, ui.Rect.new(from, top, to - from, b.line_height_at(t.line_index)), color)
-    }
+    if to > from { kit.fill_rect(mut v, ui.Rect.new(from, top, to - from, h), color) }
 }
 
 /// The chip under code in a text, as tall as the code font whatever is around it. None if the run has no chip.
@@ -190,8 +216,11 @@ priv fn paint_selected_chip<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePain
     if from >= to { return }
     let .Some(at) = t.chip_rect(a, run) else { return }
     let whole = from == run.start && to == run.end
-    let left = if from == run.start { at.x } else { t.x_of(mut v, from) }
-    let right = if to == run.end { at.x + at.w } else { t.x_of(mut v, to) }
+    let (starts, ends) = (from == run.start, to == run.end)
+    let (first, last) = (t.x_in(mut v, run, from), t.x_in(mut v, run, to))
+    let (left, right) = if run.way is .Left {
+        (if ends { at.x } else { last }, if starts { at.x + at.w } else { first })
+    } else { (if starts { at.x } else { first }, if ends { at.x + at.w } else { last }) }
     let color = ui.Color.over_srgb(a.selection_color, a.p.ink(1.0), CHIP_ALPHA * t.opacity)
     kit.fill_rect(
         mut v, ui.Rect.new(left, at.y, right - left, at.h), color, if whole { a.p.clamped_radius(5.0) } else { 0.0 }
@@ -213,7 +242,7 @@ priv fn paint_run<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, run: 
         kit.fill_rect(mut v, ui.Rect.new(x, line + 2.0, run.w, 1.0), color)
     }
     if settled {
-        kit.paint_text(mut v, t.value[run.start.to_u64()..run.end.to_u64()], x, t.baseline, run.w, span.font, color)
+        paint_part(mut v, t, run, (run.start, run.end), x, span.font, color)
         return
     }
     // Cut the run where its words appeared, and fade each part in.
@@ -223,13 +252,23 @@ priv fn paint_run<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, run: 
         let to = std.num.min(end, birth.end)
         if birth.time_ns <= a.now {
             let (first, z) = (at - t.piece.start, to - t.piece.start)
-            let from = t.x_of(mut v, first)
+            let from = if run.way is .Left { t.x_in(mut v, run, z) } else { t.x_in(mut v, run, first) }
             let shade = color.scale_alpha(reveal_alpha(birth.time_ns, a.now))
-            kit.paint_text(mut v, t.value[first.to_u64()..z.to_u64()], from, t.baseline, run.w, span.font, shade)
+            paint_part(mut v, t, run, (first, z), from, span.font, shade)
         }
         at = to
         if at >= end { return }
     }
+}
+
+/// Bytes of a run at `x`, which is their left end.
+priv fn paint_part<Msg>(
+    mut v: ui.View<Msg>, t: LinePainter, run: ui.RichRun, bytes: (u32, u32), x: f32, font: ui.Font, color: ui.Color
+) {
+    let part = t.value[bytes.0.to_u64()..bytes.1.to_u64()]
+    if run.hides_its_way(part) {
+        kit.paint_text(mut v, "${ui.LEFTWARD_MARK}$part", x, t.baseline, run.w, font, color)
+    } else { kit.paint_text(mut v, part, x, t.baseline, run.w, font, color) }
 }
 
 /// Whether the text up to byte `end` has faded in.

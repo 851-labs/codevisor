@@ -257,7 +257,12 @@ namespace ui
     pub hard: bool
     /// Has tabs this flow placed itself, so the text between them has to be drawn piece by piece.
     tabs: bool = false
+    lead: LineLead = .Own
 }
+/// Who says at which side a line starts: its own first letter, or its paragraph where that one would say the other.
+@derive(Copy, Eq) enum LineLead { Own, Rightward, Leftward }
+/// Nobody sees it, and what draws the line goes by it.
+fn LineLead.mark(l: LineLead) -> str { match l { .Own => "", .Rightward => "\u{200E}", .Leftward => ui.LEFTWARD_MARK.clone() } }
 
 /// `text` wrapped at `width`, with the x of every grapheme.
 pub struct TextFlow {
@@ -444,11 +449,22 @@ priv fn flow_paragraph(mut c: ui.engine.TextMeasureCache, mut flow: TextFlow, mu
         while ink > start && is_blank(heads[ink - 1]) { ink -= 1 }
         if whole.mixed {
             let xs: Vec<f32> = []
+            let lead: LineLead = .Own
             if hard && start == 0 { xs.append_copy(whole.xs) }
             else {
                 let (line, line_miss) = c.shape(own[whole.at[start]..whole.at[stop]], size_pt, sc, face)
                 if line_miss { missed = true }
-                xs = move line.xs
+                if line.rtl != whole.rtl && own[whole.at[start]..whole.at[ink]].len > 0 {
+                    // A wrapped line can begin with an English word of a Hebrew sentence.
+                    lead = if whole.rtl { .Leftward } else { .Rightward }
+                    let marked: Vec<u8> = []
+                    marked.push_bytes(lead.mark())
+                    marked.push_bytes(own[whole.at[start]..whole.at[stop]])
+                    let (again, missed_again) = c.shape(marked, size_pt, sc, face)
+                    if missed_again { missed = true }
+                    // The mark is a letter of its own, without any width.
+                    for k in 1..again.xs.len() { xs.push(again.xs[k]) }
+                } else { xs = move line.xs }
             }
             let wide: f32 = 0.0
             for x in xs { wide = std.num.max<f32>(wide, x) }
@@ -457,7 +473,7 @@ priv fn flow_paragraph(mut c: ui.engine.TextMeasureCache, mut flow: TextFlow, mu
                 flow.at.push(from + whole.at[start + k])
                 flow.xs.push(dx + (if k < xs.len() { xs[k] } else { wide }))
             }
-            flow.lines.push(FlowLine { start: from + whole.at[start], end: from + whole.at[stop], first, count: stop - start + 1, x: dx, w: wide, hard })
+            flow.lines.push(FlowLine { start: from + whole.at[start], end: from + whole.at[stop], first, count: stop - start + 1, x: dx, w: wide, hard, lead })
         } else if tabs {
             let x: f32 = 0.0
             let wide: f32 = 0.0

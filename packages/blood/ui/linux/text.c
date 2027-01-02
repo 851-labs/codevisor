@@ -364,9 +364,9 @@ static uint16_t spare_slot(UiText *t, const FaceSource *source) {
     return (uint16_t)(SPARE_SLOT + t->spares++);
 }
 
-// The spare slot of a face that has `letter`, in color when that is asked for.
-static uint16_t spare_for(UiText *t, uint32_t letter, bool colored) {
-    uint32_t key = letter | (colored ? 1u << 31 : 0u);
+// The spare slot of a face that has `letter`, in color or bold when that is asked for.
+static uint16_t spare_for(UiText *t, uint32_t letter, bool colored, bool bold) {
+    uint32_t key = letter | (colored ? 1u << 31 : 0u) | (bold ? 1u << 30 : 0u);
     uint32_t home = (key * 0x9E3779B1u) >> (32u - SPARE_BITS);
     SpareEntry *e = NULL;
     for (uint32_t probe = 0; probe < 16u && !e; probe++) {
@@ -376,7 +376,7 @@ static uint16_t spare_for(UiText *t, uint32_t letter, bool colored) {
     }
     if (!e) e = &t->spare_of[home];
     FaceSource found = { .from = FILE_FACE, .file.colored = colored };
-    bool is_there = ui_fc_find_letter(colored ? "Noto Color Emoji" : "sans-serif", letter, colored, found.file.path, FONT_PATH, &found.file.index);
+    bool is_there = ui_fc_find_letter(colored ? "Noto Color Emoji" : "sans-serif", letter, colored, bold, found.file.path, FONT_PATH, &found.file.index);
     *e = (SpareEntry){ .letter = key, .slot = is_there ? spare_slot(t, &found) : NO_SPARE, .used = true };
     return e->slot;
 }
@@ -698,11 +698,12 @@ static uint16_t slot_for(UiText *t, SizedFont *f, uint16_t slot, const uint8_t *
     uint32_t next = at + letter_len(s[at]);
     uint32_t after = next < len ? ui_utf8_scalar_at(s, len, next) : 0u;
     if ((is_picture(c) && after != 0xFE0Eu) || after == 0xFE0Fu) {
-        uint16_t colored = spare_for(t, c, true);
+        uint16_t colored = spare_for(t, c, true, false);
         if (colored != NO_SPARE) return colored;
     }
     if (c < 0x20u || FT_Get_Char_Index(f->ft, c) != 0u) return slot;
-    uint16_t spare = spare_for(t, c, false);
+    const FaceSource *own = &t->faces[slot];
+    uint16_t spare = spare_for(t, c, false, own->from == OWN_FACE && own->own.weight >= 600);
     return spare == NO_SPARE ? slot : spare;
 }
 
@@ -1425,7 +1426,7 @@ uint64_t ui_text_carets(UiText *t, const uint8_t *text, uint64_t len, float size
 bool ui_text_emoji(UiText *t, const uint8_t *s, uint32_t len, float px, uint32_t at[4]) {
     if (!t || !s || len == 0u) return false;
     pthread_mutex_lock(&t->mu);
-    uint16_t slot = spare_for(t, ui_utf8_scalar_at(s, len, 0u), true);
+    uint16_t slot = spare_for(t, ui_utf8_scalar_at(s, len, 0u), true, false);
     SizedFont *f = slot == NO_SPARE ? NULL : get_font(t, slot, ft_size_milli(px / t->scale));
     const GlyphEntry *e = NULL;
     float w = 0.0f;

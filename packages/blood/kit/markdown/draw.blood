@@ -162,15 +162,22 @@ priv fn draw_margins<Msg>(mut v: ui.View<Msg>, a: DocPainter) {
             if a.doc.presentation is .Conversation {
                 color = .Secondary
                 font = marker_font(block.marker, a.p.metrics)
-                width = std.num.max(1.0, b.x - x)
+                width = if b.is_mirrored { x - b.x - b.w } else { b.x - x }
+                width = std.num.max(1.0, width)
             }
-            kit.paint_text(mut v, block.marker, a.x + x, a.y + b.y + b.line_baseline(0), width, font, color.color(a.p))
+            let marker: view str = block.marker
+            // “1.” has its point on the other side there.
+            let turned = if b.is_mirrored { "${ui.LEFTWARD_MARK}$marker" } else { "" }
+            if b.is_mirrored { marker = turned; x -= v.measure_text(turned, font) }
+            kit.paint_text(mut v, marker, a.x + x, a.y + b.y + b.line_baseline(0), width, font, color.color(a.p))
         }
         let above: u64 = if b.block > 0 { a.doc.blocks[b.block - 1].quote } else { 0 }
         for q in 0..block.quote {
             // The bar of a quote that goes on closes the gap to the block above.
             let up = if q < above { block.before } else { 0.0 }
-            let bar = ui.Rect.new(a.x + b.margin_x + q.to_f32() * QUOTE_INDENT, a.y + b.y - up, 2.0, b.height() + up)
+            let inset = q.to_f32() * QUOTE_INDENT
+            let left = if b.is_mirrored { b.margin_x - inset - 2.0 } else { b.margin_x + inset }
+            let bar = ui.Rect.new(a.x + left, a.y + b.y - up, 2.0, b.height() + up)
             kit.fill_rect(mut v, bar, a.p.mixed_ink(SEPARATOR_ALPHA))
         }
     }

@@ -31,7 +31,10 @@ priv fn TextLine.preview(line: TextLine, mut v: ui.View<Msg>, text: str, room: f
     if flow.lines.len() < 2 { line.write(mut v, text, room, .Tail); return }
     line.write(mut v, text[0..flow.lines[0].end.to_u64()].clone(), room, .Tail)
     let second = TextLine { y: line.y + line.h, ..line }
-    second.write(mut v, text[flow.lines[1].start.to_u64()..].clone(), room, .Tail)
+    let rest = text[flow.lines[1].start.to_u64()..]
+    // It can begin with an English word of a Hebrew message.
+    let lead = if flow.lines[1].way is .Left { ui.LEFTWARD_MARK } else { "" }
+    second.write(mut v, "$lead$rest", room, .Tail)
 }
 
 priv fn TextLine.typing(line: TextLine, mut v: ui.View<Msg>, p: kit.Palette, room: f32, moving: bool) {

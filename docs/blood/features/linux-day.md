@@ -35,7 +35,7 @@ What people see every day comes first.
 - [ ] (S) Upload a whole folder to a page. The page gets its files without the folder's names, and a folder with a single file gives it nothing. Chromium asks in a window of its own first, and ends when it can't open one.
 - [ ] (S) Printing, touch, and pasting with the middle button in web pages.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
-- [ ] (M) Messages in Hebrew and Arabic: their bold words, code and links stand from the left to the right, and so does a wrapped line that starts with an English word. `ui/text/rich.blood` puts a line together without a direction, so it is the same on a Mac.
+- [x] Messages in Hebrew and Arabic, on every system: bold words, code, links, lists and wrapped lines are in the order in which people read them, in the transcript, the message field and the sidebar, with selection and caret.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
 - [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.

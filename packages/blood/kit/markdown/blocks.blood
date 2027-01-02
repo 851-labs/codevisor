@@ -149,9 +149,11 @@ priv fn layout_prose<Msg>(
     let (k, t) = wrap_piece(mut v, c.doc, key, b.first, w, c.theme)
     let count = t.lines.len() - if ends { 1 } else { 0 }
     let size = c.theme.size(size)
+    let is_mirrored = t.lines[0].way is .Left
     LaidText {
-        block: i, piece: b.first, key: k, x: c.x + place.indent, y: 0.0, w
-        marker_x: c.x + place.marker, margin_x: c.x
+        block: i, piece: b.first, key: k, x: if is_mirrored { c.x } else { c.x + place.indent }, y: 0.0, w
+        marker_x: if is_mirrored { c.x + c.w - place.marker } else { c.x + place.marker }
+        margin_x: if is_mirrored { c.x + c.w } else { c.x }, is_mirrored, starts_at_its_side: true
         line_height: c.theme.line(size), baseline: c.theme.baseline(size), extra_height: rounding_height(size)
         tall_lines: find_tall_lines(t, piece, count, if b.heading > 0 { .Heading } else { .Plain }, c.theme)
         visible_lines: count_visible_lines(

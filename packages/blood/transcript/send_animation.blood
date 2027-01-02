@@ -201,10 +201,19 @@ priv fn SendPath.draw_words(w: SendPath, mut v: ui.View<Msg>, g: DrawContext, sh
         while i < end {
             while l + 1 < w.typed_layout.lines.len() && w.typed_layout.lines[l + 1].start <= i + skip { l += 1 }
             let typed_end = w.typed_layout.lines[l].end - skip
-            let bubble_x = edge + v.rich_x(b.text, value, b.spans(piece)[0..], line, i.to_u32())
-            let typed_x = w.left + w.typed_layout.x_on(l, i + skip)
             let z = word_end(bytes, i, end, typed_end)
+            let both_ways = !b.text.goes_right(line)
+            let bubble_x = v.rich_x(b.text, value, b.spans(piece)[0..], line, i.to_u32())
+            let typed_x = w.typed_layout.x_on(l, i + skip)
+            if both_ways {
+                // A word that goes to the left is drawn from its other end.
+                bubble_x = std.num.min(bubble_x, v.rich_x(b.text, value, b.spans(piece)[0..], line, z.to_u32()))
+                typed_x = std.num.min(typed_x, w.typed_layout.x_on(l, z + skip))
+            }
+            bubble_x += edge + if b.starts_at_its_side { b.line_inset(k) } else { 0.0 }
+            typed_x += w.left
             loop {
+                if both_ways { break }
                 let next = skip_blanks(bytes, z, end)
                 if next == z || next >= end || next >= typed_end { break }
                 let next_bubble_x = edge + v.rich_x(b.text, value, b.spans(piece)[0..], line, next.to_u32())
