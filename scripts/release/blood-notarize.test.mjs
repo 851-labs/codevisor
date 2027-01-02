@@ -94,3 +94,19 @@ test("the workflow starts only by hand, publishes nothing and keeps the app for 
   assert.ok(network.length >= 8)
   for (const step of network.slice(1)) assert.match(step, /timeout-minutes: \d+/, step)
 })
+
+test("nothing reaches Apple without the word that somebody types", () => {
+  const job = (name) =>
+    workflow
+      .split(`\n  ${name}:\n`)
+      .at(-1)
+      .split(/\n {2}\w+:\n/)[0]
+  const input = workflow.split("\n      word:\n")[1].split("\npermissions:")[0]
+  assert.match(input, /required: true/)
+  assert.doesNotMatch(input, /default:/)
+  assert.match(job("word"), /\[\[ "\$WORD" == "send to Apple" \]\] \|\| \{.*exit 1; \}/)
+  assert.match(job("turn"), /needs: word\n/)
+  assert.match(job("notarize"), /needs: \[word, turn\]\n {4}if: inputs\.word == 'send to Apple'\n/)
+  assert.match(job("notarize"), /notarize\.mjs/)
+  assert.doesNotMatch(job("try"), /APP_STORE_CONNECT|notarize\.mjs/)
+})
