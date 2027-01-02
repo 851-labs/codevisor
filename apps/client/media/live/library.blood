@@ -167,6 +167,13 @@ priv fn download(
             let hosts: Vec<str> = [machine.clone()]
             (move hosts, "site-icon:$theme:$origin", move r)
         }
+        .AppIcon { machine, bundle, path } => {
+            let r = api.Request.new(.Get, "/v1/tool-icons/app")
+            r.add_query("bundleId", bundle)
+            if !path.is_empty() { r.add_query("path", path) }
+            let hosts: Vec<str> = [machine.clone()]
+            (move hosts, "app-icon:$bundle:$path", move r)
+        }
         .LinkPreview { machine, url } => {
             let r = api.Request.new(.Get, "/v1/link-previews/image")
             r.add_query("url", url)

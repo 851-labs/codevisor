@@ -162,7 +162,9 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
         draw_run(mut v, g, r, line, spot, y, inset, state)
         return
     }
-    if !group && !line.symbol.is_none() {
+    if !group && line.picture is .Some(picture) {
+        draw_picture(mut v, "icon${spot.line}", picture, r.x + inset + 8.0, y + spot.h / 2.0)
+    } else if !group && !line.symbol.is_none() {
         // Its image starts before the column. What shows of it doesn't.
         kit.Glyph {
             symbol: line.symbol, color: ink
@@ -207,6 +209,15 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
         v.end(move over)
     }
     v.end(move at)
+}
+/// Around the same middle as a symbol.
+priv fn draw_picture(mut v: ui.View<Msg>, key: str, picture: StepPicture, x: f32, y: f32) {
+    let side: f32 = if picture.shape is .App { 15.0 } else { 12.0 }
+    kit.place_at(mut v, key, x - side / 2.0, y - side / 2.0) { mut v =>
+        let style = v.style(ui.Style { radius: side / 4.0, clip_children: true })
+        v.picture("picture", ui.Size { w: side, h: side }, ui.Picture { name: picture.source.clone() }, style)
+        v.decorative()
+    }
 }
 /// The focus ring of a head goes around its words and arrow. It stays within the line's height, since the
 /// section above and below may be cut off right there.

@@ -51,6 +51,7 @@ fn timeline_end(t: client.chats.Turn) -> u64 {
 
 fn add_steps(
     mut notes: Vec<transcript.WorkStep>, t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0
+    art: Art = Art {}
 ) {
     let i = start
     let recent: Vec<u64> = []
@@ -69,13 +70,15 @@ fn add_steps(
         let .Did(first) = part else { continue }
         if first.kind is .ImageGeneration { continue }
         let agent = first.kind is .Agent
-        let calls: Vec<transcript.WorkStep> = [tool_step(t.id, first, bodies)]
+        let calls: Vec<transcript.WorkStep> = [tool_step(t.id, first, bodies, art)]
         let order: Vec<(Category, u64)> = [(category(first.kind), 1)]
+        let own = !(first.gateway is .Plain)
         while i < end {
             let .Did(step) = t.parts[i] else { break }
             if step.kind is .ImageGeneration || (step.kind is .Agent) != agent { break }
             i += 1
-            calls.push(tool_step(t.id, step, bodies))
+            calls.push(tool_step(t.id, step, bodies, art))
+            if step.gateway is .Plain { own = false }
             let kind = category(step.kind)
             if order.find_index({ pair => pair.0 == kind }) is .Some(at) { order[at].1 += 1 }
             else { order.push((kind, 1)) }
@@ -94,9 +97,10 @@ fn add_steps(
             continue
         }
         if calls.len() == 1 { notes.append_move(move calls); continue }
-        let symbol = calls[calls.len() - 1].symbol.clone()
+        let symbol = if own { client.icons.Icon.Plugins.symbol() } else { calls[calls.len() - 1].symbol.clone() }
+        let title = if own { "Used ${calls.len()} integration tools" } else { describe(order) }
         notes.push(transcript.WorkStep {
-            id: .Some(row_id(t.id, "group ${first.id}")), title: describe(order), symbol, children: move calls
+            id: .Some(row_id(t.id, "group ${first.id}")), title, symbol, children: move calls
         })
     }
     // Swift keeps the last three notes and the groups between them in sight.
@@ -127,9 +131,11 @@ fn shows_time(t: client.chats.Turn, end: u64) -> bool {
     t.progress is .Running(_) && t.parts.any({ part => part is .Said(m) && !m.text.trim().is_empty() })
 }
 
-fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0) -> transcript.Row {
+fn working_row(
+    t: client.chats.Turn, end: u64, bodies: Vec<Reading>, start: u64 = 0, art: Art = Art {}
+) -> transcript.Row {
     let notes: Vec<transcript.WorkStep> = []
-    add_steps(mut notes, t, end, bodies, start)
+    add_steps(mut notes, t, end, bodies, start, art)
     let id = working_id(t)
     let seconds = match t.elapsed { .Live(n) | .Fixed(n) => n }
     let step = transcript.WorkStep {

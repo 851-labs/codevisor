@@ -14,6 +14,8 @@ pub struct WorkStep {
     /// Short visible name when the full title includes a status for the tooltip and screen reader.
     pub caption: str = ""
     pub symbol: kit.Symbol = .None
+    /// The icon of the app or site that it used, in place of the symbol.
+    pub picture: Option<StepPicture> = .None
     /// The file it read. Its line then says "Read" and the name of the file, which is a link. Give it a
     /// `title` that says the same, for a screen reader.
     pub file: str = ""
@@ -29,6 +31,10 @@ pub struct WorkStep {
     pub open: bool = false
     pub children: Vec<WorkStep> = []
 }
+
+/// The icon of an app has its own shape and some room around it. That of a site is a small tile.
+@derive(Copy, Eq) pub enum PictureShape { Tile, App }
+@derive(Eq) pub struct StepPicture { pub source: str, pub shape: PictureShape }
 
 /// A subagent, by the harness's name for it.
 @derive(Copy, Eq, Show) pub enum RunStatus { Working, Failed, Stopped, Done }
@@ -65,6 +71,7 @@ struct Line {
     title: str
     caption: str = ""
     symbol: kit.Symbol = .None
+    picture: Option<StepPicture> = .None
     file: str = ""
     subagent: Option<SubagentLink> = .None
     open: bool = false
@@ -103,6 +110,7 @@ fn Line.has_same_content(a: Line, b: Line) -> bool {
     a.output_style == b.output_style && a.edits == b.edits
         && a.caption == b.caption
         && a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
+        && a.picture == b.picture
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
         && a.opens_message == b.opens_message
@@ -136,7 +144,7 @@ priv fn add_step(
             placement, opens_message: step.opens_message
             caption: step.caption.clone()
             id: step.id, has_leading_arrow: step.has_leading_arrow, title: step.title.clone()
-            symbol: step.symbol.clone()
+            symbol: step.symbol.clone(), picture: step.picture.clone()
             file: step.file.clone(), subagent: step.subagent.clone(), open: step.open, is_in_group: child
         })
     }

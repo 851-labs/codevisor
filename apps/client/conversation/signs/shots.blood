@@ -1,0 +1,103 @@
+/// The files that a workflow made. Its pictures come when somebody opens it, and open in the lightbox.
+namespace client.conversation
+
+priv fn files_in(step: client.chats.Step) -> Vec<client.chats.Attachment> {
+    if step.gateway is .Workflow(w) { w.files.clone() } else { [] }
+}
+priv fn is_picture(f: client.chats.Attachment) -> bool { client.media.kind(f.name, f.mime_type) is .Picture }
+
+fn shots(step: client.chats.Step, art: Art) -> Vec<kit.images.Image> {
+    let out: Vec<kit.images.Image> = []
+    for f in move files_in(step) {
+        if !is_picture(f) { continue }
+        let waiting = kit.images.Image {
+            source: f.file_id.clone(), name: f.name.clone(), width: 4, height: 3, load_state: .Loading
+        }
+        out.push(if art.shots.find({ t => t.file.file_id == f.file_id }) is .Some(tile) {
+            match tile.stage {
+                .Ready(image) => image.clone()
+                .Failed(_) => kit.images.Image { load_state: .Missing, ..waiting }
+                .Requested | .Loading(_) => move waiting
+            }
+        } else { move waiting })
+    }
+    out
+}
+/// The names of the files that have no picture.
+fn other_files(step: client.chats.Step) -> str {
+    std.text.join([f.name.clone() for f in files_in(step) if !is_picture(f)], "\n")
+}
+
+priv fn find_step(steps: Vec<client.chats.Step>, turn: str, id: transcript.RowId) -> Option<client.chats.Step> {
+    for step in steps {
+        if row_id(turn, "tool ${step.id}") == id { return .Some(step.clone()) }
+        if find_step(step.children, turn, id) is .Some(found) { return .Some(found.clone()) }
+    }
+    .None
+}
+fn State.want_shots(mut s: State, id: transcript.RowId, now: u64) {
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        let steps = [step.clone() for part in t.parts if part is .Did(step)]
+        let step = find_step(steps, t.id, id) ?? continue
+        for f in move files_in(step) {
+            if !is_picture(f) { continue }
+            // One that failed is asked for again.
+            s.art.shots.retain { old => old.file.file_id != f.file_id || !(old.stage is .Failed(_)) }
+            if s.art.shots.any({ old => old.file.file_id == f.file_id }) { continue }
+            s.art.shots.push(Tile { file: move f, stage: .Requested })
+        }
+        return
+    }
+}
+fn State.ask_shot(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs { client.media.Library } {
+    let tile = s.art.shots.find({ t => t.stage is .Requested })?
+    let id = client.media.Library.load(client.media.Source {
+        origin: .Attachment { machines: [machine.text.clone()], file: tile.file.file_id.clone() }
+        name: tile.file.name.clone(), kind: .Picture
+    }, .Small)
+    .Some(.LoadingShot(tile.file.file_id.clone(), id))
+}
+fn State.loading_shot(mut s: State, file: str, id: core.RequestId) {
+    for t in mut s.art.shots { if t.file.file_id == file && t.stage is .Requested { t.stage = .Loading(id); return } }
+}
+fn State.awaits_shot(s: State, id: core.RequestId) -> bool {
+    s.art.shots.any({ t => t.stage is .Loading(ticket) && ticket == id })
+}
+fn State.shot_arrived(mut s: State, move e: client.media.Event, now: u64) {
+    let at = s.art.shots.find_index({ t => t.stage is .Loading(ticket) && ticket == e.id }) ?? return
+    let file = s.art.shots[at].file.clone()
+    s.art.shots[at].stage = match move e.state {
+        .Waiting | .Loading { .. } | .Stream(_) => return
+        .Ready(copy) => .Ready(kit.images.Image {
+            name: file.name.clone(), source: "file:${copy.path}", width: copy.width, height: copy.height
+        })
+        .Failed(reason) => .Failed(move reason)
+    }
+    s.repaint({ t => t.parts.any({ part => part is .Did(step) && makes(step, file.file_id) }) }, now)
+}
+priv fn makes(step: client.chats.Step, file: str) -> bool {
+    step.gateway is .Workflow(w) && w.files.any({ f => f.file_id == file })
+        || step.children.any({ child => makes(child, file) })
+}
+/// Makes the rows of some turns again.
+fn State.repaint(mut s: State, wanted: client.chats.Turn -> bool, now: u64) {
+    let changed: Set<str> = Set.new()
+    for item in s.known.items { if item is .Turn(t) && wanted(t) { let _ = changed.insert(t.id.clone()) } }
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+/// All pictures of the workflow, with the one that was pressed in front.
+fn State.open_shot(s: State, source: str) -> Option<Out> {
+    let pressed = s.art.shots.find({ t => t.stage is .Ready(image) && image.source == source })?
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for part in t.parts {
+            let .Did(step) = part else { continue }
+            if !makes(step, pressed.file.file_id) { continue }
+            let files = [f.clone() for f in files_in(step) if is_picture(f)]
+            let at = files.find_index({ f => f.file_id == pressed.file.file_id }) ?? continue
+            return .Some(.Preview([.Stored(f.clone()) for f in files], at.to_i64(), ui.Id.none()))
+        }
+    }
+    .None
+}

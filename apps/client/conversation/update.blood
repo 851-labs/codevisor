@@ -50,6 +50,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Reading(line, id) => s.reading(line, id)
         .LoadingImage(file, id) => s.loading_image(file, id)
+        .LoadingSign(sign, id) => s.loading_sign(sign, id)
+        .LoadingShot(file, id) => s.loading_shot(file, id)
+        .DarkSigns(dark) => s.show_signs_for(dark, now)
         .Image(event) => s.image_arrived(move event, now)
         .Body(event) => s.receive_body(event, now)
         .BrowserStarted(id) => if s.browser is .Requested(url) { s.browser = .Opening(id, url.clone()) }
@@ -166,6 +169,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                     }
                 }
                 s.open_body(id)
+                s.want_shots(id, now)
                 for item in s.known.items {
                     if item is .Turn(t) && t.details is .OnServer | .Failed(_) && row_id(t.id, "work") == id {
                         s.asks.push(.Details(t.id.clone()))
@@ -184,6 +188,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64) -> Option<Out> {
     match move out {
         .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
+        .Some(.OpenImage(source)) => return s.open_shot(source)
         .Some(.LoadAttachment(file)) => s.want_image(file, now)
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
         .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
@@ -249,6 +254,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
         s.transcript.clear_rows()
         s.transcript.has_browser_tab = false
         s.tiles.clear()
+        s.art = Art { dark: s.art.dark }
         s.bodies.clear()
         s.stage = .Closed
         return
@@ -295,6 +301,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
     mark_failure(s.known, mut ids)
+    s.want_signs()
     let has_news = limited_turn(s.known) != limited || s.known.resume != planned || open_builds(s.known) != offered
     if has_news { s.note_resume() }
     let changed: Changed = if whole { .All } else { .Items(move ids) }
@@ -314,6 +321,7 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
     if n == 0 || t.parts.is_empty() { return false }
     let .Turn(before) = s.known.items[n - 1] else { return false }
     if before.id != t.id || before.parts.len() != t.parts.len() || before.details != t.details { return false }
+    if before.compaction != t.compaction { return false }
     if before.proposal != t.proposal { return false }
     let last = t.parts.len() - 1
     let .Said(old) = before.parts[last] else { return false }
@@ -387,12 +395,4 @@ priv fn State.advance_plan(mut s: State) {
 priv fn bot_question(request: Option<client.chats.Request>) -> Option<client.chats.Request> {
     if request is .Some(.Question(q)) { return .Some(.Question(q.clone())) }
     .None
-}
-
-/// Reaching the first row and finding a match can both request the same page in one frame.
-fn State.request_earlier(mut s: State) {
-    if s.original is .Loading(_, _) | .LoadingTool(_, _) { return }
-    if s.earlier == .Resting && !s.asks.any({ a => a is .LoadEarlier }) {
-        s.asks.push(.LoadEarlier)
-    }
 }

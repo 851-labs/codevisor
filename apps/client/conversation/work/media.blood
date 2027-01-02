@@ -142,7 +142,8 @@ pub fn State.thumbnail(s: State, machine: client.workspaces.MachineId) -> Option
         }, .Small)
         return .Some(.LoadingImage(f.file_id.clone(), request))
     }
-    .None
+    if s.ask_sign(machine) is .Some(m) { return .Some(move m) }
+    s.ask_shot(machine)
 }
 fn State.loading_image(mut s: State, file: str, id: core.RequestId) {
     for tile in mut s.tiles {
@@ -150,10 +151,13 @@ fn State.loading_image(mut s: State, file: str, id: core.RequestId) {
     }
 }
 pub fn State.expects_image(s: State, id: core.RequestId) -> bool {
-    s.tiles.any({ t => t.stage is .Loading(ticket) && ticket == id }) || s.composer.expects_picture(id)
+    s.tiles.any({ t => t.stage is .Loading(ticket) && ticket == id }) || s.awaits_sign(id) || s.awaits_shot(id)
+        || s.composer.expects_picture(id)
 }
 fn State.image_arrived(mut s: State, move e: client.media.Event, now: u64) {
     let at = s.tiles.find_index({ t => t.stage is .Loading(ticket) && ticket == e.id }) ?? {
+        if s.awaits_sign(e.id) { s.sign_arrived(move e, now); return }
+        if s.awaits_shot(e.id) { s.shot_arrived(move e, now); return }
         return s.composer.take_picture(e)
     }
     let file = s.tiles[at].file

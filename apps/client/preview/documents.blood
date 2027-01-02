@@ -160,7 +160,8 @@ fn why_read_only(item: client.media.Source) -> view str {
     match item.origin {
         .Local(_) => "This file has not been sent yet and is read-only."
         .Attachment { .. } | .Post { .. } => "This attachment is a saved copy and is read-only."
-        .Workspace { .. } | .LinkPreview { .. } | .PluginIcon { .. } | .SiteIcon { .. } => ""
+        .Workspace { .. } | .LinkPreview { .. } | .PluginIcon { .. } | .SiteIcon { .. }
+        | .AppIcon { .. } => ""
     }
 }
 fn Reading.draw(doc: Reading, reason: str, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {

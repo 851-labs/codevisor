@@ -1,0 +1,38 @@
+/// An agent makes room by replacing what was said with a summary. The chat itself stays as it is.
+namespace client.chats.live
+
+fn compaction_of(status: api.ContextCompactionStatus) -> client.chats.Compaction {
+    match status { .Started => .Running, .Completed => .Done, .Failed | .Unrecognized(_) => .None }
+}
+fn Said.compaction(s: Said) -> client.chats.Compaction {
+    compaction_of(api.ContextCompactionStatus.from_text(s.status ?? ""))
+}
+fn Record.take_compaction(mut r: Record, said: Said, mut changes: Vec<client.chats.Change>) {
+    let i = r.turn_index(said) ?? return
+    let .Turn(old) = r.items[i] else { return }
+    let next = old.clone()
+    next.compaction = said.compaction()
+    if next == old { return }
+    r.items[i] = .Turn(move next)
+    changes.push(.Item(r.items[i].clone()))
+}
+
+test "compacting shows while it goes on, and leaves a mark only when it worked" {
+    let r = Record { items: [.Turn(client.chats.Turn { id: "t", progress: .Running(.Thinking) })] }
+    let changes: Vec<client.chats.Change> = []
+    let said = Said { session_update: .Some("context_compaction"), status: .Some("started") }
+    r.take_compaction(said, mut changes)
+    assert r.items[0] is .Turn(t) && t.compaction is .Running && changes.len() == 1
+    r.take_compaction(said, mut changes)
+    assert changes.len() == 1
+    said.status = .Some("completed")
+    r.take_compaction(said, mut changes)
+    assert r.items[0] is .Turn(t) && t.compaction is .Done
+    said.status = .Some("failed")
+    r.take_compaction(said, mut changes)
+    assert r.items[0] is .Turn(t) && t.compaction is .None
+    let reopened = client.chats.Turn { id: "t", progress: .Ended { seconds: 5 }, details: .OnServer }
+    said.status = .Some("completed")
+    merge_entries(mut reopened, [said], false)
+    assert reopened.compaction is .Done && reopened.parts.is_empty()
+}

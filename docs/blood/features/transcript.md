@@ -46,6 +46,10 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 
 **Reading by keyboard.** Page Up, Page Down and Space leave 60 points of the visible text in place so the composer cannot hide a line between pages. If less than 120 points fit, half a page stays visible. When the top edge falls between paragraphs, resizing keeps the next paragraph at the same height.
 
+**Codevisor's own steps.** A workflow shows its description, and what it does right now while it runs. Its icon is that of the site, app or plugin that it uses, which comes from the machine of the chat. After a failure the title says why in a few words, and opening it gives the whole reason without the lines of the program. A success shows its result without empty parts, and its pictures, which open in the lightbox. Skills and the search for tools have titles of their own. Several of these in a row are “Used 3 integration tools”.
+
+**Forks and compaction.** A fork says which chat it came from. While the agent makes room the line of activity says “Compacting context”, and after the turn “Context compacted” stands over the answer. After reopening a chat it comes back with the steps of that turn. A picture that couldn't be made does the same.
+
 Server-attributed task results, updates and messages from other agents have disclosures. For a known child, the name comes from the matching chat and server. An unknown sender stays “Agent”. Pasted event markup in a message you write stays ordinary text.
 
 ## Left
@@ -64,13 +68,13 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (M) Recognize a machine that went offline before a preview loaded. The offline preview check waits for a Swift reference.
 - [ ] (L) Inspect pending edits and blocked or cancelled steps without losing my place.
 - [ ] (S) Read changed lines with the same space between the signs and the code as in the Mac app.
-- [ ] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
-- [ ] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
-- [ ] (S) Tell where the chat forked or earlier context was compacted.
+- [x] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
+- [x] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
+- [x] (S) Tell where the chat forked or earlier context was compacted.
 - [ ] (M) Read the goal, answer summary and setup requests in context after reopening a chat. This waits for client-composer.
 - [ ] (M) Use plugin cards and inline apps without leaving the answer. This waits for client-plugins.
 - [ ] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
-- [ ] (M) See when a usage limit resets and cancel an automatic resume.
+- [x] (M) See when a usage limit resets and cancel an automatic resume.
 - [ ] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
 
 ## Parity check

@@ -96,6 +96,53 @@ const turnWithQuestion = (...before) => [
   ...streamed("$turn-last", "final_answer", answer),
   done()
 ]
+const mcpCall = (id, tool, args, result, status = "completed") => {
+  const item = { type: "mcpToolCall", id, server: "codevisor", tool, arguments: args }
+  const text = typeof result === "string" ? result : JSON.stringify(result)
+  return [
+    startedItem(item),
+    { wait: 1500 },
+    completedItem({ ...item, status, result: { content: [{ type: "text", text }] } })
+  ]
+}
+const turnWithTools = [
+  ...streamed("$turn-first", "commentary", firstWords),
+  ...mcpCall("$turn-skill", "skills", { name: "browser-use" }, "# Use the browser"),
+  ...mcpCall(
+    "$turn-page",
+    "execute",
+    { description: "Look at the emoji page", code: "…" },
+    { result: { title: "Emoji", tones: [1, 2, 3], empty: null }, logs: [] }
+  ),
+  ...mcpCall(
+    "$turn-tab",
+    "execute",
+    { description: "Press the wave", code: "…" },
+    "Error: no such tab\n    at press (page.js:3)",
+    "failed"
+  ),
+  ...streamed("$turn-last", "final_answer", answer),
+  done()
+]
+const waveImage =
+  "iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAAcUlEQVR42u3XwQ3AIAwDQI/DTJ2pgzEEu5RvBQ+gQHBUSx7gPlFsXHeiCgT6IeiJ4Z1joMJRxw7UpMywsFXzwYTdmlETDDRDJregSU2/SaAloCWaTpNAApmAdPYeQXquHvsQY2Nk7NSMq4N0l2lKH0oG4NjhJBSedHwAAAAASUVORK5CYII="
+const image = { type: "imageGeneration", id: "$turn-image" }
+const turnWithImage = (end) => [
+  ...streamed("$turn-first", "commentary", "I’ll draw it."),
+  startedItem(image),
+  { wait: 6000 },
+  completedItem({ ...image, ...end }),
+  ...streamed("$turn-last", "final_answer", "That is how it waves."),
+  done()
+]
+const compaction = { type: "contextCompaction", id: "$turn-compaction" }
+const turnWithCompaction = [
+  startedItem(compaction),
+  { wait: 4000 },
+  completedItem(compaction),
+  ...streamed("$turn-last", "final_answer", answer),
+  done()
+]
 const efforts = ["low", "medium", "xhigh", "persistent"].map((reasoningEffort) => ({
   reasoningEffort
 }))
@@ -108,6 +155,10 @@ const script = {
     "": turnWithCommand(1500),
     "Take your time": turnWithCommand(30_000),
     "Reach the limit": turnAtLimit,
+    "Use your tools": turnWithTools,
+    "Draw a picture": turnWithImage({ status: "completed", result: waveImage }),
+    "Draw a broken picture": turnWithImage({ status: "failed" }),
+    "Make room": turnWithCompaction,
     "Ask me something": turnWithQuestion(),
     "Ask me later": turnWithQuestion({ wait: 12_000 })
   },

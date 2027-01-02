@@ -102,7 +102,7 @@ priv fn Record.apply_details(mut r: Record, item: str, move change: ChangeOfDeta
     .Some(r.items[i].clone())
 }
 
-priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
+fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
     // Only the most recent top-level activity of a current page can restore a live indicator.
     if !newer && turn.progress is .Running(.Thinking | .Writing) {
         let i = entries.len()
@@ -122,6 +122,7 @@ priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bo
                 turn.proposal = .Some(move next)
             }
             "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
+            "context_compaction" => if !newer || turn.compaction is .None { turn.compaction = said.compaction() }
             "agent_message_patch" | "agent_message_chunk" => {
                 if said.parent_tool_call_id is .Some(_) {
                     let _ = said.agent_message(mut turn, true)
