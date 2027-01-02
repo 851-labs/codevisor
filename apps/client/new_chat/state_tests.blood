@@ -289,7 +289,7 @@ test "reconnecting shows cached rows but cannot send to another checkout with th
     s.observe(.Missed { machine: host.clone() })
     assert s.host.catalog is .Stale(_)
     assert s.project_menu(true, []).options.any({ o => o.id == "original" })
-    assert s.availability(client.samples.snapshot()) == .Unavailable
+    assert s.availability(client.samples.snapshot()) == .Blocked(.Connecting)
     let first = core.RequestId.new(5)
     s.loading(host.clone(), first)
     s.observe(.Missed { machine: host.clone() })
@@ -437,4 +437,29 @@ test "a pending prompt waits for the selected repository on the chosen machine" 
     assert s.target is .Project { id, location: .Worktree } && id == "copy"
     s.installed(to, copy, 3)
     assert s.progress is .Preparing(_)
+}
+
+test "Send says why it waits, in the words of the machine, the sandbox or the project" {
+    let host = client.workspaces.MachineId { text: "laptop" }
+    let s = State.new()
+    s.added(host.clone(), api.Project { id: "one", name: "ledger", locations: [], created_at: "", origin: .Codevisor })
+    let known = client.samples.snapshot()
+    assert s.refusal(known).is_empty() && s.availability(known) is .Ready
+    let ways: [(client.workspaces.Reach, str, client.composer.Availability); 3] = [
+        (.Offline { reason: "It sleeps.", last_seen: .None }, "It sleeps.", .Unavailable)
+        (.Updating, "is updating. You can send once that is done.", .Blocked(.Connecting))
+        (.UpdateNeeded, "needs an update first.", .Unavailable)
+    ]
+    for (reach, words, availability) in ways {
+        for m in mut known.machines { if m.id == host { m.reach = reach.clone() } }
+        assert s.refusal(known).ends_with(words) && s.availability(known) == availability
+    }
+    for m in mut known.machines { if m.id == host { m.reach = .Online(.Relay) } }
+    s.target = .Remembered("gone")
+    assert s.refusal(known).contains("no longer here") && s.availability(known) == .Unavailable
+    s.place = .Sandbox("small")
+    s.host.profiles = .Ready([client.sandboxes.ProfileChoice {
+        id: "small", name: "Small", provider: "daytona", capacity: .Blocked(.Full, "Small is full. Two at once.")
+    }])
+    assert s.refusal(known) == "Small is full. Two at once."
 }

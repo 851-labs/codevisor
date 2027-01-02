@@ -291,7 +291,7 @@ fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.com
         .Blocked(_, _) => return .Blocked(.Unavailable)
         .Available | .Server => {}
     }
-    if s.host.catalog is .Failed(_) | .Stale(_) | .Refreshing(_, _) { return .Unavailable }
+    if s.host.catalog is .Failed(_) { return .Unavailable }
     if s.target is .Missing(source) {
         if !(s.place is .Host) || !(s.host.catalog is .Ready(_)) { return .Unavailable }
         if !(known.machine(source.machine) is .Some(from) && from.reach is .Online(_)) { return .Unavailable }
@@ -299,9 +299,33 @@ fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.com
     if s.target is .Remembered(_) && s.host.catalog is .Ready(_) { return .Unavailable }
     let .Some(m) = s.host(known) else { return .Unavailable }
     match m.reach {
-        .Online(_) => .Ready
+        // What it has now isn't known yet after it was away.
+        .Online(_) => if s.host.catalog is .Stale(_) | .Refreshing(_, _) { .Blocked(.Connecting) } else { .Ready }
         .Starting | .Updating | .Restarting | .Connecting | .CatchingUp => .Blocked(.Connecting)
         .KeyChanged | .UpdateNeeded | .Offline { .. } => .Unavailable
+    }
+}
+/// Why nothing can be sent, when more is known than `availability` says. Empty otherwise.
+fn State.refusal(s: State, known: client.workspaces.Snapshot) -> str {
+    if s.capacity() is .Blocked(_, words) { return words.clone() }
+    if s.host.catalog is .Failed(reason) { return reason.clone() }
+    if s.host(known) is .Some(m) {
+        match m.reach {
+            .Updating => return "${m.name} is updating. You can send once that is done."
+            .Starting | .Restarting => return "${m.name} is starting. You can send once it’s ready."
+            .Offline { reason, .. } => return reason.clone()
+            .UpdateNeeded => return "${m.name} needs an update first."
+            .KeyChanged => return "${m.name} has another key than before. Check it in Settings first."
+            .Online(_) | .Connecting | .CatchingUp => {}
+        }
+    }
+    if !(s.host.catalog is .Ready(_)) { return "" }
+    match s.target {
+        .Remembered(_) => "The previous project is no longer here. Choose another project."
+        .Missing(source) => if s.place is .Host {
+            "Reconnect the machine with ${source.project.name} to set it up here."
+        } else { "${source.project.name} isn’t on this machine." }
+        .Default | .Scratch | .Project { .. } => ""
     }
 }
 

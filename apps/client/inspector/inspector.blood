@@ -201,7 +201,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
 /// Where the checkout of the workspace is.
 pub fn State.lies(mut s: State, on: client.workspaces.Disk) { s.files.lies(on) }
 pub fn State.stands_at(mut s: State, space: client.workspaces.Workspace) {
-    s.readings.follow(space)
+    s.readings.follow(space, s.focus.chat())
     if s.files_of == space.id.text { return }
     s.files_of = space.id.text.clone()
     if s.open_folders.remove(s.files_of) is .Some(folders) { s.files.remember(move folders) }
