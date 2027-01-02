@@ -10,6 +10,7 @@ import { promisify } from "node:util"
 
 const run = promisify(execFile)
 const program = resolve(process.argv[2])
+const dialer = resolve(process.argv[3])
 const openssl = "C:\\Program Files\\Git\\usr\\bin\\openssl.exe"
 const internetSettings = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
 const FAILED = -1
@@ -57,10 +58,21 @@ assert.deepEqual(await ask([`${secured.replace("127.0.0.1", "localhost")}/`]), [
 const isTrusted = (line) => /^0 \d{3} /.test(line)
 assert.ok(isTrusted((await ask([PUBLIC_PAGE]))[0]), "Windows doesn't trust a public certificate")
 
+assert.ok(await isReached(), "the line to a server doesn't open")
+
 const through = []
-const proxy = createServer()
+let wantsPassword = false
+const proxy = createServer((_, response) => {
+  through.push("script")
+  response.setHeader("Content-Type", "application/x-ns-proxy-autoconfig")
+  response.end(`function FindProxyForURL() { return "PROXY ${new URL(proxied).host}" }`)
+})
 proxy.on("connect", (request, socket, head) => {
   through.push(request.url)
+  if (wantsPassword) {
+    socket.end("HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n")
+    return
+  }
   const [host, port] = request.url.split(":")
   const other = connect(Number(port), host, () => {
     socket.write("HTTP/1.1 200 OK\r\n\r\n")
@@ -70,20 +82,44 @@ proxy.on("connect", (request, socket, head) => {
   for (const end of [other, socket]) end.on("error", () => end.destroy())
 })
 const proxied = await listening(proxy, "http")
-setProxy(1, new URL(proxied).host)
+const { host } = new URL(proxied)
+const settings = ["ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL"].map((name) => ({ name, before: setting(name) }))
 try {
+  change("ProxyServer", "REG_SZ", host)
+  change("ProxyEnable", "REG_DWORD", "1")
   assert.ok(isTrusted((await ask([PUBLIC_PAGE]))[0]), "nothing comes back through the proxy of Windows")
+  assert.deepEqual(through.splice(0), ["github.com:443"])
+
+  assert.ok(await isReached(), "the line doesn't go through the proxy")
+  change("ProxyServer", "REG_SZ", `http=127.0.0.1:9;https=${host}`)
+  assert.ok(await isReached(), "the line doesn't find the proxy for what is encrypted")
+  assert.deepEqual(through.splice(0), ["github.com:443", "github.com:443"])
+
+  wantsPassword = true
+  assert.ok(!(await isReached()), "the line goes around a proxy that says no")
+  wantsPassword = false
+  change("ProxyOverride", "REG_SZ", "*.example;github.*")
+  through.length = 0
+  assert.ok(await isReached(), "an exception isn't reached")
+  assert.deepEqual(through, [])
+
+  change("ProxyEnable", "REG_DWORD", "0")
+  change("AutoConfigURL", "REG_SZ", `${proxied}/proxy.pac`)
+  assert.ok(await isReached(), "the line doesn't follow the script")
+  assert.equal(through.at(-1), "github.com:443")
 } finally {
-  setProxy(0, "")
+  for (const { name, before } of settings) {
+    if (before) change(name, before.type, before.value)
+    else forget(name)
+  }
 }
-assert.deepEqual(through, ["github.com:443"])
 
 for (const server of [local, unknown, proxy]) {
   server.close()
   server.closeAllConnections()
 }
 rmSync(work, { recursive: true, force: true })
-console.log("HTTPS works with the certificates and the proxy of Windows")
+console.log("HTTPS and lines work with the certificates and the proxy of Windows")
 
 async function ask(urls) {
   const { stdout } = await run(program, urls)
@@ -94,11 +130,26 @@ function listening(server, scheme) {
   return new Promise((ready) => server.listen(0, "127.0.0.1", () => ready(`${scheme}://127.0.0.1:${server.address().port}`)))
 }
 
-function setProxy(isOn, host) {
-  changeSetting("ProxyServer", "REG_SZ", host)
-  changeSetting("ProxyEnable", "REG_DWORD", String(isOn))
+async function isReached() {
+  const page = new URL(PUBLIC_PAGE)
+  const { stdout } = await run(dialer, [page.origin, page.pathname])
+  return /^HTTP\/1\.1 \d{3} /.test(stdout)
 }
 
-function changeSetting(name, type, value) {
+function setting(name) {
+  try {
+    const shown = execFileSync("reg.exe", ["query", internetSettings, "/v", name], { stdio: ["ignore", "pipe", "ignore"] })
+    const [, type, value] = /(REG_\w+) +(.*?)\r?\n/.exec(shown.toString())
+    return { type, value: type === "REG_DWORD" ? String(Number(value)) : value }
+  } catch {
+    return undefined
+  }
+}
+
+function change(name, type, value) {
   execFileSync("reg.exe", ["add", internetSettings, "/v", name, "/t", type, "/d", value, "/f"], { stdio: "ignore" })
+}
+
+function forget(name) {
+  execFileSync("reg.exe", ["delete", internetSettings, "/v", name, "/f"], { stdio: "ignore" })
 }
