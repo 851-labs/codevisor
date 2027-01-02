@@ -440,7 +440,7 @@ static void test_drops(uint64_t host) {
     assert(blood_ui_answer_drop(host, UI_TAKES_NOT) && answered == WAY_NONE && drag_lands(w) == WAY_NONE && (drop_seen(host) & 7u) == UI_DROP_LEAVE);
 }
 // A web page in the right half of the window.
-static struct { GuestDrag over; char files[64]; uint32_t drags, lent_as; } page;
+static struct { GuestDrag over; char files[64], found[16], pasted[16]; uint32_t drags, lent_as; } page;
 static void page_hears(void *guest, const GuestDrag *over, const GuestLoad *load) {
     (void)guest;
     page.over = *over;
@@ -451,10 +451,37 @@ static void page_lent(void *guest, uint32_t way, float x, float y) { (void)guest
 static void page_lies(void *guest, uint32_t width, uint32_t height, float scale, float each_second) { (void)guest; (void)width; (void)height; (void)scale; (void)each_second; }
 static void page_has(void *guest, bool has) { (void)guest; (void)has; }
 static void page_points(void *guest, const GuestPointer *what) { (void)guest; (void)what; }
-static void page_finds(void *guest, const GuestCopy *copy) { (void)guest; (void)copy; }
+static void page_finds(void *guest, const GuestCopy *copy) { (void)guest; (void)snprintf(page.found, sizeof page.found, "%.*s", (int)copy->text_size, (const char *)copy->text); }
+static void page_pastes(void *guest, const GuestCopy *copy) { (void)guest; (void)snprintf(page.pasted, sizeof page.pasted, "%.*s", (int)copy->text_size, (const char *)copy->text); }
+static bool pastes_in_page(Window *w, const char *text) {
+    page.pasted[0] = 0;
+    assert(guests_button(w, UI_BUTTON_MIDDLE, true) && guests_button(w, UI_BUTTON_MIDDLE, false));
+    return !strcmp(page.pasted, text);
+}
+static void test_selected_in_page(uint64_t host, uint32_t slot) {
+    Settings *const now = (Settings *)settings();
+    BORROW(w, host);
+    w->at_x = 160.0f;
+    w->at_y = 20.0f;
+    page.found[0] = 0;
+    assert(blood_ui_clipboard_write(host, (const uint8_t *)"copied", 6u) && blood_ui_selected_write(host, (const uint8_t *)"picked", 6u));
+    assert(pastes_in_page(w, "picked") && !page.found[0]);
+    // It has the clipboard again before anything else could paste.
+    assert(guests_button(w, UI_BUTTON_LEFT, true) && !strcmp(page.found, "copied") && guests_button(w, UI_BUTTON_LEFT, false));
+    guest_points_as(slot, GUEST_HAND);
+    assert(pastes_in_page(w, ""));
+    guest_points_as(slot, GUEST_ARROW);
+    now->middle_in_text = MIDDLE_DOES_NOTHING;
+    assert(pastes_in_page(w, ""));
+    now->middle_in_text = MIDDLE_PASTES;
+    guest_selects(slot, "in the page", 11u);
+    assert(pastes_in_page(w, "in the page") && blood_ui_selected_read(host, NULL, 0u) == 11u);
+    board_keep(BOARD_SELECTION, NULL);
+    assert(pastes_in_page(w, ""));
+}
 static void test_page(uint64_t host) {
     enum { PAGE = 5 };
-    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_has, .points = page_points, .finds = page_finds, .drags = page_hears, .lent = page_lent };
+    static const GuestCalls calls = { .lies = page_lies, .shows = page_has, .has_keyboard = page_has, .points = page_points, .finds = page_finds, .pastes = page_pastes, .drags = page_hears, .lent = page_lent };
     const float at[37] = { 150.0f, 0.0f, 150.0f, 200.0f, 150.0f, 0.0f, 150.0f, 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
     BORROW(w, host);
     assert(blood_ui_place_surfaces(host, &(uint32_t){ PAGE }, 1u, at, 37u) && guest_arrives(host, PAGE, &calls, &page));
@@ -489,6 +516,7 @@ static void test_page(uint64_t host) {
     drag_leaves(w);
     drag_ends(WAY_COPY);
     assert(page.lent_as == WAY_COPY && !board_cargo(BOARD_DRAG));
+    test_selected_in_page(host, PAGE);
     guest_leaves(PAGE);
     assert(!drag_over(w, 160.0f, 20.0f, WAY_COPY, ASKS_NOTHING) && (drop_seen(host) & 7u) == UI_DROP_OVER);
     drag_leaves(w);

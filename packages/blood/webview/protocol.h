@@ -48,6 +48,8 @@ enum {
     ASK_DRAG,
     // `LentEnd`: what the page lent isn't on its way any more.
     ASK_LENT,
+    // The same as ASK_CLIPBOARD, but of what somebody selected last in any program. The middle button goes down next.
+    ASK_PASTE,
 };
 // From the browser.
 enum {
@@ -77,6 +79,8 @@ enum {
     SAY_TAKES,
     // `Lending`, then its parts. ASK_LENT answers it, sooner or later.
     SAY_LENDS,
+    // Text that somebody selected in the page.
+    SAY_SELECTED,
 };
 // `window` only on Windows. Pixels for each point, and how often in a second the screen shows something new, only on Linux.
 typedef struct { uint64_t window; int32_t width, height; float scale, each_second; } Place;

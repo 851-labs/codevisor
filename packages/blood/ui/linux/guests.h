@@ -66,6 +66,8 @@ typedef struct {
     void (*has_keyboard)(void *guest, bool has);
     // The clipboard has something else since the last time. This comes right before what could paste it.
     void (*finds)(void *guest, const GuestCopy *copy);
+    // The middle button goes down right after this, and pastes where it points what somebody selected last in any program.
+    void (*pastes)(void *guest, const GuestCopy *selected);
     // Somebody drags something over it, and says with guest_takes() how it would take that. `load` only as it comes, and
     // never for what a guest lent itself.
     void (*drags)(void *guest, const GuestDrag *over, const GuestLoad *load);
@@ -94,6 +96,8 @@ typedef enum {
 void guest_points_as(uint32_t slot, GuestCursor cursor);
 void guest_writes_at(uint32_t slot, const GuestCaret *caret);
 void guest_copies(uint32_t slot, const GuestCopy *copy);
+// Somebody selected this in it, for the middle button to paste elsewhere.
+void guest_selects(uint32_t slot, const char *text, size_t size);
 void guest_takes(uint32_t slot, uint32_t way);
 // Somebody drags this out of it with the press that it has. False if that is over already, and then `lent` doesn't come.
 bool guest_lends(uint32_t slot, const GuestLoan *loan);
