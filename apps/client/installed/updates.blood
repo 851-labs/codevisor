@@ -32,8 +32,8 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
     fn brings_server() -> bool { !Computer.has_own_server(app.data()) }
     fn follow(channel: str) {
         if setup is .None { return }
-        // Only our own server reads this file. A server the person installed beside the app follows its own channel, so
-        // we must not write here and turn their Alpha into Stable. Without the file, our own server offers what is stable.
+        // Only our own server reads this file. A server the person installed beside the app keeps its own channel, so
+        // writing here would turn their Alpha into Stable. Without the file, our own server offers what is stable.
         if !writes_channel(app) { return }
         let _ = try std.sys.Fs.write_atomic("${app.data()}/$CHANNEL", std.bytes.of_str("$channel\n"))
     }
@@ -117,8 +117,8 @@ fn App.kept_version(a: App, s: Setup) -> client.updates.Kept needs { std.sys.Fs 
 /// `BUILD.json`, which each version has.
 @derive(std.Json) priv struct About { version: str }
 priv fn setup_of(app: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } { app.setup() }
-/// Whether the server of this computer is the one that comes with the app. Only that one reads `app-update-channel`; one
-/// the person installed themselves keeps its own channel, which the app must leave alone.
+/// Whether the server of this computer is the one that comes with the app. Only that one reads `app-update-channel`; a
+/// server the person installed keeps its own channel, which the app must leave alone.
 fn writes_channel(app: App) -> bool needs { Computer } { !Computer.has_own_server(app.data()) }
 fn fetch_from(
     app: App, s: Setup, source: Source
