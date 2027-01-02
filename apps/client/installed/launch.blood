@@ -50,6 +50,11 @@ pub struct Launch {
 /// The app that this is a start of, for what runs beside it.
 pub fn Launch.app(l: Launch) -> App { l.app.clone() }
 
+/// Whether a crash is the app's own to report. Until the first start after an update works, it belongs to the guard.
+pub fn Launch.is_settled(l: Launch) -> bool {
+    l.start != .Watched || l.told.with({ told => told.progress == .Healthy })
+}
+
 priv const RECORD: str = "update.json"
 priv const REPORT: str = "first-launch.json"
 priv const GUARD: str = "codevisor-update"

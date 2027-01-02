@@ -68,6 +68,8 @@ jobs:
         run: node scripts/release/blood-app/check.mjs build/packages/Codevisor.app "$VERSION" "$CODEVISOR_BUILD_NUMBER"
       - name: Open its window
         run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor.app/Contents/MacOS/Codevisor
+      - name: Break it, and look at every byte of its error reports
+        run: node packages/blood/scripts/try-reports.mjs build/packages/Codevisor.app/Contents/MacOS/Codevisor
       - name: Pack it
         if: inputs.scope == 'all'
         run: |
@@ -105,6 +107,8 @@ jobs:
         env:
           UI_GPU: software
         run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor/Codevisor.exe
+      - name: Break it, and look at every byte of its error reports
+        run: node packages/blood/scripts/try-reports.mjs build/packages/Codevisor/Codevisor.exe
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: codevisor-blood-windows
@@ -133,7 +137,13 @@ jobs:
           part: linux-package
       - run: bunx turbo run build --filter='./plugins/*'
       - name: Build the packages
-        run: ./b package --version "$VERSION" --build "$CODEVISOR_BUILD_NUMBER"
+        run: |
+          ./b package --version "$VERSION" --build "$CODEVISOR_BUILD_NUMBER"
+          sh packages/blood/webview/linux/test.sh --build build/packages/page-test
+      - name: Break it, and look at every byte of its error reports
+        run: |
+          dpkg-deb -x build/packages/*.deb "$RUNNER_TEMP/package"
+          node packages/blood/scripts/try-reports.mjs "$RUNNER_TEMP/package/usr/lib/codevisor/app/bin/codevisor-app"
       - name: Install one on a fresh system and use it
         env:
           SYSTEM: ${{ matrix.system }}

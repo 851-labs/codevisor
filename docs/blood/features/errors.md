@@ -4,26 +4,47 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 
 ## Left
 
-- [ ] (S) Explain in General that the two privacy choices apply to every computer on my account. (waits for client-settings and client-foundation)
-- [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
-- [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
-- [ ] (M) On Mac, include my update channel, system version and graphics hardware. (waits for client-mac)
+- [x] (S) Explain in General that the two privacy choices apply to every computer on my account.
+- [x] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on.
+- [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (everything is built and tried. Waits for the owner of the releases to send the first real report)
+- [x] (M) On Mac, include my update channel, system version and graphics hardware.
 - [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable. (waits for client-settings to verify consent when the store cannot open)
-- [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code. (waits for client-mac)
-- [ ] (M) On Linux ARM64, show where the installed app crashed or stopped responding. (waits for Linux ARM64 testing)
-- [ ] (M) On Mac, show support where a window stopped responding for five seconds. Leave an idle window alone. (waits for client-mac)
+- [x] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
+- [x] (M) On Linux ARM64, show where the installed app crashed or stopped responding.
+- [x] (M) On Mac, show support where a window stopped responding for five seconds. Leave an idle window alone.
 - [ ] (S) Try the crash reports of the Windows app on Arm64 and with a real graphics card.
 - [ ] (M) Keep the trace readable if I install an update before reopening the app. (waits for updater and release symbols)
 - [ ] (S) Report a failure to relaunch after an update. (waits for client-mac and the Linux and Windows updaters)
-- [ ] (S) After a crash, hang or failed start in the installed app, let support see readable functions and both versions in Sentry. (waits for the release owner)
+- [ ] (S) After a crash, hang or failed start in the installed app, let support see readable functions and both versions in Sentry. (waits for the first real report)
+
+## The first real report
+
+Nobody has sent one yet, and only the owner of the releases does.
+
+1. Take the envelope that `try-reports.mjs PROGRAM --keep first-report.envelope` wrote, and read it: it is one page of text.
+2. Put `production` in the place of `development` in it. Nothing else changes.
+3. Send it with the address and the key that `delivery.blood` has:
+
+   ```sh
+   curl -sS -H 'Content-Type: application/x-sentry-envelope' \
+     -H "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=$KEY, sentry_client=codevisor-client/1" \
+     --data-binary @first-report.envelope "$ADDRESS"
+   ```
+
+4. Look at it in Sentry: the four functions, the system, both versions, and no address of the sender.
+5. Then set `IS_PRODUCTION_OPEN`, and change the last line of the test beside it.
 
 ## Consent
+
+The client reports to the project of the Swift app and the server, with the tag `runtime:client`. One switch in the code opens that way: `IS_PRODUCTION_OPEN` in `apps/client/errors/live/delivery.blood`. It is closed until the owner of the releases has seen and sent the first report. Don't infer it from a version, a channel or the server in a package. Trials have all of those, and trials of the server once reached the real project that way.
 
 Swift reads `shareCrashReports` before starting Sentry. It checks again before sending, closes the SDK on opt-out and removes its Diagnostics cache. See `AppRuntime.swift`, `DiagnosticsClient.swift` and `DiagnosticsPrivacyFilter.swift`. The setting follows the account. In Blood it belongs to the settings object in client.sqlite and the synced settings list.
 
 A missing or unreadable store must leave the reporter off. The default value displayed while loading cannot grant consent. A local opt-out must stop recording immediately, cancel pending sends and purge the file even when the save fails. A synced opt-out has the same effect. The profile worker reads both Swift switches from the same settings row before reporting is eligible. Changing `shareAnalytics` never authorizes crash reports, and changing `shareCrashReports` preserves the separate usage choice. Swift defaults a missing field to on. Blood leaves it off because there is no saved choice to authorize sharing. The profile worker clears pending reports on a missing, unreadable or disabled choice and before writing an opt-out, including on launches without the trial option. Saving patches just the selected field and preserves unrelated choices. `Preferences.may_report()` requires a confirmed on value. A failed save keeps the gate closed. Before the worker writes an opt-out to SQLite it clears the pending report and creates an empty `reports-off` marker. If SQLite refuses the change or the app exits before commit, the marker overrides the stale on value at the next launch. A confirmed save clears it. If both stores refuse writes the app can only enforce the choice for the current session. Account sync and production transport still need integration.
 
-General uses Swift’s two switch titles and order. The sample starts with both switches off, as in the Swift pictures. The footer lists the excluded content but omits the account-wide promise until remote changes are honored.
+General uses Swift’s two switch titles and order. The sample starts with both switches off, as in the Swift pictures. The footer lists the excluded content and says that the choice is for every computer on the account.
+
+Tried with two servers: a yes reached both, a no given on the second one while the first client was closed won over the older yes of that client at its next start, and was passed on to the first server.
 
 Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest timestamp so an existing opt-out wins. `ErrorReporter.swift` suppresses a repeated error, keeps at most three entries and dismisses errors after ten seconds. `ReportedError.swift` separates expected interruptions from failures. `Diagnostics.swift` names the storage, terminal and relaunch errors. The Swift SDK disables automatic hang tracking. Blood adds a five-second window check to diagnose stalls without collecting input.
 
@@ -82,7 +103,7 @@ The live adapter provides `client.errors.Reports`. Use `note` for named actions 
 
 Linux packages keep the ELF function table by default. The packager strips DWARF debug information. A Linux x86-64 trial using the extracted Debian executable verified native crash and hang replay without a debugger. Under Linux ARM64 emulation, an optimized native test without frame pointers recovered the caller chain on restart for an abort, a segmentation fault and a breakpoint trap. The emulator rejected the thread timer. The installed client and hang check still need ARM64 hardware. For a development executable, use `BLOOD_FLAGS=--symbols ./b client`. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Mac and Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
 
-The adapter is not yet enabled in distributed builds. The first Linux trials used temporary startup hooks for a handled failure, a Blood assertion, a native abort and a deliberate stall. A later test of the extracted Debian package caught a native abort, resolved its frames on restart and removed a pending record on opt-out. It used a scratch profile, synthetic metadata and a loopback listener. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
+The first Linux trials used temporary startup hooks for a handled failure, a Blood assertion, a native abort and a deliberate stall. A later test of the extracted Debian package caught a native abort, resolved its frames on restart and removed a pending record on opt-out. It used a scratch profile, synthetic metadata and a loopback listener. The receiver of a trial doesn't establish that a real Sentry project accepts the event.
 
 A scratch server test using a fixture trap produced the expected server version and a readable caller and faulting function. The server includes a source filename and line, uses the build number for dist when available and reads the channel from the release stamp. Unstamped servers stay silent unless a reporter trial supplies both an explicit destination and the diagnostics switch. Such trials use development. Do not copy its frame fields into client reports.
 
@@ -94,25 +115,30 @@ The local startup health response supplies `server_version`. Only a canonical th
 
 In the extracted Linux package, a synthetic client version of 1.2.3 and build 456 overrode deliberately incorrect trial fields. The receiver saw server 2.4.6 on both a native abort and a window hang. Starting without a running server produced `ServerStartFailed` with the server version unknown. The trace shows the client detecting the failure. A server crash needs its own report. The Mac and Windows packaging fields have fixture checks only. Their runtime traces still need native trials.
 
-## Local packaged trial
+## Trying a package
 
-Use an isolated test profile and a scratch server. Build with `./b package --version 1.2.3 --build 456`. Extract the package and launch the packaged executable with `--server-data`, `--cache` and an explicit `--client-data` directory. Only a launch with that last argument reads `CODEVISOR_REPORT_TRIAL`. An example value for a loopback listener on port 38917 follows.
-
-```json
-{
-  "port": 38917,
-  "build": {
-    "number": 456,
-    "version": "1.2.3",
-    "channel": "alpha",
-    "system": "Linux",
-    "revision": "6.8",
-    "graphics": "Software"
-  }
-}
+```sh
+./b package --version 1.2.3 --build 456
+node packages/blood/scripts/try-reports.mjs PROGRAM --keep first-report.envelope
 ```
 
-The package supplies the version, build number and system. Linux packages carry the bundled server’s release channel when stamped. A trial supplies the channel for an unstamped build. At capture the Linux recorder keeps the first three numeric kernel components and a code for the active renderer (AMD, Intel, NVIDIA, software or unknown). The adapter name and kernel suffix never enter the record. The example supplies fallback values for older records and unpackaged trials. Trial events use the development environment and never contact a production project. It posts an envelope to the local listener at `/api/1/envelope/`. Start with a saved true switch in the scratch profile. After a fault check that `trial-report` contains only numbers under the expected keys. Restart the same binary and verify that the listener sees readable functions. Repeat with the switch saved false and verify that the record disappears without a request.
+`PROGRAM` is the client in the package. Four people who don't exist start it beside each other, each in a home folder of their own. It breaks on purpose: a Blood trap, a native crash, and a window that hangs. At the next start the script, which is also the receiver, refuses the report once and takes it then. It compares every header, name and value with a list of what may be in there, and looks for the names, paths and keys that it gave to these people. The fourth one switches reports off after the crash, and nothing may come. `Build the Blood app` does this with the packages for Linux, Mac and Windows.
+
+`--keep` writes the envelope of the native crash, as the first real report would have it. The compiler puts short functions of Blood into others, so a trap may only name `client.main`. The function in C that crashes and hangs stays by itself, and the script wants to see it. Each frame has its place in the program too, which the symbols of that build turn into a line.
+
+`CODEVISOR_REPORT_TRIAL` chooses the listener. Only the installed app and a start with `--client-data` read it. It can name a port of this computer and nothing else, and while it is set nothing goes anywhere else, also if its words make no sense.
+
+```json
+{ "port": 38917, "breaks": "NativeCrash" }
+```
+
+`breaks` is `BloodTrap`, `NativeCrash`, `WindowHang` or missing. A client without a package also needs `"build": { "number": 456, "version": "1.2.3" }`. Start with a saved true switch in the scratch profile.
+
+The package says its version and build, and the client knows its system. At capture the recorder keeps the version of the system, a code for the graphics hardware (AMD, Intel, NVIDIA, Apple, software or unknown) and whether the person takes Alpha updates. The name of the adapter and the rest of the kernel's version never enter the record. Trial events say `development`.
+
+On Windows the reports go through WinHTTP (`packages/blood/https/windows`), which needs no library beside the app.
+
+A guard that watches the first start after an update owns its crashes. So the recorder begins when that start has worked.
 
 The profile update opens the gate. Before opening a connection, the worker moves the previous crash to a retry file and tells the window it can arm capture again. It keeps the two newest completed records in `trial-report.retry` and `trial-report.older`. A third completed record replaces the oldest on restart. The current launch has its own reservation. Failed sends retry after five seconds, doubling the delay up to 160 seconds. The window times drawing, input and turns separately so its ordinary idle wait does not count as a hang. Turning the switch off cancels the retry wait and purges the current file and both queued files. Replay checks that the same record is still present before posting. A request that already left the process cannot be recalled.
 

@@ -91,8 +91,8 @@ pub fn main() -> u8 {
                 a.window.restore_projects(move record)
                 import_composers(folders.profile)
                 a.window.restore_drafts(profile.drafts(folders.profile))
-                let testing = if is_installed { Option<Trial>.None } else { trial(args) }
-                defer { if testing is .Some(_) { errors.live.Native.stop() } }
+                let reported = reporting(args, is_installed)
+                defer { if reported is .Some(_) { errors.live.Native.stop() } }
                 let workers = Workers.open()
                 let (account_line, account_end) = worker.open<cloud.live.Job, cloud.live.Event>()
                 defer account_line.close(move account_end)
@@ -150,7 +150,7 @@ pub fn main() -> u8 {
                 } {
                     let controls_workspace = a.window.controls_workspace()
                     let enabled = std.os.macos() && controls_workspace
-                    workers.run_while(folders, controls_workspace, own, testing) {
+                    workers.run_while(folders, controls_workspace, own, reported) {
                         let (line, end) = worker.open<browser_control.live.Job, browser_control.Incoming>()
                         defer line.close(move end)
                         scope {
@@ -221,7 +221,7 @@ pub fn main() -> u8 {
                                     }
                                     record_layouts(mut a.window, layouts)
                                     record_choices(mut a.window, choices)
-                                    if testing is .Some(target) {
+                                    if own.is_settled() && reported is .Some(target) {
                                         if a.recorder is .Recording(_) { errors.live.Native.busy(0) }
                                         a.reporting(workers.reports, folders.profile, target)
                                     }

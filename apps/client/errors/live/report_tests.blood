@@ -1,7 +1,10 @@
 namespace client.errors.live
 
 priv fn example() -> Build {
-    Build { version: "1.2.3", number: 456, channel: "alpha", system: "Linux", revision: "6.8", graphics: "AMD" }
+    Build { version: "1.2.3", number: 456 }
+}
+priv fn in_trial(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> needs { std.sys.Random } {
+    envelope(r, b, Receiver.Loopback(1).environment(), symbol)
 }
 priv fn lookup(index: u32) -> Option<str> {
     match index { 1 => .Some("client.main"), 2 => .Some("client.draw_window"), _ => .None }
@@ -9,7 +12,7 @@ priv fn lookup(index: u32) -> Option<str> {
 priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1], build: 456 } }
 
 @tag("live") test "only the expected fields survive restart and only a successful delivery clears the report" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, https.Native, https.Live } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -28,9 +31,9 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
             assert (try std.sys.Fs.read(path)) is .Err(_)
             assert script.with({ s => s.asked.is_empty() })
             std.sys.Fs.write_atomic(path, std.bytes.of_str(saved))?
-            deliver(path, .Trial(port), example(), lookup)
+            deliver(path, .To(.Loopback(port)), example(), lookup)
             assert std.sys.Fs.read_text(path)? == saved
-            deliver(path, .Trial(port), example(), lookup)
+            deliver(path, .To(.Loopback(port)), example(), lookup)
             assert (try std.sys.Fs.read(path)) is .Err(_)
             let requests = script.with({ s => s.asked.clone() })
             assert requests.len() == 2
@@ -38,10 +41,11 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
             assert lines.len() == 3
             assert lines[2].contains("codevisor-client@1.2.3")
             assert lines[2].contains("client.main")
-            assert lines[2].contains("client.draw_window")
+            assert lines[2].contains(r#"{"function":"client.draw_window","instruction_addr":"0x2","in_app":true}"#)
             assert lines[2].contains("open chat")
             assert !lines[2].contains("production")
             assert lines[2].contains("\"environment\":\"development\"")
+            assert lines[2].contains("\"infer_ip\":\"never\"")
         }
     }
 }
@@ -52,22 +56,10 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
             "fake chat text", "FakePerson", "FakeMachine", "FakeProject", "fake.txt", "/private/fake"
             "fake@example.invalid", "https://example.invalid", "Bearer made-up-token", "192.0.2.1"
         ] {
-            assert envelope(sample(), example(), { _ => .Some(secret.clone()) }) is .None
+            assert in_trial(sample(), example(), { _ => .Some(secret.clone()) }) is .None
             let b = example()
             b.version = secret.clone()
-            assert envelope(sample(), b, lookup) is .None
-            b = example()
-            b.channel = secret.clone()
-            assert envelope(sample(), b, lookup) is .None
-            b = example()
-            b.system = secret.clone()
-            assert envelope(sample(), b, lookup) is .None
-            b = example()
-            b.revision = secret.clone()
-            assert envelope(sample(), b, lookup) is .None
-            b = example()
-            b.graphics = secret.clone()
-            assert envelope(sample(), b, lookup) is .None
+            assert in_trial(sample(), b, lookup) is .None
             for field in ["3", "[1,2,3]", "[2,1]", "456", "0"] {
                 let text = std.json.encode(sample()).replace(field, std.json.encode(secret))
                 assert (try std.json.decode<Record>(text)) is .Err(_)
@@ -75,10 +67,10 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
         }
         let r = sample()
         r.frames = [999]
-        assert envelope(r, example(), lookup) is .None
+        assert in_trial(r, example(), lookup) is .None
         r = sample()
         r.build += 1
-        assert envelope(r, example(), lookup) is .None
+        assert in_trial(r, example(), lookup) is .None
     }
 }
 
@@ -99,7 +91,7 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
         assert !record.frames.is_empty()
         // A lone instruction in the recorder gives no clue which caller failed.
         if std.os.target_os() != 1 { assert record.frames.len() > 1 }
-        if std.os.target_os() == 2 { assert record.kernel > 0 }
+        assert record.kernel > 0
         disable(path)
         assert (try std.sys.Fs.read(path)) is .Err(_)
         assert Native.start(std.bytes.of_str(path), 456) == 1
@@ -130,12 +122,12 @@ test "the reporter hides its own calls and compiler hashes" {
         assert record.steps == [7, 36, 27]
         let r = sample()
         r.steps = record.steps.clone()
-        let .Some(body) = envelope(r, example(), lookup) else { return assert false }
+        let .Some(body) = in_trial(r, example(), lookup) else { return assert false }
         assert body.contains("local project.created")
         assert body.contains("remote harness.lifecycle.updated")
         assert body.contains("remote session.updated")
         r.steps = [37]
-        assert envelope(r, example(), lookup) is .None
+        assert in_trial(r, example(), lookup) is .None
     }
 }
 
@@ -188,7 +180,7 @@ test "the reporter hides its own calls and compiler hashes" {
         let r = sample()
         for mask in 0..64 {
             r.flags = mask.to_u8()
-            let .Some(raw) = envelope(r, example(), lookup) else { assert false; return }
+            let .Some(raw) = in_trial(r, example(), lookup) else { assert false; return }
             let enabled: Vec<str> = []
             for i in 0..6 {
                 let on = (mask & (1u64 << i)) != 0
@@ -199,8 +191,12 @@ test "the reporter hides its own calls and compiler hashes" {
             let joined = std.text.join(enabled, ",")
             assert raw.contains("\"feature_flags\":\"$joined\"")
         }
-        r.flags = 64
-        assert envelope(r, example(), lookup) is .None
+        assert (in_trial(r, example(), lookup) ?? "").contains("\"update_channel\":\"stable\"")
+        r.flags = client.errors.ALPHA_UPDATES
+        let alpha = in_trial(r, example(), lookup) ?? ""
+        assert alpha.contains("\"update_channel\":\"alpha\"") && alpha.contains("\"feature_flags\":\"\"")
+        r.flags = 128
+        assert in_trial(r, example(), lookup) is .None
     }
 }
 
@@ -215,7 +211,7 @@ test "the reporter hides its own calls and compiler hashes" {
             let r = std.json.decode<Record>(issue.record)?
             assert !r.frames.is_empty()
             r.frames = [1]
-            let .Some(raw) = envelope(r, example(), lookup) else { return assert false }
+            let .Some(raw) = in_trial(r, example(), lookup) else { return assert false }
             assert raw.contains("\"server_version\":\"0.1.120\"")
             assert raw.contains(match kind {
                 .ServerStart => "ServerStartFailed", .Upgrade => "UpgradeFailed"
@@ -232,22 +228,54 @@ test "the reporter hides its own calls and compiler hashes" {
         }
         assert server_name(0) == "unknown"
         r.server = 1000000000000000001
-        assert envelope(r, example(), lookup) is .None
+        assert in_trial(r, example(), lookup) is .None
     }
 }
 
-@tag("live") test "the recorded Linux adapter and kernel survive a change before restart" {
+@tag("live") test "the recorded adapter and kernel survive a change before restart" {
     provide { std.sys.Host } {
         let r = sample()
         r.kernel = server_release("6.12.3")
         r.adapter = 4
-        let sent = envelope(r, example(), lookup) ?? ""
+        let sent = in_trial(r, example(), lookup) ?? ""
         assert sent.contains("\"version\":\"6.12.3\"")
         assert sent.contains("\"gpu\":{\"name\":\"Software\"}")
-        r.adapter = 5
-        assert envelope(r, example(), lookup) is .None
+        r.adapter = 6
+        assert in_trial(r, example(), lookup) is .None
         r.adapter = 0
         r.kernel = 1000000000000000001
-        assert envelope(r, example(), lookup) is .None
+        assert in_trial(r, example(), lookup) is .None
+    }
+}
+
+/// Notes what it is asked, and answers each with the same status. Nothing leaves this process.
+priv layer Collector(status: u64, asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>): https.Client {
+    fn send(request: https.Request) -> https.Response fails { https.Problem } {
+        let text = "${request.method} ${request.url}\n${std.text.join(request.headers, "\n")}\n${request.body}"
+        asked.with_mutex { mut all => all.push(text.clone()) }
+        https.Response { status, body: "" }
+    }
+}
+test "nothing but the switch in the code opens the way to everybody's project" {
+    assert receiver(false, false) is .None
+    assert receiver(true, true) is .None
+    // Whoever opens it changes this line too, after the first real report.
+    assert receiver(true, false) is .None
+}
+@tag("live") test "a report for our project names production and its key, and a refusal isn't asked again" {
+    provide { std.sys.Host } {
+        for (status, stays) in [(200u64, false), (400, false), (403, false), (408, true), (429, true), (500, true)] {
+            let path = "production-${std.Uuid.text(std.Uuid.v4()?)}"
+            defer discard(path)
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(sample())))?
+            let asked = std.sync.Shared.new_mutex<Vec<str>>([])
+            provide { Collector(status, asked) } { deliver(path, .To(.Production), example(), lookup) }
+            let sent = asked.with_mutex({ all => all.clone() })
+            std.sync.Shared.release_mutex(move asked)
+            assert std.sys.Fs.exists(path)? == stays
+            assert sent.len() == 1 && sent[0].starts_with("POST $SENTRY\n")
+            assert sent[0].contains("\nX-Sentry-Auth: Sentry ") && sent[0].contains("sentry_key=$SENTRY_KEY,")
+            assert sent[0].contains("\"environment\":\"production\"")
+        }
     }
 }
