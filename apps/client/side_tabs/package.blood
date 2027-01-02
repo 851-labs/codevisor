@@ -1,0 +1,6 @@
+/// Words: the tabs of a workspace, as its page names them to the sidebar.
+Package {
+    name: "client.side_tabs"
+    caps: []
+    deps: [Dep { name: "kit", allow_ffi: true }, Dep { name: "client.workspaces" }]
+}

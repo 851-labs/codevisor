@@ -62,9 +62,7 @@ pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let moves = client.icons.may_move(v, p)
     v.scope("drag", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
         s.list.draw_dragged(p.on_pane(), mut v) { mut v, row, h, _ =>
-            if s.is_busy(row.id) {
-                client.icons.working_dots(mut v, s.list.symbol_center(row), h, moves, p.on_pane())
-            }
+            s.draw_mark(mut v, row, h, moves, p.on_pane())
         }
     }
 }

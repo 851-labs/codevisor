@@ -1,0 +1,13 @@
+namespace client.icons
+
+priv const SIDE: f32 = 10.0
+priv const LINE: f32 = 1.25
+
+/// The small ring of something that waits for an answer, around `x`.
+pub fn asking_ring<Msg>(mut v: ui.View<Msg>, x: f32, height: f32, p: kit.Palette) {
+    let room = SIDE + LINE
+    let box = ui.Rect.new(x - room / 2.0, (height - room) / 2.0, room, room)
+    kit.decoration(mut v, "asking", box, ui.Style {
+        blocks_input: false, corners: .Circle, bg: .Some(p.red.with_alpha(0.18)), border: .Some(p.red), border_w: LINE
+    }) { _ => {} }
+}

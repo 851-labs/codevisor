@@ -41,6 +41,7 @@ pub struct State {
     priv originals: Vec<Original> = []
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
+    priv marks: Map<str, Mark> = Map.new<str, Mark>()
     priv browser_icons: Vec<(str, str, ui.ImageId)> = []
     priv icon_sources: Option<Vec<(str, str)>> = .None
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
@@ -85,6 +86,7 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
     }
     s.icon_sources = .Some(move sources)
     s.family = family(known, s.groups, selection)
+    s.find_marks(known)
     s.footer = footer(known)
     let selected = s.selected_row(selection)
     if selection is .Archived(id) && archived(known, id) is .Some(w) { selected = s.archive_row(w) }

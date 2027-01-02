@@ -1,0 +1,204 @@
+/// What a chat or a terminal is doing, where the symbol of its row is. A side tab speaks for itself, and the row of a
+/// workspace for its main chat.
+namespace client.sidebar
+
+/// What moves, or what has no symbol, is drawn over the row.
+@derive(Copy, Eq, Show) enum Mark { Working, Asks }
+@derive(Copy, Eq, Show) priv enum TabState { Resting, Working, New, Asks, Failed }
+
+priv fn tab_state(t: client.workspaces.Tab) -> TabState {
+    match t.content {
+        .Chat { attention, .. } => match attention {
+            .Question | .Approval => .Asks, .Working => .Working
+            // A failure that somebody has seen needs no sign any more.
+            .Failed { .. } | .LimitReached => if t.is_unread { .Failed } else { .Resting }
+            .Unread => .New, .None => if t.is_unread { .New } else { .Resting }
+        }
+        .Terminal => match t.terminal_activity {
+            .Some(.Working) => .Working, .Some(.Done) => .New, .Some(.Blocked) => .Asks, .Some(.Error) => .Failed
+            .Some(.Idle | .Unrecognized(_)) | .None => .Resting
+        }
+        _ => .Resting
+    }
+}
+/// Gives the row of a side tab the state of what it shows.
+fn show_state(mut row: kit.navigation.Item, t: client.workspaces.Tab) {
+    let state = tab_state(t)
+    match state {
+        .Resting => {
+            if t.content is .Chat { .. } { row.symbol = client.icons.for_tab(t.content, t.harness) }
+            return
+        }
+        .Working | .Asks => make_room(mut row)
+        .New | .Failed => {
+            row.symbol = client.icons.Icon.Unread.symbol()
+            row.symbol_size = if state == .New { UNREAD_DOT } else { FAILED_DOT }
+            row.symbol_tint = if state == .New { .VibrantAccent } else { .Red }
+        }
+    }
+    let said = match state {
+        .Resting => "", .Working => "working", .New => "unread", .Asks => "waits for your answer", .Failed => "failed"
+    }
+    row.accessibility_label = "${row.accessibility_label}, $said"
+}
+fn make_room(mut row: kit.navigation.Item) {
+    row.symbol = .None
+    row.leading_room = kit.navigation.SYMBOL_ROOM
+}
+
+/// The chat that speaks for its workspace: the main one, or else the first.
+fn speaker(w: client.workspaces.Workspace) -> Option<u64> {
+    let first: Option<u64> = .None
+    for i in 0..w.tabs.len() {
+        let .Chat { id, .. } = w.tabs[i].content else { continue }
+        if w.main_chat is .Some(main) && main == id { return .Some(i) }
+        if first.is_none() { first = .Some(i) }
+    }
+    first
+}
+fn is_main(w: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> bool {
+    speaker(w) is .Some(i) && w.tabs[i].content is .Chat { id, .. } && id == chat
+}
+/// Without a chat, an agent in a terminal still shows that it works.
+fn row_attention(w: client.workspaces.Workspace) -> client.workspaces.Attention {
+    if speaker(w) is .Some(i) && w.tabs[i].content is .Chat { attention, .. } { return attention.clone() }
+    if w.tabs.any({ t => t.content is .Terminal && t.terminal_activity is .Some(.Working) }) { .Working } else { .None }
+}
+/// Which tab of the workspace a side tab shows.
+fn shown_in(w: client.workspaces.Workspace, tab: client.side_tabs.SideTab) -> Option<u64> {
+    let .Some(pane) = tab.pane else { return .None }
+    w.tabs.find_index({ t => t.id == pane })
+}
+fn State.tab_of(s: State, w: client.workspaces.Workspace, tab: Tab) -> Option<u64> {
+    if (try s.strips.get(w.id)) is .Ok(strip) {
+        let at = strip.items.find_index({ t => t.id == tab.id }) ?? return .None
+        return shown_in(w, strip.items[at])
+    }
+    w.tabs.find_index({ t => t.id.text == tab.id })
+}
+
+fn State.find_marks(mut s: State, known: client.workspaces.Snapshot) {
+    s.marks.clear()
+    for w in known.workspaces {
+        if row_attention(w) is .Working { let _ = s.marks.insert(Selection.Workspace(w.id.clone()).row_id(), .Working) }
+        if (try s.strips.get(w.id)) is .Ok(strip) {
+            for t in strip.items {
+                let at = shown_in(w, t) ?? continue
+                let mark = tab_mark(w.tabs[at]) ?? continue
+                let _ = s.marks.insert(Tab { workspace: w.id.clone(), id: t.id.clone() }.key(), mark)
+            }
+        } else {
+            for t in w.tabs {
+                let mark = tab_mark(t) ?? continue
+                let _ = s.marks.insert(Tab { workspace: w.id.clone(), id: t.id.text.clone() }.key(), mark)
+            }
+        }
+    }
+}
+priv fn tab_mark(t: client.workspaces.Tab) -> Option<Mark> {
+    match tab_state(t) { .Working => .Some(.Working), .Asks => .Some(.Asks), .Resting | .New | .Failed => .None }
+}
+fn State.mark(s: State, row: str) -> Option<Mark> {
+    if row == SETUP_ROW {
+        return if s.pending_sandbox is .Some(setup) && setup.phase is .Running { .Some(.Working) } else { .None }
+    }
+    s.marks.lookup(row)
+}
+fn State.draw_mark(
+    s: State, mut v: ui.View<kit.navigation.Msg>, row: kit.navigation.Item, h: f32, moves: bool, p: kit.Palette
+) {
+    match s.mark(row.id) {
+        .Some(.Working) => client.icons.working_dots(mut v, s.list.symbol_center(row), h, moves, p)
+        .Some(.Asks) => client.icons.asking_ring(mut v, s.list.symbol_center(row), h, p)
+        .None => {}
+    }
+}
+
+priv fn side_chat(id: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {
+    client.workspaces.Tab {
+        id: client.workspaces.TabId { text: id.clone() }, title: id.clone(), harness: "codex"
+        content: .Chat { id: client.workspaces.ChatId { text: id.clone() }, attention: attention.clone() }
+    }
+}
+priv fn with_side(side: client.workspaces.Tab) -> client.workspaces.Snapshot {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+        title: "Notes", harness: "claude-code", main_chat: .Some(client.workspaces.ChatId { text: "main" })
+        tabs: [side.clone(), side_chat("main", .None)]
+    }
+    client.workspaces.Snapshot { workspaces: [move w] }
+}
+
+test "a side tab shows what its own chat does, and the workspace only what the main one does" {
+    let dot = client.icons.Icon.Unread.symbol()
+    for (attention, unread, symbol, mark, said) in [
+        (client.workspaces.Attention.None, false, client.icons.for_harness("codex"), Option<Mark>.None, "")
+        (.Working, false, .None, .Some(.Working), ", working"), (.Question, false, .None, .Some(.Asks), ", waits for your answer")
+        (.Approval, true, .None, .Some(.Asks), ", waits for your answer"), (.Unread, true, dot.clone(), .None, ", unread")
+        (.Failed { reason: "Stopped" }, true, dot.clone(), .None, ", failed")
+        (.Failed { reason: "Stopped" }, false, client.icons.for_harness("codex"), .None, "")
+    ] {
+        let side = side_chat("side", attention)
+        side.is_unread = unread
+        let known = with_side(side)
+        let s = State.new()
+        s.show(known, .NewChat, 0)
+        let row = s.list.item(Tab { workspace: known.workspaces[0].id.clone(), id: "side" }.key()) ?? return assert false
+        assert row.symbol == symbol && s.mark(row.id) == mark && row.accessibility_label == "side, nested tab$said"
+        let own = s.list.item("workspace:w") ?? return assert false
+        assert own.symbol == client.icons.for_harness("claude-code") && own.accessibility_label == "Notes"
+        assert s.mark(own.id).is_none()
+    }
+}
+
+test "a tab that the page names shows the chat that the machine knows under the name of its pane" {
+    let known = with_side(side_chat("side", .Working))
+    let id = known.workspaces[0].id.clone()
+    let s = State.new()
+    let named: Vec<client.side_tabs.SideTab> = [
+        client.side_tabs.SideTab { id: "a", title: "Notes", can_close: false }
+        client.side_tabs.SideTab {
+            id: "b", title: "Side", symbol: client.icons.Icon.Chat.symbol()
+            pane: .Some(client.workspaces.TabId { text: "side" })
+        }
+        client.side_tabs.SideTab { id: "c", title: "New", symbol: client.icons.Icon.Chat.symbol() }
+    ]
+    s.follow(known, .NewChat, id, named, "a", 0)
+    let chat = Tab { workspace: id.clone(), id: "b" }
+    assert s.mark(chat.key()) == .Some(.Working) && s.tab_of(known.workspaces[0], chat) == .Some(0)
+    let fresh = Tab { workspace: id.clone(), id: "c" }
+    assert s.mark(fresh.key()).is_none() && s.tab_of(known.workspaces[0], fresh).is_none()
+    assert s.list.item(fresh.key()) is .Some(row) && row.symbol == client.icons.Icon.Chat.symbol()
+}
+
+test "an agent in a terminal has a state too, and moves the dots of a workspace without a chat" {
+    let terminal = client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "t" }, title: "Terminal", content: .Terminal
+    }
+    for (activity, state) in [
+        (api.TerminalActivity.Working, TabState.Working), (.Done, .New), (.Blocked, .Asks), (.Error, .Failed)
+        (.Idle, .Resting)
+    ] {
+        terminal.terminal_activity = .Some(activity.clone())
+        assert tab_state(terminal) == state
+        let w = client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+            title: "Notes", tabs: [terminal.clone()]
+        }
+        assert row_attention(w) is .Working == (state == .Working)
+        assert resting_symbol(w) == client.icons.Icon.Workspace.symbol()
+    }
+}
+
+test "a workspace waits for an agent that its main chat started in a side tab" {
+    let side = side_chat("side", .Working)
+    side.parent = .Created {
+        chat: client.workspaces.ChatId { text: "main" }, machine: client.workspaces.MachineId { text: "m" }
+    }
+    let s = State.new()
+    s.show(with_side(side), .NewChat, 0)
+    assert s.list.item("workspace:w") is .Some(row) && row.subtitle == "Waiting"
+    side.parent = .Root
+    s.show(with_side(side), .NewChat, 0)
+    assert s.list.item("workspace:w") is .Some(row) && row.subtitle.is_empty()
+}

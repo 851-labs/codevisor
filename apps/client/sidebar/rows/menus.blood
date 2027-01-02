@@ -27,6 +27,7 @@ priv fn State.add_items(
     if s.tab(row) is .Some(tab) {
         // The main tab is its workspace, and stays.
         if s.list.item(row) is .Some(item) && item.actions.is_empty() { return }
+        if known.workspace(tab.workspace) is .Some(w) && s.tab_of(w, tab) is .Some(at) { add_reading(w, at, mut menu) }
         client.filing.add_item(mut menu, "Close Tab", .Dismiss, .CloseTab(tab.clone()))
         show_keys(mut menu, s.menu_keys.close_tab)
         return
@@ -56,22 +57,24 @@ priv fn State.add_items(
     }
     s.add_list_items(mut menu)
 }
+/// For a chat, and nothing for the other tabs.
+priv fn add_reading(w: client.workspaces.Workspace, at: u64, mut menu: ui.Menu<Msg>) {
+    let .Chat { id: chat, .. } = w.tabs[at].content else { return }
+    if w.tabs[at].is_unread {
+        // What comes after this moment is unread again.
+        let read = edit(w, .MarkRead(chat.clone(), w.tabs[at].attention_sequence))
+        client.filing.add_item(mut menu, "Mark as Read", .MarkRead, .Edit(move read))
+    } else {
+        client.filing.add_item(mut menu, "Mark as Unread", .MarkUnread, .Edit(edit(w, .Unread(chat.clone()))))
+    }
+    menu.line()
+}
 priv fn State.add_workspace_items(
     s: State, w: client.workspaces.Workspace, selection: Selection, mut menu: ui.Menu<Msg>
 ) {
     // A chat that an agent started on the side belongs to the row over it.
     let is_quiet = s.family.quiet.contains(w.id)
-    let main = main_index(w)
-    if !is_quiet && main < w.tabs.len() && w.tabs[main].content is .Chat { id: chat, .. } {
-        if w.tabs[main].is_unread {
-            // What comes after this moment is unread again.
-            let read = edit(w, .MarkRead(chat.clone(), w.tabs[main].attention_sequence))
-            client.filing.add_item(mut menu, "Mark as Read", .MarkRead, .Edit(move read))
-        } else {
-            client.filing.add_item(mut menu, "Mark as Unread", .MarkUnread, .Edit(edit(w, .Unread(chat.clone()))))
-        }
-        menu.line()
-    }
+    if !is_quiet && speaker(w) is .Some(at) { add_reading(w, at, mut menu) }
     if !is_quiet {
         let on = s.is_pinned(w.id)
         let icon: client.icons.Icon = if on { .Unpin } else { .Pin }

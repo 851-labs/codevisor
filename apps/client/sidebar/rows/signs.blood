@@ -9,9 +9,9 @@ struct Sign {
 /// The same order as in the Swift app: what somebody has to answer, what works, then who waits for an agent that it
 /// started, and only then how the last work ended. Something new keeps its dot while others still work.
 fn State.sign(s: State, w: client.workspaces.Workspace) -> Sign {
-    let attention = w.attention()
+    let attention = row_attention(w)
     let waits = s.family.waiting.contains(w.id)
-    let is_new = attention is .Unread || waits && w.tabs.any({ t => t.is_unread })
+    let is_new = attention is .Unread || waits && speaker(w) is .Some(at) && w.tabs[at].is_unread
     let (words, icon, tint, said): (str, client.icons.Icon, kit.navigation.Tint, str) = match attention {
         .Question => ("Needs Input", .NeedsAnswer, .Orange, "waits for your answer")
         .Approval => ("Needs Approval", .NeedsApproval, .Orange, "waits for your approval")
@@ -26,10 +26,9 @@ fn State.sign(s: State, w: client.workspaces.Workspace) -> Sign {
     let size = if icon is .Unread { UNREAD_DOT } else { kit.BODY_FONT_SIZE }
     Sign { words, symbol: icon.symbol(), tint, size, said }
 }
-/// The logo of the harness once there is a chat. Otherwise what its first tab shows.
+/// The logo of the harness once there is a chat.
 fn resting_symbol(w: client.workspaces.Workspace) -> kit.Symbol {
-    for tab in w.tabs { if tab.content is .Chat { .. } { return client.icons.for_harness(w.harness) } }
-    if w.tabs.is_empty() { client.icons.Icon.Workspace.symbol() } else { client.icons.for_tab(w.tabs[0].content) }
+    if speaker(w).is_some() { client.icons.for_harness(w.harness) } else { client.icons.Icon.Workspace.symbol() }
 }
 /// The row of a sandbox that isn't a workspace yet.
 fn State.add_setup(s: State, mut out: Vec<kit.navigation.Item>) {
@@ -50,11 +49,6 @@ fn State.add_setup(s: State, mut out: Vec<kit.navigation.Item>) {
     if tint is .Red { row.subtitle_prefix = .Some((words, tint)) }
     row.accessibility_label = "${setup.project}, ${row.subtitle}"
     out.push(move row)
-}
-/// Whether the row has the moving dots in place of its symbol.
-fn State.is_busy(s: State, row: str) -> bool {
-    if row == SETUP_ROW { return s.pending_sandbox is .Some(setup) && setup.phase is .Running }
-    s.family.working.contains(row)
 }
 fn State.workspace_row(
     s: State, w: client.workspaces.Workspace, known: client.workspaces.Snapshot, mode: Grouping,
@@ -120,11 +114,11 @@ test "the leading mark and spoken name change together, without a trailing dot" 
 test "a sandbox has moving dots while it is set up, and a red sign once that failed" {
     let s = State.new()
     let setup = client.workspaces.Setup { project: "Notes", sandbox: "Small", phase: .Running }
-    assert s.pending_setup(.Some(setup.clone())) && s.is_busy(SETUP_ROW)
+    assert s.pending_setup(.Some(setup.clone())) && s.mark(SETUP_ROW) == .Some(.Working)
     let rows = s.rows(client.workspaces.Snapshot {}, .NewChat)
     assert rows[2].title == "Notes" && rows[2].symbol.is_none() && rows[2].subtitle == "Setting up · Small"
     setup.phase = .Failed
-    assert s.pending_setup(.Some(setup)) && !s.is_busy(SETUP_ROW)
+    assert s.pending_setup(.Some(setup)) && s.mark(SETUP_ROW).is_none()
     let after = s.rows(client.workspaces.Snapshot {}, .NewChat)
     assert after[2].symbol == client.icons.Icon.ChatFailed.symbol()
     assert after[2].subtitle_prefix == .Some(("Setup failed", .Red))

@@ -10,9 +10,7 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
         if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
             s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
-                if s.is_busy(row.id) {
-                    client.icons.working_dots(mut v, s.list.symbol_center(row), h, motion && moves, p)
-                }
+                s.draw_mark(mut v, row, h, motion && moves, p)
             }
             v.main_stop()
         }
