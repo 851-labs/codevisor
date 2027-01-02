@@ -1,0 +1,32 @@
+namespace client.checkout
+
+@tag("live") test "downloads get free names, and after a failure only the rest is left to do" {
+    provide { std.sys.Host, std.tasks.PoolTasks, api.live.HttpTransport } {
+        let folder = std.test.TempDir.with_prefix("fetch")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let downloads = folder.path().clone()
+        std.sys.Fs.write("$downloads/a.txt", std.bytes.of_str("mine"))?
+        let listener = http_client.testing.listen()?
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/fs/file", .Json("first")), ("/v1/fs/file", .Refusal(404, r#"{"error":"It is gone"}"#))
+        ]))
+        let at = api.Address { url: http_client.testing.url(listener) }
+        let items: Vec<client.workspaces.Wanted> = [
+            .{ path: "in/a.txt", is_folder: false }, .{ path: "b.txt", is_folder: false }
+        ]
+        scope {
+            let serving = fork { http_client.testing.serve(listener, script) }
+            let places = Places { downloads: downloads.clone(), cache: "" }
+            let result = fetch(at, "/work", items, .Away, .Downloads, places) { _ => }
+            std.tasks.Task.cancel(move serving)
+            assert result is .Err(stopped) && stopped.why.message() == "It is gone"
+                && stopped.rest is .Fetch { items: left, .. } && left == [items[1].clone()]
+        }
+        std.sys.Net.close_quiet(move listener)
+        assert std.sync.Mutex.into_inner(move script).asked.len() == 2
+        assert std.sys.Fs.read_text("$downloads/a.txt")? == "mine"
+        assert std.sys.Fs.read_text("$downloads/a 2.txt")? == "first"
+        // Nothing hidden stays behind.
+        assert std.sys.Fs.list(downloads)?.len() == 2
+    }
+}

@@ -9,11 +9,23 @@ pub enum Entries {
     Found(Vec<Entry>, Coverage), NoFolder
 }
 pub enum Operation {
-    Download { path: str, to: str }, Upload { to: str, items: Vec<Luggage> }, Rename(str, str)
-    Remove(Vec<str>, Removal)
+    /// Files and folders come here, and the answer says where they are. What they are for is `goal`.
+    Fetch { items: Vec<Wanted>, from: Disk, goal: Goal }
+    Upload { to: str, items: Vec<Luggage> }, Rename(str, str)
+    /// From this computer they go to the Trash, and elsewhere for good.
+    Remove(Vec<str>, Disk)
+    /// Shows something that came here in its folder.
+    Reveal(str)
 }
-/// What becomes of a file that is removed. Only on this computer it can come back.
-@derive(Copy, Eq, Show) pub enum Removal { Trash, Forever }
+/// Whether the checkout is on this computer.
+@derive(Copy, Eq, Show) pub enum Disk { Here, Away }
+@derive(Eq, Show) pub struct Wanted { pub path: str, pub is_folder: bool }
+@derive(Eq, Show) pub enum Goal {
+    /// The folder for downloads, under names that nothing there has.
+    Downloads
+    /// A copy for other apps. What is on this computer needs none.
+    Clipboard, Drag
+}
 /// A file or folder of this computer that goes up.
 @derive(Eq, Show) pub struct Luggage { pub path: str, pub placed: Option<Placed> = .None }
 /// A folder that is there already, and what it still lacks after a try that broke off. All but `folder` is below it.
@@ -25,7 +37,8 @@ pub enum FileEvent {
     Listed(core.RequestId, Result<Entries, api.Failure>)
     /// How much of it is done, from 0 to 1.
     Progress(core.RequestId, f32)
-    Transferred(core.RequestId, Result<str, Stopped>)
+    /// Where the files of a `Fetch` are now. The others have none.
+    Transferred(core.RequestId, Result<Vec<str>, Stopped>)
 }
 pub fn FileEvent.id(e: FileEvent) -> core.RequestId {
     match e { .Changes(id, _) | .Listed(id, _) | .Progress(id, _) | .Transferred(id, _) => id }

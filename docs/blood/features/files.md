@@ -3,8 +3,7 @@
 ## Left
 
 - [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for client-look to publish Open File.
-- [ ] (M) Copy several files at once, drag files out or into chat and download folders as archives.
-- [ ] (S) Follow progress while several selected files are copied or downloaded.
+- [ ] (S) Check on Mac and Windows that several files can be copied and dragged into other apps.
 
 ## Browse and move
 
@@ -14,6 +13,8 @@
 - Drag files out, into chat or into a folder. Keep both top-level entries on a name collision. Recreate nested folders and upload up to four files concurrently inside the new destination. Stage remote selections, copy files or directory archives, track uploading/copying/deleting, dismiss status and report failures. Propagate rename to open paths. Local Move to Trash and permanent remote Delete have different recovery guarantees. Warn before irreversible remote deletion. Saved attachments have no source-tree editing.
 
 Uploads, renames and deletions wait in one line, and the one that runs shows under the list with how much of it is done. What fails stays there with its reason and Try Again, which sends only what hasn't arrived: a folder that is there already is filled up, not made a second time. Dropped files light up the folder they will go into, and a closed one opens after a moment. Links in a dropped folder stay behind, because they can lead out of it or in circles. On this computer ⌘Delete moves to the Trash (Delete on Linux and Windows, where it is the Recycle Bin), and a disk without one says so instead of deleting for good.
+
+Copy, Download and a drag take all that is selected, folders too. What another machine has comes here first, and a folder comes as one archive. Downloads get a name that nothing in the folder has, and the line under the list opens that folder. A drag of remote files begins once they are here, if the button is still down then. Let go where they came from, nothing is doubled.
 
 ## State and service
 

@@ -37,7 +37,7 @@ fn State.job_progress(mut s: State, id: core.RequestId, share: f32) {
     if s.jobs[i].stage is .Sent(wait, _) { s.jobs[i].stage = .Sent(wait, share) }
 }
 fn State.finish_job(
-    mut s: State, id: core.RequestId, move result: Result<str, client.workspaces.Stopped>, now: u64
+    mut s: State, id: core.RequestId, move result: Result<Vec<str>, client.workspaces.Stopped>, mut cmds: ui.Cmds<Msg>
 ) -> Option<Out> {
     let i = s.job_of(id) ?? return .None
     let job = s.jobs.remove(i) catch { std.NotFound => return .None }
@@ -46,28 +46,39 @@ fn State.finish_job(
             let client.workspaces.Stopped { why, rest } = move stopped
             // Part of it may be there or gone by now.
             let reason = if why is .Interrupted { .. } { "Disconnected · check the destination" } else { why.message() }
-            if !(rest is .Download { .. }) { s.read_again() }
+            if !(rest is .Fetch { .. } | .Reveal(_)) { s.read_again() }
             s.jobs.push(Job { op: move rest, stage: .Failed(move reason) })
             .None
         }
-        .Ok(text) => match move job.op {
+        .Ok(paths) => match move job.op {
             .Rename(old, next) => {
                 s.renamed(old, next)
                 .Some(.Renamed(move old, move next))
             }
-            .Remove(paths, _) => {
-                s.tree.remove(paths)
-                s.matches.remove(paths)
+            .Remove(gone, _) => {
+                s.tree.remove(gone)
+                s.matches.remove(gone)
                 s.read_again()
                 .None
             }
             .Upload { to, .. } => {
-                if !to.is_empty() { s.tree.set_open(to, true, now) }
+                if !to.is_empty() { s.tree.set_open(to, true, cmds.now()) }
                 s.read_again()
                 .None
             }
-            .Download { .. } => { s.transfer = .Status(move text); .None }
+            .Fetch { goal, .. } => { s.arrived(goal, move paths, mut cmds); .None }
+            .Reveal(_) => .None
         }
+    }
+}
+/// What was asked for is on this computer now.
+priv fn State.arrived(mut s: State, goal: client.workspaces.Goal, move paths: Vec<str>, mut cmds: ui.Cmds<Msg>) {
+    if paths.is_empty() { return }
+    match goal {
+        .Clipboard => cmds.copy_files(paths)
+        .Downloads => if !s.busy() { s.transfer = .Arrived(move paths) }
+        // After the button is up it would begin a drag that nobody holds.
+        .Drag => if s.carried is .Held(ids) { cmds.drag_files(paths, s.visible().row_id_of(ids[0])) }
     }
 }
 /// Git and the folders that show say what is there now.
@@ -91,11 +102,44 @@ priv fn all_of(verb: str, paths: [str]) -> str {
 }
 fn Job.label(job: Job) -> str {
     match job.op {
-        .Download { path, .. } => all_of("Downloading", [path.clone()])
+        .Reveal(path) => name_of(path)
+        .Fetch { items, goal, .. } => {
+            let verb = match goal { .Downloads => "Downloading", .Clipboard => "Copying", .Drag => "Preparing" }
+            all_of(verb, [one.path.clone() for one in items])
+        }
         .Upload { items, .. } => all_of("Uploading", [one.path.clone() for one in items])
         .Rename(old, _) => all_of("Renaming", [old.clone()])
         .Remove(paths, _) => all_of("Deleting", paths)
     }
+}
+
+// What comes here
+
+/// What is selected, for another app or the folder for downloads. What is in a selected folder comes with it.
+fn State.fetch(mut s: State, move goal: client.workspaces.Goal) {
+    let items = [client.workspaces.Wanted {
+        path: path.clone(), is_folder: s.visible().is_folder(path)
+    } for path in s.visible().dragged_ids()]
+    if !items.is_empty() { s.send(.Fetch { items, from: s.disk, goal }) }
+}
+/// What the pointer carries out of the tree. The files of another machine have to come here before it can leave.
+enum Carried {
+    Nothing
+    /// The button is down.
+    Held(Vec<str>)
+    /// The desktop has the drag, and it can come back over the tree.
+    Lent(Vec<str>)
+}
+fn State.carry(mut s: State, m: kit.reorder.DragMsg) {
+    if m is .Start { .. } {
+        s.carried = .Held(s.visible().dragged_ids())
+        s.fetch(.Drag)
+    } else if m is .Drop { .. } | .Cancel | .Revert && s.carried is .Held(ids) { s.carried = .Lent(ids.clone()) }
+}
+/// Whether what comes back would only be doubled: it is in that folder already, or is that folder.
+fn State.is_back(s: State, to: str) -> bool {
+    let .Lent(ids) | .Held(ids) = s.carried else { return false }
+    ids.any({ id => to == id || to.starts_with("$id/") || (s.tree.parent_of(id) ?? "") == to })
 }
 
 // What is removed
@@ -104,7 +148,7 @@ fn Job.label(job: Job) -> str {
 fn State.request_removal(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let paths = s.visible().dragged_ids()
     if paths.is_empty() { return }
-    if s.removal is .Trash { s.send(.Remove(move paths, .Trash)); return }
+    if s.disk is .Here { s.send(.Remove(move paths, .Here)); return }
     let title = if paths.len() == 1 { "Delete “${name_of(paths[0])}”?" } else { "Delete ${paths.len()} items?" }
     let alert = ui.Alert.new<Msg>(title, "It’s deleted right away on the remote machine. You can’t undo this.")
     alert.button("Delete", .Destructive, .Remove(move paths))
@@ -112,9 +156,9 @@ fn State.request_removal(mut s: State, mut cmds: ui.Cmds<Msg>) {
     cmds.alert(move alert)
 }
 /// Whether the folder is on this computer, where the Trash keeps what is removed.
-pub fn State.removes(mut s: State, how: client.workspaces.Removal) { s.removal = how }
+pub fn State.lies(mut s: State, on: client.workspaces.Disk) { s.disk = on }
 fn State.removal_title(s: State) -> str {
-    if s.removal is .Forever { return "Delete…" }
+    if s.disk is .Away { return "Delete…" }
     if std.os.target() is .Windows { "Move to Recycle Bin" } else { "Move to Trash" }
 }
 
@@ -131,7 +175,7 @@ fn State.shown_job(s: State) -> Option<u64> {
 }
 fn State.status_height(s: State) -> f32 {
     if s.shown_job() is .Some(i) { return if s.jobs[i].stage is .Failed(_) { FAILURE_HEIGHT } else { STATUS_HEIGHT } }
-    if s.transfer is .Attaching(_, _) | .Status(_) { STATUS_HEIGHT } else { 0.0 }
+    if s.transfer is .Attaching(_, _) | .Status(_) | .Arrived(_) { STATUS_HEIGHT } else { 0.0 }
 }
 fn State.draw_status(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let small = kit.Button { role: .Ghost, size: .Small }
@@ -169,7 +213,15 @@ fn State.draw_status(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 line(mut v, message, w - 80.0, p)
                 kit.button(mut v, "dismiss", "Dismiss", small, p, .Dismiss)
             }
-            .Idle | .Dragging | .Choosing(_) | .Saving(_) => {}
+            .Arrived(paths) => {
+                let what = if paths.len() == 1 { name_of(paths[0]) } else { "${paths.len()} items" }
+                line(mut v, "Saved $what", w - 80.0, p)
+                let look = kit.IconButton { role: .Ghost, side: 24.0, symbol_size: 12.0 }
+                let (show, cross) = (client.icons.Icon.Project.symbol(), client.icons.Icon.Dismiss.symbol())
+                kit.icon_button(mut v, "show", client.device.this_system().show_in_folder(), show, look, p, .Show)
+                kit.icon_button(mut v, "dismiss", "Dismiss", cross, look, p, .Dismiss)
+            }
+            .Idle | .Dragging | .Choosing(_) => {}
         }
     }
 }

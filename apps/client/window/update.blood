@@ -312,9 +312,6 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.pages[i].open_web(url)
                 s.go_to(.Page, mut cmds)
             }
-            if out is .Some(.CopyFile(path)) && s.page_index() is .Some(i) {
-                s.offer_file(i, path, .Copy, mut cmds)
-            }
             if out is .Some(.Renamed(old, next)) && s.page_index() is .Some(i) {
                 s.pages[i].renamed(old, next)
             }

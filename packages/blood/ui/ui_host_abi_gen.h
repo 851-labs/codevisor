@@ -276,6 +276,7 @@ extern uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out_ptr,
 extern uint64_t blood_ui_look_at(const uint8_t *paths_ptr, uint64_t paths_len, uint8_t *out_ptr, uint64_t out_len);
 extern uint64_t blood_ui_answer_drop(uint64_t host, uint64_t takes);
 extern uint64_t blood_ui_send_parcel(uint64_t host, float x, float y, float w, float h, float radius, const uint8_t *parcel_ptr, uint64_t parcel_len);
+extern uint64_t blood_ui_copy_files(uint64_t host, const uint8_t *files_ptr, uint64_t files_len);
 extern uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *files_ptr, uint64_t files_len);
 extern uint64_t blood_ui_lent(uint64_t host);
 extern uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len);

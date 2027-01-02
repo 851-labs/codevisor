@@ -212,7 +212,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
             for m in move s.pages[i].thumbnails(space.machine) { out.push(.Page(space.id.clone(), move m)) }
         }
         let is_here = s.known.machine(space.machine) is .Some(host) && host.reach is .Online(.ThisComputer)
-        if shows { s.inspector.removes_files(if is_here { .Trash } else { .Forever }) }
+        if shows { s.inspector.lies(if is_here { .Here } else { .Away }) }
         if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
         if shows && move s.commands.palette.ask(space) is .Some(m) { out.push(.Palette(move m)) }
         let support = s.known.tab_options(space.machine, .Workspace)

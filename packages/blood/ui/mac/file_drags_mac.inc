@@ -148,6 +148,29 @@ static NSImage *lent_picture(MacShell *s, uint32_t picture, CGImageRef shown, CG
     return made;
 }
 
+// Puts the files of `lend_wire` on the clipboard.
+uint64_t blood_ui_copy_files(uint64_t host, const uint8_t *bytes, uint64_t len) {
+    if (![NSThread isMainThread] || !bytes) return 0;
+    @autoreleasepool {
+        BORROW_SHELL(s, host);
+        NSPasteboard *board = s ? clipboard_board(s) : nil;
+        NSMutableArray<NSPasteboardItem *> *writers = [NSMutableArray array];
+        Wire wire = { .at = bytes, .end = bytes + len };
+        for (uint32_t n = wire_number(&wire, 4); n > 0 && !wire.bad; n--) {
+            LentFile file;
+            wire_struct(&wire, &file, sizeof file);
+            NSString *path = wire_text_of(&wire, file.path_bytes);
+            if (wire.bad || !path.length) continue;
+            NSPasteboardItem *writer = [NSPasteboardItem new];
+            [writer setString:address_of(path) forType:NSPasteboardTypeFileURL];
+            [writers addObject:writer];
+        }
+        if (!board || wire.bad || writers.count == 0) return 0;
+        [board clearContents];
+        return [board writeObjects:writers];
+    }
+}
+
 // Drags the files in `[count: u32]` times `[x][y][w][h: f32][picture: u32][path]` out of the window, in points. `picture`
 // is that of View.picture, or 0 for what the window shows there. Returns the number of the drag, or 0.
 uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *bytes, uint64_t len) {

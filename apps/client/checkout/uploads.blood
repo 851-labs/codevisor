@@ -22,7 +22,7 @@ struct Trip {
 /// Sends all, and tells `tell` how much of it is there whenever that is another hundredth.
 fn send_up(
     at: api.Address, root: str, to: str, items: Vec<client.workspaces.Luggage>, tell: f32 -> ()
-) -> Result<str, client.workspaces.Stopped> needs {
+) -> Result<Vec<str>, client.workspaces.Stopped> needs {
     api.Transport, std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks
 } {
     let plan: Vec<client.workspaces.Luggage> = []
@@ -48,7 +48,7 @@ fn send_up(
         for one in move tasks { std.tasks.Task.join_ok(move one) }
     }
     let Trip { arrived, failure, .. } = std.sync.Mutex.into_inner(move trip)
-    let .Some(why) = move failure else { return .Ok("") }
+    let .Some(why) = move failure else { return .Ok([]) }
     .Err(.{ why, rest: .Upload { to: to.clone(), items: without_arrived(plan, pieces, arrived) } })
 }
 

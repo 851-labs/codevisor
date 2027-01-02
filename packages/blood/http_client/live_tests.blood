@@ -199,3 +199,46 @@ priv fn upload_words(port: u16, readable: u64) -> str needs { std.sys.Net, std.s
         if at < readable { into.push_bytes(std.bytes.of_str("waves."[at..at + 3])) }
     }) { .Ok(a) => "${a.status}", .Err(why) => "$why" }
 }
+
+@tag("live") test "a download comes in pieces, with its length if the server knows it, and a refusal keeps its words" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener) ?? 0
+        for (says, hears) in [
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nwaves", "200 waves of 5")
+            ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nwav\r\n2\r\nes\r\n0\r\n\r\n", "200 waves of 0")
+            ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nwav\r\n", "HttpFailure.Ended")
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nwa", "HttpFailure.Ended")
+            ("HTTP/1.1 404 No\r\nContent-Length: 4\r\n\r\ngone", "404 gone")
+        ] {
+            let answer = scope {
+                let serving = fork { say_once(listener, says) }
+                let answer = downloaded(port)
+                std.tasks.Task.join_ok(move serving)
+                answer
+            }
+            assert answer == hears
+        }
+    }
+}
+priv fn say_once(listener: std.os.Fd, text: str) needs { std.sys.Net } {
+    let .Ok(socket) = move try std.sys.Net.accept(listener) else { return }
+    let asked = std.bytes.Bytes.new()
+    let _ = try std.sys.Net.recv_upto(socket, mut asked, 4096)
+    let _ = try std.sys.Net.send(socket, std.bytes.of_str(text))
+    std.sys.Net.close_quiet(move socket)
+}
+priv fn downloaded(port: u16) -> str needs { std.sys.Net, std.sys.Poll } {
+    let c = Connection.open("http://127.0.0.1:$port", 5000) ?? return "no connection"
+    defer c.close()
+    let (got, of): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
+    match try c.download(Question { method: "GET", path: "/file" }, 5000, { piece, total =>
+        got.push_bytes(piece)
+        of = total ?? 0
+        true
+    }) {
+        .Ok(a) if a.status == 200 => "200 ${std.bytes.to_str(got.view_of()) ?? ""} of $of"
+        .Ok(a) => "${a.status} ${a.body}", .Err(why) => "$why"
+    }
+}

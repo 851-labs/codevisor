@@ -117,6 +117,17 @@ pub fn transfer(
         .Err(why) => .Err(failure_of(why))
     }
 }
+/// Gives a file, or a folder as an archive, to `write` as it comes: see `http_client.Connection.download`.
+pub fn download(to: api.Address, request: api.Request, write: ([u8], Option<u64>) -> bool) -> Result<(), api.Failure>
+    needs { std.sys.Net, std.sys.Poll } {
+    let c = http_client.Connection.open(to.url, CONNECT_TIMEOUT_MS)
+        ?? return .Err(.Unreachable { reason: NO_ANSWER.clone() })
+    defer c.close()
+    let q = http_client.Question { method: request.method.text(), path: request.path.clone(), headers: headers(to) }
+    match try c.download(q, ANSWER_TIMEOUT_MS, write) {
+        .Ok(answer) => reply_of(answer).done(), .Err(why) => .Err(failure_of(why))
+    }
+}
 /// Sends `count` bytes of a file as they are read, and gives what the server says about them.
 pub fn upload(
     to: api.Address, request: api.Request, content_type: str, count: u64

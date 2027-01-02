@@ -1,0 +1,137 @@
+/// Files and folders of a checkout on their way to this computer. A folder comes as an archive.
+namespace client.checkout
+
+struct Places { downloads: str, cache: str }
+
+/// Brings all, and tells `tell` how much of it is here. After a failure only what isn't here yet is left to do.
+fn fetch(
+    at: api.Address, root: str, items: Vec<client.workspaces.Wanted>, from: client.workspaces.Disk
+    goal: client.workspaces.Goal, places: Places, tell: f32 -> ()
+) -> Result<Vec<str>, client.workspaces.Stopped> needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random
+} {
+    let out: Vec<str> = []
+    let staging = match move staging_folder(goal, places) {
+        .Ok(path) => move path
+        .Err(why) => return .Err(.{ why, rest: .Fetch { items: items.clone(), from, goal: goal.clone() } })
+    }
+    // Downloads leave it empty, and a copy for another app stays in it.
+    // If it can't go, an empty folder stays that nobody sees.
+    defer { if goal is .Downloads { let _ = try std.sys.Fs.remove_tree(staging) } }
+    let problem: Option<api.Failure> = .None
+    for i in 0..items.len() {
+        let one = items[i]
+        let full = joined(root, one.path)
+        if relative(root, full) is .None { problem = .Some(outside()); break }
+        let told: u64 = 0
+        let brought = bring(at, full, one.is_folder, staging) { got, total =>
+            let part = if total is .Some(all) && all > 0 { got * 100 / all } else { 0 }
+            if part > told {
+                told = part
+                tell((i.to_f32() + part.to_f32() / 100.0) / items.len().to_f32())
+            }
+        }
+        let there = match move brought {
+            .Err(why) => Result<str, api.Failure>.Err(move why)
+            .Ok(path) => place(path, one.is_folder, goal, places)
+        }
+        match move there { .Ok(path) => out.push(move path), .Err(why) => { problem = .Some(move why); break } }
+        if items.len() > 1 { tell((i + 1).to_f32() / items.len().to_f32()) }
+    }
+    let .Some(why) = move problem else { return .Ok(move out) }
+    // Other apps get all of them at once, so a second try begins anew.
+    let done = if goal is .Downloads { out.len() } else { 0 }
+    .Err(.{ why, rest: .Fetch { items: items[done..].to_vec(), from, goal: goal.clone() } })
+}
+priv fn no_room() -> api.Failure { .Unreadable { reason: "Can’t save here. Check permissions and free space." } }
+
+/// A new folder on the disk where the files will be, so that they only have to be renamed in the end.
+priv fn staging_folder(goal: client.workspaces.Goal, places: Places) -> Result<str, api.Failure> needs {
+    std.sys.Fs, std.sys.Random
+} {
+    let (parent, hidden) = match goal {
+        .Downloads => (places.downloads.clone(), ".")
+        .Clipboard | .Drag => (if places.cache.is_empty() { "" } else { "${places.cache}/offers" }, "")
+    }
+    if parent.is_empty() { return .Err(no_room()) }
+    let id = std.Uuid.v4() ?? return .Err(no_room())
+    let path = "$parent/$hidden${std.Uuid.text(id)}"
+    if (try std.sys.Fs.make_dir_all(path)) is .Err(_) { return .Err(no_room()) }
+    .Ok(move path)
+}
+
+/// Gets one into the staging folder, and gives its place there. `told` hears how much has come and of how much.
+priv fn bring(at: api.Address, path: str, is_folder: bool, staging: str, told: (u64, Option<u64>) -> ()) -> Result<
+    str, api.Failure
+> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let name = std.path.file_name(path) ?? return .Err(outside())
+    let target = "$staging/$name"
+    let to = if is_folder { "$staging/.archive.tar" } else { target.clone() }
+    let request = api.Request.new(.Get, if is_folder { "/v1/fs/archive" } else { "/v1/fs/file" })
+    request.add_query("path", path)
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(to), .CreateNew, 0o644) ?? return .Err(no_room())
+    let (got, is_full): (u64, bool) = (0, false)
+    let result = api.live.download(at, request) { piece, total =>
+        if (try std.sys.Fs.write_all(file, piece)) is .Err(_) { is_full = true; return false }
+        got += piece.len()
+        told(got, total)
+        true
+    }
+    std.sys.Fs.close_quiet(move file)
+    if move result is .Err(why) { return .Err(if is_full { no_room() } else { why }) }
+    if is_folder {
+        let unpack = std.sys.command("tar")
+        unpack.args = ["-x", "-f", to.clone(), "-C", staging.clone()]
+        if !((try std.sys.Process.run_status(unpack)) is .Ok(o) && o.status is .Code(0)) {
+            return .Err(.Unreadable { reason: "Can’t unpack $name" })
+        }
+        // The staging folder goes, or nobody looks at what is hidden in it.
+        let _ = try std.sys.Fs.remove(to)
+    }
+    .Ok(move target)
+}
+
+/// Puts what has come where it was meant to go.
+priv fn place(
+    path: str, is_folder: bool, goal: client.workspaces.Goal, places: Places
+) -> Result<str, api.Failure> needs { std.sys.Fs } {
+    let name = std.path.file_name(path) ?? ""
+    match goal {
+        .Clipboard | .Drag => .Ok(path.clone())
+        .Downloads => {
+            for n in 1..1001 {
+                let target = "${places.downloads}/${free_name(name, n, is_folder)}"
+                if (try std.sys.Fs.lstat(target)) is .Ok(_) { continue }
+                return if (try std.sys.Fs.rename(path, target)) is .Ok(_) { .Ok(target) } else { .Err(no_room()) }
+            }
+            .Err(.Unreadable { reason: "Too many files with this name" })
+        }
+    }
+}
+/// What other apps got a day ago or longer. They have read it by now.
+priv const OFFER_NS: i64 = 86_400_000_000_000
+fn forget_offers(cache: str) needs { std.sys.Clock, std.sys.Fs } {
+    if cache.is_empty() { return }
+    let now = std.time.wall_ns()
+    // Nobody has copied anything yet.
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list("$cache/offers") ?? return
+    for one in all {
+        let path = "$cache/offers/${one.name}"
+        // It went in this moment, and nothing is left to do.
+        let info = std.sys.Fs.stat(path) ?? continue
+        // One that stays is tried again after the next start.
+        if now - info.modified.ns > OFFER_NS { let _ = try std.sys.Fs.remove_tree(path) }
+    }
+}
+/// The name of the nth copy. A dot in the name of a folder says nothing about what it is.
+fn free_name(name: str, n: u64, is_folder: bool) -> str {
+    if n <= 1 { return name.clone() }
+    let dot = if is_folder { name.len() } else { std.text.rfind(name, ".") ?? name.len() }
+    if dot == 0 { dot = name.len() }
+    "${name[..dot]} $n${name[dot..]}"
+}
+
+test "a second download gets a number before its ending, and a folder after its name" {
+    assert free_name("one.png", 1, false) == "one.png" && free_name("one.png", 2, false) == "one 2.png"
+    assert free_name("v1.2", 3, true) == "v1.2 3" && free_name(".env", 2, false) == ".env 2"
+}
