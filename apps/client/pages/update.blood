@@ -44,6 +44,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }))
         .ClosedAnswer(e) => { s.closed_answer(move e, mut cmds); return .None }
         .ReturnWindow(key) => { s.return_window(key, mut cmds); return .None }
+        .WindowOpened => { cmds.focus_in(window_region()); return .None }
         .FloatFocused => {
             let id = s.selected_id().to_owned()
             let pane = s.tabs[s.selected].panes.focused()

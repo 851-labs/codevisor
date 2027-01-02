@@ -29,6 +29,8 @@ struct Between {
     later: Vec<(WindowId, Msg)> = []
     /// The one with the sheet that adds a project, or that would have it.
     adds_in: WindowId = .Main
+    /// The one that had the keyboard last. It may be closed.
+    used: WindowId = .Main
 }
 pub enum Msg {
     ArchiveChild(client.conversation.Child)

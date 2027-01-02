@@ -17,6 +17,7 @@ fn State.pane_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
             }
             let close = Msg.Page(page.id().to_owned(), .ReturnWindow(pane.key))
             sh.window(.Pane(pane.key), pane.title, move spec, move close)
+            sh.on_open(.Page(page.id().to_owned(), .WindowOpened))
             sh.on_key(.Keyed(.Pane(pane.key)))
             sh.raised(pane.raised)
         }

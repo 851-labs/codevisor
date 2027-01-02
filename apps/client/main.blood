@@ -307,6 +307,7 @@ priv fn App.run_turn(
             ui.app.send_alone(mut w, mut a, .BrowserChanged, on)
         }
     }
+    if id is .Pane(_) | .Viewer(_) { for m in move a.window.take_later(id) { a.send(id, mut w, move m) } }
     if id is .Pane(_) {
         for m in move a.window.look(id, w.slab.v.look.key) { a.send(id, mut w, move m) }
         let desks = a.update_desks(id, mut sh, mut w, t)
