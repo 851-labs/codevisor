@@ -2,11 +2,11 @@ namespace client.browser
 
 /// What the menu bar and the palette offer for a page.
 @derive(Copy, Eq, Show, std.Variants) pub enum Order {
-    OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom, Find, FindNext, FindPrevious
+    OpenLocation, DevTools, Reload, LoadAnew, Print, ZoomIn, ZoomOut, ResetZoom, Find, FindNext, FindPrevious
 }
 pub fn Msg.to_do(o: Order) -> Msg {
     match o {
-        .OpenLocation => .OpenLocation, .DevTools => .DevTools
+        .OpenLocation => .OpenLocation, .DevTools => .DevTools, .Print => .Print
         .Reload => .Navigate(.Reload), .LoadAnew => .Navigate(.IgnoreCache)
         .ZoomIn => .Zoom(.In), .ZoomOut => .Zoom(.Out), .ResetZoom => .Zoom(.Reset)
         .Find => .ShowFind, .FindNext => .Find(.Next), .FindPrevious => .Find(.Previous)

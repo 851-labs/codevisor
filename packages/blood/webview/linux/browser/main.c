@@ -101,6 +101,8 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ACTION_CAPTURE: take_picture(page); break;
     case ACTION_CHOOSE: choose(page, bytes, size); break;
     case ACTION_GIVE_FILES: choose_files(page, bytes, size); break;
+    // Chromium would ask again as soon as the first answer is there.
+    case ACTION_PRINT: if (!asks_print(page)) host->print(host); break;
     case ASK_POINTER:
         if (size == sizeof to) point(page, memcpy(&to, bytes, sizeof to));
         break;
@@ -117,6 +119,7 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
     case ASK_DRAG: drag(page, bytes, size); break;
     case ASK_LENT: lent(bytes, size); break;
     case ASK_PASTE: paste_selected(page, bytes, size); break;
+    case ASK_PRINT: print_as(page, bytes, size); break;
     case ASK_SEEN: see_page(page, size && *bytes); break;
     default: break;
     }
@@ -265,6 +268,7 @@ static cef_display_handler_t *CEF_CALLBACK get_display(cef_client_t *self) { (vo
 static cef_render_handler_t *CEF_CALLBACK get_rendering(cef_client_t *self) { (void)self; return &rendering; }
 static cef_context_menu_handler_t *CEF_CALLBACK get_menus(cef_client_t *self) { (void)self; return &menus; }
 static cef_dialog_handler_t *CEF_CALLBACK get_choosers(cef_client_t *self) { (void)self; return &choosers; }
+static cef_print_handler_t *CEF_CALLBACK get_printing(cef_client_t *self) { (void)self; return &printing; }
 static cef_frame_handler_t *CEF_CALLBACK get_frames(cef_client_t *self) { (void)self; return &frames; }
 static cef_render_process_handler_t *CEF_CALLBACK get_in_page(cef_app_t *self) { (void)self; return &in_page; }
 static cef_app_t app = {.base = BASE(cef_app_t), .get_render_process_handler = get_in_page};
@@ -302,6 +306,7 @@ static int run(const cef_main_args_t *args) {
     client.get_render_handler = get_rendering;
     client.get_context_menu_handler = get_menus;
     client.get_dialog_handler = get_choosers;
+    client.get_print_handler = get_printing;
     client.on_process_message_received = page_answered;
     cef_settings_t settings = {.size = sizeof settings, .log_severity = LOGSEVERITY_WARNING, .windowless_rendering_enabled = 1, .no_sandbox = is_open};
     char log[PATH_ROOM + 16];

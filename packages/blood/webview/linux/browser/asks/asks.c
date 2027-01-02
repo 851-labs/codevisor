@@ -1,5 +1,5 @@
 // What Chromium would open a window for. The client asks the person instead, and its answer comes back with a number.
-#include "linux.h"
+#include "asks.h"
 
 #include <ftw.h>
 #include <math.h>
@@ -33,21 +33,10 @@ int CEF_CALLBACK hint_changed(cef_display_handler_t *self, cef_browser_t *browse
     return 1;
 }
 
-typedef struct Asked {
-    struct Asked *next;
-    const Page *page;
-    int id;
-    // One of the three.
-    cef_run_context_menu_callback_t *menu;
-    cef_run_quick_menu_callback_t *small_menu; // For what somebody selected with a finger.
-    bool has_keyboard; // The menu does.
-    cef_file_dialog_callback_t *files;
-    cef_file_dialog_mode_t mode;
-} Asked;
 static Asked *asked;
 static bool is_menu(const Asked *a) { return a->menu || a->small_menu; }
 
-static int remember(const Page *page, Asked what) {
+int remember(const Page *page, Asked what) {
     Asked *a = calloc(1, sizeof *a);
     if (!a) return 0;
     *a = what;
@@ -57,16 +46,24 @@ static int remember(const Page *page, Asked what) {
     asked = a;
     return a->id;
 }
-static Asked *take(int id) {
-    for (Asked **at = &asked; *at; at = &(*at)->next) {
-        if ((*at)->id != id) continue;
-        Asked *one = *at;
-        *at = one->next;
-        return one;
-    }
-    return NULL;
+static Asked *take_out(Asked **at) {
+    Asked *one = *at;
+    if (one) *at = one->next;
+    return one;
 }
-static void let_go(Asked *a) {
+Asked *take(int id) {
+    Asked **at = &asked;
+    while (*at && (*at)->id != id) at = &(*at)->next;
+    return take_out(at);
+}
+static Asked **print_of(const Page *page) {
+    Asked **at = &asked;
+    while (*at && !((*at)->page == page && (*at)->print)) at = &(*at)->next;
+    return at;
+}
+bool asks_print(const Page *page) { return *print_of(page); }
+Asked *take_print(const Page *page) { return take_out(print_of(page)); }
+void let_go(Asked *a) {
     if (a->menu) {
         a->menu->cancel(a->menu);
         RELEASE(a->menu);
@@ -78,6 +75,10 @@ static void let_go(Asked *a) {
     if (a->files) {
         a->files->cancel(a->files);
         RELEASE(a->files);
+    }
+    if (a->print) {
+        a->print->cancel(a->print);
+        RELEASE(a->print);
     }
     free(a);
 }
@@ -154,8 +155,7 @@ static void add_link(cef_menu_model_t *model, cef_context_menu_params_t *about, 
 static void CEF_CALLBACK menu_made(cef_context_menu_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_context_menu_params_t *about, cef_menu_model_t *model) {
     (void)self;
     trim_menu(browser, model);
-    // Neither works without a window.
-    model->remove(model, MENU_ID_PRINT);
+    // It needs a window.
     model->remove(model, MENU_ID_VIEW_SOURCE);
     while (model->get_count(model) && model->get_type_at(model, model->get_count(model) - 1) == MENUITEMTYPE_SEPARATOR) model->remove_at(model, model->get_count(model) - 1);
     add_link(model, about, is_guest(browser));

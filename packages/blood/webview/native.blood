@@ -130,6 +130,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Point(message) => Native.action(page.slot, 31, message)
             .Run(script) => Native.action(page.slot, 36, script)
             .Evaluate(script) => Native.action(page.slot, 37, script)
+            .Print => Native.action(page.slot, 38, "")
             .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
             .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")
