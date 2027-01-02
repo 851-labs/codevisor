@@ -61,6 +61,48 @@ test "momentum that reaches the end bounces" {
     assert !d.page.view.is_moving(d.scene.now_ns)
 }
 
+/// The answers from `first` on, under the row that says that older ones come.
+priv fn answers_from(first: u64) -> Vec<RowUpdate> {
+    let rows: Vec<RowUpdate> = [.Changed(Row.history(.Loading).with_id(.from_key(1)))]
+    for i in first..40 {
+        rows.push(.Changed(Row.reply("Answer $i has words.\n\nAnd more.").with_id(.from_key(100 + i))))
+    }
+    rows
+}
+test "momentum waits at the top while older messages come, and goes on with them" {
+    let s = State {}
+    s.sync(answers_from(20), 0)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    for _ in 0..60 { coast(mut d, -400.0); d.draw_frames(1) }
+    assert d.page.view.rows_above() == .Some(0)
+    assert !d.page.view.trackpad_gesture.spent && !d.page.view.is_moving(d.scene.now_ns)
+    d.page.view.hold_after_header(.from_key(1), HISTORY_HEIGHT)
+    d.page.view.sync(answers_from(0), d.scene.now_ns)
+    d.draw_frames(1)
+    let before = d.page.view.rows_above() ?? 0
+    assert before >= 20
+    coast(mut d, -400.0)
+    d.draw_frames(1)
+    assert d.page.view.rows_above() is .Some(now) && now < before
+}
+test "fingers that pull at the top while older messages come go on with them too" {
+    let s = State {}
+    s.sync(answers_from(20), 0)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    swipe(mut d, 0.0, .Began)
+    for _ in 0..60 { swipe(mut d, -400.0, .Changed); d.draw_frames(1) }
+    assert d.page.view.rows_above() == .Some(0) && d.page.view.overscroll == 0.0
+    d.page.view.hold_after_header(.from_key(1), HISTORY_HEIGHT)
+    d.page.view.sync(answers_from(0), d.scene.now_ns)
+    d.draw_frames(1)
+    let before = d.page.view.rows_above() ?? 0
+    swipe(mut d, -400.0, .Changed)
+    d.draw_frames(1)
+    assert before >= 20 && d.page.view.rows_above() is .Some(now) && now < before
+}
+
 test "both ends give as far as NSScrollView and come back" {
     for up in [true, false] {
         let d = desk_of(talk(200))

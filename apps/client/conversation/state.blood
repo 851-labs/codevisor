@@ -53,8 +53,10 @@ pub struct State {
 }
 /// The items before the first one that is known.
 @derive(Copy, Eq, Show) enum Earlier {
-    /// They are asked for when the person gets there.
+    /// They are asked for when the person gets near.
     Resting
+    /// They come while the person is still on the way there.
+    Coming
     /// They come, or the machine is away. Then they are asked for when the person gets there again.
     Asked { height: f32 }
     /// Keep the space above the first message until this presentation is replaced.

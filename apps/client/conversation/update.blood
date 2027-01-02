@@ -142,7 +142,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if !(s.search is .Open(r) && r.phase is .Paging(_, _, _)) { s.request_earlier() }
             s.earlier = .Asked { height }
         }
-        .LeftFirst => if s.earlier is .Asked { .. } { s.earlier = .Resting }
+        .LeftFirst => if s.earlier is .Asked { .. } { s.earlier = .Coming }
         .ToggleProgress => if has_tasks(s.known) {
             s.progress_panel = match s.progress_panel { .Collapsed => .Expanded, .Expanded => .Collapsed }
             return .Some(.Progress(s.chat.clone(), s.progress_panel))
@@ -159,6 +159,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
                 s.transcript.on(move m, mut c)
             }
+            s.look_ahead()
             if toggle is .Some(line) && s.transcript.opened_step(line) is .Some(id) {
                 if s.known.request is .Some(.Question(q)) {
                     for item in s.known.items {
