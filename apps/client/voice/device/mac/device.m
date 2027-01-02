@@ -160,12 +160,14 @@ static int start(Device *d, bool duplex) {
     return 1;
 }
 
-void cv_voice_permissions(void) {
+static void openSettings(NSString *page) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"];
-        [NSWorkspace.sharedWorkspace openURL:url];
+        [NSWorkspace.sharedWorkspace
+            openURL:[NSURL URLWithString:[@"x-apple.systempreferences:" stringByAppendingString:page]]];
     });
 }
+void cv_voice_permissions(void) { openSettings(@"com.apple.preference.security?Privacy_Microphone"); }
+void cv_voice_sound_settings(void) { openSettings(@"com.apple.Sound-Settings.extension"); }
 
 uint64_t cv_voice_open(uint64_t duplex) {
     Device *d = calloc(1, sizeof *d);

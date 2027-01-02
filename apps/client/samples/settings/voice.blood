@@ -43,7 +43,7 @@ pub layer Voice: client.voice.Voice {
                     d.events.push(.Audio(job.id, .Caption("I’ll check the latest build.")))
                 }
                 .Play(_) => d.events.push(.Audio(job.id, .Finished))
-                .Mute(_) | .Stop | .Permissions => {}
+                .Mute(_) | .Stop | .Permissions | .SoundSettings => {}
             }
         }
     }

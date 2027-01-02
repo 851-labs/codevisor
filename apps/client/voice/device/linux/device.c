@@ -153,6 +153,7 @@ void cv_voice_close(uint64_t handle) {
 }
 
 void cv_voice_permissions(void) {}
+void cv_voice_sound_settings(void) {}
 
 uint64_t cv_voice_open(uint64_t duplex) {
     Device *d = calloc(1, sizeof(*d));

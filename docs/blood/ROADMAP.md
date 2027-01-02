@@ -33,6 +33,18 @@ Where each part stands on December 31. Several run at the same time, and the ord
 9. **CI.** Shorter and simpler, once only Blood is left to build.
 10. **Computer Use in Blood.** After the switch. On a Mac, reading other apps and operating them is still Swift, 4,800 lines that both apps share until then, so that agents get the same answers from both: `packages/swift/ComputerUse`. The client sees none of it. It asks one C function, `cv_mac_host_call`, behind the service `mac_host.Native`. What replaces it has to pass the tests of that package and the trials in [computer-use.md](features/computer-use.md).
 
+11. **An echo canceller of our own.** After what people see every day, as calls are still behind a switch. With a combined sound device as the default, such as a multi-output device, nobody can call on a Mac in the new client. Today's app can, because WebRTC brings its own canceller. So far the call says it and opens Sound in System Settings.
+
+    While a combined device is the default speaker or microphone, macOS makes `VoiceProcessingIO` useless from the moment it is made: every property answers -10863, and its start -10875. Tried on macOS 26.6, each without success:
+
+    - set the real microphone and speaker on it, in either order, in the global and in each own scope, or only one of them
+    - let it start and fail first, and set them then
+    - ask it to bypass its voice processing
+    - `AUAudioUnit` with `setDeviceID`, and `AVAudioEngine` with voice processing
+    - a multi-output device as well as an aggregate one, also with a single device inside
+
+    It works when the real device is the system's default while the unit is made, and stays so afterwards. That took the default away for about two seconds on a virtual Mac. We don't do that: an app doesn't change the sound of the whole Mac, and after a crash it would stay changed. An echo canceller in the native channel needs nothing from the system, and would also serve a Linux without one.
+
 ## What a newer Miso has
 
 The engine (`ui`, `abi`, `dev_tools`) is Miso's of January 1, at `96c97569`. The kit, Markdown, the transcript, charts, text and terminal are ours since `b1c3fa98`. Miso has moved packages since, and a trial to take all of it gave about 70 conflicts, which would stop everybody who works on the look. After the switch, take single changes instead, each with its tests: Miso's pull request is in brackets. Nobody has compared yet whether ours already does the same.

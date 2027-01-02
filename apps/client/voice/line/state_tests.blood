@@ -61,9 +61,23 @@ test "a replacement that cannot use the microphone still ends the first call" {
     s.on(.Event(.Audio(1, .Finished)), 7)
     assert s.call is .Failed(b, .MicrophoneDenied) && b.machine.text == "second"
     let _ = s.take()
-    s.on(.Permissions, 8)
+    s.on(.OpenSettings, 8)
     let permissions = s.take()
     assert permissions.len() == 1 && permissions[0] is .Send(j) && j.action is .Permissions
+}
+
+test "the settings that open are those that can help, and after another failure none do" {
+    for (why, opens) in [
+        (client.voice.Failure.CombinedDevice, true), (.NoDevice, false), (.Disconnected, false)
+    ] {
+        let s = State {}
+        s.on(.Start(target("host")), 0)
+        s.on(.Event(.Audio(1, .Failed(why.clone()))), 1)
+        let _ = s.take()
+        s.on(.OpenSettings, 2)
+        let jobs = s.take()
+        assert (jobs.len() == 1 && jobs[0] is .Send(j) && j.action is .SoundSettings) == opens
+    }
 }
 
 test "a caption stays until five seconds after its last word, and an empty one changes nothing" {

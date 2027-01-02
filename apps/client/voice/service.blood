@@ -25,7 +25,7 @@ pub fn Failure.message(f: Failure) -> str {
     match f {
         .MicrophoneDenied => "Allow Codevisor to use the microphone in privacy settings."
         .NoDevice => "Check your microphone and speakers, then try again."
-        .CombinedDevice => "Calls don’t work with a combined sound device yet. Choose a single speaker and microphone in the sound settings."
+        .CombinedDevice => "Calls don’t work with a combined sound device. Choose a single one in Settings."
         .Offline => "Bring this bot’s machine online, then try again."
         .Timeout => "The call timed out. Check your connection and retry."
         .Disconnected => "Connection lost. Check your network and retry."
@@ -34,7 +34,7 @@ pub fn Failure.message(f: Failure) -> str {
         .Preview => "Couldn’t play this voice. Check your speakers and try again."
     }
 }
-pub enum Action { Start, Accept(str), Mute(bool), Play(str), Stop, Permissions }
+pub enum Action { Start, Accept(str), Mute(bool), Play(str), Stop, Permissions, SoundSettings }
 pub struct Job { pub id: u64, pub action: Action }
 /// Whether there is something to talk and to listen with during a call.
 @derive(Copy, Eq, Show) pub enum Route { Ready, Switching, Gone }

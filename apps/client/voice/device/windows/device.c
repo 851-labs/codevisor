@@ -62,6 +62,7 @@ static HRESULT start(Device *d, int duplex) {
 void cv_voice_permissions(void) {
     ShellExecuteW(NULL, L"open", L"ms-settings:privacy-microphone", NULL, NULL, SW_SHOWNORMAL);
 }
+void cv_voice_sound_settings(void) { ShellExecuteW(NULL, L"open", L"ms-settings:sound", NULL, NULL, SW_SHOWNORMAL); }
 
 uint64_t cv_voice_open(uint64_t duplex) {
     Device *d = calloc(1, sizeof *d);
