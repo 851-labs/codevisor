@@ -1,0 +1,87 @@
+namespace server.proxy
+
+priv bundle Here = { server.http.Wire, std.sys.Dns }
+
+priv fn listens(address: std.sys.SocketAddr, backlog: i32) -> std.os.Fd from {} needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(address, std.sys.ListenOptions { backlog, v6_only: if address.is_v6() { .Some(true) } else { .None } })?
+}
+
+priv fn failure_of(place: Place) -> str needs { Here } {
+    match move try dial(place) {
+        .Ok(fd) => {
+            std.sys.Net.close_quiet(move fd)
+            "none"
+        },
+        .Err(no_way) => no_way.failure.clone(),
+    }
+}
+
+priv fn while_it_listens(address: std.sys.SocketAddr) -> (Place, str) needs { Here } fails { std.sys.IoError } {
+    let site = listens(address, 4)?
+    defer std.sys.Net.close_quiet(move site)
+    let place = Place { host: THIS_COMPUTER, port: std.sys.Net.local_port(site)? }
+    (place, failure_of(place))
+}
+
+@tag("live")
+test "a site of this computer is found on either of its two addresses" {
+    provide { std.sys.Host, std.os.Libc, server.wire.SocketControl } {
+        for address in [std.sys.SocketAddr.localhost(0), std.sys.SocketAddr.localhost_v6(0)] {
+            let (place, failure) = while_it_listens(address)?
+            assert failure == "none" && failure_of(place) == "refused"
+        }
+    }
+}
+
+priv fn was_asked(site: std.os.Fd) -> bool needs { std.sys.Net } {
+    match move try std.sys.Net.accept_nonblocking(site) {
+        .Ok(fd) => {
+            std.sys.Net.close_quiet(move fd)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+@tag("live")
+test "of two sites on one port it is always the one that Chromium takes" {
+    provide { std.sys.Host, std.os.Libc, server.wire.SocketControl } {
+        let new = listens(std.sys.SocketAddr.localhost_v6(0), 4)?
+        defer std.sys.Net.close_quiet(move new)
+        let place = Place { host: THIS_COMPUTER, port: std.sys.Net.local_port(new)? }
+        let old = listens(std.sys.SocketAddr.localhost(place.port), 4)?
+        defer std.sys.Net.close_quiet(move old)
+        std.sys.Net.set_nonblocking(new, true)?
+        std.sys.Net.set_nonblocking(old, true)?
+        for _ in 0..20 { assert failure_of(place) == "none" && was_asked(new) && !was_asked(old) }
+    }
+}
+
+test "every name of this computer means both of its addresses, and an address only itself" {
+    for name in ["localhost", "app.localhost", "proxy.localhost"] { assert (place_in("$name:5173") ?? return assert false).is_this_computer() }
+    for (name, host) in [("127.0.0.1", "127.0.0.1"), ("[::1]", "::1"), ("ipv4-127-0-0-1.proxy.localhost", "127.0.0.1"), ("ipv6.proxy.localhost", "::1")] {
+        let place = place_in("$name:5173") ?? return assert false
+        assert !place.is_this_computer() && place.host == host
+    }
+}
+
+@tag("live")
+test "an address that never answers holds the next one up for a moment only" {
+    provide { std.sys.Host, std.os.Libc, server.wire.SocketControl } {
+        let full = listens(std.sys.SocketAddr.localhost(0), 0)?
+        defer std.sys.Net.close_quiet(move full)
+        let silent = std.sys.SocketAddr.localhost(std.sys.Net.local_port(full)?)
+        // Nobody takes these, so there is no room for another one.
+        let waiting = Vec.new_linear<std.os.Fd>()
+        defer std.Vec.drain_with(move waiting, { move fd => std.sys.Net.close_quiet(move fd) })
+        for _ in 0..4 {
+            match move std.sys.Net.connect_start(silent)? { .Connected { fd } | .InProgress { fd } => waiting.push_linear(move fd) }
+        }
+        let site = listens(std.sys.SocketAddr.localhost_v6(0), 4)?
+        defer std.sys.Net.close_quiet(move site)
+        let begun = std.sys.Clock.now()
+        let found = first_way([silent, std.sys.SocketAddr.localhost_v6(std.sys.Net.local_port(site)?)], HEAD_START_NS) catch { _ => return assert false }
+        defer std.sys.Net.close_quiet(move found)
+        assert std.sys.Clock.now() - begun < PATIENCE_NS / 3
+    }
+}

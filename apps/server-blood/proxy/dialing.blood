@@ -1,26 +1,91 @@
 namespace server.proxy
 
 priv const PATIENCE_NS: u64 = 15000000000
-priv const NS_PER_SECOND: u64 = 1000000000
+priv const NS_PER_MS: u64 = 1000000
 priv const NETWORK_DOWN: [i32; 2] = [50, 100]
+priv const MOST_WAYS: u64 = 16
+/// How long the ways before the next one have for themselves. Not every network says that it leads nowhere.
+priv const HEAD_START_NS: u64 = 250000000
+/// This computer answers at once, but Windows tries a closed port again for two seconds.
+priv const HEAD_START_HERE_NS: u64 = 20000000
 
 struct NoWay { failure: str }
 
-fn dial(place: Place) -> std.os.Fd needs { std.sys.Net, std.sys.Dns, std.sys.Clock } fails { NoWay } {
+/// The ways to a place that are being tried at the same time.
+priv linear struct Race { tried: Vec<std.os.Fd>, problem: str }
+
+fn dial(place: Place) -> std.os.Fd needs { server.http.Wire, std.sys.Dns } fails { NoWay } {
+    let addresses = addresses_of(place)?
+    first_way(addresses, if place.is_this_computer() { HEAD_START_HERE_NS } else { HEAD_START_NS })?
+}
+
+/// The first address that answers. The next one begins as soon as those before it failed or had their head start.
+priv fn first_way(addresses: Vec<std.sys.SocketAddr>, head_start_ns: u64) -> std.os.Fd needs { server.http.Wire } fails { NoWay } {
     let until = std.sys.Clock.now() + PATIENCE_NS
-    let problem = "failed"
-    for address in addresses_of(place)? {
-        let left = until.saturating_sub(std.sys.Clock.now())
-        if left == 0 { fail NoWay { failure: "timeout" } }
-        match try std.sys.Net.connect(address, .Some(std.os.Timespec { sec: (left / NS_PER_SECOND).to_i64(), nsec: (left % NS_PER_SECOND).to_i64() })) {
-            .Ok(fd) => return move fd,
-            .Err(error) => problem = failure_name(error.kind),
+    let next_at = until
+    let race = Race { tried: Vec.new_linear<std.os.Fd>(), problem: "failed" }
+    defer Race.close(move race)
+    let most = std.num.min(addresses.len(), MOST_WAYS)
+    let begun: u64 = 0
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { fail NoWay { failure: "timeout" } }
+        if begun < most && (race.tried.is_empty() || now >= next_at) {
+            race.begin(addresses[begun])
+            begun += 1
+            next_at = now + head_start_ns
+        } else if race.tried.is_empty() { fail NoWay { failure: race.problem.clone() } }
+        let wake_at = if begun < most { std.num.min(next_at, until) } else { until }
+        if move race.winner(wake_at) is .Some(fd) { return move fd }
+    }
+}
+
+priv fn Race.begin(mut race: Race, address: std.sys.SocketAddr) needs { std.sys.Net } {
+    match move try std.sys.Net.connect_start(address) {
+        .Ok(.Connected { fd }) | .Ok(.InProgress { fd }) => race.tried.push_linear(move fd),
+        .Err(error) => race.note(error.kind),
+    }
+}
+
+/// Waits until one of them is there, or until one failed and another can begin. Of two that are there it is the one that
+/// began first, so a page, its files and its WebSocket come from the same site.
+priv fn Race.winner(mut race: Race, wake_at: u64) -> Option<std.os.Fd> needs { server.http.Wire } {
+    if race.tried.is_empty() { return .None }
+    let watched = std.os.poll_batch(race.tried[0].borrow().raw_fd(), std.os.POLLOUT)
+    for at in 1..race.tried.len() { watched.items[at] = std.os.poll_batch(race.tried[at].borrow().raw_fd(), std.os.POLLOUT).items[0] }
+    let left_ms = wake_at.saturating_sub(std.sys.Clock.now()) / NS_PER_MS + 1
+    if !server.wire.poll_sockets(mut watched, race.tried.len(), .Timed { milliseconds: left_ms }).is_ready() { return .None }
+    let ended: u64 = 0
+    for at in 0..race.tried.len() {
+        if watched.items[at].revents == 0 { continue }
+        let fd = race.tried.remove(at - ended) ?? continue
+        ended += 1
+        match try finish(fd) {
+            .Ok(_) => return .Some(move fd),
+            .Err(error) => {
+                race.note(error.kind)
+                std.sys.Net.close_quiet(move fd)
+            },
         }
     }
-    fail NoWay { failure: problem }
+    .None
+}
+
+priv fn finish(fd: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.connect_finish(fd)?
+    std.sys.Net.set_nonblocking(fd, false)?
+}
+
+/// A machine that refused is there, which says more than a way that led nowhere.
+priv fn Race.note(mut race: Race, kind: std.sys.IoKind) { if race.problem != "refused" { race.problem = failure_name(kind) } }
+
+priv fn Race.close(move race: Race) needs { std.sys.Net } {
+    let Race { tried, .. } = move race
+    std.Vec.drain_with(move tried, { move fd => std.sys.Net.close_quiet(move fd) })
 }
 
 priv fn addresses_of(place: Place) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { NoWay } {
+    if place.is_this_computer() { return [std.sys.SocketAddr.localhost_v6(place.port), std.sys.SocketAddr.localhost(place.port)] }
     if (try std.sys.IpAddr.parse(place.host)) is .Ok(ip) { return [std.sys.SocketAddr.from_ip(ip, place.port)] }
     let known = std.sys.Dns.resolve(place.host) catch { _ => fail NoWay { failure: "dns" } }
     std.sys.SocketAddr.from_dns(known, place.port) ?? fail NoWay { failure: "dns" }

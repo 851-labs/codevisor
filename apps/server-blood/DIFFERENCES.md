@@ -17,6 +17,10 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - An attachment less than an hour old is never swept.
 - Pictures, PDFs and previews are decoded in a child process.
 - HTTPS follows the proxy variables of the environment.
+- A page of the browser at `localhost` is looked for at `::1` and at `127.0.0.1`, and comes from `::1`
+  if both answer, as in Chromium. Node only tries `127.0.0.1`, so a dev server that listens on `::1`
+  alone is refused there.
+- The proxy of the browser tries the next address of a site after 250 ms if the one before is silent.
 - A version check or another look-up ends at once when the server stops.
 - As a container's first process, it collects programs that other programs left behind. In Node they
   stay as zombies.

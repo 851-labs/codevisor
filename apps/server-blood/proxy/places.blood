@@ -16,6 +16,11 @@ pub fn place_in(authority: str) -> Option<Place> {
     .Some(Place { host: real_host(bare)?, port: port.to_u16() })
 }
 
+/// It has two addresses, and a site can listen on either of them.
+priv const THIS_COMPUTER: str = "localhost"
+
+pub fn Place.is_this_computer(place: Place) -> bool { place.host == THIS_COMPUTER }
+
 pub fn Place.said(place: Place) -> str { "${place.host}:${place.port}" }
 
 priv fn real_host(host: str) -> Option<str> {
@@ -25,5 +30,5 @@ priv fn real_host(host: str) -> Option<str> {
         return .Some(std.text.join(["$part" for part in parts], "."))
     }
     if host == "ipv6.proxy.localhost" { return .Some("::1") }
-    if host == "localhost" || host.ends_with(".localhost") { .Some("127.0.0.1") } else { .Some(host.clone()) }
+    if host == THIS_COMPUTER || host.ends_with(".localhost") { .Some(THIS_COMPUTER) } else { .Some(host.clone()) }
 }
