@@ -2,7 +2,7 @@ namespace server.cloud
 
 priv linear struct Keeping { app: server.app.App, generation: u64, traffic: std.sync.Shared<std.sync.Mutex<Traffic>> }
 
-pub enum Parting { Stopped, Revoked, Unsupported, Lost }
+pub enum Parting { Stopped, Revoked, Unsupported, Lost, Ousted }
 
 priv const FEATURES: [str; 2] = ["machine-peers-v1", "connected-agents-v1"]
 priv const DIAL_MS: u64 = 15000
@@ -14,6 +14,7 @@ priv const MOST_DOUBLINGS: u64 = 6
 priv const LOOK_MS: i64 = 100
 priv const REVOKED_CODE: u16 = 4201
 priv const UNSUPPORTED_CODE: u16 = 4200
+priv const OUSTED_CODE: u16 = 4003
 priv const REMOVED: str = "Cloud: the relay refused this machine's credential; re-checking every 5 minutes. If this machine was removed from the account, run `codevisor auth logout` and then `codevisor auth login` to add it again."
 
 fn keep_connected(app: server.app.App, generation: u64) needs { server.app.AppHost } {
@@ -61,8 +62,13 @@ priv fn Keeping.stay(keeping: Keeping, identity: Identity, hub: server.relay.Hub
                 keeping.stand(.Revoked)
                 keeping.wait(RECHECK_MS, hub, receiver)
             },
-            .Lost => {
+            .Lost | .Ousted => {
                 keeping.stand(.Reconnecting)
+                if parting is .Ousted && keeping.meet(.Ousted) is .Some(longer) {
+                    keeping.note("Cloud: another computer uses the same identity; connecting again in ${(longer / 1000.0).to_u64()} s")
+                    keeping.wait(longer * (0.75 + random_part() / 2.0), hub, receiver)
+                    continue
+                }
                 let delay = random_part() * std.num.min(LONGEST_DELAY_MS, FIRST_DELAY_MS * (1 << std.num.min(tries_of(attempt), MOST_DOUBLINGS)).to_f64())
                 bump(attempt)
                 keeping.wait(delay, hub, receiver)
@@ -113,6 +119,14 @@ priv fn Keeping.stand(keeping: Keeping, standing: Standing) needs { server.app.A
     }
 }
 
+/// The apps hear of it as soon as there are two, and when it is over.
+priv fn Keeping.meet(keeping: Keeping, encounter: Encounter) -> Option<f64> needs { server.app.AppHost } {
+    let was_contested = keeping.app.cloud.is_contested()
+    let wait = keeping.app.cloud.meet(keeping.generation, encounter)
+    if keeping.app.cloud.is_contested() != was_contested { let _ = try keeping.app.say("server.features.updated", "server", server.values.object()) }
+    wait
+}
+
 priv fn Keeping.address(keeping: Keeping) -> str { if keeping.app.cloud.identity() is .Some(identity) { identity.address.clone() } else { "" } }
 
 priv fn Keeping.connect_once(keeping: Keeping, identity: Identity, hub: server.relay.Hub, receiver: server.relay.Receiver, attempt: std.sync.Shared<std.sync.Atomic<u64>>) -> Parting needs { server.app.AppHost } {
@@ -151,7 +165,8 @@ priv fn Keeping.rejected_with(keeping: Keeping, status: u16) -> Parting needs { 
 priv fn Keeping.closed_with(keeping: Keeping, code: u16) -> Parting needs { server.app.AppHost } {
     keeping.note("Cloud: relay socket closed with code $code")
     if code == REVOKED_CODE { return .Revoked }
-    if code == UNSUPPORTED_CODE { .Unsupported } else { .Lost }
+    if code == UNSUPPORTED_CODE { return .Unsupported }
+    if code == OUSTED_CODE { .Ousted } else { .Lost }
 }
 
 priv fn Keeping.converse(keeping: Keeping, identity: Identity, hub: server.relay.Hub, receiver: server.relay.Receiver, attempt: std.sync.Shared<std.sync.Atomic<u64>>, mut conversation: server.http.Conversation, mut connection: server.http.Connection) -> Parting needs { server.app.AppHost } {
@@ -184,6 +199,7 @@ priv fn Keeping.converse(keeping: Keeping, identity: Identity, hub: server.relay
             .Woken => hub.flush(),
             .Quiet => {
                 app.cloud.keep_roles(keeping.generation)
+                let _ = keeping.meet(.Connected)
                 pulse.with_mutex({ mut pulse => pulse.receive(.Tick, outbox) })
             },
         }
@@ -273,6 +289,7 @@ priv fn Keeping.note_presence(keeping: Keeping, machine: server.values.Value, is
     let machines = [other.clone() for other in known if !other.is_text("deviceId", device)]
     if !is_removed { machines.push(machine.clone()) }
     keeping.app.cloud.know_machines(keeping.generation, .Some(machines))
+    if !is_removed && machine.record("addedBy").owned("deviceId") == keeping.app.cloud.device() { let _ = keeping.meet(.ToldApart) }
     if !machine.is_on("online") { keeping.with_opener({ opener => opener.drop_machine(device) }) }
     keeping.app.later(.SendFleetCalls, server.values.object())
 }

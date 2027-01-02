@@ -1,6 +1,6 @@
 namespace server.relay
 
-priv linear struct Feeding { voice: Voice, inbox: std.sync.Channel<Arrival>, fd: std.sync.Shared<std.os.Fd> }
+priv linear struct Feeding { first: Arrival, doubt: Doubt, app: server.app.App, voice: Voice, inbox: std.sync.Channel<Arrival>, fd: std.sync.Shared<std.os.Fd> }
 
 priv const SERVICE: str = "codevisor-loopback"
 priv const PIECE_BYTES: u64 = 65536
@@ -24,12 +24,21 @@ fn serve_bytes(app: server.app.App, move passage: Passage) needs { server.app.Ap
 
 priv fn carry_bytes(app: server.app.App, voice: Voice, move inbox: std.sync.Channel<Arrival>, bell: std.sync.Channel<()>, move fd: std.os.Fd) needs { server.app.AppHost } {
     let _ = try std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, 1)
+    voice.grant(FIRST_CREDIT)
+    let heard: Option<Arrival> = try inbox.recv()
+    let first = heard ?? Arrival.Closed { reason: "" }
+    let doubt = Doubt.about(first)
+    if doubt == .Changes && app.cloud.is_in_doubt() {
+        let _ = voice.send_bytes(bell, std.bytes.of_str(later()).view_of().to_vec())
+        voice.close("done")
+        std.sync.Channel.release(move inbox)
+        return std.sys.Net.close_quiet(move fd)
+    }
     let socket = std.sync.Shared.new(move fd)
     defer std.sync.Shared.release_with(move socket, { move last => std.sys.Net.close_quiet(move last) })
     socket.with { fd => voice.guard(fd) }
     defer { socket.with { fd => voice.unguard(fd) } }
-    voice.grant(FIRST_CREDIT)
-    match move std.sys.Thread.spawn<Feeding, ()>(move Feeding { voice: voice.share(), inbox: move inbox, fd: socket.share() }, std.sys.Thread.Options {}, |move feeding| {
+    match move std.sys.Thread.spawn<Feeding, ()>(move Feeding { first, doubt, app: app.share(), voice: voice.share(), inbox: move inbox, fd: socket.share() }, std.sys.Thread.Options {}, |move feeding| {
         feeding.run()
         Feeding.end(move feeding)
     }) {
@@ -62,9 +71,12 @@ priv fn send_out(voice: Voice, bell: std.sync.Channel<()>, fd: std.os.Fd) -> boo
 }
 
 priv fn Feeding.run(feeding: Feeding) needs { server.app.AppHost } {
+    let arrival: Option<Arrival> = .Some(feeding.first.clone())
+    let is_first = true
     loop {
-        let arrival: Option<Arrival> = try feeding.inbox.recv()
         let .Some(.Bytes { bytes, cost }) = arrival else { return feeding.cut() }
+        // What comes later can be another request. Whoever asks opens a new channel for it, which is looked at.
+        if !is_first && feeding.doubt != .Talks && feeding.app.cloud.is_in_doubt() { return feeding.cut() }
         if bytes.len() == 0 {
             feeding.fd.with { fd => let _ = try std.sys.Net.shutdown_write(fd) }
             return feeding.voice.grant(cost)
@@ -74,14 +86,46 @@ priv fn Feeding.run(feeding: Feeding) needs { server.app.AppHost } {
             return feeding.cut()
         }
         feeding.voice.grant(cost)
+        is_first = false
+        arrival = try feeding.inbox.recv()
     }
 }
 
 priv fn Feeding.cut(feeding: Feeding) needs { server.wire.SocketControl, std.os.Libc } { feeding.fd.with { fd => end_traffic(fd) } }
 
-priv fn Feeding.end(move feeding: Feeding) needs { std.sys.Net } {
-    let Feeding { voice, inbox, fd } = move feeding
+priv fn Feeding.end(move feeding: Feeding) needs { server.app.AppHost } {
+    let Feeding { first, doubt, app, voice, inbox, fd } = move feeding
+    server.app.App.release(move app)
     Voice.release(move voice)
     std.sync.Channel.release(move inbox)
     std.sync.Shared.release_with(move fd, { move last => std.sys.Net.close_quiet(move last) })
+}
+
+/// What a request is when two computers use the identity that it was sent to. One that changes something can be meant for
+/// the other computer.
+@derive(Copy, Eq) enum Doubt { Reads, Changes, Talks }
+
+priv const READS: [str; 3] = ["GET ", "HEAD ", "OPTIONS "]
+
+priv fn Doubt.about(first: Arrival) -> Doubt {
+    let .Bytes { bytes, .. } = first else { return .Reads }
+    doubt_in(std.text.ascii_lower_str(std.text.from_utf8_lossy(bytes)))
+}
+
+priv fn doubt_in(head: str) -> Doubt {
+    if !READS.to_vec().any({ method => head.starts_with(std.text.ascii_lower_str(method)) }) { return .Changes }
+    if head.contains("\r\nupgrade:") { .Talks } else { .Reads }
+}
+
+/// The answer of a server that starts, so whoever asks tries again later.
+priv fn later() -> str {
+    let why = server.values.object().with_text("error", server.cloud.TWO_COMPUTERS).with_text("code", "sharedIdentity").to_json()
+    "HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\nretry-after: 30\r\ncontent-length: ${why.len()}\r\nconnection: close\r\n\r\n$why"
+}
+
+test "only what reads gets through when two computers use one identity" {
+    assert doubt_in("get /v1/info http/1.1\r\nhost: a\r\n\r\n") == .Reads
+    assert doubt_in("get /v1/terminals/1/socket http/1.1\r\nupgrade: websocket\r\n\r\n") == .Talks
+    for head in ["post /v1/sessions/1/prompt http/1.1\r\n", "delete /v1/projects/1 http/1.1\r\n", "put / ", "connect a:1 "] { assert doubt_in(head) == .Changes }
+    assert later().contains("\r\n\r\n{") && later().contains("Another computer uses the same Codevisor identity")
 }

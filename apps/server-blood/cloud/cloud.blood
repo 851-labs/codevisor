@@ -16,6 +16,7 @@ linear struct Joined {
     hub: server.relay.Hub,
     opener: server.relay.Opener,
     pins: server.relay.Pins,
+    rivalry: Rivalry,
 }
 
 pub struct Member { pub device: str, pub address: str, pub manager: str, pub name: str, pub standing: Standing, pub is_managed_by_app: bool, pub secret_key: str }
@@ -64,6 +65,14 @@ pub fn Cloud.member(cloud: Cloud) -> Option<Member> {
 
 pub fn Cloud.device(cloud: Cloud) -> Option<str> { if cloud.member() is .Some(member) { .Some(member.device.clone()) } else { .None } }
 
+pub fn Cloud.is_contested(cloud: Cloud) -> bool { cloud.state.with_mutex({ mut state => if state.membership is .Member { joined, .. } { joined.rivalry.is_contested() } else { false } }) }
+
+/// Whether what comes from outside can be meant for another computer.
+pub fn Cloud.is_in_doubt(cloud: Cloud) -> bool needs { std.sys.Clock } {
+    let now = steady_ms().to_u64()
+    cloud.state.with_mutex({ mut state => if state.membership is .Member { joined, .. } { joined.rivalry.is_in_doubt(now) } else { false } })
+}
+
 pub fn Cloud.machine_name(cloud: Cloud) -> Option<str> { if cloud.member() is .Some(member) { .Some(member.name.clone()) } else { .None } }
 
 pub fn Cloud.machines(cloud: Cloud) -> Option<Vec<server.values.Value>> {
@@ -92,7 +101,7 @@ fn Cloud.join(cloud: Cloud, identity: Identity, name: str, pins: server.relay.Pi
     let opener = server.relay.Opener.new(server.relay.carrier_over(hub), pins, identity.secret_key)
     let joined = Joined {
         identity: identity.clone(), name: name.clone(), link: .Dialing { dial: .Initial }, machines: .None,
-        hub: move hub, opener: move opener, pins: pins.share(),
+        hub: move hub, opener: move opener, pins: pins.share(), rivalry: Rivalry.new(),
     }
     let pending = std.sync.Shared.new_mutex(Enrollment.Member { generation, joined: move joined })
     cloud.state.with_mutex({ mut state =>
@@ -154,8 +163,14 @@ fn Cloud.know_machines(cloud: Cloud, generation: u64, machines: Option<Vec<serve
     let _ = cloud.state.with_mutex({ mut state => state.membership.update(generation, .Machines { machines: machines.clone() }) })
 }
 
+/// How long to wait before the next attempt, when another computer uses the same identity.
+fn Cloud.meet(cloud: Cloud, generation: u64, encounter: Encounter) -> Option<f64> needs { std.sys.Clock } {
+    let now = steady_ms().to_u64()
+    cloud.state.with_mutex({ mut state => state.membership.meet(generation, encounter, now) })
+}
+
 fn Joined.release(move joined: Joined) {
-    let Joined { identity, name, link, machines, hub, opener, pins } = move joined
+    let Joined { identity, name, link, machines, hub, opener, pins, rivalry } = move joined
     RelayLink.release(move link)
     server.relay.Hub.release(move hub)
     server.relay.Opener.release(move opener)

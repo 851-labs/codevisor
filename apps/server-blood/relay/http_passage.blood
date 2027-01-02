@@ -7,6 +7,7 @@ priv enum Part { Chunk { bytes: Vec<u8>, cost: u64 }, End, Wrong, Over }
 const FIRST_CREDIT: u64 = 1048576
 const CHUNK_BYTES: u64 = 262144
 priv const MOST_BODY_BYTES: u64 = 33554432
+priv const READING: [str; 3] = ["GET", "HEAD", "OPTIONS"]
 priv const LEFT_BEHIND: [str; 7] = ["connection", "host", "content-length", "transfer-encoding", "upgrade", "keep-alive", "authorization"]
 
 fn serve_http(app: server.app.App, passage: Passage) needs { server.app.AppHost } {
@@ -15,6 +16,7 @@ fn serve_http(app: server.app.App, passage: Passage) needs { server.app.AppHost 
     let first = passage.next_part()
     if first is .Wrong { return passage.voice.close("rejected") }
     if first is .Over { return }
+    if app.cloud.is_in_doubt() && !READING.to_vec().contains(asked.method) { return passage.turn_away() }
     match try passage.exchange(app, asked, first) {
         .Ok(_) => passage.voice.close("done"),
         .Err(_) => if passage.voice.is_open() {
@@ -22,6 +24,17 @@ fn serve_http(app: server.app.App, passage: Passage) needs { server.app.AppHost 
             passage.voice.close("rejected")
         },
     }
+}
+
+/// Two computers use the identity that this was sent to, and it can be meant for the other one. Whoever asks tries again
+/// later, as with a server that starts.
+priv fn Passage.turn_away(passage: Passage) needs { server.app.AppHost } {
+    let why = server.values.object().with_text("error", server.cloud.TWO_COMPUTERS).with_text("code", "sharedIdentity").to_json()
+    let headers = server.values.object().with_text("content-type", "application/json").with_text("retry-after", "30")
+    passage.voice.send(server.values.object().with_text("kind", "head").with_number("status", 503).with("headers", headers))
+    passage.voice.send(server.values.object().with_text("kind", "chunk").with_text("data", std.enc.base64_str(std.bytes.of_str(why), .UrlNoPad)))
+    passage.voice.send(server.values.object().with_text("kind", "end"))
+    passage.voice.close("done")
 }
 
 priv fn asked_in(params: server.values.Value) -> Option<Asked> {

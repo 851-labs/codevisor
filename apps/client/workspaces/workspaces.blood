@@ -91,6 +91,8 @@ pub fn Machine.profile(m: Machine) -> Option<view SandboxProfile> {
 pub fn Machine.takes_new_work(m: Machine) -> bool { !(m.kind is .Sandbox) }
 /// Somebody would expect an answer, and there is none.
 pub fn Machine.is_away(m: Machine) -> bool { m.reach is .Offline { .. } && m.power() is .Awake }
+/// A copy of its folder can run on another computer, and then both are one machine for everybody else.
+@derive(Copy, Eq, Show) pub enum Identity { Own, Shared }
 // Independent: a rented machine is reached or not like any other, and every kind can have a limit for files.
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
@@ -101,6 +103,7 @@ pub fn Machine.is_away(m: Machine) -> bool { m.reach is .Offline { .. } && m.pow
     pub simulators: SimulatorSupport = .Unavailable
     /// It takes no file with more bytes than this, if it said so.
     pub upload_limit: Option<u64> = .None
+    pub identity: Identity = .Own
 }
 
 /// What a chat needs from the person, from nothing to an answer.

@@ -1,0 +1,76 @@
+/// Two computers with one identity, because a copy of the folder runs on another one. The relay lets in whoever connects
+/// last and closes the connection of the other, so the two would throw each other out several times a second.
+namespace server.cloud
+
+pub const TWO_COMPUTERS: str = "Another computer uses the same Codevisor identity"
+
+enum Rivalry {
+    /// When the relay closed our connection for another one of the same device, each time within the last minute.
+    Alone { ousted: Vec<u64> },
+    /// It keeps happening. Each time takes longer until the next attempt, so that the other one works meanwhile.
+    Contested { step: u32, since: u64 },
+}
+
+/// Once happens by itself, when the relay hears of a lost connection later than we do.
+priv const OFTEN: u64 = 3
+priv const WITHIN_MS: u64 = 60000
+priv const FIRST_WAIT_MS: f64 = 30000.0
+priv const LONGEST_WAIT_MS: f64 = 600000.0
+priv const LAST_STEP: u32 = 5
+/// Longer than the other one ever waits. When it hasn't come back by then, it is off or has an identity of its own.
+priv const OVER_MS: u64 = 900000
+
+fn Rivalry.new() -> Rivalry { .Alone { ousted: [] } }
+
+fn Rivalry.is_contested(rivalry: Rivalry) -> bool { rivalry is .Contested { .. } }
+
+/// Twice within a minute. The other one may know already that there are two, and wait.
+fn Rivalry.is_in_doubt(rivalry: Rivalry, now: u64) -> bool {
+    match rivalry {
+        .Contested { .. } => true,
+        .Alone { ousted } => [at for at in ousted if at + WITHIN_MS > now].len() + 1 >= OFTEN,
+    }
+}
+
+@derive(Copy) enum Encounter {
+    /// The relay closed our connection for another one of the same device.
+    Ousted,
+    /// Ours holds.
+    Connected,
+    /// The other one has joined the account as a computer of its own.
+    ToldApart,
+}
+
+/// How long to wait before the next attempt, or nothing when it has to be tried again as after any other loss.
+fn Rivalry.on(mut rivalry: Rivalry, encounter: Encounter, now: u64) -> Option<f64> {
+    match encounter {
+        .Ousted => {
+            rivalry = rivalry.after_loss(now)
+            rivalry.wait_ms()
+        },
+        .Connected => {
+            if rivalry is .Contested { since, .. } && now >= since + OVER_MS { rivalry = Rivalry.new() }
+            .None
+        },
+        .ToldApart => {
+            rivalry = Rivalry.new()
+            .None
+        },
+    }
+}
+
+priv fn Rivalry.after_loss(rivalry: Rivalry, now: u64) -> Rivalry {
+    match rivalry {
+        .Alone { ousted } => {
+            let recent = [at for at in ousted if at + WITHIN_MS > now]
+            recent.push(now)
+            if recent.len() < OFTEN { .Alone { ousted: recent } } else { .Contested { step: 0, since: now } }
+        },
+        .Contested { step, .. } => .Contested { step: std.num.min(step + 1, LAST_STEP), since: now },
+    }
+}
+
+priv fn Rivalry.wait_ms(rivalry: Rivalry) -> Option<f64> {
+    let .Contested { step, .. } = rivalry else { return .None }
+    .Some(std.num.min(FIRST_WAIT_MS * (1u64 << step.to_u64()).to_f64(), LONGEST_WAIT_MS))
+}

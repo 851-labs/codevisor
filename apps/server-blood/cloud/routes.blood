@@ -35,12 +35,13 @@ pub fn answer_direct_socket(app: server.app.App, request: server.http.Request, m
 
 priv fn standing_view(app: server.app.App) -> server.values.Value {
     let .Some(member) = app.cloud.member() else { return server.values.object().with_flag("connected", false) }
-    server.values.object()
+    let view = server.values.object()
         .with_flag("connected", true)
         .with_text("deviceId", member.device)
         .with_text("state", member.standing.name())
         .with_text("serverUrl", member.address)
         .with_text("managedBy", member.manager)
+    if app.cloud.is_contested() { view.with_flag("sharedIdentity", true) } else { view }
 }
 
 priv fn connect_reply(app: server.app.App, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
