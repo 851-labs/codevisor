@@ -23,3 +23,16 @@ test "an item under every kind of press" {
         "$held $lists${if d.page.opened.is_empty() { "" } else { " opened" }}${if d.page.lost.is_empty() { "" } else { " lost" }}"
     }
 }
+
+test "a list that still asks to scroll after the drop or Escape changes nothing" {
+    for (last, is_held) in [(DragMsg.Drop { x: 9.0, y: 9.0 }, true), (DragMsg.Revert, false)] {
+        let (c, cmds) = (DragSession.new(), ui.Cmds.new<bool>())
+        let (from, node) = (ui.Rect.new(0.0, 0.0, 9.0, 9.0), ui.NO_KEY)
+        c.on(.Start { id: "a", node, from, start_x: 1.0, start_y: 1.0, x: 8.0, y: 8.0 }, mut cmds)
+        c.on(last.clone(), mut cmds)
+        c.on(.AutoScroll { scroll: ui.Id.none(), axis: .Vertical, offset: 0.0, speed: 9.0, now: 5 }, mut cmds)
+        c.on(.Move { x: 90.0, y: 90.0 }, mut cmds)
+        assert (c.item() is .Some(h) && h.x == 9.0) == is_held
+        assert c.was_cancelled("a") != is_held
+    }
+}
