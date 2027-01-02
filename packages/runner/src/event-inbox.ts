@@ -3,6 +3,8 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import type { PromptResult, RuntimeEvent } from "@codevisor/agent-runtime"
 
 import type { JournaledEvent } from "./journal-records.js"
+import type { LateChat, LateEventFiles } from "./late-event-files.js"
+import { makeLateEvents, type SaveOutcome } from "./late-events.js"
 
 export interface EventReceipts {
   readonly applied: (journal: string) => Promise<ReadonlyMap<string, number>>
@@ -15,8 +17,13 @@ export interface EventDestinations {
   readonly sinkFor: (route: string) => SavingSink | undefined
   readonly exists: (route: string) => Promise<boolean>
   readonly onSkipped: (skipped: SkippedEvent) => void
+  readonly onLate: (late: LateNotice) => void
   readonly receipts: EventReceipts
 }
+
+export type LateNotice =
+  | { readonly kind: "putAside"; readonly route: string; readonly cause: unknown }
+  | { readonly kind: "full" | "saved"; readonly route: string }
 
 export interface SkippedEvent {
   readonly route: string
@@ -43,7 +50,17 @@ export interface EventInbox {
   readonly forgetAnswer: (key: string) => void
 }
 
-export const makeEventInbox = (log: (line: string) => void): EventInbox => {
+export interface EventInboxOptions {
+  readonly log: (line: string) => void
+  readonly lateEvents: LateEventFiles
+  readonly lateRetryDelayMs?: ((failures: number) => number) | undefined
+}
+
+export const makeEventInbox = ({
+  log,
+  lateEvents,
+  lateRetryDelayMs
+}: EventInboxOptions): EventInbox => {
   const installed = Promise.withResolvers<EventDestinations>()
   const appliedByJournal = new Map<string, Promise<Map<string, number>>>()
   const routeTails = new Map<string, Promise<void>>()
@@ -59,6 +76,38 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
     return applied
   }
 
+  const saveLate = async (chat: LateChat, record: JournaledEvent): Promise<SaveOutcome> => {
+    const { sinkFor, exists, receipts } = await installed.promise
+    const applied = await appliedFor(chat.journal, receipts)
+    if (record.seq <= (applied.get(chat.route) ?? 0)) return "saved"
+
+    const saveReceipt = (): void => receipts.record(chat.journal, chat.route, record.seq)
+    try {
+      await sinkFor(chat.route)?.(record.event, saveReceipt)
+      saveReceipt()
+    } catch {
+      return (await exists(chat.route)) ? "failed" : "gone"
+    }
+    applied.set(chat.route, record.seq)
+    return "saved"
+  }
+
+  const notify = (notice: LateNotice): void => {
+    void installed.promise.then(({ onLate }) => onLate(notice))
+  }
+
+  const late = makeLateEvents({
+    files: lateEvents,
+    save: saveLate,
+    onFull: (route) => notify({ kind: "full", route }),
+    onSaved: (route) => notify({ kind: "saved", route }),
+    retryDelayMs: lateRetryDelayMs
+  })
+
+  const noteAnswer = ({ answers: key, event }: JournaledEvent): void => {
+    if (key !== undefined && answers.has(key)) answers.set(key, { stopReason: stopReasonOf(event) })
+  }
+
   const applyOnce = async (
     journal: string,
     record: JournaledEvent,
@@ -68,24 +117,35 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
     const destinations = await installed.promise
     const applied = await appliedFor(journal, destinations.receipts)
     if (record.seq <= (applied.get(record.route) ?? 0)) return
+    const chat: LateChat = { journal, route: record.route }
+    if (late.holds(chat)) {
+      await untilDone("Keeping a runner event", () => late.keep(chat, record))
+      noteAnswer(record)
+      return
+    }
 
     const saveReceipt = (): void => {
       destinations.receipts.record(journal, record.route, record.seq)
     }
-    const hasGone = async (attempt: number): Promise<boolean> => {
+    const insteadOfSaving = async (attempt: number, cause: unknown): Promise<Saved | undefined> => {
+      if (await destinations.exists(record.route).catch(() => true)) {
+        if (attempt < ATTEMPTS_BEFORE_LATER) return undefined
+        late.keep(chat, record)
+        destinations.onLate({ kind: "putAside", route: record.route, cause })
+        return "putAside"
+      }
       const wasThere =
         applied.has(record.route) || leftOver !== undefined || attempt >= NEW_CHAT_ATTEMPTS
-      return wasThere && !(await destinations.exists(record.route))
+      return wasThere ? "skipped" : undefined
     }
     const sink = destinations.sinkFor(record.route)
-    const saved = await saveWith(sink, record.event, saveReceipt, hasGone)
+    const saved = await saveWith(sink, record.event, saveReceipt, insteadOfSaving)
+    noteAnswer(record)
+    if (saved === "putAside") return
     if (saved === "skipped") {
       destinations.onSkipped({ route: record.route, waitedBefore: leftOver?.waiting ?? 0 })
     }
     applied.set(record.route, record.seq)
-    if (record.answers !== undefined && answers.has(record.answers)) {
-      answers.set(record.answers, { stopReason: stopReasonOf(record.event) })
-    }
     if (saved === "withReceipt") return
     await untilDone("Recording a runner event", saveReceipt)
   }
@@ -93,13 +153,14 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
   const untilDone = async <A>(
     what: string,
     work: () => Promise<A> | A,
-    isPointless: (attempt: number) => Promise<boolean> = () => Promise.resolve(false)
-  ): Promise<A | undefined> => {
+    instead: (attempt: number, cause: unknown) => Promise<A | undefined> = async () => undefined
+  ): Promise<A> => {
     for (let attempt = 1; ; attempt++) {
       try {
         return await work()
       } catch (cause) {
-        if (await isPointless(attempt).catch(() => false)) return undefined
+        const other = await instead(attempt, cause).catch(() => undefined)
+        if (other !== undefined) return other
         if (attempt === 1 || attempt % RETRY_LOG_EVERY === 0) {
           log(`${what} failed (attempt ${String(attempt)}), retrying: ${messageOf(cause)}`)
         }
@@ -112,7 +173,7 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
     sink: SavingSink | undefined,
     event: RuntimeEvent,
     saveReceipt: () => void,
-    hasGone: (attempt: number) => Promise<boolean>
+    instead: (attempt: number, cause: unknown) => Promise<Saved | undefined>
   ): Promise<Saved> => {
     if (sink === undefined) return "withoutReceipt"
     const save = async (): Promise<Saved> => {
@@ -123,7 +184,7 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
       })
       return receiptSaved ? "withReceipt" : "withoutReceipt"
     }
-    return (await untilDone("Saving a runner event", save, hasGone)) ?? "skipped"
+    return untilDone("Saving a runner event", save, instead)
   }
 
   const apply = (
@@ -144,7 +205,10 @@ export const makeEventInbox = (log: (line: string) => void): EventInbox => {
   }
 
   return {
-    deliverTo: installed.resolve,
+    deliverTo: (destinations) => {
+      late.resume()
+      installed.resolve(destinations)
+    },
     watchAnswer: (key) => {
       if (!answers.has(key)) answers.set(key, undefined)
     },
@@ -194,8 +258,9 @@ interface LeftOver {
   readonly waiting: number
 }
 
-type Saved = "withReceipt" | "withoutReceipt" | "skipped"
+type Saved = "withReceipt" | "withoutReceipt" | "skipped" | "putAside"
 
+const ATTEMPTS_BEFORE_LATER = 5
 const NEW_CHAT_ATTEMPTS = 30
 const RETRY_LOG_EVERY = 10
 const RETRY_MAX_DELAY_MS = 5_000

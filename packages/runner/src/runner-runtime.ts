@@ -9,6 +9,7 @@ import type { CheckoutService } from "@codevisor/worktrees"
 import { Effect } from "effect"
 
 import { makeEventInbox, type EventDestinations } from "./event-inbox.js"
+import { openLateEventFiles } from "./late-event-files.js"
 import { makeRunnerLinks, type RunnerLinks, type RunnerLinksOptions } from "./runner-links.js"
 import { runnerCheckouts, runnerFiles } from "./runner-services.js"
 import { runnerSessionMethods, type RunnerCall } from "./runner-session-methods.js"
@@ -19,6 +20,7 @@ export interface RunnerOptions extends Omit<
   "onTerminalFrames" | "onTerminalTitle" | "externalProcess" | "onLinkClosed" | "inbox"
 > {
   readonly refreshLocalEnvironment: () => Promise<unknown>
+  readonly lateEventsFolder: string
 }
 
 export interface Runner {
@@ -40,7 +42,10 @@ export interface RunnerEvents {
 
 export const connectRunner = (options: RunnerOptions): Runner => {
   const terminals = makeRunnerTerminals(() => links)
-  const inbox = makeEventInbox(options.log)
+  const inbox = makeEventInbox({
+    log: options.log,
+    lateEvents: openLateEventFiles(options.lateEventsFolder)
+  })
   const links = makeRunnerLinks({
     ...options,
     ...terminals.linkOptions,

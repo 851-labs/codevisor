@@ -8,6 +8,12 @@ import { expect, it, onTestFinished, vi } from "vitest"
 
 import { startRunner } from "./runner-boot.js"
 
+const temporaryFolder = (): string => {
+  const folder = mkdtempSync(join(tmpdir(), "runner-backlog-"))
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true, maxRetries: 20 }))
+  return folder
+}
+
 const runnerOn = (dataDir: string) => {
   const runner = startRunner({
     dataDir,
@@ -32,6 +38,7 @@ const memoryDestinations = (deleted?: string) => {
     },
     exists: async (route) => route !== deleted,
     onSkipped: (event) => skipped.push(event),
+    onLate: () => undefined,
     receipts: {
       applied: () => Promise.resolve(new Map(receipts)),
       record: (_journal, route, seq) => {
@@ -49,8 +56,7 @@ const output = (text: string): RuntimeEvent => ({
 })
 
 it("delivers the events a stopped runner left on disk when the next runner starts", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "runner-backlog-"))
-  onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }))
+  const dataDir = temporaryFolder()
   const left = openEventJournal(join(dataDir, "runner-events"))
   await left.append("chat-1", output("one"))
   await left.append("chat-2", output("elsewhere"))
@@ -81,8 +87,7 @@ it("delivers the events a stopped runner left on disk when the next runner start
 }, 30_000)
 
 it("frees a server that an event of a deleted chat has stopped", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "runner-backlog-"))
-  onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }))
+  const dataDir = temporaryFolder()
   const left = openEventJournal(join(dataDir, "runner-events"))
   const behind = 3 * WINDOW_EVENTS
   await Promise.all([

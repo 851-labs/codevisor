@@ -1,3 +1,5 @@
+import { join } from "node:path"
+
 import {
   connectRunner,
   forkRunner,
@@ -59,6 +61,7 @@ export const startRunner = ({ dataDir, ...options }: RunnerBootOptions): Runner 
   connectRunner({
     ...options,
     connect: () => forkRunner({ dataDir, log }),
+    lateEventsFolder: join(dataDir, "late-events"),
     exited: runnerExited,
     onFault: reportRunnerFault,
     log

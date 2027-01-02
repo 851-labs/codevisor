@@ -9,16 +9,19 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
-  writeSync
+  writeFileSync
 } from "node:fs"
 import { join } from "node:path"
-import { crc32 } from "node:zlib"
 
-import { Option, Schema } from "effect"
-
-import { JournaledEvent } from "./journal-records.js"
-import { decodeMessage, encodeMessage } from "./wire-frames.js"
+import type { JournaledEvent } from "./journal-records.js"
+import {
+  parseRecords,
+  RECORD_HEAD_BYTES,
+  recordFrame,
+  writeFully,
+  type ParsedRecords
+} from "./record-frames.js"
+import { encodeMessage } from "./wire-frames.js"
 
 export interface EventJournal {
   readonly id: string
@@ -53,7 +56,6 @@ export interface JournalOptions {
 const DEFAULT_LIMIT_BYTES = 1024 * 1024 * 1024
 const DEFAULT_SEGMENT_BYTES = 8 * 1024 * 1024
 const MEMORY_BYTES = 16 * 1024 * 1024
-const RECORD_HEAD_BYTES = 8
 const SEGMENT_SUFFIX = ".events"
 const CONFIRMED_FILE = "confirmed"
 const IDENTITY_FILE = "journal.json"
@@ -316,47 +318,6 @@ const makeRecentRecords = () => {
   }
 }
 
-const recordFrame = (payload: Buffer): Buffer => {
-  const head = Buffer.allocUnsafe(RECORD_HEAD_BYTES)
-  head.writeUInt32BE(payload.length, 0)
-  head.writeUInt32BE(crc32(payload), 4)
-  return Buffer.concat([head, payload])
-}
-
-const decodeRecord = Schema.decodeUnknownOption(JournaledEvent)
-
-interface ParsedSegment {
-  readonly records: ReadonlyArray<JournaledEvent>
-  readonly validBytes: number
-}
-
-const parseSegment = (bytes: Buffer, before = Number.POSITIVE_INFINITY): ParsedSegment => {
-  const records: Array<JournaledEvent> = []
-  let offset = 0
-  let previous = 0
-  while (offset + RECORD_HEAD_BYTES <= bytes.length) {
-    const length = bytes.readUInt32BE(offset)
-    const end = offset + RECORD_HEAD_BYTES + length
-    if (end > bytes.length) break
-    const payload = bytes.subarray(offset + RECORD_HEAD_BYTES, end)
-    if (crc32(payload) !== bytes.readUInt32BE(offset + 4)) break
-    const record = decodedRecord(payload)
-    if (record === undefined || record.seq <= previous || record.seq >= before) break
-    previous = record.seq
-    records.push(record)
-    offset = end
-  }
-  return { records, validBytes: offset }
-}
-
-const decodedRecord = (payload: Buffer): JournaledEvent | undefined => {
-  try {
-    return Option.getOrUndefined(decodeRecord(decodeMessage(payload)))
-  } catch {
-    return undefined
-  }
-}
-
 const recoverSegments = (directory: string, confirmed: number): Array<Segment> => {
   const found = readdirSync(directory)
     .filter((name) => name.endsWith(SEGMENT_SUFFIX))
@@ -368,7 +329,7 @@ const recoverSegments = (directory: string, confirmed: number): Array<Segment> =
     const path = join(directory, entry.name)
     const next = found[index + 1]
     const bytes = readFileSync(path)
-    const parsed = parseSegment(bytes, next?.first)
+    const parsed = parseRecords(bytes, next?.first)
     const last = parsed.records.at(-1)?.seq ?? entry.first - 1
     if (parsed.validBytes < bytes.length) truncateTo(path, parsed.validBytes)
     if (last <= confirmed || parsed.validBytes === 0) {
@@ -379,15 +340,6 @@ const recoverSegments = (directory: string, confirmed: number): Array<Segment> =
     if (next !== undefined && parsed.validBytes < bytes.length && last + 1 < next.first) break
   }
   return segments
-}
-
-const writeFully = (fd: number, bytes: Buffer): void => {
-  let offset = 0
-  while (offset < bytes.length) {
-    const written = writeSync(fd, bytes, offset)
-    if (written === 0) throw new Error("The disk accepted no data")
-    offset += written
-  }
 }
 
 const closeQuietly = (fd: number): void => {
@@ -412,13 +364,13 @@ const truncateTo = (path: string, bytes: number): void => {
 
 const makeSegmentReader = () => {
   let cached:
-    | { readonly path: string; readonly size: number; readonly parsed: ParsedSegment }
+    | { readonly path: string; readonly size: number; readonly parsed: ParsedRecords }
     | undefined
 
   const recordsOf = (segment: Segment): ReadonlyArray<JournaledEvent> => {
     if (cached?.path !== segment.path || cached.size !== segment.bytes) {
       const bytes = readFileSync(segment.path).subarray(0, segment.bytes)
-      cached = { path: segment.path, size: segment.bytes, parsed: parseSegment(bytes) }
+      cached = { path: segment.path, size: segment.bytes, parsed: parseRecords(bytes) }
     }
     return cached.parsed.records
   }
