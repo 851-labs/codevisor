@@ -1,5 +1,13 @@
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { test } from "node:test"
@@ -95,18 +103,43 @@ test("the workflow starts only by hand, publishes nothing and keeps the app for 
   for (const step of network.slice(1)) assert.match(step, /timeout-minutes: \d+/, step)
 })
 
-test("nothing reaches Apple without the word that somebody types", () => {
-  const job = (name) =>
-    workflow
-      .split(`\n  ${name}:\n`)
-      .at(-1)
-      .split(/\n {2}\w+:\n/)[0]
-  const input = workflow.split("\n      word:\n")[1].split("\npermissions:")[0]
-  assert.match(input, /required: true/)
-  assert.doesNotMatch(input, /default:/)
-  assert.match(job("word"), /\[\[ "\$WORD" == "send to Apple" \]\] \|\| \{.*exit 1; \}/)
-  assert.match(job("turn"), /needs: word\n/)
-  assert.match(job("notarize"), /needs: \[word, turn\]\n {4}if: inputs\.word == 'send to Apple'\n/)
-  assert.match(job("notarize"), /notarize\.mjs/)
-  assert.doesNotMatch(job("try"), /APP_STORE_CONNECT|notarize\.mjs/)
+const WORKFLOWS = ["notarize-client-blood.yml", "release-blood-mac.yml", "release-blood.yml"]
+const textOf = (name) =>
+  readFileSync(join(import.meta.dirname, `../../.github/workflows/${name}`), "utf8")
+const jobsOf = (text) =>
+  new Map(
+    text
+      .split("\njobs:\n")[1]
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .map((block) => [/[\w-]+/.exec(block)[0], block])
+  )
+const sendsToApple = (job) => /APP_STORE_CONNECT_API_KEY_BASE64: \$/.test(job)
+
+test("nothing of the Blood app reaches Apple or the public without the word that somebody types", () => {
+  for (const name of WORKFLOWS) {
+    const text = textOf(name)
+    const input = text.split("\n      word:\n")[1].split(/\n {0,6}\w/)[0]
+    assert.doesNotMatch(input, /default:/, name)
+    const jobs = jobsOf(text)
+    assert.match(
+      jobs.get("word"),
+      /\[\[ "\$WORD" == "send to Apple" \]\] \|\| \{.*exit 1; \}/,
+      name
+    )
+    const careful = [...jobs].filter(
+      ([, job]) => sendsToApple(job) || job.includes("contents: write")
+    )
+    assert.ok(careful.length > 0, name)
+    for (const [job, block] of careful)
+      assert.match(block.split("steps:")[0], /inputs\.word == 'send to Apple'/, `${name}: ${job}`)
+  }
+})
+
+test("no other workflow has both a Blood app and the key for Apple", () => {
+  const folder = join(import.meta.dirname, "../../.github/workflows")
+  const both = readdirSync(folder).filter((name) => {
+    const text = textOf(name)
+    return sendsToApple(text) && /blood/i.test(text)
+  })
+  assert.deepEqual(both, WORKFLOWS)
 })
