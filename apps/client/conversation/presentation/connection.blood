@@ -8,7 +8,11 @@ fn State.connection_changed(mut s: State, state: client.chats.Connection, mut cm
     if state is .Current && !(s.connection is .Hidden) {
         s.retry_thumbnails(cmds.now())
         s.retry_signs()
-        s.retry_earlier()
+        s.retry_earlier(cmds.now())
+    }
+    // What was on its way is lost. The worker looks for it in what was read before.
+    if state is .Offline && !(s.connection is .Offline) && s.earlier is .Asked { .. } | .Coming {
+        s.retry_earlier(cmds.now())
     }
     s.connection = match state {
         .Removed(_) => { s.stage = .Removed; .Hidden }
@@ -73,4 +77,20 @@ fn State.connection_position(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
     let font = p.font(.Callout)
     let dx = v.measure_text(s.children.title(), font).ceil() + 38.0 + 8.0
     if dx + v.measure_text(title, font).ceil() + 38.0 + 8.0 < (w - 28.0) / 2.0 { .Beside(dx) } else { .Above }
+}
+
+/// In place of a chat of which nothing was ever read here, or that has no messages yet.
+fn State.draw_offline(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    if !(s.connection is .Offline) || !s.known.items.is_empty() || !s.known.waiting.is_empty() { return }
+    kit.place(mut v, "away", at) { mut v =>
+        v.row("line", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+            v.stack("icon", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0) }) { mut v =>
+                v.decorative()
+                let icon = client.icons.Icon.Disconnected.symbol()
+                kit.draw_symbol(mut v, "offline", icon, 8.0, 12.0, ui.SYMBOL_REGULAR, p.secondary)
+            }
+            let style = ui.Style { color: .Some(p.secondary), font: p.font(.Callout) }
+            v.text("state", "Machine offline", v.style(style))
+        }
+    }
 }

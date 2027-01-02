@@ -1,0 +1,146 @@
+/// What was read of a chat, while its server is away and when it is back.
+namespace client.chats.live
+
+fn decoded(text: str) -> api.TranscriptPage {
+    std.json.decode<api.TranscriptPage>(text) ?? api.TranscriptPage {
+        items: [], has_newer: false, has_more: false, event_cursor: -1, state_updates: [], setup_activities: []
+    }
+}
+/// The messages from `first` to before `end`, each with its position as its words.
+priv fn part(first: u64, end: u64) -> str {
+    let items = [
+        (if i % 2 == 0 { user("$i", "$i") } else { answer("$i", "$i", r#","hasDetails":true"#) })
+            .replace(r#""sequence":1"#, "\"sequence\":$i") for i in first..end
+    ]
+    page(end.to_i64(), items, if first == 0 { "" } else { ",\"nextBefore\":\"$first\"" })
+        .replace(r#""hasDetails":false,"#, "").replace(r#","messageId""#, r#","hasDetails":false,"messageId""#)
+}
+priv fn positions(found: Option<api.TranscriptPage>) -> (u64, str, str, str) {
+    let .Some(page) = found else { return (0, "", "", "") }
+    let n = page.items.len()
+    if n == 0 { return (0, "", "", "") }
+    (n, page.items[0].text.clone(), page.items[n - 1].text.clone(), page.next_before.clone() ?? "")
+}
+
+@tag("live") test "pages of a chat join on disk as long as nothing is missing between them" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("kept")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let folder = temp.path()
+        let chat = client.workspaces.ChatId { text: "c" }
+        write_newest(folder, chat, decoded(part(24, 32)))
+        write_older(folder, chat, "24", decoded(part(8, 24)))
+        assert positions(read_seen(folder, chat)) == (24, "8", "31", "8")
+        // One of another place would leave a gap.
+        write_older(folder, chat, "24", decoded(part(0, 8)))
+        assert positions(read_seen(folder, chat)) == (24, "8", "31", "8")
+        // The chat went on.
+        write_newest(folder, chat, decoded(part(26, 34)))
+        assert positions(read_seen(folder, chat)) == (26, "8", "33", "8")
+        assert positions(read_older(folder, chat, "26", 16)) == (16, "10", "25", "10")
+        assert positions(read_older(folder, chat, "10", 16)) == (2, "8", "9", "8")
+        assert read_older(folder, chat, "8", 16) is .None && read_older(folder, chat, "5", 16) is .None
+        // So much happened elsewhere that nobody knows what was between.
+        write_newest(folder, chat, decoded(part(50, 58)))
+        assert positions(read_seen(folder, chat)) == (8, "50", "57", "50")
+        // A long chat keeps its newest part.
+        write_newest(folder, chat, decoded(part(0, MOST_KEPT)))
+        write_newest(folder, chat, decoded(part(MOST_KEPT - 2, MOST_KEPT + 6)))
+        assert positions(read_seen(folder, chat)) == (MOST_KEPT, "6", "${MOST_KEPT + 5}", "6")
+    }
+}
+
+/// Reached only while somebody says so.
+priv layer Cable(url: str, is_in: std.sync.Shared<std.sync.Mutex<bool>>): client.calls.Addresses {
+    fn address(_machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        if is_in.with_mutex({ mut yes => yes }) { .Ok(api.Address { url: url.clone() }) }
+        else { .Err(.Unreachable { reason: "It is away" }) }
+    }
+}
+/// What a chat looks like: its first and last words, how many, and what its first answer has of its steps.
+priv struct Look { chat: client.chats.Chat = client.chats.Chat {}, told_away: bool = false }
+priv fn Look.wait(
+    mut s: Look, is_so: Look -> bool
+) -> bool needs { client.chats.Chats, std.sys.Clock } {
+    let deadline = worker.now_ms() + 5000
+    while worker.now_ms() < deadline {
+        for event in move client.chats.Chats.take_events() {
+            for change in move event.changes {
+                if change is .EarlierAway { s.told_away = true }
+                s.chat.apply(move change)
+            }
+        }
+        if is_so(s) { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+priv fn Look.goes(s: Look, count: u64, first: str) -> bool {
+    s.chat.items.len() == count && s.chat.items[0].id() == first
+}
+priv fn Look.steps(s: Look, id: str) -> client.chats.Details {
+    for item in s.chat.items { if item is .Turn(t) && t.id == id { return t.details.clone() } }
+    .OnServer
+}
+
+@tag("live") test "on a train the messages and steps that were read are there, and the rest says that it can't come" {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let temp = std.test.TempDir.with_prefix("train")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let folder = temp.path()
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let (machine, chat) = (client.workspaces.MachineId { text: "m" }, client.workspaces.ChatId { text: "c" })
+        let pages = "/v1/sessions/c/transcript"
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("$pages?limit", .Json(part(24, 32)))
+            ("/v1/sessions/c/queue", .Json("[]"))
+            ("/v1/sessions/c/events/socket?since=32&", .Messages([event(32, "keepalive", "{}")]))
+            ("$pages?before=24", .Json(part(8, 24)))
+            ("$pages/31/details", .Json(r#"{"itemId":"31","revision":1,"eventCursor":32,"entries":[]}"#))
+        ]))
+        let cable = std.sync.Shared.new_mutex(true)
+        for is_home in [true, false] {
+            let _ = cable.with_mutex({ mut yes => yes = is_home })
+            let (client_end, worker_end) = open()
+            provide { LiveChats(client_end), Cable(http_client.testing.url(listener), cable) } {
+                scope {
+                    let serving = fork { http_client.testing.serve(listener, script) }
+                    let work = fork { run_worker(worker_end, "", folder) }
+                    let s = Look {}
+                    client.chats.Chats.open(machine, chat)
+                    let opened = s.wait({ s => s.goes(8, "24") })
+                    client.chats.Chats.load_details(chat, "31")
+                    let has_steps = s.wait({ s => s.steps("31") is .Here })
+                    client.chats.Chats.load_earlier(chat)
+                    let went_back = s.wait({ s => s.goes(24, "8") })
+                    let (told, unread, came_back) = (true, true, true)
+                    if !is_home {
+                        client.chats.Chats.load_earlier(chat)
+                        told = s.wait({ s => s.told_away })
+                        client.chats.Chats.load_details(chat, "29")
+                        unread = s.wait({ s => s.steps("29") is .Failed(_) })
+                        // It went on meanwhile. Who has gone back keeps what is above the new messages.
+                        script.with { mut s =>
+                            s.add("$pages?limit", .Json(part(26, 34)))
+                            s.add("/v1/sessions/c/queue", .Json("[]"))
+                            s.add("/v1/sessions/c/events/socket?since=34&", .Messages([event(34, "keepalive", "{}")]))
+                            s.add("$pages?before=8", .Json(part(0, 8)))
+                        }
+                        let _ = cable.with_mutex({ mut yes => yes = true })
+                        came_back = s.wait({ s => s.goes(26, "8") })
+                        client.chats.Chats.load_earlier(chat)
+                        came_back = came_back && s.wait({ s => s.goes(34, "0") }) && !s.chat.has_earlier
+                    }
+                    std.tasks.Task.cancel(move work)
+                    std.tasks.Task.cancel(move serving)
+                    assert opened && has_steps && went_back
+                    assert told && unread && came_back
+                }
+            }
+            client_end.close(move worker_end)
+        }
+        let _ = std.sync.Mutex.into_inner(move script)
+        std.sync.Shared.release_mutex(move cable)
+    }
+}

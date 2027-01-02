@@ -60,6 +60,8 @@ pub service Chats {
     Stop(Stop), Problem(Option<str>), Resume(Resume)
     /// They go before the first item.
     Earlier { items: Vec<Item>, has_earlier: bool }
+    /// Those that were asked for are on a machine that is away, and were never read here.
+    EarlierAway
     /// It can't be read, and why.
     Failed { reason: str }
     /// Nobody tells it any more. Whoever shows it opens it again.
@@ -82,6 +84,7 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
         .Skills(_) => changes.find_index({ c => c is .Skills(_) })
         .Todo(_) => changes.find_index({ c => c is .Todo(_) })
         .Goal(_) => changes.find_index({ c => c is .Goal(_) })
+        .EarlierAway => changes.find_index({ c => c is .EarlierAway })
         .Mode(_) => changes.find_index({ c => c is .Mode(_) })
         .Whole(_) | .Earlier { .. } | .Failed { .. } | .Closed => .None
     }
@@ -107,7 +110,7 @@ pub fn Chat.apply(mut c: Chat, move change: Change) {
             prepend_history(mut c.items, move items)
             c.has_earlier = has_earlier
         }
-        .Mode(_) | .Failed { .. } | .Closed => {}
+        .EarlierAway | .Mode(_) | .Failed { .. } | .Closed => {}
     }
 }
 /// A live edit can arrive while an older page is in flight. Keep the newer item and its row identity.

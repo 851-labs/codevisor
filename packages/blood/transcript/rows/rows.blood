@@ -3,7 +3,11 @@ namespace transcript
 
 @derive(Copy, Eq) pub enum Delivery { Settled, Sending(u64) }
 
-@derive(Copy, Eq, Show) pub enum HistoryHeader { Loading, Reserved }
+@derive(Copy, Eq, Show) pub enum HistoryHeader {
+    Loading, Reserved
+    /// They can't come now, and the words of the row say why.
+    Away
+}
 @derive(Copy, Eq, Show) pub enum RowKind {
     History(HistoryHeader)
     Prompt, Reply, Work, Actions

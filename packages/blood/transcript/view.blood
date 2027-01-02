@@ -241,6 +241,17 @@ priv fn draw_entry(
                     kit.spinner(mut v, "spinner", "Loading older messages", 16.0, g.p)
                 }
             }
+            .History(.Away) => {
+                let words = row.text.clone()
+                let font = g.p.font(.Callout)
+                let w = std.num.min(v.measure_text(words, font).ceil(), g.plan.page_size.column)
+                let x = r.x + (g.plan.page_size.column - w) / 2.0
+                kit.place(mut v, "older", ui.Rect.new(x, r.y + (HISTORY_HEIGHT - 16.0) / 2.0, w, 16.0)) { mut v =>
+                    v.text("away", kit.truncate(mut v, words, font, w, .Tail), v.style(ui.Style {
+                        color: .Some(g.p.secondary), font
+                    }))
+                }
+            }
             .Status => if alpha > 0.0 { draw_status(mut v, g, r) }
             .Delivery => draw_delivery(mut v, g, r)
             .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }

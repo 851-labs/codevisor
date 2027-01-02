@@ -33,8 +33,11 @@ fn rows_of(
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
     if c.has_earlier || earlier is .Complete {
-        let header: transcript.HistoryHeader = if c.has_earlier { .Loading } else { .Reserved }
-        out.push(.Changed(transcript.Row.history(header).with_id(earlier_row_id())))
+        let header: transcript.HistoryHeader = if !c.has_earlier { .Reserved }
+            else if earlier is .Away { .Away } else { .Loading }
+        let row = transcript.Row.history(header).with_id(earlier_row_id())
+        if header is .Away { row.text = "Older messages come once the machine is back" }
+        out.push(.Changed(move row))
     }
     let retry = retry_prompt(c, around.access)
     let progress = has_tasks(c)

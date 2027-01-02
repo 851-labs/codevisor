@@ -93,6 +93,7 @@ pub fn State.draw(
                 }
             }
         }
+        s.draw_offline(ui.Rect.new(x, header.h, column, std.num.max(0.0, y - above - header.h)), p, mut v)
         match recovery {
             .Hidden => {}
             .Above => s.draw_connection(x, y - above, column, p, mut v)
@@ -200,7 +201,7 @@ pub fn State.draw(
 }
 /// Tells when the person gets to the first item that is known, and when they leave it.
 priv fn State.watch_first(s: State, mut v: ui.View<Msg>) {
-    if !s.known.has_earlier { return }
+    if !s.known.has_earlier || s.earlier is .Away { return }
     // The path of its row in `transcript`.
     let first = v.scope_id().child("said").child("transcript").child("rows").child(earlier_row_id().view_key())
     if v.place_of(first) is .Some(at) && at.is_seen() {
@@ -219,7 +220,9 @@ priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>, reset: 
         return true
     }
     if !s.known.items.is_empty() || !s.known.waiting.is_empty() { return false }
+    // Who can write here keeps the field, and State.draw_offline says it over that.
     if s.connection is .Offline {
+        if s.access is .Interactive { return false }
         let offline = kit.EmptyState { symbol: client.icons.Icon.Disconnected.symbol(), title: "Machine offline" }
         kit.empty_state(mut v, "offline", offline, p, .None, .None)
         return true

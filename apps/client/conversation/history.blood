@@ -41,6 +41,7 @@ fn State.look_ahead(mut s: State) {
     if s.asks.any({ a => a is .LoadEarlier }) { s.earlier = .Coming }
 }
 /// The page that was asked for got lost with the connection, and its line can still be in sight.
-fn State.retry_earlier(mut s: State) {
+fn State.retry_earlier(mut s: State, now: u64) {
+    if s.earlier is .Away { s.earlier = .Coming; s.sync_rows(.Items(Set.new()), now) }
     if s.earlier is .Asked { .. } | .Coming && !s.asks.any({ a => a is .LoadEarlier }) { s.asks.push(.LoadEarlier) }
 }

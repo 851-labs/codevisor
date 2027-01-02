@@ -57,10 +57,10 @@ priv fn wait_until_kept(
         let temp = std.test.TempDir.with_prefix("seen")?
         defer std.test.TempDir.close_quiet(move temp)
         let folder = temp.path()
-        let empty = page(1, [], "")
-        write_seen(folder, client.workspaces.ChatId { text: "../../old" }, empty)
+        let empty = decoded(page(1, [], ""))
+        write_newest(folder, client.workspaces.ChatId { text: "../../old" }, empty)
         std.sys.Clock.sleep(std.time.millis(20))
-        for i in 0..MAX_SEEN { write_seen(folder, client.workspaces.ChatId { text: "$i" }, empty) }
+        for i in 0..MAX_SEEN { write_newest(folder, client.workspaces.ChatId { text: "$i" }, empty) }
         assert std.sys.Fs.list("$folder/chats")?.len() == MAX_SEEN + 1
         prune_seen(folder)
         assert std.sys.Fs.list("$folder/chats")?.len() == MAX_SEEN

@@ -1,0 +1,137 @@
+/// What was read of each chat, as its server sent it: its newest messages with those before them, and the steps that
+/// somebody opened. A chat shows with it until its server has answered, also when that is away. Without it a chat only
+/// comes a moment later, so nobody hears of a file that fails.
+namespace client.chats.live
+
+const MAX_SEEN: u64 = 100
+/// As many messages of one chat as the Swift app keeps.
+priv const MOST_KEPT: u64 = 400
+/// Steps with more than this are read again from their server.
+priv const MOST_STEP_BYTES: u64 = 1024 * 1024
+
+/// Where things are kept: client.sqlite with what isn't sent, and what the servers know too.
+struct Folders { profile: str, cache: str }
+/// An id is from a server, so it can't name another folder.
+priv fn file_of(folder: str, chat: client.workspaces.ChatId) -> str { "$folder/chats/${api.segment(chat.text)}.json" }
+priv fn steps_of(folder: str, chat: client.workspaces.ChatId) -> str { "$folder/chats/${api.segment(chat.text)}.steps" }
+priv fn steps_file(folder: str, chat: client.workspaces.ChatId, item: str) -> str {
+    "${steps_of(folder, chat)}/${api.segment(item)}.json"
+}
+
+/// The newest messages, in front of those that are kept already.
+fn write_newest(folder: str, chat: client.workspaces.ChatId, page: api.TranscriptPage) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    let all = page.clone()
+    if read_seen(folder, chat) is .Some(before) { all = joined(before, page) }
+    write_page(folder, chat, all)
+}
+/// The messages before the first that is kept. Those of another place would leave a gap that nobody sees.
+fn write_older(
+    folder: str, chat: client.workspaces.ChatId, before: str, page: api.TranscriptPage
+) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    let all = read_seen(folder, chat) ?? return
+    if all.next_before != .Some(before.clone()) || all.items.len() + page.items.len() > MOST_KEPT { return }
+    let items = page.items.clone()
+    items.append_move(std.mem.take(mut all.items))
+    all.items = move items
+    all.next_before = page.next_before.clone()
+    all.has_more = page.has_more
+    write_page(folder, chat, all)
+}
+priv fn write_page(folder: str, chat: client.workspaces.ChatId, page: api.TranscriptPage) needs { std.sys.Fs } {
+    // Without the folder the next lines fail too.
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    // What is said in a chat is for nobody else on this computer. Mostly this folder is there already.
+    let _ = try std.sys.Fs.create_dir_mode("$folder/chats", 0o700)
+    // Without the file the chat comes a moment later the next time.
+    let _ = try std.sys.Fs.write_atomic(file_of(folder, chat), std.bytes.of_str(std.json.encode(page)))
+}
+fn read_seen(folder: str, chat: client.workspaces.ChatId) -> Option<api.TranscriptPage> needs { std.sys.Fs } {
+    if folder.is_empty() { return .None }
+    // Most chats that are opened for the first time have none.
+    let page = std.sys.Fs.read_text(file_of(folder, chat)) ?? return .None
+    // One of another version is written anew in a moment.
+    .Some(std.json.decode<api.TranscriptPage>(page) ?? return .None)
+}
+/// Up to `count` of the messages before the place that `before` names.
+fn read_older(
+    folder: str, chat: client.workspaces.ChatId, before: str, count: u64
+) -> Option<api.TranscriptPage> needs { std.sys.Fs } {
+    let all = read_seen(folder, chat)?
+    let end = all.items.find_index({ i => place_before(i) == before })?
+    if end == 0 { return .None }
+    all.items.truncate(end)
+    .Some(last_of(all, count))
+}
+
+/// `newest` with the older messages of `before`, as long as nothing is missing between them.
+priv fn joined(before: api.TranscriptPage, newest: api.TranscriptPage) -> api.TranscriptPage {
+    if newest.items.is_empty() { return newest.clone() }
+    let at = before.items.find_index({ i => i.id == newest.items[0].id }) ?? return newest.clone()
+    let all = newest.clone()
+    all.items = before.items[..at].to_vec()
+    all.items.append_move(newest.items.clone())
+    all.next_before = before.next_before.clone()
+    all.has_more = before.has_more
+    last_of(all, MOST_KEPT)
+}
+/// The last `count` messages, and where those before them are.
+fn last_of(page: api.TranscriptPage, count: u64) -> api.TranscriptPage {
+    if page.items.len() <= count { return page.clone() }
+    let out = page.clone()
+    out.items = page.items[page.items.len() - count..].to_vec()
+    out.next_before = .Some(place_before(out.items[0]))
+    out.has_more = true
+    move out
+}
+/// A server names a place in a chat by the position of the message after it.
+priv fn place_before(i: api.TranscriptItem) -> str { "${i.sequence}" }
+
+/// The steps of one answer, page for page.
+fn write_steps(
+    folder: str, chat: client.workspaces.ChatId, item: str, pages: Vec<api.TranscriptItemDetails>
+) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    let text = std.json.encode(pages)
+    if text.len() > MOST_STEP_BYTES { return }
+    // Mostly this folder is there already, and that of its chat always.
+    let _ = try std.sys.Fs.create_dir_mode(steps_of(folder, chat), 0o700)
+    // Without the file they come from the server the next time.
+    let _ = try std.sys.Fs.write_atomic(steps_file(folder, chat, item), std.bytes.of_str(text))
+}
+fn read_steps(
+    folder: str, chat: client.workspaces.ChatId, item: str
+) -> Option<Vec<api.TranscriptItemDetails>> needs { std.sys.Fs } {
+    if folder.is_empty() { return .None }
+    // Most were never opened here.
+    let text = std.sys.Fs.read_text(steps_file(folder, chat, item)) ?? return .None
+    // One of another version is as good as none.
+    .Some(std.json.decode<Vec<api.TranscriptItemDetails>>(text) ?? return .None)
+}
+
+fn forget_seen(folder: str, chat: client.workspaces.ChatId) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    // There may be none, and one that stays goes with the oldest.
+    let _ = try std.sys.Fs.remove(file_of(folder, chat))
+    let _ = try std.sys.Fs.remove_tree(steps_of(folder, chat))
+}
+/// Takes away those that were written longest ago, when there are too many.
+fn prune_seen(folder: str) needs { std.sys.Fs } {
+    if folder.is_empty() { return }
+    // There is no folder before the first chat.
+    let files = std.sys.Fs.list("$folder/chats") ?? return
+    let all: Vec<(i64, str)> = []
+    for file in files {
+        if !file.name.ends_with(".json") { continue }
+        let name = file.name[..file.name.len() - ".json".len()].clone()
+        if (try std.sys.Fs.stat("$folder/chats/${file.name}")) is .Ok(about) { all.push((about.modified.ns, name)) }
+    }
+    if all.len() <= MAX_SEEN { return }
+    all.sort_by { a, b => b.0.cmp(a.0) }
+    for (_, name) in all[MAX_SEEN..] {
+        // The next start tries again.
+        let _ = try std.sys.Fs.remove("$folder/chats/$name.json")
+        let _ = try std.sys.Fs.remove_tree("$folder/chats/$name.steps")
+    }
+}

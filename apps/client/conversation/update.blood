@@ -287,6 +287,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
                 s.earlier = if has_earlier { .Resting } else { .Complete }
                 for i in items { let _ = ids.insert(i.id().to_owned()) }
             }
+            .EarlierAway => if s.earlier is .Asked { .. } | .Coming { s.earlier = .Away }
             .Item(item) => {
                 if item is .Prompt(p) && p.source is .Written | .External { s.composer.sent() }
                 let _ = ids.insert(item.id().to_owned())

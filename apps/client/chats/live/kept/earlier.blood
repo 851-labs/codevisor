@@ -1,0 +1,70 @@
+/// The messages before the first one that shows, from the server of the chat or from what was read before.
+namespace client.chats.live
+
+/// What is known of a chat.
+enum Known {
+    Nothing
+    /// What was read before. Its server hasn't said yet what is different.
+    Kept(Record)
+    Told(Record)
+}
+
+/// Changes what is known, wherever it is from.
+fn Known.change(mut k: Known, change: (mut Record) -> ()) {
+    k = match move std.mem.replace(mut k, .Nothing) {
+        .Nothing => .Nothing
+        .Kept(r) => { change(mut r); .Kept(move r) }
+        .Told(r) => { change(mut r); .Told(move r) }
+    }
+}
+
+/// The server says all anew. Somebody can have gone back in what was kept, and those messages stay above the new ones
+/// if they go on into them.
+fn Known.keep_above(move k: Known, mut r: Record) {
+    let .Kept(old) = move k else { return }
+    if r.items.is_empty() { return }
+    let first = r.items[0].id().to_owned()
+    let at = old.items.find_index({ i => i.id() == first }) ?? return
+    if at == 0 { return }
+    old.items.truncate(at)
+    old.items.append_move(std.mem.take(mut r.items))
+    r.items = std.mem.take(mut old.items)
+    r.before = old.before.clone()
+}
+
+fn load_earlier(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folder: str
+) needs { api.Transport, client.calls.Addresses, worker.Wake, std.sys.Clock, std.sys.Fs } {
+    let now = worker.now_ms()
+    let asked = worker.shared_lock(state).with { mut l => l.state.ask_older(number, now) }
+    let (machine, chat, before, count) = asked ?? return
+    let address = client.calls.Addresses.address(machine)
+    let page: Option<api.TranscriptPage> = if address is .Ok(at) { load(at, chat, before, count).ok() } else { .None }
+    if page is .Some(news) { write_older(folder, chat, before, news) }
+    else { page = read_older(folder, chat, before, count.to_u64()) }
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of(number) ?? return
+        l.state.followed[i].older.is_coming = false
+        let .Some(page) = page else {
+            // While the connection is only broken, the window asks again once it is back.
+            if address is .Err(_) { post(l, chat, [.EarlierAway]) }
+            return
+        }
+        let items = items_of(page)
+        let fits = false
+        l.state.followed[i].known.change { mut r =>
+            // Meanwhile the chat can have been read anew.
+            fits = r.before == .Some(before.clone())
+            if fits {
+                client.chats.prepend_history(mut r.items, items.clone())
+                r.before = page.next_before.clone()
+            }
+        }
+        if fits { post(l, chat, [.Earlier { items: move items, has_earlier: page.next_before is .Some(_) }]) }
+    }
+}
+priv fn load(
+    at: api.Address, chat: client.workspaces.ChatId, before: str, count: i64
+) -> Result<api.TranscriptPage, api.Failure> needs { api.Transport } {
+    api.Transport.send(at, history_page(chat.text, .Some(before.clone()), count)).read<api.TranscriptPage>()
+}

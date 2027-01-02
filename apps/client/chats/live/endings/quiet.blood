@@ -5,7 +5,7 @@ namespace client.chats.live
 priv const QUIET_MS: u64 = 300_000
 
 priv fn Followed.is_quiet(f: Followed, now_ms: u64) -> bool {
-    f.is_running() && !(f.record is .Some(r) && r.question is .Some(_)) && now_ms - f.heard_ms >= QUIET_MS
+    f.is_running() && !(f.known is .Told(r) && r.question is .Some(_)) && now_ms - f.heard_ms >= QUIET_MS
 }
 /// Whether it is time to ask. The next time is as long after this one.
 fn take_quiet(
@@ -34,12 +34,12 @@ test "only a turn that runs and asks nothing gets quiet" {
     let running = client.chats.Turn { id: "t", progress: .Running(.Thinking) }
     let f = Followed {
         number: 1, machine: client.workspaces.MachineId { text: "m" }, chat: client.workspaces.ChatId { text: "c" }
-        heard_ms: 1000, record: .Some(Record { items: [.Turn(running.clone())] })
+        heard_ms: 1000, known: .Told(Record { items: [.Turn(running.clone())] })
     }
     assert !f.is_quiet(1000 + QUIET_MS - 1) && f.is_quiet(1000 + QUIET_MS)
     let asked = client.chats.Questionnaire { id: "q", message: "", questions: [] }
-    f.record = .Some(Record { items: [.Turn(running)], question: .Some(asked) })
+    f.known = .Told(Record { items: [.Turn(running)], question: .Some(asked) })
     assert !f.is_quiet(1000 + QUIET_MS)
-    f.record = .Some(Record { items: [.Turn(client.chats.Turn { id: "t", progress: .Ended { seconds: 1 } })] })
+    f.known = .Told(Record { items: [.Turn(client.chats.Turn { id: "t", progress: .Ended { seconds: 1 } })] })
     assert !f.is_quiet(1000 + QUIET_MS)
 }

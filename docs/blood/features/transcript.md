@@ -18,6 +18,8 @@ Keep the source of each loaded message. Prepare Markdown near the reader and rel
 
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
+**Without the machine.** Everything that was read of a chat stays on this computer, up to 400 messages each of the last 100 chats, and the steps of every answer that was opened. Without its machine, a chat opens with that after a restart. Scrolling back goes on from disk, and above the first message that was never read here stands “Older messages come once the machine is back”. Steps that were never opened give the reason too. Once the machine is back, the new messages join below and the reader stays in place. When so much happened meanwhile that messages are missing between, only the new ones show. Of an attachment, what was shown is there: a thumbnail, and the original if it was opened. An empty chat keeps its field and the draft, with “Machine offline” above it.
+
 **Opening work during a reply.** Hold the reading position at the click, even when the answer is still growing. The first frame can show a short loading line and leave the reader at the end. Ignore an end notification while that disclosure is open so the arriving output cannot push the button away. Scrolling, going to the end or folding the work releases the hold.
 
 **Copying commands.** Keep the exit code in the disclosure title so a failed command is identifiable while folded. The selectable terminal block contains the command and its output without status labels. A copied script should be usable without first removing a heading or an exit code.
@@ -64,8 +66,8 @@ Server-attributed task results, updates and messages from other agents stand in 
 
 - [ ] (M) Read back through thousands of messages without using more memory. Each message that was read keeps about 24 KB, so 5,000 of them took 118 MB.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
-- [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
-- [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
+- [x] (M) See cached messages and attachments after restarting, even before my machine reconnects.
+- [x] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [ ] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.
 - [ ] (S) See the same subtly rounded Reset Tab button when a chat disappears. This waits for client-look to support the standard button shape.
 - [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.

@@ -59,3 +59,40 @@ test "a page of earlier messages that got lost with the connection is asked for 
         assert d.page.state.asks.is_empty()
     }
 }
+
+test "messages that were never read here say so while their machine is away, and come once it is back" {
+    provide { client.samples.Chats } {
+        let d = open_chat("earlier-work-0-chat")
+        d.page.state.known.has_earlier = true
+        d.page.state.earlier = .Asked { height: 40.0 }
+        d.page.state.asks = []
+        report(mut d, .Offline)
+        // What was read before can be here, so the worker is asked once more.
+        assert d.page.state.asks.len() == 1 && d.page.state.asks[0] is .LoadEarlier
+        d.page.state.asks = []
+        say(mut d, .EarlierAway)
+        d.page.state.transcript.scroll_to_share(0.0, 700.0)
+        d.advance_ms(1000)
+        assert d.shows("Older messages come once the machine is back") && !d.shows("Loading older messages")
+        assert d.page.state.asks.is_empty() && d.page.state.earlier is .Away
+        report(mut d, .Current)
+        assert d.page.state.asks.len() == 1 && !d.shows("Older messages come once the machine is back")
+    }
+}
+
+test "a chat without messages keeps its field and what is typed there while its machine is away" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.chats.Chat {}))
+        assert d.shows("Message") && !d.shows("Machine offline")
+        d.click("Message")
+        d.type_text("Look at the harbour")
+        assert d.page.state.composer.text() == "Look at the harbour"
+        report(mut d, .Offline)
+        d.advance_ms(300)
+        assert d.shows("Machine offline") && d.shows("Message")
+        assert d.page.state.composer.text() == "Look at the harbour"
+        report(mut d, .Current)
+        assert !d.shows("Machine offline") && d.page.state.composer.text() == "Look at the harbour"
+    }
+}
