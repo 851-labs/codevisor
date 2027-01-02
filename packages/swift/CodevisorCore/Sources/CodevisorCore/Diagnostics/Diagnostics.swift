@@ -6,6 +6,7 @@ public enum DiagnosticIssueName: String, Sendable, CaseIterable {
   case persistenceWriteFailed = "persistence_write_failed"
   case terminalOpenFailed = "terminal_open_failed"
   case appRelaunchFailed = "app_relaunch_failed"
+  case updateCameBack = "update_came_back"
 
   public var component: String {
     switch self {
@@ -13,7 +14,7 @@ public enum DiagnosticIssueName: String, Sendable, CaseIterable {
       "persistence"
     case .terminalOpenFailed:
       "terminal"
-    case .appRelaunchFailed:
+    case .appRelaunchFailed, .updateCameBack:
       "updates"
     }
   }

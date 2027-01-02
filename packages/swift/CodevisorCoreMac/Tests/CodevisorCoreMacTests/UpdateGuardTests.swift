@@ -74,6 +74,19 @@ struct UpdateGuardTests {
     #expect(!FileManager.default.fileExists(atPath: folders.home.appendingPathComponent("plan.json").path))
   }
 
+  @Test("An app that the person can't replace has no way back", arguments: ["", "Codevisor.app"])
+  func knowsWhetherItCanComeBack(closed: String) throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    try folders.installHelper("")
+    #expect(folders.updateGuard().canComeBack)
+    let folder = folders.application.deletingLastPathComponent().appendingPathComponent(closed).path
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+
+    #expect(!folders.updateGuard().canComeBack)
+  }
+
   @Test("The page between the two apps stands where the window was")
   func showsPageBetweenApps() throws {
     let folders = Folders()
@@ -129,12 +142,12 @@ struct UpdateGuardTests {
   @Test(
     "The version that came back by itself says so once",
     arguments: [
-      (#"{"reopening":{"why":"crashed"}}"#, true),
-      (#"{"restored":{"why":"damaged_data"}}"#, true),
-      (#"{"restored":{"why":"asked"}}"#, false),
-      (#""healthy""#, false),
-    ])
-  func announcesItsReturn(state: String, expected: Bool) throws {
+      (#"{"reopening":{"why":"crashed"}}"#, "crashed"),
+      (#"{"restored":{"why":"damaged_data"}}"#, "damaged_data"),
+      (#"{"restored":{"why":"asked"}}"#, nil),
+      (#""healthy""#, nil),
+    ] as [(String, String?)])
+  func announcesItsReturn(state: String, expected: String?) throws {
     let folders = Folders()
     defer { folders.remove() }
     let suite = "update-guard-\(UUID().uuidString)"
@@ -142,7 +155,7 @@ struct UpdateGuardTests {
     defer { defaults.removePersistentDomain(forName: suite) }
     try folders.writeRecord(build: 2, state: state)
     #expect(folders.updateGuard().claimReturnNotice(defaults: defaults) == expected)
-    #expect(!folders.updateGuard().claimReturnNotice(defaults: defaults))
+    #expect(folders.updateGuard().claimReturnNotice(defaults: defaults) == nil)
   }
 
   @Test("Only a version with the helper says that it opened the data")

@@ -6,6 +6,7 @@ struct DiagnosticsWordsTests {
   @Test(
     "Keeps only our own words of an error",
     arguments: [
+      ("new version damaged_data", "new version damaged_data"),
       ("connect ECONNREFUSED 192.168.7.42:443", "ECONNREFUSED"),
       ("API Error: 529 overloaded_error: Merger with Norrland Bank", "overloaded_error, overloaded, HTTP 529"),
       ("codex exited with code 137 in /home/maren/plan", "exit 137"),

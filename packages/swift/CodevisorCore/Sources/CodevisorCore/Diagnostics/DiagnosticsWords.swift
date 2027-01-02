@@ -36,7 +36,8 @@ public enum DiagnosticsWords {
   private static let phrases = [
     "bad gateway", "bad request", "broken pipe", "connection closed", "connection refused",
     "connection reset", "context window", "database is locked", "disk is full", "disk image is malformed",
-    "fetch failed", "gateway timeout", "internal server error", "invalid json", "no space left",
+    "fetch failed", "gateway timeout", "internal server error", "invalid json", "new version crashed",
+    "new version damaged_data", "new version reported", "new version silent", "no space left",
     "no such file", "not a directory", "not found", "out of memory", "overloaded", "permission denied",
     "process exited", "protocol", "rate limit", "read-only", "service unavailable", "socket hang up",
     "stream disconnected", "stream error", "timed out", "too many open files", "unexpected end",

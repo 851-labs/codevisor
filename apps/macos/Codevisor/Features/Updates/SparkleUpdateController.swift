@@ -71,7 +71,9 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
   }
 
   private func announceReturn() {
-    guard updateGuard.claimReturnNotice() else { return }
+    guard let reason = updateGuard.claimReturnNotice() else { return }
+    let site = DiagnosticSite(file: #fileID, function: #function)
+    Diagnostics.capture(ReportedError(site: site, detail: "new version \(reason)", issue: .updateCameBack))
     ErrorReporter.shared.notify(
       "The update didn't work on this Mac",
       message: "The version you had is back, with your data. Codevisor can update again when a newer version is out."
@@ -318,6 +320,10 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
     shouldProceedWithUpdate updateItem: SUAppcastItem,
     updateCheck: SPUUpdateCheck
   ) throws {
+    if UpdateGuard.isRequested(by: updateItem.propertiesDictionary), !updateGuard.canComeBack {
+      Log.updates.log("check: no way back from where this app is, so the next version isn't offered")
+      throw UpdateWithoutWayBack()
+    }
     guard let build = Int(updateItem.versionString), updateGuard.rulesOut(build) else { return }
     Log.updates.log("check: build \(build) had to give its place back; waiting for a newer one")
     if !installSessionActive { model.reportUpToDate() }
@@ -363,5 +369,11 @@ private struct UpdateRuledOut: LocalizedError {
 
   var errorDescription: String? {
     "Codevisor \(version) did not work on this Mac. It can update again when a newer version is out."
+  }
+}
+
+private struct UpdateWithoutWayBack: LocalizedError {
+  var errorDescription: String? {
+    "Codevisor could not go back from the next version here, because only an administrator can replace it. Move it to the Applications folder in your home folder, then update again."
   }
 }

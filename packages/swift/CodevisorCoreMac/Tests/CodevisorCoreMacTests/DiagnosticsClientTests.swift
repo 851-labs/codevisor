@@ -15,6 +15,7 @@ struct DiagnosticsClientTests {
         "persistence_write_failed",
         "terminal_open_failed",
         "app_relaunch_failed",
+        "update_came_back",
       ])
   }
 

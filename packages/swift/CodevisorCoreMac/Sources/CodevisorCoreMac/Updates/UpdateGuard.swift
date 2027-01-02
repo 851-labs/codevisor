@@ -51,6 +51,11 @@ public struct UpdateGuard: Sendable {
     feedItem[feedElement] as? String == "true"
   }
 
+  public var canComeBack: Bool {
+    let folder = application.deletingLastPathComponent()
+    return [folder, application].allSatisfy { FileManager.default.isWritableFile(atPath: $0.path) }
+  }
+
   public func keepEarly(from oldBuild: Int, to newBuild: Int, process: Int32 = getpid()) async throws {
     let plan = try writePlan("early-plan.json", from: oldBuild, to: newBuild, process: process)
     try await callHelper(["keep-early", plan.path], timeout: .seconds(3600))
@@ -98,12 +103,12 @@ public struct UpdateGuard: Sendable {
     }
   }
 
-  public func claimReturnNotice(defaults: UserDefaults = .standard) -> Bool {
+  public func claimReturnNotice(defaults: UserDefaults = .standard) -> String? {
     guard let record = readRecord(), case let .cameBack(why) = record.state, why != "asked",
       defaults.integer(forKey: Self.announcedReturnKey) != record.newBuild
-    else { return false }
+    else { return nil }
     defaults.set(record.newBuild, forKey: Self.announcedReturnKey)
-    return true
+    return why
   }
 
   private func readRecord() -> Record? {
