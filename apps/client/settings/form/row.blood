@@ -88,7 +88,7 @@ fn State.draw_row<M: std.Clone + std.Storable>(
     }
 }
 /// A row with only a button.
-priv const SAVE_ROW_HEIGHT: f32 = 45.0
+priv const SAVE_ROW_HEIGHT: f32 = 44.0
 /// A form of SwiftUI is as tall as its control with 8 points over and under it.
 priv fn least_height<M>(r: client.settings.rows.Row<M>) -> f32 {
     if !r.shown_detail().is_empty() { return if r.has_small_detail { 57.0 } else { 0.0 } }

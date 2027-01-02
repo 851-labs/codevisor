@@ -334,7 +334,7 @@ fn AccountLayer.draw_sheet(
             if is_form { v.spacer("over", .Fill, .Fixed(2.0)) }
             let gap = if kind is .Server { .. } { 10.0 } else { kit.FORM_GAP }
             form.draw(page, ui.Size { w, h: 0.0 }, p, mut v, gap)
-            if is_form { v.spacer("under", .Fill, .Fixed(10.0)) }
+            if kind is .Editing { .. } { v.spacer("under", .Fill, .Fixed(10.0)) }
         }
     }
 }
