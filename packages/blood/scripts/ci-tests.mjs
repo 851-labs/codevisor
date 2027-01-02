@@ -12,7 +12,7 @@ const CLIENT_PARTS = 2
 const IS_LIVE_ONLY = process.env.CLIENT_TESTS === "live"
 const RED_TESTS = (process.env.RED_TESTS ?? "").split("\n").filter(Boolean)
 const TEST = /^ *(?:@.*\) *)?test "/gm
-const LIVE_TEST = /^ *@.*tag\("live"\).*\btest "/gm
+const LIVE_TEST = /^ *@.*tag\("live"\).*\btest "([^"]*)/gm
 const CHANGES_EVERYTHING = [
   /^workspace\.blood$/,
   /^package\.lock$/,
@@ -56,7 +56,7 @@ function chosenTests() {
   const affected = affectedPackages()
   if (!IS_LIVE_ONLY) return inParts(testsIn(files, TEST, affected), "test", PARTS)
   const live = inParts(testsIn(files, LIVE_TEST, affected), "test", PARTS)
-  const red = redPackages()
+  const red = redPackages(RED_TESTS.filter((test) => !isLive(test)))
   if (red.size === 0) return live
   const again = testsIn(files, TEST, red.has(undefined) ? undefined : red)
   return [...live, ...inParts(again, "client", CLIENT_PARTS)]
@@ -73,9 +73,13 @@ function inParts(tests, name, parts) {
   return tests.map(({ file }) => ({ file, part: isFew ? `${name}-few` : `${name}-${(crc32(togetherWith(file, tests)) % parts) + 1}` }))
 }
 
-function redPackages() {
+function isLive(failure) {
+  return files.some((file) => [...readFileSync(file, "utf8").matchAll(LIVE_TEST)].some(([, name]) => failure.includes(`.${name}: `)))
+}
+
+function redPackages(tests = RED_TESTS) {
   const names = [...packages.values()].map(({ name }) => name).toSorted((one, other) => other.length - one.length)
-  return new Set(RED_TESTS.map((test) => names.find((name) => test.startsWith(`${name}.`))))
+  return new Set(tests.map((test) => names.find((name) => test.startsWith(`${name}.`))))
 }
 
 function differsHere() {
