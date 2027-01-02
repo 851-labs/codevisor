@@ -41,7 +41,7 @@ export class ResumeSessions {
     kind: SessionKind,
     device: { deviceId: string; publicKey: string },
     resumeToken: string | undefined
-  ): Promise<{ connectionId: string; token: string; resumed: boolean }> {
+  ): Promise<{ connectionId: string; token: string; resumed: boolean; hadGrace?: boolean }> {
     if (resumeToken !== undefined) {
       const session = await this.tryResume(kind, resumeToken, Date.now())
       if (session !== undefined && session.device_id === device.deviceId) {
@@ -60,7 +60,12 @@ export class ResumeSessions {
           )
           .toArray()[0]
         if (claimed !== undefined)
-          return { connectionId: session.connection_id, token, resumed: true }
+          return {
+            connectionId: session.connection_id,
+            token,
+            resumed: true,
+            hadGrace: session.expires_at !== null
+          }
       }
     }
     const token = await this.register(connectionId, kind, device.deviceId, device.publicKey)
