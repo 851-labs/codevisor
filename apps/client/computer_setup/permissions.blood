@@ -12,6 +12,11 @@ fn permission_step(device: client.device.Device, permission: client.device.Permi
     }
 }
 
+/// Nothing is left to switch on once macOS has both, also when Screen Recording only works after a restart.
+fn asks_for_password(device: client.device.Device) -> bool {
+    !(permission_step(device, .Accessibility) is .Granted && permission_step(device, .ScreenRecording) is .Granted)
+}
+
 fn sheet_action(available: bool, m: kit.DialogMsg) -> Action {
     if !available && m is .Close(.Confirm) { return .Sheet(.Close(.Cancel)) }
     .Sheet(m.clone())
