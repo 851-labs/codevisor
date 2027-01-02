@@ -48,6 +48,34 @@ fn State.dock_in_front(s: State) -> Option<client.workspaces.WorkspaceId> {
     if s.side is .Bots && s.controls_workspace() && !s.launch.covered() { s.bots.front_dock() } else { .None }
 }
 
+/// Remembers for which machines the person has to press the button from now on.
+fn State.hear_desktop(mut s: State, m: Msg) {
+    let (machine, wish) = s.desktop_wish(m) ?? return
+    s.known.end_desktop(machine, wish is .Ended)
+}
+priv fn State.desktop_wish(s: State, m: Msg) -> Option<(client.workspaces.MachineId, client.desktop.Wish)> {
+    if m is .Page(id, .Content { msg: .Desktop(said), .. }) {
+        let wish = said.wish()?
+        if s.bots.dock_owner(id) is .Some(key) { return .Some((s.bots.dock_machine(key)?, wish)) }
+        return .Some((s.known.workspace(id)?.machine.clone(), wish))
+    }
+    if m is .Bots(.Talk(key, .Dock(.Content { msg: .Desktop(said), .. }))) {
+        let wish = said.wish()?
+        return .Some((s.bots.dock_machine(key)?, wish))
+    }
+    if m is .Viewer(id, .Input(said)) {
+        let wish = said.wish()?
+        return .Some((s.windows.viewers.find({ v => v.id == id })?.machine.clone(), wish))
+    }
+    if m is .Desktop(said) && s.desktop is .Some(.Viewing(part)) { return .Some((part.machine.clone(), said.wish()?)) }
+    if m is .Inspector(.Desktop(.Viewer(said))) {
+        let wish = said.wish()?
+        if s.side is .Bots { return .Some((s.bot_space()?.machine.clone(), wish)) }
+        return .Some((s.known.workspace(s.pages[s.page_index()?].id())?.machine.clone(), wish))
+    }
+    .None
+}
+
 pub fn State.reaches(s: State, id: client.workspaces.MachineId) -> bool {
     s.known.machine(id) is .Some(machine) && machine.reach is .Online(_)
 }

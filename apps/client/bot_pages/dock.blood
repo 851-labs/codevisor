@@ -206,6 +206,7 @@ pub fn Pages.deliver_docks(p: Pages, mut events: Vec<client.contents.PaneEvent>)
     out
 }
 
+pub fn State.machine(s: State) -> view client.workspaces.MachineId { s.machine }
 pub fn State.has_dock(s: State) -> bool { s.home() && s.deck is .Mounted(_, _) }
 pub fn State.split_open(s: State) -> bool {
     s.home() && s.deck is .Mounted(_, page) && page.has_split()

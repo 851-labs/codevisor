@@ -122,8 +122,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
                 s = .NewTab(move part)
                 return .None
             }
-            // What it can show is known here, so its button is there at once for the keyboard.
-            s = if content is .Desktop { display } { .Desktop(.Offered(part.options.desktop, display.clone())) }
+            // What it can show is known here, and who chose it wants to see it.
+            s = if content is .Desktop { display } {
+                .Desktop(client.desktop.Pane.chosen(part.options.desktop, display))
+            }
                 else { State.new(content) }
             .Some(.Becomes { title, content })
         }
@@ -275,11 +277,13 @@ pub fn State.ask(
         return .Some(.Picker(move m))
     }
     if shows && s is .Desktop(part) {
-        let desktop = options.desktop
-        if part is .Choose(_) { return .Some(.Desktop(.Offer(desktop))) }
-        if part is .Offered(old, _) && old != desktop { return .Some(.Desktop(.Offer(desktop))) }
+        let (desktop, start) = (options.desktop, options.desktop_start)
+        if part is .Choose(_) { return .Some(.Desktop(.Offer(desktop, start))) }
+        if part is .Offered(old, _, before) && (old != desktop || before != start) {
+            return .Some(.Desktop(.Offer(desktop, start)))
+        }
     }
-    if shows && s is .Desktop(.Requested(_)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
+    if shows && s is .Desktop(.Requested(_, _)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
     if s is .Chat(part) {
         if shows { part.shown() }
         if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }

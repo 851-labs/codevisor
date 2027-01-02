@@ -64,6 +64,12 @@ test "the desktop tab offers only the transport that the machine can serve" {
         d.click("Desktop")
         desktop_news(mut d)
         rest(mut d)
+        let views = d.page.state.desktops()
+        let batch = d.page.state.desktop_batch(views[0]) ?? return assert false
+        assert batch.transport is .Native(_) == (support is .Mac)
+        d.send_msg(views[0].route.message(.Stop))
+        desktop_news(mut d)
+        rest(mut d)
         assert d.shows("View Mac Display") == (support is .Mac)
         assert d.shows("Open Linux Desktop") == (support is .Vnc)
         assert !d.shows("Desktop Setup")
@@ -90,8 +96,6 @@ test "a desktop opens on its workspace machine in a tab or split, and closing th
         d.key(.Enter)
         rest(mut d)
         desktop_news(mut d)
-        assert d.shows("Open Linux Desktop") && d.page.state.desktops().is_empty()
-        d.click("Open Linux Desktop")
         provide { client.samples.Everything } {
             for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         }
@@ -120,7 +124,6 @@ test "leaving a desktop tab releases input and returning uses the existing strea
     d.key(.Enter)
     rest(mut d)
     desktop_news(mut d)
-    d.click("Open Linux Desktop")
     provide { client.samples.Everything } {
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
@@ -198,6 +201,9 @@ test "Desktop Setup reveals the Machine card and cancel leaves the desktop runni
     d.click("Desktop")
     rest(mut d)
     desktop_news(mut d)
+    // There is none yet on the machine.
+    d.send_msg(d.page.state.desktops()[0].route.message(.Connection(.Failed(.NothingToView(.None)))))
+    rest(mut d)
     d.click("Desktop Setup")
     rest(mut d)
     provide { client.samples.Everything } {

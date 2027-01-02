@@ -151,7 +151,10 @@ pub fn Desk.rest<R: std.Eq>(mut d: Desk<R>, now_ms: u64, mut out: Vec<Order>) ->
         out.push(.Send(.Control))
     }
     if d.seats.any({ s => !(s.showing is .Hidden) }) {
-        if d.presence is .Parked && d.connection is .Off { d.open(mut out) }
+        if d.presence is .Parked && d.connection is .Off {
+            for s in mut d.seats { s.news.push(.Tell(.Reopened)) }
+            d.open(mut out)
+        }
         d.presence = .Seen
         d.sound(mut out)
         return d.retry(now_ms, mut out)

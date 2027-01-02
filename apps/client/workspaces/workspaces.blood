@@ -46,10 +46,13 @@ pub fn Reach.label(r: Reach) -> str {
     Missing, Offline, Unsupported, ThisMac, LinuxSetup, Vnc, Mac
 }
 pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | .Vnc | .Mac }
+/// How a desktop begins to show. By hand for the rest of this run after somebody closed or refused the connection.
+@derive(Copy, Eq, Show) pub enum DesktopStart { BySight, ByHand }
 @derive(Copy, Eq, Show) pub enum TabMode { Workspace, Bot }
 @derive(Copy, Eq, Show) pub struct TabOptions {
     pub mode: TabMode = .Workspace, pub desktop: DesktopSupport = .Missing
     pub simulators: SimulatorSupport = .Unavailable
+    pub desktop_start: DesktopStart = .BySight
 }
 /// Who made a machine that goes away again. `owner` is the device that did, or the Cloud.
 @derive(Eq, Show) pub struct SandboxOrigin { pub provider: str, pub owner: str, pub power: Power = .Awake }
@@ -227,6 +230,8 @@ priv fn Attention.urgency(a: Attention) -> u8 {
     pub archived: Vec<Workspace> = []
     pub updates: Updates = .None
     pub sessions: Vec<BotSession> = [], pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = []
+    /// The machines whose desktop doesn't come back by itself in this run.
+    pub ended_desktops: Vec<MachineId> = []
 }
 pub fn Snapshot.workspace(s: Snapshot, id: WorkspaceId) -> Option<view Workspace> {
     for w in s.workspaces { if w.id == id { return .Some(w) } }
@@ -293,7 +298,15 @@ pub service Filing {
 pub fn Snapshot.tab_options(s: Snapshot, machine: MachineId, mode: TabMode) -> TabOptions {
     let host = s.machine(machine) ?? return TabOptions { mode }
     if !(host.reach is .Online(_)) { return TabOptions { mode, desktop: .Offline } }
-    TabOptions { mode, desktop: host.desktop, simulators: host.simulators }
+    TabOptions { mode, desktop: host.desktop, simulators: host.simulators, desktop_start: s.desktop_start(machine) }
+}
+priv fn Snapshot.desktop_start(s: Snapshot, machine: MachineId) -> DesktopStart {
+    if s.ended_desktops.contains(machine) { .ByHand } else { .BySight }
+}
+/// Somebody ended the connection to the desktop of a machine, here or over there, or opens it again.
+pub fn Snapshot.end_desktop(mut s: Snapshot, machine: MachineId, is_ended: bool) {
+    s.ended_desktops.retain { id => id != machine }
+    if is_ended { s.ended_desktops.push(machine.clone()) }
 }
 
 /// What kind of machine a server says it runs on. It says so with the name of an Apple symbol, from before there were
