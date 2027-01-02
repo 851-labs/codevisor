@@ -13,7 +13,6 @@ priv layer Mock: Pages, Recorder {
     }
     fn transfer(page: Page, from: u64, to: u64) -> bool { true }
     fn close(host: u64, page: Page) { calls.with { mut s => s.closed.push(page) } }
-    fn focus(page: Page) {}
     fn navigate(page: Page, action: Navigation) {}
     fn command(page: Page, command: Command) {}
     fn capture(page: Page) {}

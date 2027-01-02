@@ -26,6 +26,9 @@ extern cef_render_handler_t rendering;
 
 void point(Page *page, const GuestPointer *to);
 void press(Page *page, const GuestKey *key);
+void key_page(Page *page, bool has);
+void CEF_CALLBACK keyboard_left(cef_focus_handler_t *self, cef_browser_t *browser, int next);
+extern cef_frame_handler_t frames;
 void type_text(Page *page, const void *text, size_t size);
 void mark_text(Page *page, const void *bytes, size_t size);
 void CEF_CALLBACK composition_moved(cef_render_handler_t *self, cef_browser_t *browser, const cef_range_t *selected, size_t count, const cef_rect_t *places);

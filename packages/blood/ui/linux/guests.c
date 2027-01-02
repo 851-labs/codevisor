@@ -6,7 +6,6 @@
 #include <string.h>
 
 enum { NUMBERS = 13 }; // For each surface, as in ../window/surface_views.blood.
-#define KEY_LEADS_NS 300000000uLL // So long after a key that a guest gave back a text of the app can take the keyboard.
 #define UNSEEN_LONG_NS 1000000000uLL
 #define CLICK_REACH 4.0f
 #define HIGHEST_BAND 229u // Under the buttons of the window.
@@ -42,7 +41,6 @@ struct WindowGuests {
     struct { uint32_t button, count; float x, y; uint64_t ns; } click;
     enum { KEYS_OF_APP, KEYS_OF_GUEST, KEYS_WAIT_UNDER_COVER } keys;
     Guest *keyed;
-    uint64_t key_returned;
     // The last frame of the app, for another one in which only a guest changed.
     enum { FRAME_NONE, FRAME_KEPT } frame;
     Room rooms[KEPT_COUNT];
@@ -93,7 +91,7 @@ void guests_focus(Window *w) {
     Guest *g = w->guests ? w->guests->keyed : NULL;
     if (g) g->calls->has_keyboard(g->self, w->focus == WINDOW_FOCUSED);
 }
-// A menu of the app over the guest has the keyboard only as long as it is there. A text has it from now on.
+// A menu of the app over the guest has the keyboard only as long as it is there.
 static void keys_follow_cover(Window *w) {
     WindowGuests *all = w->guests;
     Guest *g = all->keyed;
@@ -103,11 +101,6 @@ static void keys_follow_cover(Window *w) {
     if (now == all->keys) return;
     all->keys = now;
     tell_caret(w, CARET_ANEW);
-}
-void guests_caret_opens(Window *w) {
-    const WindowGuests *all = w->guests;
-    if (!all || !all->keyed) return;
-    if (all->keys == KEYS_WAIT_UNDER_COVER || blood_ui_probe_clock() - all->key_returned < KEY_LEADS_NS) keys_to(w, NULL);
 }
 UiImeCursor window_caret(const Window *w) {
     const Guest *g = keyed(w);
@@ -233,8 +226,6 @@ bool guests_button(Window *w, uint32_t button, bool down) {
     WindowGuests *all = w->guests;
     if (!all) return false;
     Guest *g = all->holds ? all->holds : down ? guest_at(w, w->at_x, w->at_y) : NULL;
-    // A press anywhere else gives the keyboard back to the app.
-    if (!g && down && all->keys == KEYS_OF_GUEST) keys_to(w, NULL);
     if (!g) return false;
     if (down) {
         all->holds = g;
@@ -503,16 +494,15 @@ uint32_t guest_image(uint32_t slot, double *scale) {
     *scale = (double)pixels(w);
     return g->image;
 }
-void guest_takes_keyboard(uint32_t slot) {
+void guest_has_keyboard(uint32_t slot, bool has) {
     Guest *g = guest_in(slot);
     BORROW(w, g ? g->host : 0u);
-    if (w) keys_to(w, g);
+    if (w && (has || (w->guests && w->guests->keyed == g))) keys_to(w, has ? g : NULL);
 }
 void guest_returns_key(uint32_t slot, const GuestKey *k) {
     const Guest *g = guest_in(slot);
     BORROW(w, g ? g->host : 0u);
     if (!w || !w->guests) return;
-    w->guests->key_returned = blood_ui_probe_clock();
     const uint32_t held = k->held;
     const uint32_t mods = (held & HELD_SHIFT ? UI_MOD_SHIFT : 0u) | (held & HELD_CONTROL ? UI_MOD_CMD : 0u) | (held & HELD_ALT ? UI_MOD_OPT : 0u) | (held & HELD_LOGO ? UI_MOD_CTRL : 0u);
     keys_reach_app(w, (Key){ .sym = k->sym, .chord = k->plain, .text = k->text, .mods = mods, .code = k->code, .how = k->repeats ? KEY_REPEATS : KEY_PRESSED });

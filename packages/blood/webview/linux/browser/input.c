@@ -100,7 +100,7 @@ static uint32_t key_flags(const GuestKey *key) {
     const bool is_pad = key->sym >= XKB_KEY_KP_Space && key->sym <= XKB_KEY_KP_9;
     return flags_of(key->held) | side | (is_pad ? EVENTFLAG_IS_KEY_PAD : 0) | (key->repeats ? EVENTFLAG_IS_REPEAT : 0);
 }
-enum { MOST_CODES = 256 };
+enum { MOST_CODES = 256, TAB_CODE = 23 };
 static GuestKey pressed[MOST_CODES]; // By its code, for one that comes back.
 void press(Page *page, const GuestKey *key) {
     if (key->down) begin_clipboard();
@@ -132,6 +132,35 @@ void hand_over(Page *page, const cef_key_event_t *key, cef_event_handle_t event)
     (void)event;
     const int code = key->native_key_code;
     if (key->type == KEYEVENT_RAWKEYDOWN && code >= 0 && code < MOST_CODES) say(page->slot, SAY_KEY, &pressed[code], sizeof pressed[code], NULL, 0);
+}
+
+static uint32_t keyed; // The page that has the keyboard, or 0.
+static void set_focus(const Page *page, bool has) {
+    cef_browser_host_t *host = page->browser->get_host(page->browser);
+    host->set_focus(host, has);
+    RELEASE(host);
+}
+void key_page(Page *page, bool has) {
+    keyed = has ? page->slot : keyed == page->slot ? 0 : keyed;
+    set_focus(page, has);
+}
+// Another site is another process of Chromium, which doesn't know yet that the page has the keyboard.
+static void CEF_CALLBACK main_frame_changed(cef_frame_handler_t *self, cef_browser_t *browser, cef_frame_t *before, cef_frame_t *now) {
+    (void)self;
+    const Page *page = page_of(browser);
+    if (now && page && page->browser && page->slot == keyed) set_focus(page, true);
+    if (before) RELEASE(before);
+    if (now) RELEASE(now);
+    RELEASE(browser);
+}
+cef_frame_handler_t frames = {.base = BASE(cef_frame_handler_t), .on_main_frame_changed = main_frame_changed};
+// Tab went past the last thing in the page, or before the first. It goes on in the app.
+void CEF_CALLBACK keyboard_left(cef_focus_handler_t *self, cef_browser_t *browser, int next) {
+    (void)self;
+    const Page *page = page_of(browser);
+    const GuestKey key = {.down = 1, .code = TAB_CODE, .sym = XKB_KEY_Tab, .plain = XKB_KEY_Tab, .text = '\t', .held = next ? 0 : HELD_SHIFT};
+    if (page) say(page->slot, SAY_KEY, &key, sizeof key, NULL, 0);
+    RELEASE(browser);
 }
 
 // ---- Input methods

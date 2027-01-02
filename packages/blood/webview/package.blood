@@ -11,7 +11,7 @@ Package {
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["AppKit"]
         }
-        linux: Link { c_sources: ["absent.c"] }
+        linux: Link { c_sources: ["linux/page.c"], c_flags: ["-std=c23"] }
         windows: Link { c_sources: ["windows/page.c"], c_flags: ["-std=c23", "-D_CRT_SECURE_NO_WARNINGS"], libs: ["user32", "gdi32"] }
     }
 }

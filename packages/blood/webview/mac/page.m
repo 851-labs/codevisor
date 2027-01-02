@@ -77,6 +77,11 @@ uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *widt
     typeof(web_pixels) *pixels = entry("web_pixels");
     @autoreleasepool { return pixels(slot, out, capacity, width, height, scale); }
 }
+// The page is a view of its own, which the client can't draw.
+uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background) {
+    (void)slot; (void)width; (void)height; (void)scale; (void)background;
+    return 0;
+}
 void web_stop(void) {
     void (*stop)(void) = entry("web_stop");
     @autoreleasepool { stop(); }

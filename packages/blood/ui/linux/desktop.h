@@ -192,7 +192,6 @@ bool marks_confirmed(Marks *m, uint32_t pressed_ms, uint64_t now); // Asked once
 
 // Where somebody can write now: the caret of the app, or that of the guest with the keyboard.
 UiImeCursor window_caret(const Window *w);
-void guests_caret_opens(Window *w); // The app has one that it didn't have before.
 void guests_focus(Window *w);       // `w->focus` changed.
 bool guests_press(Window *w, Key key);
 void guests_release(Window *w, Key key);

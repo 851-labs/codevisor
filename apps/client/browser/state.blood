@@ -34,6 +34,9 @@ pub struct State {
     /// The field of the address and the one for finding, once they were drawn.
     priv anchor: ui.Id = ui.Id.none()
     priv find_field: ui.Id = ui.Id.none()
+    /// The page itself, which is a control too.
+    priv surface: ui.Id = ui.Id.none()
+    priv has_keyboard: bool = false
     priv downloads: Vec<Transfer> = []
     priv question: Option<Question> = .None
     priv links: Vec<webview.Link> = []
@@ -50,7 +53,7 @@ pub struct State {
 pub enum Msg {
     TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
-    FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
+    PageAt(ui.Id), Keyboard(bool), FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
     Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
 }
@@ -113,6 +116,7 @@ pub fn State.turn(
             return true
         }
         s.load = .Starting(page)
+        if s.has_keyboard { s.commands.push(.Keyboard(true)) }
         changed = true
     }
     if s.load.page().is_none() && (visible || !(s.driver is .Person)) {
@@ -158,7 +162,6 @@ pub fn State.turn(
     if move std.mem.take(mut s.next) is .Some(action) {
         if s.load is .Failed(_, _) | .Diagnosing(_, _, _) { s.load = .Starting(page) }
         webview.Pages.navigate(page, action)
-        if action is .Visit(_) { webview.Pages.focus(page) }
     }
     for command in move std.mem.take(mut s.commands) { webview.Pages.command(page, command) }
     for event in move webview.Pages.take(page, s.generation, s.address) {
@@ -218,6 +221,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         .Answer(id, text) => if s.question is .Some(q) && q.request.id == id {
             s.question = .Some(Question { answer: text.clone(), ..q.clone() })
         }
+        .PageAt(id) => s.surface = id
+        .Keyboard(has) => {
+            s.has_keyboard = has
+            if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
+        }
         .FindAt(id) => s.find_field = id
         .ShowFind => {
             s.query.start("", false)
@@ -233,7 +241,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             s.take_over()
             s.suggestions = .Hidden
             s.field = .Current
-            cmds.focus(ui.Id.none())
+            cmds.focus(s.surface)
             return .Some(.Visit(url.clone()))
         }
         .Edit(text) => {
@@ -242,7 +250,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             s.field = .Editing(text.clone())
             s.suggestions = .Requested
         }
-        .Cancel => { s.suggestions = .Hidden; s.field = .Current; cmds.focus(ui.Id.none()) }
+        .Cancel => { s.suggestions = .Hidden; s.field = .Current; cmds.focus(s.surface) }
         .Submit => {
             let address = s.suggested() ?? s.text().to_owned()
             s.suggestions = .Hidden
@@ -250,7 +258,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
                 .Err(reason) => s.field = .Invalid(s.text().to_owned(), reason.message())
                 .Ok(url) => {
                     s.field = .Current
-                    cmds.focus(ui.Id.none())
+                    cmds.focus(s.surface)
                     return .Some(.Visit(move url))
                 }
             }

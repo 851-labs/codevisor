@@ -61,8 +61,8 @@ void guest_redraws(uint32_t slot);
 // The image that stands for it in a frame, with UI_IMAGE_EXTERNAL, and how many pixels it has to a point of the app. Where
 // the app puts it the window shows what the guest shows at that time. 0 if there is no such guest.
 uint32_t guest_image(uint32_t slot, double *scale);
-// It gets the keyboard, as if somebody had clicked into it.
-void guest_takes_keyboard(uint32_t slot);
+// The app gives it the keyboard of its window, or takes it back. A click into it gives it the keyboard at once.
+void guest_has_keyboard(uint32_t slot, bool has);
 // A key that it has no use for.
 void guest_returns_key(uint32_t slot, const GuestKey *key);
 typedef enum {

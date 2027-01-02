@@ -349,6 +349,11 @@ uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *widt
     ReleaseSRWLockExclusive(&guard);
     return size;
 }
+// The page is a window of its own, which the client can't draw.
+uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background) {
+    (void)slot; (void)width; (void)height; (void)scale; (void)background;
+    return 0;
+}
 static bool has_live_page(void) {
     AcquireSRWLockShared(&guard);
     const Slot *s = slots;

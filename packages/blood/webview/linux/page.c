@@ -439,7 +439,7 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *text, size_t lengt
     Slot *s = find(slot);
     if (s && s->life == LOST) { act_on_lost(s, action, text, length); return; }
     if (action == ACTION_SHOW) guest_appears(slot);
-    else if (action == ACTION_FOCUS) guest_takes_keyboard(slot);
+    else if (action == ACTION_FOCUS || action == ACTION_LEAVE) guest_has_keyboard(slot, action == ACTION_FOCUS);
     else tell(slot, action, NULL, 0, text, length);
 }
 uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {

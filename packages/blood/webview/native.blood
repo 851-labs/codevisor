@@ -10,6 +10,7 @@ pub extern service Native {
     fn action(slot: u32, action: i32, url: [u8]) = "web_action"
     fn take(slot: u32, mut out: [u8]) -> u64 = "web_take"
     fn pixels(slot: u32, mut out: [u8], mut width: u32, mut height: u32, mut scale: f64) -> u64 = "web_pixels"
+    fn live(slot: u32, mut width: u32, mut height: u32, mut scale: f64, mut background: u32) -> u32 = "web_live"
     fn stop() = "web_stop"
 }
 
@@ -36,6 +37,10 @@ pub extern service Native {
     address: Option<str> = .None
     title: Option<str> = .None
     error: Option<i32> = .None
+}
+
+priv fn rgb(c: u32) -> ui.Color {
+    ui.Color.srgb((c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8(), 1.0)
 }
 
 priv fn history(back: i32, forward: i32) -> History {
@@ -75,6 +80,15 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         let w = 0u32
         let h = 0u32
         let scale = 1.0f64
+        let color = 0u32
+        // Where the window draws the page itself, its image always shows the page as it is.
+        let live = Native.live(page.slot, mut w, mut h, mut scale, mut color)
+        if live != 0 {
+            let image = ui.ImageId { raw: live | ui.IMAGE_EXTERNAL }
+            if image.raw != old.raw { Native.action(page.slot, 9, "") }
+            let size = ui.Size { w: w.to_f32() / scale.to_f32(), h: h.to_f32() / scale.to_f32() }
+            return .Some(Picture { image, size, background: rgb(color) })
+        }
         let n = Native.pixels(page.slot, mut bytes, mut w, mut h, mut scale)
         if n < 4 || n > 67108864 { return .None }
         bytes = Vec.filled(n, 0u8)
@@ -89,6 +103,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     }
     fn command(page: Page, command: Command) {
         match command {
+            .Keyboard(has) => Native.action(page.slot, if has { 6 } else { 35 }, "")
             .Mouse(params) => Native.action(page.slot, 30, params)
             .Insert(text) => Native.action(page.slot, 31, text)
             .Enable(domain) => Native.action(page.slot, 32, domain)
@@ -116,7 +131,6 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             }
         }
     }
-    fn focus(page: Page) { Native.action(page.slot, 6, "") }
     fn navigate(page: Page, action: Navigation) {
         match action {
             .Visit(url) => Native.action(page.slot, 0, url)

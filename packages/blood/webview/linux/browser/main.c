@@ -103,7 +103,7 @@ void obey_here(Page *page, int32_t kind, const uint8_t *bytes, size_t size) {
         break;
     case ASK_MARK: mark_text(page, bytes, size); break;
     case ASK_TYPE: type_text(page, bytes, size); break;
-    case ASK_KEYBOARD: host->set_focus(host, size && *bytes); break;
+    case ASK_KEYBOARD: key_page(page, size && *bytes); break;
     case ASK_CLIPBOARD: give_clipboard(bytes, size); break;
     case ASK_SEEN: see_page(page, size && *bytes); break;
     default: break;
@@ -236,6 +236,7 @@ static cef_display_handler_t *CEF_CALLBACK get_display(cef_client_t *self) { (vo
 static cef_render_handler_t *CEF_CALLBACK get_rendering(cef_client_t *self) { (void)self; return &rendering; }
 static cef_context_menu_handler_t *CEF_CALLBACK get_menus(cef_client_t *self) { (void)self; return &menus; }
 static cef_dialog_handler_t *CEF_CALLBACK get_choosers(cef_client_t *self) { (void)self; return &choosers; }
+static cef_frame_handler_t *CEF_CALLBACK get_frames(cef_client_t *self) { (void)self; return &frames; }
 static cef_app_t app = {.base = BASE(cef_app_t)};
 
 static const char *switch_of(int count, char **words, const char *name) {
@@ -254,6 +255,8 @@ static int run(const cef_main_args_t *args) {
     const int in_use = make_profile();
     if (in_use < 0) return 1;
     display.on_cursor_change = cursor_changed;
+    focus.on_take_focus = keyboard_left;
+    client.get_frame_handler = get_frames;
     client.get_display_handler = get_display;
     client.get_render_handler = get_rendering;
     client.get_context_menu_handler = get_menus;

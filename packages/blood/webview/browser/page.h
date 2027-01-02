@@ -160,6 +160,7 @@ extern cef_download_handler_t downloads;
 // The client of every page. A system adds what only it has.
 extern cef_client_t client;
 extern cef_display_handler_t display;
+extern cef_focus_handler_t focus;
 // Base of every handler that lives as long as the program.
 void CEF_CALLBACK stay(cef_base_ref_counted_t *self);
 int CEF_CALLBACK keep(cef_base_ref_counted_t *self);

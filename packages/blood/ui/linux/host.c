@@ -593,7 +593,6 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const ImeCursor *cursor, uint64_
     const bool moved = memcmp(&w->caret, cursor, sizeof *cursor) != 0, opens = !w->caret.active;
     w->caret = *cursor;
     pthread_mutex_unlock(&w->mu);
-    if (opens && cursor->active) guests_caret_opens(w);
     if (moved && w->desktop) w->desktop->caret(w, taken || opens ? CARET_ANEW : CARET_MOVED);
     return 1;
 }

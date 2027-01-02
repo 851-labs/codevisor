@@ -23,7 +23,6 @@ priv layer Chromium(kind: Kind): webview.Pages {
     fn picture(_host: u64, _page: webview.Page, _old: ui.ImageId) -> Option<webview.Picture> { .None }
     fn icon(_host: u64, _icon: webview.Icon, _old: ui.ImageId) -> ui.ImageId { ui.ImageId.none() }
     fn release(_host: u64, _image: ui.ImageId) {}
-    fn focus(_page: webview.Page) {}
     fn transfer(_page: webview.Page, _from: u64, _to: u64) -> bool { true }
     fn close(_host: u64, _page: webview.Page) {}
     fn take(page: webview.Page, generation: u64, address: str) -> Vec<webview.Event> {
