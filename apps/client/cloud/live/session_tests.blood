@@ -48,7 +48,26 @@ test "what is left of this computer from an earlier sign-in is not shown, and ot
     ] }
     // Another computer of the same name stays, also while it is off or too old to say which server it has.
     assert shown(a, .Some("now")) == [here().text, "cloud:namesake", "cloud:unnamed"]
-    assert shown(a, .None).len() == 5
+    assert shown(a, .None).len() == 4
+}
+
+/// Offline since a day, or online without one.
+priv fn of(device: str, server: Option<str>, seen: Option<str>) -> client.cloud.Machine {
+    let reach = client.workspaces.Reach.Connecting
+    if seen is .Some(_) { reach = .Offline { reason: "", last_seen: seen.clone() } }
+    client.cloud.Machine { device: device.clone(), server: server.clone(), name: "Desk", reach: move reach }
+}
+priv fn at(machines: Vec<client.cloud.Machine>) -> Vec<str> {
+    shown(client.cloud.Account { session: .Checking, machines: machines.clone() }, .Some("me"))
+}
+test "an old entry of another computer is not shown beside its new one" {
+    let one: Option<str> = .Some("server-1")
+    assert at([of("old", one, .Some("2026-01-01")), of("new", one, .None)]) == [here().text, "cloud:new"]
+    assert at([of("new", one, .Some("2026-01-02")), of("old", one, .Some("2026-01-01"))]) == [here().text, "cloud:new"]
+    // Nobody can say which of these is the old one.
+    assert at([of("a", one, .Some("2026-01-01")), of("b", one, .Some("2026-01-01"))]).len() == 3
+    assert at([of("a", .None, .Some("2026-01-01")), of("b", .None, .None)]).len() == 3
+    assert at([of("a", one, .None), of("b", one, .None)]).len() == 3
 }
 
 priv const ROW: str = r#"{"deviceId":"one","name":"Box","publicKey":"first","online":true,"lastSeenAt":"","ephemeral":{"provider":"trial","ownerDeviceId":"two"}}"#
