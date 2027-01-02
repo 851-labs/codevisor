@@ -283,7 +283,8 @@ static uint64_t bar_host(UiMenuPick *pick) {
 // would close what is open in our window behind it.
 static bool closes_other_window(NSEvent *e) {
     NSWindow *key = NSApp.keyWindow;
-    if (e.type != NSEventTypeKeyDown || !event_is_close_key(e) || !key || !(key.styleMask & NSWindowStyleMaskClosable)) return false;
+    if (e.type != NSEventTypeKeyDown || !(e.modifierFlags & NSEventModifierFlagCommand) || !event_is_close_key(e)) return false;
+    if (!(key.styleMask & NSWindowStyleMaskClosable)) return false;
     uint64_t host = 0uLL;
     MacShell *s __attribute__((cleanup(shell_borrow_cleanup))) = borrow_shell_for_nswindow(key.sheetParent ?: key, &host);
     if (s) return false;
