@@ -24,6 +24,7 @@ The packaged app on virtual Macs with macOS 26.6, a server of its own with scrat
 - [x] **Files of another machine.** Five at once go through the clipboard into the Finder, each byte the same. The viewer shares one at the pointer, and opens it in Quick Look.
 - [x] **A pane in a window of its own** comes back where it was after the app was quit and opened again.
 - [x] **Japanese in a terminal.** The candidates stand under the caret, and the chosen word arrives alone.
+- [x] **A simulator in a split**, on a Mac with an iOS runtime: started in the pane, beside a chat and beside a bot, left and seen again, and after a restart of the app. It is the same phone each time.
 
 ## Found and repaired
 
@@ -45,4 +46,4 @@ The packaged app on virtual Macs with macOS 26.6, a server of its own with scrat
 
 ## Not on a virtual Mac
 
-Two displays and 120 Hz, real sleep, a real trackpad, real sound devices with their echo, and a simulator in a split, for which no runtime was installed.
+Two displays and 120 Hz, real sleep, a real trackpad and real sound devices with their echo.
