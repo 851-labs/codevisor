@@ -91,6 +91,9 @@ Read the notes. Every non-merge commit since the previous Stable tag must
 appear exactly once. Fix the generator or commit subjects before releasing if
 coverage is incomplete; never substitute GitHub's automatic notes.
 
+When `scripts/release/notes/VERSION.md` exists on main, the GitHub page shows
+that summary and links to the complete notes, which start with it too.
+
 ## Promote
 
 Confirm the numeric version and ensure its immutable tag is unused:
@@ -119,7 +122,8 @@ Verify all of the following before reporting success:
 - The Stable macOS ZIP (`Codevisor-macOS-arm64.zip`, the only architecture
   built) has the same SHA-256 as the Alpha ZIP it was promoted from.
 - The GitHub release body lists the changes of the generated changelog with
-  their pull requests and is non-empty. GitHub allows 125,000 characters; longer
+  their pull requests, or the summary of `scripts/release/notes/VERSION.md` with a
+  link to the complete notes, and is non-empty. GitHub allows 125,000 characters; longer
   notes end with a link to the complete ones on the update server.
 - The arm64 Sparkle appcast contains the promoted build without an Alpha
   channel, and its enclosure has a valid Ed25519 signature.
