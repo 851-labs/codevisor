@@ -16,7 +16,7 @@ fn upstream_skills(app: server.app.App, servers: Vec<server.values.Value>) -> Ve
             let name = "${plugin_slug(entry.said("name"))}:${skill.said("name")}"
             if entries.any({ known => known.name == name }) { continue }
             let description = skill.owned("description")
-            entries.push(SkillEntry { name, summary: if description is .Some(said) { said.clone() } else { skill.said("name") }, is_builtin: false, composer: description, source: .Plugin { id: entry.said("id"), plugin: entry.said("name"), skill: skill.said("name") } })
+            entries.push(SkillEntry { name, summary: if description is .Some(said) { said.clone() } else { skill.said("name") }, composer: description, source: .Plugin { id: entry.said("id"), plugin: entry.said("name"), skill: skill.said("name") } })
         }
     }
     entries

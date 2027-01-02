@@ -1,6 +1,6 @@
 namespace server.checkouts
 
-pub struct WorkingChange { pub path: str, pub status: str, pub counts: LineCounts, pub modified_at: Option<str> }
+pub struct WorkingChange { pub path: str, pub status: FileStatus, pub counts: LineCounts, pub modified_at: Option<str> }
 
 pub struct WorkingChanges { pub real_folder: str, pub files: Vec<WorkingChange>, pub is_cut_short: bool }
 
@@ -14,7 +14,7 @@ pub fn working_changes(git: server.git.Git, at: server.git.Place) -> WorkingChan
     let counts = counts_by_path(listed[0])
     let files = tracked_changes(listed[1], counts)
     for path in records_in(listed[2]) {
-        if !counts.contains(path) { files.push(WorkingChange { path: path.clone(), status: "added", counts: LineCounts { added: 0, removed: 0 }, modified_at: .None }) }
+        if !counts.contains(path) { files.push(WorkingChange { path: path.clone(), status: .Added, counts: LineCounts { added: 0, removed: 0 }, modified_at: .None }) }
     }
 
     let is_cut_short = files.len() > MOST_CHANGES
@@ -40,7 +40,7 @@ priv fn counts_by_path(output: str) -> Map<str, LineCounts> {
 }
 
 priv fn tracked_changes(output: str, counts: Map<str, LineCounts>) -> Vec<WorkingChange> {
-    let statuses = Map.new<str, str>()
+    let statuses = Map.new<str, FileStatus>()
     let fields = records_in(output)
     for at in 0..fields.len() / 2 { statuses.insert(fields[at * 2 + 1].clone(), status_named(fields[at * 2])) }
 
@@ -48,7 +48,7 @@ priv fn tracked_changes(output: str, counts: Map<str, LineCounts>) -> Vec<Workin
     for path in statuses.keys() {
         changes.push(WorkingChange {
             path: path.clone(),
-            status: statuses.get_cloned(path) ?? "modified",
+            status: statuses.get_cloned(path) ?? .Modified,
             counts: counts.get_cloned(path) ?? LineCounts { added: 0, removed: 0 },
             modified_at: .None,
         })
@@ -56,15 +56,15 @@ priv fn tracked_changes(output: str, counts: Map<str, LineCounts>) -> Vec<Workin
     changes
 }
 
-priv fn status_named(code: str) -> str {
-    if code.starts_with("A") { return "added" }
-    if code.starts_with("D") { "deleted" } else { "modified" }
+priv fn status_named(code: str) -> FileStatus {
+    if code.starts_with("A") { return .Added }
+    if code.starts_with("D") { .Deleted } else { .Modified }
 }
 
 priv fn WorkingChange.inspected(change: WorkingChange, folder: str, is_counted: bool) -> WorkingChange needs { std.sys.Fs } {
     let path = server.files.join(folder, change.path)
     let whole = change.clone()
-    if !is_counted && change.status == "added" { whole.counts.added = lines_in(path) }
+    if !is_counted && change.status == .Added { whole.counts.added = lines_in(path) }
     let modified: Option<server.files.PathInfo> = try server.files.path_info(path)
     if modified is .Some(info) { whole.modified_at = .Some(server.text.moment_text(info.modified_ms)) }
     whole

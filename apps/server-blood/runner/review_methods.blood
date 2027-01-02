@@ -71,7 +71,7 @@ priv fn answer_changes(id: u64, changes: server.checkouts.WorkingChanges) -> ser
             e.text("path")
             e.text(file.path)
             e.text("status")
-            e.text(file.status)
+            e.text(file.status.word())
             write_counts(mut e, file.counts)
         }
         e.text("truncated")
@@ -116,23 +116,23 @@ priv const REVIEW_FIELDS: u64 = 5
 priv const COMPARED_FIELDS: u64 = 5
 
 priv fn write_compared(mut e: cbor.Encoder, file: server.checkouts.ComparedFile) {
-    let optional = (if file.old_path is .Some(_) { 1 } else { 0 }) + (if file.omitted is .Some(_) { 1 } else { 0 })
-    e.map(COMPARED_FIELDS + optional)
+    let omitted: Option<str> = match file.texts { .TooLarge => .Some("tooLarge"), .Binary => .Some("binary"), .Shown { .. } => .None }
+    e.map(COMPARED_FIELDS + (if file.status is .Renamed { .. } { 1 } else { 0 }) + (if omitted is .Some(_) { 1 } else { 0 }))
     e.text("path")
     e.text(file.path)
-    if file.old_path is .Some(old_path) {
+    if file.status is .Renamed { from } {
         e.text("oldPath")
-        e.text(old_path)
+        e.text(from)
     }
     e.text("status")
-    e.text(file.status)
+    e.text(file.status.word())
     e.text("fingerprint")
     e.text(file.fingerprint)
     e.text("oldText")
-    write_text_or_null(mut e, file.old_text)
+    write_text_or_null(mut e, if file.texts is .Shown { old, .. } { old.clone() } else { .None })
     e.text("newText")
-    write_text_or_null(mut e, file.new_text)
-    if file.omitted is .Some(reason) {
+    write_text_or_null(mut e, if file.texts is .Shown { new, .. } { new.clone() } else { .None })
+    if omitted is .Some(reason) {
         e.text("omitted")
         e.text(reason)
     }
