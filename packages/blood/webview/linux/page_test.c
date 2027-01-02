@@ -609,7 +609,8 @@ static void drive_a_page(void) {
     // Its machine may be another one, so it gets what the page downloads.
     in_session(1, ACTION_SPEAK, session, "\"id\":1000000009,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":\"Object.assign(document.createElement('a'), {download: 'said.txt', href: 'data:text/plain,hello'}).click()\"}");
     part_of(answers(1, "Browser.downloadWillBegin"), "\"guid\":\"", guid);
-    assert(strstr(spoken, "\"suggestedFilename\":\"said.txt\""));
+    // With a number when the folder has one from a run before.
+    assert(strstr(spoken, "\"suggestedFilename\":\"said.txt\"") || strstr(spoken, "\"suggestedFilename\":\"said ("));
     snprintf(file, sizeof file, "\"guid\":\"%s\",\"data\":\"aGVsbG8=\"", guid);
     answers(1, file);
     answers(1, "\"state\":\"completed\"");
