@@ -890,7 +890,14 @@ static bool copy_carried(NSPasteboard *board, UiCarried *what) {
 @implementation UiDragSource
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     (void)session;
-    if (self.files) return NSDragOperationCopy | NSDragOperationLink | (self.movable ? NSDragOperationGeneric | NSDragOperationMove | NSDragOperationDelete : 0);
+    if (self.files) {
+        if (self.movable) {
+            return NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric | NSDragOperationMove | NSDragOperationDelete;
+        }
+        // Between a copy and a link the Finder takes the link, and an alias is nothing without its original.
+        bool stays = context == NSDraggingContextWithinApplication;
+        return stays ? NSDragOperationCopy | NSDragOperationLink : NSDragOperationCopy;
+    }
     // Text moves within its editor.
     bool moves = self.carried.words && context == NSDraggingContextWithinApplication;
     return moves ? NSDragOperationCopy | NSDragOperationMove : NSDragOperationCopy;
