@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { confirmAllUnseen } from "../../src/sandboxes/retry-deletion.ts"
 import { fakeSandboxWorld, readySandbox, type FakeSandboxWorld } from "./sandbox-test-support.ts"
 
 const first = { id: "org/first", name: "First (Acme)" }
@@ -22,6 +23,19 @@ const round = async (world: FakeSandboxWorld) => {
   await world.settled()
 }
 
+const unseenCopy = (world: FakeSandboxWorld, id: string, accountId: string | undefined) =>
+  world.deps.records.put({
+    id,
+    provider: "daytona",
+    name: id,
+    projectId: "project",
+    state: "ready",
+    createdAt: "2026-12-07T12:00:00.000Z",
+    createdOn: "codevisor-cloud",
+    providerMachineId: `machine-${id}`,
+    accountId
+  })
+
 describe("the provider's project that a key is for", () => {
   it("refuses a key of another project while sandboxes of the old one stand, and names it", async () => {
     const world = await fakeSandboxWorld()
@@ -40,6 +54,23 @@ describe("the provider's project that a key is for", () => {
     keyOf(world, second)
     const saved = await replaceKey(world, id)
     expect(saved).not.toHaveProperty("project")
+  })
+
+  it("asks once for all sandboxes of a provider that is deleted", async () => {
+    const world = await fakeSandboxWorld()
+    Object.assign(world.deps.catalog, { projectOf: async () => second })
+    await readySandbox(world)
+    const { accountId } = (await world.deps.records.list())[0] ?? {}
+    for (const id of ["one", "two"]) {
+      await unseenCopy(world, id, accountId)
+    }
+    const unseen = async () =>
+      (await world.deps.records.list()).filter(({ id }) => id === "one" || id === "two")
+
+    await expect(confirmAllUnseen(world.deps, await unseen())).rejects.toThrow(
+      /machine-one[^]*machine-two/
+    )
+    await confirmAllUnseen(world.deps, await unseen())
   })
 
   it("learns the project of a sandbox from before, and then believes that it is gone", async () => {
@@ -86,7 +117,7 @@ describe("the provider's project that a key is for", () => {
     expect(deletion?.state).toBe("refused")
   })
 
-  it("lets somebody remove what nobody can find, unless it is known to be elsewhere", async () => {
+  it("asks before it removes what nobody can find, and refuses when it is known to be elsewhere", async () => {
     const world = await fakeSandboxWorld()
     const { id } = await readySandbox(world)
     keyOf(world, second)
@@ -96,12 +127,16 @@ describe("the provider's project that a key is for", () => {
       power: "paused",
       madeIn: first.id
     })
-    await world.manager.destroy(id)
-    await world.settled()
-    expect((await world.deps.records.existing(id)).state).toBe("ready")
+    await expect(world.manager.destroy(id)).rejects.toThrow("save a key from there")
+    await expect(world.manager.destroy(id)).rejects.toThrow("save a key from there")
 
     const { madeIn: _unknown, ...lost } = await world.deps.records.existing(id)
     await world.deps.records.put(lost)
+    const question = { code: "sandboxOutOfSight", message: expect.stringContaining("fake-1") }
+    await expect(world.manager.destroy(id)).rejects.toMatchObject(question)
+    await world.deps.services.runtime.clock.sleep(2 * 60 * 60 * 1000)
+    await expect(world.manager.destroy(id)).rejects.toMatchObject(question)
+    expect((await world.deps.records.existing(id)).state).toBe("ready")
     await world.manager.destroy(id)
     await world.settled()
     expect((await world.deps.records.existing(id)).state).toBe("archived")

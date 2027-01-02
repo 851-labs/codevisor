@@ -8,6 +8,7 @@ import { mintSandboxInvite, redeemedSandboxDevices } from "./invites.js"
 import type { CloudBootstrap, ManagerDeps } from "./manager-deps.js"
 import { sandboxManager, type SandboxManager } from "./manager.js"
 import { isStanding, sandboxRecords } from "./records.js"
+import { confirmAllUnseen } from "./retry-deletion.js"
 import type { SandboxServices } from "./services.js"
 
 export interface ManagerContext {
@@ -36,10 +37,11 @@ export const managerContext = (
         ).length,
       accountReplaced: async (accountId) => manager?.retryDeletions(accountId),
       retireSandboxes: async (accountId) => {
-        for (const sandbox of await records.list()) {
-          if (sandbox.accountId === accountId && isStanding(sandbox))
-            await manager?.destroy(sandbox.id)
-        }
+        const standing = (await records.list()).filter(
+          (sandbox) => sandbox.accountId === accountId && isStanding(sandbox)
+        )
+        await confirmAllUnseen(deps, standing)
+        for (const { id } of standing) await manager?.destroy(id)
       }
     }),
     environment: machineEnvironment(services.store, userId),

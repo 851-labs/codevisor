@@ -313,6 +313,7 @@ export const finishDestroy = async (
     undeletedFor: _undeleted,
     deletion: _deletion,
     madeIn: _madeIn,
+    unseenDeleteAskedAt: _asked,
     replacingDevice,
     restoreFrom: _origin,
     ...rest
