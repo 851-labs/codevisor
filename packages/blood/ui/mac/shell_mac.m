@@ -1093,13 +1093,19 @@ static int a11y_events(MacShell *s, uint32_t action, uint64_t node_id, HostEvent
     return step ? 2 : 1;
 }
 
+static void yield_to_caller(void);
+
 static void on_a11y_action(void *ctx, uint32_t action, uint64_t node_id) {
     MacShell *s = (MacShell *)ctx;
     if (!s || node_id == 0uLL) return;
     HostEvent evs[2];
     int n = a11y_events(s, action, node_id, evs);
     for (int i = 0; i < n; i++) inbox_push(s, evs[i]);
-    if (!s->headless) post_wakeup_event();
+    if (s->headless) return;
+    post_wakeup_event();
+    // VoiceOver draws its frame where the element is once this returns. By then the list has to have gone along, so the
+    // app has its turn first: for the event, and for what it draws after that.
+    if (action == UI_A11Y_ACT_VOICE) for (int turn = 0; turn < 2; turn++) yield_to_caller();
 }
 
 // Encodes an NSString into valid RFC-3629 UTF-8 inside out[0..cap], preserving embedded NULs,
@@ -3832,6 +3838,7 @@ static uint64_t blood_ui_poll_impl(
             }
             e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];
         }
+        ui_mac_a11y_answer();
         [NSApp updateWindows];
     } });
     pump_ms = pending_wait_ms(0uLL);

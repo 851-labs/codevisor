@@ -14,6 +14,11 @@ static NSAccessibilityActionName const SCROLL_TO_VISIBLE = @"AXScrollToVisible";
 static NSAccessibilityActionName const PAGE_UP = @"AXScrollUpByPage";
 static NSAccessibilityActionName const PAGE_DOWN = @"AXScrollDownByPage";
 
+// A screen reader asks dozens of things for each step of its cursor, one after the other. They only get an answer while
+// the app waits for events, which it hardly does while something moves. So it waits a little longer for who asks.
+static uint64_t asked_at_ns;
+static inline void somebody_asked(void) { asked_at_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
 @interface UiA11yElement (Table)
 - (UiA11yPart *)part:(UiA11yPartKind)kind;
 - (BOOL)isTable;

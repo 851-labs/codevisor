@@ -3,6 +3,8 @@
 namespace transcript
 
 @derive(Copy, Eq) priv enum Landmark { Message, Heading, Link }
+/// The rows to jump to, and how many rows there were when somebody looked for them.
+struct Landmarks { rows: Vec<RowId> = [], of: u64 = 0 }
 
 priv fn Row.has_landmark(row: Row, kind: Landmark, assets: kit.markdown.Assets) -> bool {
     if kind is .Message { return row.shape is .Prompt | .Reply }
@@ -28,24 +30,26 @@ priv fn kit.markdown.Doc.has_landmark(d: kit.markdown.Doc, kind: Landmark) -> bo
         .Heading => d.blocks.any({ b => b.heading > 0 }), .Link => !d.links.is_empty(), .Message => false
     }
 }
-/// The next row with each of them before row `from` and after row `to`, in their order.
-fn State.find_landmarks(s: State, from: u64, to: u64) -> Vec<RowId> {
+/// The next row with each of them before row `from` and after row `to`, and the first and the last of all, in their order.
+fn State.find_landmarks(mut s: State, from: u64, to: u64) {
     let found: Vec<u64> = []
     for kind in [Landmark.Message, .Heading, .Link] {
         let i = from
         while i > 0 { i -= 1; if s.rows[i].has_landmark(kind, s.assets) { found.push(i); break } }
         for k in to + 1..s.rows.len() { if s.rows[k].has_landmark(kind, s.assets) { found.push(k); break } }
     }
+    if s.rows.find_index({ r => !(r.shape is .History(_)) }) is .Some(first) && first < from { found.push(first) }
+    if to + 1 < s.rows.len() { found.push(s.rows.len() - 1) }
     found.sort()
     found.dedup()
-    [s.rows[i].id for i in found]
+    s.landmarks = Landmarks { rows: [s.rows[i].id for i in found], of: s.rows.len() }
 }
 
 /// Lays them out right over and right under the rows in reach, which is well out of sight.
 fn FrameLayout.add_landmarks<Msg>(mut plan: FrameLayout, mut v: ui.View<Msg>, s: State) {
     let last: view RowLayout = plan.rows[plan.rows.len() - 1]
     let (first_row, last_row, top, down) = (plan.rows[0].row, last.row, plan.rows[0].y, last.y + last.h)
-    for id in s.landmarks {
+    for id in s.landmarks.rows {
         let .Some(row) = s.row_index(id) else { continue }
         if row >= first_row && row <= last_row { continue }
         let shown = layout_row(mut v, s, plan.page_size, row)

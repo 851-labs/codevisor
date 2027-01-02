@@ -219,6 +219,7 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 }
 
 - (NSAccessibilityRole)accessibilityRole {
+    somebody_asked();
     if (self.isTable) return NSAccessibilityTableRole;
     if (self.isTextList) return NSAccessibilityGroupRole;
     if (self.isPopUpButton) return NSAccessibilityPopUpButtonRole;
@@ -925,6 +926,16 @@ bool ui_mac_a11y_update(
         }
     }
     return true;
+}
+
+void ui_mac_a11y_answer(void) {
+    enum { RECENT_NS = 500000000, MOST_NS = 8000000 };
+    const uint64_t from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (asked_at_ns == 0uLL || from > asked_at_ns + RECENT_NS) return;
+    // The next question comes right after an answer. When none comes, nobody waits for one.
+    while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < from + MOST_NS) {
+        if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, true) != kCFRunLoopRunHandledSource) return;
+    }
 }
 
 bool ui_mac_a11y_announce(UiMacA11y *a, const uint8_t *text, uint64_t text_len, bool polite) {

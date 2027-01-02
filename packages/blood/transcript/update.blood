@@ -23,7 +23,9 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .RemovalDone(rest) => s.drop_finished_removals(rest, now)
         .HoldSelection(at) => if s.anchor is .End && s.holds_end() { s.anchor = at }
         .ReaderMoved(to) => s.follow_reader(to)
-        .HoldReader(at) => if s.anchor is .End && s.reader is .Some(_) {
+        .RowsToJumpTo { first, last } => if last < s.rows.len() { s.find_landmarks(first, last) }
+        .ReaderLeft => if s.end_hold is .Reading { s.end_hold = .Free }
+        .HoldReader(at) => if s.anchor is .End {
             s.anchor = at
             s.end_hold = .Reading
         }

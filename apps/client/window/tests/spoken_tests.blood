@@ -96,7 +96,10 @@ test "a chat, an answer, a line of a file, a result and a sheet have words on ev
         rest(mut d)
         let heard = mac.hear("${d.scene.access_script()}listen\n")?
         let jumps = [t.clone() for t in heard if t.starts_with("jump by")]
-        for w in ["jump by headings: One", "jump by headings: Two", "jump by links: the plan", "jump by Messages: "] {
+        for w in [
+            "jump by headings: One", "jump by headings: Two", "jump by links: the plan"
+            "jump by Messages: You: Does search find", "jump by Messages: Answer: One"
+        ] {
             if jumps.any({ t => t.starts_with(w) }) { continue }
             std.test.fail_msg("Nobody gets to \"$w\" in:\n${std.text.join(heard, "\n")}")
         }

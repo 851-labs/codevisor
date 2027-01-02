@@ -15,6 +15,9 @@ pub struct Touch {
     strayed: f32 = 0.0
     /// The cursor of a screen reader has been in the window.
     has_reader: bool = false
+    /// The list that it is in now, or that it is on before it goes in.
+    reader_list: ui.Id = ui.Id.none()
+    reader_is_inside: bool = false
 }
 
 /// How long a control looks pressed after a key pressed it.
@@ -25,7 +28,7 @@ fn Ephemera.touch(e: Ephemera) -> Touch {
     let (slide, strayed): (f32, f32) = if e.drag is .Some(d) { (e.pointer_x - d.start_x, d.strayed) } else { (0.0, 0.0) }
     Touch {
         press: e.press, since: e.press_since, focus: e.focus, moved_by: e.moved_by, tap: e.tap, slide, strayed
-        has_reader: !e.voice.is_none()
+        has_reader: !e.voice.is_none(), reader_list: e.voice_list, reader_is_inside: e.voice != e.voice_list
     }
 }
 
@@ -115,6 +118,15 @@ pub fn View.is_held_for<Msg>(mut v: ui.View<Msg>, id: ui.Id, ns: u64) -> bool {
 /// Whether somebody goes through the window with a screen reader. What isn't an element yet doesn't exist for it, so a
 /// list that draws only what is in sight has to have the next elements before and after that too.
 pub fn View.has_reader<Msg>(mut v: ui.View<Msg>) -> bool { reads(mut v).has_reader }
+/// Whether the cursor of a screen reader is on something in the list `id`, which then needs more than what is in sight.
+/// Who only comes to the list begins with what shows.
+pub fn View.reader_in<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool {
+    v.reader_at(id) && reads(mut v).reader_is_inside
+}
+/// The same, and also while the cursor is on the list itself. What shows has to stay then, as it goes in any moment.
+pub fn View.reader_at<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool {
+    !id.is_none() && reads(mut v).reader_list == id
+}
 
 /// Whether `id` has the focus, from a click or from the keyboard.
 pub fn View.is_focused<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool { reads(mut v).focus == id && !id.is_none() }

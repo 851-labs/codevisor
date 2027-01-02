@@ -907,11 +907,11 @@ priv fn begin_host_dispatch<Msg: std.Clone>(
     if ev.kind == EV_A11Y_ACTION && ev.mods == A11Y_ACT_VOICE {
         let id = a11y_event_id(ev)
         if tell_reader(mut w, id) is .Some((drv, pump)) {
-            let _ = w.eph.voice_to(id)
+            let _ = reader_goes(mut w, id)
             return (true, move drv, move pump)
         }
         if reader_wheel(w, id) is .Some(wheel) {
-            let _ = w.eph.voice_to(id)
+            let _ = reader_goes(mut w, id)
             let (drv, pump) = InputDriver.begin_input_with_meta(mut w, wheel, 0u64, InputMeta { time_ns: w.now_ns })
             return (true, move drv, move pump)
         }

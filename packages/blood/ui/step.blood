@@ -4839,7 +4839,7 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
         }
         ui.Input.Select { lo, hi } => (paint_if(ui.engine.select_units(mut w, lo, hi)), .Done)
         ui.Input.Voice { id } => {
-            let kept = w.eph.voice_to(id)
+            let kept = ui.engine.reader_goes(mut w, id)
             let moved = ui.engine.scroll_to(mut w, id, .Reveal, false)
             (paint_if(kept || moved), .Done)
         }

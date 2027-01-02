@@ -7,6 +7,8 @@ struct FrameLayout {
     /// How far beyond the window the rows go for a screen reader. Its cursor steps to what comes next, and the window
     /// follows. 0 without one.
     reach: f32 = 0.0
+    /// The cursor of a screen reader is on the messages, or in them.
+    has_reader: bool = false
     /// Rows out of reach that it can jump to. They lie over and under the others.
     landmarks: Vec<RowLayout> = []
     /// What motion and the rubber band add to every row's place, already in `y`.
@@ -64,7 +66,12 @@ fn FrameLayout.new<Msg>(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cover: f3
     if full { plan.motion_offset = s.current_offset(v.now_ns).x }
     plan.overscroll = 0.0 - ui.engine.band(s.overscroll, 0.0, h)
     let offset = plan.motion_offset + plan.overscroll
-    if v.has_reader() { plan.reach = h }
+    // The list is one deeper under a bar that it is cut off at.
+    let page = v.scope_id().child("transcript")
+    for list in [page.child("rows"), page.child("below find").child("rows")] {
+        if v.reader_in(list) { plan.reach = h }
+        if v.reader_at(list) { plan.has_reader = true }
+    }
     let low = 0.0 - OVERDRAW - plan.reach - offset
     let high = h + OVERDRAW + plan.reach - offset
     let floor = h - s.space_below_last_row() - cover

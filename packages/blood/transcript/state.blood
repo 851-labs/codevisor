@@ -57,7 +57,7 @@ pub struct State {
     priv end_hold: EndHold = .Free
     /// What the cursor of a screen reader is on, and the rows out of reach that it can jump to.
     priv reader: Option<ReaderSpot> = .None
-    priv landmarks: Vec<RowId> = []
+    priv landmarks: Landmarks = Landmarks {}
     /// The line measured at this scroll position. A different position invalidates it.
     priv reading: Option<ReadingLine> = .None
     /// Moves what is drawn away from `at`, and dies out.

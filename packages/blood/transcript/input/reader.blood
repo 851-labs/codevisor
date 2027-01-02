@@ -53,8 +53,13 @@ fn State.follow_reader(mut s: State, to: ReaderMove) {
             last = row
         }
     }
-    s.landmarks = s.find_landmarks(first, last)
+    s.find_landmarks(first, last)
 }
+/// Whether somebody reads here with a screen reader, for an owner that gets older messages in time.
+pub fn State.has_reader(s: State) -> bool { s.reader is .Some(_) }
+/// The cursor is on the messages, and goes in any moment.
+@budget(max_heap_allocs: 0)
+fn FrameLayout.is_entered(plan: FrameLayout) -> bool { plan.has_reader && plan.reach == 0.0 }
 /// The page follows an answer, and what the cursor is on is about to go out at its top.
 fn FrameLayout.loses_reader(plan: FrameLayout, s: State) -> bool {
     let .Some(on) = s.reader else { return false }

@@ -82,6 +82,49 @@ test "the page follows an answer until what a screen reader is on would leave th
     assert said[0] == "Line 0." && said[79] == "Line 79." && !said.contains("LOST")
 }
 
+test "the page stays for a screen reader that is on the messages, and follows again when it goes elsewhere" {
+    let parts: Vec<str> = ["The first line."]
+    let s = State {}
+    s.sync(growing(parts), 0)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(3)
+    for i in 0..40u64 { parts.push("Line $i.") }
+    d.page.view.sync(growing(parts), d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(600)
+    d.move_reader([f.id for f in d.scene.outline() if f.role is .List && f.name == "Messages"][0])
+    let first = stops(d)[0].id
+    let before = top(d, first)
+    for i in 40..60u64 {
+        parts.push("Line $i.")
+        d.page.view.sync(growing(parts), d.scene.now_ns)
+        d.redraw()
+        d.advance_ms(50)
+    }
+    assert top(d, first) == before && stops(d)[0].id == first
+    d.move_reader([f.id for f in d.scene.outline() if f.name == "Conversation"][0])
+    d.advance_ms(600)
+    parts.push("The end.")
+    d.page.view.sync(growing(parts), d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(600)
+    assert !(d.page.view.end_hold is .Reading)
+}
+
+test "the first and the last message are one jump away" {
+    let d = desk_of(chat_in_parts())
+    d.draw_frames(3)
+    let all = stops(d)
+    d.move_reader(all[all.len() - 1].id)
+    d.move_reader(stops(d)[0].id)
+    assert stops(d)[0].name == "You: Question 0"
+    assert top(d, stops(d)[0].id) >= 0.0
+    d.move_reader([one.id for one in stops(d) if one.name == "Answer 399."][0])
+    d.advance_ms(300)
+    assert stops(d).any({ one => one.name.starts_with("You: Question 399") && top(d, one.id) > 0.0 })
+}
+
 test "the keys of a screen reader turn pages, and its cursor finds its place again" {
     let d = desk_of(chat_in_parts())
     d.draw_frames(3)

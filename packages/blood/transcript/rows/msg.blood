@@ -40,8 +40,12 @@ pub enum Msg {
     HoldSelection(Anchor), ResumeEnd(u64)
     /// The cursor of a screen reader came to something.
     ReaderMoved(ReaderMove)
+    /// Rows came or went, so the next heading can be another. These are the first and the last row in reach.
+    RowsToJumpTo { first: u64, last: u64 }
     /// What it is on would leave the window, as the page follows an answer.
     HoldReader(Anchor)
+    /// It was on the messages and didn't go in.
+    ReaderLeft
     /// The first visible line of a stationary page, before it wraps or receives media.
     Reading { from: Anchor, line: ReadingLine }
     ScrollTo(ScrollTarget)

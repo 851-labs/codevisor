@@ -108,3 +108,18 @@ test "only a window with a screen reader has more than what is in sight" {
     d.move_reader(stops(d)[few - 1].id)
     assert stops(d).len() > few + 4
 }
+
+test "who comes to the chat with a screen reader begins with what shows, and not with something out of sight" {
+    let d = desk_of(chat_with_long_code())
+    d.draw_frames(3)
+    let few = stops(d).len()
+    let first = stops(d)[0].id
+    // On the list itself, and not in it yet.
+    d.move_reader([f.id for f in d.scene.outline() if f.role is .List && f.name == "Messages"][0])
+    assert stops(d).len() == few && stops(d)[0].id == first
+    d.move_reader(first)
+    assert stops(d).len() > few
+    // It went away again.
+    d.move_reader([f.id for f in d.scene.outline() if f.name == "Conversation"][0])
+    assert stops(d).len() <= few + 2
+}

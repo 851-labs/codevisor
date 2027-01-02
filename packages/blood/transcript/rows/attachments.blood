@@ -122,36 +122,52 @@ priv fn fitted(width: u64, height: u64, column: f32, still: Still = .Picture) ->
     ui.Size { w: std.num.max(1.0, std.f32.round(h * ratio)), h: std.num.max(1.0, std.f32.round(h)) }
 }
 
+/// Those that no text has a place for.
 fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    let number: u64 = 0
     for i in 0..r.shown.given.len() {
-        let at = r.shown.given[i]
-        let one: view RowAttachment = r.row.attachments[i]
-        if at.w <= 0.0 || !r.is_visible(r.y + at.y, at.h) { continue }
-        if one.face is .OnDemand { v.tell(.LoadAttachment(one.path.clone())) }
-        kit.place_at(mut v, "given$i", r.x + at.x, r.y + at.y) { mut v =>
-            let me = kit.hit_id(v.scope_id().child("file"))
-            let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
-            let below = if one.caption.is_empty() { 0.0 } else { CAPTION_GAP + g.p.line_height(.Caption) }
-            let size = ui.Size { w: at.w, h: at.h - below }
-            match one.face {
-                .Picture(image) => {
-                    kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
-                    one.still.draw_marks(mut v, size, g.p)
-                }
-                .File => draw_chip(mut v, g, one, at.w, me, move open)
-                .OnDemand | .Loading | .Unavailable(_) => preview_notice(mut v, g.p, one, size, me, move open)
+        let is_named = r.row.attachments[i].place is .InText(_)
+        if !(is_named && r.shown.text_layout.slots.any({ s => s.slot == number })) { draw_attachment(mut v, g, r, i) }
+        if is_named { number += 1 }
+    }
+}
+/// The one that stands in the text at `slot`, where somebody with a screen reader comes to it.
+fn draw_slot(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, slot: u64) {
+    let number: u64 = 0
+    for i in 0..r.shown.given.len() {
+        if !(r.row.attachments[i].place is .InText(_)) { continue }
+        if number == slot { draw_attachment(mut v, g, r, i); return }
+        number += 1
+    }
+}
+priv fn draw_attachment(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, i: u64) {
+    let at = r.shown.given[i]
+    let one: view RowAttachment = r.row.attachments[i]
+    if at.w <= 0.0 || !r.is_visible(r.y + at.y, at.h) { return }
+    if one.face is .OnDemand { v.tell(.LoadAttachment(one.path.clone())) }
+    kit.place_at(mut v, "given$i", r.x + at.x, r.y + at.y) { mut v =>
+        let me = kit.hit_id(v.scope_id().child("file"))
+        let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
+        let below = if one.caption.is_empty() { 0.0 } else { CAPTION_GAP + g.p.line_height(.Caption) }
+        let size = ui.Size { w: at.w, h: at.h - below }
+        match one.face {
+            .Picture(image) => {
+                kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
+                one.still.draw_marks(mut v, size, g.p)
             }
-            if below > 0.0 {
-                let room = std.num.max(1.0, g.plan.page_size.column - at.x)
-                let line = ui.Rect.new(0.0, size.h + CAPTION_GAP, room, g.p.line_height(.Caption))
-                kit.place(mut v, "caption", line) { mut v =>
-                    let font = g.p.font(.Caption)
-                    let words = kit.truncate(mut v, one.caption, font, room, .Tail)
-                    v.text("words", words, v.style(ui.Style { color: .Some(g.p.secondary), font }))
-                }
-            }
-            kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
+            .File => draw_chip(mut v, g, one, at.w, me, move open)
+            .OnDemand | .Loading | .Unavailable(_) => preview_notice(mut v, g.p, one, size, me, move open)
         }
+        if below > 0.0 {
+            let room = std.num.max(1.0, g.plan.page_size.column - at.x)
+            let line = ui.Rect.new(0.0, size.h + CAPTION_GAP, room, g.p.line_height(.Caption))
+            kit.place(mut v, "caption", line) { mut v =>
+                let font = g.p.font(.Caption)
+                let words = kit.truncate(mut v, one.caption, font, room, .Tail)
+                v.text("words", words, v.style(ui.Style { color: .Some(g.p.secondary), font }))
+            }
+        }
+        kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
     }
 }
 priv fn draw_chip(mut v: ui.View<Msg>, g: DrawContext, one: RowAttachment, w: f32, me: ui.Id, move open: Msg) {
