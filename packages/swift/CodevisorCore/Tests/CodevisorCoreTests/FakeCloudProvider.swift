@@ -111,15 +111,18 @@ final class FakeCloudProvider: CloudMachineProviding {
 func makeCloudMachine(
   deviceId: String = "dev-1",
   name: String = "Cloud Mac",
-  online: Bool = true
+  serverId: String? = nil,
+  online: Bool = true,
+  lastSeenAt: String = "2026-01-01T00:00:00.000Z"
 ) -> CloudMachine {
   CloudMachine(
     deviceId: deviceId,
     name: name,
     os: "macOS",
     publicKey: "pk-\(deviceId)",
+    serverId: serverId,
     online: online,
-    lastSeenAt: "2026-01-01T00:00:00.000Z"
+    lastSeenAt: lastSeenAt
   )
 }
 

@@ -71,7 +71,7 @@ struct MachinesSettingsView: View {
         )
       }
       .confirmationDialog(
-        "Disconnect “\(removingCloud?.name ?? "")”?",
+        "Disconnect “\(removingCloud.map(machines.name(of:)) ?? "")”?",
         isPresented: presenceBinding($removingCloud),
         titleVisibility: .visible,
         presenting: removingCloud
@@ -82,11 +82,11 @@ struct MachinesSettingsView: View {
         Button("Cancel", role: .cancel) {}
       } message: { machine in
         Text(
-          "“\(machine.name)” will be signed out of your cloud account. Nothing on the machine itself is changed — run `codevisor auth login` there to reconnect it."
+          "“\(machines.name(of: machine))” will be signed out of your cloud account. Nothing on the machine itself is changed — run `codevisor auth login` there to reconnect it."
         )
       }
       .confirmationDialog(
-        "Trust the new key for “\(trustingKeyCloud?.name ?? "")”?",
+        "Trust the new key for “\(trustingKeyCloud.map(machines.name(of:)) ?? "")”?",
         isPresented: presenceBinding($trustingKeyCloud),
         titleVisibility: .visible,
         presenting: trustingKeyCloud
@@ -97,7 +97,7 @@ struct MachinesSettingsView: View {
         Button("Cancel", role: .cancel) {}
       } message: { machine in
         Text(
-          "“\(machine.name)” is presenting a different encryption key than the one this device remembers. That happens if the machine was re-provisioned — but it can also mean something between you and the machine is intercepting traffic. Only trust the new key if you expected this change."
+          "“\(machines.name(of: machine))” is presenting a different encryption key than the one this device remembers. That happens if the machine was re-provisioned — but it can also mean something between you and the machine is intercepting traffic. Only trust the new key if you expected this change."
         )
       }
       .task(id: isPollingActive) {

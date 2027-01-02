@@ -16,7 +16,7 @@ struct CloudMachineRowView: View {
     HStack(spacing: 10) {
       MachineIconView(machineId: machine.id)
       VStack(alignment: .leading, spacing: 2) {
-        Text(presence.name)
+        Text(machine.name)
         Text("Codevisor Cloud")
           .font(.callout)
           .foregroundStyle(.secondary)
@@ -54,7 +54,7 @@ struct CloudMachineRowView: View {
       .menuIndicator(.hidden)
       .fixedSize()
       .help("Machine actions")
-      .accessibilityLabel("Actions for \(presence.name)")
+      .accessibilityLabel("Actions for \(machine.name)")
     }
     .contextMenu {
       if keyChanged {

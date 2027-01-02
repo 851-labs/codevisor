@@ -115,7 +115,8 @@ struct MachinesSettingsScreen: View {
       .accessibilityLabel("Edit")
     }
     .modifier(
-      MachineRowDialogs(presence: presence, cloud: cloud, removing: $removingCloudMachine, trusting: $trustingKey)
+      MachineRowDialogs(
+        name: machine.name, presence: presence, cloud: cloud, removing: $removingCloudMachine, trusting: $trustingKey)
     )
   }
 
