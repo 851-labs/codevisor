@@ -61,6 +61,14 @@ public struct UpdateGuard: Sendable {
     try await callHelper(["prepare", plan.path, recordURL.path], timeout: .seconds(1800))
   }
 
+  public func showPage(at frame: CGRect, isDark: Bool, process: Int32 = getpid()) throws -> Process {
+    let page = Process()
+    page.executableURL = home.appendingPathComponent(helper.lastPathComponent)
+    page.arguments = ["page", NSStringFromRect(frame), application.path, String(process), isDark ? "dark" : "light"]
+    try page.run()
+    return page
+  }
+
   private func writePlan(_ name: String, from oldBuild: Int, to newBuild: Int, process: Int32) throws -> URL {
     guard isBundled else { throw Failure.helperMissing }
     let plan = home.appendingPathComponent(name)

@@ -9,6 +9,8 @@ pub shareable extern service Native {
     /// Windows leaves the window of a program behind the others if nobody clicked to start it. Waits some seconds for
     /// that window, and leaves it there if somebody does something else meanwhile. Nothing elsewhere.
     fn bring_forward(folder: [u8]) = "codevisor_bring_forward"
+    /// The page of an update, until the app in that folder has a new window. Only on the Mac, -1 elsewhere.
+    fn show_page(frame: [u8], app: [u8], old_process: i64, icon: [u8], look: [u8]) -> i64 = "codevisor_show_page"
 }
 
 /// Long enough to copy an app or to check its signature on a slow disk.

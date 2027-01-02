@@ -36,7 +36,7 @@ Today's Blood client uses other ids (`com.851labs.Codevisor.Blood`). It stays a 
 1. Sparkle finds the Blood version in the appcast. `sparkle:minimumUpdateVersion` is the build of the last Swift version, so older apps update to that one first.
 2. It downloads and checks the Ed25519 signature and Apple's signature. _New:_ meanwhile the app has its guard clone the version that runs (`keep-early`), and lets macOS look at the clone.
 3. The app pauses running chats and stops the server, as in every update today. _New:_ it clones the databases and starts the guard.
-4. Sparkle swaps the app and opens the new one. It then deletes the old app, which is why the clone is needed.
+4. Sparkle swaps the app and opens the new one. It then deletes the old app, which is why the clone is needed. _New:_ neither app has a window in between, so the guard shows the last page of the update in the same place (`page`), until the new app has a window.
 5. The Blood app does its first launch (below) and reports `healthy`.
 6. The guard writes `healthy` and ends.
 

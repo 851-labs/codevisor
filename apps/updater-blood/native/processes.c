@@ -188,3 +188,14 @@ int64_t codevisor_next_process_in(const uint8_t *folder, size_t length, int64_t 
     if (text_from(folder, length, path)) return 0;
     return next_process(after, path, length);
 }
+
+#ifndef __APPLE__
+int64_t codevisor_show_page(
+    const uint8_t *frame, size_t frame_length, const uint8_t *app, size_t app_length, int64_t old,
+    const uint8_t *icon, size_t icon_length, const uint8_t *look, size_t look_length
+) {
+    (void)frame; (void)frame_length; (void)app; (void)app_length; (void)old;
+    (void)icon; (void)icon_length; (void)look; (void)look_length;
+    return -1;
+}
+#endif

@@ -14,6 +14,7 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
   private var updater: SPUUpdater!
   private var driver: HeadlessUserDriver!
   private var updateLeaseHandoff: AppUpdateLeaseHandoff?
+  private var pageBetweenApps: Process?
   private var installSessionActive = false
   private var serverPreparedForUpdate = false
   private var installTargetBuild: Int?
@@ -138,6 +139,8 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
     installTargetBuild = nil
     updateLeaseHandoff?.cancel()
     updateLeaseHandoff = nil
+    pageBetweenApps?.terminate()
+    pageBetweenApps = nil
     progressThrottle.reset()
     AppUpdateHandoff.enqueueStatus(state: "failed", message: message)
     model.reportFailure(message)
@@ -256,7 +259,20 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
     guard handOverLease(to: item) else { return false }
     reportProgress("Restarting…", stage: .restarting)
     await AppUpdateHandoff.flushWrites()
+    showPageBetweenApps(beforeInstalling: item)
     return true
+  }
+
+  private func showPageBetweenApps(beforeInstalling item: SUAppcastItem) {
+    guard UpdateGuard.isRequested(by: item.propertiesDictionary), let window = MainWindowOpener.openMainWindow(),
+      window.isVisible, !window.styleMask.contains(.fullScreen)
+    else { return }
+    let isDark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    do {
+      pageBetweenApps = try updateGuard.showPage(at: window.frame, isDark: isDark)
+    } catch {
+      Log.updates.log("install: no page between the apps: \(error.localizedDescription, privacy: .public)")
+    }
   }
 
   private func isOnlyInstance(whenOne: String, whenMore: String) -> Bool {

@@ -74,6 +74,27 @@ struct UpdateGuardTests {
     #expect(!FileManager.default.fileExists(atPath: folders.home.appendingPathComponent("plan.json").path))
   }
 
+  @Test("The page between the two apps stands where the window was")
+  func showsPageBetweenApps() throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    let helper = folders.home.appendingPathComponent("codevisor-update")
+    try FileManager.default.createDirectory(at: folders.home, withIntermediateDirectories: true)
+    try "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/given\"\n"
+      .write(to: helper, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+    let frame = CGRect(x: -900, y: 12.5, width: 1280, height: 770)
+
+    let page = try folders.updateGuard().showPage(at: frame, isDark: true, process: 42)
+    page.waitUntilExit()
+
+    let given = try String(contentsOf: folders.home.appendingPathComponent("given"), encoding: .utf8)
+      .split(separator: "\n").map(String.init)
+    #expect(given.first == "page")
+    #expect(NSRectFromString(given[1]) == frame)
+    #expect(given.suffix(2) == ["42", "dark"])
+  }
+
   @Test("Without a copy of this version the update stops and says why")
   func stopsWithoutACopy() async throws {
     let folders = Folders()
