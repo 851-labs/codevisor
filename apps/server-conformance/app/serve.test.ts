@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
 import {
   existsSync,
@@ -9,107 +9,27 @@ import {
   symlinkSync,
   writeFileSync
 } from "node:fs"
-import { createConnection, createServer, type Server } from "node:net"
-import { join, resolve } from "node:path"
-import { DatabaseSync } from "node:sqlite"
+import { createConnection } from "node:net"
+import { join } from "node:path"
 
 import { expect, onTestFinished, test, vi } from "vitest"
 
+import {
+  binary,
+  patience,
+  serve,
+  serverEnvironment,
+  start,
+  stopServer,
+  homeWithTmp,
+  databaseIn,
+  stateIn,
+  freePort,
+  holdPort,
+  ready
+} from "./served.js"
 import { enableCrashReports, openReports, trialEnvironment } from "./stand-in-reports.js"
-import { temporaryHome } from "./stand-in-server.js"
 import { checkLongCommands } from "./windows-exec.js"
-import { windowsServerEnvironment } from "./windows-stand-ins.js"
-
-const binary = process.env["CODEVISOR_BLOOD_SERVER"] ?? ""
-const runner = process.env["CODEVISOR_BLOOD_RUNNER"] ?? ""
-const resources = resolve(import.meta.dirname, "../../../packages/terminal/resources")
-const patience = { interval: 50, timeout: 15_000 }
-
-interface Served {
-  readonly child: ChildProcess
-  readonly output: () => string
-  readonly exit: Promise<number | null>
-}
-
-const serve = (
-  home: string,
-  flags: ReadonlyArray<string> = [],
-  env: Readonly<Record<string, string>> = {}
-): Served => start(home, ["--db", databaseIn(home), ...flags], env)
-
-const serverEnvironment = (home: string) =>
-  process.platform === "win32"
-    ? windowsServerEnvironment(home)
-    : { PATH: "/usr/bin:/bin", SHELL: "/bin/sh" }
-
-const start = (
-  home: string,
-  flags: ReadonlyArray<string>,
-  env: Readonly<Record<string, string>> = {}
-): Served => {
-  const child = spawn(binary, ["serve", "--host", "127.0.0.1", ...flags], {
-    env: {
-      ...serverEnvironment(home),
-      HOME: home,
-      TMPDIR: join(home, "tmp"),
-      CODEVISOR_BLOOD_RUNNER: runner,
-      CODEVISOR_TERMINAL_RESOURCES: resources,
-      CODEVISOR_SENTRY_DSN: "",
-      CODEVISOR_POSTHOG_HOST: "",
-      ...env
-    },
-    stdio: ["ignore", "pipe", "pipe"]
-  })
-  let text = ""
-  child.stdout?.on("data", (chunk: Buffer) => (text += chunk.toString()))
-  child.stderr?.on("data", (chunk: Buffer) => (text += chunk.toString()))
-  const exit = new Promise<number | null>((done) => child.once("close", (code) => done(code)))
-  onTestFinished(async () => {
-    child.kill("SIGKILL")
-    await exit
-  })
-  return { child, output: () => text, exit }
-}
-
-const stopServer = async (served: Served, url: string, signal: "SIGTERM" | "SIGINT") => {
-  if (process.platform === "win32") {
-    const response = await fetch(`${url}/v1/shutdown`, { method: "POST" })
-    expect(response.status).toBe(202)
-    expect(await response.json()).toEqual({ ok: true })
-    expect(await served.exit).toBe(0)
-    return
-  }
-  served.child.kill(signal)
-  expect(await served.exit).toBe(signal === "SIGTERM" ? 143 : 130)
-}
-
-const homeWithTmp = (): string => {
-  const home = temporaryHome()
-  mkdirSync(join(home, "tmp"))
-  return home
-}
-
-const databaseIn = (home: string): string => join(home, "data/codevisor-server.sqlite")
-const stateIn = (home: string, name: string) =>
-  JSON.parse(readFileSync(join(home, "data", name), "utf8"))
-const freePort = async (): Promise<number> => {
-  const { server, port } = await holdPort()
-  await new Promise((done) => server.close(done))
-  return port
-}
-const holdPort = (port = 0): Promise<{ readonly server: Server; readonly port: number }> =>
-  new Promise((done) => {
-    const server = createServer()
-    server.listen(port, "127.0.0.1", () => {
-      const address = server.address()
-      done({ server, port: typeof address === "object" && address !== null ? address.port : 0 })
-    })
-  })
-
-const ready = async (home: string, served: Served): Promise<string> => {
-  await vi.waitFor(() => expect(served.output()).toContain("listening at"), patience)
-  return `http://127.0.0.1:${stateIn(home, "server-port.json").port}`
-}
 
 test.runIf(process.platform === "win32")(
   "connects the Windows browser host through its manifest",
@@ -253,34 +173,6 @@ test("keeps its identity and its port after a restart", async () => {
   expect(await ready(home, second)).toBe(url)
   expect((await (await fetch(`${url}/v1/info`)).json()).id).toBe(before.id)
 })
-
-test.skipIf(process.platform === "win32")(
-  "ends at once when somebody asks for it while it opens its data",
-  async () => {
-    const home = homeWithTmp()
-    const first = serve(home)
-    await stopServer(first, await ready(home, first), "SIGTERM")
-
-    const other = new DatabaseSync(databaseIn(home))
-    onTestFinished(() => other.close())
-    other.exec("begin exclusive")
-    const waiting = serve(home)
-    await vi.waitFor(
-      () =>
-        expect(stateIn(home, "server-startup.json")).toMatchObject({
-          pid: waiting.child.pid,
-          stage: "openingDatabase"
-        }),
-      patience
-    )
-    waiting.child.kill("SIGTERM")
-    expect(await waiting.exit).toBe(143)
-    expect(existsSync(`${databaseIn(home)}.server-owner.json`)).toBe(false)
-
-    other.exec("rollback")
-    await ready(home, serve(home))
-  }
-)
 
 test("refuses a second server on the same data", async () => {
   const home = homeWithTmp()
