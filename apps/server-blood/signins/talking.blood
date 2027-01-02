@@ -4,7 +4,7 @@ linear struct Talk { client: server.harness.Client, incoming: std.sync.Channel<s
 
 fn start_talk(app: server.app.App, place: Place, args: Vec<str>, dialect: server.harness.Dialect) -> Talk needs { server.app.AppHost } fails { server.harness.Failure } {
     let launch = server.processes.Launch { program: place.program.clone(), args: args.clone(), folder: place.folder.clone(), env: .Some(place.env.clone()) }
-    let (client, incoming) = server.harness.connect_with(app.trees, app.crew, launch, dialect)?
+    let (client, incoming) = server.harness.connect_agent(app.agent_starts, app.trees, app.crew, launch, dialect)?
     Talk { client: move client, incoming: move incoming }
 }
 

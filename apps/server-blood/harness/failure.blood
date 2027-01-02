@@ -42,6 +42,7 @@ pub fn Failure.at_step(move failure: Failure, operation: str) -> Failure { if fa
 pub fn Failure.to_value(failure: Failure, method: str) -> server.values.Value {
     let operation = if failure.operation == "" { method.clone() } else { failure.operation.clone() }
     let told = server.values.object().with_text("operation", operation).with_text("message", failure.message)
+    if failure.is_silence() { return told.with_flag("stayedSilent", true) }
     match failure.reason {
         .Unnamed => told,
         .SignedOut => told.with_flag("authRequired", true),
