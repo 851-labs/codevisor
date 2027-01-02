@@ -17,6 +17,7 @@ fn ask_for_extension(run: server.gateway.Run) -> server.values.Value needs { ser
     if server.chrome.is_connected(app) { return installed(run) }
     if !server.chrome.has_chrome() { fail plain(NO_CHROME) }
     if run.is_stopped() { fail plain(INTERRUPTED) }
+    server.chrome.tell_browsers(app)
     let until = std.sys.Clock.now() + prompt_ns(run)
     let is_waiting = false
     loop {
