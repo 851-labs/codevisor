@@ -16,6 +16,24 @@ pub fn State.collect_closes(s: State, mut rows: Vec<PendingClose>) {
     }
 }
 
+priv fn PendingClose.is_in(r: PendingClose, w: client.workspaces.Workspace) -> bool {
+    r.machine == w.machine && r.workspace == w.id
+}
+/// The workspace as it is once every close that its machine hasn't heard yet is done.
+fn Layouts.without_closes(values: Layouts, w: client.workspaces.Workspace) -> client.workspaces.Workspace {
+    let out = w.clone()
+    out.tabs.retain { t => !values.waiting.any({ r => r.is_in(w) && r.pane == t.id.text }) }
+    out
+}
+/// Whether its page has to send some.
+fn Layouts.has_closes(values: Layouts, w: client.workspaces.Workspace) -> bool {
+    values.waiting.any { r => r.is_in(w) }
+}
+/// The page of the workspace has them from now on.
+pub fn Layouts.resumed(mut values: Layouts, w: client.workspaces.Workspace) {
+    values.waiting.retain { r => !r.is_in(w) }
+}
+
 /// The layout was restored without these panes. Keep the server copy for rollback on refusal.
 pub fn State.resume_closes(mut s: State, w: client.workspaces.Workspace, rows: Vec<PendingClose>) {
     for r in rows {

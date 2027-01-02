@@ -682,6 +682,53 @@ test "the hosted layout restores focus and shares without starting a second conv
     assert changed.symbol == client.icons.for_harness("claude-code")
 }
 
+test "what opens from a pane beside a bot stands beside the conversation, with the keyboard" {
+    let chat = client.workspaces.ChatId { text: "bot" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone())
+        tabs: [remote_tab("review")]
+    }
+    let s = State.hosted(w, w.title, chat)
+    s.reconcile_hosted(w, 0)
+    s.open_file("notes.md", false)
+    s.fold_hosted()
+    assert s.tabs.len() == 1 && s.tabs[0].leaves.len() == 3 && s.focused_file() is .Some(path) && path == "notes.md"
+    assert s.tabs[0].leaves[0].content is .Placeholder(.Chat { .. })
+    // One that somebody else opens doesn't take it.
+    w.tabs.push(remote_tab("other"))
+    s.reconcile_hosted(w, 1)
+    assert s.tabs[0].leaves.len() == 4 && s.focused_file() is .Some(path) && path == "notes.md"
+}
+
+test "a pane beside a bot that was closed while its machine was away stays closed, and is closed there later" {
+    let chat = client.workspaces.ChatId { text: "bot" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, main_chat: .Some(chat.clone())
+        tabs: [remote_tab("review"), remote_tab("notes")]
+    }
+    let s = State.hosted(w, w.title, chat)
+    s.reconcile_hosted(w, 0)
+    assert !s.restore_hosted(w, Layouts.read([], .None))
+    let saved = s.take_layout_write(core.RequestId.new(1)) ?? return assert false
+    let layouts = Layouts.read([(saved.key, saved.json)], .None)
+    layouts.waiting = [PendingClose {
+        machine: w.machine.clone(), workspace: w.id.clone(), pane: "review", index: 1
+    }]
+    let again = State.hosted(w, w.title, chat)
+    again.reconcile_hosted(w, 0)
+    assert again.restore_hosted(w, layouts) && again.locate("review").is_none() && again.locate("notes").is_some()
+    layouts.resumed(w)
+    assert layouts.waiting.is_empty()
+    // The list of the machine still has it.
+    again.reconcile_hosted(w, 1)
+    assert again.locate("review").is_none() && !(again.next_write is .Idle)
+    let rows: Vec<PendingClose> = []
+    again.collect_closes(mut rows)
+    assert rows.len() == 1 && rows[0].pane == "review"
+}
+
 test "background browser links follow the source and a closed opener cannot insert a tab" {
     let s = workspace()
     let cmds = ui.Cmds.new<Msg>()
