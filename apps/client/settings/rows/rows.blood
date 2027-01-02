@@ -185,6 +185,8 @@ pub struct Button<M> {
     /// Only this is drawn, and the title is what a screen reader and the tooltip say.
     pub icon: Option<client.icons.Icon> = .None
     pub opens_menu: bool = false
+    /// Its icon is gray and ends with the row, where others are strong and stand in a column of their own.
+    pub is_quiet: bool = false
     pub is_enabled: bool = true
 }
 pub fn Button.new<M>(title: str, move msg: M) -> Button<M> { Button { title: title.clone(), msg } }

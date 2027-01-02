@@ -6,6 +6,10 @@ namespace kit
 @derive(Copy)
 pub struct OppositeAppearance { pub foreground: ui.Color, pub glass_tint: Option<ui.Color> }
 
+/// The system's colors for an area, such as the bar of a meter. On a pane macOS makes words and signs in these colors
+/// brighter or darker (`on_pane`), and leaves areas alone.
+@derive(Copy, Eq) pub struct AreaColors { pub red: ui.Color, pub orange: ui.Color, pub green: ui.Color }
+
 /// The colors of one frame. `kit.palette_of(v.look())` follows the Mac: its appearance, accent and
 /// contrast. The names say what a color is for; the comments name the system color behind it.
 @derive(Copy)
@@ -66,6 +70,7 @@ pub struct Palette {
     pub orange: ui.Color
     pub yellow: ui.Color
     pub green: ui.Color
+    pub areas: AreaColors
     pub blue: ui.Color
     /// For code: with red and blue, what Xcode colors with.
     pub pink: ui.Color

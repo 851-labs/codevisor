@@ -177,14 +177,16 @@ fn State.draw_button<M: std.Clone + std.Storable>(
         return
     }
     // A circle with a triangle in it needs more room than a sign.
-    let symbol_size: f32 = if icon is .PlaySound { 18.0 } else { 13.0 }
-    let look = kit.IconButton { role: .Ghost, side: END_COLUMN, opens_menu: b.opens_menu, symbol_size, state }
+    let symbol_size: f32 = if icon is .PlaySound { 18.0 } else if icon is .MachineActions { 12.0 } else { 13.0 }
+    let side = if b.is_quiet { QUIET_BUTTON } else { END_COLUMN }
+    let look = kit.IconButton { role: .Ghost, side, opens_menu: b.opens_menu, symbol_size, state }
     // All that a row can do is behind it, so it is as strong as the title.
-    let is_strong = icon is .MachineActions | .SkillActions | .AccountActions
+    let is_strong = !b.is_quiet && icon is .MachineActions | .SkillActions | .AccountActions
     let ink = if is_strong { kit.Palette { secondary: p.label, ..p } } else { p }
     kit.icon_button(mut v, key, b.title, icon.symbol(), look, ink, move send)
     kit.tooltip(mut v, key, s.tooltips, b.title) { move m => .Tooltip(move m) }
 }
+priv const QUIET_BUTTON: f32 = 15.0
 /// A few words, no wider than `w`.
 priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let (words, icon, color): (str, Option<client.icons.Icon>, ui.Color) = match status {
@@ -205,7 +207,9 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
         }
         .Online(words) | .Offline(words) => {
             let tone: kit.Tone = if status is .Online(_) { .Success } else { .Neutral }
-            v.row("reach", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: DOT_GAP }) { mut v =>
+            // Half a point over the middle goes up in SwiftUI.
+            let pad = ui.Insets { bottom: 1.0 }
+            v.row("reach", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: DOT_GAP, pad }) { mut v =>
                 kit.status_dot(mut v, "dot", "", tone, p)
                 v.decorative()
                 let ink = ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }

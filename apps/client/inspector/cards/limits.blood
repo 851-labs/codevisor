@@ -17,18 +17,20 @@ fn draw_limit(
     v.col("window-$i", ui.Box { w: .Fixed(w) }) { mut v =>
         metric_over(mut v, "limit", row(window.label, load_text(.Some(used))), TALL_ROW_PADDING, METER_GAP, w, p)
         let marker: Option<MeterMarker> = if seconds is .Some(t) && duration > 0.0 && t > 0.0 && t < duration {
-            .Some(MeterMarker { at: (1.0 - t / duration).to_f32(), color: if over { p.red } else { p.green } })
+            let color = if over { p.areas.red } else { p.areas.green }
+            .Some(MeterMarker { at: (1.0 - t / duration).to_f32(), color })
         } else { .None }
-        let color = if used >= 90.0 { p.red } else if used >= 75.0 { p.orange } else { p.accent }
+        let color = if used >= 90.0 { p.areas.red } else if used >= 75.0 { p.areas.orange } else { p.accent }
         let parts = [MeterPart { start: 0.0, end: used.to_f32() / 100.0, color }]
         draw_meter(mut v, "pace", window.label, parts, marker, w, p)
         if !hint.is_empty() {
-            v.spacer("caption", .Fixed(1.0), .Fixed(METER_GAP))
+            v.spacer("caption", .Fixed(1.0), .Fixed(METER_GAP - 1.0))
             let ink = v.style(small_words(p))
             let caption = hint.replace(" ", " ").replace(" · ", " · ")
             v.text_box("reset", caption, .Fill, .Hug, ink)
         }
-        v.spacer("end", .Fixed(1.0), .Fixed(TALL_ROW_PADDING))
+        // A line of small words is a point higher in its box than in SwiftUI's.
+        v.spacer("end", .Fixed(1.0), .Fixed(if hint.is_empty() { TALL_ROW_PADDING } else { TALL_ROW_PADDING + 1.0 }))
     }
 }
 fn tokens(n: i64) -> str {

@@ -45,7 +45,9 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 let w: ui.Sizing = if line.is_led_by_control { .Fill } else { .Hug }
                 // Buttons are level with the title, which is above the middle of a row that they make taller.
                 let is_lifted = r.control is .Buttons { .. } && p.metrics.form_row_height < least_height(r)
-                let pad = ui.Insets { bottom: if is_lifted { 4.0 } else { 0.0 } }
+                let is_odd = r.height is .Some(h) && h % 2.0 == 1.0
+                // What is half a point off the middle goes up, as in SwiftUI.
+                let pad = ui.Insets { bottom: if is_lifted { 4.0 } else if is_odd { 1.0 } else { 0.0 } }
                 let end = ui.Box { w, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: END_GAP, pad }
                 v.row("end", end) { mut v =>
                     draw_saving(r, p, mut v)

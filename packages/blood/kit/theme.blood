@@ -449,6 +449,7 @@ pub fn Theme.palette(t: Theme, look: ui.Look) -> Palette {
         red, on_red: if own.red is .Some(_) { readable_on(red, content) } else { white(1.0) }
         orange: color(own.orange, c.orange), yellow: color(own.yellow, c.yellow)
         green: color(own.green, c.green), blue, pink, cyan, purple
+        areas: AreaColors { red, orange: color(own.orange, c.orange), green: color(own.green, c.green) }
         field_background: color(own.field_background, if own.content_background is .Some(_) && !dark {
             content
         } else {

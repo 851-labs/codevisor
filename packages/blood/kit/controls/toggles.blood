@@ -70,7 +70,7 @@ pub fn switch<Msg>(
         }) }
         let middle = inset + pos * travel + kw / 2.0
         if lit <= 0.0 {
-            draw_thumb(mut v, ui.Rect.new(middle - kw / 2.0, inset, kw, thumb_height), u.is_enabled, p)
+            draw_thumb(mut v, ui.Rect.new(middle - kw / 2.0, inset, kw, thumb_height), u.is_enabled, p, thumb_strength(p))
         } else {
             // White turns into glass as the thumb grows.
             let drop = lens_rect(
@@ -83,6 +83,8 @@ pub fn switch<Msg>(
     }
 }
 
+/// In dark mode the color of the track comes through the thumb a little.
+priv fn thumb_strength(p: Palette) -> f32 { if p.dark && !p.reduce_transparency { 0.85 } else { 1.0 } }
 /// A line on the side the thumb leaves free when it is on, and a ring when it is off, as macOS draws them.
 priv fn switch_marks<Msg>(mut v: ui.View<Msg>, size: ui.Size, thumb: f32, on: f32, color: ui.Color, p: Palette) {
     let free = size.w - thumb - 2.0

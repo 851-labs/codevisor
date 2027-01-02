@@ -134,8 +134,8 @@ priv fn map_optional_button<A, B>(move b: Option<Button<A>>, wrap: (move A) -> B
     match move b { .Some(b) => .Some(map_button(move b, wrap)), .None => .None }
 }
 priv fn map_button<A, B>(move b: Button<A>, wrap: (move A) -> B) -> Button<B> {
-    let Button { title, msg, kind, icon, opens_menu, is_enabled } = move b
-    Button { title, msg: wrap(move msg), kind, icon, opens_menu, is_enabled }
+    let Button { title, msg, kind, icon, opens_menu, is_quiet, is_enabled } = move b
+    Button { title, msg: wrap(move msg), kind, icon, opens_menu, is_quiet, is_enabled }
 }
 priv fn map_section<A, B>(move s: Section<A>, wrap: (move A) -> B) -> Section<B> {
     let Section { layout, title, symbol, rows, scope, note, links, buttons, button_pad, off_reason } = move s
