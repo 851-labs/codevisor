@@ -143,13 +143,14 @@ test "Labels on materials land on AppKit's pixels" {
     for (dark, want) in pane { assert lands(kit.standard_palette(dark).on_pane(), want) }
     for (dark, want) in effect { assert lands(kit.standard_palette(dark).on_material(), want) }
 }
-/// Read from AppKit's own title and sidebar on macOS 27: names fade to the details beside them, and those stay.
-test "In a window behind, a name in the title bar and the sidebar is as quiet as a detail" {
+/// Read from the Swift app on macOS 27, behind another window.
+test "In a window behind, the title in the title bar fades, and the names in the sidebar stay" {
     for dark in [false, true] {
         let front = kit.standard_palette(dark)
         let behind = kit.Palette { is_active: false, ..front }
-        assert front.on_frame().label == front.label && behind.on_frame().label == front.secondary
-        assert behind.on_pane().label == front.on_pane().secondary
+        assert front.on_frame().label == front.label && behind.on_frame().label.alpha() < front.secondary.alpha()
+        assert behind.on_pane().label == front.on_pane().label
+        assert behind.on_quiet_pane().label == front.on_quiet_pane().label
         assert behind.on_pane().secondary == front.on_pane().secondary && behind.on_pane().accent == front.accent
     }
 }
