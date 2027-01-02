@@ -11,6 +11,8 @@ namespace client.errors.live
     steps: Vec<u8>
     frames: Vec<u32>
     build: u64
+    /// Of that build, as `server_release` writes it.
+    version: u64 = 0
 }
 @derive(std.Json) pub struct Build {
     pub version: str
@@ -69,7 +71,7 @@ priv fn step_name(code: u8) -> Option<str> {
 priv fn fault_name(code: u8) -> Option<str> {
     match code {
         1 => .Some("RestoreFailed"), 2 => .Some("RenderFailed"), 3 => .Some("BloodTrap")
-        10 => .Some("TerminalOpenFailed"), 11 => .Some("DamagedData")
+        10 => .Some("TerminalOpenFailed"), 11 => .Some("DamagedData"), 12 => .Some("UpdateCameBack")
         7 => .Some("ServerStartFailed"), 8 => .Some("UpgradeFailed"), 9 => .Some("SetupFailed")
         4 => .Some("NativeCrash"), 5 => .Some("WindowHang"), 6 => .Some("PersistenceWriteFailed")
         _ => .None
@@ -78,7 +80,12 @@ priv fn fault_name(code: u8) -> Option<str> {
 
 /// Symbols come from the matching executable. Never take a function name from a log or the pending file.
 fn envelope(r: Record, b: Build, environment: str, symbol: u32 -> Option<str>) -> Option<str> needs { std.sys.Random } {
-    if r.build != b.number || r.build == 0 || !version_number(b.version) { return .None }
+    if r.build == 0 || !version_number(b.version) { return .None }
+    // Somebody installed an update before they opened the app again. Nobody has the names of that build here, but
+    // whoever has its package can look up the places.
+    let is_this_build = r.build == b.number
+    if !is_this_build && (r.version == 0 || r.version > 1000000000000000000) { return .None }
+    let version = if is_this_build { b.version.clone() } else { server_name(r.version) }
     if r.steps.len() > 8 || r.frames.len() > 64 { return .None }
     if r.server > 1000000000000000000 || r.flags > 127 { return .None }
     if r.kernel > 1000000000000000000 || r.adapter > 5 { return .None }
@@ -96,10 +103,10 @@ fn envelope(r: Record, b: Build, environment: str, symbol: u32 -> Option<str>) -
     }
     let frames: Vec<str> = []
     for index in r.frames {
-        let name = readable(symbol(index) ?? continue) ?? continue
         // Where in the program, for a function that the compiler put into another one.
         let at = std.bytes.Bytes.new()
         at.push_hex(index.to_u64(), 1, .Lower)
+        let name = if is_this_build { readable(symbol(index) ?? continue) ?? continue } else { "unknown" }
         frames.push("{\"function\":${std.json.encode(name)},\"instruction_addr\":\"0x${at.into_str_lossy()}\",\"in_app\":true}")
     }
     frames.reverse()
@@ -107,7 +114,7 @@ fn envelope(r: Record, b: Build, environment: str, symbol: u32 -> Option<str>) -
     let id = std.Uuid.text(std.Uuid.v4() ?? return .None).replace("-", "")
     let head = "{\"event_id\":\"$id\"}\n{\"type\":\"event\"}\n"
     let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"$environment\","
-    event.push("\"release\":\"codevisor-client@${b.version}\",\"dist\":\"${b.number}\",")
+    event.push("\"release\":\"codevisor-client@$version\",\"dist\":\"${r.build}\",")
     event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"$channel\",")
     event.push("\"server_version\":\"${server_name(r.server)}\",")
     event.push("\"feature_flags\":\"${std.text.join(enabled, ",")}\"")

@@ -4,6 +4,7 @@ pub extern service Native {
     fn packaged(mut out: [u8]) -> u64 = "cv_report_packaged"
     fn start(path: [u8], build: u64) -> i32 = "cv_report_start"
     fn stop() = "cv_report_stop"
+    fn version(code: u64) = "cv_report_version"
     fn busy(active: i32) = "cv_report_busy"
     fn server(value: u64) = "cv_report_server"
     fn flags(value: u8) = "cv_report_flags"
@@ -24,6 +25,12 @@ pub fn break_here(fault: client.errors.Fault) needs { Native } {
 }
 
 @derive(std.Json) struct Packaged { version: str, number: str }
+
+/// Begins to record for this build. Whether it does.
+pub fn start(path: str, build: Build) -> bool needs { Native } {
+    Native.version(server_release(build.version))
+    Native.start(std.bytes.of_str(path), build.number) == 1
+}
 
 /// What a package says about itself.
 pub enum Package { None, Valid(Build), Damaged }
@@ -113,11 +120,12 @@ pub fn disable(path: str) needs { Native, std.sys.Fs } {
 
 /// Only a native trace can construct a handled error. It never occupies the crash file.
 pub struct HandledFailure { priv record: str }
-@derive(Copy, Eq) pub enum Failure { Write, ServerStart, Upgrade, Setup, TerminalOpen, DamagedData }
+@derive(Copy, Eq) pub enum Failure { Write, ServerStart, Upgrade, Setup, TerminalOpen, DamagedData, UpdateCameBack }
 pub fn failure(kind: Failure) -> Option<HandledFailure> needs { Native } {
     let bytes: [u8; 1024] = [0; 1024]
     let n = Native.failure(match kind {
-        .Write => 6, .ServerStart => 7, .Upgrade => 8, .Setup => 9, .TerminalOpen => 10, .DamagedData => 11
+        .Write => 6, .ServerStart => 7, .Upgrade => 8, .Setup => 9
+        .TerminalOpen => 10, .DamagedData => 11, .UpdateCameBack => 12
     }, mut bytes)
     if n == 0 || n > 1024 { return .None }
     .Some(HandledFailure { record: std.text.from_utf8_lossy(bytes[0..n]) })
@@ -127,7 +135,7 @@ pub fn send_failure(issue: HandledFailure, receiver: Receiver, build: Build, all
     needs { Symbols, std.sys.Random, https.Client } {
     // Never submit an incomplete native trace.
     let r = std.json.decode<Record>(issue.record) ?? return
-    if r.kind < 6 || r.kind > 11 || !allowed() { return }
+    if r.kind < 6 || r.kind > 12 || !allowed() { return }
     let body = envelope(r, build, receiver.environment(), { pc => name_for(pc) }) ?? return
     if !allowed() { return }
     // A handled failure cannot depend on the failing store. Drop it when the receiver is unavailable.

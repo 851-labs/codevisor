@@ -11,6 +11,8 @@ static void decimal(char **out, uint64_t n) {
 static void put(char **out, const char *literal) {
     while (*literal) *(*out)++ = *literal++;
 }
+static uint64_t version;
+void cv_report_version(uint64_t value) { version = value; }
 static size_t encode(char record[1024], unsigned kind, uint64_t build, uint64_t trail, unsigned flags, uint64_t server,
                      const uint32_t *frames, unsigned length) {
     char *p = record;
@@ -18,6 +20,8 @@ static size_t encode(char record[1024], unsigned kind, uint64_t build, uint64_t 
     decimal(&p, kind);
     put(&p, ",\"build\":");
     decimal(&p, build);
+    put(&p, ",\"version\":");
+    decimal(&p, version);
     put(&p, ",\"flags\":");
     decimal(&p, flags);
     put(&p, ",\"server\":");

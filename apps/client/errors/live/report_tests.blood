@@ -70,6 +70,7 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
         assert in_trial(r, example(), lookup) is .None
         r = sample()
         r.build += 1
+        // Without the version nobody could say which build that was.
         assert in_trial(r, example(), lookup) is .None
     }
 }
@@ -206,7 +207,7 @@ test "the reporter hides its own calls and compiler hashes" {
         defer disable(path)
         assert Native.start(std.bytes.of_str(path), 456) == 1
         Native.server(server_release("0.1.120"))
-        for kind in [Failure.ServerStart, .Upgrade, .Setup, .TerminalOpen, .DamagedData] {
+        for kind in [Failure.ServerStart, .Upgrade, .Setup, .TerminalOpen, .DamagedData, .UpdateCameBack] {
             let .Some(issue) = failure(kind) else { return assert false }
             let r = std.json.decode<Record>(issue.record)?
             assert !r.frames.is_empty()
@@ -216,7 +217,8 @@ test "the reporter hides its own calls and compiler hashes" {
             assert raw.contains(match kind {
                 .ServerStart => "ServerStartFailed", .Upgrade => "UpgradeFailed"
                 .TerminalOpen => "TerminalOpenFailed"
-                .Setup => "SetupFailed", .DamagedData => "DamagedData", .Write => "unexpected"
+                .Setup => "SetupFailed", .DamagedData => "DamagedData"
+                .UpdateCameBack => "UpdateCameBack", .Write => "unexpected"
             })
         }
         Native.report(4)
@@ -277,5 +279,17 @@ test "nothing but the switch in the code opens the way to everybody's project" {
             assert sent[0].contains("\nX-Sentry-Auth: Sentry ") && sent[0].contains("sentry_key=$SENTRY_KEY,")
             assert sent[0].contains("\"environment\":\"production\"")
         }
+    }
+}
+
+@tag("live") test "a crash from before an update names its own version and only the places in it" {
+    provide { std.sys.Host } {
+        let r = sample()
+        r.build = 455
+        r.version = server_release("1.2.2")
+        let sent = in_trial(r, example(), { _ => .Some("client.of_the_new_build") }) ?? ""
+        assert sent.contains("codevisor-client@1.2.2") && sent.contains("\"dist\":\"455\"")
+        assert sent.contains(r#"{"function":"unknown","instruction_addr":"0x1","in_app":true}"#)
+        assert !sent.contains("of_the_new_build")
     }
 }

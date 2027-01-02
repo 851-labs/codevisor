@@ -16,7 +16,7 @@ const PATIENCE_MS = 60_000
 const QUIET_MS = 8_000
 const PRIVATE = ["Dana Sample", "orchard secrets", "my private draft", "sk-made-up-key-0123456789"]
 const NUMBERS = /^\d+(\.\d+){0,2}$/
-const FUNCTION = /^(main|(client|ui|kit|std)\.[\w.]+|(blood_|cv_)\w+)$/
+const FUNCTION = /^(main|unknown|(client|ui|kit|std)\.[\w.]+|(blood_|cv_)\w+)$/
 const SHAPE = {
   event_id: /^[0-9a-f]{32}$/,
   platform: /^other$/,
@@ -46,7 +46,8 @@ try {
     tells("trap", "BloodTrap"),
     tells("crash", "NativeCrash", values.keep),
     tells("hang", "WindowHang"),
-    keepsQuiet()
+    keepsQuiet(),
+    survivesAnUpdate()
   ])
   console.log("The reports say what broke, and nothing about who it was")
 } finally {
@@ -75,6 +76,27 @@ async function tells(name, fault, keep) {
     if (keep !== undefined) writeFileSync(keep, receiver.asked[1].body)
     const frames = event.exception.values[0].stacktrace.frames.map((frame) => frame.function)
     console.log(`${name}: ${event.release} ${JSON.stringify(event.contexts)}\n  ${frames.slice(-6).join(" > ")}`)
+  } finally {
+    receiver.close()
+  }
+}
+
+async function survivesAnUpdate() {
+  const person = await somebody("updated", true)
+  const receiver = await listen([200])
+  try {
+    await person.open({ port: receiver.port, breaks: "NativeCrash" }).ended
+    const record = JSON.parse(person.report())
+    person.rewrite(JSON.stringify({ ...record, build: record.build + 1 }))
+    const next = person.open({ port: receiver.port })
+    await until("the crash of another build arrives", () => receiver.asked.length === 1)
+    const event = JSON.parse(receiver.asked[0].body.split("\n")[2])
+    hasShape(event, SHAPE, "event")
+    assert.equal(event.dist, String(record.build + 1))
+    const { frames } = event.exception.values[0].stacktrace
+    assert.ok(frames.length > 0 && frames.every((frame) => frame.function === "unknown"))
+    await person.close(next)
+    console.log("updated: the crash of another build names that build and the places in it")
   } finally {
     receiver.close()
   }
@@ -141,6 +163,7 @@ async function somebody(name, shares) {
     home,
     waiting: () => readdirSync(own).filter((file) => file.startsWith("trial-report.")),
     report: () => (existsSync(join(own, "trial-report")) ? readFileSync(join(own, "trial-report"), "utf8") : ""),
+    rewrite: (text) => writeFileSync(join(own, "trial-report"), text),
     open(trial) {
       const words = ["--server-data", data, "--cache", join(home, "cache"), "--client-data", own, "--headless"]
       const env = {

@@ -149,6 +149,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
             | .Problem(.LocalData(_) | .DamagedData | .Save(_)) => .None
         }
         if failed is .Some(kind) { h.record(kind) }
+        if a.window.update_came_back() { h.record(.UpdateCameBack) }
         if a.window.has_set_aside() { h.record(.DamagedData) }
         if move h.next(!line.take_events().is_empty()) is .Some(issue) {
             line.send_latest(.Failed(move issue), { _ => false })
@@ -190,7 +191,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
         .Off => {}
     }
     if allow {
-        if errors.live.Native.start(std.bytes.of_str(path), t.build.number) == 1 {
+        if errors.live.start(path, t.build) {
             a.recorder = .Recording(Handled {})
             errors.live.Native.flags(a.window.report_flags())
             errors.live.Native.server(a.report_server)
