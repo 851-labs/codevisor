@@ -77,6 +77,8 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 
 Machines don’t ask each other what a person set up. The client carries it, as the Swift app does: `client.fleet_sync` merges the lists of `/v1/sync` between the machines that answer, and the later change wins. It keeps them in `client.sqlite` under the names that the Swift app uses, so a change also reaches a machine that comes back after the first one is gone. It follows `sync.changed` and asks nothing on a timer. A sandbox only hears which harnesses there are. On two scratch servers a plugin and a skill with its file were on the other one two seconds after they were added, and gone two seconds after their removal. The same happened when the other machine was away meanwhile.
 
+Each machine of a built-in tool says what it lacks, such as the packages to install for Computer Use on Ubuntu. For any other server it only says “Unavailable”, since its error could repeat what somebody typed.
+
 The page of an installed plugin counts its tools, skills, events, panes and its own automations. Each opens a list. An automation names its chat and why it is paused. Accounts show only for plugins that have them.
 
 A machine elsewhere signs in through a browser here only if the cloud takes the callback, so that machine has to belong to the account. If it doesn’t, the app says so at once. If the provider refuses the cloud’s callback, this computer signs in with its own copy of the plugin, and the account carries the sign-in to the other machines. An interrupted start is never repeated by itself, since it may have begun.
@@ -88,7 +90,7 @@ The question before an account goes names the account and how many automations n
 - [x] Review configuration and restrictions during installation and inspect skills, events and panes from a live plugin.
 - [x] See saved credential hints and the same compact account fields as on Mac.
 - [x] See the other machines’ switches catch up after a disconnect or a refused change.
-- [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
+- [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine. What blocks it shows on Linux. The permissions of a Mac and the extension need a real Mac and Chrome.
 - [x] Sign in on this computer when a plugin card was sent from another machine and see how to recover if that machine disconnects.
 - [x] Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.
 - [x] Sign out, reconnect or remove an account with active subscriptions and see what to do if removal is refused.

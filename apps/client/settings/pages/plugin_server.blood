@@ -294,13 +294,22 @@ fn Plugins.peer_row(
         }
         .Known(value) => if value.enabled {
             if value.server.connection_state is .NeedsAuthorization | .Expired { item.detail = "Sign in required" }
-            if value.server.connection_state is .Error | .Unavailable { item.detail = "Unavailable" }
+            if blocker(value.server) is .Some(reason) { item.detail = move reason }
         }
         .Absent | .Unavailable | .Listing(_) | .Reading(_, _) | .Found(_) => {}
     }
     item
 }
 
+/// Why a server that is on can't be used on its machine. Only for a built-in one are the words our own. An error of
+/// another could repeat what somebody typed.
+fn blocker(s: api.McpServer) -> Option<str> {
+    if s.connection_state is .Error | .Unavailable {
+        let is_ours = s.kind is .ComputerUse | .BrowserUse
+        return .Some(if is_ours { (s.detail ?? "Unavailable").clone() } else { "Unavailable" })
+    }
+    .None
+}
 @derive(Copy, Eq) enum ComputerAccess { Checking, Blocked, Allowed }
 fn computer_access(device: client.device.Device) -> ComputerAccess {
     let result = ComputerAccess.Allowed
