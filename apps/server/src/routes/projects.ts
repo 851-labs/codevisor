@@ -32,6 +32,7 @@ import { routeProjectCloneAccess } from "./project-clone-access.js"
 import { readCloneJob } from "./project-clone-jobs.js"
 import { cancelProjectSetup, routeProjectFromGit } from "./project-clone.js"
 import { addProject } from "./project-create.js"
+import { requireReadableFolder } from "./project-folder-access.js"
 import { probeProject } from "./project-probe.js"
 import { projectRecommendationsForRequest } from "./project-recommendations.js"
 import { routePublishProjectRemote } from "./project-remote.js"
@@ -176,11 +177,9 @@ const createProject = async (
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<boolean> => {
-  const project = await addProject(
-    services,
-    fanout,
-    await readSchema(request, CreateProjectRequestSchema)
-  )
+  const wanted = await readSchema(request, CreateProjectRequestSchema)
+  await requireReadableFolder(wanted.folderPath)
+  const project = await addProject(services, fanout, wanted)
   writeJson(response, 201, await probeProject(services.checkouts, serverId, project))
   return true
 }
