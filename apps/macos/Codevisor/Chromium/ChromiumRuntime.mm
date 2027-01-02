@@ -1,6 +1,7 @@
 #import "ChromiumRuntime.h"
 #include "include/cef_app.h"
 #include "include/cef_application_mac.h"
+#include <string>
 #include <vector>
 
 @interface CVChromiumView (Runtime)
@@ -26,6 +27,10 @@ void CVPrepareChromiumApplication(void) {
 
 namespace {
 CefString RuntimeString(NSString *value) { return CefString(value.UTF8String ?: ""); }
+void DisableFeature(const CefRefPtr<CefCommandLine>& command, const std::string& name) {
+  const std::string others = command->GetSwitchValue("disable-features");
+  command->AppendSwitchWithValue("disable-features", others.empty() ? name : others + "," + name);
+}
 class Application final : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
@@ -36,6 +41,7 @@ class Application final : public CefApp, public CefBrowserProcessHandler {
     command->AppendSwitch("disable-renderer-backgrounding");
     command->AppendSwitch("disable-backgrounding-occluded-windows");
     command->AppendSwitchWithValue("enable-features", "WebMCP,WebMCPTesting");
+    DisableFeature(command, "NativeNotifications");
   }
   void OnScheduleMessagePumpWork(int64_t delay) override {
     dispatch_async(dispatch_get_main_queue(), ^{ ChromiumRuntime::Shared().SchedulePump(delay); });

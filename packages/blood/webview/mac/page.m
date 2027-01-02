@@ -364,7 +364,10 @@ int32_t web_start(void) {
     if (!version || strcmp(version, CEF_API_HASH_PLATFORM)) return 0;
     char *argv[] = {(char *)bundle.executablePath.fileSystemRepresentation, "--disable-background-networking",
                     "--disable-component-update", "--no-first-run", "--disable-auto-reload",
-                    "--disable-chrome-login-prompt", "--disable-quic", NULL, NULL};
+                    "--disable-chrome-login-prompt", "--disable-quic",
+                    // At its start Chromium asks which notifications still show, and launches a helper for that. macOS
+                    // then asks the person whether that helper may notify them. Pages can't send any here.
+                    "--disable-features=NativeNotifications", NULL, NULL};
     int argc = sizeof(argv) / sizeof(*argv) - 2;
     if (keep) {
         NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
