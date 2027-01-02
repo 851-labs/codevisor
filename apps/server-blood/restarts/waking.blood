@@ -1,0 +1,24 @@
+namespace server.restarts
+
+/// So many chats wake at once after an update. Each starts its agent, which costs the computer most in its first
+/// moments.
+const WOKEN_TOGETHER: u64 = 3
+/// The next chat waits until one of them speaks, and no longer than this, so a slow agent holds nobody up.
+const LONGEST_WAKE_MS: f64 = 3000.0
+
+struct Wake { chat: str, until_ms: f64 }
+
+/// The jobs of the chats that wake now.
+fn State.next_to_wake(mut state: State, now_ms: f64) -> Vec<server.values.Value> needs { std.sys.Random } {
+    state.waking = [wake.clone() for wake in state.waking if wake.until_ms > now_ms]
+    let jobs: Vec<server.values.Value> = []
+    for pause in mut state.paused {
+        if state.waking.len() >= WOKEN_TOGETHER { break }
+        let .Some(job) = pause.dispatch() else { continue }
+        state.waking.push(Wake { chat: pause.chat(), until_ms: now_ms + LONGEST_WAKE_MS })
+        jobs.push(job)
+    }
+    jobs
+}
+
+fn State.end_wake(mut state: State, chat: str) { state.waking = [wake.clone() for wake in state.waking if wake.chat != chat] }

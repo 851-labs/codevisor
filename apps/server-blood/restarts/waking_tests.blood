@@ -1,0 +1,35 @@
+namespace server.restarts
+
+priv fn with_waiting(chats: u64) -> Board {
+    let board = Board.new()
+    board.with({ mut state =>
+        for number in 0..chats { state.paused.push(.Waiting { turn: server.values.object().with_text("sessionId", "chat-$number") }) }
+    })
+    move board
+}
+
+priv fn woken(board: Board, now_ms: f64) -> Vec<str> needs { std.sys.Random } {
+    [job.said("sessionId") for job in board.with({ mut state => state.next_to_wake(now_ms) })]
+}
+
+test "the next chat wakes as soon as one of the first speaks" {
+    let board = with_waiting(5)
+    defer Board.release(move board)
+    provide { std.sys.Host } {
+        assert woken(board, 0.0) == ["chat-0", "chat-1", "chat-2"]
+        assert woken(board, 100.0) == []
+        board.with({ mut state => state.end_wake("chat-1") })
+        assert woken(board, 200.0) == ["chat-3"]
+        assert woken(board, 300.0) == []
+    }
+}
+
+test "chats that are slow to speak hold the others up for three seconds at most" {
+    let board = with_waiting(5)
+    defer Board.release(move board)
+    provide { std.sys.Host } {
+        assert woken(board, 0.0).len() == 3
+        assert woken(board, LONGEST_WAKE_MS - 1.0) == []
+        assert woken(board, LONGEST_WAKE_MS) == ["chat-3", "chat-4"]
+    }
+}

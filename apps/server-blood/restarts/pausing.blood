@@ -2,15 +2,34 @@ namespace server.restarts
 
 priv struct Target { chat: str, agent: str, turn: server.values.Value, tasks: Vec<str> }
 
-priv linear struct Interruption { app: server.app.App, target: Target, done: std.sync.Sink<()> }
+priv linear struct Interruption { app: server.app.App, target: Target, done: std.sync.Sink<Stop> }
 
-fn pause_live_turns(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } {
-    let .Ok(live) = try live_chats_in(app, scope) else { return }
-    let targets = [target for chat in live if target_for(app, chat) is .Some(target)]
-    if targets.len() == 0 || !app.restarts.begin_destroying(generation) { return }
+priv enum Round { First, Late }
+
+/// What a stop came to. A turn can begin right after it, and only an agent that ended can't begin one.
+priv enum Stop { Ended { chat: str }, Runs, Failed { chat: str, reason: str } }
+
+/// Stops everybody who works, and returns the chats whose agent ended with that.
+fn pause_live_turns(app: server.app.App, generation: u64, scope: Scope) -> Vec<str> needs { server.app.AppHost } {
+    let (ended, problems) = stop_turns(app, generation, scope, .First, [])
+    for problem in problems { log(problem) }
+    ended
+}
+
+/// A prompt can be so young that its agent begins the turn only after it was stopped. So who still works is stopped once
+/// more.
+fn pause_late_turns(app: server.app.App, generation: u64, scope: Scope, mut ended: Vec<str>) needs { server.app.AppHost } {
+    let (more, _) = stop_turns(app, generation, scope, .Late, ended)
+    ended.append_cloned(more)
+}
+
+priv fn stop_turns(app: server.app.App, generation: u64, scope: Scope, round: Round, ended: Vec<str>) -> (Vec<str>, Vec<str>) needs { server.app.AppHost } {
+    let .Ok(live) = try live_chats_in(app, scope) else { return ([], []) }
+    let targets = [target for chat in live if !ended.contains(chat) && target_for(app, chat) is .Some(target)]
+    if targets.len() == 0 || !app.restarts.begin_destroying(generation) { return ([], []) }
     defer app.restarts.end_destroying()
     remember_paused(app, [target.turn.clone() for target in targets])
-    log("Restart drain pausing ${targets.len()} live turn(s)")
+    if round is .First { log("Restart drain pausing ${targets.len()} live turn(s)") }
     interrupt_all(app, targets)
 }
 
@@ -45,8 +64,8 @@ priv fn running_turn(page: server.values.Value) -> Option<str> {
     items[items.len - 1].owned("turnId")
 }
 
-priv fn interrupt_all(app: server.app.App, targets: Vec<Target>) needs { server.app.AppHost } {
-    let done = std.sync.Channel.unbounded<()>()
+priv fn interrupt_all(app: server.app.App, targets: Vec<Target>) -> (Vec<str>, Vec<str>) needs { server.app.AppHost } {
+    let done = std.sync.Channel.unbounded<Stop>()
     defer std.sync.Channel.release(move done)
     for target in targets {
         let interruption = Interruption { app: app.share(), target: target.clone(), done: done.sink() }
@@ -55,18 +74,30 @@ priv fn interrupt_all(app: server.app.App, targets: Vec<Target>) needs { server.
             Interruption.end(move interruption)
         }), { move refused => Interruption.end(move refused) })
     }
-    for _ in targets { let _: Option<()> = try done.recv() }
+    let ended: Vec<str> = []
+    let problems: Vec<str> = []
+    for _ in targets {
+        match try done.recv() {
+            .Ok(.Ended { chat }) => ended.push(chat.clone()),
+            .Ok(.Failed { chat, reason }) => problems.push("Restart drain could not interrupt $chat: $reason"),
+            .Ok(.Runs) | .Err(_) => {},
+        }
+    }
+    (ended, problems)
 }
 
 priv fn Interruption.run(interruption: Interruption) needs { server.app.AppHost } {
     let app = interruption.app
     let target = interruption.target
     let _ = app.pausing.add(target.chat)
-    match try stop_turn(app, target) {
-        .Ok(outcome) => if outcome.is_text("runtimeState", "retire") { remember_retired(app, target, outcome) },
-        .Err(failure) => log("Restart drain could not interrupt ${target.chat}: ${failure.message}"),
+    let stop: Stop = match try stop_turn(app, target) {
+        .Ok(outcome) => if outcome.is_text("runtimeState", "retire") {
+            remember_retired(app, target, outcome)
+            .Ended { chat: target.chat.clone() }
+        } else { .Runs },
+        .Err(failure) => .Failed { chat: target.chat.clone(), reason: failure.message.clone() },
     }
-    let _ = interruption.done.send(())
+    let _ = interruption.done.send(stop)
 }
 
 /// A question stays open, so its turn is only cancelled.

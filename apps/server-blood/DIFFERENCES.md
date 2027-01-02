@@ -62,6 +62,9 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
   alone for a while (`harness/README.md`). Node starts one more each time somebody asks, and leaves it.
 - An agent that hangs ends by force when somebody stops or closes its chat and it isn't done after 10
   seconds, or 2 in an update (`harness/README.md`). Node waits for its answer without a limit.
+- After an update three chats go on at once, and the next one as soon as one of them speaks. Node wakes
+  one every three seconds.
+- A turn that begins while the server pauses for an update is stopped too. Node waits 15 seconds for it.
 - Closing a Pi chat in the middle of a turn ends the turn.
 - Bursts of messages from Grok, Cursor and OpenCode stay in order.
 - `opencode serve` that never prints its address gives up after a while.

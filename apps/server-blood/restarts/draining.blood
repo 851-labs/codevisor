@@ -94,8 +94,7 @@ priv fn run_drain(app: server.app.App, drain: u64, generation: u64, scope: Scope
     defer app.restarts.finish_drain(drain)
     if !app.restarts.is_current(generation) || app.is_closing() { return }
 
-    pause_live_turns(app, generation, scope)
-    wait_until_idle(app, generation, scope)
+    wait_until_idle(app, generation, scope, pause_live_turns(app, generation, scope))
     if !app.restarts.is_current(generation) || app.is_closing() { return }
     let problem = problem_finalizing(app, generation, scope)
     if !app.restarts.is_current(generation) { return }
@@ -106,7 +105,8 @@ priv fn run_drain(app: server.app.App, drain: u64, generation: u64, scope: Scope
     if app.restarts.mark_drained(drain, std.sys.Clock.now() + PATIENCE_NS) { tell_change(app) }
 }
 
-priv fn wait_until_idle(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } {
+priv fn wait_until_idle(app: server.app.App, generation: u64, scope: Scope, stopped: Vec<str>) needs { server.app.AppHost } {
+    let ended = stopped.clone()
     let until = server.text.now_ms() + SETTLES_MS
     while count_live(app, generation, scope) > 0 && server.text.now_ms() < until {
         let next = server.text.now_ms() + COUNT_EVERY_MS
@@ -114,6 +114,7 @@ priv fn wait_until_idle(app: server.app.App, generation: u64, scope: Scope) need
             look_again()
             if !app.restarts.is_current(generation) || app.is_closing() { return }
         }
+        pause_late_turns(app, generation, scope, mut ended)
     }
 }
 
