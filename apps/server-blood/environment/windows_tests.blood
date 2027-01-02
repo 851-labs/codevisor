@@ -1,0 +1,16 @@
+namespace server.environment
+
+test "Git is told once about long paths, beside what it was told before" {
+    let environment = Environment.of(["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Ada"])
+    for _ in 0..2 { environment.let_git_use_long_paths() }
+    assert environment.entries() == [
+        "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Ada"
+        "GIT_CONFIG_KEY_1=core.longpaths", "GIT_CONFIG_VALUE_1=true"
+    ]
+    let own = Environment.of(["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.longPaths", "GIT_CONFIG_VALUE_0=false"])
+    own.let_git_use_long_paths()
+    assert own.entries().len() == 3
+    let fresh = Environment.of([])
+    fresh.let_git_use_long_paths()
+    assert fresh.get("GIT_CONFIG_COUNT") == .Some("1") && fresh.get("GIT_CONFIG_KEY_0") == .Some("core.longpaths")
+}

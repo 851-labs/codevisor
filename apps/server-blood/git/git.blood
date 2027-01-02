@@ -11,6 +11,13 @@ pub linear struct Git {
 
 pub struct Place { pub folder: str, pub env: Option<server.environment.Environment> = .None }
 
+fn Place.environment(at: Place) -> Option<server.environment.Environment> needs { std.sys.ProcSys } {
+    if std.os.target() != .Windows { return at.env.clone() }
+    let environment = at.env.clone() ?? server.environment.Environment.inherited()
+    environment.let_git_use_long_paths()
+    .Some(environment)
+}
+
 priv struct Found { path: str, git: str }
 
 pub fn Git.new() -> Git {
