@@ -56,7 +56,7 @@ priv fn space(mut v: ui.View<Msg>) {
     v.end(move g)
 }
 pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let pad = ui.Insets { left: if size.w < 300.0 { kit.SPACE_S } else { 0.0 } }
+    let pad = ui.Insets { left: if size.w < 300.0 { kit.SPACE_S } else { 0.0 }, right: 1.0 }
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad }
     v.row("options", bar) { mut v =>
         v.arrow_keys()
@@ -186,8 +186,9 @@ priv fn State.header(
         }
         space(mut v)
         if f.patch is .Text(_) {
-            let pad = ui.Insets { right: kit.SPACE_XS }
-            v.row("counts", ui.Box { gap: kit.SPACE_XS, pad }) { mut v => counts(meta.counts, p, mut v) }
+            counts(meta.counts, p, mut v)
+            let gap = v.open_stack("gap", ui.Box { w: .Fixed(1.0) })
+            v.end(move gap)
         }
         let label = if viewed { "Mark unviewed" } else { "Mark viewed" }
         let tick = if viewed { client.icons.Icon.Viewed } else { client.icons.Icon.Unviewed }
