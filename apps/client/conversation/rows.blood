@@ -20,6 +20,9 @@ enum Changed { All, Items(Set<str>) }
 struct Surroundings {
     access: Access = .Interactive, senders: Vec<Child> = [], clock: ResumeClock = .Unread
     power: client.workspaces.Power = .Awake, art: Art = Art {}
+    /// The line whose words show.
+    words: Option<transcript.RowId> = .None
+    start: Option<client.chats.Setup> = .None
 }
 
 /// All rows of a chat. Only the items in `changed` are made again.
@@ -36,10 +39,10 @@ fn rows_of(
     let retry = retry_prompt(c, around.access)
     let progress = has_tasks(c)
     let limited = limited_turn(c)
-    if c.items.is_empty() || !(c.items[0] is .Prompt(_)) { opening_setups(mut out, c, bodies) }
+    if c.items.is_empty() || !(c.items[0] is .Prompt(_)) { opening_setups(mut out, c, bodies, around.start) }
     for i in 0..c.items.len() {
         let item = c.items[i]
-        if i > 0 { setups_after(mut out, c, i - 1, bodies) }
+        if i > 0 { setups_after(mut out, c, i - 1, bodies, around.start) }
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
             let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
             split_rows(mut out, t, cut, fresh, bodies, around.art)
@@ -56,7 +59,8 @@ fn rows_of(
         match item {
             .Prompt(p) => {
                 if p.more is .Some(source) { out.push(.Changed(message_control(source, bodies))) }
-                for row in move sent_rows(p, bodies, tiles, around.senders) { out.push(.Changed(move row)) }
+                let rows = sent_rows(p, bodies, tiles, around.senders, "", around.words)
+                for row in move rows { out.push(.Changed(move row)) }
             }
             .Turn(t) => {
                 let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
@@ -70,7 +74,7 @@ fn rows_of(
             }
         }
     }
-    if !c.items.is_empty() { setups_after(mut out, c, c.items.len() - 1, bodies) }
+    if !c.items.is_empty() { setups_after(mut out, c, c.items.len() - 1, bodies, around.start) }
     if activity_row(c) is .Some(row) { out.push(.Changed(move row)) }
     // A bot can publish the user's message before the session takes it from the queue.
     for w in c.waiting {

@@ -12,6 +12,7 @@ priv fn setup_step(s: client.chats.Setup, bodies: Vec<Reading>) -> transcript.Wo
     log.id = .Some(if s.more is .Some(source) { body_id(source) } else { row_id(s.id, "log") })
     step.symbol = client.icons.Icon.Warning.symbol()
     step.open = true
+    step.is_warning = true
     step.detail = why.clone()
     if !log.detail.is_empty() { step.children.push(move log) }
     step
@@ -42,13 +43,26 @@ priv fn add_setups(mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, aft
     }
 }
 /// Those from before the agent could work. They are at the very start, so they wait until that is loaded.
-fn opening_setups(mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, bodies: Vec<Reading>) {
-    if !c.has_earlier { add_setups(mut out, c, .None, bodies) }
+fn opening_setups(
+    mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, bodies: Vec<Reading>, start: Option<client.chats.Setup>
+) {
+    if c.has_earlier { return }
+    if start is .Some(s) { out.push(.Changed(transcript.Row.work(setup_step(s, bodies)).with_id(setup_line(s)))) }
+    add_setups(mut out, c, .None, bodies)
+}
+/// The machines are known apart from the chat, and can come after it.
+pub fn State.show_start(mut s: State, start: Option<client.chats.Setup>, now: u64) {
+    if s.start == start { return }
+    s.start = start.clone()
+    s.sync_rows(.Items(Set.new()), now)
 }
 /// Those after item `i`. The message that started the chat stands over the opening ones.
-fn setups_after(mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, i: u64, bodies: Vec<Reading>) {
-    if c.setups.is_empty() { return }
-    if i == 0 && c.items[0] is .Prompt(_) { opening_setups(mut out, c, bodies) }
+fn setups_after(
+    mut out: Vec<transcript.RowUpdate>, c: client.chats.Chat, i: u64, bodies: Vec<Reading>
+    start: Option<client.chats.Setup>
+) {
+    if c.setups.is_empty() && start.is_none() { return }
+    if i == 0 && c.items[0] is .Prompt(_) { opening_setups(mut out, c, bodies, start) }
     add_setups(mut out, c, .Some(c.items[i].id().to_owned()), bodies)
 }
 fn setup_body(c: client.chats.Chat, id: transcript.RowId) -> Option<client.chats.Body> {

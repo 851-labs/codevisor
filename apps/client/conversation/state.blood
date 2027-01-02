@@ -21,6 +21,9 @@ pub struct State {
     priv field: ui.Id = ui.Id.none()
     priv tiles: Vec<Tile> = []
     priv art: Art = Art {}
+    priv words: WordsPanel = .Closed
+    /// How the sandbox was set up that this chat began with.
+    priv start: Option<client.chats.Setup> = .None
     priv bodies: Vec<Reading> = []
     priv browser: Browser = .Idle
     priv chat: client.workspaces.ChatId
@@ -86,6 +89,7 @@ pub enum Msg {
     ShowFind, FindTimeout(u64), Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
     FromDraft(Option<client.models.Selection>)
     LoadingSign(client.chats.Sign, core.RequestId), DarkSigns(bool)
+    Words(kit.PopoverMsg), WordsText(kit.markdown.Msg)
     LoadingShot(str, core.RequestId), LoadingBuildIcon(str, core.RequestId)
     LoadingImage(str, core.RequestId), Image(client.media.Event)
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)

@@ -38,5 +38,6 @@ test "a failed workflow says why under its title, and a good one what came out" 
     let made = tool_step("t", step, [], Art {
         signs: [SignPicture { sign: .Site("https://example.org"), stage: .Ready(image) }]
     })
+    assert made.detail == "done" && made.picture is .Some(plain) && !plain.has_plate
     assert made.detail == "done" && made.picture is .Some(p) && p.source == "file:/a.png" && p.shape is .Tile
 }

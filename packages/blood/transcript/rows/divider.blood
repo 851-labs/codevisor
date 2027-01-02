@@ -29,7 +29,7 @@ fn draw_divider(
     kit.fill_rect(mut v, ui.Rect.new(r.x, middle, side, 1.0), rule)
     kit.fill_rect(mut v, ui.Rect.new(r.x + w - side, middle, side, 1.0), rule)
     let at = kit.open_place_at(mut v, "line${spot.line}", r.x + left - PADDING, y)
-    let fill = g.p.mixed_ink(if line.open { 0.1 } else { 0.0 })
+    let fill = g.p.mixed_ink(if d.is_open { 0.1 } else { 0.0 })
     let style = v.style(ui.Style { bg: .Some(fill), radius: spot.h / 2.0, focus_for: v.scope_id().child("head") })
     let head = v.open_stack("head", ui.Box { w: .Fixed(inner + PADDING * 2.0), h: .Fixed(spot.h), style })
     let base = g.row_baseline(spot.h)
@@ -48,6 +48,7 @@ fn draw_divider(
     }
     kit.set_accessibility_label(mut v, if d.aside.is_empty() { line.title } else { "${line.title}, ${d.aside}" })
     v.end(move head)
-    add_toggle(mut v, g, r, line, spot)
+    v.describe(if d.is_open { ui.EXPANDED } else { ui.COLLAPSED }, "")
+    v.on_click(.OpenDivider { row: r.row.id, me: v.scope_id().child("head") })
     v.end(move at)
 }

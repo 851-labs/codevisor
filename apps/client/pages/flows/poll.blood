@@ -95,6 +95,21 @@ pub fn State.thumbnails(s: State, machine: client.workspaces.MachineId) -> Vec<M
     out
 }
 
+/// The chats of this page, to ask for what is known about each.
+pub fn State.chats(s: State) -> Vec<client.workspaces.ChatId> {
+    let out: Vec<client.workspaces.ChatId> = []
+    for tab in s.tabs { for leaf in tab.leaves { if leaf.descriptor is .Chat { id, .. } { out.push(id.clone()) } } }
+    out
+}
+pub fn State.show_start(
+    mut s: State, chat: client.workspaces.ChatId, start: Option<client.chats.Setup>, now: u64
+) {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if leaf.descriptor is .Chat { id, .. } && id == chat { leaf.content.show_start(start, now) }
+        }
+    }
+}
 pub fn State.show_builds(mut s: State, builds: client.conversation.BuildCards, now: u64) {
     for tab in mut s.tabs { for leaf in mut tab.leaves { leaf.content.show_builds(builds, now) } }
 }

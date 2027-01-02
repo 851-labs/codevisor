@@ -237,7 +237,9 @@ fn open_popover<Msg>(
     )
     let .Some(r) = a.rect else { return PopoverGroups { holder: move holder, inner: .None } }
     let tip: Option<PopoverTip> = if has_pointer && a.place is .Some(anchor) {
-        popover_tip(r, anchor.rect, p)
+        // `r` is in the pane, and the control in the window.
+        let (pane, at) = (o.pane ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0), anchor.rect)
+        popover_tip(r, ui.Rect.new(at.x - pane.x, at.y - pane.y, at.w, at.h), p)
     } else { .None }
     let side = v.open_col(
         "side",

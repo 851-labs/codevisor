@@ -266,6 +266,9 @@ fn ready(path: str, kind: client.media.Kind, size: client.media.Size, folder: Op
         defer client.saving.Image.close(handle)
         copy.width = client.saving.Image.width(handle)
         copy.height = client.saving.Image.height(handle)
+        if size is .Small {
+            copy.ink = ink_of(copy.width, copy.height) { x, y => client.saving.Image.pixel(handle, x, y) }
+        }
     }
     .Ready(move copy)
 }

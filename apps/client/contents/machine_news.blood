@@ -7,6 +7,12 @@ pub fn State.rest(mut s: State, power: client.workspaces.Power, now: u64) {
     part.rest(power, now)
     s = .Chat(move part)
 }
+pub fn State.show_start(mut s: State, start: Option<client.chats.Setup>, now: u64) {
+    if !(s is .Chat(_)) { return }
+    let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.show_start(start, now)
+    s = .Chat(move part)
+}
 pub fn State.show_builds(mut s: State, builds: client.conversation.BuildCards, now: u64) {
     if !(s is .Chat(_)) { return }
     let .Chat(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }

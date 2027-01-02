@@ -11,7 +11,7 @@ namespace client.chats
     pub log: str = ""
     pub more: Option<Body> = .None
 }
-@derive(Copy, Eq, Show) pub enum SetupKind { Worktree, Project, Sandbox }
+@derive(Copy, Eq, Show) pub enum SetupKind { Worktree, Project, Sandbox, Start }
 @derive(Eq, Show) pub enum SetupStage { Running, Done { ms: Option<u64> }, Failed { why: str } }
 
 pub fn Setup.title(s: Setup) -> str {
@@ -19,6 +19,7 @@ pub fn Setup.title(s: Setup) -> str {
         .Worktree => ("Setting up worktree", "Set up worktree", "set up worktree")
         .Project => ("Setting up project", "Set up project", "set up project")
         .Sandbox => ("Restoring sandbox", "Restored sandbox", "restore sandbox")
+        .Start => ("Starting sandbox", "Started sandbox", "start sandbox")
     }
     match s.stage {
         .Running => "$active…"

@@ -10,8 +10,10 @@ const DELETE: str = "delete"
 /// A bubble for what a person wrote, and a line with its sender for anything else.
 fn sent_rows(
     p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile>, senders: Vec<Child>, waits: str = ""
+    open: Option<transcript.RowId> = .None
 ) -> Vec<transcript.Row> {
-    let .Some(row) = notice_row(p, message_text(p.text, p.more, bodies), senders, waits) else {
+    let text = message_text(p.text, p.more, bodies)
+    let .Some(row) = notice_row(p, text, senders, waits, open == .Some(row_id(p.id, "prompt"))) else {
         return [prompt_row(p, bodies, tiles)]
     }
     let out = [move row]

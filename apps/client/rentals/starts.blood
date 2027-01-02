@@ -1,0 +1,119 @@
+/// How the sandbox of a chat was set up. The server of this computer keeps the steps, and their log while it runs.
+namespace client.rentals
+
+/// The log is asked for once, when a chat shows that began with its sandbox.
+priv struct StartLog { box: str, stage: LogStage }
+priv enum LogStage { Wanted, Asked(core.RequestId), Read(Vec<str>) }
+struct StartLogs { priv all: Vec<StartLog> = [] }
+
+@derive(Eq, Show) pub struct Start { pub box: str, pub ms: u64, pub log: str }
+
+priv fn milliseconds(time: str) -> Option<i64> { .Some((try std.time.parse_rfc3339(time)).ok()?.ns / 1_000_000) }
+/// From the first step to the end of the last. None while it is still at it.
+priv fn duration(steps: Vec<api.SandboxSetupStep>) -> Option<u64> {
+    let (from, to): (Option<i64>, i64) = (.None, 0)
+    for step in steps {
+        let start = milliseconds(step.started_at)?
+        from = .Some(std.num.min(from ?? start, start))
+        to = std.num.max(to, milliseconds(step.ended_at.clone()?)?)
+    }
+    .Some(std.num.max(0, to - from?).to_u64())
+}
+/// Only the chat that the sandbox was made for began with it.
+priv fn began(box: api.Sandbox, space: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> bool {
+    if box.agent_id is .Some(agent) { return agent == chat.text }
+    box.workspace_id is .Some(id) && std.text.lower(id) == std.text.lower(space.id.text)
+        && space.main_chat == .Some(chat.clone())
+}
+pub fn State.start_of(
+    s: State, space: client.workspaces.Workspace, chat: client.workspaces.ChatId
+) -> Option<Start> {
+    let box = s.box(space.machine.text)?
+    if !began(box, space, chat) { return .None }
+    let steps = box.steps.clone()?
+    let ms = duration(steps)?
+    let lines: Vec<str> = []
+    for log in s.starts.all { if log.box == box.id && log.stage is .Read(all) { lines = all.clone() } }
+    // The server forgets the log when it restarts. What was done is still known.
+    if lines.is_empty() {
+        for step in steps {
+            let took = milliseconds(step.ended_at.clone() ?? "") ?? 0
+            let began_at = milliseconds(step.started_at) ?? took
+            lines.push("${step_title(step.stage)} · ${(std.num.max(0, took - began_at) + 500) / 1000}s")
+        }
+    }
+    .Some(Start { box: box.id.clone(), ms, log: std.text.join(lines, "\n") })
+}
+pub fn State.want_start_log(mut s: State, box: str) {
+    if !s.starts.all.any({ one => one.box == box }) { s.starts.all.push(StartLog { box: box.clone(), stage: .Wanted }) }
+}
+fn StartLogs.wanted(l: StartLogs) -> Option<str> {
+    for one in l.all { if one.stage is .Wanted { return .Some(one.box.clone()) } }
+    .None
+}
+fn StartLogs.asked(mut l: StartLogs, box: str, id: core.RequestId) {
+    for one in mut l.all { if one.box == box && one.stage is .Wanted { one.stage = .Asked(id) } }
+}
+fn StartLogs.hear(mut l: StartLogs, id: core.RequestId, lines: Vec<api.SandboxSetupLog>) {
+    for one in mut l.all { if one.stage is .Asked(ticket) && ticket == id { one.stage = .Read(log_text(lines)) } }
+}
+
+/// A Cloud's log doesn't say which step a line is from, and then a heading would be wrong.
+pub fn log_text(all: Vec<api.SandboxSetupLog>) -> Vec<str> {
+    let steps = !all.is_empty() && all.any({ one => one.stage != all[0].stage })
+    let out: Vec<str> = []
+    for i in 0..all.len() {
+        if steps && (i == 0 || all[i].stage != all[i - 1].stage) { out.push("==> ${step_title(all[i].stage)}") }
+        out.push(all[i].line.clone())
+    }
+    out
+}
+priv fn step_title(stage: api.SandboxSetupStage) -> str {
+    match stage {
+        .Tart => "Installing Tart", .Container => "Installing Apple’s container tool", .Image => "Setting up the image"
+        .Create => "Creating sandbox", .Boot => "Booting sandbox", .Install => "Installing Codevisor"
+        .SignIn => "Signing in to Codevisor", .Sync => "Syncing your setup", .Clone => "Preparing the folder"
+        .Unrecognized(text) => text.clone()
+    }
+}
+
+priv fn taken(stage: api.SandboxSetupStage, from: str, to: Option<str>) -> api.SandboxSetupStep {
+    api.SandboxSetupStep { stage: stage.clone(), started_at: from.clone(), ended_at: to.clone() }
+}
+test "the chat that a sandbox was made for knows how long that took and what was done" {
+    let chat = client.workspaces.ChatId { text: "chat" }
+    let space = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Work", main_chat: .Some(chat.clone())
+        machine: client.workspaces.MachineId { text: "cloud:one" }
+    }
+    let box = api.Sandbox {
+        id: "box", name: "Linux", provider: .Daytona, project_id: "", state: .Ready, created_at: ""
+        device_id: .Some("one"), workspace_id: .Some("SPACE"), steps: .Some([
+            taken(.Create, "2026-01-02T03:04:05.000Z", .Some("2026-01-02T03:04:15.000Z"))
+            taken(.Boot, "2026-01-02T03:04:15.000Z", .None)
+        ])
+    }
+    let s = State { boxes: [box.clone()] }
+    // It is still at it.
+    assert s.start_of(space, chat) is .None
+    box.steps = .Some([
+        taken(.Create, "2026-01-02T03:04:05.000Z", .Some("2026-01-02T03:04:15.000Z"))
+        taken(.Boot, "2026-01-02T03:04:15.000Z", .Some("2026-01-02T03:04:47.400Z"))
+    ])
+    s.boxes = [box.clone()]
+    assert s.start_of(space, chat) is .Some(start) && start.ms == 42_400
+        && start.log == "Creating sandbox · 10s\nBooting sandbox · 32s"
+    assert s.start_of(space, client.workspaces.ChatId { text: "later" }) is .None
+    // An agent that was started there has a chat of its own.
+    box.agent_id = .Some("agent")
+    s.boxes = [box]
+    assert s.start_of(space, chat) is .None && s.start_of(space, client.workspaces.ChatId { text: "agent" }) is .Some(_)
+    s.want_start_log("box")
+    s.want_start_log("box")
+    let id = core.RequestId.new(1)
+    assert s.starts.wanted() == .Some("box")
+    s.starts.asked("box", id)
+    s.starts.hear(id, [api.SandboxSetupLog { machine_id: "", stage: .Create, stream: .Stdout, line: "made it" }])
+    assert s.starts.wanted() is .None
+    assert s.start_of(space, client.workspaces.ChatId { text: "agent" }) is .Some(start) && start.log == "made it"
+}

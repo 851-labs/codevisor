@@ -107,3 +107,19 @@ priv fn draw_task(mut v: ui.View<Msg>, key: str, task: client.chats.Task, w: f32
     }
     v.end(move at)
 }
+
+/// Whether all that is new in a turn is more text at its end, as for nearly every event while an answer comes in.
+fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
+    let n = s.known.items.len()
+    if n == 0 || t.parts.is_empty() { return false }
+    let .Turn(before) = s.known.items[n - 1] else { return false }
+    if before.id != t.id || before.parts.len() != t.parts.len() || before.details != t.details { return false }
+    if before.compaction != t.compaction { return false }
+    if before.proposal != t.proposal { return false }
+    let last = t.parts.len() - 1
+    let .Said(old) = before.parts[last] else { return false }
+    let .Said(next) = t.parts[last] else { return false }
+    if old.id != next.id || old.more != next.more || old.attachments != next.attachments { return false }
+    for i in 0..last { if before.parts[i] != t.parts[i] { return false } }
+    before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
+}

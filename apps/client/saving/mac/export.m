@@ -101,6 +101,17 @@ uint64_t cv_markup_save(uint64_t handle, const uint8_t *bytes, uint64_t count) {
 }
 void cv_markup_close(uint64_t handle) { CGContextRelease((CGContextRef)(uintptr_t)handle); }
 
+uint32_t cv_markup_pixel(uint64_t handle, uint64_t x, uint64_t y) {
+    CGContextRef ctx = (CGContextRef)(uintptr_t)handle;
+    if (!ctx || x >= CGBitmapContextGetWidth(ctx) || y >= CGBitmapContextGetHeight(ctx)) return 0;
+    const uint8_t *row = (const uint8_t *)CGBitmapContextGetData(ctx) + y * CGBitmapContextGetBytesPerRow(ctx);
+    const uint8_t *p = row + x * 4;
+    uint32_t a = p[3];
+    if (!a) return 0;
+    uint32_t r = MIN(255u, p[0] * 255u / a), g = MIN(255u, p[1] * 255u / a), b = MIN(255u, p[2] * 255u / a);
+    return a << 24 | r << 16 | g << 8 | b;
+}
+
 uint64_t cv_markup_width(uint64_t handle) {
     return CGBitmapContextGetWidth((CGContextRef)(uintptr_t)handle);
 }
