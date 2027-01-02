@@ -21,6 +21,10 @@
 - [x] View and control a real Mac from Linux, tried over the Atlantic with a round trip of 100 ms. Scrolling text shows 56 new pictures a second with the software decoder for HEVC, and a client without HEVC gets H.264. Letters, capitals, signs, arrows and shortcuts arrive in order from an American and a German keyboard.
 - [x] Reach a shared Mac when nothing direct gets through, over the relays of Codevisor Cloud and encrypted from end to end. The relay lets a signed-in client in by the key that the cloud knows.
 
+## When a desktop connects
+
+A Desktop tab connects by itself, view only, as soon as a person sees it, also after a restart, as in Swift. A tab that nobody looks at never starts a picture: not the restored workspace, not a tab behind another one, and not a window behind another app's. After 60 seconds out of sight it lets go. Control is never taken by itself, also when the last choice on that machine was to have it. Coming back within those 60 seconds or after a gap in the network gives back the control that the person had. After somebody closed the connection, on either side, or another device took it, no tab for that machine connects by itself until the app ends or the person presses the button. A network that failed doesn't count as that.
+
 ## Left
 
 - [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference

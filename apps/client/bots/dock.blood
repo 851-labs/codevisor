@@ -59,6 +59,9 @@ pub fn State.take_closes(mut s: State) -> Vec<Msg> {
 pub fn State.sites(s: State, shows: bool) -> Vec<(client.sites.Site, bool)> {
     s.pages.sites(if shows { s.selected.clone() } else { .None })
 }
+pub fn State.dock_machine(s: State, key: str) -> Option<client.workspaces.MachineId> {
+    .Some(s.pages.current(key)?.machine().to_owned())
+}
 pub fn State.front_dock(s: State) -> Option<client.workspaces.WorkspaceId> { s.pages.front_dock(s.selected) }
 pub fn State.desktops(s: State) -> Vec<(client.workspaces.WorkspaceId, str, kit.dock.PaneId)> { s.pages.desktops() }
 pub fn State.deliver_docks(s: State, mut events: Vec<client.contents.PaneEvent>) -> Vec<Msg> {

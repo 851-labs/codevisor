@@ -45,6 +45,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
+    s.hear_desktop(m)
     if live_message(m) is .Some(live) { return s.handle(.Computer(live.clone()), mut cmds) }
     match move m {
         .ArchiveChild(child) => s.request_archive(move child, mut cmds)
