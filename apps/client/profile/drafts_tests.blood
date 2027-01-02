@@ -50,17 +50,17 @@ priv fn keeps(folder: str, draft: client.drafts.Draft) -> bool needs { sqlite.Na
         assert keeps(folder, written("chat/a", "New"))
         let old: Vec<client.drafts.Draft> = [written("chat/a", "Old"), written("chat/b", "Old too")]
         let archive = Archive { source: "1", now: old.clone(), before: .None }
-        assert taken_over(folder, "swift") is .None && import_drafts(folder, "swift", archive)
+        assert taken_over(folder, "swift") is .None && import_drafts(folder, "swift", archive, { a, b => a == b })
         assert taken_over(folder, "swift") == .Some("1")
         assert text_at(folder, "chat/a") == "New" && text_at(folder, "chat/b") == "Old too"
         // It was sent, and the next start doesn't bring it back.
         assert keeps(folder, client.drafts.Draft { place: at("chat/b") })
-        assert import_drafts(folder, "swift", archive) && text_at(folder, "chat/b") == ""
+        assert import_drafts(folder, "swift", archive, { a, b => a == b }) && text_at(folder, "chat/b") == ""
         // The Swift app was used again. What it left alone stays as it is here.
         let later: Vec<client.drafts.Draft> = [written("chat/b", "Old too"), written("chat/c", "Later")]
-        assert import_drafts(folder, "swift", Archive { source: "2", now: later, before: .Some(old) })
+        assert import_drafts(folder, "swift", Archive { source: "2", now: later, before: .Some(old) }, { a, b => a == b })
         assert text_at(folder, "chat/a") == "New" && text_at(folder, "chat/b") == "" && text_at(folder, "chat/c") == "Later"
-        assert import_drafts(folder, "another", Archive { source: "", now: [], before: .None })
+        assert import_drafts(folder, "another", Archive { source: "", now: [], before: .None }, { a, b => a == b })
         assert taken_over(folder, "another") is .Some(_)
     }
 }

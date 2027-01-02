@@ -42,17 +42,22 @@ pub struct Archive { pub source: str, pub now: Vec<client.drafts.Draft>, pub bef
 
 /// Takes over an archive of another app. Either all of it is there afterwards, or nothing is and the next start tries
 /// again. The archive is taken over again only when it says something else, because then the other app was used since:
-/// an update went wrong, or the person went back. Call it with an empty archive too.
-pub fn import_drafts(folder: str, name: str, archive: Archive) -> bool needs { sqlite.Native, std.sys.Fs } {
+/// an update went wrong, or the person went back. Call it with an empty archive too. `is_same` is whether two drafts
+/// say the same, because whoever opens one may write it down in another form.
+pub fn import_drafts(
+    folder: str, name: str, archive: Archive, is_same: (client.drafts.Draft, client.drafts.Draft) -> bool
+) -> bool needs { sqlite.Native, std.sys.Fs } {
     if taken_over(folder, name) == .Some(archive.source.clone()) { return true }
-    let changes = archive.changes(drafts(folder))
+    let changes = archive.changes(drafts(folder), is_same)
     changes.push(.Put { table: .Values, key: "$IMPORTED$name", json: std.json.encode(archive.source) })
     (try write_values(folder, changes.view_of())) is .Ok(_)
 }
 
 /// The first time a place that has a draft keeps its own. After that only what the other app changed counts, and it
 /// was the last. So nothing comes back that was sent here or there.
-priv fn Archive.changes(a: Archive, own: Vec<client.drafts.Draft>) -> Vec<client.storage.Change> {
+priv fn Archive.changes(
+    a: Archive, own: Vec<client.drafts.Draft>, is_same: (client.drafts.Draft, client.drafts.Draft) -> bool
+) -> Vec<client.storage.Change> {
     let out: Vec<client.storage.Change> = []
     let now: Vec<client.drafts.Draft> = []
     for d in a.now { client.drafts.put(mut now, d) }
@@ -60,12 +65,12 @@ priv fn Archive.changes(a: Archive, own: Vec<client.drafts.Draft>) -> Vec<client
         return [.PutNew { table: .Values, key: "$DRAFT${d.place.text}", json: std.json.encode(d) } for d in now]
     }
     for d in now {
-        if client.drafts.find(before, d.place) == .Some(d.clone()) { continue }
+        if client.drafts.find(before, d.place) is .Some(old) && is_same(old, d) { continue }
         out.push(.Put { table: .Values, key: "$DRAFT${d.place.text}", json: std.json.encode(d) })
     }
     for d in before {
         // What was written here since stays.
-        let is_untouched = client.drafts.find(own, d.place) == .Some(d.clone())
+        let is_untouched = client.drafts.find(own, d.place) is .Some(mine) && is_same(mine, d)
         if client.drafts.find(now, d.place) is .Some(_) || !is_untouched { continue }
         out.push(.Remove { table: .Values, key: "$DRAFT${d.place.text}" })
     }

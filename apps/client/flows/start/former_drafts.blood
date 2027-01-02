@@ -12,7 +12,7 @@ fn import_composers(folder: str) needs { sqlite.Native, std.sys.Fs } {
         let before: Option<Vec<drafts.Draft>> = match last {
             .Some(text) => drafts_in(folder, name, text, false), .None => .None
         }
-        let _ = profile.import_drafts(folder, name, profile.Archive { source, now, before })
+        let _ = profile.import_drafts(folder, name, profile.Archive { source, now, before }, composer.says_the_same)
     }
 }
 
@@ -173,6 +173,15 @@ priv fn text_of(folder: str, chat: str) -> str needs { sqlite.Native, std.sys.Fs
         write_chats(folder, prompts([("1", "Same"), ("2", "Sent in between"), ("3", "First")]))?
         import_composers(folder)
         assert text_of(folder, "2") == "Sent in between"
+        // That chat was open, and its composer wrote the draft down again.
+        let place = drafts.DraftPlace { text: "chat/local/${CHAT}2" }
+        let again = drafts.Draft { place: place.clone(), text: "Sent in between" }
+        let db = storage.Database.open(folder)?
+        let wrote = try db.apply([
+            .Put { table: .Values, key: "draft.${place.text}", json: std.json.encode(again) }
+        ])
+        storage.Database.close(move db)
+        let _ = wrote?
         write_chats(folder, prompts([("4", "Written in between"), ("3", "First and second"), ("1", "Same")]))?
         import_composers(folder)
         assert text_of(folder, "1") == "Same" && text_of(folder, "2") == ""
