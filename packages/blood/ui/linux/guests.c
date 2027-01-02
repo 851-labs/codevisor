@@ -598,3 +598,4 @@ void guests_listen(int file, void (*ready)(void)) { listens = (typeof(listens)){
 int guests_file(void) { return listens.file; }
 void guests_ready(void) { if (listens.ready) listens.ready(); }
 void guests_wake(void) { blood_linux_wake(); }
+bool guests_have_dark_desktop(void) { return settings()->scheme == SCHEME_DARK; }

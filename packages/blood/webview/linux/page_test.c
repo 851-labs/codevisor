@@ -74,6 +74,7 @@ bool guest_lends(uint32_t slot, const GuestLoan *is) {
 }
 void guests_listen(int file, void (*ready)(void)) { ear.file = file; ear.ready = ready; }
 void guests_wake(void) {}
+bool guests_have_dark_desktop(void) { return false; }
 uint64_t blood_linux_open_outside(const uint8_t *what, uint64_t len) { (void)what; return len; }
 uint64_t blood_linux_show_outside(const uint8_t *path, uint64_t len) { (void)path; return len; }
 
@@ -150,10 +151,12 @@ static void visit(uint32_t slot, const char *page) {
     // The page before may still have said that it is finished.
     assert(hears_since(slot, own, "\"finished\":true"));
 }
+#define SAY_LOOK "document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'"
 static void visit_dark(uint32_t slot) {
-    visit(slot, "<script>document.title = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'</script>");
+    visit(slot, "<script>" SAY_LOOK "</script>");
     assert(hears(slot, "\"title\":\"dark\""));
 }
+#define AS_THE_APP "<style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>"
 static uint32_t color_at(uint32_t slot, uint32_t x, uint32_t y) {
     GuestPicture p = {0};
     uint32_t there = 0;
@@ -509,6 +512,23 @@ static void drag_things(void) {
 }
 static int answer(char *out, size_t room, const char *format, int id, const char *with) { return snprintf(out, room, format, id, with); }
 
+// In a dark app on a light desktop, no page turns light when the next one takes its place.
+static void stay_dark(uint32_t slot) {
+    visit(slot, AS_THE_APP);
+    assert(shows(slot, 0x000000));
+    const uint32_t before = corner[slot];
+    go_to(slot, AS_THE_APP);
+    for (const uint64_t until = now_ms() + PATIENCE_MS; color_at(slot, 1, 1) != corner[slot] && now_ms() < until; listen_for(1)) {
+        GuestPicture p = {0};
+        if (!guests[slot].calls->draws(guests[slot].self, true, &p)) continue;
+        uint32_t first, last;
+        memcpy(&first, p.pixels + p.row + 4, sizeof first);
+        memcpy(&last, p.pixels + (size_t)(p.height - 1) * p.row, sizeof last);
+        assert((first & 0xffffff) != before || (last & 0xffffff) == 0);
+    }
+    assert(shows(slot, 0x000000));
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     const uint64_t begun = now_ms();
@@ -524,7 +544,7 @@ int main(void) {
     act(1, ACTION_SHOW, "");
 
     // One that can be light or dark is what the app is, and hears when that changes.
-    visit(1, "<style>:root{color-scheme:light dark;background:light-dark(white,black)}</style>");
+    visit(1, AS_THE_APP);
     assert(shows(1, 0x000000));
     web_dark(0);
     assert(shows(1, 0xffffff));
@@ -657,6 +677,14 @@ int main(void) {
     web_dark(1);
     assert(shows(1, 0x000000));
     visit_dark(1);
+    // Also when that changes again before they have answered, and no page that comes later hears of it.
+    for (int32_t i = 0; i < 4; i++) web_dark(i % 2);
+    for (int i = 0; i < 2; i++) {
+        visit(1, "<body style='margin:0;height:100vh'><script>onkeydown = () => " SAY_LOOK "</script>");
+        wait_for_page(1);
+        press(1, 38, 'a', 'a', 0);
+        assert(hears(1, "\"title\":\"dark\""));
+    }
     act(1, ACTION_TOOLS, "");
     assert(hears(5, "\"closed\":true"));
     visit_dark(1);
@@ -689,6 +717,7 @@ int main(void) {
     act(1, ACTION_VISIT, "data:text/html,<title>A new browser</title><body style='background:rgb(9,8,7)'>");
     assert(hears(1, "\"finished\":true") && hears(1, "A new browser") && shows(1, 0x090807));
     visit_dark(1);
+    stay_dark(1);
 
     const uint64_t ending = now_ms();
     web_stop();

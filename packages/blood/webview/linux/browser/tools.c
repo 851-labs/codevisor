@@ -26,9 +26,9 @@ typedef struct Tools {
     // The numbers of what we asked, or 0.
     int target, attached, ready, place;
     char *session;
-    char *media; // What they said last of how the page shall look. Light or dark is up to the app if they leave it empty.
-    bool can_point; // Their model of the page is there.
-    int node;       // What they shall show once it is, or 0.
+    bool choose_look; // They say light or dark themselves. Otherwise that is up to the app.
+    bool can_point;   // Their model of the page is there.
+    int node;         // What they shall show once it is, or 0.
 } Tools;
 static Tools *all;
 
@@ -121,15 +121,7 @@ static void pass_on(const Tools *t, const char *message) {
     size_t size = strlen(message), length;
     if (!t->session || !size || message[size - 1] != '}') return;
     Text whole = {0};
-    // A page is what the app is, and not what the system is, as long as the tools don't say one of the two.
-    static const char unset[] = "{\"name\":\"prefers-color-scheme\",\"value\":\"";
-    const char *scheme = strstr(message, unset), *from = message;
-    if (scheme && scheme[sizeof unset - 1] == '"') {
-        from = scheme + sizeof unset - 1;
-        put_bytes(&whole, message, (size_t)(from - message));
-        put(&whole, color_scheme());
-    }
-    put_bytes(&whole, from, size - 1 - (size_t)(from - message));
+    put_bytes(&whole, message, size - 1);
     if (!session_at_end(message, size, &length)) {
         put(&whole, SESSION);
         put(&whole, t->session);
@@ -141,12 +133,24 @@ static void pass_on(const Tools *t, const char *message) {
     RELEASE(host);
     free(whole.text);
 }
-static void tools_say(Tools *t, const char *message) {
-    if (strstr(message, "\"method\":\"Emulation.setEmulatedMedia\"")) {
-        free(t->media);
-        t->media = copy_of(message);
-    }
+#define SCHEME "{\"name\":\"prefers-color-scheme\",\"value\":\""
+// They say of every setting that it is empty until somebody chooses there. For Chromium that would count as said.
+static void drop_empty_scheme(char *message) {
+    static const char empty[] = SCHEME "\"}";
+    char *from = strstr(message, empty);
+    if (!from) return;
+    const char *to = from + sizeof empty - 1;
+    if (from[-1] == ',') from--;
+    else if (*to == ',') to++;
+    memmove(from, to, strlen(to) + 1);
+}
+static void tools_say(Tools *t, char *message) {
+    const bool is_look = strstr(message, "\"method\":\"Emulation.setEmulatedMedia\"");
+    if (is_look) drop_empty_scheme(message);
     pass_on(t, message);
+    if (is_look) t->choose_look = strstr(message, SCHEME);
+    // What they chose before ends, and what the app says with it.
+    if (is_look && !t->choose_look) dress(t->page);
     if (t->can_point || !strstr(message, "\"method\":\"Overlay.enable\"")) return;
     t->can_point = true;
     point_at_node(t);
@@ -261,21 +265,17 @@ void drop_tools(const Page *page) {
         ask(t->page, &unheard, "Target.detachFromTarget", params.text);
         free(params.text);
         // What they set goes with them, and the color scheme too.
-        cef_browser_host_t *host = t->page->browser->get_host(t->page->browser);
-        dress(host);
-        RELEASE(host);
+        dress(t->page);
     }
     if (t->page_ear) RELEASE(t->page_ear);
     if (t->own_ear) RELEASE(t->own_ear);
-    free(t->media);
     free(t->session);
     free(t);
 }
 
-void dressed(const Page *page) {
+bool tools_choose_look(const Page *page) {
     const Tools *t = tools_with(page);
-    // What they set would count again with the next page.
-    if (t && t->page == page && t->media) pass_on(t, t->media);
+    return t && t->page == page && t->choose_look;
 }
 void turn_tools(Page *page) {
     Page *own = page->tools ? page_in(page->tools) : NULL;

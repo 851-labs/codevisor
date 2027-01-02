@@ -70,7 +70,7 @@ void turn_tools(Page *page) {
     RELEASE(host);
 }
 
-void dressed(const Page *page) { (void)page; }
+bool tools_choose_look(const Page *page) { (void)page; return false; }
 
 // ---- Pictures
 
