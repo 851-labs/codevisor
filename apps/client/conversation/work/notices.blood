@@ -25,7 +25,7 @@ fn is_notice(p: client.chats.Prompt) -> bool {
 fn notice_title(p: client.chats.Prompt, senders: Vec<Child>) -> str {
     match p.source {
         .Written | .External => ""
-        .Event => event_step(p.text, p.id, senders).title
+        .Event => event_step(p.text, senders).title
         .ForkMarker => "Chat forked"
         .Agent { chat, machine } => by_agent(chat, machine.clone(), "", senders, "").name
         .App(plugin) => plugin.clone()
@@ -33,17 +33,15 @@ fn notice_title(p: client.chats.Prompt, senders: Vec<Child>) -> str {
 }
 
 /// `waits` says what it still waits for while it is on its way to the agent.
-fn notice_row(p: client.chats.Prompt, text: str, senders: Vec<Child>, waits: str = "") -> Option<transcript.Row> {
+fn notice_row(
+    p: client.chats.Prompt, text: str, senders: Vec<Child>, waits: str = "", is_open: bool = false
+) -> Option<transcript.Row> {
     let id = row_id(p.id, "prompt")
     let step = match p.source {
         .Written | .External => return .None
-        .Event => event_step(text, p.id, senders)
+        .Event => event_step(text, senders)
         .ForkMarker => transcript.WorkStep { title: text.clone(), symbol: client.icons.Icon.Branch.symbol() }
-        .Agent { chat, machine } => {
-            let step = by_agent(chat, machine.clone(), "", senders, "sent a message").step()
-            step.note = with_quotes(text)
-            step
-        }
+        .Agent { chat, machine } => by_agent(chat, machine.clone(), "", senders, "sent a message").step()
         .App(plugin) => transcript.WorkStep {
             title: "$plugin sent a message", symbol: client.icons.Icon.Chat.symbol(), note: with_quotes(text)
         }
@@ -52,7 +50,7 @@ fn notice_row(p: client.chats.Prompt, text: str, senders: Vec<Child>, waits: str
         return .Some(transcript.Row.marker(.Sparkles, step.title, time).with_id(id))
     }
     if step.divider is .Some(words) {
-        step.divider = .Some(transcript.Divider { aside: waits.clone(), ..words.clone() })
+        step.divider = .Some(transcript.Divider { aside: waits.clone(), is_open, ..words.clone() })
     }
     step.id = .Some(id)
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
@@ -103,6 +101,6 @@ fn compaction_row(t: client.chats.Turn) -> transcript.Row {
 fn State.surroundings(s: State) -> Surroundings {
     Surroundings {
         access: s.access, senders: s.senders(), clock: s.resume_clock.clone(), power: s.power.clone()
-        art: s.art.clone()
+        art: s.art.clone(), words: s.words.row(), start: s.start.clone()
     }
 }

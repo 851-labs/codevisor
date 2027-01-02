@@ -67,7 +67,7 @@ fn State.take_log(mut s: State, id: core.RequestId, answer: client.projects.Answ
     if !(s.first is .Some(page) && page.log is .Reading(active) && active == id) { return true }
     s.set_log(.Resting)
     let .Ok(all) = result else { return true }
-    let lines = log_text(all)
+    let lines = client.rentals.log_text(all)
     let body = std.text.join(lines, "\n")
     s.lines = kit.terminal.LogState.new()
     s.line_count = lines.len()
@@ -127,24 +127,6 @@ fn State.draw_log(s: State, w: f32, room: f32, p: kit.Palette, mut v: ui.View<Ms
         v.scope("lines", { (move m: kit.terminal.LogMsg) -> Msg => .LogList(move m) }) { mut v =>
             s.lines.draw(p, mut v, "Sandbox setup log", w, height)
         }
-    }
-}
-/// A Cloud's log doesn't say which step a line is from, and then a heading would be wrong.
-priv fn log_text(all: Vec<api.SandboxSetupLog>) -> Vec<str> {
-    let steps = !all.is_empty() && all.any({ one => one.stage != all[0].stage })
-    let out: Vec<str> = []
-    for i in 0..all.len() {
-        if steps && (i == 0 || all[i].stage != all[i - 1].stage) { out.push("==> ${step_title(all[i].stage)}") }
-        out.push(all[i].line.clone())
-    }
-    out
-}
-priv fn step_title(stage: api.SandboxSetupStage) -> str {
-    match stage {
-        .Tart => "Installing Tart", .Container => "Installing Apple’s container tool", .Image => "Setting up the image"
-        .Create => "Creating sandbox", .Boot => "Booting sandbox", .Install => "Installing Codevisor"
-        .SignIn => "Signing in to Codevisor", .Sync => "Syncing your setup", .Clone => "Preparing the folder"
-        .Unrecognized(text) => text.clone()
     }
 }
 /// What stops a machine that is there, and the next safe step.

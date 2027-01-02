@@ -53,6 +53,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .LoadingSign(sign, id) => s.loading_sign(sign, id)
         .LoadingShot(file, id) => s.loading_shot(file, id)
         .LoadingBuildIcon(build, id) => s.loading_build_icon(build, id)
+        .Words(m) => s.on_words(m, mut cmds)
+        .WordsText(m) => return s.on_words_text(move m, mut cmds)
         .DarkSigns(dark) => s.show_signs_for(dark, now)
         .Image(event) => s.image_arrived(move event, now)
         .Body(event) => s.receive_body(event, now)
@@ -150,6 +152,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.pane_header = header
         }
         .TypedAt(at) => s.typed = .Some(at)
+        .Transcript(.OpenDivider { row, me }) => s.open_words(row, me, mut cmds)
         .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)
         .Transcript(m) => {
             let toggle: Option<transcript.LineId> = if m is .ToggleStep { line, .. } { .Some(line) } else { .None }
@@ -315,21 +318,6 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
     s.recheck_original(paging || whole)
-}
-/// Whether all that is new in a turn is more text at its end, as for nearly every event while an answer comes in.
-priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
-    let n = s.known.items.len()
-    if n == 0 || t.parts.is_empty() { return false }
-    let .Turn(before) = s.known.items[n - 1] else { return false }
-    if before.id != t.id || before.parts.len() != t.parts.len() || before.details != t.details { return false }
-    if before.compaction != t.compaction { return false }
-    if before.proposal != t.proposal { return false }
-    let last = t.parts.len() - 1
-    let .Said(old) = before.parts[last] else { return false }
-    let .Said(next) = t.parts[last] else { return false }
-    if old.id != next.id || old.more != next.more || old.attachments != next.attachments { return false }
-    for i in 0..last { if before.parts[i] != t.parts[i] { return false } }
-    before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {

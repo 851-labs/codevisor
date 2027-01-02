@@ -7,6 +7,7 @@ impl client.calls.Question<client.rentals.Event> for Question {
             .List => api.get_sandboxes()
             .Wake(box) => api.post_sandbox_wake(box)
             .Remove(box) => api.delete_sandbox(box)
+            .Log(box) => api.get_sandbox_log(box, api.GetSandboxLogQuery {})
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.rentals.Event {
@@ -14,6 +15,7 @@ impl client.calls.Question<client.rentals.Event> for Question {
             .List => .Listed(reply.read())
             .Wake(box) => .Woken(box.clone(), reply.read())
             .Remove(_) => .Removed(reply.done())
+            .Log(_) => .Logged(reply.read())
         }
         client.rentals.Event { id, answer }
     }

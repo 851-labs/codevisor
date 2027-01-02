@@ -61,6 +61,8 @@ pub enum Msg {
     Focus(bool)
     /// `from` is where the window is, to stay there.
     ToggleStep { line: LineId, from: Option<ScrollAnchor> }
+    /// The words of a divider, which its owner shows beside `me`.
+    OpenDivider { row: RowId, me: ui.Id }
     ToggleWrap { code: u64, from: Option<ScrollAnchor> }
     /// `me` is the control that had the click, for the keyboard to come back to.
     OpenLink { row: RowId, to: str, me: ui.Id }

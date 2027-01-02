@@ -19,40 +19,36 @@ fn Happening.step(h: Happening, more: u64 = 0) -> transcript.WorkStep {
     }
 }
 
-/// A single wake can report several independent tasks. Each detail has a stable disclosure.
-fn event_step(text: str, owner: str, senders: Vec<Child>) -> transcript.WorkStep {
-    let all: Vec<(Happening, str)> = []
-    let total: u64 = 0
+priv struct Event { header: str, body: str }
+priv fn events_in(text: str) -> Vec<Event> {
+    let all: Vec<Event> = []
     let pos: u64 = 0
     while pos < text.len() {
         let start = text[pos..].find(OPEN_EVENT) ?? break
         pos += start + OPEN_EVENT.len()
         let stop = text[pos..].find(">") ?? break
-        let header = text[pos..pos + stop]
         let body = pos + stop + 1
         let end = text[body..].find(END_EVENT) ?? break
-        // A digest stands for many.
-        total += std.num.max(1, std.text.parse_u64(attribute(header, "count")) ?? 1)
         let words = text[body..body + end].clone()
-        all.push((happening(header, senders), words.replace("<\\/", "</").trim().clone()))
+        all.push(Event { header: text[pos..pos + stop].clone(), body: words.replace("<\\/", "</").trim().clone() })
         pos = body + end + END_EVENT.len()
     }
-    if all.is_empty() {
-        let step = unknown().step()
-        step.detail = text.clone()
-        return step
-    }
-    // What a person would want to know names the line.
-    let named = all.find_index({ one => one.0 != unknown() }) ?? 0
-    let step = all[named].0.step(total - 1)
-    if all.len() == 1 { step.detail = all[0].1.clone(); return step }
-    for i in 0..all.len() {
-        step.children.push(transcript.WorkStep {
-            id: .Some(row_id(owner, "event $i")), title: all[i].0.title(), symbol: all[i].0.symbol.clone()
-            detail: all[i].1.clone()
-        })
-    }
-    step
+    all
+}
+/// A single wake can report several things. What a person would want to know names the line.
+fn event_step(text: str, senders: Vec<Child>) -> transcript.WorkStep {
+    let all = events_in(text)
+    if all.is_empty() { return unknown().step() }
+    let total: u64 = 0
+    // A digest stands for many.
+    for one in all { total += std.num.max(1, std.text.parse_u64(attribute(one.header, "count")) ?? 1) }
+    let told = [happening(one.header, senders) for one in all]
+    told[told.find_index({ one => one != unknown() }) ?? 0].step(total - 1)
+}
+/// What they say, without the tags that they came in.
+fn event_words(text: str) -> str {
+    let all = events_in(text)
+    if all.is_empty() { text.trim().clone() } else { std.text.join([one.body.clone() for one in all], "\n\n") }
 }
 
 priv fn attribute(header: str, key: str) -> str {

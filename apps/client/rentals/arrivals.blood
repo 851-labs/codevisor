@@ -138,6 +138,6 @@ fn Arrivals.hear(mut a: Arrivals, e: Event, mut cmds: ui.Cmds<Msg>) -> bool {
             }
             true
         }
-        .Woken(_, _) => false
+        .Woken(_, _) | .Logged(_) => false
     }
 }

@@ -9,7 +9,10 @@ priv layer Silent: Rentals, Notes {
     fn ask(machine: client.workspaces.MachineId, task: Task) -> core.RequestId {
         desk.with { mut d =>
             d.serial += 1
-            d.asked.push(match task { .List => "list on ${machine.text}", .Wake(box) => "wake $box", .Remove(box) => "remove $box" })
+            d.asked.push(match task {
+                .List => "list on ${machine.text}", .Wake(box) => "wake $box", .Remove(box) => "remove $box"
+                .Log(box) => "log $box"
+            })
             core.RequestId.new(d.serial)
         }
     }

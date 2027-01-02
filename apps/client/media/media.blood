@@ -31,7 +31,10 @@ pub enum Document {
 pub struct CopyOnDisk {
     pub path: str, pub width: u64 = 0, pub height: u64 = 0
     pub document: Document = .Other
+    pub ink: Ink = .Any
 }
+/// Dark lines on nothing can't be seen on a dark ground.
+@derive(Copy, Eq, Show) pub enum Ink { Any, Dark }
 pub enum State {
     /// The file isn't there yet. The library looks again by itself, until it is there or nobody wants it any more.
     Waiting

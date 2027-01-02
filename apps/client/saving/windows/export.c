@@ -81,6 +81,15 @@ uint64_t cv_markup_save(uint64_t handle, const uint8_t *bytes, uint64_t count) {
     return ok;
 }
 
+extern int WINAPI GdipBitmapGetPixel(void *, int, int, UINT32 *);
+
+uint32_t cv_markup_pixel(uint64_t handle, uint64_t x, uint64_t y) {
+    Drawing *d = (Drawing *)(uintptr_t)handle;
+    UINT32 color = 0;
+    if (!d || x >= d->w || y >= d->h || GdipBitmapGetPixel(d->image, (int)x, (int)y, &color)) return 0;
+    return color;
+}
+
 uint64_t cv_markup_width(uint64_t handle) {
     return ((Drawing *)(uintptr_t)handle)->w;
 }

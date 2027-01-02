@@ -18,3 +18,29 @@ fn build_icon(build: str, png: str, folder: Option<str>) -> client.media.State n
     }
     ready(path, .Picture, .Small, folder)
 }
+
+priv const SAMPLES: u64 = 16
+/// What an icon is drawn in, from a few points of it. Only one that stands on nothing can be too dark to see.
+fn ink_of(w: u64, h: u64, pixel: (u64, u64) -> u32) -> client.media.Ink {
+    if w == 0 || h == 0 { return .Any }
+    let (seen, clear): (u64, u64) = (0, 0)
+    let light: f64 = 0.0
+    for j in 0..SAMPLES {
+        for i in 0..SAMPLES {
+            let c = pixel((i * 2 + 1) * w / (SAMPLES * 2), (j * 2 + 1) * h / (SAMPLES * 2))
+            if (c >> 24) < 128 { clear += 1; continue }
+            seen += 1
+            let (r, g, b) = ((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff)
+            light += (0.2126 * r.to_f64() + 0.7152 * g.to_f64() + 0.0722 * b.to_f64()) / 255.0
+        }
+    }
+    if seen > 0 && clear > SAMPLES * SAMPLES / 8 && light / seen.to_f64() < 0.3 { .Dark } else { .Any }
+}
+
+priv fn ring(x: u64, y: u64, ink: u32) -> u32 { if (x / 8 + y / 8) % 2 == 0 { ink } else { 0 } }
+test "only dark lines on nothing count as dark ink" {
+    assert ink_of(32, 32) { x, y => ring(x, y, 0xff181717u32) } is .Dark
+    assert ink_of(32, 32) { x, y => ring(x, y, 0xfff0f0f0u32) } is .Any
+    assert ink_of(32, 32) { _, _ => 0xff000000u32 } is .Any
+    assert ink_of(0, 0) { _, _ => 0u32 } is .Any
+}

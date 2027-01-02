@@ -10,9 +10,19 @@ fn State.follow_rentals(mut s: State, now: u64) {
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) && s.known.machine(w.machine) is .Some(m) {
             page.rest(m.power(), now)
+            if m.kind is .Sandbox {
+                for chat in page.chats() { page.show_start(chat, s.chosen.start_of(w, chat), now) }
+            }
         }
         page.show_builds(s.chosen.build_cards(), now)
     }
+}
+priv fn Chosen.start_of(
+    mut c: Chosen, w: client.workspaces.Workspace, chat: client.workspaces.ChatId
+) -> Option<client.chats.Setup> {
+    let start = c.rentals.start_of(w, chat)?
+    c.rentals.want_start_log(start.box)
+    .Some(client.chats.Setup { id: start.box, kind: .Start, stage: .Done { ms: .Some(start.ms) }, log: start.log })
 }
 fn Chosen.build_cards(c: Chosen) -> client.conversation.BuildCards {
     if c.preferences.is_on(.IosDistribution) { .Shown } else { .Hidden }

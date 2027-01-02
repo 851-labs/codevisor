@@ -182,6 +182,7 @@ pub fn State.draw(
         }
         s.draw_find(size.w, p, mut v)
         if accessory { s.children.draw_panel(p, mut v) }
+        s.draw_words(size, p, mut v)
     }
 }
 /// Tells when the person gets to the first item that is known, and when they leave it.

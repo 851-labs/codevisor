@@ -11,6 +11,7 @@ pub struct State {
     priv news: Vec<News> = []
     priv serial: u64 = 0
     pub arrivals: Arrivals = Arrivals {}
+    priv starts: StartLogs = StartLogs {}
 }
 enum Listing { Wanted, Asked(core.RequestId), Known }
 /// Nobody wants this machine any more. It is kept until its server has answered, over restarts too.
@@ -31,6 +32,7 @@ pub enum Msg {
     Look, LookAfter, GiveUp(u64)
     Returning(str, core.RequestId), ReturnAgain(str)
     Arrival(ArrivalMsg)
+    ReadingStart(str, core.RequestId)
 }
 priv const LOOK_MS: i64 = 2000
 priv const RETURN_AGAIN_MS: i64 = 15_000
@@ -99,6 +101,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg> nee
     for r in s.returns {
         if r.phase is .Wanted { return .Some(.Returning(r.box.clone(), Rentals.ask(home.id, .Remove(r.box.clone())))) }
     }
+    if s.starts.wanted() is .Some(box) { return .Some(.ReadingStart(box.clone(), Rentals.ask(home.id, .Log(box)))) }
     if !(s.list is .Wanted) { return .None }
     let has_any = known.machines.any({ m => m.kind is .Sandbox })
     if s.wakes.is_empty() && s.departures.is_empty() && !has_any { return .None }
@@ -122,12 +125,14 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             if w.serial == serial && !(w.phase is .Failed(_)) { w.phase = .Failed(NOT_AWAKE) }
         }
         .Arrival(m) => s.arrivals.on(move m)
+        .ReadingStart(box, id) => s.starts.asked(box, id)
         .Event(e) => if !s.arrivals.hear(e, mut cmds) { s.hear(move e, known, mut cmds) }
     }
 }
 
 priv fn State.hear(mut s: State, move e: Event, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
     match move e.answer {
+        .Logged(result) => s.starts.hear(e.id, if result is .Ok(log) { log.lines.clone() } else { [] })
         .Removed(result) => {
             let i = s.returns.find_index({ r => r.phase is .Asked(id) && id == e.id }) ?? return
             let box = s.returns[i].box.clone()

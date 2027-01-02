@@ -187,6 +187,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             else if s.end_hold is .Disclosure(_) { s.end_hold = .Free }
             s.keep_in_place(from)
         }
+        // Only the owner has the words.
+        .OpenDivider { .. } => {}
         .ToggleWrap { code, from } => {
             if !s.toggled_wraps.remove(code) { let _ = s.toggled_wraps.insert(code) }
             s.scroll_areas.remove(code, cmds.now())

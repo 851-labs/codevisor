@@ -28,6 +28,8 @@ pub struct WorkStep {
     pub opens_message: bool = false
     /// Its arrow comes first and its title is as strong as a label.
     pub has_leading_arrow: bool = false
+    /// Something went wrong that the person has to know.
+    pub is_warning: bool = false
     /// It happened between the messages: its words stand in the middle, between two rules.
     pub divider: Option<Divider> = .None
     pub open: bool = false
@@ -39,11 +41,17 @@ pub struct WorkStep {
     pub name: str = "", pub words: str, pub has_name_last: bool = false
     /// What it still waits for.
     pub aside: str = ""
+    /// Whether its words show now.
+    pub is_open: bool = false
 }
 
 /// The icon of an app has its own shape and some room around it. That of a site is a small tile.
 @derive(Copy, Eq) pub enum PictureShape { Tile, App }
-@derive(Eq) pub struct StepPicture { pub source: str, pub shape: PictureShape }
+@derive(Eq) pub struct StepPicture {
+    pub source: str, pub shape: PictureShape
+    /// A light plate under dark lines, which a dark page would swallow.
+    pub has_plate: bool = false
+}
 
 /// A subagent, by the harness's name for it.
 @derive(Copy, Eq, Show) pub enum RunStatus { Working, Failed, Stopped, Done }
@@ -102,6 +110,7 @@ struct Line {
     images: Vec<kit.images.Image> = []
     opens_message: bool = false
     has_leading_arrow: bool = false
+    is_warning: bool = false
     divider: Option<Divider> = .None
     /// Its title on the way from another one.
     text_change: Option<kit.TextTransition> = .None
@@ -132,6 +141,7 @@ fn Line.has_same_content(a: Line, b: Line) -> bool {
         && a.caption == b.caption
         && a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
         && a.picture == b.picture && a.divider == b.divider
+        && a.is_warning == b.is_warning
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
         && a.opens_message == b.opens_message
@@ -166,6 +176,7 @@ priv fn add_step(
             caption: step.caption.clone()
             id: step.id, has_leading_arrow: step.has_leading_arrow, title: step.title.clone()
             symbol: step.symbol.clone(), picture: step.picture.clone(), divider: step.divider.clone()
+            is_warning: step.is_warning
             file: step.file.clone(), subagent: step.subagent.clone(), open: step.open, is_in_group: child
         })
     }
