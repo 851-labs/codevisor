@@ -26,8 +26,7 @@ priv struct Kept {
     check: Check,
     program: str,
     at: f64,
-    seen: Option<server.values.Value>,
-    failure: Option<server.link.Failure>,
+    answer: Answer,
 }
 
 pub fn Shelf.new() -> Shelf {
@@ -59,19 +58,12 @@ fn Shelf.found_since(shelf: Shelf, check: Check, asked: f64) -> Option<Answer> {
     let key = check.key()
     shelf.all.with_mutex({ mut all =>
         let found = all.find(key)?
-        if found.at >= asked && found.check.program == check.program { .Some(found.answer()) } else { .None }
+        if found.at >= asked && found.check.program == check.program { .Some(found.answer.clone()) } else { .None }
     })
 }
 
 fn Shelf.keep(shelf: Shelf, check: Check, program: str, answer: Answer, now: f64, forgotten: u64) {
-    let kept = Kept { key: check.key(), check: check.clone(), program: program.clone(), at: now, seen: .None, failure: .None }
-    match answer {
-        .Seen { value } => { kept.seen = .Some(value.clone()) },
-        .Failed { failure, last } => {
-            kept.seen = last.clone()
-            kept.failure = .Some(failure.clone())
-        },
-    }
+    let kept = Kept { key: check.key(), check: check.clone(), program: program.clone(), at: now, answer: answer.clone() }
     shelf.all.with_mutex({ mut all =>
         if all.forgotten == forgotten { all.put(kept) }
     })
@@ -79,7 +71,7 @@ fn Shelf.keep(shelf: Shelf, check: Check, program: str, answer: Answer, now: f64
 
 fn Shelf.last_seen(shelf: Shelf, check: Check) -> Option<server.values.Value> {
     let key = check.key()
-    shelf.all.with_mutex({ mut all => all.find(key)?.seen })
+    shelf.all.with_mutex({ mut all => all.find(key)?.seen() })
 }
 
 fn Check.key(check: Check) -> str {
@@ -106,10 +98,10 @@ priv fn Shelved.put(mut shelved: Shelved, kept: Kept) {
 priv fn Shelved.known(shelved: Shelved, check: Check, now: f64) -> Option<Answer> {
     let .Some(kept) = shelved.find(check.key()) else { return shelved.from_another_project(check) }
     if kept.program != check.program || check.freshness == .Now { return .None }
-    if check.freshness == .Known && kept.seen is .Some(value) { return .Some(.Seen { value: value.clone() }) }
+    if check.freshness == .Known && kept.seen() is .Some(value) { return .Some(.Seen { value: value.clone() }) }
     if now - kept.at >= REST_MS { return .None }
-    let shows_models = kept.seen is .Some(_)
-    if shows_models || check.freshness == .Known { .Some(kept.answer()) } else { .None }
+    let shows_models = kept.seen() is .Some(_)
+    if shows_models || check.freshness == .Known { .Some(kept.answer.clone()) } else { .None }
 }
 
 priv fn Shelved.from_another_project(shelved: Shelved, check: Check) -> Option<Answer> {
@@ -117,12 +109,12 @@ priv fn Shelved.from_another_project(shelved: Shelved, check: Check) -> Option<A
     let found: Option<server.values.Value> = .None
     for kept in shelved.kept {
         let is_same = kept.check.harness == check.harness && kept.check.account == check.account && kept.program == check.program
-        if is_same && kept.check.selections is .None && kept.seen is .Some(value) { found = .Some(value.clone().without("skills")) }
+        if is_same && kept.check.selections is .None && kept.seen() is .Some(value) { found = .Some(value.clone().without("skills")) }
     }
     .Some(.Seen { value: found? })
 }
 
-priv fn Kept.answer(kept: Kept) -> Answer {
-    if kept.failure is .Some(failure) { return .Failed { failure: failure.clone(), last: kept.seen.clone() } }
-    .Seen { value: kept.seen.clone() ?? server.values.object() }
+/// What the agent offers, as it said last.
+priv fn Kept.seen(kept: Kept) -> Option<server.values.Value> {
+    match kept.answer { .Seen { value } => .Some(value.clone()), .Failed { last, .. } => last.clone() }
 }

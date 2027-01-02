@@ -2,7 +2,15 @@ namespace server.webpages
 
 priv struct Search { key: str, purpose: server.values.Value }
 
-priv struct Found { picture: Option<Picture> = .None, source: Option<str> = .None, has_tried_own: bool = false }
+/// `has_tried_own`: the server named icons of its own, and none of them could be had.
+priv struct Found { icon: Option<FoundIcon>, has_tried_own: bool = false }
+
+/// `source` says where the client may look for it again.
+priv struct FoundIcon { picture: Picture, source: Option<str> }
+
+priv fn found(picture: Option<Picture>, source: Option<str>) -> Found {
+    Found { icon: if picture is .Some(known) { .Some(FoundIcon { picture: known.clone(), source: source.clone() }) } else { .None } }
+}
 
 priv const MOST_ICON_BYTES: u64 = 524288
 priv const ICON_PAGE_BYTES: u64 = 2097152
@@ -23,11 +31,12 @@ pub fn icon_reply(app: server.app.App, request: server.http.Request) -> Option<s
 
 pub fn refresh_icon(app: server.app.App, about: server.values.Value) -> Option<Picture> needs { server.app.AppHost } {
     let key = about.said("key")
-    let found = look_for(about.record("purpose"))
-    if about.record("purpose").is_text("kind", "catalog") && found.picture is .None { if read_kept(icons_folder(app), key) is .Some(kept) { found = Found { picture: kept.picture } } }
-    let record = server.values.object().with_some_text("source", if found.picture is .Some(_) { found.source } else { .None }).with_some_flag("triedServerInfo", if found.has_tried_own { .Some(true) } else { .None })
-    keep(icons_folder(app), key, Kept { record, picture: found.picture.clone() })
-    found.picture
+    let result = look_for(about.record("purpose"))
+    if about.record("purpose").is_text("kind", "catalog") && result.icon is .None { if read_kept(icons_folder(app), key) is .Some(kept) { result = found(kept.picture, .None) } }
+    let record = server.values.object().with_some_text("source", if result.icon is .Some(icon) { icon.source.clone() } else { .None }).with_some_flag("triedServerInfo", if result.has_tried_own { .Some(true) } else { .None })
+    let picture: Option<Picture> = if result.icon is .Some(icon) { .Some(icon.picture.clone()) } else { .None }
+    keep(icons_folder(app), key, Kept { record, picture: picture.clone() })
+    picture
 }
 
 priv fn search_for(app: server.app.App, request: server.http.Request) -> Option<Search> needs { server.app.AppHost } fails { server.http.Refused } {
@@ -81,10 +90,10 @@ priv fn refresh_icon_once(app: server.app.App, about: server.values.Value) -> Op
 
 priv fn look_for(purpose: server.values.Value) -> Found needs { server.app.AppHost } {
     match purpose.said("kind") {
-        "app" => Found { picture: app_icon(purpose.said("bundle"), purpose.owned("path")) },
-        "catalog" => Found { picture: icon_at(purpose.said("url")) },
+        "app" => found(app_icon(purpose.said("bundle"), purpose.owned("path")), .None),
+        "catalog" => found(icon_at(purpose.said("url")), .None),
         "tool" => look_for_tool(purpose),
-        _ => Found { picture: site_icon(purpose), source: .Some("favicon") },
+        _ => found(site_icon(purpose), .Some("favicon")),
     }
 }
 
@@ -99,11 +108,11 @@ priv fn look_for_tool(purpose: server.values.Value) -> Found needs { server.app.
     let theme = purpose.said("theme")
     for src in declared_icons(purpose.items_of("icons"), theme) {
         if !may_use_icon(src, server_url) { continue }
-        if icon_at(src) is .Some(picture) { return Found { picture: .Some(picture), source: .Some("serverInfo") } }
+        if icon_at(src) is .Some(picture) { return found(.Some(picture), .Some("serverInfo")) }
     }
     let has_tried_own = purpose.items_of("icons").len > 0
-    for origin in tool_origins(server_url, purpose.owned("websiteUrl")) { if favicon(origin, theme) is .Some(picture) { return Found { picture: .Some(picture), source: .Some("favicon"), has_tried_own } } }
-    Found { has_tried_own }
+    for origin in tool_origins(server_url, purpose.owned("websiteUrl")) { if favicon(origin, theme) is .Some(picture) { return Found { icon: .Some(FoundIcon { picture, source: .Some("favicon") }), has_tried_own } } }
+    Found { icon: .None, has_tried_own }
 }
 
 priv fn tool_origins(server_url: Option<str>, website: Option<str>) -> Vec<str> {

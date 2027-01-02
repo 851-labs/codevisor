@@ -2,6 +2,7 @@ namespace server.acp
 
 @derive(Eq, Copy) pub enum Flavour { Plain, Grok, Cursor, OpenCode }
 
+// Independent: an agent announces each ability for itself, and there are agents with any of them and none of the others.
 pub struct AgentFacts {
     pub takes_images: bool = false,
     pub can_steer: bool = false,

@@ -1,6 +1,11 @@
 namespace server.gateway
 
-struct ApiRequest { method: str, path: str, query: Vec<(str, str)> = [], body: Option<server.values.Value> = .None, raw_body: Option<Vec<u8>> = .None, mime: Option<str> = .None, verb: Option<str> = .None, clamped_ms: Option<u64> = .None }
+/// `clamped_ms` is the time that a call waits at most when somebody asked for more.
+enum ApiBody { Empty, Json { value: server.values.Value, clamped_ms: Option<u64> }, File { bytes: Vec<u8>, mime: str } }
+
+fn json_body(value: server.values.Value) -> ApiBody { .Json { value: value.clone(), clamped_ms: .None } }
+
+struct ApiRequest { method: str, path: str, query: Vec<(str, str)> = [], body: ApiBody = .Empty, verb: Option<str> = .None }
 
 priv const LONGEST_CALL_MS: u64 = 1860000
 priv const MOST_ANSWER_BYTES: u64 = 268435456
@@ -27,12 +32,12 @@ fn api_answer(run: Run, spec: server.values.Value, args: server.values.Value) ->
     if text == "" { return shown_value(server.values.object().with_flag("ok", true).with_number("status", heard.answer.status)) }
     let .Some(body) = server.values.parse_json_text(text) else { return shown_text(text) }
     let shaped = shaped_answer(spec.said("path"), body)
-    if request.clamped_ms is .Some(ms) && shaped.is_object() { return shown_value(shaped.with_number("clampedToMs", ms)) }
+    if request.body is .Json { clamped_ms: .Some(ms), .. } && shaped.is_object() { return shown_value(shaped.with_number("clampedToMs", ms)) }
     shown_value(shaped)
 }
 
 fn call_api(run: Run, tool: str, request: ApiRequest) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    if server.managed.is_managed(run.app) && tool.starts_with(EVENT_TOOLS) { return server.managed.event_answer(run, tool, request.path, request.query, request.body)? }
+    if server.managed.is_managed(run.app) && tool.starts_with(EVENT_TOOLS) { return server.managed.event_answer(run, tool, request.path, request.query, if request.body is .Json { value, .. } { .Some(value.clone()) } else { .None })? }
     let heard = send(run, request)?
     if !heard.answer.is_ok() { fail api_problem(tool, heard) }
     server.values.parse_json_text(heard.answer.text()) ?? server.values.missing()
@@ -43,13 +48,23 @@ priv fn send(run: Run, request: ApiRequest) -> server.https.Heard needs { server
     let headers: Vec<server.https.Header> = [server.https.Header { name: "authorization", value: "Bearer $token" }]
     if run.caller is .Some(caller) && caller.ticket is .Some(ticket) { headers.push(server.https.Header { name: "x-codevisor-caller-agent-ticket", value: ticket.clone() }) }
     if request.verb is .Some(verb) { headers.push(server.https.Header { name: "x-codevisor-agent-verb", value: verb.clone() }) }
-    if request.body is .Some(_) { headers.push(server.https.Header { name: "content-type", value: JSON_TYPE.clone() }) } else { if request.mime is .Some(mime) { headers.push(server.https.Header { name: "content-type", value: mime.clone() }) } }
+    let (json, file): (str, Option<Vec<u8>>) = match request.body {
+        .Empty => ("", .None),
+        .Json { value, .. } => {
+            headers.push(server.https.Header { name: "content-type", value: JSON_TYPE.clone() })
+            (value.to_json(), .None)
+        },
+        .File { bytes, mime } => {
+            headers.push(server.https.Header { name: "content-type", value: mime.clone() })
+            ("", .Some(bytes.clone()))
+        },
+    }
     let sent = server.https.Request {
         url: "${run.app.gateways.address()}${request.target()}",
         method: request.method.clone(),
         headers,
-        body: if request.body is .Some(body) { body.to_json() } else { "" },
-        raw_body: request.raw_body.clone(),
+        body: json,
+        raw_body: file,
         timeout_ms: LONGEST_CALL_MS,
         most_bytes: MOST_ANSWER_BYTES,
         is_local: true,
@@ -105,17 +120,17 @@ priv fn api_request(run: Run, spec: server.values.Value, args: server.values.Val
     let request = ApiRequest { method: spec.said("method"), path: filled_path(run, spec, args)?, query, verb: spec.owned("agentVerb") }
     if spec.said("name") == "files.upload" {
         let encoded = args.owned("dataBase64") ?? fail problem("files.upload requires dataBase64")
-        request.raw_body = .Some(std.enc.base64_decode_vec_with(std.bytes.of_str(encoded), .Standard, .Lenient) ?? [])
-        request.mime = .Some(args.owned("mimeType") ?? UPLOAD_TYPE.clone())
+        let bytes: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(encoded), .Standard, .Lenient) ?? []
+        request.body = .File { bytes, mime: args.owned("mimeType") ?? UPLOAD_TYPE.clone() }
         return request
     }
     if !spec.has("body") && !spec.is_on("isWrapped") { return request }
     let body = request_body(run, spec, args)?
-    if clamped_wait(run, spec, body) is .Some(ms) {
-        request.clamped_ms = .Some(ms)
+    let clamped_ms = clamped_wait(run, spec, body)
+    if clamped_ms is .Some(ms) {
         body = body.with_number(spec.record("wait").said("field"), ms)
     }
-    request.body = .Some(body)
+    request.body = .Json { value: body, clamped_ms }
     request
 }
 

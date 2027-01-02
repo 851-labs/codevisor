@@ -25,7 +25,7 @@ priv fn require_feed(run: Run) needs { server.app.AppHost } fails { server.sandb
 priv fn posted(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let body = server.values.object().with_copy("text", args).with_text("agentId", local_caller(run, "feed.post")?).with_copy_as("replyToId", args, "replyTo")
     if args.has("media") { body = body.with("media", server.values.list([server.values.object().with_text("path", path) for path in args.texts_of("media")])) }
-    let created = call_api(run, "feed.post", ApiRequest { method: "POST", path: POSTS, body: .Some(body) })?
+    let created = call_api(run, "feed.post", ApiRequest { method: "POST", path: POSTS, body: json_body(body) })?
     let shown = server.values.object().with_copy_as("postId", created.record("post"), "id").with_copy("pinged", created)
     if created.items_of("unknownMentions").is_empty() { shown } else { shown.with_copy("unknownMentions", created) }
 }
@@ -40,7 +40,7 @@ priv fn read_feed(run: Run, args: server.values.Value) -> server.values.Value ne
 
 priv fn liked(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
     let body = server.values.object().with_flag("liked", args.flag_of("liked") ?? true).with_text("agentId", local_caller(run, "feed.like")?)
-    post_item(call_api(run, "feed.like", ApiRequest { method: "PUT", path: "$POSTS/${part_of(args, "postId")}/like", body: .Some(body) })?)
+    post_item(call_api(run, "feed.like", ApiRequest { method: "PUT", path: "$POSTS/${part_of(args, "postId")}/like", body: json_body(body) })?)
 }
 
 priv fn deleted(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {

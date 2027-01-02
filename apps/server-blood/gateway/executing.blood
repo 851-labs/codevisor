@@ -47,7 +47,7 @@ priv fn Run.awaited(run: Run, done: std.sync.Channel<Outcome>, timeout_ms: u64, 
         match done.recv_timeout(if is_waiting_on { KEEPALIVE_NS } else { std.num.min(left, KEEPALIVE_NS) }) {
             .Ok(outcome) => return run.finished(outcome),
             .Err(.Timeout) => { let _ = keep() },
-            .Err(.Closed) => return run.finished(Outcome { error: .Some(NO_OUTCOME.clone()) }),
+            .Err(.Closed) => return run.finished(broken_off(NO_OUTCOME)),
         }
     }
 }
@@ -70,9 +70,12 @@ priv fn Run.detached(run: Run, job: server.values.Value) -> server.values.Value 
 }
 
 priv fn Run.finished(run: Run, outcome: Outcome) -> server.values.Value needs { server.app.AppHost } {
-    run.recorder.finish(run.app, outcome.error)
-    if outcome.error is .Some(error) { return refused_with(if run.has_used_browser() { "$error${server.browser.open_tabs_note(run)}" } else { error }) }
-    let shown = server.values.object().with_some("result", outcome.value.clone()).with("logs", server.values.texts(outcome.logs))
+    run.recorder.finish(run.app, outcome.result.error())
+    let value = match outcome.result {
+        .Returned { value } => value.clone(),
+        .Failed { message } => return refused_with(if run.has_used_browser() { "$message${server.browser.open_tabs_note(run)}" } else { message }),
+    }
+    let shown = server.values.object().with_some("result", value).with("logs", server.values.texts(outcome.logs))
     let blocks = [text_block(shown.to_json())].to_vec()
     for output in outcome.outputs { blocks.push(output_block(output)) }
     blocks.append_cloned(run.collector.content())

@@ -25,6 +25,7 @@ pub fn Choices.name_effort(mut choices: Choices, effort: str) {
     choices.choice = if choices.choice is .Model { id, .. } { .Model { id: id.clone(), effort: .Some(effort.clone()) } } else { .EffortFirst { effort: effort.clone() } }
 }
 
+// Independent: the model that is in use can be another one than what Muse would take by itself.
 pub struct Model {
     pub id: str,
     pub label: str,

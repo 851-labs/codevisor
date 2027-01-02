@@ -1,6 +1,17 @@
 namespace server.webpages
 
-struct Link { shown: Option<server.values.Value> = .None, picture: Option<Picture> = .None, is_picture_lost: bool = false }
+/// What a page says of itself. With `Words` it has no picture, or `is_picture_lost`: it names one that couldn't be had.
+enum Link { Nothing, Words { shown: server.values.Value, is_picture_lost: bool }, Pictured { shown: server.values.Value, picture: Picture } }
+
+priv fn Link.shown(link: Link) -> Option<server.values.Value> {
+    match link { .Nothing => .None, .Words { shown, .. } | .Pictured { shown, .. } => .Some(shown.clone()) }
+}
+
+priv fn link_in(kept: Kept) -> Link {
+    let .Some(shown) = server.harness.field_of(kept.record, "preview") else { return .Nothing }
+    if kept.picture is .Some(picture) { return .Pictured { shown, picture: picture.clone() } }
+    .Words { shown, is_picture_lost: kept.record.is_on("imageFailed") }
+}
 
 priv const MOST_PAGE_BYTES: u64 = 2097152
 priv const MOST_PICTURE_BYTES: u64 = 8388608
@@ -15,16 +26,16 @@ pub fn link_reply(app: server.app.App, request: server.http.Request) -> Option<s
     if !is_details && !request.is("GET", "/v1/link-previews/image") { return .None }
     if !app.settings.has_web_pages { fail server.http.refused(501, "Link previews unavailable") }
     let target = request.asked("url") ?? fail server.http.bad_request("url is required")
-    let link = known_link(app, target) ?? Link {}
-    if is_details { return .Some(server.http.ok(link.shown ?? fail server.http.not_found("No preview"))) }
-    let picture = link.picture ?? fail server.http.not_found("No preview image")
+    let link = known_link(app, target) ?? .Nothing
+    if is_details { return .Some(server.http.ok(link.shown() ?? fail server.http.not_found("No preview"))) }
+    let .Pictured { picture, .. } = link else { fail server.http.not_found("No preview image") }
     .Some(server.http.bytes_reply(200, picture.mime, picture.bytes).with_header("Cache-Control", "private, max-age=86400"))
 }
 
 pub fn refresh_link(app: server.app.App, url: str) -> Option<Link> needs { server.app.AppHost } {
     let link = resolve(url, 0)?
-    let record = server.values.object().with_some("preview", link.shown.clone()).with_some_flag("imageFailed", if link.is_picture_lost { .Some(true) } else { .None })
-    keep(folder(app), key_of(url), Kept { record, picture: link.picture.clone() })
+    let record = server.values.object().with_some("preview", link.shown()).with_some_flag("imageFailed", if link is .Words { is_picture_lost: true, .. } { .Some(true) } else { .None })
+    keep(folder(app), key_of(url), Kept { record, picture: if link is .Pictured { picture, .. } { .Some(picture.clone()) } else { .None } })
     .Some(link)
 }
 
@@ -32,9 +43,9 @@ priv fn known_link(app: server.app.App, target: str) -> Option<Link> needs { ser
     let url = preview_url(target)?
     let .Some(kept) = read_kept(folder(app), key_of(url)) else { return refresh_once(app, url) }
     let age = server.text.now_ms() - (kept.record.number_of("fetchedAt") ?? 0.0)
-    let link = Link { shown: server.harness.field_of(kept.record, "preview"), picture: kept.picture }
-    if link.shown is .None { return if age < RETRY_MS { .Some(link) } else { refresh_once(app, url) } }
-    let lasts = if kept.record.is_on("imageFailed") { RETRY_MS } else { KEPT_MS }
+    let link = link_in(kept)
+    if link is .Nothing { return if age < RETRY_MS { .Some(link) } else { refresh_once(app, url) } }
+    let lasts = if link is .Words { is_picture_lost: true, .. } { RETRY_MS } else { KEPT_MS }
     if age >= lasts && app.refreshing.add(key_of(url)) { app.later(.RefreshLink, server.values.object().with_text("url", url)) }
     .Some(link)
 }
@@ -42,7 +53,7 @@ priv fn known_link(app: server.app.App, target: str) -> Option<Link> needs { ser
 priv fn refresh_once(app: server.app.App, url: str) -> Option<Link> needs { server.app.AppHost } {
     let asked_ms = server.text.now_ms()
     app.in_lane(key_of(url), { =>
-        let already: Option<Link> = if read_kept(folder(app), key_of(url)) is .Some(kept) { if (kept.record.number_of("fetchedAt") ?? 0.0) >= asked_ms { .Some(Link { shown: server.harness.field_of(kept.record, "preview"), picture: kept.picture }) } else { .None } } else { .None }
+        let already: Option<Link> = if read_kept(folder(app), key_of(url)) is .Some(kept) { if (kept.record.number_of("fetchedAt") ?? 0.0) >= asked_ms { .Some(link_in(kept)) } else { .None } } else { .None }
         if already is .Some(_) { already } else { refresh_link(app, url) }
     })
 }
@@ -55,11 +66,11 @@ priv fn resolve(url: str, hops: u64) -> Option<Link> needs { server.app.AppHost 
 
     let source: Option<Vec<u8>> = if is_picture { direct_picture(page) } else { picture_at(details.image) }
     let drawn = if source is .Some(bytes) { draw_link_picture(bytes) } else { Option<(Picture, server.values.Value)>.None }
-    if details.title is .None && drawn is .None { return .Some(Link {}) }
+    if details.title is .None && drawn is .None { return .Some(.Nothing) }
 
     let shown = server.values.object().with_text("url", page.url).with_some_text("title", details.title).with_some_text("description", details.about).with_some_text("siteName", details.site)
-    let .Some(picture) = drawn else { return .Some(Link { shown: .Some(shown), is_picture_lost: details.image is .Some(_) }) }
-    .Some(Link { shown: .Some(shown.with("image", picture.1)), picture: .Some(picture.0) })
+    let .Some(picture) = drawn else { return .Some(.Words { shown, is_picture_lost: details.image is .Some(_) }) }
+    .Some(.Pictured { shown: shown.with("image", picture.1), picture: picture.0 })
 }
 
 priv fn picture_at(url: Option<str>) -> Option<Vec<u8>> needs { server.https.Https } { whole_picture(url?) }
