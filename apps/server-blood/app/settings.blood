@@ -1,5 +1,6 @@
 namespace server.app
 
+// Independent: each is one thing that the program was started with and never changes. Any of them can be had without any other.
 pub struct Settings {
     pub id: str,
     pub name: str,

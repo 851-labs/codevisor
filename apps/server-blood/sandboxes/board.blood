@@ -1,8 +1,7 @@
 namespace server.sandboxes
 
 pub linear struct Board {
-    busy: server.app.Names,
-    abandoned: server.app.Names,
+    jobs: Jobs,
     waiting_starts: server.app.Names,
     marks: server.app.Names,
     choices: server.app.Notes,
@@ -20,17 +19,16 @@ const LOG_LINES: u64 = 1000
 priv const LOGS_KEPT: u64 = 32
 
 pub fn Board.new() -> Board {
-    Board { busy: server.app.Names.new(), abandoned: server.app.Names.new(), waiting_starts: server.app.Names.new(), marks: server.app.Names.new(), choices: server.app.Notes.new(), sent: server.app.Notes.new(), plans: server.app.Notes.new(), uploaded: server.app.Notes.new(), logs: std.sync.Shared.new_mutex(LogBook { all: [] }) }
+    Board { jobs: Jobs.new(), waiting_starts: server.app.Names.new(), marks: server.app.Names.new(), choices: server.app.Notes.new(), sent: server.app.Notes.new(), plans: server.app.Notes.new(), uploaded: server.app.Notes.new(), logs: std.sync.Shared.new_mutex(LogBook { all: [] }) }
 }
 
 pub fn Board.share(board: Board) -> Board {
-    Board { busy: board.busy.share(), abandoned: board.abandoned.share(), waiting_starts: board.waiting_starts.share(), marks: board.marks.share(), choices: board.choices.share(), sent: board.sent.share(), plans: board.plans.share(), uploaded: board.uploaded.share(), logs: board.logs.share() }
+    Board { jobs: board.jobs.share(), waiting_starts: board.waiting_starts.share(), marks: board.marks.share(), choices: board.choices.share(), sent: board.sent.share(), plans: board.plans.share(), uploaded: board.uploaded.share(), logs: board.logs.share() }
 }
 
 pub fn Board.release(move board: Board) {
-    let Board { busy, abandoned, waiting_starts, marks, choices, sent, plans, uploaded, logs } = move board
-    server.app.Names.release(move busy)
-    server.app.Names.release(move abandoned)
+    let Board { jobs, waiting_starts, marks, choices, sent, plans, uploaded, logs } = move board
+    Jobs.release(move jobs)
     server.app.Names.release(move waiting_starts)
     server.app.Names.release(move marks)
     server.app.Notes.release(move choices)

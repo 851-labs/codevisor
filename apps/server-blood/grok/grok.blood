@@ -1,5 +1,6 @@
 namespace server.grok
 
+// Independent: the models are what the program offers, whatever turn it is in.
 pub struct Grok {
     goal: Goal,
     pub models: Option<Models>,

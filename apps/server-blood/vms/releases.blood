@@ -16,7 +16,7 @@ fn alpha_environment(manifest: str) -> server.values.Value fails { server.thrown
 }
 
 fn text_at(address: str) -> str needs { server.https.Https } fails { server.thrown.Thrown } {
-    let answer = (server.https.Request { url: address.clone(), timeout_ms: MANIFEST_MS, is_web: address.starts_with("http://") }).send()?
+    let answer = (server.https.Request { url: address.clone(), timeout_ms: MANIFEST_MS, reach: server.https.web_or_secure(address.starts_with("http://")) }).send()?
     if !answer.is_ok() { fail trouble("Could not read $address (HTTP ${answer.status})") }
     answer.text()
 }

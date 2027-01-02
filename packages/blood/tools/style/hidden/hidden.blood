@@ -57,14 +57,18 @@ pub fn find(files: Vec<File>) -> Vec<Find> {
 }
 
 /// What is wrong with the finds, when `known` are the ones that wait for their turn: each new one, and each line of
-/// the list that has nothing left to stand for. So the list only ever gets shorter.
-pub fn check(finds: Vec<Find>, known: str, list: str) -> Vec<str> {
+/// the list that has nothing left to stand for. So the list only ever gets shorter. In the folders that are `clean`, a
+/// suspicion is wrong as well, and never waits.
+pub fn check(finds: Vec<Find>, known: str, list: str, clean: [str] = []) -> Vec<str> {
     let waiting: Vec<str> = []
     for line in known.lines() { if !line.is_empty() && !line.starts_with("#") { waiting.push(line.clone()) } }
     let seen = Set.new<str>()
     let out: Vec<str> = []
     for f in finds {
-        if f.sign.weight() == .Suspect { continue }
+        if f.sign.weight() == .Suspect {
+            if std.slice.any(clean, { top => f.path.starts_with("$top/") }) { out.push(f.message()) }
+            continue
+        }
         let key = f.key()
         if !waiting.contains(key) { out.push(f.message()) }
         seen.insert(key)

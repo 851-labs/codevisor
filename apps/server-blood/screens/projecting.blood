@@ -3,6 +3,7 @@ namespace server.screens
 priv linear struct Projector { app: server.app.App, chat: str }
 
 /// The page that the projector follows, which changes a little later than what the agent looks at.
+// Independent: a page can change while it is looked at or stay as it is.
 priv struct Focus { page: Option<Page> = .None, since: u64 = 0, described_at: u64 = 0, is_restless: bool = false }
 
 priv linear struct Reel { browser: server.tabs.Browser, target: str, session: str, width: u64 }

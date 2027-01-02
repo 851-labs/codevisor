@@ -1,5 +1,6 @@
 namespace server.upstream
 
+// Independent: an app can sign in for another device or its own, and so can a page without an app.
 pub struct Begin { pub origin: str, pub is_cross_device: bool, pub app: Option<str> }
 
 pub enum Outcome { Page { url: str }, NeedsMachine { message: str } }
@@ -70,7 +71,7 @@ pub fn end_sign_in(app: server.app.App, id: str) -> server.values.Value needs { 
 
 pub fn check_sign_in(app: server.app.App, id: str) needs { server.app.AppHost } {
     let serial = app.upstreams.session(id).serial
-    let outcome: Result<bool, Problem> = match move try connected_as(app, id, Wish { allows_disabled: true, keeps_state: true }) {
+    let outcome: Result<bool, Problem> = match move try connected_as(app, id, .SignIn) {
         .Ok(line) => {
             Upstream.release(move line)
             .Ok(true)

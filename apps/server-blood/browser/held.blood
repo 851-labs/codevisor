@@ -2,6 +2,7 @@ namespace server.browser
 
 pub struct Place { pub key: str, pub chat: str, pub kind: server.tabs.Kind }
 
+// Independent: the tab that the agent works in and the cursor that people see for it come and go on their own.
 pub struct Held {
     pub place: Place,
     pub selected: Option<str> = .None,

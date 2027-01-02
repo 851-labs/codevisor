@@ -1,5 +1,6 @@
 namespace server.installs
 
+// Independent: an agent and an app beside it can each have a version to reach or none.
 pub struct Swap { pub harness: str, pub bundle: str, pub feed: str, pub target_version: Option<str> = .None, pub is_harness: bool = false }
 
 pub fn bundled_app(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } {

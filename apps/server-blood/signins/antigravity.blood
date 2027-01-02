@@ -113,7 +113,7 @@ priv fn run_agy(place: Place, args: Vec<str>) -> std.sys.Output needs { server.a
     let launch = server.antigravity.account_launch(place.env.clone())
     let all = launch.args.clone()
     all.append_cloned(args)
-    (server.processes.Launch { program: place.program.clone(), args: all, folder: place.folder.clone(), env: .Some(launch.env), timeout_ns: AGY_PATIENCE_NS }).asked()?
+    (server.processes.Launch { program: place.program.clone(), args: all, folder: place.folder.clone(), env: .Some(launch.env), timeout_ns: .Some(AGY_PATIENCE_NS) }).asked()?
 }
 
 priv fn complaint_on(shown: str) -> Option<str> {

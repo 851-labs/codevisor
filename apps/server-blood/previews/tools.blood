@@ -13,7 +13,7 @@ pub fn Tools.draw(tools: Tools, subject: Subject, output: str) needs { std.sys.P
 }
 
 priv fn Tools.drawing_launch(tools: Tools, subject: Subject, output: str) -> server.processes.Launch {
-    server.processes.Launch { program: tools.drawing.clone(), args: [COMMAND.clone(), subject.mime.clone(), subject.path.clone(), output.clone()], timeout_ns: DRAWING_PATIENCE_NS }
+    server.processes.Launch { program: tools.drawing.clone(), args: [COMMAND.clone(), subject.mime.clone(), subject.path.clone(), output.clone()], timeout_ns: .Some(DRAWING_PATIENCE_NS) }
 }
 
 priv fn Tools.draw_with_video_tool(tools: Tools, path: str, output: str) needs { std.sys.Process, server.files.Access } fails { server.thrown.Thrown } {
@@ -24,12 +24,12 @@ priv fn Tools.draw_with_video_tool(tools: Tools, path: str, output: str) needs {
     args.push(path.clone())
     args.append_cloned(after)
     args.push(output.clone())
-    tools.run(server.processes.Launch { program: tools.video.clone(), args, timeout_ns: DRAWING_PATIENCE_NS })?
+    tools.run(server.processes.Launch { program: tools.video.clone(), args, timeout_ns: .Some(DRAWING_PATIENCE_NS) })?
 }
 
 priv fn Tools.draw_with_page_tool(tools: Tools, path: str, output: str) needs { std.sys.Process } fails { server.thrown.Thrown } {
     if std.os.target() == .Windows && tools.pages.ends_with(".mjs") { return tools.run(windows_page_launch(tools.pages, path, output))? }
-    tools.run(server.processes.Launch { program: tools.pages.clone(), args: [path.clone(), output.clone(), "$EDGE"], timeout_ns: DRAWING_PATIENCE_NS })?
+    tools.run(server.processes.Launch { program: tools.pages.clone(), args: [path.clone(), output.clone(), "$EDGE"], timeout_ns: .Some(DRAWING_PATIENCE_NS) })?
 }
 
 priv fn Tools.run(tools: Tools, launch: server.processes.Launch) needs { std.sys.Process } fails { server.thrown.Thrown } {
@@ -47,7 +47,7 @@ pub fn video_duration(tool: str, path: str) -> Option<VideoProbe> needs { std.sy
     if tool == "" { return .None }
     let args: Vec<str> = [word.clone() for word in "-nostdin -hide_banner -protocol_whitelist file,pipe -i".split(" ")]
     args.push(path.clone())
-    let output: Option<std.sys.Output> = try server.processes.Launch { program: tool.clone(), args, timeout_ns: PROBE_PATIENCE_NS }.output()
+    let output: Option<std.sys.Output> = try server.processes.Launch { program: tool.clone(), args, timeout_ns: .Some(PROBE_PATIENCE_NS) }.output()
     let said = output?
     if !(said.status is .Code(_)) { return .None }
     .Some(VideoProbe { duration_ms: duration_in(said.stderr) })

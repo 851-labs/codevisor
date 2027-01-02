@@ -29,7 +29,7 @@ pub fn FlagSupport.supported_args(support: FlagSupport, program: str, flag: Trus
 priv fn TrustFlag.args_when(flag: TrustFlag, is_supported: bool) -> Vec<str> { if is_supported { flag.args.clone() } else { [] } }
 
 priv fn TrustFlag.is_understood_by(flag: TrustFlag, program: str, env: server.environment.Environment, home: str) -> bool needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
-    let probe = server.processes.Launch { program: program.clone(), args: flag.probe.clone(), folder: home.clone(), env: .Some(env.clone()), timeout_ns: PROBE_PATIENCE_NS }
+    let probe = server.processes.Launch { program: program.clone(), args: flag.probe.clone(), folder: home.clone(), env: .Some(env.clone()), timeout_ns: .Some(PROBE_PATIENCE_NS) }
     let .Ok(output) = try probe.asked() else { return false }
     output.status == .Code(0) && (flag.mentions == "" || output.stdout.contains(flag.mentions) || output.stderr.contains(flag.mentions))
 }

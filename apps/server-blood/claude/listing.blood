@@ -24,6 +24,7 @@ priv fn session_files(root: str) -> Vec<server.harness.SavedFile> needs { std.sy
     files
 }
 
+// Independent: the folder and the title are each in the first line that has one.
 priv fn saved_session(file: server.harness.SavedFile) -> Option<server.harness.SavedSession> needs { std.sys.Fs, std.os.Libc } {
     let folder: Option<str> = .None
     let title: Option<str> = .None

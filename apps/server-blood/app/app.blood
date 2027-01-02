@@ -19,6 +19,7 @@ pub bundle AppHost = {
     server.tunnel.Tunnels, local_network.Lan, server.mascots.Artwork,
 }
 
+// Independent: an app can start the turn of a chat that has no gateway, and a gateway outlives every turn, so that `turn_clients` and `gateways` go together only with the chat.
 pub linear struct App {
     pub settings: Settings,
     priv store: std.sync.Shared<std.sync.Mutex<Store>>,

@@ -65,3 +65,19 @@ test "reads YAML numbers of any length as numbers" {
     assert value.is_text("said", "18446744073709551616")
     assert value.is_text("quoted", "42")
 }
+
+test "bytes can be taken from a value that was made of them and from one that was read" {
+    assert bytes_of_base64("aGk=").raw_bytes() == [104, 105]
+    assert text("aGk=").raw_bytes() == [104, 105]
+    assert object().raw_bytes() == []
+}
+
+test "only an object takes a name, and only a list grows" {
+    let nothing = null()
+    nothing.put("a", number(1))
+    nothing.push(number(1))
+    assert nothing.same_as(null()) && nothing.items().len == 0 && nothing.names().len == 0
+    let record = object().with_text("a", "x").with_number("b", 2)
+    record.remove("a")
+    assert record.to_json() == "{\"b\":2}" && !record.same_as(object()) && record.same_as(object().with_number("b", 2))
+}

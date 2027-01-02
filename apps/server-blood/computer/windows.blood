@@ -22,7 +22,7 @@ pub fn windows_status(app: server.app.App) -> WindowsStatus needs { server.app.A
     app.in_lane("windows-desktop", { =>
         let now = std.sys.Clock.now()
         if app.computer.last_display() is .Some(last) && now < last.until { return last.status.clone() }
-        let probe = server.processes.Launch { program: windows_program(app), args: ["status"], timeout_ns: 3000000000 }
+        let probe = server.processes.Launch { program: windows_program(app), args: ["status"], timeout_ns: .Some(3000000000) }
         let status = inspect_desktop(env, probe)
         app.computer.note_display(Observation { until: now + 5000000000, status: status.clone() })
         status
@@ -68,13 +68,13 @@ test "Windows desktop helper requires opt-in and a successful probe" {
     if std.os.target() != .Windows { return }
     provide { std.sys.Host, std.sys.ProcSys, server.processes.ProcessTable } {
         let env = server.environment.Environment.of([])
-        let ready = server.processes.Launch { program: "node", args: ["-e", "console.log('1280x720')"], timeout_ns: 3000000000 }
+        let ready = server.processes.Launch { program: "node", args: ["-e", "console.log('1280x720')"], timeout_ns: .Some(3000000000) }
         assert inspect_desktop(env, ready) is .Unavailable { detail } && detail == ENABLE
         env.set("CODEVISOR_WINDOWS_DESKTOP", "true")
         assert inspect_desktop(env, ready) is .Unavailable { detail } && detail == ENABLE
         env.set("CODEVISOR_WINDOWS_DESKTOP", "1")
         assert inspect_desktop(env, ready) is .Ready { width: 1280, height: 720, has_audio: false }
-        let locked = server.processes.Launch { program: "node", args: ["-e", "console.error('locked'); process.exitCode = 1"], timeout_ns: 3000000000 }
+        let locked = server.processes.Launch { program: "node", args: ["-e", "console.error('locked'); process.exitCode = 1"], timeout_ns: .Some(3000000000) }
         assert inspect_desktop(env, locked) is .Unavailable { detail } && detail == "locked"
     }
 }

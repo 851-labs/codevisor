@@ -110,7 +110,7 @@ priv fn container_candidates(app: server.app.App) -> Vec<str> needs { server.app
 
 priv fn container_version(program: str) -> Option<str> needs { server.app.AppHost } {
     if !server.files.can_run(program) { return .None }
-    let launch = server.processes.Launch { program: program.clone(), args: ["--version"], timeout_ns: VERSION_MS * NS_PER_MS }
+    let launch = server.processes.Launch { program: program.clone(), args: ["--version"], timeout_ns: .Some(VERSION_MS * NS_PER_MS) }
     let said = launch.answer()?
     let found = server.text.first_match(said, VERSION_SAID)?
     .Some(found.said(1))

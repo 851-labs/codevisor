@@ -31,7 +31,7 @@ priv fn greeted(url: str) -> Greeting needs { server.https.Https } fails { Probl
     let params = server.values.object().with_text("protocolVersion", PROTOCOL).with("capabilities", server.values.object()).with("clientInfo", client_info())
     let body = server.values.object().with_text("jsonrpc", "2.0").with_text("id", DETECT_ID).with_text("method", "initialize").with("params", params)
     let headers: Vec<server.https.Header> = [server.https.Header { name: "accept", value: "application/json, text/event-stream" }, server.https.Header { name: "content-type", value: "application/json" }]
-    let stream = done(move try server.https.Request { url: url.clone(), method: "POST", headers, body: body.to_json(), timeout_ms: DETECT_MS, is_web: true }.open())?
+    let stream = done(move try server.https.Request { url: url.clone(), method: "POST", headers, body: server.https.text_body(body.to_json()), timeout_ms: DETECT_MS, reach: .Web }.open())?
     defer server.https.Stream.release(move stream)
     let has_begun = false
     let _ = stream.follow_unless({ => stream.status() != 0 }, { _ => has_begun = true })

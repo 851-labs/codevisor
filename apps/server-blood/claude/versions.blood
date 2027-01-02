@@ -37,7 +37,7 @@ priv fn version_of(host: server.harness.Host, program: str) -> str needs { serve
         args: ["--version"],
         folder: host.folder.clone(),
         env: .Some(host.shell_env()),
-        timeout_ns: VERSION_PATIENCE_NS,
+        timeout_ns: .Some(VERSION_PATIENCE_NS),
     }
     let output = match try asking.asked() {
         .Ok(known) => known.clone(),

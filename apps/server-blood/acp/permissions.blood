@@ -3,6 +3,7 @@ namespace server.acp
 priv const REFUSE: [str; 2] = ["reject_once", "reject_always"]
 priv const ALLOW: [str; 2] = ["allow_once", "allow_always"]
 
+// Independent: whether the chat is a bot's is known from the start, and the agent can change its modes at any time.
 pub struct Permissions {
     pub refuses_mode_switches: bool = false,
     priv session: str = "",

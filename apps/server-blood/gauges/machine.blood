@@ -92,7 +92,7 @@ priv fn pages(vm_stat: str, label: str) -> u64 { server.text.leading_number(foun
 
 priv fn kib(meminfo: str, label: str) -> Option<u64> { server.text.leading_number(found_in(meminfo, "$label:\\s*(\\d+)")?) }
 
-priv fn tool(program: str, args: Vec<str>) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } { (server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: TOOL_PATIENCE_NS }).answer() }
+priv fn tool(program: str, args: Vec<str>) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } { (server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: .Some(TOOL_PATIENCE_NS) }).answer() }
 
 pub fn system_release() -> str needs { Machine } {
     let name: Vec<u8> = Vec.filled(LONGEST_MODEL, 0)

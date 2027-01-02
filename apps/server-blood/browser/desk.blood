@@ -2,6 +2,7 @@ namespace server.browser
 
 pub linear struct Desk { priv table: std.sync.Shared<std.sync.Mutex<Table>>, pub running: server.app.Names, pub agents: server.app.Notes }
 
+// Independent: what the user writes on stays known for the whole turn, and the browser is chosen anew only once in it.
 priv linear struct Table {
     open: Vec<Open>,
     held: std.Map<str, Held>,

@@ -1,5 +1,8 @@
 namespace server.tabs
 
+/// Who answers for the tabs. The extension introduces itself, and of an app it is known once a chat settles on it.
+enum FarEnd { Unnamed, Extension { hello: Hello }, App { host: Host } }
+
 pub linear struct State {
     sessions: Links,
     stale: Links,
@@ -19,8 +22,7 @@ pub linear struct State {
     popups: Links,
     after_dialog: Vec<Awaited>,
     ears: Vec<Ear>,
-    hello: Option<Hello>,
-    host: Option<Host>,
+    far_end: FarEnd,
 }
 
 pub struct Seen { pub method: str, pub params: server.values.Value, pub sequence: u64, pub session: Option<str> }
@@ -39,7 +41,7 @@ struct Awaited { tab: str, command: Command }
 
 linear struct Ear { id: str, sink: std.sync.Sink<Seen> }
 
-fn State.new(host: Option<Host>) -> State {
+fn State.new() -> State {
     State {
         sessions: Links.new(),
         stale: Links.new(),
@@ -59,8 +61,7 @@ fn State.new(host: Option<Host>) -> State {
         popups: Links.new(),
         after_dialog: [],
         ears: Vec.new_linear<Ear>(),
-        hello: .None,
-        host: host.clone(),
+        far_end: .Unnamed,
     }
 }
 

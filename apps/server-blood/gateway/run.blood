@@ -16,6 +16,7 @@ pub linear struct Run {
 
 priv struct Surface { browser: BrowserUse = .Unused, app: Option<server.values.Value> = .None }
 
+// Independent: a call of Codevisor's own can go to another machine as well.
 pub struct StepCall { pub path: str, pub is_internal: bool, pub machine: Option<server.values.Value> }
 
 pub fn Run.new(app: server.app.App, door: Door, job: str, args: server.values.Value) -> Run {

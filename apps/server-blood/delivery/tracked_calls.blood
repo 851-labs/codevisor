@@ -1,5 +1,6 @@
 namespace server.delivery
 
+// Independent: the agent names the call above this one, and puts notes on it, each or neither, whatever becomes of the call.
 struct TrackedCall {
     id: str,
     phase: CallPhase,
@@ -28,16 +29,16 @@ fn CallPhase.is_host(phase: CallPhase) -> bool {
 
 fn CallPhase.advance(mut phase: CallPhase, payload: server.values.Value) -> Routing {
     match phase {
-        .Arguments | .Indexed { .. } => {
+        .Arguments => {
             let digest = arguments_digest(payload) ?? return .Ignore
-            let previous: Option<str> = .None
-            let execution: Option<server.values.Value> = .None
-            if phase is .Indexed { digest: known, execution: saved } {
-                if known == digest { return .Ignore }
-                previous = .Some(known.clone())
-                execution = saved.clone()
-            }
-            phase = .Indexed { digest: digest.clone(), execution }
+            phase = .Indexed { digest: digest.clone(), execution: .None }
+            return .Index { digest, previous: .None }
+        },
+        .Indexed { digest: known, execution } => {
+            let digest = arguments_digest(payload) ?? return .Ignore
+            if known == digest { return .Ignore }
+            let previous: Option<str> = .Some(known.clone())
+            phase = .Indexed { digest: digest.clone(), execution: execution.clone() }
             return .Index { digest, previous }
         },
         .Waiting | .Running { .. } => {

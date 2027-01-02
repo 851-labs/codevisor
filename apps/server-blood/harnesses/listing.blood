@@ -1,5 +1,6 @@
 namespace server.harnesses
 
+// Independent: one agent or all of them can be asked for, with what there is to install or without.
 pub struct Wanted { pub harness: Option<str> = .None, pub looking: server.signins.Looking = .Passive, pub with_installs: bool = false }
 
 pub fn listed(app: server.app.App, wanted: Wanted) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {

@@ -1,5 +1,6 @@
 namespace server.plugins.filters
 
+// Not a state: `name` is what a plugin calls its event.
 pub struct Context { pub event_id: str, pub name: str, pub at: str, pub account: Option<str> = .None }
 
 struct Variables { shape: FieldShape, scope: server.cel.Scope, names: Vec<str>, is_declared: bool }

@@ -45,7 +45,7 @@ pub fn answer_extension(app: server.app.App, request: server.http.Request, mut c
 }
 
 priv fn serve(app: server.app.App, move conversation: server.http.Conversation, mut connection: server.http.Connection, challenge: Option<Challenge>, arrival: u64) needs { server.app.AppHost } {
-    let browser = server.tabs.Browser.new(server.cdp.voice_through(conversation.outbox), .Extension, .None, server.chromium.downloads_folder(app), false, false)
+    let browser = server.tabs.Browser.new(server.cdp.voice_through(conversation.outbox), .Extension, server.chromium.downloads_folder(app), .Theirs)
     let is_welcome = challenge is .None
     if is_welcome { welcome(app, browser, arrival) }
     let outbox = conversation.outbox.share()

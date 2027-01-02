@@ -89,19 +89,15 @@ priv fn act_here(app: server.app.App, record: server.values.Value, request: serv
 priv fn destroy_here(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
     let id = record.said("id")
     if is_state(record, "ready") { wait_for_setup(app, id) }
-    if app.sandboxes.busy.has(id) {
-        if !is_in_progress(record) { fail server.http.refused(409, "${record.said("name")} is still being set up or torn down") }
-        let _ = app.sandboxes.abandoned.add(id)
-        return
-    }
-    if !app.sandboxes.busy.add(id) { return }
-    defer { let _ = app.sandboxes.busy.drop(id) }
+    if is_in_progress(record) && app.sandboxes.jobs.abandon(id) { return }
+    if !app.sandboxes.jobs.begin(id) { fail server.http.refused(409, "${record.said("name")} is still being set up or torn down") }
+    defer { let _ = app.sandboxes.jobs.end(id) }
     end_sandbox(app, record)?
 }
 
 priv fn wait_for_setup(app: server.app.App, id: str) needs { server.app.AppHost } {
     let until = std.sys.Clock.now() + SETUP_ENDING_NS
-    while app.sandboxes.busy.has(id) && std.sys.Clock.now() < until && !app.is_closing() { app.pause_unless_closing(SETUP_LOOK_MS) }
+    while app.sandboxes.jobs.has(id) && std.sys.Clock.now() < until && !app.is_closing() { app.pause_unless_closing(SETUP_LOOK_MS) }
 }
 
 priv fn claim_here(app: server.app.App, record: server.values.Value, workspace: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {

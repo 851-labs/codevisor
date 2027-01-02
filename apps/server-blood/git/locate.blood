@@ -27,7 +27,7 @@ priv fn is_apple_placeholder(candidate: str) -> bool needs { std.sys.Fs } {
 }
 
 priv fn developer_folder() -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
-    let launch = server.processes.Launch { program: "/usr/bin/xcode-select", args: ["-p"], timeout_ns: DEVELOPER_LIMIT_NS }
+    let launch = server.processes.Launch { program: "/usr/bin/xcode-select", args: ["-p"], timeout_ns: .Some(DEVELOPER_LIMIT_NS) }
     let folder = std.text.trim(launch.answer()?).clone()
     if folder == "" { .None } else { .Some(folder) }
 }

@@ -1,5 +1,6 @@
 namespace server.codex
 
+// Independent: a question for later, the size, the limits and the access of a chat. Codex tells of each on its own, in any order.
 pub linear struct State {
     attachment: Attachment,
     pub folder: str,

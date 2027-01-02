@@ -1,6 +1,9 @@
 namespace server.fleet
 
-pub struct FleetCall { pub origin: server.values.Value, pub is_verified: bool, pub is_from_connected_agent: bool }
+/// `origin` says who calls, in words that only a verified machine is believed.
+pub struct FleetCall { pub origin: server.values.Value, pub standing: Standing }
+
+@derive(Copy, Eq) pub enum Standing { Claimed, Verified, ConnectedAgent }
 
 priv const PREFIX: str = "fleet."
 priv const CONNECTED_AGENT_KIND: str = "connected-agent"
@@ -9,18 +12,18 @@ priv const NAME_LIMIT: u64 = 80
 pub fn is_fleet_path(path: str) -> bool { path.starts_with(PREFIX) }
 
 pub fn fleet_call(app: server.app.App, caller: Option<server.relay.Peer>, claimed: server.values.Value) -> FleetCall {
-    let .Some(peer) = caller else { return FleetCall { origin: claimed.clone(), is_verified: false, is_from_connected_agent: false } }
-    if peer.kind == .Some(CONNECTED_AGENT_KIND) { return FleetCall { origin: connected_agent_origin(peer, claimed), is_verified: false, is_from_connected_agent: true } }
+    let .Some(peer) = caller else { return FleetCall { origin: claimed.clone(), standing: .Claimed } }
+    if peer.kind == .Some(CONNECTED_AGENT_KIND) { return FleetCall { origin: connected_agent_origin(peer, claimed), standing: .ConnectedAgent } }
     let machine = machine_of(app, peer)
-    FleetCall { origin: claimed.clone(), is_verified: machine is .Some(id) && claimed.is_text("machineId", id), is_from_connected_agent: false }
+    FleetCall { origin: claimed.clone(), standing: if machine is .Some(id) && claimed.is_text("machineId", id) { .Verified } else { .Claimed } }
 }
 
 pub fn FleetCall.verified_agent(call: FleetCall) -> Option<server.chats.AgentRef> {
-    if !call.is_verified { return .None }
+    if call.standing != .Verified { return .None }
     .Some(server.chats.AgentRef { agent: call.origin.owned("sessionId")?, machine: call.origin.said("machineId") })
 }
 
-pub fn FleetCall.require_verified(call: FleetCall, doing: str) fails { server.http.Refused } { if !call.is_verified { fail server.http.refused(403, "Only machines on this account can $doing") } }
+pub fn FleetCall.require_verified(call: FleetCall, doing: str) fails { server.http.Refused } { if call.standing != .Verified { fail server.http.refused(403, "Only machines on this account can $doing") } }
 
 priv fn connected_agent_origin(peer: server.relay.Peer, claimed: server.values.Value) -> server.values.Value {
     let device = peer.device ?? CONNECTED_AGENT_KIND

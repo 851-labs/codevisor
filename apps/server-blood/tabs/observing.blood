@@ -24,7 +24,7 @@ fn State.observe(mut state: State, event: server.cdp.Event, downloads: str, now:
 
 priv fn State.note_hello(mut state: State, params: server.values.Value) {
     let protocol = params.number_of("protocol") ?? return
-    state.hello = .Some(Hello { protocol, build: params.owned("build") })
+    state.far_end = .Extension { hello: Hello { protocol, build: params.owned("build") } }
 }
 
 priv fn State.record(mut state: State, event: server.cdp.Event) {

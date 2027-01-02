@@ -1,5 +1,6 @@
 namespace server.browser
 
+// Independent: the end of a turn keeps every tab, and the marks still say which one comes to the front.
 priv struct Handoff { keeps: Vec<str>, keeps_all: bool, front: Option<str> }
 
 priv struct Finalized { kept: Vec<str>, closed: Vec<str>, released: Vec<str>, failed: Vec<str> }

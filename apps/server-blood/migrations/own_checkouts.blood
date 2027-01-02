@@ -29,7 +29,8 @@ namespace server.migrations
 
 struct Group { key: str, life: Option<Life>, retired_at: str, workspaces: Vec<WorkspaceUse>, sessions: Vec<str>, panes: Vec<str> }
 
-struct GroupGit { branch: Option<str> = .None, detached: Option<str> = .None, pull_request: Option<str> = .None, is_known: bool = false }
+// Independent: three columns of a workspace as the older version wrote them, each of which can be empty.
+struct GroupGit { branch: Option<str> = .None, detached: Option<str> = .None, pull_request: Option<str> = .None }
 
 struct Split { lives: Vec<Life>, live: Option<LiveWorktree>, groups: Vec<Group>, workspace_keys: Map<str, str>, session_keys: Map<str, str> }
 
@@ -196,17 +197,16 @@ priv fn life_ended_by(lives: Vec<Life>, archived_at: str) -> Option<Life> {
 
 priv fn Group.life_id(group: Group) -> Option<str> { if group.life is .Some(life) { .Some(life.id.clone()) } else { .None } }
 
-priv fn Group.git(group: Group) -> GroupGit {
+priv fn Group.git(group: Group) -> Option<GroupGit> {
     if latest_known(group.workspaces) is .Some(known) {
-        return GroupGit {
+        return .Some(GroupGit {
             branch: known.git_branch.clone(),
             detached: known.git_detached_head.clone(),
             pull_request: known.git_pull_request.clone(),
-            is_known: true,
-        }
+        })
     }
-    if group.life is .Some(life) { return GroupGit { branch: .Some(life.branch.clone()), is_known: true } }
-    GroupGit {}
+    if group.life is .Some(life) { return .Some(GroupGit { branch: .Some(life.branch.clone()) }) }
+    .None
 }
 
 priv fn latest_known(workspaces: Vec<WorkspaceUse>) -> Option<WorkspaceUse> {
@@ -224,7 +224,8 @@ priv fn latest_known(workspaces: Vec<WorkspaceUse>) -> Option<WorkspaceUse> {
 
 priv fn move_to_own_checkout(mut db: server.db.Database, shared: SharedCheckout, group: Group) needs { Host } fails { server.db.Failure } {
     let id = server.db.new_id()
-    let git = group.git()
+    let known = group.git()
+    let git = known ?? GroupGit {}
     let values = [
         sql.text(id),
         sql.text(shared.server_id),
@@ -235,7 +236,7 @@ priv fn move_to_own_checkout(mut db: server.db.Database, shared: SharedCheckout,
         server.db.maybe(git.branch),
         server.db.maybe(git.detached),
         server.db.maybe(git.pull_request),
-        server.db.flag(git.is_known),
+        server.db.flag(known is .Some(_)),
         sql.text(shared.created_at),
         sql.text(group.retired_at),
     ]

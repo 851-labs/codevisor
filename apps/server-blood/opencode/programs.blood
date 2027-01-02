@@ -67,7 +67,7 @@ priv fn asked_version(program: str, env: server.environment.Environment) -> Vers
         program: program.clone(),
         args: ["--version"],
         env: .Some(env.clone()),
-        timeout_ns: VERSION_PATIENCE_NS,
+        timeout_ns: .Some(VERSION_PATIENCE_NS),
     }
     match try asking.asked() {
         .Ok(output) => if output.status == .Code(0) { .Said { text: output.stdout.clone() } } else { .Failed },

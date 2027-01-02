@@ -97,7 +97,7 @@ priv fn is_newer(candidate: Vec<u64>, current: Vec<u64>) -> bool {
 }
 
 priv fn version_of(program: str, env: server.environment.Environment) -> Vec<u64> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
-    let asked = server.processes.Launch { program: program.clone(), args: ["--version"], env: .Some(env.clone()), timeout_ns: VERSION_PATIENCE_NS }
+    let asked = server.processes.Launch { program: program.clone(), args: ["--version"], env: .Some(env.clone()), timeout_ns: .Some(VERSION_PATIENCE_NS) }
     let numbers: Vec<u64> = []
     let .Some(found) = server.text.first_match(asked.answer() ?? "", VERSION) else { return numbers }
     for part in found.said(1).split(".") { numbers.push(server.text.leading_number(part) ?? 0) }

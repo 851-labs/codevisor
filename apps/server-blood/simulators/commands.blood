@@ -42,7 +42,7 @@ fn Report.read(report: Report) -> server.values.Value needs { server.app.AppHost
 }
 
 fn plist_at(path: str) -> server.values.Value needs { std.sys.Process } fails { server.http.Refused } {
-    let launch = server.processes.Launch { program: "plutil", args: ["-convert", "json", "-o", "-", path.clone()], timeout_ns: QUICK_S * NS_PER_S }
+    let launch = server.processes.Launch { program: "plutil", args: ["-convert", "json", "-o", "-", path.clone()], timeout_ns: .Some(QUICK_S * NS_PER_S) }
     server.values.parse_json_text(said_by(launch)?) ?? fail server.http.refused(500, "$path isn't a property list")
 }
 
@@ -89,6 +89,6 @@ priv fn Running.answer(move running: Running) -> Option<str> needs { std.sys.Pro
     }
 }
 
-priv fn xcrun(words: Vec<str>, seconds: u64) -> server.processes.Launch { server.processes.Launch { program: "xcrun", args: words.clone(), timeout_ns: seconds * NS_PER_S } }
+priv fn xcrun(words: Vec<str>, seconds: u64) -> server.processes.Launch { server.processes.Launch { program: "xcrun", args: words.clone(), timeout_ns: .Some(seconds * NS_PER_S) } }
 
 priv fn report_file(folder: str) -> str { server.files.join(folder, "result.json") }

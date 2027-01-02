@@ -1,6 +1,19 @@
 namespace server.delegates
 
-struct Record { id: str, kind: str, at: str, text: str, tool: Option<str> = .None, payload: server.values.Value }
+struct Record { id: str, source: Source, at: str, text: str, payload: server.values.Value }
+
+/// Who or what an entry of a chat is from. `role` is the one that the chat gives its text.
+enum Source { Event, Said { role: str }, Tool { title: str } }
+
+fn Source.kind(source: Source) -> str {
+    match source {
+        .Event => "event",
+        .Said { role } => role.clone(),
+        .Tool { .. } => "tool",
+    }
+}
+
+fn Source.tool(source: Source) -> Option<str> { if source is .Tool { title } { .Some(title.clone()) } else { .None } }
 
 struct Page { records: Vec<Record>, older: Option<f64> }
 
@@ -27,15 +40,15 @@ fn with_full_bodies(app: server.app.App, chat: str, record: Record) -> Record ne
         let body = full_body(app, chat, resource, name)?
         payload.put(name, if field.is_text("encoding", "json") { server.values.parse_json_text(body) ?? server.values.text(body) } else { server.values.text(body) })
     }
-    let text = if record.kind == "tool" { tool_text(payload) } else { shown_as_text(payload.get("text")) }
-    Record { id: record.id.clone(), kind: record.kind.clone(), at: record.at.clone(), text, tool: record.tool.clone(), payload }
+    let text = if record.source is .Tool { .. } { tool_text(payload) } else { shown_as_text(payload.get("text")) }
+    Record { id: record.id.clone(), source: record.source.clone(), at: record.at.clone(), text, payload }
 }
 
 priv fn records_of(app: server.app.App, chat: str, item: server.values.Value) -> Vec<Record> needs { server.app.AppHost } fails { server.http.Refused } {
     let id = item.said("id")
     if item.is_text("role", "user") || !item.is_on("hasDetails") {
         let payload = server.values.object().with_copy("text", item).with_copy_as("detailResource", item, "textResource")
-        return [Record { id, kind: if item.has("origin") { "event" } else { item.said("role") }, at: item.said("createdAt"), text: item.said("text"), payload }]
+        return [Record { id, source: if item.has("origin") { .Event } else { .Said { role: item.said("role") } }, at: item.said("createdAt"), text: item.said("text"), payload }]
     }
     let records: Vec<Record> = []
     for entry in entries_of(app, chat, id)? { if entry_record(item, entry) is .Some(record) { records.push(record) } }
@@ -61,8 +74,8 @@ priv fn entry_record(item: server.values.Value, entry: server.values.Value) -> O
     let id = "${item.said("id")}:${entry.said("key")}"
     let at = item.said("createdAt")
     match payload.said("sessionUpdate") {
-        "tool_call" | "tool_call_update" => .Some(Record { id, kind: "tool", at, text: tool_text(payload), tool: .Some(shown_as_text(payload.get("title"))), payload }),
-        "agent_message_patch" => .Some(Record { id, kind: "assistant", at, text: shown_as_text(payload.get("text")), payload }),
+        "tool_call" | "tool_call_update" => .Some(Record { id, source: .Tool { title: shown_as_text(payload.get("title")) }, at, text: tool_text(payload), payload }),
+        "agent_message_patch" => .Some(Record { id, source: .Said { role: "assistant" }, at, text: shown_as_text(payload.get("text")), payload }),
         _ => .None,
     }
 }

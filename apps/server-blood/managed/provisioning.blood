@@ -29,7 +29,7 @@ pub fn provision(data: str, home: str, input: str) needs { server.app.AppHost } 
 
 fn asked_cloud(data: str, identity: server.cloud.Identity, path: str, timeout_ms: u64) -> server.https.Answer needs { server.app.AppHost } fails { Trouble } {
     let headers: Vec<server.https.Header> = [server.https.Header { name: "x-api-key", value: identity.api_key.clone() }]
-    let request = server.https.Request { url: server.cloud.api_url(data, identity.address, path), method: "POST", headers, timeout_ms, is_local: server.cloud.is_plain(identity.address), stays_put: true }
+    let request = server.https.Request { url: server.cloud.api_url(data, identity.address, path), method: "POST", headers, timeout_ms, reach: server.https.plain_or_secure(server.cloud.is_plain(identity.address)), stays_put: true }
     answer_unless(request, { => false })?
 }
 

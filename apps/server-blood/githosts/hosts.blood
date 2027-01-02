@@ -1,5 +1,6 @@
 namespace server.githosts
 
+// Not a state: `command` is the name of a program, as somebody would type it.
 pub struct Host { pub provider: str, pub command: str, pub cli_name: str, pub releases: str }
 
 pub enum Status {
@@ -56,7 +57,7 @@ pub fn Host.saved_token(host: Host, name: str, env: server.environment.Environme
 }
 
 fn Host.launch(host: Host, program: str, args: Vec<str>, env: server.environment.Environment) -> server.processes.Launch {
-    server.processes.Launch { program: program.clone(), args: args.clone(), env: .Some(host.quiet(env)), timeout_ns: RUN_PATIENCE_NS }
+    server.processes.Launch { program: program.clone(), args: args.clone(), env: .Some(host.quiet(env)), timeout_ns: .Some(RUN_PATIENCE_NS) }
 }
 
 fn Host.login_args(host: Host, name: str) -> Vec<str> {

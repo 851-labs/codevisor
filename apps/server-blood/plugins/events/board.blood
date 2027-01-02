@@ -1,5 +1,6 @@
 namespace server.plugins.events
 
+// Independent: where an inbox leads is known from its setup on, and whether Cloud sends for it changes with every connection.
 pub linear struct Board {
     types: server.app.Notes,
     routes: server.app.Notes,

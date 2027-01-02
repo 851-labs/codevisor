@@ -2,7 +2,7 @@
 
 [known.txt](known.txt) is the checker baseline. Remove entries as each machine is fixed. `./b style --lives` lists what else to look at.
 
-The server has no entries in the baseline any more.
+The server has no entries in the baseline any more, and `./b style` takes every sign there for a find, also those that only a person can judge.
 
 ## Additional cases to review outside the baseline
 

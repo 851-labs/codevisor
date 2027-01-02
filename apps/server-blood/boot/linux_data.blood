@@ -98,7 +98,7 @@ priv fn update_service(source: str, database: str) needs { server.app.AppHost } 
     server.files.write_text(staging, updated)?
     server.files.set_mode(staging, SERVICE_MODE)
     server.files.rename(staging, SERVICE)?
-    let launch = server.processes.Launch { program: "systemctl", args: ["daemon-reload"], timeout_ns: RELOAD_NS }
+    let launch = server.processes.Launch { program: "systemctl", args: ["daemon-reload"], timeout_ns: .Some(RELOAD_NS) }
     if launch.answer() is .None { std.sys.Stdio.eprintln("Updated the service data path; systemd reload was unavailable") }
 }
 

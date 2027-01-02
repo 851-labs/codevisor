@@ -28,7 +28,7 @@ priv fn online_models(env: server.environment.Environment, move headers: Vec<ser
     headers.push(server.https.Header { name: "anthropic-version", value: API_VERSION })
     let url = models_address(env)
     // A signed-in Claude asks through its own server, which listens on this machine without a certificate.
-    let request = server.https.Request { url, headers, timeout_ms: MODELS_PATIENCE_MS, is_local: url.starts_with("http://") }
+    let request = server.https.Request { url, headers, timeout_ms: MODELS_PATIENCE_MS, reach: server.https.plain_or_secure(url.starts_with("http://")) }
     let .Ok(answer) = try request.send() else { return [] }
     if !answer.is_ok() { return [] }
     let body = server.values.parse_json(answer.body) ?? server.values.object()

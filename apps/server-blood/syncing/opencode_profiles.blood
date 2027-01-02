@@ -1,5 +1,6 @@
 namespace server.syncing
 
+// Not a state: `active` is the id of a profile. OpenCode's own one is called that.
 priv struct Profiles { known: Vec<server.values.Value>, active: str }
 
 priv const DEFAULT_PROFILE: str = "default"

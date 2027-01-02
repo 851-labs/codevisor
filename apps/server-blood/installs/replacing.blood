@@ -75,7 +75,7 @@ priv fn team_of(bundle: str) -> str needs { std.sys.Process } fails { server.thr
 }
 
 priv fn run_tool(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { server.thrown.Thrown } {
-    let launch = server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: TOOL_PATIENCE_NS }
+    let launch = server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: .Some(TOOL_PATIENCE_NS) }
     let output = launch.output()?
     if output.status != .Code(0) { fail server.thrown.Thrown.plain(launch.complaint(output)) }
     "${output.stdout}\n${output.stderr}"

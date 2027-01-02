@@ -88,7 +88,7 @@ priv fn Cloud.send(cloud: Cloud, account: Option<str>, command: Command) -> (Sta
         server.https.Header { name: "content-type", value: "application/json" },
     ]
     if account is .Some(known) { headers.push(server.https.Header { name: ACCOUNT_HEADER, value: known.clone() }) }
-    let request = server.https.Request { url: "${cloud.membership.api}/api/machine/credentials/${server.text.uri_component(cloud.id)}", method: "POST", headers, body: command.shown().to_json(), timeout_ms: CLOUD_MS, is_web: true, stays_put: true }
+    let request = server.https.Request { url: "${cloud.membership.api}/api/machine/credentials/${server.text.uri_component(cloud.id)}", method: "POST", headers, body: server.https.text_body(command.shown().to_json()), timeout_ms: CLOUD_MS, reach: .Web, stays_put: true }
     let stream = match move try request.open() {
         .Ok(stream) => move stream,
         .Err(thrown) => fail outage(thrown.message),

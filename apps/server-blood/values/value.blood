@@ -1,68 +1,88 @@
 namespace server.values
 
-@derive(Eq, Show, Copy) pub enum Kind { Null, Missing, Flag, Number, Text, Bytes, List, Set, Object }
+/// What a value is, with the content of a plain one.
+@derive(Show) enum Shape {
+    Null,
+    Missing,
+    Flag { on: bool },
+    Number { number: f64 },
+    Text { text: str },
+    /// Written in base64.
+    Bytes { encoded: str },
+    List,
+    Set,
+    Object,
+}
 
+/// Only a list, a set or an object has items, and only an object has names. The name at a place belongs to the item at the same place.
+/// The two stay beside the shape, so that `items` and `names` can lend them from a value of any shape. Only the functions in this file fill them.
+// Not a state: the two columns of one table, which `put` and `remove` always change together.
 @derive(Show) pub struct Value {
-    pub kind: Kind,
-    priv number: f64 = 0.0,
-    priv text: str = "",
+    shape: Shape,
     priv names: Vec<str> = [],
     priv items: Vec<Value> = [],
 }
 
-pub fn null() -> Value { Value { kind: .Null } }
+pub fn null() -> Value { Value { shape: .Null } }
 
-pub fn missing() -> Value { Value { kind: .Missing } }
+pub fn missing() -> Value { Value { shape: .Missing } }
 
-pub fn flag(on: bool) -> Value { Value { kind: .Flag, number: if on { 1.0 } else { 0.0 } } }
+pub fn flag(on: bool) -> Value { Value { shape: .Flag { on } } }
 
-pub fn real(number: f64) -> Value { Value { kind: .Number, number } }
+pub fn real(number: f64) -> Value { Value { shape: .Number { number } } }
 
 pub fn number(number: u64) -> Value { real(number.to_f64()) }
 
-pub fn text(text: str) -> Value { Value { kind: .Text, text: text.clone() } }
+pub fn text(text: str) -> Value { Value { shape: .Text { text: text.clone() } } }
 
-pub fn owned_text(move text: str) -> Value { Value { kind: .Text, text: move text } }
+pub fn owned_text(move text: str) -> Value { Value { shape: .Text { text: move text } } }
 
-pub fn list(move items: Vec<Value>) -> Value { Value { kind: .List, items: move items } }
+pub fn list(move items: Vec<Value>) -> Value { Value { shape: .List, items: move items } }
 
 pub fn texts(texts: Vec<str>) -> Value { list([text(known) for known in texts]) }
 
-pub fn set_of(texts: Vec<str>) -> Value { Value { kind: .Set, items: [text(known) for known in texts] } }
+pub fn set_of(texts: Vec<str>) -> Value { Value { shape: .Set, items: [text(known) for known in texts] } }
 
-pub fn bytes_of_base64(encoded: str) -> Value { Value { kind: .Bytes, text: encoded.clone() } }
+pub fn bytes_of_base64(encoded: str) -> Value { Value { shape: .Bytes { encoded: encoded.clone() } } }
 
 pub fn maybe(move value: Option<Value>) -> Value { (move value) ?? missing() }
 
 pub fn maybe_text(value: Option<str>) -> Value { if value is .Some(known) { text(known) } else { missing() } }
 
-pub fn object() -> Value { Value { kind: .Object } }
+pub fn object() -> Value { Value { shape: .Object } }
 
-pub fn Value.is_null(value: Value) -> bool { value.kind == .Null }
+pub fn Value.is_null(value: Value) -> bool { value.shape is .Null }
 
-pub fn Value.is_missing(value: Value) -> bool { value.kind == .Missing }
+pub fn Value.is_missing(value: Value) -> bool { value.shape is .Missing }
 
-pub fn Value.is_object(value: Value) -> bool { value.kind == .Object }
+pub fn Value.is_object(value: Value) -> bool { value.shape is .Object }
 
-pub fn Value.is_list(value: Value) -> bool { value.kind == .List }
+pub fn Value.is_list(value: Value) -> bool { value.shape is .List }
 
-pub fn Value.as_text(value: Value) -> Option<view str> { if value.kind == .Text { .Some(value.text) } else { .None } }
+pub fn Value.as_text(value: Value) -> Option<view str> { if value.shape is .Text { text } { .Some(text) } else { .None } }
 
-pub fn Value.as_number(value: Value) -> Option<f64> { if value.kind == .Number { .Some(value.number) } else { .None } }
+pub fn Value.as_number(value: Value) -> Option<f64> { if value.shape is .Number { number } { .Some(number) } else { .None } }
 
-pub fn Value.as_flag(value: Value) -> Option<bool> { if value.kind == .Flag { .Some(value.number > 0.0) } else { .None } }
+pub fn Value.as_flag(value: Value) -> Option<bool> { if value.shape is .Flag { on } { .Some(on) } else { .None } }
 
-fn Value.shown_text(value: Value) -> view str { value.text }
-
-pub fn Value.raw_bytes(value: Value) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(value.text).view_of(), .Standard) ?? [] }
+/// Bytes that were read from a message are text in base64.
+pub fn Value.raw_bytes(value: Value) -> Vec<u8> {
+    match value.shape {
+        .Bytes { encoded } | .Text { text: encoded } => std.enc.base64_decode_vec(std.bytes.of_str(encoded).view_of(), .Standard) ?? [],
+        _ => [],
+    }
+}
 
 pub fn Value.items(value: Value) -> [Value] { value.items.view_of() }
 
 pub fn Value.names(value: Value) -> [str] { value.names.view_of() }
 
-pub fn Value.push(mut value: Value, move item: Value) { value.items.push(move item) }
+/// Only a list grows.
+pub fn Value.push(mut value: Value, move item: Value) { if value.is_list() { value.items.push(move item) } }
 
+/// Only an object takes a name.
 pub fn Value.put(mut value: Value, name: str, move added: Value) {
+    if !value.is_object() { return }
     if value.position_of(name) is .Some(index) {
         value.items[index] = move added
         return
@@ -87,13 +107,15 @@ pub fn Value.position_of(value: Value, name: str) -> Option<u64> {
 }
 
 pub fn Value.same_as(value: Value, other: Value) -> bool {
-    if value.kind != other.kind { return false }
-    match value.kind {
-        .Null | .Missing => true,
-        .Flag | .Number => value.number == other.number,
-        .Text | .Bytes => value.text == other.text,
-        .List | .Set => has_same_items(value, other),
-        .Object => has_same_fields(value, other),
+    match (value.shape, other.shape) {
+        (.Null, .Null) | (.Missing, .Missing) => true,
+        (.Flag { on }, .Flag { on: there }) => on == there,
+        (.Number { number }, .Number { number: there }) => number == there,
+        (.Text { text }, .Text { text: there }) => text == there,
+        (.Bytes { encoded }, .Bytes { encoded: there }) => encoded == there,
+        (.List, .List) | (.Set, .Set) => has_same_items(value, other),
+        (.Object, .Object) => has_same_fields(value, other),
+        _ => false,
     }
 }
 

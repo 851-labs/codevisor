@@ -5,7 +5,7 @@ fn retire_provider(app: server.app.App, account: str) needs { server.app.AppHost
     for record in records(app)? {
         if !record.is_text("accountId", account) || is_state(record, "archived") { continue }
         if !is_ours_to_retire(app, record) { continue }
-        defer { let _ = app.sandboxes.busy.drop(record.said("id")) }
+        defer { let _ = app.sandboxes.jobs.end(record.said("id")) }
         retire(app, record)?
     }
 }
@@ -15,7 +15,7 @@ fn retire_orphans(app: server.app.App) needs { server.app.AppHost } fails { serv
         if !is_live(record) || !has_deleted_provider(app, record)? { continue }
         if !is_ours_to_retire(app, record) { continue }
         retire_orphan(app, record)
-        let _ = app.sandboxes.busy.drop(record.said("id"))
+        let _ = app.sandboxes.jobs.end(record.said("id"))
     }
 }
 
@@ -27,11 +27,8 @@ fn end_sandbox(app: server.app.App, record: server.values.Value) needs { server.
 
 priv fn is_ours_to_retire(app: server.app.App, record: server.values.Value) -> bool needs { server.app.AppHost } {
     let id = record.said("id")
-    if app.sandboxes.busy.has(id) && is_in_progress(record) {
-        let _ = app.sandboxes.abandoned.add(id)
-        return false
-    }
-    manages_here(app, record) && app.sandboxes.busy.add(id)
+    if is_in_progress(record) && app.sandboxes.jobs.abandon(id) { return false }
+    manages_here(app, record) && app.sandboxes.jobs.begin(id)
 }
 
 priv fn retire(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {

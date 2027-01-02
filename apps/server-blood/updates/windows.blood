@@ -14,7 +14,7 @@ fn settle_on_windows(release: Release, versions: str) -> Release needs { std.sys
     if !server.files.exists(node) || !server.files.exists(server.files.join(root, WINDOWS_LAUNCHER)) {
         fail server.thrown.Thrown.plain("The downloaded Windows server is incomplete")
     }
-    let launch = server.processes.Launch { program: node, args: [server.files.join(root, "scripts/windows-links.mjs"), "restore"], timeout_ns: LINKS_NS }
+    let launch = server.processes.Launch { program: node, args: [server.files.join(root, "scripts/windows-links.mjs"), "restore"], timeout_ns: .Some(LINKS_NS) }
     let output = launch.output()?
     if output.status != .Code(0) { fail server.thrown.Thrown.plain(launch.complaint(output)) }
     Release { version: release.version.clone(), build: release.build, folder: root }

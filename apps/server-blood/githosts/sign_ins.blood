@@ -1,5 +1,6 @@
 namespace server.githosts
 
+// Independent: `flow` is what the apps are shown, and `ended_ms` says from when on it can be forgotten.
 pub struct SignIn { pub flow: server.values.Value, pub ended_ms: Option<f64> }
 
 pub linear struct SignIns { priv all: std.sync.Shared<std.sync.Mutex<Vec<SignIn>>> }

@@ -1,5 +1,6 @@
 namespace server.claude
 
+// Independent: the last error, limit, goal, size and compaction that Claude told of. Each stays until Claude says something new about that one thing.
 pub linear struct State {
     pub key: str,
     pub folder: str,

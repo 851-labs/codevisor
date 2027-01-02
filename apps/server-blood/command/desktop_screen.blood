@@ -37,7 +37,7 @@ priv fn has_screen_programs(at: DesktopServer, machine: server.desktops.Machine,
         complain("Codevisor can't install packages on this system. Install these yourself, then run `$SHARE_SCREEN` again: ${std.text.join(missing, ", ")} (TigerVNC's x0vncserver for X11 or wayvnc for Wayland, and notify-send from libnotify).")
         return false
     }
-    say("==> Installing ${std.text.join(missing, " and ")} with ${family.manager}")
+    say("==> Installing ${std.text.join(missing, " and ")} with ${family.manager.name()}")
     let step = RootStep { what: "Installing packages", path: "/screen/packages", commands: family.screen_commands(missing), rerun: SHARE_SCREEN, is_screen: true }
     let equipped = step.taken(at, status) ?? return false
     let still = equipped.record("screen").texts_of("missing")

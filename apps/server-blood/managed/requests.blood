@@ -6,6 +6,7 @@ priv const PLUGIN_MS: u64 = 110000
 const MACHINE_MS: u64 = 65000
 priv const NO_SESSION: str = "Cloud couldn't open this session"
 
+// Not a state: `method` is the word of the web for what a request does, and goes out as it is.
 pub struct Call {
     pub method: str = "GET",
     pub path: str,
@@ -57,7 +58,7 @@ pub fn reach_unless(app: server.app.App, call: Call, is_stopped: () -> bool) -> 
     if call.chat_key is .Some(key) { request.headers.push(server.https.Header { name: CHAT_KEY_HEADER.clone(), value: key.clone() }) }
     if call.body is .Some(body) {
         request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
-        request.body = body.to_json()
+        request.body = server.https.text_body(body.to_json())
     }
     let answer = answer_unless(request, { => is_stopped() || app.is_closing() })?
     Heard { status: answer.status, body: server.values.parse_json(answer.body) ?? server.values.missing() }
@@ -71,7 +72,7 @@ pub fn cloud_request(app: server.app.App, method: str, path: str, timeout_ms: u6
         method: method.clone(),
         headers,
         timeout_ms,
-        is_local: server.cloud.is_plain(assignment.address),
+        reach: server.https.plain_or_secure(server.cloud.is_plain(assignment.address)),
         stays_put: true,
     }
 }

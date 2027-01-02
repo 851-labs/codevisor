@@ -75,7 +75,7 @@ priv fn store_request(app: server.app.App, id: str, part: str, method: str, body
     let request = cloud_request(app, method, sandbox_path(app, "files/$id$part"), STORAGE_MS)
     let mime = if method == "PUT" { "application/octet-stream" } else { "application/json" }
     request.headers.push(server.https.Header { name: "content-type", value: mime.clone() })
-    if body is .Some(bytes) { request.raw_body = .Some(bytes.clone()) }
+    if body is .Some(bytes) { request.body = bytes.clone() }
     let answer = answer_unless(request, { => app.is_closing() })?
     if !answer.is_ok() { fail trouble(answer.status.to_u16(), "Attachment storage request failed") }
     answer.body

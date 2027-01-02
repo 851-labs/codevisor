@@ -2,6 +2,7 @@ namespace server.attach
 
 linear struct Keyboard { state: std.sync.Shared<std.sync.Mutex<Typed>> }
 
+// Independent: the keyboard can end before, while or after a connection is there, which then still gets what was typed.
 priv linear struct Typed { client: str, sent: u64, waiting: Vec<server.values.Value>, line: Option<server.http.Outbox>, is_over: bool }
 
 fn Keyboard.new(client: str) -> Keyboard {

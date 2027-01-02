@@ -28,7 +28,7 @@ pub fn print_pages(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 priv fn read_in_child(program: str, path: str) -> Vec<str> needs { std.sys.Process } fails { server.thrown.Thrown } {
-    let launch = server.processes.Launch { program: program.clone(), args: [COMMAND.clone(), path.clone()], timeout_ns: PATIENCE_NS }
+    let launch = server.processes.Launch { program: program.clone(), args: [COMMAND.clone(), path.clone()], timeout_ns: .Some(PATIENCE_NS) }
     let output = launch.output() catch { problem => fail server.thrown.Thrown.plain("$UNREADABLE: ${problem.message}") }
     if !(output.status is .Code(0)) { fail server.thrown.Thrown.plain("$UNREADABLE: ${std.text.trim(output.stderr)}") }
     let pages = server.values.parse_json_text(output.stdout) ?? fail server.thrown.Thrown.plain("The PDF text reader returned no pages")

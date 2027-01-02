@@ -90,7 +90,7 @@ priv fn Host.save(host: Host, address: str, path: str) -> str needs { server.app
 }
 
 priv fn Host.opened(host: Host, address: str, patience_ms: u64) -> server.https.Stream needs { server.https.Https } fails { server.thrown.Thrown } {
-    match move try (server.https.Request { url: address.clone(), timeout_ms: patience_ms, is_web: address.starts_with("http://127.0.0.1:") }).open() {
+    match move try (server.https.Request { url: address.clone(), timeout_ms: patience_ms, reach: server.https.web_or_secure(address.starts_with("http://127.0.0.1:")) }).open() {
         .Ok(stream) => move stream,
         .Err(_) => fail host.offline(),
     }
@@ -106,7 +106,7 @@ priv fn Host.offline(host: Host) -> server.thrown.Thrown { complaint("Couldn't d
 
 priv fn Host.unpack(host: Host, staging: str, archive: str, target: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let unpacked = server.files.join(staging, "unpacked")
-    let launch = server.processes.Launch { program: "tar", args: ["-xf", archive.clone(), "-C", unpacked.clone()], timeout_ns: UNPACK_NS }
+    let launch = server.processes.Launch { program: "tar", args: ["-xf", archive.clone(), "-C", unpacked.clone()], timeout_ns: .Some(UNPACK_NS) }
     if launch.answer() is .None { fail complaint("Couldn't unpack the ${host.cli_name} download.") }
     server.files.remove_tree_quietly(target)
     server.files.create_folders(server.files.folder_of(target))?
@@ -129,7 +129,7 @@ priv fn remove_other_versions(folder: str, version: str) needs { server.app.AppH
 }
 
 priv fn described(path: str, env: server.environment.Environment) -> Cli needs { server.environment.EnvironmentHost } {
-    let launch = server.processes.Launch { program: path.clone(), args: ["--version"], env: .Some(env.clone()), timeout_ns: VERSION_PATIENCE_NS }
+    let launch = server.processes.Launch { program: path.clone(), args: ["--version"], env: .Some(env.clone()), timeout_ns: .Some(VERSION_PATIENCE_NS) }
     let output: Option<std.sys.Output> = try launch.output()
     let said = if output is .Some(known) { known.stdout.clone() } else { "" }
     Cli { path: path.clone(), version: if server.text.first_match(said, VERSION) is .Some(found) { .Some(found.said(1)) } else { .None } }

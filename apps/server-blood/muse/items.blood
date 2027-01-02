@@ -6,21 +6,18 @@ priv const OUTPUT_TAIL: u64 = 65536
 pub struct Mapper {
     pub scope: str,
     priv revisions: std.Map<str, f64>,
-    priv streamed: std.Map<str, str>,
-    priv outputs: std.Map<str, str>,
-    priv thoughts: std.Map<str, bool>,
-    priv tools: std.Map<str, bool>,
+    priv shown: std.Map<str, Shown>,
     priv agents: AgentRows,
 }
+
+/// What the chat already has of an item.
+priv enum Shown { Message { text: str }, Thought, Tool { output: str } }
 
 pub fn Mapper.new(scope: str) -> Mapper {
     Mapper {
         scope: scope.clone(),
         revisions: std.Map.new<str, f64>(),
-        streamed: std.Map.new<str, str>(),
-        outputs: std.Map.new<str, str>(),
-        thoughts: std.Map.new<str, bool>(),
-        tools: std.Map.new<str, bool>(),
+        shown: std.Map.new<str, Shown>(),
         agents: AgentRows.new(),
     }
 }
@@ -32,28 +29,33 @@ pub fn Mapper.item(mut mapper: Mapper, item: Item, edge: Edge) -> Vec<server.val
     if earlier is .Some(revision) && item.revision <= revision { return [] }
     mapper.revisions.insert(item.id.clone(), item.revision)
     let shown: Vec<server.values.Value> = []
-    if earlier is .None && edge != .Started && server.harness.is_one_of(item.kind, ROWS) { shown.append_cloned(mapper.shown(item, .Started)) }
-    shown.append_cloned(mapper.shown(item, edge))
+    if earlier is .None && edge != .Started && server.harness.is_one_of(item.kind, ROWS) { shown.append_cloned(mapper.updates_of(item, .Started)) }
+    shown.append_cloned(mapper.updates_of(item, edge))
     shown
 }
 
 pub fn Mapper.part(mut mapper: Mapper, id: str, field: str, part: str) -> Vec<server.values.Value> {
     if part == "" { return [] }
     if field == "text" {
-        mapper.streamed.insert(id.clone(), "${mapper.streamed.get_cloned(id) ?? ""}$part")
+        match mapper.shown.get_cloned(id) {
+            .Some(.Message { text }) => { mapper.shown.insert(id.clone(), .Message { text: "$text$part" }) },
+            .None => { mapper.shown.insert(id.clone(), .Message { text: part.clone() }) },
+            .Some(.Thought) | .Some(.Tool { .. }) => {},
+        }
         return [message_part(id, part)]
     }
     if field.starts_with("summary.") {
-        mapper.thoughts.insert(id.clone(), true)
+        mapper.shown.insert(id.clone(), .Thought)
         return [thought(part)]
     }
-    if field != "output" || !mapper.tools.contains(id) { return [] }
-    let seen = output_tail("${mapper.outputs.get_cloned(id) ?? ""}$part")
-    mapper.outputs.insert(id.clone(), seen.clone())
+    let .Some(.Tool { output }) = mapper.shown.get_cloned(id) else { return [] }
+    if field != "output" { return [] }
+    let seen = output_tail("$output$part")
+    mapper.shown.insert(id.clone(), .Tool { output: seen.clone() })
     [call_update(id).with("content", server.values.list(content_of(.Some(seen))))]
 }
 
-priv fn Mapper.shown(mut mapper: Mapper, item: Item, edge: Edge) -> Vec<server.values.Value> {
+priv fn Mapper.updates_of(mut mapper: Mapper, item: Item, edge: Edge) -> Vec<server.values.Value> {
     match item.kind {
         "agentMessage" => mapper.message(item),
         "reasoning" => mapper.reasoning(item),
@@ -68,15 +70,15 @@ priv fn Mapper.shown(mut mapper: Mapper, item: Item, edge: Edge) -> Vec<server.v
 
 priv fn Mapper.message(mut mapper: Mapper, item: Item) -> Vec<server.values.Value> {
     let full = item.said("text") ?? ""
-    let seen = mapper.streamed.get_cloned(item.id) ?? ""
+    let seen = if mapper.shown.get_cloned(item.id) is .Some(.Message { text }) { text } else { "" }
     if !full.starts_with(seen) || full.len == seen.len { return [] }
-    mapper.streamed.insert(item.id.clone(), full.clone())
+    mapper.shown.insert(item.id.clone(), .Message { text: full.clone() })
     [message_part(item.id, full[seen.len..])]
 }
 
 priv fn Mapper.reasoning(mut mapper: Mapper, item: Item) -> Vec<server.values.Value> {
-    if item.is_running() || mapper.thoughts.contains(item.id) { return [] }
-    mapper.thoughts.insert(item.id.clone(), true)
+    if item.is_running() || mapper.shown.get_cloned(item.id) is .Some(.Thought) { return [] }
+    mapper.shown.insert(item.id.clone(), .Thought)
     let summary = std.text.join(item.value.texts_of("summary"), "\n\n")
     let full = if summary == "" { item.said("text") ?? "" } else { summary }
     if full == "" { [] } else { [thought(full)] }
@@ -85,20 +87,22 @@ priv fn Mapper.reasoning(mut mapper: Mapper, item: Item) -> Vec<server.values.Va
 priv fn Mapper.tool_call(mut mapper: Mapper, item: Item, edge: Edge) -> Vec<server.values.Value> {
     let tool = item.said("tool") ?? "tool"
     if is_message_tool(tool) {
-        if mapper.agents.has_recipient(item, mapper.scope) { mapper.tools.insert(item.id.clone(), true) }
+        if mapper.agents.has_recipient(item, mapper.scope) { mapper.expect_output(item.id) }
         return mapper.agents.message(item, edge, mapper.scope.clone())
     }
     if is_hidden_tool(tool) { return [] }
-    mapper.tools.insert(item.id.clone(), true)
+    mapper.expect_output(item.id)
     let args = arguments_in(item.said("args"))
     if edge == .Started { return [described_call("tool_call", item, tool, args).with_text("status", item.shown_status())] }
     if item.is_running() {
         let stats = file_change(item, tool, args).stats
         return if stats is .Some(known) { [call_update(item.id).with("diffStats", server.values.list([known]))] } else { [] }
     }
-    let _ = mapper.outputs.remove(item.id)
+    mapper.shown.insert(item.id.clone(), .Tool { output: "" })
     [settled_call(item, tool, args)]
 }
+
+priv fn Mapper.expect_output(mut mapper: Mapper, id: str) { if !(mapper.shown.get_cloned(id) is .Some(.Tool { .. })) { mapper.shown.insert(id.clone(), .Tool { output: "" }) } }
 
 priv fn Item.action(item: Item, edge: Edge, kind: str, title: str) -> Vec<server.values.Value> {
     if edge != .Started && item.is_running() { return [] }

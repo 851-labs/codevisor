@@ -54,7 +54,7 @@ priv fn create_document(mut connection: server.http.Connection, path: str) -> se
     server.http.created(shown_document(checked(try server.files.create_document(path, asked.said("content")), document_excuses())?))
 }
 
-priv fn has_text(asked: server.values.Value, name: str) -> bool { if asked.get(name) is .Some(value) { value.kind == .Text } else { false } }
+priv fn has_text(asked: server.values.Value, name: str) -> bool { asked.text_of(name) is .Some(_) }
 
 priv fn shown_document(document: server.files.Document) -> server.values.Value {
     server.values.object()

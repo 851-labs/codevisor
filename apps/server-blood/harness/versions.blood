@@ -54,7 +54,7 @@ priv fn Asker.run(asker: Asker) needs { server.processes.ProcessTable, std.sys.P
 }
 
 priv fn Asker.answer(asker: Asker) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
-    let launch = server.processes.Launch { program: asker.program.clone(), args: ["--version"], folder: asker.folder.clone(), env: .Some(asker.env.clone()), timeout_ns: VERSION_PATIENCE_NS }
+    let launch = server.processes.Launch { program: asker.program.clone(), args: ["--version"], folder: asker.folder.clone(), env: .Some(asker.env.clone()), timeout_ns: .Some(VERSION_PATIENCE_NS) }
     let .Ok(output) = try launch.asked() else { return .None }
     if output.status != .Code(0) { return .None }
     .Some(server.text.first_match("${output.stdout}\n${output.stderr}", VERSION_IN_OUTPUT)?.said(0))

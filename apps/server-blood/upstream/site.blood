@@ -100,7 +100,7 @@ priv fn Site.post(site: Site, app: server.app.App, hub: Hub, message: server.val
     for _ in 0..MOST_REDIRECTS {
         let request = site.asking("POST", token ?? "")
         request.headers.push(server.https.Header { name: "content-type", value: JSON })
-        request.body = message.to_json()
+        request.body = server.https.text_body(message.to_json())
         let stream = match move try request.open() {
             .Ok(stream) => move stream,
             .Err(thrown) => fail Refusal { problem: problem(thrown.message) },
@@ -209,7 +209,7 @@ priv fn Site.asking(site: Site, method: str, token: str) -> server.https.Request
     }
     if state.session is .Some(session) { headers.push(server.https.Header { name: "mcp-session-id", value: session.clone() }) }
     if state.protocol is .Some(protocol) { headers.push(server.https.Header { name: "mcp-protocol-version", value: protocol.clone() }) }
-    server.https.Request { url: state.address.clone(), method: method.clone(), headers, timeout_ms: 0, is_web: state.address.starts_with(PLAIN_SCHEME), stays_put: true }
+    server.https.Request { url: state.address.clone(), method: method.clone(), headers, timeout_ms: 0, reach: server.https.web_or_secure(state.address.starts_with(PLAIN_SCHEME)), stays_put: true }
 }
 
 priv fn Site.move_to(site: Site, location: str) fails { Refusal } {

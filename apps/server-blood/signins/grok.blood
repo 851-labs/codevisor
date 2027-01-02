@@ -98,7 +98,7 @@ priv fn Attempt.ask_grok(attempt: Attempt, path: str, fields: server.values.Valu
     let whole = fields.clone().with_text("client_id", GROK_CLIENT)
     let form = std.text.join(["$name=${server.text.form_component(whole.said(name))}" for name in whole.names()], "&")
     let headers: Vec<server.https.Header> = [server.https.Header { name: "content-type", value: "application/x-www-form-urlencoded" }, server.https.Header { name: "x-grok-client-surface", value: "ui" }]
-    let request = server.https.Request { url: place, method: "POST", headers, body: form, timeout_ms: GROK_ANSWER_MS, is_local: place.starts_with("http://"), stays_put: true }
+    let request = server.https.Request { url: place, method: "POST", headers, body: server.https.text_body(form), timeout_ms: GROK_ANSWER_MS, reach: server.https.plain_or_secure(place.starts_with("http://")), stays_put: true }
     let .Ok(answer) = try request.send() else { fail no_grok() }
     let body = server.values.parse_json(answer.body) ?? server.values.null()
     if !body.is_object() { fail no_grok() }

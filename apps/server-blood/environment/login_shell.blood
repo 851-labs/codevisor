@@ -61,7 +61,7 @@ priv fn shell_folders(base: Environment, environment: Environment, folder: str) 
         args: ["-ilc", "/usr/bin/env"],
         folder: folder.clone(),
         env: .Some(environment.clone()),
-        timeout_ns: SHELL_LIMIT_NS,
+        timeout_ns: .Some(SHELL_LIMIT_NS),
     }
     search_folders(last_path_in(launch.answer() ?? ""))
 }

@@ -72,7 +72,7 @@ priv fn checked_artifact(entry: server.values.Value, address: str) -> Vec<u8> ne
 }
 
 priv fn downloaded(address: str) -> Vec<u8> needs { server.https.Https } fails { server.thrown.Thrown } {
-    let answer = server.https.Request { url: address.clone(), is_web: true }.send()?
+    let answer = server.https.Request { url: address.clone(), reach: .Web }.send()?
     if !answer.is_ok() { fail server.thrown.Thrown.plain("Failed to fetch $address") }
     answer.body.clone()
 }

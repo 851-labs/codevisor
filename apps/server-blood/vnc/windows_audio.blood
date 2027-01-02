@@ -11,13 +11,13 @@ fn listen(app: server.app.App, id: u64) needs { server.app.AppHost } {
 }
 
 priv fn start_capture(app: server.app.App) needs { server.app.AppHost } {
-    let audio = server.processes.Launch { program: server.computer.windows_program(app), args: ["audio"], input: .Pipe, timeout_ns: 0 }
+    let audio = server.processes.Launch { program: server.computer.windows_program(app), args: ["audio"], input: .Pipe, timeout_ns: .None }
     let args: Vec<str> = [
         "-hide_banner", "-loglevel", "error", "-probesize", "64", "-analyzeduration", "1", "-f", "wav", "-i", "pipe:0",
         "-ar", "48000", "-ac", "2", "-c:a", "libopus", "-b:a", "128k", "-frame_duration", "20",
         "-page_duration", "20000", "-flush_packets", "1", "-f", "opus", "pipe:1",
     ]
-    let opus = server.processes.Launch { program: app.settings.video_tool.clone(), args, input: .Pipe, timeout_ns: 0 }
+    let opus = server.processes.Launch { program: app.settings.video_tool.clone(), args, input: .Pipe, timeout_ns: .None }
     let .Ok(started) = move try server.processes.start_child(audio, app.trees, app.crew) else { return }
     let (source, input) = move started
     let .Ok(second) = move try server.processes.start_child(opus, app.trees, app.crew) else {

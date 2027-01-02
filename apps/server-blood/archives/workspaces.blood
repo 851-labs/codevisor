@@ -69,6 +69,7 @@ pub fn restore_worktrees(app: server.app.App, workspace: server.values.Value) ->
     RestoredWorkspace { workspace: root.workspace.clone(), has_files, is_changed: root.is_changed }
 }
 
+// Independent: the name can change because the old one was taken, and the files can be missing because the snapshot was. Each happens with and without the other.
 pub struct RestoredWorkspace { pub workspace: server.values.Value, pub has_files: bool, pub is_changed: bool }
 
 pub fn marked_archived(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {

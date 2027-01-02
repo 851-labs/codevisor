@@ -71,7 +71,7 @@ priv fn Orchard.send(orchard: Orchard, method: str, path: str, body: Option<serv
         text = body.to_json()
         headers.push(server.https.Header { name: "Content-Type", value: "application/json" })
     }
-    let request = server.https.Request { url: "${orchard.origin()}${orchard.path(path)}", method: method.clone(), headers, body: text, timeout_ms: REQUEST_MS, is_web: orchard.base.scheme == "http", stays_put: true, trust: orchard.trust.clone() }
+    let request = server.https.Request { url: "${orchard.origin()}${orchard.path(path)}", method: method.clone(), headers, body: server.https.text_body(text), timeout_ms: REQUEST_MS, reach: server.https.web_or_secure(orchard.base.scheme == "http"), stays_put: true, trust: orchard.trust.clone() }
     let answer = request.send() catch { thrown => fail if thrown.is_code(server.https.TIMED_OUT) { trouble("Orchard didn't answer in time") } else { thrown.clone() } }
     OrchardReply { status: answer.status, text: answer.text() }
 }

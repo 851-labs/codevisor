@@ -30,15 +30,23 @@ pub struct Request {
     pub url: str,
     pub method: str = "GET",
     pub headers: Vec<Header> = [],
-    pub body: str = "",
-    pub raw_body: Option<Vec<u8>> = .None,
+    pub body: Vec<u8> = [],
     pub timeout_ms: u64 = 30000,
     pub most_bytes: u64 = 67108864,
-    pub is_local: bool = false,
-    pub is_web: bool = false,
+    pub reach: Reach = .Secure,
     pub stays_put: bool = false,
     pub trust: Trust = Trust {},
 }
+
+/// Where a request may go. Nobody else can read one over `https`.
+@derive(Copy, Eq) pub enum Reach { Secure, ThisMachine, Web }
+
+/// A server on this machine, or near it, answers without `https`.
+pub fn plain_or_secure(is_plain: bool) -> Reach { if is_plain { .ThisMachine } else { .Secure } }
+
+pub fn web_or_secure(is_plain: bool) -> Reach { if is_plain { .Web } else { .Secure } }
+
+pub fn text_body(text: str) -> Vec<u8> { std.bytes.of_str(text).clone() }
 
 pub struct Trust { pub certificate: str = "", pub through: str = "" }
 
@@ -55,8 +63,7 @@ priv const OUT_OF_TIME: i32 = 28
 pub fn Request.send(request: Request) -> Answer needs { Https } fails { server.thrown.Thrown } {
     let handle = request.prepare()?
     defer Https.close(handle)
-    let sent = request.body_bytes()
-    let code = Https.send(handle, std.bytes.of_str(request.url), std.bytes.of_str(request.method), sent, request.timeout_ms)
+    let code = Https.send(handle, std.bytes.of_str(request.url), std.bytes.of_str(request.method), request.body, request.timeout_ms)
     if code == OUT_OF_TIME { fail server.thrown.Thrown.coded("TimeoutError", problem_text(handle, code), TIMED_OUT.clone()) }
     if code != SENT { fail server.thrown.Thrown.plain(problem_text(handle, code)) }
 
@@ -69,16 +76,14 @@ pub fn Answer.text(answer: Answer) -> str { std.text.from_utf8_lossy(answer.body
 
 pub fn Answer.is_ok(answer: Answer) -> bool { answer.status >= 200 && answer.status < 300 }
 
-fn Request.body_bytes(request: Request) -> Vec<u8> {
-    if request.raw_body is .Some(bytes) { return bytes.clone() }
-    std.bytes.of_str(request.body).clone()
-}
-
 pub fn Request.prepare(request: Request) -> u64 needs { Https } fails { server.thrown.Thrown } {
     let handle = Https.open(request.most_bytes)
     if handle == 0 { fail server.thrown.Thrown.plain("fetch failed") }
-    if request.is_local { Https.stay_local(handle) }
-    if request.is_web { Https.allow_web(handle) }
+    match request.reach {
+        .Secure => {},
+        .ThisMachine => Https.stay_local(handle),
+        .Web => Https.allow_web(handle),
+    }
     if request.stays_put { Https.stay_put(handle) }
     if request.trust.certificate != "" { Https.trust(handle, std.bytes.of_str(request.trust.certificate)) }
     if request.trust.through != "" { Https.reach_through(handle, std.bytes.of_str(request.trust.through)) }

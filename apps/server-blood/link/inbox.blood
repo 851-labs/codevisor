@@ -14,7 +14,8 @@ pub struct Position { pub journal: str, pub seq: u64 }
 
 @derive(Copy) struct Outstanding { seq: u64, is_done: bool }
 
-@derive(Copy) pub struct Progress { pub acked: Option<u64>, pub is_caught_up: bool }
+/// How far everything up to an event is settled, when one more is.
+@derive(Copy, Eq) pub enum Progress { Waiting, Settled { through: u64, is_caught_up: bool } }
 
 pub fn Inbox.new() -> Inbox {
     let ready = std.sync.Channel.unbounded<str>()
@@ -66,10 +67,9 @@ pub fn Inbox.next_events(inbox: Inbox, route: str, most: u64, is_last: (server.v
 
 pub fn Inbox.done(inbox: Inbox, arrived: Arrived) -> Progress {
     inbox.state.with_mutex({ mut waiting =>
-        if waiting.journal != arrived.journal { return Progress { acked: .None, is_caught_up: false } }
+        if waiting.journal != arrived.journal { return Progress.Waiting }
         for known in mut waiting.outstanding { if known.seq == arrived.seq { known.is_done = true } }
-        let through = waiting.settled()
-        Progress { acked: through, is_caught_up: through is .Some(_) && waiting.acked >= waiting.backlog }
+        if waiting.settled() is .Some(through) { Progress.Settled { through, is_caught_up: waiting.acked >= waiting.backlog } } else { .Waiting }
     })
 }
 

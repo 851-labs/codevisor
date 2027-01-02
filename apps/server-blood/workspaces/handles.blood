@@ -1,6 +1,7 @@
 namespace server.workspaces
 
-pub struct Handles { priv assigned: std.Set<str>, priv reserved: std.Set<str> }
+/// `folders` are the names of worktrees, which no new handle may take. A workspace on such a worktree still does.
+pub struct Handles { priv assigned: std.Set<str>, priv folders: std.Set<str> }
 
 priv const PROJECT_HANDLES: str = "select handle from workspaces where project_id = ? and handle <> ''"
 priv const PROJECT_WORKTREES: str = "select name from worktrees where project_id = ?"
@@ -9,23 +10,25 @@ priv const HEX: u32 = 16
 
 pub fn project_handles(mut db: server.db.Database, project: str) -> Handles needs { server.db.Host } fails { server.db.Failure } {
     let assigned = std.Set.new<str>()
-    let reserved = std.Set.new<str>()
-    for handle in db.texts(PROJECT_HANDLES, [sql.text(project)])? {
-        assigned.insert(handle.clone())
-        reserved.insert(handle.clone())
-    }
-    for name in db.texts(PROJECT_WORKTREES, [sql.text(project)])? { reserved.insert(name.clone()) }
-    Handles { assigned, reserved }
+    let folders = std.Set.new<str>()
+    for handle in db.texts(PROJECT_HANDLES, [sql.text(project)])? { assigned.insert(handle.clone()) }
+    for name in db.texts(PROJECT_WORKTREES, [sql.text(project)])? { folders.insert(name.clone()) }
+    Handles { assigned, folders }
 }
 
 pub fn assigned_handles(mut db: server.db.Database, project: str) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(PROJECT_HANDLES, [sql.text(project)])? }
 
 pub fn Handles.allocate(mut handles: Handles, id: str, worktree: Option<str>) -> str needs { std.sys.Random } {
     let wanted = std.text.trim(worktree ?? "")
-    let handle = if wanted == "" || handles.assigned.contains(wanted) { available_handle(id, handles.reserved) } else { wanted }
+    let handle = if wanted == "" || handles.assigned.contains(wanted) { available_handle(id, handles.reserved()) } else { wanted }
     handles.assigned.insert(handle.clone())
-    handles.reserved.insert(handle.clone())
     handle
+}
+
+priv fn Handles.reserved(handles: Handles) -> std.Set<str> {
+    let reserved = handles.folders.clone()
+    for handle in handles.assigned.items() { reserved.insert(handle.clone()) }
+    reserved
 }
 
 priv fn available_handle(id: str, reserved: std.Set<str>) -> str needs { std.sys.Random } {

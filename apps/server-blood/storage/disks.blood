@@ -2,6 +2,7 @@ namespace server.storage
 
 pub const HOME: str = "home"
 
+// Not a state: `id` is what the apps pick a disk by. The one with the home folder has a name instead of a path.
 pub struct Disk { pub id: str, pub name: str, pub kind: str, pub folder: str, pub free_bytes: Option<u64> = .None }
 
 pub bundle DiskHost = { std.sys.Fs, std.sys.Process, server.files.Access }

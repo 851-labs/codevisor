@@ -35,7 +35,7 @@ priv fn wish(kind: str, look: server.values.Value) -> server.values.Value {
 priv fn drawn(wish: server.values.Value) -> Vec<u8> needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let output = "${server.files.temporary_folder()}/codevisor-mascot-${server.db.new_id()}"
     defer server.files.remove_quietly(output)
-    let launch = server.processes.Launch { program: std.sys.Process.self_path() ?? "", args: [COMMAND.clone(), wish.to_json(), output.clone()], timeout_ns: DRAWING_PATIENCE_NS }
+    let launch = server.processes.Launch { program: std.sys.Process.self_path() ?? "", args: [COMMAND.clone(), wish.to_json(), output.clone()], timeout_ns: .Some(DRAWING_PATIENCE_NS) }
     let _ = launch.answer() ?? fail server.thrown.Thrown.plain("The bot's picture couldn't be drawn")
     server.files.bytes_of(output)?.view_of().to_vec()
 }

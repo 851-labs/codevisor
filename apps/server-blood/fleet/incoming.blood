@@ -3,7 +3,7 @@ namespace server.fleet
 priv const SESSION_EVENT: str = "fleet.session_event"
 
 pub fn take_call(app: server.app.App, call: FleetCall, path: str, args: server.values.Value) -> server.gateway.Exchange needs { server.app.AppHost } {
-    if call.is_from_connected_agent { return refused(403, "Connected agents can only call tools", .None) }
+    if call.standing == .ConnectedAgent { return refused(403, "Connected agents can only call tools", .None) }
     try {
         let result = received(app, call, path, args)?
         server.gateway.Exchange { status: 200, body: server.values.object().with("result", result) }

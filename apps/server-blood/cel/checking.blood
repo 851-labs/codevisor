@@ -58,7 +58,7 @@ priv fn Program.type_of(mut program: Program, at: u64, mut locals: Vec<Local>) -
     if node.macro != .None { return program.check_macro(at, node, mut locals)? }
     match node.op {
         .Value => node.value.type(),
-        .Name => program.variable(node.name, locals) ?? fail Problem { message: "Unknown variable: ${node.name}", place: .Some(Place { start: node.pos, end: node.end }), is_unknown_name: true },
+        .Name => program.variable(node.name, locals) ?? fail Problem { message: "Unknown variable: ${node.name}", about: .UnknownName { place: Place { start: node.pos, end: node.end } } },
         .Field => {
             let subject = program.check(node.kids[0], mut locals)?
             program.access(at, node, subject)?

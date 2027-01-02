@@ -4,6 +4,7 @@ struct DetailCursor { position: i64, key: str, is_reverse: bool = false }
 
 struct Detail { key: str, position: i64, revision: i64, payload: server.values.Value }
 
+// Independent: there can be more on either side of a window, on both or on none.
 struct DetailWindow { entries: Vec<Detail>, has_more: bool, opposite: Option<DetailCursor> }
 
 priv const DETAILS_AT_ONCE: u64 = 32

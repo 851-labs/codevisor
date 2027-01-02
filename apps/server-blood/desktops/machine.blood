@@ -49,7 +49,7 @@ fn Machine.write_config(machine: Machine, text: Option<str>) needs { std.sys.Fs 
 }
 
 fn Machine.run(machine: Machine, program: str, args: Vec<str>, patience_ms: u64 = PATIENCE_MS) -> Ran needs { std.sys.Process } {
-    let launch = server.processes.Launch { program: program.clone(), args: args.clone(), folder: "/", timeout_ns: patience_ms * NS_PER_MS }
+    let launch = server.processes.Launch { program: program.clone(), args: args.clone(), folder: "/", timeout_ns: .Some(patience_ms * NS_PER_MS) }
     let output = launch.output() ?? return Ran { code: NOT_FOUND, output: "" }
     let code = if output.status is .Code { code } && !output.timed_out { code.to_i64() } else { NOT_FOUND }
     Ran { code, output: "${output.stdout}${output.stderr}" }
