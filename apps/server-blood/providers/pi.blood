@@ -70,7 +70,7 @@ priv fn Login.is_kept_for_all(login: Login, credential: server.values.Value) -> 
     let outcome = if is_sign_in { try server.shared.capture_provider(login.app, "pi", "default", login.provider, credential) } else { try server.shared.remove_provider(login.app, "pi", "default", login.provider) }
     match outcome {
         .Ok(is_done) => is_sign_in && is_done,
-        .Err(refusal) => fail server.harness.failed(refusal.message),
+        .Err(refusal) => fail server.harness.failed(refusal.message()),
     }
 }
 

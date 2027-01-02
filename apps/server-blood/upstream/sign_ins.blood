@@ -62,7 +62,7 @@ pub fn revoke_sign_in(app: server.app.App, id: str) needs { server.app.AppHost }
     let credential = credential_of(secrets_of(app, record_of(app, id)?)?)
     app.upstreams.end_session(id)
     let .Some(known) = credential else { return }
-    if (try server.vault.revoke(app, known)) is .Err(refusal) { std.sys.Stdio.eprintln("Revoking the MCP $id sign-in failed: ${refusal.message}") }
+    if (try server.vault.revoke(app, known)) is .Err(refusal) { std.sys.Stdio.eprintln("Revoking the MCP $id sign-in failed: ${refusal.message()}") }
 }
 
 pub fn adopt_credential(app: server.app.App, id: str, credential: server.values.Value) needs { server.app.AppHost } fails { Problem } {
@@ -82,7 +82,7 @@ pub fn establish_grant(app: server.app.App, id: str, client: server.values.Value
             server.syncing.mcp_sign_in_changed(app, id)
             reference.shown()
         },
-        .Err(refusal) => fail problem(refusal.message),
+        .Err(refusal) => fail problem(refusal.message()),
     }
 }
 
@@ -178,15 +178,16 @@ priv fn Trying.recover(trying: Trying, app: server.app.App) needs { server.app.A
 }
 
 priv fn Trying.refused(trying: Trying, app: server.app.App, credential: server.values.Value, refusal: server.vault.Refusal) -> Problem needs { server.app.AppHost } fails { Problem } {
-    if !trying.is_current(app) { return problem(refusal.message) }
-    if refusal.reason == .Busy { return problem("The ${trying.name} sign-in is being renewed on another of your machines. Try again in a moment.") }
-    if refusal.reason == .Offline {
-        trying.back_off(app)
-        return trying.marked(app, "expired", "Couldn't renew the ${trying.name} sign-in (${refusal.message}). Codevisor retries automatically.")?
-    }
-    if refusal.reason == .SignInAgain && refusal.status is .None { return trying.marked(app, "needsAuthorization", "The ${trying.name} sign-in can't be used on this machine. Authorize it again.")? }
-    if refusal.reason == .SignInAgain {
-        if (try server.vault.revoke(app, credential)) is .Err(problem) { std.sys.Stdio.eprintln("Revoking the ${trying.name} sign-in failed: ${problem.message}") }
+    if !trying.is_current(app) { return problem(refusal.message()) }
+    match refusal {
+        .Denied { reason: .Busy } => return problem("The ${trying.name} sign-in is being renewed on another of your machines. Try again in a moment."),
+        .Denied { reason: .Offline } | .Unreachable { .. } | .Outage { .. } => {
+            trying.back_off(app)
+            return trying.marked(app, "expired", "Couldn't renew the ${trying.name} sign-in (${refusal.message()}). Codevisor retries automatically.")?
+        },
+        .Denied { reason: .SignInAgain } => return trying.marked(app, "needsAuthorization", "The ${trying.name} sign-in can't be used on this machine. Authorize it again.")?,
+        .Denied { reason: .Revoked } => {},
+        .Rejected { .. } => if (try server.vault.revoke(app, credential)) is .Err(failure) { std.sys.Stdio.eprintln("Revoking the ${trying.name} sign-in failed: ${failure.message()}") },
     }
     trying.signed_out(app, credential, "The ${trying.name} sign-in expired or was revoked. Authorize it again.")?
 }

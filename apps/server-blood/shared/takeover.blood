@@ -44,7 +44,7 @@ fn heed_claude_machine(app: server.app.App, native: Option<str>) needs { server.
         let _ = import_bundle(app, login, native)?
         return
     }
-    if (try tidy(app, machine, login)) is .Err(refusal) { std.sys.Stdio.eprintln("Machine login takeover claude-code: kept this machine's login (${refusal.message})") }
+    if (try tidy(app, machine, login)) is .Err(refusal) { std.sys.Stdio.eprintln("Machine login takeover claude-code: kept this machine's login (${refusal.message()})") }
 }
 
 pub fn notice_for(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } {
@@ -117,7 +117,7 @@ priv fn retire(app: server.app.App, adoption: Adoption) needs { server.app.AppHo
     let credential = (adoption.previous ?? server.values.object()).record("credential")
     let .Some(replaced) = server.vault.reference_in(credential) else { return }
     if replaced.id == adoption.credential.id { return }
-    if (try server.vault.revoke(app, credential)) is .Err(refusal) { report(replaced, adoption.login, "could not retire the replaced login (${refusal.message})") }
+    if (try server.vault.revoke(app, credential)) is .Err(refusal) { report(replaced, adoption.login, "could not retire the replaced login (${refusal.message()})") }
 }
 
 priv fn announce_takeover(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
@@ -135,7 +135,7 @@ priv fn claude_grants(app: server.app.App) -> ClaudeGrants needs { server.app.Ap
                 if bundle.is_text("ownership", "managed") { found.offer.observe(.Managed) }
                 if bundle.owned("refreshToken") is .Some(token) && server.vault.reference_in(account.record("credential")) is .Some(reference) { found.holders.push((token, reference)) }
             },
-            .Err(refusal) => { if refusal.is_outage || (refusal.reason != .SignInAgain && refusal.reason != .Revoked) { found.offer.observe(.Uncertain) } },
+            .Err(refusal) => { if !refusal.is_signed_out() { found.offer.observe(.Uncertain) } },
         }
     }
     found

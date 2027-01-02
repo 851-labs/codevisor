@@ -241,7 +241,7 @@ fn App.answer_account(app: App, ask: server.link.Ask) needs { AppHost } {
     let answered = if ask.method == "oauthToken" { try server.shared.oauth_answer(app, account, ask.params.owned("rejectedAccessToken")) } else { try app.prepared_turn(account) }
     match answered {
         .Ok(value) => app.runner.reply(id, .Ok(value.clone())),
-        .Err(refusal) => app.runner.reply(id, .Err(refusal.message.clone())),
+        .Err(refusal) => app.runner.reply(id, .Err(refusal.message())),
     }
 }
 

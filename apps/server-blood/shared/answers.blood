@@ -1,9 +1,9 @@
 namespace server.shared
 
 pub fn told(refusal: server.vault.Refusal) -> server.http.Refused {
-    if refusal.is_outage { return server.http.refused(500, refusal.message) }
-    if refusal.reason == .Offline { return server.http.coded(503, refusal.message, "accountSyncOffline") }
-    server.http.refused(409, refusal.message)
+    if refusal is .Outage { message } { return server.http.refused(500, message) }
+    if refusal.reason() == .Offline { return server.http.coded(503, refusal.message(), "accountSyncOffline") }
+    server.http.refused(409, refusal.message())
 }
 
 pub fn allowed<T: ?Discard>(move outcome: Result<T, server.vault.Refusal>) -> T fails { server.http.Refused } {

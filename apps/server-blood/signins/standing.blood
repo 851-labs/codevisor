@@ -50,7 +50,7 @@ pub fn sign_in_standing(app: server.app.App, harness: str) -> server.values.Valu
 priv fn kept_accounts(app: server.app.App, harness: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     match try server.shared.stored_accounts(app, harness) {
         .Ok(accounts) => accounts.clone(),
-        .Err(refusal) => fail server.db.failed_with(refusal.message),
+        .Err(refusal) => fail server.db.failed_with(refusal.message()),
     }
 }
 
