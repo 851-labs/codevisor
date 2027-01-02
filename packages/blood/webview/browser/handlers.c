@@ -80,9 +80,22 @@ static void CEF_CALLBACK loading_failed(cef_load_handler_t *self, cef_browser_t 
     RELEASE(frame);
     RELEASE(browser);
 }
+// Chromium would go on searching in every page that comes after the one somebody searched. Once such a page is loaded, that
+// takes the keyboard from the field that somebody already writes in.
+static void end_search(Page *page, cef_browser_t *browser) {
+    if (!page->is_searched) return;
+    cef_browser_host_t *host = browser->get_host(browser);
+    page->is_searched = false;
+    news_of(page)->matches = news_of(page)->match_index = -1;
+    host->stop_finding(host, 0);
+    RELEASE(host);
+}
 static void CEF_CALLBACK page_changed(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_transition_type_t how) {
     Page *page = page_of(browser);
-    if (page && frame->is_main(frame)) drop_icon(page);
+    if (page && frame->is_main(frame)) {
+        drop_icon(page);
+        end_search(page, browser);
+    }
     RELEASE(frame);
     RELEASE(browser);
 }
@@ -101,8 +114,8 @@ static cef_load_handler_t load = {.base = BASE(cef_load_handler_t), .on_loading_
 
 static void CEF_CALLBACK found(cef_find_handler_t *self, cef_browser_t *browser, int number, int count, const cef_rect_t *place, int index, int is_last) {
     Page *page = page_of(browser);
-    if (page && count >= 0) news_of(page)->matches = count;
-    if (page && index >= 0) news_of(page)->match_index = index;
+    if (page && page->is_searched && count >= 0) news_of(page)->matches = count;
+    if (page && page->is_searched && index >= 0) news_of(page)->match_index = index;
     RELEASE(browser);
 }
 static cef_find_handler_t finding = {.base = BASE(cef_find_handler_t), .on_find_result = found};

@@ -328,6 +328,7 @@ fn State.receive(mut s: State, move e: webview.Event) {
             s.question = .None
             s.hint = ""
             s.original = .None
+            s.leave_searched_page()
             s.generation = e.generation
             s.display = display_address(address)
             s.address = move address
@@ -352,16 +353,8 @@ fn State.receive(mut s: State, move e: webview.Event) {
         }
         .Dismissed(id) => if s.question is .Some(q) && q.request.id == id { s.question = .None }
         .Percent(n) => s.percent = n
-        .Matches(n) => if s.find is .Open(old) {
-            let at = if old is .Matches { index, .. } { index } else { 0 }
-            // Chromium can report the count before giving the selected match its ordinal.
-            let current = if n == 0 { 0 } else if at == 0 || at > n { 1 } else { at }
-            s.find = .Open(.Matches { index: current, count: n })
-        }
-        .Index(n) => if s.find is .Open(old) {
-            let total = if old is .Matches { count, .. } { count } else { 0 }
-            if n > 0 { s.find = .Open(.Matches { index: n, count: total }) }
-        }
+        .Matches(n) => s.count_matches(n)
+        .Index(n) => s.show_match(n)
         .Icon(_) | .Changed | .Pressure => {}
         .Fetched(r) => s.completed_search(r)
         .Resized(r) => if !(s.device.status is .Normal) { s.device.answer(r) }

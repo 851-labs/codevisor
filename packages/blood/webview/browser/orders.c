@@ -265,7 +265,8 @@ static void set_paper(Page *page, const Order *order) {
 static void search(Page *page, const Order *order) {
     cef_browser_host_t *host = page->browser->get_host(page->browser);
     const int action = order->about.kind;
-    if (action == ACTION_END_FIND) host->stop_finding(host, 1);
+    page->is_searched = action != ACTION_END_FIND;
+    if (!page->is_searched) host->stop_finding(host, 1);
     else {
         cef_string_t text = string_of((const char *)order->bytes, order->about.size);
         host->find(host, &text, action != ACTION_FIND_BEFORE, 0, action != ACTION_FIND);

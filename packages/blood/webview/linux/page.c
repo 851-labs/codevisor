@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -370,6 +371,13 @@ static bool is_scripted(void) {
     for (size_t at = 0; at < size; at += strlen(words + at) + 1) if (!strcmp(words + at, "--headless")) return true;
     return false;
 }
+// Chromium keeps the pictures of the pages in this memory. A container often has 64 MB of it, which a few pages fill, and then
+// a page goes on showing what it showed before. Chromium can use ordinary files for them, which is a little slower.
+enum { LEAST_SHARED_MB = 512 };
+static bool has_shared_memory(void) {
+    struct statvfs room;
+    return statvfs("/dev/shm", &room) == 0 && (uint64_t)room.f_bavail * room.f_frsize >= (uint64_t)LEAST_SHARED_MB << 20;
+}
 static bool launch(int theirs) {
     static const char name[] = "/" BROWSER_FOLDER "/" BROWSER_PROGRAM;
     char program[PATH_ROOM], number[sizeof SOCKET_SWITCH + 16];
@@ -387,6 +395,7 @@ static bool launch(int theirs) {
     size_t count = 0;
     while (words[count]) count++;
     if (is_scripted()) words[count++] = TRIAL_SWITCH;
+    if (!has_shared_memory()) words[count++] = "--disable-dev-shm-usage";
     if (*kept) words[count++] = kept;
     if (*kept_cache) words[count++] = kept_cache;
     posix_spawn_file_actions_t files;
