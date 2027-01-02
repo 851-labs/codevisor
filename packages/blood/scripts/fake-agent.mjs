@@ -66,6 +66,33 @@ const turnAtLimit = [
     error: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" }
   })
 ]
+const question = {
+  ask: "item/tool/requestUserInput",
+  params: {
+    threadId: "$thread",
+    turnId: "$turn",
+    itemId: "$turn-question",
+    questions: [
+      {
+        id: "tone",
+        header: "Tone",
+        question: "Which tone should new emoji have?",
+        isOther: true,
+        options: [
+          { label: "The last one used", description: "Remembered on this computer" },
+          { label: "None", description: "The yellow one" }
+        ]
+      },
+      { id: "why", header: "Reason", question: "Why that one?" }
+    ]
+  }
+}
+const turnWithQuestion = [
+  ...streamed("$turn-first", "commentary", firstWords),
+  question,
+  ...streamed("$turn-last", "final_answer", answer),
+  done()
+]
 const account = { type: "chatgpt", email: "someone@example.com", planType: "plus" }
 const script = {
   uniqueIds: true,
@@ -73,7 +100,8 @@ const script = {
   turns: {
     "": turnWithCommand(1500),
     "Take your time": turnWithCommand(30_000),
-    "Reach the limit": turnAtLimit
+    "Reach the limit": turnAtLimit,
+    "Ask me something": turnWithQuestion
   },
   title: [],
   responses: {

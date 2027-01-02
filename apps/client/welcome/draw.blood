@@ -149,6 +149,12 @@ priv fn retry(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     v.key(.Enter, ui.Mods {}, .Retry)
     kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary, size: .Large }, p, .Retry)
 }
+/// Trying again only helps whoever has put a copy of the file there, so here it stands back.
+priv fn start_fresh(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    v.key(.Enter, ui.Mods {}, .StartFresh)
+    kit.button(mut v, "fresh", "Start Fresh", kit.Button { role: .Primary, size: .Large }, p, .StartFresh)
+    kit.button(mut v, "retry", "Try Again", kit.Button { size: .Large }, p, .Retry)
+}
 priv fn note(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     let style = ui.Style { font: p.font(.Callout), color: .Some(p.secondary), text_align: .Some(.Center) }
     v.text_box(text, text, .Fixed(std.num.min(440.0, v.width() - 64.0)), .Hug, v.style(style))
@@ -245,10 +251,7 @@ priv fn recovery(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     let state = kit.ControlState { is_enabled: help is .Idle | .Failed(_) }
     v.col("actions", ui.Box { h: .Hug, gap: 14.0, align: .Center }) { mut v =>
         v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-            if s.can_start_fresh() {
-                kit.button(mut v, "fresh", "Start Fresh", kit.Button { size: .Large, role: .Primary }, p, .StartFresh)
-            }
-            retry(p, mut v)
+            if s.can_start_fresh() { start_fresh(p, mut v) } else { retry(p, mut v) }
             if s.can_continue() {
                 let b = kit.Button { size: .Large, help: WITHOUT_SERVER }
                 kit.button(mut v, "remote", "Continue Anyway", b, p, .Continue)
