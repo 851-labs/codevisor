@@ -74,14 +74,15 @@ priv fn State.add_workspace_items(
 ) {
     // A chat that an agent started on the side belongs to the row over it.
     let is_quiet = s.family.quiet.contains(w.id)
-    if !is_quiet && speaker(w) is .Some(at) { add_reading(w, at, mut menu) }
+    // Its name and what was read are kept by its machine, which doesn't have a starting one yet.
+    if !is_quiet && !w.is_starting && speaker(w) is .Some(at) { add_reading(w, at, mut menu) }
     if !is_quiet {
         let on = s.is_pinned(w.id)
         let icon: client.icons.Icon = if on { .Unpin } else { .Pin }
         client.filing.add_item(mut menu, if on { "Unpin" } else { "Pin" }, icon, Msg.pin(w.id, !on))
         menu.enabled(s.can_pin(w.id))
     }
-    client.filing.add_item(mut menu, "Rename", .Rename, .Rename(w.id.clone()))
+    if !w.is_starting { client.filing.add_item(mut menu, "Rename", .Rename, .Rename(w.id.clone())) }
     if !is_quiet && !s.is_nested(w.id) {
         menu.line()
         let choices = s.groups.section_choices(w.id.text)

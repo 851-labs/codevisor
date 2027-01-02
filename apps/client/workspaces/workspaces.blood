@@ -182,6 +182,7 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
 }
 
 /// `project` is the name of its repository or folder, or empty when it has none.
+// Independent: a machine leaves out what it doesn't know, and only a list has those that are starting.
 @derive(Eq, Show) pub struct Workspace {
     pub id: WorkspaceId
     pub title: str
@@ -202,6 +203,8 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
     /// When it went to the archive, as the server writes it. The server hasn't said it yet for the last ones.
     pub archived_at: Option<str> = .None
     pub tabs: Vec<Tab> = []
+    /// Its first chat is on the way to the machine, which knows nothing of it yet.
+    pub is_starting: bool = false
 }
 /// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.
 pub fn Workspace.attention(w: Workspace) -> Attention {

@@ -2,13 +2,9 @@
 
 ## Left
 
-- [ ] (S) Tell which side chat or terminal agent is working, needs an answer, failed or has unread messages. Checked on a side chat against a scratch server. Terminal agents still need a live check. waits for Swift pictures of tab states
 - [ ] (S) See the list group itself by machine when I connect a second computer and keep my own grouping choice after I restart. waits for a test account with two machines
-- [ ] (S) Start a chat from a shared project on my preferred computer, then on another copy when that computer is offline. Only sample projects cover this switch.
-- [ ] (S) See a pull request’s checks change in the list and read its number and title under the pointer. waits for a scratch repository with a pull request
 - [ ] (S) Use the Mac’s row menus to mark a chat read, move it to a section or close a tab. waits for client-mac
 - [ ] (S) Drag a workspace with its tabs, move a tab or reorder a section while scrolling with the trackpad. Check the moving card and drop line against Swift. waits for client-mac
-- [ ] (M) Archive a draft before its first chat reaches the server and keep it from reappearing when the connection returns. waits for client-foundation
 - [ ] (S) See a sandbox being set up, paused or failing in the list. waits for client-sandboxes and provider access
 - [ ] (M) Keep a sandbox workspace until its archive is accepted, then restore its saved chat on another machine. waits for client-sandboxes and provider access
 
@@ -23,7 +19,7 @@
 ## Selection and recovery
 
 - With no selection allow New Chat or a blank mode. Wait for cached or catching-up machines before declaring a saved selection gone. Cancel pending restoration on manual navigation. Retain unreachable entries while offline. Show sync and update status in the footer.
-- The menu of a row is about that row: Mark as Read or Unread for one with a chat, Pin or Unpin, Rename, Move to Section, and Archive, with its keys if the workspace is open. A fork under another workspace has no Move to Section, as it is filed with that. A side tab has Close Tab, an archived workspace Restore, and a machine or project Collapse and New Chat. Archiving the open workspace opens the row that moves up into its place, else the one above, else the nearest in another group, before the server answers. So does an archive from another device. Archiving a local draft discards it and withdraws pending sessions. Synced sandboxes require acceptance and may restore from a saved sandbox.
+- The menu of a row is about that row: Mark as Read or Unread for one with a chat, Pin or Unpin, Rename, Move to Section, and Archive, with its keys if the workspace is open. A fork under another workspace has no Move to Section, as it is filed with that. A side tab has Close Tab, an archived workspace Restore, and a machine or project Collapse and New Chat. Archiving the open workspace opens the row that moves up into its place, else the one above, else the nearest in another group, before the server answers. So does an archive from another device. A chat has its row as soon as it is sent, with moving dots and Setting up, and several can be on their way at once. It can be pinned and moved to a section. Archive forgets the chat, and if the machine made it after all, it goes to the archive as soon as it turns up, without showing in the list. Synced sandboxes require acceptance and may restore from a saved sandbox.
 - Archived starts collapsed, with what was archived last at the top. Expand in tens with Show More. Select main tab, cycle tabs, Restore. Draw archived rows paler, without status words: a red dot for a failed one, a blue one for an unread one. Show archived chats read-only, No Chat History for missing content, Empty Tab, Terminal Ended or a restore prompt for other tools.
 
 ## Keys

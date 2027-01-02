@@ -322,6 +322,11 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             v.scope("archived", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
                 s.sidebar.draw_archive(s.known, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
+        } else if s.start_in_front() is .Some(i) {
+            let id = s.start_id(i)
+            v.scope("starting ${id.text}", { (move m: client.new_chat.Msg) -> Msg => .Starting(id.clone(), move m) }) { mut v =>
+                s.chosen.records.starts[i].page.draw(s.known, ui.Size { w: room.w, h: room.h }, p, mut v)
+            }
         } else if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope(id.text, { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>

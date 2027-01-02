@@ -147,7 +147,7 @@ test "the first prompt carries the complete uploaded reference to its chat" {
         d.key(.Enter)
         for _ in 0..12 {
             for m in move d.page.state.take_news() { d.send_msg(m) }
-            if d.page.state.shown is .Workspace(_) { break }
+            if d.page.state.shown is .Workspace(_) && d.page.state.chosen.records.starts.is_empty() { break }
         }
         let expected = client.chats.Attachment {
             file_id: "file-1/diagram.png", name: "diagram.png", mime_type: "application/octet-stream", size_bytes: 12, kind: .File

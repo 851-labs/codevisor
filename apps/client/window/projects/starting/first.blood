@@ -34,11 +34,13 @@ fn confirmed(e: client.chats.ChatEvent) -> bool {
     false
 }
 fn State.confirm_first(mut s: State, e: client.chats.ChatEvent) {
-    if !s.draft.has_first() && s.chosen.records.sending.is_empty() { return }
+    if s.chosen.records.starts.is_empty() && s.chosen.records.sending.is_empty() { return }
     if !confirmed(e) { return }
     let count = s.chosen.records.sending.len()
     s.chosen.records.sending.retain { d => d.message().body.id != .Some(e.chat.text.clone()) }
-    if s.draft.confirm_first(e.chat) || count != s.chosen.records.sending.len() { s.chosen.records.disk.changed() }
+    let taken = count != s.chosen.records.sending.len()
+    for one in mut s.chosen.records.starts { if one.page.confirm_first(e.chat) { taken = true } }
+    if taken { s.chosen.records.disk.changed() }
 }
 
 test "only a matching server prompt confirms the first message" {

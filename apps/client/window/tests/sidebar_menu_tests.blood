@@ -3,7 +3,7 @@ namespace client.window
 
 /// What the menu of the row shows: an item that is checked has ✓ before its title, one that can't be used is in
 /// parentheses, and the keys follow.
-priv fn menu_of(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> Vec<str>
+fn menu_of(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> Vec<str>
     fails { ui.MenuDecodeError } {
     let r = d.rect_of(name)
     d.right_click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)

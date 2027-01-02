@@ -1,0 +1,91 @@
+/// A chat leaves the editor as soon as its first message has its identities. It goes on as a page of its own, with a
+/// row in the sidebar, and the editor is free for the next one.
+namespace client.new_chat
+
+/// What the sidebar shows of a chat that its machine doesn't have yet. Nothing unless it is on its way. One that rents
+/// its machine stays in New Chat, as its workspace gets its id there.
+pub fn starting_workspace(m: client.projects.FirstMessage) -> Option<client.workspaces.Workspace> {
+    if m.rental is .Some(_) { return .None }
+    let id = m.body.workspace_id.clone()?
+    let chat = client.workspaces.ChatId { text: m.body.id.clone()? }
+    let words = m.body.title.clone() ?? title(m.text)
+    .Some(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: move id }, title: words.clone(), is_starting: true
+        machine: client.workspaces.MachineId { text: m.target.machine.clone() }, harness: m.body.harness_id.clone()
+        // Before all others, where the machine puts a new one.
+        position: "0", main_chat: .Some(chat.clone())
+        tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: chat.text.clone() }, title: move words
+            harness: m.body.harness_id.clone(), content: .Chat { id: chat, attention: .Working }
+        }]
+    })
+}
+
+/// Takes the page of the chat that was just sent, and leaves an empty editor with the same choices.
+pub fn State.depart(mut s: State) -> Option<(client.workspaces.Workspace, State)> {
+    let row = starting_workspace(s.first?.intent)?
+    let editor = s.composer.next_message()
+    let place = s.place.clone()
+    let next = State {
+        machine: s.machine.clone(), place: move place, lookup: .Answered, composer: move editor
+        target: if s.target is .Project { id, location } { .Project { id: id.clone(), location } }
+            else if s.target is .Remembered(id) { .Remembered(id.clone()) } else { .Scratch }
+        catalog: if s.catalog.items() is .Some(all) { .Ready(all.to_owned()) } else { .Initial }
+        writing: std.mem.replace(mut s.writing, .First), choices: std.mem.take(mut s.choices)
+        stars: s.stars.clone(), recent: std.mem.take(mut s.recent)
+    }
+    let page = std.mem.replace(mut s, move next)
+    page.place = .Host
+    .Some((move row, move page))
+}
+
+/// The message comes back to be edited, before whatever was written for the next chat.
+pub fn State.take_back(mut s: State, move page: State) {
+    let next = s.composer.snapshot()
+    page.writing = std.mem.replace(mut s.writing, .First)
+    page.choices = std.mem.take(mut s.choices)
+    page.stars = s.stars.clone()
+    page.recent = std.mem.take(mut s.recent)
+    page.catalog = std.mem.replace(mut s.catalog, .Initial)
+    page.add_words(move next)
+    page.composer.project_changed()
+    s = move page
+}
+priv fn State.add_words(mut s: State, move next: client.composer.SavedDraft) {
+    if next.text.is_empty() && next.files.is_empty() { return }
+    let draft = s.composer.snapshot()
+    if !draft.text.is_empty() && !next.text.is_empty() { draft.text.push("\n\n") }
+    draft.text.push(next.text)
+    draft.files.append_move(move next.files)
+    s.composer = client.composer.State.from_draft(move draft)
+}
+
+/// Leaving checkout abandons the provisional chat ID. Put both messages back in the editable draft.
+fn State.return_to_editor(mut s: State) {
+    let .Some(page) = s.first else { return }
+    s.add_words(page.editor.snapshot())
+    s.composer.project_changed()
+}
+
+pub fn State.written(s: State) -> str { s.composer.text() }
+pub fn State.is_editing(s: State) -> bool { s.progress is .Editing }
+pub fn State.failure(s: State) -> Option<str> {
+    if s.progress is .Failed(_, _, why) { .Some(why.clone()) } else { .None }
+}
+/// Whether the answer to this request moves it on.
+pub fn State.awaits(s: State, id: core.RequestId) -> bool { s.progress is .Waiting(_, _, active) && active == id }
+/// Whether the machine can have the chat by now, even if it hasn't said so.
+pub fn State.may_exist(s: State) -> bool {
+    match s.progress {
+        .Waiting(_, step, _) | .Disconnected(_, step, _) | .Next(_, step) | .Failed(_, step, _) => {
+            step is .Start(_) | .Mode(_, _)
+        }
+        .Joining(_, _) | .SentToMachine(_, _) | .Remote(_, _, _) | .Unlinked(_, _, _) | .HandingOver(_, _) => true
+        .Editing | .NeedsHost(_) | .Sandbox(_, _) | .Installing(_, _) | .Preparing(_) | .Building(_, _, _)
+        | .SettingUp(_, _) | .Reaching(_, _) | .AgentWaits(_, _, _) | .Checkout(_, _, _) | .Halted(_, _, _)
+        | .OpeningBackups(_) => false
+    }
+}
+pub fn State.keep_follow_up(mut s: State, mut book: client.composer.DraftBook) {
+    if s.first.is_some() { s.follow_up_draft(mut book) }
+}

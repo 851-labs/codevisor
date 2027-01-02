@@ -87,7 +87,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         else if e.answer is .Git(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) {
             out.push(.AddProject(.Event(move e)))
         }
-        else { out.push(.Draft(.Event(move e))) }
+        else { out.push(s.project_answer(move e)) }
     }
     s.imports.ask()
     if move s.adding.state.ask() is .Some(m) { out.push(.AddProject(move m)) }
@@ -106,6 +106,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if move s.adding.state.verify() is .Some(m) { out.push(.AddProject(move m)) }
     for e in move client.uploads.Uploads.take_events() {
         if s.draft.accepts_upload(e) { out.push(.Draft(.Compose(.Uploaded(move e)))) }
+        else if s.chosen.records.starts.find_index({ one => one.page.accepts_upload(e) }) is .Some(i) {
+            out.push(.Starting(s.start_id(i), .FollowUp(.Uploaded(move e))))
+        }
         else if move s.bots.uploaded(e) is .Some(m) { out.push(.Bots(move m)) }
         else if s.feed.expects_file(e) { out.push(.Feed(.Uploaded(move e))) }
         else { events.push(.Upload(move e)) }
@@ -126,6 +129,9 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
         if move s.launch.models(e) is .Some(m) { out.push(.Launch(move m)); continue }
         if move s.bots.model_event(e) is .Some(m) { out.push(.Bots(move m)); continue }
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
+        else if s.chosen.records.starts.find_index({ one => one.page.accepts(e) }) is .Some(i) {
+            out.push(.Starting(s.start_id(i), .FollowUp(.Model(move e))))
+        }
         else { events.push(.Model(move e)) }
     }
     if move s.ready_fork() is .Some(m) { out.push(move m) }
@@ -166,6 +172,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     for e in move client.rentals.Rentals.take_events() { out.push(.Rentals(.Event(move e))) }
     if move s.chosen.rentals.ask(s.known) is .Some(m) { out.push(.Rentals(move m)) }
     for m in move s.chosen.rentals.arrivals.ask(s.known) { out.push(.Rentals(move m)) }
+    s.start_news(mut out)
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
@@ -274,6 +281,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.harnesses_changed(machine) }
             }
         }
+        for one in mut s.chosen.records.starts { one.page.observe(update) }
         s.sidebar.hear(update, s.known)
         s.chosen.skills.observe(update)
         s.voice_changed(update)
