@@ -7,7 +7,10 @@
 #include "pictures.h"
 #include "../mac/host_numbers_mac.h"
 #include <assert.h>
+#include <xcb/randr.h>
 #include <xcb/shape.h>
+#include <xcb/xcbext.h>
+#include <sys/uio.h>
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -263,6 +266,32 @@ static void test_panel_in_parts(void) {
     (void)blood_ui_close(host);
 }
 
+// xcb_randr_set_monitor gives up on a monitor that has no output.
+static void add_monitor(const char *name, int16_t x, const xcb_randr_output_t *output) {
+    struct { uint8_t major, minor; uint16_t length; xcb_window_t window; xcb_randr_monitor_info_t is; xcb_randr_output_t output; } m = {
+        .window = x11.screen->root,
+        .is = { .name = atom(x11.c, name), .nOutput = output ? 1u : 0u, .x = x, .width = 400u, .height = 600u, .width_in_millimeters = 100u, .height_in_millimeters = 150u },
+        .output = output ? *output : 0u,
+    };
+    const xcb_protocol_request_t set = { .count = 1u, .ext = &xcb_randr_id, .opcode = XCB_RANDR_SET_MONITOR, .isvoid = 1u };
+    struct iovec parts[3] = { [2] = { &m, output ? sizeof m : sizeof m - sizeof m.output } };
+    const xcb_void_cookie_t sent = { xcb_send_request(x11.c, XCB_REQUEST_CHECKED, parts + 2, &set) };
+    assert(!xcb_request_check(x11.c, sent));
+}
+// A window can go to any display, but not across two of them or under a panel.
+static void test_fits_a_display(void) {
+    const double s = x11.scale, across[] = { 300 / s, 0, 300 / s, 500 / s }, right[] = { 410 / s, 50 / s, 380 / s, 500 / s }, top[] = { 410 / s, 0, 380 / s, 500 / s };
+    assert(x11_fits_a_display(across) && x11_fits_a_display(top));
+    xcb_randr_get_monitors_reply_t *all = xcb_randr_get_monitors_reply(x11.c, xcb_randr_get_monitors(x11.c, x11.screen->root, 1), NULL);
+    assert(all && all->nMonitors == 1u && all->nOutputs == 1u);
+    add_monitor("left", 0, xcb_randr_monitor_info_outputs(xcb_randr_get_monitors_monitors_iterator(all).data));
+    add_monitor("right", 400, NULL);
+    free(all);
+    assert(!x11_fits_a_display(across) && x11_fits_a_display(right) && x11_fits_a_display(top));
+    x11_set(x11.screen->root, atom(x11.c, "_NET_WORKAREA"), XCB_ATOM_CARDINAL, 32, (const uint32_t[]){ 0, 30, 800, 570 }, 4);
+    assert(!x11_fits_a_display(top) && x11_fits_a_display(right));
+}
+
 int main(void) {
     const uint64_t host = blood_ui_open(300u, 200u, (const uint8_t *)"Test", 4u, 0u);
     assert(host);
@@ -270,6 +299,7 @@ int main(void) {
     test_file_from(WRITES_THE_FILE, host);
     test_keys_go_up(host);
     test_keys_behind_a_shortcut(host);
+    test_fits_a_display();
     (void)blood_ui_close(host);
     test_panel_in_parts();
     (void)puts("x11: ok");
