@@ -48,7 +48,7 @@ export const reportTurnFailure = async (
   const harnessId = await sessionHarnessId(db, sessionId)
   reportServerError(failure.cause, {
     component: "turn",
-    groupBy: groupingText(failure.cause),
+    groupBy: "words",
     tags: { stop_kind: failure.stopKind, harness_id: harnessId ?? "unknown" }
   })
 }
@@ -64,7 +64,6 @@ const expectedTurnFailure = (cause: unknown): boolean => {
 }
 
 const reportedStopKinds = new Set(["harnessFailed"])
-const groupingLength = 120
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null
@@ -79,11 +78,6 @@ const endedInHarnessFailure = (
   event.kind === "session.updated" &&
   payload.turnState === "ended" &&
   payload.stopKind === "harnessFailed"
-
-const groupingText = (cause: unknown): string => {
-  const message = cause instanceof Error ? cause.message : String(cause)
-  return message.replaceAll(/\d+/g, "#").slice(0, groupingLength)
-}
 
 const sessionHarnessId = async (
   db: SessionHarnessLookup,

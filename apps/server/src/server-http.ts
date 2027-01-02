@@ -253,7 +253,7 @@ const writeUnexpectedFailure = (
   if (cause instanceof DatabaseError) {
     reportServerError(cause, {
       component: "http",
-      groupBy: `database:${cause.operation}`,
+      groupBy: "operation",
       tags: {
         route,
         operation: cause.operation,
