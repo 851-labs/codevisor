@@ -45,7 +45,7 @@ export class Mesh {
     shares: readonly number[],
     inner: readonly boolean[]
   ): void {
-    const at = points.map((p, i) => this.corner(p, shares[i]!)) as [number, number, number]
+    const at = points.map((p, i) => this.corner(p, shares[i]!))
     if (new Set(at).size < 3) return
     const flags = inner.reduce((sum, is, i) => sum + (is ? 1 << i : 0), 0)
     this.triangles.push(...at, flags)

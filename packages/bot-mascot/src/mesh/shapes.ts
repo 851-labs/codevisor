@@ -135,7 +135,7 @@ const edged = (element: Element, place: Affine, width: number, isUnder: boolean)
 
 const dashed = (lines: Line[], said?: string): Line[] => {
   if (!said) return lines
-  const [on, off] = said.split(/[\s,]+/).map(Number) as [number, number]
+  const [on = 0, off = 0] = said.split(/[\s,]+/).map(Number)
   return lines.flatMap(({ points, isClosed }) => {
     const all = isClosed ? [...points, points[0]!] : points
     const pieces: Point[][] = [[all[0]!]]
@@ -217,9 +217,9 @@ const fillOf = (
       paint: paintOf(fill, alpha, linesOf(element), named, here.place),
       region: inside(() => filled(element, here.place))
     }
-  const [cx, cy, rx, ry] = ["cx", "cy", "rx", "ry"].map((name) =>
+  const [cx = 0, cy = 0, rx = 0, ry = 0] = ["cx", "cy", "rx", "ry"].map((name) =>
     Number(element.attributes[name])
-  ) as [number, number, number, number]
+  )
   const size = Number(named.get(blur)!.children[0]!.attributes["stdDeviation"])
   const place = after(here.place, [rx, 0, 0, ry, cx, cy])
   return {
