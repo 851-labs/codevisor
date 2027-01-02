@@ -164,6 +164,7 @@ Our rule that a state is one enum ([STRUCTURE](STRUCTURE.md)) goes before stayin
 | --- | --- | --- |
 | `kit.navigation.State` | `drag`, `is_drag_cancelled`, `DragState` with `Hand` and a `generation` | `Drag`: `None`, `Held`, `LetGo` while the card fades, `Escaped` |
 | `kit.reorder.DragSession` | `item`, `is_dropped`, `cancelled_id`, `last_scroll_ns` | `Hand`: `Empty`, `Holds`, `Dropped` for one frame, `Escaped` |
+| `kit.markdown.State` | `pressed`, `is_dragging` | `PressState`: `Up`, `Down`, `Drags` |
 
 ## What we do differently
 
