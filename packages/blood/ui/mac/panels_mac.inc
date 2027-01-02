@@ -93,6 +93,10 @@ static void share_files(NSWindow *window, PanelOwner owner, NSArray<UiPanelFile 
     g_offer.picker = [[NSSharingServicePicker alloc] initWithItems:[files valueForKey:@"url"]];
     g_offer.picker.delegate = g_offer;
     NSRect r = files[0].from;
+    if (NSIsEmptyRect(r)) {
+        NSPoint pointer = [view convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
+        r.origin = view.flipped ? pointer : NSMakePoint(pointer.x, NSHeight(view.bounds) - pointer.y);
+    }
     CGFloat w = MAX(NSWidth(r), 1), h = MAX(NSHeight(r), 1);
     NSRect at = NSMakeRect(NSMinX(r), view.flipped ? NSMinY(r) : NSHeight(view.bounds) - NSMinY(r) - h, w, h);
     [g_offer.picker showRelativeToRect:at ofView:view preferredEdge:view.flipped ? NSRectEdgeMaxY : NSRectEdgeMinY];

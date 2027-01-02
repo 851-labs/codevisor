@@ -2,7 +2,7 @@
 
 ## Left
 
-- [ ] (S) Share a file from File Actions using the system share sheet.
+Nothing that is known.
 
 ## Open and edit
 

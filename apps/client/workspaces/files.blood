@@ -57,4 +57,4 @@ pub fn renamed_path(path: str, old: str, next: str) -> str {
     path.clone()
 }
 
-@derive(Copy, Eq, Show) pub enum FileAction { Download, SaveAs, Copy, Preview }
+@derive(Copy, Eq, Show) pub enum FileAction { Download, SaveAs, Copy, Share, Preview }
