@@ -1,12 +1,8 @@
+import { AgentSearchResult, decode } from "@codevisor/api"
 import { describe, expect, it } from "vitest"
 
 import { jsonRequest, run } from "../test-support.js"
 import { createFirstSession, setUpWorkspace } from "./session-test-support.js"
-
-interface Hit {
-  readonly itemId: string
-  readonly snippet: string
-}
 
 const longChat = async () => {
   const { server, services, workspace } = await setUpWorkspace()
@@ -27,9 +23,9 @@ const longChat = async () => {
   }
   const read = (chat: string, item: string) =>
     jsonRequest(server, `/v1/agents/${chat}/items/${encodeURIComponent(item)}`)
-  const search = async (query: string): Promise<ReadonlyArray<Hit>> => {
+  const search = async (query: string) => {
     const { body } = await jsonRequest(server, `/v1/agents/${id}/search?${query}`)
-    return (body as { readonly items: ReadonlyArray<Hit> }).items
+    return decode(AgentSearchResult)(body).items
   }
   return { id, read, search }
 }
