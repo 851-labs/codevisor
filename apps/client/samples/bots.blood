@@ -99,13 +99,34 @@ priv fn bot(name: str, color: str, hat: str, glasses: str) -> api.Bot {
 }
 
 priv fn choices() -> api.BotMascotOptions {
+    let all: Vec<(str, str, Vec<str>, str)> = [
+        ("ruby", "Ruby", ["#F7909F", "#D42A4F"], "#2FB5B0")
+        ("tomato", "Tomato", ["#FFA48C", "#F2553F"], "#4F7BFF")
+        ("tangerine", "Tangerine", ["#FFCB8F", "#FF8F33"], "#4F7BFF")
+        ("sunny", "Sunny", ["#FFE27A", "#FFB938"], "#4F7BFF")
+        ("lime", "Lime", ["#EEF9A8", "#B4DC3C"], "#8B5CF6")
+        ("clover", "Clover", ["#C4F2B4", "#5DC46A"], "#FF6FA5")
+        ("mint", "Mint", ["#C9F7E6", "#6FD6B8"], "#FF6FA5")
+        ("aqua", "Aqua", ["#BDF4F7", "#2EC4D4"], "#FF8A3D")
+        ("sky", "Sky", ["#D3EEFF", "#7DC2F5"], "#FF8A3D")
+        ("electric", "Electric", ["#7A8CFF", "#4A4DF0"], "#FFC93C")
+        ("lilac", "Lilac", ["#DCCFFF", "#A68CF5"], "#FFC93C")
+        ("grape", "Grape", ["#E8CCFF", "#B054E8"], "#FFC93C")
+        ("orchid", "Orchid", ["#FFC8F2", "#E059D0"], "#3FBF7F")
+        ("bubblegum", "Bubblegum", ["#FFD1E6", "#FF8DBF"], "#2FB5B0")
+        ("dream", "Dream", ["#CDB8FF", "#FFA6D2", "#FFC4A3"], "#2FB5B0")
+        ("cocoa", "Cocoa", ["#E3BB98", "#A0663F"], "#2FB5B0")
+        ("slate", "Slate", ["#E1E6EE", "#8E9AAF"], "#FF8A3D")
+        ("classic", "Classic", ["#FFFFFF", "#E0E1E7"], "#E5484D")
+    ]
     let colors = [api.BotMascotColorChoice {
-        id: id.clone(), title: if id == "sunny" { "Sunny" } else { id.clone() }, gradient: [] }
-        for id in [
-            "ruby", "tomato", "tangerine", "sunny", "lime", "clover", "mint", "aqua", "sky",
-            "electric", "lilac", "grape", "orchid", "bubblegum", "dream", "cocoa", "slate", "classic"
-        ]]
-    let fabric = [api.BotMascotSwatch { id: id.clone(), title: id.clone(), hex: "" } for id in ["blue", "red", "green"]]
+        id: c.0.clone(), title: c.1.clone(), gradient: c.2.clone(), accent: .Some(c.3.clone())
+    } for c in all]
+    let fabric: Vec<api.BotMascotSwatch> = [
+        api.BotMascotSwatch { id: "blue", title: "Blue", hex: "#4F7BFF" }
+        api.BotMascotSwatch { id: "red", title: "Red", hex: "#E5484D" }
+        api.BotMascotSwatch { id: "green", title: "Green", hex: "#3FBF7F" }
+    ]
     api.BotMascotOptions {
         colors, hats: [
             api.BotMascotChoice { id: "beanie", title: "Beanie", swatches: .Some(fabric.clone())
