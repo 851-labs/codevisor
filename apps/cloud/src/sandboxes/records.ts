@@ -28,8 +28,21 @@ const SandboxMove = Schema.Union([
 ])
 export type SandboxMove = typeof SandboxMove.Type
 
+const PendingDeletion = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("refused"),
+    retryAt: Schema.Number,
+    savedAt: Schema.Number,
+    hasSavedChats: Schema.Boolean,
+    hasSavedWork: Schema.Boolean
+  }),
+  Schema.Struct({ state: Schema.Literal("woken"), until: Schema.Number })
+])
+export type PendingDeletion = typeof PendingDeletion.Type
+
 const StoredSandbox = Schema.Struct({
   ...Sandbox.fields,
+  deletion: Schema.optional(PendingDeletion),
   undeletedFor: Schema.optional(Schema.Literals(["workspace", "explicit"])),
   runner: Schema.optional(
     Schema.Struct({

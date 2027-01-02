@@ -1,48 +1,259 @@
 import { describe, expect, it } from "vitest"
 
-import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
+import { fakeSandboxWorld, readySandbox, type FakeSandboxWorld } from "./sandbox-test-support.ts"
 
-describe("a sandbox that its provider won't delete", () => {
-  it("says that an archived sandbox still costs money while the provider refuses to delete it", async () => {
-    const world = await fakeSandboxWorld()
-    const sandbox = await readySandbox(world)
-    const destroy = world.provider.destroy
-    Object.assign(world.provider, {
-      destroy: async () => Promise.reject(new Error("missing permission: delete"))
+const HOUR = 60 * 60 * 1000
+const archived = [{ id: "ws-1", isArchived: true }]
+const broughtBack = [{ id: "ws-1", isArchived: false }]
+
+const refusingWorld = async (pauses: "in-place" | "snapshot" = "in-place") => {
+  const world = await fakeSandboxWorld(pauses)
+  const { id } = await readySandbox(world)
+  const { destroy } = world.provider
+  let refuses = true
+  let attempts = 0
+  Object.assign(world.provider, {
+    destroy: async (machine: string) => {
+      attempts += 1
+      if (refuses) throw new Error("missing permission: delete")
+      await destroy(machine)
+    }
+  })
+  return {
+    world,
+    id,
+    attempts: () => attempts,
+    allow: () => {
+      refuses = false
+    }
+  }
+}
+const round = async (world: FakeSandboxWorld, later = 0) => {
+  await world.deps.services.runtime.clock.sleep(later)
+  await world.manager.tend()
+  await world.settled()
+}
+const saves = (world: FakeSandboxWorld) =>
+  world.calls.filter((call) => call.path === "/v1/sandbox-archive").length
+const machineStates = (world: FakeSandboxWorld) =>
+  [...world.provider.machines.values()].map((machine) => machine.state)
+
+const pause = async () => Promise.reject(new Error("no pausing today"))
+
+describe("an archived sandbox that its provider won't delete", () => {
+  it("pauses, saves its chats once and is deleted in the hour when the provider allows it", async () => {
+    const { world, id, attempts, allow } = await refusingWorld()
+    world.workspaces = archived
+
+    await round(world)
+    const kept = await world.deps.records.existing(id)
+    expect(kept).toMatchObject({
+      state: "ready",
+      power: "paused",
+      deletion: { state: "refused", hasSavedChats: true, hasSavedWork: true }
     })
-    world.workspaces = [{ id: "ws-1", isArchived: true }]
+    expect(kept.backupError).toMatch(/only its disk can cost money.*missing permission: delete/)
+    for (let minutes = 0; minutes < 10; minutes += 2) await round(world, 2 * 60 * 1000)
+    expect(attempts()).toBe(1)
 
-    await world.manager.tend()
-    await world.settled()
+    await round(world, HOUR)
+    expect(attempts()).toBe(2)
+    expect(machineStates(world)).toEqual(["stopped"])
 
-    const undeleted = await world.deps.records.existing(sandbox.id)
-    expect(undeleted).toMatchObject({ state: "ready", undeletedFor: "workspace" })
-    expect(undeleted.backupError).toMatch(/can still cost money.*missing permission: delete/)
-    expect(world.provider.machines.size).toBe(1)
-
-    Object.assign(world.provider, { destroy })
-    await world.manager.tend()
-    await world.settled()
-
-    const archived = await world.deps.records.existing(sandbox.id)
-    expect(archived.state).toBe("archived")
-    expect(archived.backupError).toBeUndefined()
+    allow()
+    await round(world, HOUR)
+    const gone = await world.deps.records.existing(id)
+    expect(gone).toMatchObject({ state: "archived", hasSavedChats: true, hasSavedWork: true })
+    expect(gone.deletion).toBeUndefined()
+    expect(gone.backupError).toBeUndefined()
     expect(world.provider.machines.size).toBe(0)
+    expect(world.removed).toEqual(["sandbox-device"])
+    expect(saves(world)).toBe(1)
   })
 
-  it("stops saying that a sandbox should be gone once its chat is brought back", async () => {
-    const world = await fakeSandboxWorld()
-    const sandbox = await readySandbox(world)
+  it("is deleted at once when the provider's key is replaced", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = archived
+    await round(world)
+    allow()
+    const { accountId } = await world.deps.records.existing(id)
+
+    await world.deps.catalog.updateAccount(accountId ?? "", {
+      provider: "daytona",
+      values: { apiKey: "dtn_may_delete" }
+    })
+    await world.settled()
+
+    expect((await world.deps.records.existing(id)).state).toBe("archived")
+    expect(saves(world)).toBe(1)
+  })
+
+  it("keeps the machine of a chat that somebody woke and brought back", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = archived
+    await round(world)
+    allow()
+
+    await world.manager.start(id)
+    await world.settled()
+    await round(world, 2 * 60 * 1000)
+    expect(machineStates(world)).toEqual(["running"])
+    world.workspaces = broughtBack
+    await round(world, 2 * 60 * 1000)
+
+    const wanted = await world.deps.records.existing(id)
+    expect(wanted).toMatchObject({ state: "ready" })
+    expect(wanted.deletion).toBeUndefined()
+    expect(wanted.backupError).toBeUndefined()
+    await round(world, 5 * 60 * 1000)
+    expect(machineStates(world)).toEqual(["running"])
+  })
+
+  it("looks again before it deletes a machine that was woken and paused in between", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = archived
+    await round(world)
+    allow()
+    await world.manager.start(id)
+    await world.settled()
+    world.workspaces = broughtBack
+    await world.manager.stop(id)
+    await world.settled()
+
+    await round(world, 2 * HOUR)
+    await round(world, 2 * HOUR)
+
+    expect(await world.deps.records.existing(id)).toMatchObject({ state: "ready", power: "paused" })
+    expect(machineStates(world)).toEqual(["stopped"])
+  })
+
+  it("doesn't pause a chat that is brought back while the provider refuses", async () => {
+    const { world, id } = await refusingWorld()
+    world.workspaces = archived
+    const { destroy } = world.provider
+    Object.assign(world.provider, {
+      destroy: async (machine: string) => {
+        world.workspaces = broughtBack
+        await destroy(machine)
+      }
+    })
+
+    await round(world)
+
+    const wanted = await world.deps.records.existing(id)
+    expect(wanted.power).toBeUndefined()
+    expect(wanted.deletion).toBeUndefined()
+    expect(machineStates(world)).toEqual(["running"])
+  })
+
+  it.each(["can't pause at all", "fails to pause"])(
+    "says that it still runs when the provider %s, and still checks the chat before deleting",
+    async (why) => {
+      const { world, id, attempts, allow } = await refusingWorld()
+      world.workspaces = archived
+      const { pausing } = world.provider
+      Object.assign(world.provider, {
+        pausing: why === "fails to pause" ? { ...pausing, pause } : undefined
+      })
+
+      await round(world)
+      await round(world, 2 * 60 * 1000)
+      const kept = await world.deps.records.existing(id)
+      expect(kept.power).toBeUndefined()
+      expect(kept.backupError).toMatch(/still runs and can cost money/)
+      expect(attempts()).toBe(1)
+      expect(saves(world)).toBe(1)
+
+      allow()
+      world.workspaces = broughtBack
+      await round(world, HOUR)
+      expect(machineStates(world)).toEqual(["running"])
+
+      world.workspaces = archived
+      await round(world)
+      expect((await world.deps.records.existing(id)).state).toBe("archived")
+    }
+  )
+
+  it("saves again when something was said after the chats were saved", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = archived
+    Object.assign(world.provider, { pausing: undefined })
+    await round(world)
+    allow()
+    await world.deps.services.runtime.clock.sleep(HOUR)
+    const updatedAt = new Date(world.deps.services.runtime.clock.now()).toISOString()
+    world.agents = [{ updatedAt, state: "idle" }]
+
+    await round(world)
+    await round(world)
+
+    expect(saves(world)).toBe(2)
+    expect((await world.deps.records.existing(id)).state).toBe("archived")
+  })
+
+  it("notices a machine that was deleted at the provider", async () => {
+    const { world, id } = await refusingWorld()
+    world.workspaces = archived
+    await round(world)
+    world.provider.machines.clear()
+
+    await round(world)
+
+    expect(await world.deps.records.existing(id)).toMatchObject({
+      state: "archived",
+      hasSavedChats: true
+    })
+  })
+
+  it("deletes at once without saving again when somebody asks for it", async () => {
+    const { world, id, allow } = await refusingWorld()
+    world.workspaces = archived
+    await round(world)
+    allow()
+
+    await world.manager.destroy(id)
+    await world.settled()
+
+    expect((await world.deps.records.existing(id)).state).toBe("archived")
+    expect(saves(world)).toBe(1)
+  })
+
+  it.each([undefined, "paused"] as const)(
+    "takes over a record from before, with power %s",
+    async (power) => {
+      const { world, id } = await refusingWorld()
+      if (power) {
+        await world.manager.stop(id)
+        await world.settled()
+      }
+      await world.deps.records.put({
+        ...(await world.deps.records.existing(id)),
+        undeletedFor: "workspace",
+        backupError: "Archived, but it couldn’t be deleted."
+      })
+      world.workspaces = archived
+
+      await round(world)
+      await round(world)
+
+      const taken = await world.deps.records.existing(id)
+      expect(taken).toMatchObject({ power: "paused", deletion: { state: "refused" } })
+      expect(taken.undeletedFor).toBeUndefined()
+    }
+  )
+
+  it("forgets the note of before once its chat is brought back", async () => {
+    const { world, id } = await refusingWorld()
     await world.deps.records.put({
-      ...sandbox,
+      ...(await world.deps.records.existing(id)),
       undeletedFor: "workspace",
       backupError: "Archived, but it couldn’t be deleted."
     })
-    world.workspaces = [{ id: "ws-1", isArchived: false }]
+    world.workspaces = broughtBack
 
-    await world.manager.tend()
-    await world.settled()
+    await round(world)
 
-    expect((await world.deps.records.existing(sandbox.id)).backupError).toBeUndefined()
+    expect((await world.deps.records.existing(id)).backupError).toBeUndefined()
   })
 })

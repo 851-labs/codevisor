@@ -27,6 +27,7 @@ import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
 import { releaseChannelFor } from "./release-channel.js"
+import { removeSandbox, retryDeletionsOn } from "./retry-deletion.js"
 import { canRecover, ensureRunner, repairRunner } from "./runner-recovery.js"
 import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
 import { applyRunnerUpdate } from "./runner-update.js"
@@ -70,6 +71,7 @@ export interface SandboxManager {
     started: RecordSandboxAgentRequest
   ) => Promise<Sandbox>
   readonly recoverRunner: (id: string, deviceId: string) => Promise<void>
+  readonly retryDeletions: (accountId: string) => Promise<void>
   readonly tend: () => Promise<void>
 }
 
@@ -93,7 +95,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       busy.set(key(id), "exclusive")
       const current = await deps.records.get(id)
       if (current?.state !== "ready" && current?.state !== "failed") return
-      if (previous === "destroyAfter") await destroySandbox(deps, current)
+      if (previous === "destroyAfter") await removeSandbox(deps, current)
       else if (current.power === "waking") await startSandbox(deps, current)
     } catch (cause) {
       await deps.log(id, [messageOf(cause)])
@@ -340,7 +342,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         busy.set(key(id), "destroyAfter")
         return { ...sandbox, state: "destroying" }
       }
-      await exclusively(id, () => destroySandbox(deps, sandbox))
+      await exclusively(id, () => removeSandbox(deps, sandbox))
       return { ...sandbox, state: "destroying" }
     },
     resumeDestroy: async (id) => {
@@ -427,6 +429,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         return
       await replaceLost(lost)
     },
+    retryDeletions: (accountId) => retryDeletionsOn(deps, accountId, exclusively),
     tend: async () => {
       for (const listed of await deps.records.list()) {
         let sandbox = listed
@@ -460,7 +463,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         ) {
           continue
         }
-        const canMove = !usersMoving.has(deps.userId)
+        const canMove = !usersMoving.has(deps.userId) && !sandbox.deletion
         if (canMove && (await isMoveDue(deps, sandbox).catch(() => false))) {
           moveInBackground(sandbox.id)
           continue

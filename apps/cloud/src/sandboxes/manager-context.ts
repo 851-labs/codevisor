@@ -34,6 +34,7 @@ export const managerContext = (
         (await records.list()).filter(
           (sandbox) => sandbox.accountId === accountId && isStanding(sandbox)
         ).length,
+      accountReplaced: async (accountId) => manager?.retryDeletions(accountId),
       retireSandboxes: async (accountId) => {
         for (const sandbox of await records.list()) {
           if (sandbox.accountId === accountId && isStanding(sandbox))

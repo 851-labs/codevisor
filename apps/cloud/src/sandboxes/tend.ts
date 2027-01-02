@@ -3,13 +3,16 @@ import { pauseAfterMs, type SandboxProvider } from "@codevisor/sandboxes/core"
 
 import { refreshSharedAccounts } from "./account-sync.js"
 import { followAgent } from "./agent-workspace.js"
+import { withoutDeletion } from "./deletion-refused.js"
 import { messageOf } from "./errors.js"
 import { connectWithOptions, type ManagerDeps } from "./manager-deps.js"
 import { waitsToMove } from "./move.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import { isStanding, SandboxChanged, type StoredSandbox } from "./records.js"
+import { retryDeletion } from "./retry-deletion.js"
 import { ensureRunner } from "./runner-recovery.js"
-import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
+import { activityOf, timeOf } from "./sandbox-activity.js"
+import { sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 import {
   checkpointSandbox,
   destroySandbox,
@@ -24,7 +27,6 @@ const KEEP_ALIVE_HORIZON_MS = 60 * MINUTE
 const REFRESH_BELOW_MS = 20 * MINUTE
 const BACKSTOP_SLACK_MS = 5 * MINUTE
 const MOVE_WHEN_IDLE_MS = 30 * MINUTE
-const RUNNING_TURN_STATES: ReadonlySet<unknown> = new Set(["working", "waitingForUser"])
 
 export const lostSandbox = async (
   deps: ManagerDeps,
@@ -84,9 +86,13 @@ export const tendLatest = async (
 
 const tendSandbox = async (
   deps: ManagerDeps,
-  sandbox: StoredSandbox
+  listed: StoredSandbox
 ): Promise<StoredSandbox | undefined> => {
-  if (sandbox.state !== "ready") return undefined
+  if (listed.state !== "ready") return undefined
+  if (await queuedOldArchive(deps, listed)) return undefined
+  const attempt = await retryDeletion(deps, listed)
+  if (attempt.outcome !== "wanted") return undefined
+  let { sandbox } = attempt
   if (sandbox.power !== undefined) return undefined
   const providerMachineId = sandbox.providerMachineId
   if (providerMachineId === undefined) return undefined
@@ -170,6 +176,15 @@ const tendSandbox = async (
   return undefined
 }
 
+const queuedOldArchive = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<boolean> => {
+  if (sandbox.undeletedFor !== "workspace" || sandbox.power !== "paused") return false
+  await deps.records.put({
+    ...withoutDeletion(sandbox),
+    archiveMigration: { state: "pending", retryAt: 0 }
+  })
+  return true
+}
+
 const canMove = async (
   deps: ManagerDeps,
   { moving }: SandboxProvider,
@@ -188,11 +203,11 @@ const followWork = async (deps: ManagerDeps, reach: SandboxReach, sandbox: Store
   try {
     const followed = await followAgent(deps, reach, sandbox)
     const archived = await linkedWorkArchived(reach, followed)
-    if (archived || followed.undeletedFor !== "workspace") return { sandbox: followed, archived }
+    if (followed.undeletedFor === undefined) return { sandbox: followed, archived }
 
-    const { undeletedFor: _wanted, backupError: _backup, error: _error, ...restored } = followed
-    await deps.records.put(restored)
-    return { sandbox: restored, archived }
+    const current = withoutDeletion(followed)
+    await deps.records.put(current)
+    return { sandbox: current, archived }
   } catch (cause) {
     await deps.log(sandbox.id, [`Checking whether it was archived failed: ${messageOf(cause)}`])
     return { sandbox, archived: false }
@@ -221,32 +236,4 @@ const cycle = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
   } catch (cause) {
     await deps.log(sandbox.id, [`Renewing ${sandbox.name} failed: ${messageOf(cause)}`])
   }
-}
-
-const activityOf = async (reach: SandboxReach, now: number) => {
-  const listed = await reach.invoke("codevisor.agents.list", {}).catch(() => undefined)
-  const items = field(listed, "items")
-  const agents = Array.isArray(items) ? items : []
-  if (agents.some((agent: unknown) => RUNNING_TURN_STATES.has(field(agent, "state"))))
-    return { lastActive: now, lastChat: 0 }
-  const commands = await reach.invoke("codevisor.shell.activity", {}).catch(() => undefined)
-  const running = field(commands, "running")
-  if (typeof running === "number" && running > 0) return { lastActive: now, lastChat: 0 }
-  const commandsAt = field(commands, "lastActiveAt")
-  const lastChat = Math.max(
-    0,
-    ...agents.map((agent: unknown) => {
-      const updatedAt = field(agent, "updatedAt")
-      return timeOf(typeof updatedAt === "string" ? updatedAt : undefined)
-    })
-  )
-  return {
-    lastChat,
-    lastActive: Math.max(lastChat, timeOf(typeof commandsAt === "string" ? commandsAt : undefined))
-  }
-}
-
-const timeOf = (iso: string | undefined): number => {
-  const time = iso === undefined ? Number.NaN : Date.parse(iso)
-  return Number.isNaN(time) ? 0 : time
 }

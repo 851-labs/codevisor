@@ -234,7 +234,8 @@ export const fakeSandboxWorld = async (
         (await records.list()).filter(
           (sandbox) => sandbox.accountId === accountId && isStanding(sandbox)
         ).length,
-      retireSandboxes: async () => undefined
+      retireSandboxes: async () => undefined,
+      accountReplaced: async (accountId) => manager?.retryDeletions(accountId)
     }),
     environment: machineEnvironment(store, userId),
     account: {
