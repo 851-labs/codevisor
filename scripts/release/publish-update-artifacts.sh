@@ -29,6 +29,16 @@ bucket="${R2_BUCKET:-herdman}"
 origin="${CODEVISOR_UPDATE_ORIGIN:-https://updates.codevisor.dev}"
 prefix="updates/$tag"
 repository="${GITHUB_REPOSITORY:-851-labs/codevisor}"
+aws() {
+  local attempt
+  for attempt in 1 2 3; do
+    if command aws "$@"; then return; fi
+    echo "aws $1 $2 failed (attempt $attempt of 3)" >&2
+    if ((attempt < 3)); then sleep "${CODEVISOR_UPLOAD_PAUSE:-5}"; fi
+  done
+  return 1
+}
+
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 sparkle_public_key="${CODEVISOR_SPARKLE_PUBLIC_KEY:-1FsNm9QTvUciP2sETZFfeTkWHCPjRNU6mEQ1wzqQz2k=}"
