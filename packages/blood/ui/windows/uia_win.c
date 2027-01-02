@@ -34,6 +34,7 @@
 #define UI_UIA_ExpandCollapseStatePropertyId   30070
 #define UI_UIA_IsSelectedPropertyId            30079
 #define UI_UIA_TogglePatternId                  10015
+#define UI_UIA_ScrollItemPatternId              10017
 #define UI_UIA_AutomationFocusChangedEventId    20005
 #define UI_UIA_ControlTypePropertyId            30003
 #define UI_UIA_IsPasswordPropertyId             30019
@@ -472,7 +473,7 @@ static HRESULT a11y_dispatch_action_if(UiWinA11y *a, uint32_t action, uint64_t n
         ReleaseSRWLockShared(&a->mu);
         return UIA_E_NOTSUPPORTED;
     }
-    if ((a->entries[ix].node.flags & UI_A11Y_FLAG_DISABLED) != 0u) {
+    if ((a->entries[ix].node.flags & UI_A11Y_FLAG_DISABLED) != 0u && action != UI_A11Y_ACT_VOICE) {
         ReleaseSRWLockShared(&a->mu);
         return UIA_E_ELEMENTNOTENABLED;
     }
@@ -513,6 +514,7 @@ typedef struct UiWinUiaNode {
     IToggleProvider             toggle;
     ISelectionItemProvider      selection;
     IExpandCollapseProvider     expansion;
+    IScrollItemProvider         place;
     LONG                        refs;
     UiWinA11y                  *tree;
     uint64_t                    node_id;
@@ -940,6 +942,8 @@ static HRESULT node_qi_impl(UiWinUiaNode *self, REFIID riid, void **ppv) {
     } else if (IsEqualIID(riid, &UIA_IID_ExpandCollapse) &&
                SUCCEEDED(read_item(self, UI_UIA_ExpandCollapseStatePropertyId, NULL, NULL))) {
         *ppv = &self->expansion;
+    } else if (IsEqualIID(riid, &UIA_IID_ScrollItem)) {
+        *ppv = &self->place;
     } else {
         return E_NOINTERFACE;
     }
@@ -997,6 +1001,9 @@ static HRESULT STDMETHODCALLTYPE node_simple_get_pattern(IRawElementProviderSimp
                SUCCEEDED(read_item(self, UI_UIA_ExpandCollapseStatePropertyId, NULL, NULL))) {
         InterlockedIncrement(&self->refs);
         *pRetVal = (IUnknown *)&self->expansion;
+    } else if (patternId == UI_UIA_ScrollItemPatternId) {
+        InterlockedIncrement(&self->refs);
+        *pRetVal = (IUnknown *)&self->place;
     }
     return S_OK;
 }
@@ -1533,6 +1540,24 @@ static const IExpandCollapseProviderVtbl g_expansion_vtbl = {
     .Expand = expansion_expand, .Collapse = expansion_collapse, .get_ExpandCollapseState = expansion_state,
 };
 
+// Narrator's cursor got to something out of sight. The app says how far its list goes along, and draws what comes next.
+static HRESULT STDMETHODCALLTYPE place_qi(IScrollItemProvider *p, REFIID iid, void **out) {
+    return node_qi_impl(CONTAINER_OF(p, UiWinUiaNode, place), iid, out);
+}
+static ULONG STDMETHODCALLTYPE place_addref(IScrollItemProvider *p) {
+    return node_addref_impl(CONTAINER_OF(p, UiWinUiaNode, place));
+}
+static ULONG STDMETHODCALLTYPE place_release(IScrollItemProvider *p) {
+    return node_release_impl(CONTAINER_OF(p, UiWinUiaNode, place));
+}
+static HRESULT STDMETHODCALLTYPE place_show(IScrollItemProvider *p) {
+    UiWinUiaNode *self = CONTAINER_OF(p, UiWinUiaNode, place);
+    return a11y_dispatch_action(self->tree, UI_A11Y_ACT_VOICE, self->node_id);
+}
+static const IScrollItemProviderVtbl g_place_vtbl = {
+    .QueryInterface = place_qi, .AddRef = place_addref, .Release = place_release, .ScrollIntoView = place_show,
+};
+
 static const IToggleProviderVtbl g_node_toggle_vtbl = {
     .QueryInterface = node_toggle_qi,
     .AddRef = node_toggle_addref,
@@ -1552,6 +1577,7 @@ static UiWinUiaNode *uia_node_create(UiWinA11y *tree, uint64_t node_id) {
     n->selection.lpVtbl = (ISelectionItemProviderVtbl *)&g_selection_vtbl;
     n->expansion.lpVtbl = (IExpandCollapseProviderVtbl *)&g_expansion_vtbl;
     n->toggle.lpVtbl = (IToggleProviderVtbl *)&g_node_toggle_vtbl;
+    n->place.lpVtbl = (IScrollItemProviderVtbl *)&g_place_vtbl;
     n->refs = 1;
     a11y_addref(tree);
     n->tree = tree;
