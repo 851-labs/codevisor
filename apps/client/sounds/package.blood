@@ -15,7 +15,7 @@ Package {
         macos: Link {
             c_sources: ["mac/convert.m", "mac/disk.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AVFoundation", "Foundation", "UserNotifications", "AppKit"]
+            frameworks: ["AVFoundation", "Foundation", "UserNotifications", "AppKit", "QuartzCore"]
         }
         windows: Link {
             c_sources: ["windows/convert.c", "windows/permission.c"], c_flags: ["-std=c23"]

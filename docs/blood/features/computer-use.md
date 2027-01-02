@@ -133,6 +133,7 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [x] Click once and twice, use the right button, drag and scroll by position, each at the right place. Somebody typed 65 letters in another app meanwhile. All of them arrived, and that window stayed on top, in both apps.
 - [x] Two agents with an app each: two colors and both chats' names in the menu bar. Stop one, and only that agent is refused. Quit the other app, and the item goes.
 - [x] End an agent's long text in the middle, in both apps: Stop in the menu bar, archiving the chat, switching Accessibility off, quitting the app, and a cancelled call. The last letter came in the same second each time, and the agent heard why.
+- [x] Click in Calculator by position with the signed app, after #3573. The clicks came while it was behind, while our window covered almost all of it, and in front: 6 × 7 = 42, 842 + 3 = 845. Its window never came over the one in front.
 - [x] Take the permission away and give it back: the chat asks again on the running turn, also after a restart of the app.
 - [x] Move, resize and close the live view. It goes with the app, a minimized window and Stop, and comes back with the next one.
 - [x] An agent that wants the foreground is refused as soon as somebody types, and nothing is sent. An app that doesn't answer any more gives a clear message after eight seconds, and the others go on meanwhile.
@@ -145,6 +146,5 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 - [ ] (M) Two chats side by side each show the app of their agent. Now only the one that had the keyboard last does.
 - [ ] (S) Keep an app behind every window of mine while an agent clicks in it by position. Now only the window I work in comes back on top, in both apps.
 - [ ] (S) Show an agent a window on another Space, or behind a full-screen app. macOS refuses the single picture of it that `get_app_state` asks for, in both apps, but a recording of it works.
-- [ ] (S) Click in Calculator by position. With the signed app of January 1, 13:05, nothing arrived, in the background and in front, and the agent heard "delivered". By element it worked. That app still had other hands (before #3573), so try it again first.
 - [ ] (S) Open a recording from the chat where the agent put it, with a real agent. The practice agent can't write its own answers.
 - [ ] (S) Say on the sheet that macOS asks for an administrator's password or Touch ID. Neither app does.
