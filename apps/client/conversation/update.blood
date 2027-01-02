@@ -56,7 +56,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Words(m) => s.on_words(m, mut cmds)
         .WordsText(m) => return s.on_words_text(move m, mut cmds)
         .Apps(m) => s.on_app(move m, mut cmds)
-        .AppsStandOn(ground) => s.apps.stands_on(ground)
         .DarkSigns(dark) => s.show_signs_for(dark, now)
         .Image(event) => s.image_arrived(move event, now)
         .Body(event) => s.receive_body(event, now)
@@ -192,7 +191,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
-            if out is .Some(.App(row, m)) { s.on_app(.Row(row, m), mut cmds); return .None }
+            if s.app_said(out, mut cmds) { return .None }
             if s.agent_action(out, mut cmds) { return .None }
             return s.on_transcript(move out, now)
         }
@@ -218,7 +217,6 @@ fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64)
             s.retry_answer(row)
         }
         .Some(.CancelResume(row)) => s.cancel_resume(row)
-        .Some(.AppsInSight(rows)) => s.show_apps(rows)
         .Some(.RunRowAction { row, key }) => {
             if key == "accept" || key == "decline" {
                 let action: client.chats.SetupAction = if key == "accept" { .Open } else { .Decline }

@@ -89,8 +89,7 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
     } else { .None }
     .Turn(client.chats.Turn { id: i.id.clone(), parts, proposal, progress, elapsed: .Live(elapsed)
         details: if i.has_details { .OnServer } else { .Here }
-        compaction: if i.compaction is .Some(status) { compaction_of(status) } else { .None }
-        apps: history_apps(i)
+        compaction: if i.compaction is .Some(status) { compaction_of(status) } else { .None }, apps: history_apps(i)
     })
 }
 fn milliseconds(time: str) -> i64 {

@@ -77,8 +77,6 @@ priv fn State.drop_pages(mut s: State) {
         running -= 1
     }
 }
-/// The colors of the app changed, or it was drawn for the first time.
-pub fn State.stands_on(mut s: State, ground: Ground) { s.ground = .Some(ground) }
 pub fn State.ground(s: State) -> Option<Ground> { s.ground }
 /// Something about the machine or its plugins changed, so what went wrong before can work now.
 pub fn State.recover(mut s: State) { for a in mut s.apps { a.page.recover() } }
@@ -120,9 +118,14 @@ pub fn State.turn(
 }
 
 /// What happened to the row of an app, or to its page.
-pub enum Msg { Row(transcript.RowId, transcript.AppMsg), Page(transcript.RowId, client.plugin_page.Msg) }
+pub enum Msg {
+    Row(transcript.RowId, transcript.AppMsg), Page(transcript.RowId, client.plugin_page.Msg)
+    /// The colors of the app changed, or the chat was drawn for the first time.
+    StandOn(Ground)
+}
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
+        .StandOn(ground) => s.ground = .Some(ground)
         .Page(row, what) => s.pass(row, move what, mut cmds)
         .Row(row, .Act) => {
             for a in mut s.apps { if a.row == row { a.stage = .Open } }

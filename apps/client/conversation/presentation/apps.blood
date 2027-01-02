@@ -29,7 +29,7 @@ fn State.dress_apps(mut s: State) {
         }
     }
 }
-fn State.show_apps(mut s: State, rows: Vec<transcript.RowId>) {
+priv fn State.show_apps(mut s: State, rows: Vec<transcript.RowId>) {
     let shown: Vec<client.chat_apps.Shown> = []
     for item in s.known.items {
         let .Turn(t) = item else { continue }
@@ -42,6 +42,13 @@ fn State.show_apps(mut s: State, rows: Vec<transcript.RowId>) {
     s.dress_apps()
 }
 
+/// What the transcript says of its apps. Says whether it was that.
+fn State.app_said(mut s: State, out: Option<transcript.Out>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if out is .Some(.AppsInSight(rows)) { s.show_apps(rows); return true }
+    let .Some(.App(row, m)) = out else { return false }
+    s.on_app(.Row(row, m), mut cmds)
+    true
+}
 fn State.on_app(mut s: State, move m: client.chat_apps.Msg, mut cmds: ui.Cmds<Msg>) {
     cmds.scope({ (move m: client.chat_apps.Msg) -> Msg => .Apps(move m) }) { mut c => s.apps.on(move m, mut c) }
     s.dress_apps()

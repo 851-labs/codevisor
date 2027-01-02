@@ -50,7 +50,7 @@ static bool is_busy(void) { return bridge.give || bridge.waits; }
 
 // ---- Asking it
 
-static int evaluate(const char *expression) {
+static int ask_bridge(const char *expression) {
     Text t = {0};
     put(&t, "{\"awaitPromise\":true,\"userGesture\":true,\"returnByValue\":true,\"expression\":");
     put_quoted(&t, expression);
@@ -76,7 +76,7 @@ static void let_through(void) {
 }
 static void gave_too_long(void *round) { if (is_busy() && bridge.round == (uint32_t)(uintptr_t)round) let_through(); }
 static void give_now(void) {
-    bridge.give = bridge.state == BRIDGE_READY && bridge.waits ? evaluate(bridge.waits) : 0;
+    bridge.give = bridge.state == BRIDGE_READY && bridge.waits ? ask_bridge(bridge.waits) : 0;
     free(bridge.waits);
     bridge.waits = NULL;
     if (!bridge.give) let_through();
@@ -126,7 +126,7 @@ static void CEF_CALLBACK answered(cef_dev_tools_message_observer_t *self, cef_br
     char *news = value_in(is_good ? bytes : NULL, size);
     if (news && *news) say_copied(news);
     // One that fails at once would be asked for ever.
-    bridge.next = news && *news ? evaluate("next()") : 0;
+    bridge.next = news && *news ? ask_bridge("next()") : 0;
     free(news);
 }
 static cef_dev_tools_message_observer_t ear = {.base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_method_result = answered};
@@ -143,7 +143,7 @@ static void CEF_CALLBACK loading_changed(cef_load_handler_t *self, cef_browser_t
         send_method(host, next_number(), "Browser.grantPermissions", "{\"origin\":\"file:///\",\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}");
         RELEASE(host);
         bridge.state = BRIDGE_READY;
-        bridge.next = evaluate("next()");
+        bridge.next = ask_bridge("next()");
         give_now();
     }
     RELEASE(browser);
