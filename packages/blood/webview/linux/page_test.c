@@ -28,7 +28,7 @@ extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
 extern uint32_t web_live(uint32_t slot, uint32_t *width, uint32_t *height, double *scale, uint32_t *background);
 extern void web_stop(void);
 
-enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 8 };
+enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480, MOST = 12 };
 static uint64_t now_ms(void) {
     struct timespec at;
     clock_gettime(CLOCK_MONOTONIC, &at);
@@ -278,8 +278,8 @@ static void *attend(void *context) {
         assert(sem_wait(&may_go_on) == 0);
     }
     const int all = snprintf(whole, sizeof whole,
-                             "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
-                             "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", length, page);
+                             "HTTP/1.1 %s\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n"
+                             "Set-Cookie: lasting=1; Max-Age=100000\r\nSet-Cookie: session=2\r\n\r\n%s", strstr(asked, "GET /gone") ? "401 Unauthorized" : "200 OK", length, page);
     // Chromium also connects ahead of time, and may ask for nothing.
     if (size > 0) assert(send(client, whole, (size_t)all, MSG_NOSIGNAL) == all);
     close(client);
@@ -361,6 +361,57 @@ static void stay_signed_in(int port) {
     while (wait(NULL) > 0) {}
     snprintf(command, sizeof command, "rm -r '%s'", folder);
     assert(access(cache, F_OK) == 0 && system(command) == 0);
+}
+// The page of a plugin stays where it began, asks nobody anything, and keeps its own things for itself.
+static void visit_guest(uint32_t slot, int port, const char *path, const char *plugin) {
+    char address[64], home[64];
+    snprintf(address, sizeof address, "http://127.0.0.1:%d%s", port, path);
+    snprintf(home, sizeof home, "{\"guest\":\"plugin:%s\"}", plugin);
+    assert(web_open(slot, (const uint8_t *)address, strlen(address), (const uint8_t *)home, strlen(home)) && web_attach(1, slot, slot));
+    act(slot, ACTION_FOCUS, "");
+}
+static void run(uint32_t slot, const char *script, const char *title) {
+    act(slot, ACTION_RUN, script);
+    assert(hears(slot, title));
+}
+static void stay_a_guest(int port) {
+    visit_guest(8, port, "/", "one");
+    assert(hears(8, "\"finished\":true") && strstr(said, "Came with: none"));
+    assert(shows(8, 0x010203));
+    // It leads nowhere by itself. What somebody clicks opens elsewhere, if the client wants that at all.
+    run(8, "location = 'http://localhost:1/other'; setTimeout(() => document.title = 'still here', 400)", "\"title\":\"still here\"");
+    assert(!strstr(said, "\"links\"") && !strstr(said, "\"error\""));
+    run(8, "document.body.innerHTML = '<a style=\"position:fixed;inset:0\" href=\"https://example.test/out\">out</a>'; document.title = 'a link'", "\"title\":\"a link\"");
+    click(8, GUEST_LEFT);
+    assert(hears(8, "\"links\":[{\"url\":\"https://example.test/out\""));
+    // The click can still say that it is finished.
+    run(8, "location = '/again'", "/again\"");
+    assert(hears_since(8, "/again\"", "\"finished\":true") && !strstr(said, "\"links\""));
+    run(8, "document.title = 'asked ' + confirm('Really?') + prompt('Name?')", "\"title\":\"asked falsenull\"");
+    assert(!strstr(said, "\"dialog\""));
+    run(8, "document.body.innerHTML = '<a download=a.txt href=\"data:text/plain,a\">a</a>'; document.querySelector('a').click(); setTimeout(() => document.title = 'no file', 400)",
+        "\"title\":\"no file\"");
+    assert(!strstr(said, "\"downloads\""));
+    run(8, "document.body.innerHTML = '<input type=file style=\"position:fixed;inset:0;width:100%;height:100%\">'; document.querySelector('input').oncancel = () => document.title = 'no choice'",
+        "\"changed\":true");
+    click(8, GUEST_LEFT);
+    assert(hears(8, "\"title\":\"no choice\"") && !strstr(said, "\"files\""));
+    // Without a color of its own it has that of the client.
+    run(8, "document.documentElement.style = document.head.innerHTML = document.body.innerHTML = ''; document.title = 'bare'", "\"title\":\"bare\"");
+    act(8, ACTION_PAPER, "{\"color\":{\"r\":30,\"g\":31,\"b\":32}}");
+    assert(shows(8, 0x1e1f20));
+    // Nobody can go back in it, or print it.
+    run(8, "document.body.innerHTML = '<p style=\"font-size:200px\">words words words</p>'", "\"changed\":true");
+    run(8, "getSelection().selectAllChildren(document.body); document.title = 'chosen'", "\"title\":\"chosen\"");
+    click(8, GUEST_RIGHT);
+    assert(hears(8, "\"menu\":{") && strstr(said, "\"label\":\"Copy\"") && !strstr(said, "\"label\":\"Back\"") && !strstr(said, "Reload"));
+    visit_guest(9, port, "/", "two");
+    assert(hears(9, "\"finished\":true") && strstr(said, "Came with: none"));
+    visit_guest(10, port, "/", "one");
+    assert(hears(10, "\"finished\":true") && strstr(said, "Came with: lasting=1; session=2"));
+    // What a machine says instead of the page isn't one.
+    visit_guest(11, port, "/gone", "one");
+    assert(hears(11, "\"error\":401"));
 }
 static void drag_things(void) {
     visit(1, "<body ondragover='event.preventDefault()' ondrop='event.preventDefault(); const d = event.dataTransfer, n = d.files.length, f = d.files[0], all = [[...d.types].join(), "
@@ -558,6 +609,8 @@ int main(void) {
     const int port = begin_machine();
     leave_loading(1, port);
     open_document(5, port);
+
+    stay_a_guest(port);
 
     // The first page of a machine waits until the way there is ready. What the window tells it meanwhile isn't lost.
     visit_machine(3, port, "Came with: none");

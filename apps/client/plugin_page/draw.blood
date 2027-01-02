@@ -1,0 +1,36 @@
+namespace client.plugin_page
+
+/// `name` is that of the tab.
+pub fn State.draw(s: State, name: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.col("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let id = v.scope_id().child("page")
+        if id != s.surface.id() { v.tell_first(.PageAt(id)) }
+        let paper = webview.Rgb.of(p.content_background)
+        if s.paper != .Some(paper) { v.tell(.Paper(paper)) }
+        if s.load is .Failed(why) {
+            why.draw(id, name, p, mut v)
+            return
+        }
+        if !s.menus.is_empty() { v.tell(.PutMenus) }
+        let slot = s.load.page().map({ move page => page.slot })
+        kit.web.surface_with_spinner(mut v, "page", name, slot, s.snapshot, p) { has => .Keyboard(has) }
+        v.main_stop()
+        kit.tooltip_around(mut v, id, s.tips, s.hint) { move m => .Tip(move m) }
+    }
+}
+
+/// In the place of the page, which has the id `at`.
+priv fn Trouble.draw(t: Trouble, at: ui.Id, name: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    let can_try = !(t is .Unnamed)
+    let empty = kit.EmptyState {
+        symbol: client.icons.Icon.Plugins.symbol(), title: "Couldn’t load this plugin’s page", text: t.text()
+        action: if can_try { "Try Again" } else { "" }
+    }
+    let again: Option<Msg> = if can_try { .Some(.Retry) } else { .None }
+    v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if can_try && v.is_focused(at) { v.key(.Enter, ui.Mods {}, .Retry) }
+        kit.empty_state(mut v, "failure", empty, p, move again, .None)
+    }
+    kit.web.page_place(mut v, name) { has => .Keyboard(has) }
+    v.main_stop()
+}

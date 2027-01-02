@@ -1,9 +1,5 @@
 namespace webview
 
-/// Given to `Window.open` in place of a proxy, for a page that shows a file which the client serves itself. It
-/// remembers nothing and stays at its address: what somebody clicks comes as `Change.Link`.
-pub const DOCUMENT: str = "{\"document\":true}"
-
 /// A surface slot stays with the page, even when its pane moves. Never reuse a closed page's id.
 @derive(Copy, Eq, Show) pub struct Page { pub slot: u32 }
 @derive(Eq, Show) pub enum Navigation { Visit(str), Back, Forward, Reload, IgnoreCache, Stop }
@@ -13,10 +9,19 @@ pub const DOCUMENT: str = "{\"document\":true}"
     /// Whether the page has the keyboard of its window.
     Keyboard(bool)
     Mouse(str), Insert(str), Enable(str)
+    /// JavaScript for the page itself, and not for the frames in it. Nobody hears what comes of it.
+    Run(str)
+    /// What shows where the page has no color of its own.
+    Paper(Rgb)
     Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Choose(Choice), GiveFiles(Files)
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
+@derive(Copy, Eq, Show, std.Json) pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }
+pub fn Rgb.of(c: ui.Color) -> Rgb {
+    Rgb { r: ui.linear_to_srgb_u8(c.r), g: ui.linear_to_srgb_u8(c.g), b: ui.linear_to_srgb_u8(c.b) }
+}
+@derive(std.Json) struct Paper { color: Rgb }
 /// `inspected`: also while its Developer Tools are open.
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str, pub inspected: bool = false }
 @derive(Eq, Show, std.Json) pub struct Metrics {
@@ -58,6 +63,28 @@ pub const DOCUMENT: str = "{\"document\":true}"
 
 @derive(std.Json) pub struct Link { pub url: str, pub background: bool, pub popup: Option<u32> = .None }
 
+/// Where a page keeps what it stores, and what it may do.
+@derive(Eq, Show) pub enum Home {
+    /// Nothing is kept.
+    Trial
+    /// A tab of the browser. It goes through the proxy of its machine, which is given as JSON, and every machine has a
+    /// store of its own.
+    Machine(str)
+    /// A file that the client serves itself. It remembers nothing and stays at its address: what somebody clicks comes
+    /// as a `Link`.
+    Document
+    /// The page of a plugin, with a store for each plugin. It stays at the origin that it begins with, and what else
+    /// somebody clicks comes as a `Link`. It opens no window, downloads nothing and asks the person nothing.
+    Plugin(str)
+}
+@derive(std.Json) priv struct Guest { guest: str }
+fn Home.text(h: Home) -> str {
+    match h {
+        .Trial => "", .Machine(proxy) => proxy.clone()
+        .Document => r#"{"document":true}"#, .Plugin(id) => std.json.encode(Guest { guest: "plugin:$id" })
+    }
+}
+
 pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
 pub enum Change {
     Started(str), Address(str), Title(str), Icon(Icon), History(History)
@@ -76,7 +103,7 @@ pub service Pages {
     fn start() -> bool
     fn stop()
     fn dark(is: bool)
-    fn open(host: u64, page: Page, address: str, proxy: str) -> bool
+    fn open(host: u64, page: Page, address: str, home: Home) -> bool
     fn navigate(page: Page, action: Navigation)
     fn command(page: Page, command: Command)
     fn capture(page: Page)
@@ -118,16 +145,17 @@ pub fn Window.dress(mut w: Window, is_dark: bool) needs { Pages } {
     w.is_dark = is_dark
     Pages.dark(is_dark)
 }
+pub fn Window.is_dark(w: Window) -> bool { w.is_dark }
 /// Start while the first page waits for its route. No page or machine profile is opened here.
 pub fn Window.prepare(mut w: Window) needs { Pages } {
     if w.runtime is .Cold { w.runtime = if Pages.start() { .Running } else { .Unavailable } }
 }
-pub fn Window.open(mut w: Window, address: str, proxy: str = "") -> Option<Page> needs { Pages } {
+pub fn Window.open(mut w: Window, address: str, home: Home = .Trial) -> Option<Page> needs { Pages } {
     w.prepare()
     if !(w.runtime is .Running) { return .None }
     w.serial += 1
     let page = Page { slot: w.serial }
-    if !Pages.open(w.host, page, address, proxy) { return .None }
+    if !Pages.open(w.host, page, address, home) { return .None }
     w.parents.push((page, w.host))
     .Some(page)
 }

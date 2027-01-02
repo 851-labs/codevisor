@@ -6,30 +6,17 @@ enum Ask { Menu(webview.Menu), Files(webview.FileQuestion) }
 fn State.put_asks(mut s: State, mut cmds: ui.Cmds<Msg>) {
     for ask in move std.mem.take(mut s.asks) {
         match move ask {
-            .Menu(menu) => cmds.context_menu_inside(s.surface.id(), menu.x, menu.y, page_menu(menu))
+            .Menu(menu) => {
+                let page = s.surface.id()
+                cmds.scope({ (move choice: webview.Choice) -> Msg => .Chose(choice) }) { mut c =>
+                    c.context_menu_inside(page, menu.x, menu.y, menu.choices())
+                }
+            }
             .Files(q) => {
                 let panel = ui.FilePanel { name: q.name.clone(), files: !q.folder, folders: q.folder, many: q.many }
                 if q.save { cmds.save_file(panel, .Gave(q.id)) } else { cmds.open_files(panel, .Gave(q.id)) }
             }
         }
-    }
-}
-
-fn page_menu(m: webview.Menu) -> ui.Menu<Msg> {
-    let menu = ui.Menu.new<Msg>()
-    menu.put_items(m.id, m.items)
-    menu
-}
-priv fn ui.Menu.put_items(mut menu: ui.Menu<Msg>, id: u64, items: Vec<webview.MenuItem>) {
-    for item in items {
-        if item.kind is .Line { menu.line(); continue }
-        if item.items is .Some(inside) {
-            menu.menu(item.label) { mut all => all.put_items(id, inside) }
-            continue
-        }
-        menu.item(item.label, .Chose(webview.Choice { id, command: item.id }))
-        menu.enabled(item.enabled)
-        if item.kind is .Checked { menu.checked(true) }
     }
 }
 

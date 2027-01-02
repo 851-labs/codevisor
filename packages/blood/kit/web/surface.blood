@@ -17,16 +17,42 @@ pub fn surface<Msg>(
     mut v: ui.View<Msg>, key: str, name: str, slot: Option<u32>, snapshot: Snapshot, loading: ui.Color
     keyboard: |bool| -> Msg
 ) {
-    let background = match snapshot { .Waiting => loading, .Ready { background, .. } => background }
-    let style = v.style(ui.Style { bg: .Some(background), clip_children: true })
-    let room = if std.os.target() == .Linux { 0.0f32 } else { 1.0 }
-    let box = ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(room), style }
+    let box = page_box(mut v, snapshot, loading)
+    v.stack(key, box) { mut v => page_layers(mut v, slot, snapshot) }
+    page_place(mut v, name, keyboard)
+}
+/// The same with a spinner until there is a picture, for a page that has no bar of its own to say that it loads.
+pub fn surface_with_spinner<Msg>(
+    mut v: ui.View<Msg>, key: str, name: str, slot: Option<u32>, snapshot: Snapshot, p: kit.Palette
+    keyboard: |bool| -> Msg
+) {
+    let box = page_box(mut v, snapshot, p.content_background)
     v.stack(key, box) { mut v =>
-        if snapshot is .Ready { image, size, .. } { v.image("snapshot", size, image) }
-        if slot is .Some(slot) { v.surface("native", slot, .Fill, .Fill) }
+        if snapshot is .Waiting {
+            v.col("loading", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                kit.spinner(mut v, "spinner", "Loading page", 16.0, p)
+            }
+        }
+        page_layers(mut v, slot, snapshot)
     }
     page_place(mut v, name, keyboard)
 }
+priv fn page_box<Msg>(mut v: ui.View<Msg>, snapshot: Snapshot, loading: ui.Color) -> ui.Box {
+    let background = match snapshot { .Waiting => loading, .Ready { background, .. } => background }
+    let style = v.style(ui.Style { bg: .Some(background), clip_children: true })
+    let room = if std.os.target() == .Linux { 0.0f32 } else { 1.0 }
+    ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(room), style }
+}
+priv fn page_layers<Msg>(mut v: ui.View<Msg>, slot: Option<u32>, snapshot: Snapshot) {
+    if snapshot is .Ready { image, size, .. } { v.image("snapshot", size, image) }
+    if slot is .Some(slot) { v.surface("native", slot, .Fill, .Fill) }
+}
+
+/// The page as a control of the window, which the keyboard goes to like to a field. A page can come while it has it.
+@derive(Copy) pub enum Control { Undrawn, Drawn(ui.Id), Typed(ui.Id) }
+pub fn Control.id(c: Control) -> ui.Id { match c { .Undrawn => ui.Id.none(), .Drawn(id) | .Typed(id) => id } }
+pub fn Control.moved(mut c: Control, id: ui.Id) { c = if c is .Typed(_) { .Typed(id) } else { .Drawn(id) } }
+pub fn Control.typed(mut c: Control, has: bool) { c = if has { .Typed(c.id()) } else { .Drawn(c.id()) } }
 
 /// Makes the box drawn last the control that the page is, whatever shows in its place meanwhile, such as why it doesn't
 /// load. Like a field it can have the keyboard of the window. `keyboard` says when it gets that and when something else

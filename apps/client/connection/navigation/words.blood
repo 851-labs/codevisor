@@ -97,6 +97,12 @@ priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Opti
 priv fn tab_of(
     p: api.WorkspacePane, session: [api.SessionSummary], w: api.Workspace, machine: client.workspaces.MachineId
 ) -> Option<client.workspaces.Tab> {
+    if client.workspaces.plugin_of(p.provider_id) is .Some(plugin) {
+        return .Some(client.workspaces.Tab {
+            position: (p.position ?? "").clone(), stored_title: p.title.clone(), title: p.title.clone()
+            id: client.workspaces.TabId { text: p.id.clone() }, content: .Plugin { plugin, pane: p.pane_type.clone() }
+        })
+    }
     if p.provider_id != "codevisor" { return .None }
     let title = p.title.clone()
     let content: client.workspaces.TabContent = match p.pane_type {

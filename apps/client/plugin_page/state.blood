@@ -1,0 +1,160 @@
+namespace client.plugin_page
+
+/// How far the page is. It shows once it has loaded and Chromium has painted it.
+@derive(Eq) enum Load {
+    Unopened
+    Asking(core.RequestId)
+    Loading(webview.Page), Loaded(webview.Page)
+    Ready(webview.Page)
+    Failed(Trouble)
+}
+fn Load.page(l: Load) -> Option<webview.Page> {
+    match l {
+        .Unopened | .Asking(_) | .Failed(_) => .None
+        .Loading(p) | .Loaded(p) | .Ready(p) => .Some(p)
+    }
+}
+
+// Independent: whether the app is dark, and the color that its theme has behind pages.
+// Not a state: both are what the page was told last.
+pub struct State {
+    priv launch: client.web.Launch
+    priv load: Load = .Unopened
+    priv snapshot: kit.web.Snapshot = .Waiting
+    priv surface: kit.web.Control = .Undrawn
+    /// How it was told that the app looks.
+    priv is_dark: bool = false
+    /// What the app has behind the page, once it was drawn.
+    priv paper: Option<webview.Rgb> = .None
+    priv commands: Vec<webview.Command> = []
+    priv menus: Vec<webview.Menu> = []
+    priv hint: str = ""
+    priv tips: kit.TooltipState = kit.TooltipState.new()
+    /// What opens outside of the app.
+    priv links: Vec<str> = []
+}
+pub enum Msg {
+    PageAt(ui.Id), Keyboard(bool), PutMenus, Chose(webview.Choice), Retry, Tip(kit.TooltipMsg)
+    Paper(webview.Rgb)
+}
+
+pub fn State.new(launch: client.web.Launch) -> State {
+    let load: Load = if launch.plugin().is_empty() { .Failed(.Unnamed) } else { .Unopened }
+    State { launch: launch.clone(), load }
+}
+pub fn State.take_links(mut s: State) -> Vec<str> { std.mem.take(mut s.links) }
+/// Something about its plugin or its machine changed, so what went wrong before can work now.
+pub fn State.recover(mut s: State) {
+    if s.load is .Failed(.NoPage(_)) { s.load = .Unopened }
+}
+
+/// After every event of the app, like the browser. A page that nobody has seen yet isn't opened.
+pub fn State.turn(
+    mut s: State, mut window: webview.Window, visible: bool
+    machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>, outside: Option<ui.Id>
+) -> bool needs { webview.Pages, client.web.Routes } {
+    let changed = false
+    if s.load is .Asking(id) {
+        let i = replies.find_index({ r => r.id == id }) ?? return false
+        s.open(replies[i].route, mut window)
+        changed = true
+    }
+    if s.load is .Unopened && visible {
+        s.load = .Asking(client.web.Routes.launch(machine, s.launch))
+        window.prepare()
+        return true
+    }
+    let .Some(page) = s.load.page() else { return changed }
+    if window.place(page, outside) {
+        s.snapshot = .Waiting
+        if s.load is .Ready(_) { webview.Pages.capture(page) }
+        changed = true
+    }
+    if s.load is .Ready(_) { s.dress(window.is_dark()) }
+    for command in move std.mem.take(mut s.commands) { webview.Pages.command(page, command) }
+    for event in move webview.Pages.take(page, 0, "") {
+        let shows = visible && s.load is .Ready(_) && event.change is .Changed
+        if shows || event.change is .Finished && s.load is .Loading(_) { webview.Pages.capture(page) }
+        if event.change is .Painted {
+            s.painted(window.picture(page))
+        } else { s.receive(move event.change) }
+        changed = true
+    }
+    if s.load.page() is .Some(_) { window.keep(page) }
+    changed
+}
+
+priv fn State.open(mut s: State, route: client.web.Route, mut window: webview.Window) needs { webview.Pages } {
+    s.snapshot = .Waiting
+    s.hint = ""
+    s.load = match route {
+        .Launched(.Ok(address)) => {
+            s.is_dark = window.is_dark()
+            let .Some(url) = client.web.shown_as(address, s.is_dark) else {
+                s.load = .Failed(.NoPage(.Unusable))
+                return
+            }
+            if window.open(url, .Plugin(s.launch.plugin().to_owned())) is .Some(page) { .Loading(page) }
+            else { .Failed(.Unloaded(-2)) }
+        }
+        .Launched(.Err(why)) => .Failed(.NoPage(why.clone()))
+        .Fixture | .Proxy(_) | .Offline | .Failed | .Diagnosis(_) | .Saved(_) | .Offers(_) => .Failed(.NoPage(.Offline))
+    }
+    if !(s.load is .Loading(_)) { return }
+    if s.paper is .Some(color) { s.commands.push(.Paper(color)) }
+    if s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
+}
+
+/// A page that is there already hears of it, so that it keeps what somebody did in it.
+priv fn State.dress(mut s: State, is_dark: bool) {
+    if s.is_dark == is_dark { return }
+    s.is_dark = is_dark
+    let theme = if is_dark { "dark" } else { "light" }
+    s.commands.push(.Run("window.codevisorHost?.setTheme('$theme')"))
+}
+
+fn State.painted(mut s: State, picture: Option<webview.Picture>) {
+    if picture is .Some(p) {
+        s.snapshot = .Ready { image: p.image, size: p.size, background: p.background }
+        if s.load is .Loaded(page) { s.load = .Ready(page) }
+    } else if s.load is .Loaded(_) { s.load = .Failed(.Unloaded(-2)) }
+}
+
+fn State.receive(mut s: State, move change: webview.Change) {
+    match move change {
+        .Finished => if s.load is .Loading(page) { s.load = .Loaded(page) }
+        // With -3 another page began before this one was there.
+        .Failed(code) => if code != -3 { s.load = .Failed(.Unloaded(code)) }
+        .CaptureFailed => s.painted(.None)
+        .Closed => s.load = .Failed(.Unloaded(-2))
+        .Link(link) => if client.web.outside(link.url) is .Some(url) { s.links.push(move url) }
+        .Menu(menu) => s.menus.push(move menu)
+        .Hint(hint) => s.hint = move hint
+        .Started(_) | .Address(_) | .Title(_) | .Icon(_) | .History(_) | .Download(_) | .Question(_) | .Dismissed(_)
+        | .Files(_) | .Matches(_) | .Index(_) | .Percent(_) | .Fetched(_) | .Resized(_) | .Pressure | .Activity(_)
+        | .Changed | .Painted | .Tools(_) => {}
+    }
+}
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .PageAt(id) => s.surface.moved(id)
+        .Keyboard(has) => {
+            s.surface.typed(has)
+            if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
+        }
+        .PutMenus => for menu in move std.mem.take(mut s.menus) {
+            let page = s.surface.id()
+            cmds.scope({ (move choice: webview.Choice) -> Msg => .Chose(choice) }) { mut c =>
+                c.context_menu_inside(page, menu.x, menu.y, menu.choices())
+            }
+        }
+        .Chose(choice) => s.commands.push(.Choose(choice))
+        .Retry => s.load = .Unopened
+        .Paper(color) => {
+            s.paper = .Some(color)
+            if s.load.page().is_some() { s.commands.push(.Paper(color)) }
+        }
+        .Tip(m) => s.tips.on(m, mut cmds) { move t => .Tip(move t) }
+    }
+}

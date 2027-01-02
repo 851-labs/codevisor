@@ -67,3 +67,20 @@ pub service Plugins {
 
 /// A card opens a review, never an install or a sign-in without confirmation.
 @derive(Eq, Show) pub enum PluginLink { Catalog(str), Installed(str), Unavailable }
+
+/// What a plugin offers for a tab, and how it calls it.
+@derive(Eq, Show) pub struct PluginPage { pub plugin: str, pub pane: str, pub title: str }
+
+/// A tab with the page of a plugin belongs to the plugin and not to the app. The kind of the tab is then the plugin's
+/// own word for the page.
+priv const PLUGIN: str = "plugin:"
+pub fn provider_of(plugin: str) -> str { "$PLUGIN$plugin" }
+pub fn plugin_of(provider: str) -> Option<str> {
+    if provider.len() <= PLUGIN.len() || !provider.starts_with(PLUGIN) { return .None }
+    .Some(provider[PLUGIN.len()..].clone())
+}
+
+test "the provider of a tab says of which plugin it is" {
+    assert plugin_of(provider_of("test-events")) == .Some("test-events")
+    for other in ["codevisor", "plugin-app", "plugin:", ""] { assert plugin_of(other) == .None }
+}

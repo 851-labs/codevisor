@@ -162,7 +162,8 @@ test "a menu of a page has the submenus that the page gives it" {
         webview.MenuItem { id: 0, kind: .Plain, enabled: true, label: "Copy", items: .Some(move inside) }
         webview.MenuItem { id: 9, kind: .Plain, enabled: true, label: "Paste" }
     ]
-    let menu = page_menu(webview.Menu { id: 3, x: 0.0, y: 0.0, items: move items })
+    let given = webview.Menu { id: 3, x: 0.0, y: 0.0, items: move items }
+    let menu = given.choices()
     let nodes = menu.nodes()
     assert nodes.len() == 4 && nodes[0] is .SubmenuStart { label, .. } && label == "Copy"
     assert nodes[1] is .Item { label: first, .. } && first == "Copy selector" && nodes[2] is .SubmenuEnd
@@ -433,6 +434,10 @@ priv layer Ways(now: view std.sync.Mutex<Option<u64>>): client.web.Routes {
     fn diagnose(_machine: client.workspaces.MachineId, _authority: str) -> core.RequestId { core.RequestId.new(1) }
     fn restore(_machine: client.workspaces.MachineId, _pane: str) -> core.RequestId { core.RequestId.new(1) }
     fn publish(_machine: client.workspaces.MachineId, _pane: str, _navigation: client.web.Navigation) {}
+    fn launch(_machine: client.workspaces.MachineId, _page: client.web.Launch) -> core.RequestId {
+        core.RequestId.new(1)
+    }
+    fn offers(_machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(1) }
     fn take() -> Vec<client.web.Reply> { [] }
 }
 

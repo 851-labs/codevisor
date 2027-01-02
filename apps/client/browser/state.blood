@@ -14,9 +14,6 @@ fn Load.page(l: Load) -> Option<webview.Page> {
         | .Hidden(p, _) | .Checking(p, _, _) | .Frozen(p) | .Diagnosing(p, _, _) => .Some(p)
     }
 }
-/// The page as a control of the window, which the keyboard goes to like to a field.
-enum Surface { Undrawn, Drawn(ui.Id), Typed(ui.Id) }
-fn Surface.id(s: Surface) -> ui.Id { match s { .Undrawn => ui.Id.none(), .Drawn(id) | .Typed(id) => id } }
 enum Field { Current, Editing(str), Invalid(str, str) }
 /// A document is a file that the client serves to this page alone. It has no bar, goes through no machine, and whoever
 /// shows it opens its links.
@@ -44,7 +41,7 @@ pub struct State {
     /// The field of the address and the one for finding, once they were drawn.
     priv anchor: ui.Id = ui.Id.none()
     priv find_field: ui.Id = ui.Id.none()
-    priv surface: Surface = .Undrawn
+    priv surface: kit.web.Control = .Undrawn
     priv downloads: Vec<Transfer> = []
     priv question: Option<Question> = .None
     priv links: Vec<webview.Link> = []
@@ -129,13 +126,16 @@ pub fn State.turn(
     }
     if s.load is .Connecting(id) {
         let i = replies.find_index({ r => r.id == id }) ?? return false
-        let proxy = match replies[i].route {
-            .Fixture => ""
+        let home: webview.Home = match replies[i].route {
+            .Fixture => .Trial
             .Offline => { s.load = .Unavailable(-130); return true }
-            .Failed | .Diagnosis(_) | .Saved(_) => { s.load = .Unavailable(-111); return true }
-            .Proxy(config) => std.json.encode(config)
+            .Failed | .Diagnosis(_) | .Saved(_) | .Launched(_) | .Offers(_) => {
+                s.load = .Unavailable(-111)
+                return true
+            }
+            .Proxy(config) => .Machine(std.json.encode(config))
         }
-        let .Some(page) = window.open(s.address, proxy) else {
+        let .Some(page) = window.open(s.address, home) else {
             if replies[i].route is .Fixture {
                 s.load = .Sample
                 s.title = .Some(if s.address == "http://localhost:3000/" { "Emoji picker" } else { "Sample page" })
@@ -158,7 +158,7 @@ pub fn State.turn(
             s.address = url.clone()
         }
         if s.role is .Document {
-            s.load = if window.open(s.address, webview.DOCUMENT) is .Some(page) { .Starting(page) } else { .Sample }
+            s.load = if window.open(s.address, .Document) is .Some(page) { .Starting(page) } else { .Sample }
             if s.load is .Starting(_) && s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
             return true
         }
@@ -256,10 +256,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         .Answer(id, text) => if s.question is .Some(q) && q.request.id == id {
             s.question = .Some(Question { answer: text.clone(), ..q.clone() })
         }
-        .PageAt(id) => s.surface = if s.surface is .Typed(_) { .Typed(id) } else { .Drawn(id) }
+        .PageAt(id) => s.surface.moved(id)
         .Keyboard(has) => {
-            let id = s.surface.id()
-            s.surface = if has { .Typed(id) } else { .Drawn(id) }
+            s.surface.typed(has)
             if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
         }
         .PutAsks => s.put_asks(mut cmds)

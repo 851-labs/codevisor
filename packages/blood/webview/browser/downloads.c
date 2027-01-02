@@ -72,7 +72,7 @@ static int CEF_CALLBACK may_download(cef_download_handler_t *self, cef_browser_t
     (void)self;
     (void)url;
     (void)method;
-    const bool is_ours = page_of(browser) != NULL;
+    const bool is_ours = page_of(browser) && !is_guest(browser);
     RELEASE(browser);
     return is_ours;
 }

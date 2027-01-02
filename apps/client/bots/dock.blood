@@ -47,7 +47,7 @@ pub fn State.documents_turn(
 pub fn State.browser_turn(
     mut s: State, mut window: webview.Window, shows: bool, replies: Vec<client.web.Reply>
     mut visits: client.web.History
-) -> bool needs { client.web.Routes, webview.Pages } {
+) -> bool needs { client.web.Routes, webview.Pages, client.links.Browser } {
     let selected: Option<str> = if shows { s.selected.clone() } else { .None }
     s.pages.browser_turn(mut window, selected, replies, mut visits)
 }

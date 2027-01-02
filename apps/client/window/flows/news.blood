@@ -294,6 +294,9 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.chosen.skills.observe(update)
         s.voice_changed(update)
         s.chosen.plugins.observe(update)
+        if update is .Event { machine, event } && event.kind is .McpUpdated {
+            for page in mut s.pages { if page.machine() == machine { page.plugins_changed() } }
+        }
         s.chosen.updates.hear(update)
         s.bots.hear(update, s.known, now)
         if update is .Machines(machines) {
