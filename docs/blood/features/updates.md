@@ -29,7 +29,7 @@ On the Mac the app updates itself too: it downloads, pauses the chats, ends, and
 
 Running sandboxes stand together by provider, and by account where there are several. A group says the most urgent thing about its servers, updates those that are behind and asks those that said nothing. One that rests isn't asked, because that would wake it. A server that a person installed beside the app has a row of its own, “Codevisor server”, and is updated by itself. Update All does both, the app last.
 
-After an update the page offers the version before, with the last day for it, and asks before it goes back. The chats pause first and go on afterwards, as with an update. The server of this computer gives that version up after seven days, or as soon as less than 20 GB of the disk is free, and then the page no longer offers it.
+After an update the page offers the version before, with the last day for it, and asks before it goes back. The chats pause first and go on afterwards, as with an update. The server of this computer gives that version up after seven days. It goes earlier when less than 5 GB of the disk is free, on the first day only with less than 1 GB, and then the page says so and what that freed.
 
 - [x] (S) See sandboxes in a group of their own for each provider, and update those.
 - [ ] (S) Publish the app for Linux and Windows in the feed. Linux is ready: with “linux-x64-app linux-arm64-app” in the repository variable `BLOOD_SYSTEMS` the next Alpha builds both with its own version, adds them and their packages to the release and names them in the signed feed, and Stable takes the same files. Windows still needs a job that builds the app with its server and runs `package.ps1`, and a certificate to sign it with.

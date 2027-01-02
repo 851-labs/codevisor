@@ -136,6 +136,8 @@ test "the version before the update is there for seven days, once this one works
         assert app.kept_version(setup) is .Version { app: .Swift, .. }
         let _ = app.write(RECORD, change_in(r#"{"restored":{"why":"asked"}}"#))
         assert app.kept_version(setup) == client.updates.Kept.Nothing
+        let _ = app.write(RECORD, change_in(r#"{"given_up":{"freed_bytes":1200000000}}"#))
+        assert app.kept_version(setup) == client.updates.Kept.GivenUp { freed_bytes: 1_200_000_000 }
         let _ = app.write(RECORD, change_in(r#""healthy""#).replace("/me/old", "/me/gone"))
         assert app.kept_version(setup) == client.updates.Kept.Nothing
     }

@@ -195,7 +195,7 @@ Somebody who isn't an administrator, or whose app belongs to root, can't exchang
 
 **When somebody ends it in the middle.** A server that opens its data ends at once when a person logs out, the computer shuts down or the guard asks for it. A change of the data is one transaction, so the data is as before or as after, and the next start goes on. The old version can read both, because a new version only adds to the data while the way back is open.
 
-**When it ends.** After 7 days, or as soon as less than 20 GB of the disk is free. From then on Blood may change formats.
+**When it ends.** After 7 days, or as soon as less than 5 GB of the disk is free. On the first day, on which most people notice what they miss, only less than 1 GB counts. The record then says `given_up` and how much room that made, and the page tells the person. From then on Blood may change formats.
 
 **For everyone at once.** Taking the Blood version out of the appcast and the server feeds stops further crossings. Installing the last Swift disk image by hand also works, because the identity and the formats are the same.
 

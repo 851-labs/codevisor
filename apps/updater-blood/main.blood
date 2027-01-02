@@ -194,7 +194,7 @@ priv fn resume(record: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys.
 /// For a version that is asked for the one before it. The guard ends the app, so nobody can wait for it here.
 priv fn go_back(record: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let .Some(attempt) = updater.Attempt.read(record) else { return refuse("There was no update", 1) }
-    if !(attempt.state is .Healthy) { return refuse("No update is in place", 1) }
+    if !(attempt.state is .Healthy | .GivenUp { .. }) { return refuse("No update is in place", 1) }
     if updater.Machine.build_in(attempt.kept) != .Some(attempt.old_build) { return refuse("The version before is gone", 1) }
     if refuse_without_rights(attempt) is .Some(code) { return code }
     if leave_guard("restore", record, attempt.runs) { return 0 }
@@ -256,11 +256,7 @@ priv fn finish(attempt: updater.Attempt) -> u8 needs { updater.Machine, std.sys.
 priv fn tidy(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let .Some(attempt) = updater.Attempt.read(record) else { return 0 }
     if is_guarded(record) { return 0 }
-    let now_ms = std.sys.Clock.wall().ns / 1_000_000
-    if !attempt.should_forget(now_ms, updater.Machine.free_bytes(attempt.kept)) { return 0 }
-    attempt.forget_kept()
-    // A version that failed stays on record, so that it isn't installed again.
-    if attempt.state is .Healthy { updater.Machine.remove(record) }
+    (move attempt).tidy(record)
     0
 }
 

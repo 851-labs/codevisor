@@ -40,14 +40,14 @@ priv fn sandbox(name: str, move state: client.updates.State) -> client.updates.S
 pub fn updates_with_way_back() -> client.updates.Overview {
     let until_ms = SAMPLE_CHECK_MS + 6 * 86_400_000
     let o = client.updates.Overview {
-        way_back: .Some(client.updates.WayBack { version: "0.1.106", until_ms }), ..updates()
+        previous: .Kept(client.updates.WayBack { version: "0.1.106", until_ms }), ..updates()
     }
     for m in mut o.machines { m.codevisor = .None; m.harnesses = [] }
     o
 }
 /// Every other state that a row can have.
 pub fn updates_under_way() -> client.updates.Overview {
-    let o = updates()
+    let o = client.updates.Overview { previous: .GivenUp { freed_bytes: 1_240_000_000 }, ..updates() }
     o.check = .Again { last_ms: SAMPLE_CHECK_MS }
     let work = client.updates.Work { words: "Downloading…", share: .Some(0.45) }
     o.machines[0].codevisor = .Some(newer(.Codevisor, "Codevisor", "0.1.107", "0.1.108"))
@@ -147,9 +147,9 @@ pub layer Updates: client.updates.Updates {
             }
             .CheckSandboxes(_) => w.told = false
             .GoBack => {
-                if w.overview.way_back.clone() is .Some(way) {
+                if w.overview.previous.clone() is .Kept(way) {
                     let work = client.updates.Work { words: "Going back…" }
-                    w.overview.way_back = .Some(client.updates.WayBack { going: .Working(move work), ..way })
+                    w.overview.previous = .Kept(client.updates.WayBack { going: .Working(move work), ..way })
                 }
                 w.told = false
             }

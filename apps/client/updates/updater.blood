@@ -53,6 +53,8 @@ pub fn Trouble.reason(why: Trouble) -> str {
     /// Nobody knows yet whether the update worked.
     Undecided
     Version { version: str, until_ms: i64, app: KeptApp }
+    /// It is gone, and the disk has that much more room.
+    GivenUp { freed_bytes: u64 }
 }
 
 /// Whether this account may put another version in the place of the app. `Impossible` also for an administrator, with a

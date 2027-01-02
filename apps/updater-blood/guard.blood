@@ -83,7 +83,7 @@ pub fn Attempt.go_back(
     attempt.guard(record, patience)
 }
 
-priv fn Attempt.move_on(mut attempt: Attempt, event: Event, record: str) needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+fn Attempt.move_on(mut attempt: Attempt, event: Event, record: str) needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let .Some(next) = attempt.state.after(event) else { return }
     attempt.state = next
     attempt.since_ms = now_ms()
@@ -116,7 +116,7 @@ priv fn Attempt.next_event(
         .Starting { .. } => attempt.judge(watch, patience)
         .Restoring { why } => .Some(attempt.restore(why))
         .Reopening { .. } => .Some(attempt.reopen())
-        .Healthy | .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } | .AwaitingRights { .. } => .None
+        .Healthy | .GivenUp { .. } | .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } | .AwaitingRights { .. } => .None
     }
 }
 

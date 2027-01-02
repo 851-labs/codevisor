@@ -101,7 +101,11 @@ priv const KEPT_MS: i64 = 7 * 86_400_000
 fn App.kept_version(a: App, s: Setup) -> client.updates.Kept needs { std.sys.Fs } {
     let change = Change.read(a)
     if change.is_open_for(a.build) { return .Undecided }
-    if change.new_build != a.build || !change.is_in("healthy") { return .Nothing }
+    if change.new_build != a.build { return .Nothing }
+    if change.state.get_view("given_up") is .Some(room) {
+        return .GivenUp { freed_bytes: if room.get_view("freed_bytes") is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
+    }
+    if !change.is_in("healthy") { return .Nothing }
     let about = match s.place {
         .Folder { .. } => "${change.kept}/Contents/Resources/server/darwin-arm64/BUILD.json"
         .Pointer { .. } => "${change.kept}/BUILD.json"

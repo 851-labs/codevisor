@@ -5,21 +5,63 @@ namespace updater
 pub struct Keeping {
     pub days: i64 = 7
     /// With less than this free, the room is worth more than the way back.
-    pub least_free_bytes: u64 = 20_000_000_000
+    pub least_free_bytes: u64 = 5_000_000_000
+    /// The same on the first day, on which most people notice what they miss. Then only a disk that is about to run full
+    /// counts.
+    pub least_free_at_first_bytes: u64 = 1_000_000_000
 }
 
 priv const DAY_MS: i64 = 86_400_000
 
-/// Whether the old version should go now. While the new one hasn't shown that it works, the old one always stays.
-pub fn Attempt.should_forget(attempt: Attempt, now_ms: i64, free_bytes: Option<u64>, keeping: Keeping = Keeping {}) -> bool {
+/// What happens to the old version, and to the record of the change.
+@derive(std.Eq, std.Show, Copy)
+pub enum Stay {
+    Goes
+    /// It goes early, and the person hears about it.
+    GoesForRoom
+    /// The change is so old that nobody asks about it any more.
+    GoesWithRecord
+    Stays
+}
+
+/// While the new version hasn't shown that it works, the old one always stays.
+pub fn Attempt.stay(attempt: Attempt, now_ms: i64, free_bytes: Option<u64>, keeping: Keeping = Keeping {}) -> Stay {
+    let age_ms = now_ms - attempt.since_ms
+    let is_old = age_ms >= keeping.days * DAY_MS
     match attempt.state {
         .Healthy => {
-            let is_old = now_ms - attempt.since_ms >= keeping.days * DAY_MS
-            let is_tight = if free_bytes is .Some(free) { free < keeping.least_free_bytes } else { false }
-            is_old || is_tight
+            if is_old { return .GoesWithRecord }
+            let least = if age_ms < DAY_MS { keeping.least_free_at_first_bytes } else { keeping.least_free_bytes }
+            // A disk that doesn't answer isn't taken for a full one.
+            if free_bytes is .Some(free) && free < least { .GoesForRoom } else { .Stays }
         }
-        .NotInstalled { .. } | .Restored { .. } => true
+        .GivenUp { .. } => if is_old { .GoesWithRecord } else { .Stays }
+        .NotInstalled { .. } | .Restored { .. } => .Goes
         .Prepared | .WaitingForExit | .KeepingData { .. } | .Swapping | .Installed { .. } | .Starting { .. } | .Restoring { .. }
-        | .Reopening { .. } | .RestoreFailed { .. } | .AwaitingRights { .. } => false
+        | .Reopening { .. } | .RestoreFailed { .. } | .AwaitingRights { .. } => .Stays
     }
+}
+
+/// Gives up the old version when its time is over or the disk is almost full.
+pub fn Attempt.tidy(move attempt: Attempt, record: str) needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    match attempt.stay(now_ms(), Machine.free_bytes(attempt.kept)) {
+        .Stays => {}
+        .Goes => attempt.forget_kept()
+        .GoesWithRecord => {
+            attempt.forget_kept()
+            Machine.remove(record)
+        }
+        .GoesForRoom => {
+            let freed_bytes = attempt.make_room(record)
+            let changed = move attempt
+            changed.move_on(Event.RoomNeeded { freed_bytes }, record)
+        }
+    }
+}
+/// A copy shares what it can with the version in place, so only the disk knows what came of it.
+priv fn Attempt.make_room(attempt: Attempt, record: str) -> u64 needs { Machine } {
+    let before = Machine.free_bytes(record)
+    attempt.forget_kept()
+    Machine.settle()
+    if before is .Some(was) && Machine.free_bytes(record) is .Some(is_now) { is_now.saturating_sub(was) } else { 0 }
 }

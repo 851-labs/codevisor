@@ -27,7 +27,11 @@ fn updates(k: Known) -> client.settings.rows.Page<Msg> {
         for m in o.machines { sections.push(machine_section(m, o)) }
         if !o.sandboxes.is_empty() { sections.push(section("Sandboxes", [sandbox_row(g, o) for g in o.sandboxes])) }
     }
-    if o.way_back is .Some(w) { sections.push(section("Previous version", [way_back(w, k.updates)])) }
+    match o.previous {
+        .Nothing => {}
+        .Kept(w) => sections.push(section(PREVIOUS, [way_back(w, k.updates)]))
+        .GivenUp { freed_bytes } => sections.push(section(PREVIOUS, [given_up(freed_bytes)]))
+    }
     client.settings.rows.Page { row_height: .Some(UPDATE_ROW_HEIGHT), ..page_of(move sections) }
 }
 priv fn summary(u: Updates) -> client.settings.rows.Row<Msg> {
@@ -131,6 +135,13 @@ priv fn sandbox_row(
         .found_by("sandbox update version").with_quiet_icon(client.icons.for_sandbox(g.id.provider))
     plain.button_gap = kit.SPACE_M
     if standing is .Failed { plain.about_problem(g.detail()) } else { plain.about(g.detail()) }
+}
+priv const PREVIOUS: str = "Previous version"
+priv fn given_up(freed_bytes: u64) -> client.settings.rows.Row<Msg> {
+    let freed = if freed_bytes == 0 { "." } else { ", and this freed ${text_rules.file_size_text(freed_bytes)}." }
+    row("go-back", "Removed to make room", .Buttons { status: .Quiet, buttons: [] })
+        .with_quiet_icon(client.icons.app_symbol()).found_by("previous version restore downgrade undo update disk")
+        .about("Your disk was almost full$freed You can’t go back to that version any more.")
 }
 priv fn way_back(w: client.updates.WayBack, u: Updates) -> client.settings.rows.Row<Msg> {
     let button = client.settings.rows.Button.new("Go Back…", Msg.Updates(.AskToGoBack { version: w.version.clone() }))

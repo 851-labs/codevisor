@@ -147,7 +147,7 @@ fn Change.is_in(c: Change, state: str) -> bool {
     c.state.as_str_view() == .Some(state) || c.state.get_view(state) is .Some(_)
 }
 fn Change.is_open_for(c: Change, build: u64) -> bool {
-    let is_over = ["healthy", "restored", "restore_failed", "not_installed"].any({ state => c.is_in(state) })
+    let is_over = ["healthy", "given_up", "restored", "restore_failed", "not_installed"].any({ state => c.is_in(state) })
     c.new_build == build && !is_over
 }
 /// Where the copy is that the old version gets if this one finds damage.

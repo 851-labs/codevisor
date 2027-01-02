@@ -10,29 +10,73 @@ priv fn kept_since(since_ms: i64, state: State) -> Attempt {
     }
 }
 
+priv const GIGABYTE: u64 = 1_000_000_000
+priv const LATER: i64 = 1_000 + 7 * DAY
+
 test "the way back stays open for seven days" {
     let attempt = kept_since(1_000, .Healthy)
-    assert !attempt.should_forget(1_000 + 7 * DAY - 1, PLENTY)
-    assert attempt.should_forget(1_000 + 7 * DAY, PLENTY)
+    assert attempt.stay(LATER - 1, PLENTY) == Stay.Stays && attempt.stay(LATER, PLENTY) == Stay.GoesWithRecord
 }
 
-test "an almost full disk ends it earlier" {
+test "an almost full disk ends it earlier, but on the first day only one that is about to run full" {
     let attempt = kept_since(0, .Healthy)
-    assert !attempt.should_forget(DAY, .Some(20_000_000_000))
-    assert attempt.should_forget(DAY, .Some(19_999_999_999))
+    let cases: Vec<(i64, u64, Stay)> = [
+        (DAY - 1, GIGABYTE, .Stays), (DAY - 1, GIGABYTE - 1, .GoesForRoom), (DAY, 5 * GIGABYTE, .Stays), (DAY, 5 * GIGABYTE - 1, .GoesForRoom)
+    ]
+    for (now, free, expected) in cases { assert attempt.stay(now, .Some(free)) == expected }
 }
 
 test "a disk that doesn't answer isn't taken for a full one" {
-    assert !kept_since(0, .Healthy).should_forget(DAY, .None)
+    assert kept_since(0, .Healthy).stay(DAY, .None) == Stay.Stays
 }
 
 test "nothing goes while the new version hasn't shown that it works" {
     let undecided: Vec<State> = [.Prepared, State.KeepingData { placed_by: .Guard }, .Swapping, State.Starting { starts: 1 }, State.Restoring { why: .Crashed }]
-    for state in undecided { assert !kept_since(0, state).should_forget(30 * DAY, .Some(0)) }
+    for state in undecided { assert kept_since(0, state).stay(30 * DAY, .Some(0)) == Stay.Stays }
 }
 
-test "once the old version is back the copies can go" {
-    assert kept_since(0, State.Restored { why: .Crashed }).should_forget(1, PLENTY)
+test "once the old version is back the copies can go, and the record keeps the version that failed" {
+    assert kept_since(0, State.Restored { why: .Crashed }).stay(1, PLENTY) == Stay.Goes
+}
+
+/// A disk on which the old version takes up a gigabyte.
+priv layer FullDisk(kept: str): Machine needs { Machine, std.sys.Fs } {
+    fn build_in(path: str) -> Option<u64> { Machine.build_in(path) }
+    fn is_genuine(path: str) -> bool { Machine.is_genuine(path) }
+    fn introduce(path: str) { Machine.introduce(path) }
+    fn exchange(path: str, other: str) fails { Refusal } { Machine.exchange(path, other)? }
+    fn move_folder(from: str, to: str) fails { Refusal } { Machine.move_folder(from, to)? }
+    fn rights_for(folder: str) -> Rights { Machine.rights_for(folder) }
+    fn has_root_mode(change: str) -> bool { Machine.has_root_mode(change) }
+    fn hold_root_mode(change: str) { Machine.hold_root_mode(change) }
+    fn put_in_place(change: str, version: Waiting) fails { Refusal } { Machine.put_in_place(change, version)? }
+    fn ask_for_rights(change: str, command: str, words: str) -> Permission { Machine.ask_for_rights(change, command, words) }
+    fn end_root_mode(change: str) { Machine.end_root_mode(change) }
+    fn copy(from: str, to: str) fails { Refusal } { Machine.copy(from, to)? }
+    fn remove(path: str) { Machine.remove(path) }
+    fn settle() {}
+    fn free_bytes(_path: str) -> Option<u64> { .Some(if exists(kept) { GIGABYTE / 2 } else { 3 * GIGABYTE / 2 }) }
+    fn is_running(process: u64) -> bool { Machine.is_running(process) }
+    fn runs_from(path: str) -> bool { Machine.runs_from(path) }
+    fn start(path: str, runs: Runs) fails { Refusal } { Machine.start(path, runs)? }
+    fn stop(path: str, runs: Runs) fails { Refusal } { Machine.stop(path, runs)? }
+}
+
+test "an old version that goes for room leaves word of it until its time would have been over" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-room")?
+        defer dir.close_quiet()
+        let (kept, record) = ("${dir.path()}/old", "${dir.path()}/update.json")
+        std.sys.Fs.make_dir_all(kept)?
+        let attempt = Attempt { kept: kept.clone(), ..kept_since(now_ms(), .Healthy) }
+        attempt.save(record)?
+        provide { FullDisk(kept) } { attempt.tidy(record) }
+        assert !exists(kept)
+        let left = Attempt.read(record) ?? kept_since(0, .Healthy)
+        assert left.state == State.GivenUp { freed_bytes: GIGABYTE }
+        assert left.stay(left.since_ms + DAY, .Some(0)) == Stay.Stays
+        assert left.stay(left.since_ms + 7 * DAY, PLENTY) == Stay.GoesWithRecord
+    }
 }
 
 test "a copy is whole, whether the disk can clone or not" {
