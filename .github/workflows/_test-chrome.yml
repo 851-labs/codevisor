@@ -12,9 +12,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+        timeout-minutes: 15
       - run: bun run test:chrome

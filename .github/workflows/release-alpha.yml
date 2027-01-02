@@ -25,6 +25,7 @@ jobs:
   resolve:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     outputs:
       publish_macos: ${{ steps.alpha.outputs.publish_macos }}
       publish_ios: ${{ steps.alpha.outputs.publish_ios }}
@@ -37,10 +38,13 @@ jobs:
       linux_runner: ${{ steps.alpha.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - id: alpha
+        timeout-minutes: 10
         run: node scripts/release/alpha-release.mjs next
 
   notarize:
@@ -50,22 +54,27 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           clean: true
           set-safe-directory: false
       - name: Select full Xcode
+        timeout-minutes: 10
         uses: ./.github/actions/select-xcode
       - name: Download the signed macOS app
+        timeout-minutes: 20
         run: |
           rm -rf dist/notarize
           gh run download "${{ needs.resolve.outputs.run_id }}" --name codevisor-macos --dir dist/notarize
       - name: Notarize and staple
+        timeout-minutes: 35
         env:
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: scripts/release/notarize-macos-app.sh dist/notarize
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         with:
           name: codevisor-macos-notarized
           path: |
@@ -82,6 +91,7 @@ jobs:
   publish:
     needs: [resolve, notarize]
     runs-on: ubuntu-24.04
+    timeout-minutes: 75
     concurrency:
       group: release-feeds
       cancel-in-progress: false
@@ -95,10 +105,13 @@ jobs:
       LINUX_RUNNER: ${{ needs.resolve.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - name: Collect the release artifacts
+        timeout-minutes: 20
         run: |
           for name in codevisor-macos codevisor-server-linux-x64 codevisor-server-linux-arm64 \
             codevisor-server-macos-x64 codevisor-release-provenance; do
@@ -114,15 +127,18 @@ jobs:
           fi
           rm dist/release/Codevisor-macOS-arm64.zip* dist/release/Codevisor-arm64.dmg*
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        timeout-minutes: 15
         with:
           name: codevisor-macos-notarized
           path: dist/release
       - name: Generate the changelog
+        timeout-minutes: 10
         run: |
           node scripts/release/generate-release-notes.mjs \
             --channel alpha --version "$VERSION-alpha.$BUILD" --commit "$SOURCE_SHA" \
             --output dist/RELEASE_NOTES.md --github-output dist/GITHUB_NOTES.md
       - name: Publish the Sparkle and server feeds
+        timeout-minutes: 25
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
@@ -132,6 +148,7 @@ jobs:
           scripts/release/publish-update-artifacts.sh \
             alpha "$VERSION" "$TAG" "$BUILD" dist/release dist/RELEASE_NOTES.md
       - name: Publish the Alpha prerelease
+        timeout-minutes: 25
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release delete "$TAG" --yes
@@ -142,6 +159,7 @@ jobs:
           tagged="$(git ls-remote origin "refs/tags/$TAG" | cut -f1)"
           [[ "$tagged" == "$SOURCE_SHA" ]] || { echo "$TAG points at ${tagged:-nothing}, not $SOURCE_SHA" >&2; exit 1; }
       - name: Verify the publication
+        timeout-minutes: 10
         run: |
           git fetch --tags --force origin
           node scripts/release/alpha-release.mjs verify "$TAG"
@@ -152,6 +170,7 @@ jobs:
             --output "$RUNNER_TEMP/appcast-arm64.xml"
           node scripts/release/verify-appcast.mjs "$RUNNER_TEMP/appcast-arm64.xml" "$BUILD" alpha
       - name: Mark the published commit
+        timeout-minutes: 15
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SOURCE_SHA" \
             -f context=publish/alpha -f state=success \
@@ -173,18 +192,24 @@ jobs:
       CODEVISOR_APPLE_KEY_DIRECTORY: ${{ github.workspace }}/tmp/codevisor-ios-signing-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           clean: true
           set-safe-directory: false
       - name: Select full Xcode
+        timeout-minutes: 10
         uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - name: Download the signed iOS build
+        timeout-minutes: 20
         run: gh run download "${{ needs.resolve.outputs.run_id }}" --name codevisor-ios --dir tmp/build/ios/testflight/export
       - name: Deliver to internal TestFlight
+        timeout-minutes: 60
         id: delivery
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -194,6 +219,7 @@ jobs:
           CODEVISOR_TESTFLIGHT_INTERNAL_GROUP_ID: ${{ vars.IOS_TESTFLIGHT_INTERNAL_GROUP_ID }}
         run: bun scripts/release/publish-ios-testflight.mjs "$VERSION"
       - name: Mark the Alpha as on TestFlight
+        timeout-minutes: 15
         if: steps.delivery.outputs.delivered == 'true'
         run: |
           cp tmp/build/ios/testflight/export/testflight-build.json "$RUNNER_TEMP/ios-testflight-build.json"

@@ -40,22 +40,30 @@ jobs:
       CODEVISOR_APPLE_KEY_DIRECTORY: ${{ github.workspace }}/tmp/codevisor-ios-signing-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 10
         with:
           clean: true
           set-safe-directory: false
       - name: Select full Xcode
+        timeout-minutes: 10
         uses: ./.github/actions/select-xcode
       - uses: ./.github/actions/setup-xcbeautify
+        timeout-minutes: 10
       - uses: ./.github/actions/setup-node
+        timeout-minutes: 10
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        timeout-minutes: 10
         with:
           bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
+        timeout-minutes: 10
       - name: Ensure Metal Toolchain
+        timeout-minutes: 15
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Fetch GhosttyKit
         run: apps/macos/scripts/build-ghostty.sh
       - name: Bundle the 3D file viewer
+        timeout-minutes: 15
         run: bun install --frozen-lockfile && bun run build:model-viewer
       - name: Build the tunnel xcframework
         run: node scripts/net-artifact.mjs ensure-swift
@@ -67,6 +75,7 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: bun scripts/release/build-ios-testflight.mjs "$VERSION"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 15
         if: inputs.publish
         with:
           name: codevisor-ios
