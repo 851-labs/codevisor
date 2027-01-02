@@ -12,7 +12,7 @@ priv fn opened(to: str, port: u16) -> web_door.Opened {
 priv fn words(orders: Vec<Order>) -> Vec<str> {
     [match o {
         .Ask { line, .. } => "ask ${line[14..15]}", .Open { line, session, .. } => "open ${line[14..15]} ${session.password}"
-        .Close { .. } => "close", .Reply { id, route: .Offline } => "${id.number} offline"
+        .Close { .. } => "close", .Wait { .. } => "wait", .Reply { id, route: .Offline } => "${id.number} offline"
         .Reply { id, route: .Proxy(p) } => "${id.number} ${p.endpoint} ${p.password}", .Reply { id, .. } => "${id.number} failed"
     } for o in orders]
 }
@@ -29,31 +29,50 @@ test "the first page opens the door, and the next ones go through the same" {
     assert words(d.follow({ _ => .Some(a.clone()) })) == []
 }
 
-test "the door shuts when the line ends, and opens by itself for the next one" {
+test "the door waits when the line ends, leads to the next one by itself, and shuts with the last page" {
     let d = Doors {}
     let (a, b) = (line("a"), line("b"))
     let _ = d.connect(one(), a, id(1))
     let _ = d.answered(one(), a, session())
     let _ = d.opened(opened(a, 70))
-    assert words(d.follow({ _ => .None })) == ["close"] && words(d.follow({ _ => .None })) == []
+    assert words(d.follow({ _ => .None })) == ["wait"] && words(d.follow({ _ => .None })) == [] && d.is_away(one())
+    assert words(d.keep(["one", "two"])) == []
     assert words(d.follow({ _ => .Some(b.clone()) })) == ["ask b"] && words(d.follow({ _ => .Some(b.clone()) })) == []
     // What still comes from before isn't taken for it.
     assert words(d.answered(one(), a, session())) == [] && words(d.opened(opened(a, 70))) == []
     assert words(d.answered(one(), b, session())) == ["open b p"] && words(d.opened(opened(b, 71))) == []
     assert words(d.connect(one(), b, id(2))) == ["2 http://127.0.0.1:71 secret 71"]
+    assert !d.is_away(one()) && words(d.keep(["one"])) == []
     // A machine on the same network needs no door.
-    assert words(d.follow({ _ => .Some("http://10.0.0.2:4310") })) == ["close"]
+    assert words(d.follow({ _ => .Some("http://10.0.0.2:4310") })) == ["wait"]
+    assert words(d.keep([])) == ["close"] && words(d.keep([])) == [] && !d.is_away(one())
+    assert words(d.follow({ _ => .Some(a.clone()) })) == []
+}
+
+test "a page that is about to open keeps the door, and a silence of the machine counts only for its own line" {
+    let d = Doors {}
+    let (a, b) = (line("a"), line("b"))
+    let _ = d.connect(one(), a, id(1))
+    assert words(d.keep([])) == []
+    let _ = d.answered(one(), a, session())
+    assert words(d.keep([])) == [] && d.opened(opened(a, 70)).len() == 1
+    d.noticed("one", b, .Silent)
+    assert !d.is_away(one())
+    d.noticed("one", a, .Silent)
+    assert d.is_away(one()) && d.returns(one()) == 0
+    d.noticed("one", a, .There)
+    assert !d.is_away(one()) && d.returns(one()) == 1
 }
 
 test "pages hear when the machine can't be reached or refuses, and it isn't asked again and again" {
     let d = Doors {}
     let a = line("a")
     let _ = d.connect(one(), a, id(1))
-    assert words(d.follow({ _ => .None })) == ["close", "1 offline"]
+    assert words(d.follow({ _ => .None })) == ["wait", "1 offline"]
     assert words(d.follow({ _ => .Some(a.clone()) })) == ["ask a"] && words(d.connect(one(), a, id(2))) == []
-    assert words(d.answered(one(), a, .Err(.Failed))) == ["close", "2 failed"]
+    assert words(d.answered(one(), a, .Err(.Failed))) == ["wait", "2 failed"]
     assert words(d.follow({ _ => .Some(a.clone()) })) == []
     let _ = d.connect(one(), a, id(3))
     let _ = d.answered(one(), a, session())
-    assert words(d.opened(web_door.Opened { machine: "one", line: a.clone(), entrance: .None })) == ["close", "3 failed"]
+    assert words(d.opened(web_door.Opened { machine: "one", line: a.clone(), entrance: .None })) == ["wait", "3 failed"]
 }

@@ -135,6 +135,7 @@ pub struct Window {
     priv icons: Vec<(Page, ui.ImageId)> = []
     priv windows: Vec<(ui.Id, u64)> = []
     priv parents: Vec<(Page, u64)> = []
+    priv homes: Vec<(Page, str)> = []
     priv pictures: Vec<(Page, ui.ImageId, u64)> = []
     priv previous: Vec<Page> = []
     priv host: u64 = 0
@@ -165,8 +166,11 @@ pub fn Window.open(mut w: Window, address: str, home: Home = .Trial) -> Option<P
     let page = Page { slot: w.serial }
     if !Pages.open(w.host, page, address, home) { return .None }
     w.parents.push((page, w.host))
+    if home is .Machine(proxy) { w.homes.push((page, proxy.clone())) }
     .Some(page)
 }
+/// The proxies that open pages use (`Home.Machine`), also in the popups of such pages.
+pub fn Window.proxies(w: Window) -> view Vec<(Page, str)> from { w } { w.homes }
 pub fn Window.keep(mut w: Window, page: Page) { w.current.push(page) }
 pub fn Window.picture(mut w: Window, page: Page) -> Option<Picture> needs { Pages } {
     let index = w.pictures.find_index({ p => p.0 == page })
@@ -207,6 +211,7 @@ pub fn Window.finish(mut w: Window) needs { Pages } {
     w.pictures.retain { pair => w.current.contains(pair.0) }
     for page in w.previous { if !w.current.contains(page) { Pages.close(w.parent(page), page) } }
     w.parents.retain { pair => w.current.contains(pair.0) }
+    w.homes.retain { pair => w.current.contains(pair.0) }
     w.offers.retain { pair => w.current.contains(pair.0) }
 }
 pub fn Window.stop(mut w: Window) needs { Pages } {

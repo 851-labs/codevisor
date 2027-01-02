@@ -443,6 +443,7 @@ test "a hint of the page shows under the pointer, and goes with the page" {
 priv layer Ways(now: view std.sync.Mutex<Option<u64>>): client.web.Routes {
     fn connect(_machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(1) }
     fn way(_machine: client.workspaces.MachineId) -> Option<u64> { now.with { w => w.clone() } }
+    fn keep(_machines: Vec<str>) {}
     fn diagnose(_machine: client.workspaces.MachineId, _authority: str) -> core.RequestId { core.RequestId.new(1) }
     fn restore(_machine: client.workspaces.MachineId, _pane: str) -> core.RequestId { core.RequestId.new(1) }
     fn publish(_machine: client.workspaces.MachineId, _pane: str, _navigation: client.web.Navigation) {}
