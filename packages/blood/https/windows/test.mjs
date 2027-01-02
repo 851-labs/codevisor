@@ -69,7 +69,10 @@ const proxy = createServer((_, response) => {
 })
 proxy.on("connect", (request, socket, head) => {
   through.push(request.url)
-  if (wantsPassword) return socket.end("HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n")
+  if (wantsPassword) {
+    socket.end("HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n")
+    return
+  }
   const [host, port] = request.url.split(":")
   const other = connect(Number(port), host, () => {
     socket.write("HTTP/1.1 200 OK\r\n\r\n")
