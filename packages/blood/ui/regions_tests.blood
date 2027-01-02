@@ -227,6 +227,13 @@ test "a region that loads gets the keyboard when it is ready" {
     assert t.at() == "text"
 }
 
+test "a window that gives a region the keyboard before its first picture does so with it" {
+    let t = Opened { app: Two {}, w: ui.Scene.new<Msg>(400.0, 200.0), shell: ui.FakeShell {} }
+    ui.dispatch(mut t.w, mut t.app, .GoIn(PAGE))
+    t.settle()
+    assert t.at() == "text"
+}
+
 test "a region that loads doesn't take the keyboard from where the person went" {
     let t = open()
     t.send(.Fill(.Loading))
