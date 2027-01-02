@@ -5,6 +5,8 @@ pub shareable extern service Engine {
     fn close(db: u64) -> i32 = "codevisor_sqlite_close"
     fn back_up(db: u64, path: [u8]) -> i32 = "codevisor_sqlite_back_up"
     fn tell_held(ms: u64) = "codevisor_sqlite_tell_held"
+    /// Grows while statements run, in every connection of this process.
+    fn ticks() -> u64 = "codevisor_sqlite_ticks"
     fn code(db: u64) -> i32 = "codevisor_sqlite_code"
     fn error_offset(db: u64) -> i32 = "codevisor_sqlite_error_offset"
     fn message(db: u64, mut out: [u8]) -> u64 = "codevisor_sqlite_message"

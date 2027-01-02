@@ -75,7 +75,7 @@ jobs:
       - name: Serve, stop and restart
         env:
           BLOOD_TEST_TIMEOUT: "30000"
-        run: node apps/server-conformance/run.mjs app serve.test.ts
+        run: node apps/server-conformance/run.mjs app serve.test.ts serve-ending.test.ts
       - name: Refuse states without a name
         if: ${{ !cancelled() && matrix.runner == 'ubuntu-24.04' }}
         run: ./b style --server

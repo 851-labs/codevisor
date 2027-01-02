@@ -6,6 +6,8 @@ pub shareable extern service Machine {
     fn memory() -> u64 = "codevisor_machine_memory"
     fn available() -> u64 = "codevisor_machine_available"
     fn uptime() -> u64 = "codevisor_machine_uptime"
+    /// What this process has read from the disk and written to it.
+    fn own_disk_bytes() -> u64 = "codevisor_machine_own_disk_bytes"
     fn cores() -> u64 = "codevisor_machine_cores"
     /// Whether any program listens on this port, at whatever address. Only Windows says it.
     fn has_listener(port: u32) -> i32 = "codevisor_machine_has_listener"

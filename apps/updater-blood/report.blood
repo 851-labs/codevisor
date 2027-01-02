@@ -6,7 +6,8 @@ pub enum Progress {
     /// It hasn't opened the data yet, because the guard still copies it.
     @std.Json(rename_all: "snake_case") Waiting
     Starting
-    /// It reads all of its data once to see whether it is whole. That takes a while when there is a lot.
+    /// It works on its data: it reads all of it once to see whether it is whole, or brings it up to date. That takes a
+    /// while when there is a lot.
     Checking
     Healthy
     Failed

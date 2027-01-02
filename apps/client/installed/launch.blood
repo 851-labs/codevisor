@@ -7,7 +7,8 @@ namespace client.installed
     /// The guard still copies the data, and nobody may open it.
     Waiting
     Starting
-    /// The server reads all data once. The guard has more patience with that.
+    /// The server works on its data: it reads all of it once, or brings it up to date. The guard has more patience with
+    /// that, as long as it moves.
     Checking
     Healthy, Failed, DamagedData
     /// The person closed the app before it was ready. The next start goes on from here.
@@ -60,7 +61,7 @@ priv const REPORT: str = "first-launch.json"
 priv const GUARD: str = "codevisor-update"
 fn guard_file() -> str { if std.os.target() == .Windows { "$GUARD.exe" } else { GUARD } }
 priv const CRASH: str = "crash.txt"
-/// Shorter than the guard's patience.
+/// How long a guard has to take its lock. Shorter than its own patience.
 priv const LONGEST_COPY_MS: u64 = 30_000
 const LOOK_EVERY_MS: u64 = 50
 
@@ -163,12 +164,23 @@ fn Change.outcome(c: Change) -> client.updates.Outcome {
 }
 fn Change.is_copying(c: Change) -> bool { c.is_in("prepared") || c.is_in("keeping_data") }
 
-/// Without a guard it would never end, so then this start goes on.
+/// A disk that can't clone takes as long as it takes. Without a guard it would never end, so then this start goes on.
 priv fn await_last_copy(app: App) needs { std.sys.Clock, std.sys.Fs } {
-    for _ in 0..LONGEST_COPY_MS / LOOK_EVERY_MS {
+    let waited_ms: u64 = 0
+    while waited_ms < LONGEST_COPY_MS || is_guarded(app) {
         if !Change.read(app).is_copying() { return }
         std.time.sleep(std.time.millis(LOOK_EVERY_MS.to_i64()))
+        waited_ms += LOOK_EVERY_MS
     }
+}
+/// A guard holds this lock for as long as it works.
+priv fn is_guarded(app: App) -> bool needs { std.sys.Fs } {
+    let free = try {
+        let lock = std.sys.Fs.open("${app.update(RECORD)}.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    }
+    free is .Err(_)
 }
 
 /// After a power cut nobody else starts the guard again. One that is still at work stays the only one.

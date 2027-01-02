@@ -1,0 +1,50 @@
+/// Opening the data takes minutes when there is a lot of it on a slow disk. So a thread of its own does that, and this
+/// one says meanwhile how the work moves, and ends the server as soon as somebody asks for it: a person who logs out,
+/// systemd, or the guard of an update. Nothing gets lost: SQLite undoes a change that wasn't finished, and every other
+/// step goes on after a power cut too.
+namespace server.boot
+
+priv linear struct Opening { given: Given, startup: Startup, status: str }
+
+priv const WAIT_NS: u64 = 5_000_000
+/// Often enough for the guard, and seldom enough for a slow disk.
+priv const WAITS_PER_LOOK: u64 = 100
+
+fn open_data(given: Given, claim: Claim, signals: std.sys.SignalWatcher, startup: Startup, status: str) -> Opened needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
+    let opening = Opening { given: given.clone(), startup: startup.share(), status: status.clone() }
+    match move std.sys.Thread.spawn<Opening, Result<Opened, server.thrown.Thrown>>(move opening, std.sys.Thread.Options {}, { move opening => opening_done(move opening) }) {
+        .Ok(thread) => {
+            await_opening(thread, claim, signals, startup)
+            (move std.sys.Thread.join(move thread))?
+        },
+        // Then nobody hears anything until the data is open.
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            (move opening_done(move arg))?
+        },
+    }
+}
+
+priv fn opening_done(move opening: Opening) -> Result<Opened, server.thrown.Thrown> needs { server.app.AppHost } {
+    let Opening { given, startup, status } = move opening
+    let outcome = move try open_all(given, startup, status)
+    Startup.release(move startup)
+    move outcome
+}
+
+priv fn await_opening(
+    thread: std.sys.Thread<Result<Opened, server.thrown.Thrown>>, claim: Claim, signals: std.sys.SignalWatcher, startup: Startup
+) needs { server.app.AppHost, std.sys.Signals } {
+    let waits: u64 = 0
+    while !thread.is_finished() {
+        let heard = std.sys.Signals.wait(signals, .Some(WAIT_NS)) ?? .None
+        if heard is .Some(signal) {
+            std.sys.Stdio.eprintln("The server was asked to end while it opened its data")
+            startup.stopped()
+            claim.give_up()
+            std.sys.Process.exit(exit_code(.Some(signal)))
+        }
+        waits += 1
+        if waits % WAITS_PER_LOOK == 0 { startup.look() }
+    }
+}

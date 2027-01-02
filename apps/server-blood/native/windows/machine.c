@@ -18,6 +18,11 @@ int32_t codevisor_machine_ticks(uint64_t *out, size_t count) {
   return 0;
 }
 
+uint64_t codevisor_machine_own_disk_bytes(void) {
+  IO_COUNTERS spent;
+  return GetProcessIoCounters(GetCurrentProcess(), &spent) ? spent.ReadTransferCount + spent.WriteTransferCount : 0;
+}
+
 uint64_t codevisor_machine_memory(void) {
   MEMORYSTATUSEX state = { sizeof(state) };
   return GlobalMemoryStatusEx(&state) ? state.ullTotalPhys : 0;
