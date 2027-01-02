@@ -8,7 +8,8 @@ pub struct Places { pub managed: str, pub temporary: str }
 
 priv struct Found { path: str, count: u64, at: Option<str>, at_ms: i64, folder: Option<server.values.Value> }
 
-priv struct Worktree { is_linked: bool, root: Option<str> = .None }
+/// What `.git` says of a folder. The checkout that a worktree belongs to can be gone.
+priv enum Worktree { NotOne, Of { root: str }, Lost }
 
 pub const MOST_PROJECTS: u64 = 50
 
@@ -36,9 +37,11 @@ priv fn place_of(cwd: str, places: Places, rules: Rules) -> Option<Found> needs 
     let .Some(path) = chat_folder(cwd) else { return .None }
     if rules.access(path) is .Open {} else { return unread_place(path, places, rules) }
     let linked = linked_worktree(path, rules)
-    let is_lost = linked.root is .None && (linked.is_linked || is_inside(path, places.managed))
-    if is_lost { return .None }
-    let root = linked.root ?? path
+    let root = match linked {
+        .Of { root } => root.clone(),
+        .Lost => return .None,
+        .NotOne => if is_inside(path, places.managed) { return .None } else { path },
+    }
     if rules.access(root) is .Open {} else { return unread_place(root, places, rules) }
     if std.path.is_root_in(std.path.host_flavor(), root) || is_inside(root, places.managed) || is_excluded(root, places.temporary) || !server.files.is_folder(root) { return .None }
     .Some(place_at(root, .None))
@@ -78,8 +81,8 @@ priv fn sort_by_activity(mut found: Vec<Found>) {
 
 priv fn linked_worktree(checkout: str, rules: Rules) -> Worktree needs { std.sys.Fs } {
     let marker = "$checkout/.git"
-    if !server.files.exists(marker) || server.files.is_folder(marker) { return Worktree { is_linked: false } }
-    Worktree { is_linked: true, root: worktree_root(checkout, marker, rules) }
+    if !server.files.exists(marker) || server.files.is_folder(marker) { return .NotOne }
+    if worktree_root(checkout, marker, rules) is .Some(root) { .Of { root: root.clone() } } else { .Lost }
 }
 
 priv fn worktree_root(checkout: str, marker: str, rules: Rules) -> Option<str> needs { std.sys.Fs } {

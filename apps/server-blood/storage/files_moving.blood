@@ -23,7 +23,7 @@ fn switch_files(app: server.app.App, record: Record, trust_before: f64) needs { 
     let root = app.settings.worktrees.clone()
     let destination = record.destination
     let place = place_of(root)
-    if place.is_linked { point_git_links_at(place.folder, root)? }
+    if place.is_linked() { point_git_links_at(place.folder, root)? }
     copy_files(app, destination, trust_before, { bytes => }, { => false })?
     if std.os.target() != .Windows { let _ = server.processes.Launch { program: "sync", args: [] }.output()? }
     still_plugged(app, record)?

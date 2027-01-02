@@ -4,6 +4,7 @@ pub linear struct Saver { priv is_over: std.sync.Shared<std.sync.Atomic<bool>>, 
 
 priv linear struct Watch { is_over: std.sync.Shared<std.sync.Atomic<bool>>, places: Places }
 
+// Independent: the last version that was saved stays known while saving a newer one fails.
 struct Diary { saved_version: Option<i64> = .None, is_failing: bool = false }
 
 const CHECK_EVERY_NS: u64 = 15000000000

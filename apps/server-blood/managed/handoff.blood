@@ -69,7 +69,7 @@ fn resumed_turn(app: server.app.App, chat: str) -> bool needs { server.app.AppHo
     let .Some(before) = app.managed.records.binding(chat) else { return false }
     if !before.is_on("resumeForUpdate") || before.filled("agentSessionId") is .None { return false }
     app.managed.live.resume(chat)
-    if (try loaded_agent(app, chat, .None, Loading { resumes: true })) is .Err(problem) {
+    if (try loaded_agent(app, chat, .None, .Resumes)) is .Err(problem) {
         log("Chat $chat couldn't continue its turn: ${problem.message}")
         app.managed.live.load_failed(chat)
         return false

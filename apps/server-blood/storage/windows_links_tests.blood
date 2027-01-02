@@ -36,7 +36,7 @@ test "Windows switches storage between two junctions and back home" {
             assert place_of(root).folder == destination
             assert server.files.text_of(server.files.join(root, "file"))? == destination
         }
-        assert !place_of(root).is_linked
+        assert !place_of(root).is_linked()
         assert is_free_for_storage(disk, root)
         assert is_free_for_storage(other, root)
     }

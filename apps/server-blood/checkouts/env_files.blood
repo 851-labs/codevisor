@@ -4,6 +4,7 @@ pub struct EnvFile { pub path: str, pub size: u64 }
 
 pub struct EnvFileContent { pub path: str, pub contents: str }
 
+// Independent: where a checkout lies says nothing about whether it has a commit.
 pub struct SetupSource { pub path_in_home: Option<str>, pub env_files: Vec<EnvFile>, pub needs_first_commit: bool }
 
 priv const MOST_ENV_BYTES: u64 = 1048576

@@ -1,6 +1,7 @@
 namespace server.managed
 
-pub struct Loading { pub resumes: bool = false, pub clears_goal: bool = false }
+/// Why an agent is loaded: for a prompt, for a turn that was interrupted, or for a chat that begins anew and has no goal.
+@derive(Copy, Eq) pub enum Loading { Opens, Resumes, Renews }
 
 priv const OTHER_RUNNER: str = "This chat moved to a different runner"
 priv const FIRST_RESUME_MS: i64 = 1000
@@ -35,16 +36,16 @@ priv fn binding_matching(start: server.values.Value, known: Option<server.values
     current.clone().with_all(fresh)
 }
 
-pub fn loaded_agent(app: server.app.App, chat: str, selected: Option<server.values.Value> = .None, loading: Loading = Loading {}) -> str needs { server.app.AppHost } fails { Trouble } {
+pub fn loaded_agent(app: server.app.App, chat: str, selected: Option<server.values.Value> = .None, loading: Loading = .Opens) -> str needs { server.app.AppHost } fails { Trouble } {
     let current = selected ?? app.managed.records.binding(chat) ?? fail broken("This runner hasn't started chat $chat")
     if current.filled("agentSessionId") is .Some(agent) && server.sessions.is_loaded(app, .Some(agent.clone())) { return agent }
-    let binding = if selected is .Some(chosen) { chosen.clone() } else { assignment_for(app, chat, loading.resumes)? }
+    let binding = if selected is .Some(chosen) { chosen.clone() } else { assignment_for(app, chat, loading == .Resumes)? }
     if current.filled("assignmentId") is .Some(assignment) && !binding.is_text("assignmentId", assignment) { fail trouble(409, OTHER_RUNNER) }
-    let agent = connected_agent(app, chat, binding, loading.resumes)?
-    let is_replaced = loading.resumes && (app.managed.records.binding(chat) ?? server.values.object()).said("promptId") != binding.said("promptId")
+    let agent = connected_agent(app, chat, binding, loading == .Resumes)?
+    let is_replaced = loading == .Resumes && (app.managed.records.binding(chat) ?? server.values.object()).said("promptId") != binding.said("promptId")
     if is_replaced { return agent }
     app.managed.records.keep(chat, binding.clone().with_text("agentSessionId", agent))
-    if (try restore_settings(app, binding, agent, loading.clears_goal)) is .Err(problem) {
+    if (try restore_settings(app, binding, agent, loading == .Renews)) is .Err(problem) {
         let _: Option<server.values.Value> = try ask_agent(app, "closeAgentSession", agent, server.values.object())
         fail problem
     }
@@ -52,11 +53,11 @@ pub fn loaded_agent(app: server.app.App, chat: str, selected: Option<server.valu
 }
 
 pub fn opened_or_replaced(app: server.app.App, chat: str, binding: server.values.Value, clears_goal: bool = false) -> str needs { server.app.AppHost } fails { Trouble } {
-    match try loaded_agent(app, chat, .Some(binding.clone()), Loading { clears_goal }) {
+    match try loaded_agent(app, chat, .Some(binding.clone()), if clears_goal { .Renews } else { .Opens }) {
         .Ok(agent) => agent.clone(),
         .Err(problem) => {
             if !problem.lost_conversation() { fail problem }
-            loaded_agent(app, chat, .Some(replacement_of(binding)), Loading { clears_goal })?
+            loaded_agent(app, chat, .Some(replacement_of(binding)), if clears_goal { .Renews } else { .Opens })?
         },
     }
 }

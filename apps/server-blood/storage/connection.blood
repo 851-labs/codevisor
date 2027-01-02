@@ -1,10 +1,10 @@
 namespace server.storage
 
-pub fn is_connected(app: server.app.App) -> bool needs { std.sys.Fs } { place_of(app.settings.worktrees).is_connected }
+pub fn is_connected(app: server.app.App) -> bool needs { std.sys.Fs } { place_of(app.settings.worktrees).is_connected() }
 
 pub fn require_connected(app: server.app.App) needs { std.sys.Fs } fails { server.http.Refused } {
     let place = place_of(app.settings.worktrees)
-    if place.is_connected { return }
+    if place.is_connected() { return }
     fail server.http.refused(409, "Connect “${disk_holding(place, []).name}” first. Your workspaces are stored on it.")
 }
 

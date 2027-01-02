@@ -1,17 +1,24 @@
 namespace server.storage
 
-pub struct Place { pub folder: str, pub is_linked: bool, pub is_connected: bool }
+/// Where the files are. The home disk is always there, and one that they were moved to can be unplugged.
+pub struct Place { pub folder: str, pub disk: DiskStanding }
+
+@derive(Copy, Eq, Show) pub enum DiskStanding { Home, Connected, Unplugged }
+
+pub fn Place.is_linked(place: Place) -> bool { place.disk != .Home }
+
+pub fn Place.is_connected(place: Place) -> bool { place.disk != .Unplugged }
 
 pub fn place_of(root: str) -> Place needs { std.sys.Fs } {
-    let target = target_of(root) ?? return Place { folder: root.clone(), is_linked: false, is_connected: true }
-    Place { is_connected: server.files.exists(target), folder: target, is_linked: true }
+    let target = target_of(root) ?? return Place { folder: root.clone(), disk: .Home }
+    Place { disk: if server.files.exists(target) { .Connected } else { .Unplugged }, folder: target }
 }
 
 pub fn incoming_folder(destination: str) -> str { "$destination.moving" }
 
 pub fn previous_folder(root: str) -> str needs { std.sys.Fs } {
     let place = place_of(root)
-    if place.is_linked { place.folder } else { outgoing_folder(root) }
+    if place.is_linked() { place.folder } else { outgoing_folder(root) }
 }
 
 pub fn switch_to(root: str, destination: str) needs { server.files.Access, std.sys.Fs } fails { server.thrown.Thrown } {
@@ -23,7 +30,7 @@ pub fn switch_to(root: str, destination: str) needs { server.files.Access, std.s
 
     if target_of(destination) == .Some(root.clone()) { server.files.remove(destination)? }
     server.files.rename(incoming_folder(destination), destination)?
-    if place_of(root).is_linked {
+    if place_of(root).is_linked() {
         replace_with_link(root, destination)?
         return
     }
