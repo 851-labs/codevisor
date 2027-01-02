@@ -1,7 +1,9 @@
 import { once } from "node:events"
 import { ClientRequest, createServer, request, type Server } from "node:http"
 
-import { afterEach, expect, it } from "vitest"
+import { codevisorLoopbackParams, type IncomingChannel } from "@codevisor/cloud-client"
+import { byteStreamChannelHandler } from "@codevisor/cloud-client/node-proxy"
+import { afterEach, expect, it, vi } from "vitest"
 import { WebSocket, WebSocketServer } from "ws"
 
 import { listeningPort, tcpSocket } from "../test-support-net.js"
@@ -40,6 +42,7 @@ async function fixture(maximumConnections?: number) {
     else res.writeHead(200).end("control API")
   })
   server.on("upgrade", (req, socket, head) => proxy.handleUpgrade(req, tcpSocket(socket), head))
+  server.on("connect", (req, socket, head) => proxy.handleConnect(req, tcpSocket(socket), head))
   const port = await listen(server)
   cleanups.push(() => proxy.close())
   const auth = `Basic ${Buffer.from(`${proxy.session.username}:${proxy.session.password}`).toString("base64")}`
@@ -139,6 +142,47 @@ it("keeps absolute URLs out of the control API and rejects forbidden targets", a
   expect((await send("http://user:password@example.com/")).status).toBe(400)
   expect((await send("https://example.com/")).status).toBe(400)
   expect((await send("http://localhost:0/")).status).toBe(400)
+})
+
+it("keeps the control API out of reach through the relay's byte stream too", async () => {
+  const { port, auth } = await fixture()
+  const answerTo = async (line: string): Promise<string> => {
+    let heard = ""
+    const channel: IncomingChannel = {
+      channelId: "channel",
+      peerId: "app",
+      peer: { deviceId: "app", publicKey: "key" },
+      channelType: "byte-stream",
+      params: codevisorLoopbackParams(),
+      flowControlRequested: true,
+      onData: null,
+      onBytes: null,
+      onCredit: null,
+      onOutboundDrain: null,
+      onClosed: null,
+      send: () => undefined,
+      sendBytes: (bytes) => {
+        heard += Buffer.from(bytes).toString()
+        return bytes.byteLength + 16
+      },
+      queuedOutboundBytes: () => 0,
+      deferInboundCredit: () => undefined,
+      grantCredit: () => undefined,
+      close: () => undefined
+    }
+    byteStreamChannelHandler(`http://127.0.0.1:${port}`, () => undefined)(channel)
+    channel.onCredit?.(1024 * 1024)
+    const asked = Buffer.from(`${line} HTTP/1.1\r\nhost: a\r\nproxy-authorization: ${auth}\r\n\r\n`)
+    channel.onBytes?.(asked, asked.byteLength + 16)
+    await vi.waitFor(() => expect(heard).toContain("\r\n\r\n"))
+    channel.onClosed?.("done")
+    return heard.split(" ")[1] ?? ""
+  }
+
+  for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+    expect(await answerTo(`CONNECT ${host}:${port}`)).toBe("403")
+    expect(await answerTo(`GET http://${host}:${port}/v1/health`)).toBe("403")
+  }
 })
 
 it("rejects new HTTP requests at capacity and after shutdown", async () => {

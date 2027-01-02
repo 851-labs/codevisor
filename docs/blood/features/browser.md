@@ -134,6 +134,16 @@ The window owns `webview.Pages`. Open a browser profile or a plugin instance wit
 
 Give each plugin installation and account its own isolated request context and storage. Resolve approved origins from the server grant. Enforce them in the host on initial navigation, redirects, frames, subresources, workers and popups. Deny by default on a missing or revoked grant. No ambient browser cookies, native bridge, downloads or automation rights. Sign-in has a separate short-lived context with a scoped callback. Keep provider flows that require a system browser external.
 
+### Pages of a machine behind the relay
+
+Chromium reaches a machine through the proxy of its server, which also decides what may be reached. To a machine on this computer or on the same network that is an address. Over the relay and the direct path the client has a line of its own, which Chromium can't use. `web_door` stands before such a line: a proxy on the loopback that asks for a password.
+
+Everybody on the computer can reach a port of the loopback, also a page in any browser. So the door says no to everything without the password, always the same 407, and ends the connection. What a page sends behind its own request is never read, even if it has the words of a proxy in it. With the password only a tunnel and a page by its whole address pass, and never a request for the machine's own server. The door puts the password of the machine's proxy in place of its own, and that proxy takes it out before a site hears anything. Both passwords stay in memory and in the pipe to the browser program.
+
+A site can answer 407 itself. Chromium would take that for its own proxy and forget the password, so the door makes a 502 of it, and of every answer whose first line could be read in two ways. To know where an answer begins it takes one request at a time on a connection, as Chromium does anyway.
+
+Each machine has a door of its own with a port that the system picks and a new password each time. `client.web_host` has one state for it: unused, ended, refused, asking, opening or open. It opens with the first page, shuts when the line ends, and opens again by itself when there is another. When only the way changes, as from the relay to a direct path, the port and the password stay. Bytes wait in the network while the other side is slow, so the client holds at most a few pieces of a download.
+
 ### Mac packaging and profile migration
 
 Use [client.sh](../../../packages/blood/scripts/browser/client.sh) and [embed.sh](../../../packages/blood/scripts/browser/embed.sh) as the development bundle reference. The release bundle needs the signed `WebPage.dylib` alongside the pinned Chromium framework and helper apps in its private Frameworks directory. The client loads the adapter before AppKit startup and starts Chromium only on the first page.

@@ -1,0 +1,192 @@
+/// A door for each machine whose web pages Chromium shows over a line of our own. Chromium only knows proxies that
+/// speak HTTP, and everybody on this computer could use one. So each door listens on the loopback only, at a port that
+/// the system picks, and wants a password that is new each time it opens. It passes on what a proxy is asked for, and
+/// shows the machine the password of its own proxy, which then decides what may be reached (`request.blood`).
+///
+/// A door is there or it isn't: `Open` makes it, and `Close` or the end of the worker takes it away with everything
+/// that went through it. Nothing about it is ever logged.
+namespace web_door
+
+/// The password is never shown or logged by accident.
+pub struct Key { pub username: str, pub password: std.Redacted<str> }
+pub enum Job {
+    /// Opens the door of `machine` to what `line` leads to (`http_client.Ticket.url`). `theirs` is for the proxy there.
+    /// One that is open already keeps its port and password, and only leads to the new line from now on.
+    Open { machine: str, line: str, theirs: Key }
+    Close { machine: str }
+}
+pub struct Entrance { pub port: u16, pub key: Key }
+pub struct Opened { pub machine: str, pub line: str, pub entrance: Option<Entrance> }
+
+pub bundle Host = { std.sys.Net, std.sys.Poll, std.sys.Random }
+
+priv const USERNAME: str = "codevisor-browser"
+/// Chromium has far fewer to one proxy. Whoever knocks beyond that has to wait.
+priv const MOST_PASSAGES: u64 = 128
+/// Of those that haven't shown the password. A page that only knocks costs the ones their place that would go first
+/// anyway: who was refused, and then the oldest. Nobody has to wait for it.
+const MOST_GUESTS: u64 = 32
+
+linear struct Door {
+    machine: str
+    port: u16
+    password: std.Redacted<str>
+    /// What Chromium has to show, and what the machine wants to see.
+    own: str
+    theirs: str
+    /// Where the line begins on this computer.
+    far_port: u16
+    ticket: http_client.Ticket
+    socket: std.os.Fd
+    guests: Vec<Guest>
+    passages: Vec<Passage>
+}
+
+fn Door.open(machine: str, line: str, theirs: Key) -> Option<Door> needs { Host } {
+    let (far_port, ticket) = http_client.Ticket.of(line)?
+    // Whoever asked for the door hears that there is none, and why doesn't matter to a page.
+    let password = std.enc.hex_str(std.sys.Random.bytes(32) ?? return .None)
+    // The same: without a socket there is no door.
+    let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) ?? return .None
+    // No door has port 0, so the next line takes the socket back.
+    let port = std.sys.Net.local_port(socket) ?? 0
+    if port == 0 || (try std.sys.Net.set_nonblocking(socket, true)) is .Err(_) {
+        std.sys.Net.close_quiet(move socket)
+        return .None
+    }
+    .Some(Door {
+        machine: machine.clone(), port, own: basic(USERNAME, password)
+        password: std.Redacted.new(move password), theirs: basic(theirs.username, theirs.password.expose())
+        far_port, ticket, socket: move socket, guests: Vec.new_linear<Guest>(), passages: Vec.new_linear<Passage>()
+    })
+}
+fn Door.close(move d: Door) needs { std.sys.Net } {
+    let Door { socket, guests, passages, .. } = move d
+    std.sys.Net.close_quiet(move socket)
+    std.Vec.drain_with(move guests, { move g => g.close() })
+    std.Vec.drain_with(move passages, { move p => p.close() })
+}
+fn Door.entrance(d: Door) -> Entrance {
+    Entrance {
+        port: d.port
+        key: Key { username: USERNAME.clone(), password: std.Redacted.new(d.password.expose().to_owned()) }
+    }
+}
+priv fn Door.has_room(d: Door) -> bool { d.passages.len() < MOST_PASSAGES }
+priv fn Door.drop_a_guest(mut d: Door) needs { std.sys.Net } {
+    let next: u64 = 0
+    for i in 1..d.guests.len() {
+        let (is_leaving, was_leaving) = (d.guests[i].stage is .Leaving, d.guests[next].stage is .Leaving)
+        let is_older = d.guests[i].until_ns < d.guests[next].until_ns
+        if is_leaving && !was_leaving || is_leaving == was_leaving && is_older { next = i }
+    }
+    let guest = d.guests.swap_remove(next) ?? return
+    guest.close()
+}
+/// Lets in who knocks, and carries on with everybody.
+fn Door.step(mut d: Door) needs { Host } {
+    while d.has_room() {
+        // Nobody else is there, or whoever it was has gone again.
+        let near = std.sys.Net.accept_nonblocking(d.socket) ?? break
+        if d.guests.len() == MOST_GUESTS { d.drop_a_guest() }
+        d.guests.push_linear(Guest.new(move near))
+    }
+    let i: u64 = 0
+    while i < d.guests.len() {
+        let first = std.bytes.Bytes.new()
+        let news = d.guests[i].step(d.own, d.theirs, mut first)
+        if news is .Stays { i += 1; continue }
+        let guest = d.guests.swap_remove(i) ?? return
+        if news is .Enters(wish) {
+            if move Passage.open(move guest, d.far_port, d.ticket, move first, wish) is .Some(p) {
+                d.passages.push_linear(move p)
+            }
+        } else { guest.close() }
+    }
+    i = 0
+    while i < d.passages.len() {
+        if d.passages[i].step(d.own, d.theirs) { i += 1; continue }
+        let over = d.passages.swap_remove(i) ?? return
+        over.close()
+    }
+}
+
+linear struct Doors { all: Vec<Door> }
+fn Doors.new() -> Doors { Doors { all: Vec.new_linear<Door>() } }
+fn Doors.close(move d: Doors) needs { std.sys.Net } {
+    let Doors { all } = move d
+    std.Vec.drain_with(move all, { move door => door.close() })
+}
+fn Doors.shut(mut d: Doors, machine: str) needs { std.sys.Net } {
+    let i = d.all.find_index({ door => door.machine == machine }) ?? return
+    let door = d.all.swap_remove(i) ?? return
+    door.close()
+}
+fn Doors.open(mut d: Doors, machine: str, line: str, theirs: Key) -> Option<Entrance> needs { Host } {
+    if d.all.find_index({ door => door.machine == machine }) is .Some(i) {
+        let (far_port, ticket) = http_client.Ticket.of(line)?
+        d.all[i].far_port = far_port
+        d.all[i].ticket = ticket
+        d.all[i].theirs = basic(theirs.username, theirs.password.expose())
+        return .Some(d.all[i].entrance())
+    }
+    let door = Door.open(machine, line, theirs)?
+    let entrance = door.entrance()
+    d.all.push_linear(move door)
+    .Some(move entrance)
+}
+
+priv enum Turn { Job(Job), Stir, End }
+/// Waits until there is something to do for somebody. Whoever it was for finds out by trying.
+priv fn Doors.wait(d: Doors, jobs: std.sync.Receiver<Job>) -> Turn needs { std.sys.Poll } {
+    if move jobs.try_recv() is .Ok(job) { return .Job(move job) }
+    let slot = std.sync.IoSlot.new()
+    // It owns only the watches, and the sockets stay open.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let sources: Vec<std.sync.WaitSource> = []
+    let deadline: Option<u64> = .None
+    for i in 0..d.all.len() {
+        let reads = std.sys.Interest.of(.Readable)
+        if d.all[i].has_room() { sources.push(slot.io(d.all[i].socket.borrow(), reads) ?? return .End) }
+        for k in 0..d.all[i].guests.len() {
+            sources.push(slot.io(d.all[i].guests[k].near.borrow(), reads) ?? return .End)
+            let until = d.all[i].guests[k].until_ns
+            deadline = .Some(std.num.min(deadline ?? until, until))
+        }
+        for k in 0..d.all[i].passages.len() {
+            if d.all[i].passages[k].until() is .Some(until) { deadline = .Some(std.num.min(deadline ?? until, until)) }
+            let (near, far) = (d.all[i].passages[k].near_interest(), d.all[i].passages[k].far_interest())
+            if !near.is_empty() { sources.push(slot.io(d.all[i].passages[k].near.borrow(), near) ?? return .End) }
+            if !far.is_empty() { sources.push(slot.io(d.all[i].passages[k].far.borrow(), far) ?? return .End) }
+        }
+    }
+    let commands = slot.chan(jobs)
+    sources.push(commands.source())
+    let woken: Option<Option<u32>> = try std.sync.wait_any(mut slot, sources, deadline)
+    if move slot.remove_chan(move commands) is .Some(job) { return .Job(move job) }
+    let source = woken ?? return .End
+    if source is .Some(i) && i.to_u64() + 1 == sources.len() { return .Job(jobs.recv() ?? return .End) }
+    .Stir
+}
+
+/// Runs until its task is cancelled or the app lets go of its end.
+pub fn run(channel: std.sync.Channel<worker.WorkerEnd<Job, Opened>>) needs { Host, worker.Wake } {
+    let end = channel.recv() ?? return
+    defer worker.WorkerEnd.release(move end)
+    let jobs = end.receiver()
+    defer std.sync.Receiver.release(move jobs)
+    let doors = Doors.new()
+    defer Doors.close(move doors)
+    loop {
+        match move doors.wait(jobs) {
+            .End => return
+            .Stir => {}
+            .Job(.Close { machine }) => doors.shut(machine)
+            .Job(.Open { machine, line, theirs }) => {
+                let entrance = doors.open(machine, line, theirs)
+                end.post(Opened { machine, line, entrance })
+            }
+        }
+        for i in 0..doors.all.len() { doors.all[i].step() }
+    }
+}

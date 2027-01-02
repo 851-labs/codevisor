@@ -92,6 +92,8 @@ struct Workers {
     sites: worker.ClientEnd<sites.live.Job, sites.Event>
     priv sites_end: std.sync.Channel<worker.WorkerEnd<sites.live.Job, sites.Event>>
     priv files_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.FileQuestion>, workspaces.FileEvent>>
+    door: worker.ClientEnd<web_door.Job, web_door.Opened>
+    priv door_end: std.sync.Channel<worker.WorkerEnd<web_door.Job, web_door.Opened>>
     priv web_end: std.sync.Channel<worker.WorkerEnd<calls.Job<web_host.Open>, web_host.Answer>>
     machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
     fleet: worker.ClientEnd<fleet_sync.Job, ()>
@@ -119,6 +121,7 @@ fn Workers.open() -> Workers {
     let (machines, machines_end) = connection.open()
     let (fleet, fleet_end) = worker.open<fleet_sync.Job, ()>()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
+    let (door, door_end) = worker.open<web_door.Job, web_door.Opened>()
     let (web, web_end) = calls.Line.open<web_host.Open, web_host.Answer>()
     let (sites, sites_end) = worker.open<sites.live.Job, sites.Event>()
     let (archives, archives_end) = worker.open<answers.live.Job, answers.Download>()
@@ -191,6 +194,7 @@ fn Workers.open() -> Workers {
         fleet: move fleet, fleet_end: move fleet_end
         files: std.sync.Mutex.new(move files), files_end: move files_end
         web: std.sync.Mutex.new(move web), web_end: move web_end
+        door: move door, door_end: move door_end
         sites: move sites, sites_end: move sites_end
         chats: move chats, chats_end: move chats_end, updates: move updates, updates_end: move updates_end
     }

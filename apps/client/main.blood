@@ -112,7 +112,7 @@ pub fn main() -> u8 {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     cloud.live.Account(account_line), cloud.live.Machines(account_line)
                     network.Native, SystemPath, local_network.Lan
-                    web_host.Live(workers.web), sites.live.Live(workers.sites)
+                    web_host.Live(workers.web, workers.door), sites.live.Live(workers.sites)
                     connection.KnownAddresses, connection.LiveMachines(workers.machines, workers.fleet)
                     sidebar_server.Live(workers.filing)
                     launch.live.Live(workers.startup)
