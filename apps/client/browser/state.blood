@@ -231,14 +231,6 @@ pub fn State.turn(
     changed
 }
 
-/// Opens a page again that lost its machine, once another way leads there. It tries each way once, so a page that
-/// can't be reached over the new one either stays as it is until somebody asks for it.
-fn State.take_new_way(mut s: State, machine: client.workspaces.MachineId) needs { client.web.Routes } {
-    if !(s.load is .Failed(_, -130) | .Unavailable(-130)) || s.next.is_some() { return }
-    let way = client.web.Routes.way(machine)
-    if way.is_some() && way != s.way { s.next = .Some(.Visit(s.address.clone())) }
-}
-
 fn State.busy(s: State) -> bool {
     s.load is .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .Painting(_) | .WaitingForPaint(_)
 }
