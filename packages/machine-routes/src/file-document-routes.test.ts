@@ -117,6 +117,15 @@ it.each(["EACCES", "EPERM", "EIO"])("reports filesystem error %s", async (code) 
   else await expect(pending).rejects.toMatchObject({ status: 403, code: "permission_denied" })
 })
 
+it("says when another program keeps a file to itself", async () => {
+  const held = Object.assign(new Error("held"), { code: "EBUSY" })
+  files = { ...files, readDocument: () => Promise.reject(held) }
+  await expect(invoke(document(join(root, "file.txt")))).rejects.toMatchObject({
+    status: 423,
+    code: "file_in_use"
+  })
+})
+
 it.each(["document", "entries", "search"])("rejects unsupported methods for %s", async (route) => {
   await expect(invoke(endpoint(route, root), "DELETE")).rejects.toMatchObject({
     status: 405,

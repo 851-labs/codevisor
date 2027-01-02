@@ -15,7 +15,7 @@ pub fn replace_text(path: str, content: str, expected: Option<str>) -> Replaceme
     create_folders(folder_of(place))?
     defer remove_quietly(temporary)
     if std.os.target() == .Windows { write_windows_staging(temporary, place, content)? }
-    else { write_copy(temporary, content, mode_of(place))? }
+    else { write_copy(temporary, std.bytes.of_str(content).view_of(), mode_of(place))? }
     if (text_unless_missing(place)?) != expected { return .ChangedMeanwhile }
     rename(temporary, place)?
     .Done

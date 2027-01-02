@@ -16,8 +16,9 @@ import {
 import type { Dirent, Stats } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 
-import { FileError } from "./file-error.js"
+import { errorCode, FileError } from "./file-error.js"
 
 export interface FileDocument {
   readonly path: string
@@ -38,13 +39,29 @@ export interface DocumentEntry {
 const textLimit = 4 * 1024 * 1024
 const revision = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex")
 
+type Encoding = "utf-8" | "utf-16le" | "utf-16be"
+
+const encodingByItsMark = (bytes: Buffer): Encoding => {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le"
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be"
+  return "utf-8"
+}
+
 const textContent = (bytes: Buffer): string | null => {
-  if (bytes.includes(0)) return null
+  const encoding = encodingByItsMark(bytes)
+  if (encoding === "utf-8" && bytes.includes(0)) return null
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+    const text = new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes)
+    return text.includes("\0") ? null : text
   } catch {
     return null
   }
+}
+
+const encoded = (content: string, encoding: Encoding): Buffer => {
+  if (encoding === "utf-8") return Buffer.from(content, "utf8")
+  const bytes = Buffer.from(content.startsWith("\ufeff") ? content : `\ufeff${content}`, "utf16le")
+  return encoding === "utf-16le" ? bytes : bytes.swap16()
 }
 
 const editBlockedReason = (
@@ -75,7 +92,7 @@ const canWrite = (path: string, info: Stats): boolean => {
   }
 }
 
-const snapshot = (path: string): FileDocument => {
+const snapshot = (path: string): FileDocument & { readonly encoding: Encoding } => {
   const canonicalPath = realpathSync(path)
   const info = statSync(canonicalPath)
   if (!info.isFile()) throw new FileError("This path points to a folder.", "not_a_file")
@@ -88,11 +105,36 @@ const snapshot = (path: string): FileDocument => {
     version: bytes === null ? `${info.size}:${info.mtimeMs}` : revision(bytes),
     size: info.size,
     writable: writable && content !== null,
-    reason: editBlockedReason(info, content, writable)
+    reason: editBlockedReason(info, content, writable),
+    encoding: bytes === null ? "utf-8" : encodingByItsMark(bytes)
   }
 }
 
-const replaceDocument = (path: string, bytes: Buffer, version: string): void => {
+const document = (path: string): FileDocument => {
+  const { encoding: _, ...known } = snapshot(path)
+  return known
+}
+
+const triesForProgramsThatLookOnlyForAMoment = 5
+
+const renameOverOpenFile = async (from: string, to: string): Promise<void> => {
+  for (let tries = 1; ; tries++) {
+    try {
+      return renameSync(from, to)
+    } catch (error) {
+      const windowsSaysSomebodyHasIt = ["EACCES", "EBUSY", "EPERM"].includes(errorCode(error) ?? "")
+      if (process.platform !== "win32" || !windowsSaysSomebodyHasIt) throw error
+      if (tries === triesForProgramsThatLookOnlyForAMoment)
+        throw new FileError(
+          "Another program is using this file. Close it there, then save again.",
+          "file_in_use"
+        )
+      await sleep(100)
+    }
+  }
+}
+
+const replaceDocument = async (path: string, bytes: Buffer, version: string): Promise<void> => {
   const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
   let fd: number | undefined
   try {
@@ -109,7 +151,7 @@ const replaceDocument = (path: string, bytes: Buffer, version: string): void => 
         "file_conflict"
       )
     }
-    renameSync(temporary, path)
+    await renameOverOpenFile(temporary, path)
   } finally {
     if (fd !== undefined) closeSync(fd)
     try {
@@ -118,22 +160,22 @@ const replaceDocument = (path: string, bytes: Buffer, version: string): void => 
   }
 }
 
-const editableBytes = (content: string): Buffer => {
-  const bytes = Buffer.from(content, "utf8")
+const editableBytes = (content: string, encoding: Encoding = "utf-8"): Buffer => {
+  const bytes = encoded(content, encoding)
   if (bytes.length > textLimit || textContent(bytes) === null) {
-    throw new FileError("Save a UTF-8 text file smaller than 4 MB.", "file_too_large")
+    throw new FileError("Save a text file smaller than 4 MB.", "file_too_large")
   }
   return bytes
 }
 
-export const readDocument = async (path: string): Promise<FileDocument> => snapshot(path)
+export const readDocument = async (path: string): Promise<FileDocument> => document(path)
 
 export const saveDocument = async (
   path: string,
   content: string,
   version: string
 ): Promise<FileDocument> => {
-  const bytes = editableBytes(content)
+  editableBytes(content)
   const current = snapshot(path)
   if (current.version !== version) {
     throw new FileError(
@@ -142,13 +184,13 @@ export const saveDocument = async (
     )
   }
   if (current.reason !== null) throw new FileError(current.reason, "permission_denied")
-  replaceDocument(current.path, bytes, version)
-  return snapshot(current.path)
+  await replaceDocument(current.path, editableBytes(content, current.encoding), version)
+  return document(current.path)
 }
 
 export const createDocument = async (path: string, content: string): Promise<FileDocument> => {
   writeFileSync(path, editableBytes(content), { flag: "wx" })
-  return snapshot(path)
+  return document(path)
 }
 
 const documentEntry = (path: string, entry: Dirent): ReadonlyArray<DocumentEntry> => {

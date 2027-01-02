@@ -46,13 +46,13 @@ pub fn State.draw(
             .Opening | .Reading(.Quiet(_)) => {}
             .Reading(.Visible(_)) => kit.spinner(mut v, "loading", "Opening file", 16.0, p)
             .OpenOffline(reason) => {
-                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
-                kit.empty_state(mut v, "offline", kit.EmptyState { title: "Offline · $reason" }, p, .None, .None)
+                let words = kit.EmptyState { title: "Offline · $reason", action: "Try Again" }
+                kit.empty_state(mut v, "offline", words, p, .Some(.Retry), .None)
             }
             .Unavailable(_) if s.panel is .Page(_) => s.draw_page(size, p, mut v)
             .Unavailable(reason) => {
-                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
-                kit.empty_state(mut v, "error", kit.EmptyState { title: reason.clone() }, p, .None, .None)
+                let words = kit.EmptyState { title: reason.clone(), action: "Try Again" }
+                kit.empty_state(mut v, "error", words, p, .Some(.Retry), .None)
             }
             .Removed | .Vanished | .Restoring | .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_)
             | .Offline | .Conflict(_)

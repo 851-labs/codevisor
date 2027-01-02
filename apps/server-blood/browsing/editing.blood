@@ -80,6 +80,7 @@ priv fn document_excuses() -> Vec<Excuse> {
     [
         missing("This file has been moved or deleted."),
         excuse(DENIED.to_vec(), 403, "You don’t have permission to access this file.", "permission_denied"),
+        excuse(["EBUSY"], 423, "Another program is using this file.", "file_in_use"),
         excuse(["EEXIST"], 409, "A file already exists at this path.", "file_conflict"),
         excuse(["ENOTDIR"], 400, "This path is not a folder.", "not_a_directory"),
     ]

@@ -57,10 +57,11 @@ int32_t codevisor_disk_allows(const char *path, int32_t mode) {
   if (mode & 4) access |= FILE_READ_DATA;
   HANDLE item = CreateFileW(wide, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  const DWORD why = item == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
   free(wide);
-  if (item == INVALID_HANDLE_VALUE) return -1;
-  CloseHandle(item);
-  return 0;
+  if (item != INVALID_HANDLE_VALUE) CloseHandle(item);
+  const BOOL only_another_program_is_in_the_way = why == ERROR_SHARING_VIOLATION;
+  return why == ERROR_SUCCESS || only_another_program_is_in_the_way ? 0 : -1;
 }
 
 int32_t codevisor_disk_parent_gone(void) {

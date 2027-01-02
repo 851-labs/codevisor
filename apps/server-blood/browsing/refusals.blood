@@ -26,6 +26,7 @@ fn refusal_of(thrown: server.thrown.Thrown, excuses: Vec<Excuse>) -> server.http
     match code {
         "binary_file" => server.http.coded(415, thrown.message, code),
         "file_conflict" | "name_taken" => server.http.coded(409, thrown.message, code),
+        "file_in_use" => server.http.coded(423, thrown.message, code),
         "file_too_large" => server.http.coded(413, thrown.message, code),
         "not_a_file" => server.http.coded(400, thrown.message, code),
         "permission_denied" => server.http.coded(403, thrown.message, code),
