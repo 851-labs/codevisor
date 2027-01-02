@@ -249,6 +249,7 @@ static bool            g_key_passed_on = false;
 static bool            g_key_is_bound = false;  // The person's own key bindings say what the key being sent does.
 static NSEvent        *g_silent_key;            // The key being offered to an input method, if it types nothing by itself.
 static bool is_silent_key_text(NSString *text);
+static bool is_control_of_silent_key(NSString *text);
 static void push_command(struct MacShell *s, SEL selector);
 static bool            g_first_press = false;  // The press being sent finds a window without the keyboard.
 static NSMenu         *g_edit_menu = nil;
@@ -1642,8 +1643,9 @@ static bool is_title_press(NSEvent *e) {
     bool accepted = false;
     bool had_preedit = s->ime_preedit.len > 0u;
     bool composed = had_preedit || s->ime_had_preedit;
-    if (!composed && is_silent_key_text(str)) {
-        s->ime_handled_key = false;
+    if (is_control_of_silent_key(str) || (!composed && is_silent_key_text(str))) {
+        // It types nothing. The app gets the key itself, unless that was for the text being composed.
+        s->ime_handled_key = had_preedit;
         pthread_mutex_unlock(&s->mu);
         free(heap_utf8);
         return;
