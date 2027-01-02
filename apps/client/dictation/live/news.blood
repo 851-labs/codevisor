@@ -1,7 +1,7 @@
 /// What a recogniser tells, whoever it is: one JSON object at a time. The Swift library of the Mac and the server that
 /// asks the provider both write it, and nothing else of them is known here.
 ///
-///     {"type":"preparing","done":0.4}                        the language is being downloaded, from 0 to 1
+///     {"type":"preparing","done":0.4}                        the language downloads: 0, and 1 when it is there
 ///     {"type":"listening"}                                   the microphone is on, and what is said counts
 ///     {"type":"level","level":0.3}                           how loud it is, from 0 to 1, 20 times a second
 ///     {"type":"words","settled":"Make the","unsure":" side"} all that was said since the start
@@ -9,8 +9,8 @@
 ///     {"type":"failed","reason":"refused","message":"…"}     the same, when it went wrong
 ///
 /// **Words** always come whole, so the newest replace all that came before. `settled` shows as written and `unsure`
-/// paler behind it, with the space between the two. Settled text may still be replaced once by a better reading of the
-/// same words, until `done`. A piece that was replaced stays as it is, or the text would never come to rest.
+/// paler behind it, with the space between the two. Settled text may still be replaced by a better reading of the same
+/// words until `done`, also several pieces back.
 ///
 /// **Reasons**: `microphone-denied`, `no-device`, `no-key`, `lost`, `unavailable`, and `refused`, whose `message` the
 /// person reads. What was heard before a failure stays in the message field.

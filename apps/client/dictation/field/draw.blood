@@ -34,21 +34,21 @@ pub fn State.draw_row(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let time = match take.stage {
         .Listening { since, .. } => spoken_time(since, v.now_ns)
         .Keeping { .. } => ""
-        .Preparing { done, .. } => "${(done * 100.0).to_u64()} %"
+        .Preparing { .. } => ""
         .Wanted | .Opening(_) => "0:00"
     }
     let time_w = 44.0
     let wave = ui.Rect.new(SIDE + 8.0, 0.0, std.num.max(0.0, w - 2.0 * (SIDE + 8.0) - time_w), SIDE)
     kit.place(mut v, "waveform", wave) { mut v =>
         if take.stage is .Preparing { .. } {
-            let words = "Downloading your language. This happens once."
+            let words = preparing_words(take.stage)
             let line = ui.Rect.new(0.0, (SIDE - p.line_height(.Callout)) / 2.0, wave.w, SIDE)
             let short = kit.truncate(mut v, words, clock, wave.w, .Tail)
             kit.place_decorative_text(mut v, "preparing", short, line, clock, p.secondary)
         } else { draw_waveform(take.levels, wave.w, p, mut v) }
         let state = match take.stage {
             .Listening { .. } => "Listening", .Keeping { .. } => "Finishing", .Wanted | .Opening(_) => "Starting"
-            .Preparing { .. } => "Downloading your language"
+            .Preparing { .. } => preparing_words(take.stage)
         }
         v.describe_name("$state, $time")
     }
@@ -69,6 +69,12 @@ pub fn State.draw_row(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         }
         kit.icon_button(mut v, "main", "Keep dictation", .Checkmark, keep, p, .Keep)
         kit.tooltip(mut v, "main", s.tips, "Keep (↩)") { move t => .Tip(move t) }
+    }
+}
+/// macOS doesn't say how far the download is, and a number that stands still for a minute looks broken.
+priv fn preparing_words(stage: TakeStage) -> str {
+    if stage is .Preparing { done, .. } && done >= 1.0 { "Almost ready…" } else {
+        "Downloading the language. This happens once and can take a minute…"
     }
 }
 priv fn spoken_time(since: u64, now: u64) -> str {

@@ -12,14 +12,14 @@ pub fn Failure.message(f: Failure) -> str {
     }
 }
 pub enum Heard {
-    /// The language is being downloaded, which happens once. From 0 to 1.
+    /// The language is being downloaded, which happens once. 0, and 1 when it is there and the recogniser warms up.
     Preparing(f32)
     /// The microphone is on, and what is said from now on counts.
     Listening
     /// How loud it is, from 0 to 1, LEVELS_PER_SECOND times a second.
     Level(f32)
     /// All that was said since the start, which replaces what came before. `unsure` comes after `settled`, paler.
-    /// A settled piece may still be replaced once by a better reading of it, until `Done`.
+    /// Settled words may still be replaced by a better reading of them, until `Done`.
     Words { settled: str, unsure: str }
     /// The last words are settled. Nothing comes after this or after a failure.
     Done
