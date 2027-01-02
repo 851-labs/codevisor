@@ -72,6 +72,24 @@ When the agent of a chat can’t be used, the message field says why: it is turn
 
 Server-attributed task results, updates and messages from other agents stand in the middle between two rules, with the name and the logo of the agent, such as “Atlas finished”. Clicking one opens its words in a popover under it, where they can be selected: those of an agent as Markdown, those of a machine as they came. The name of a child or of the agent that started this chat comes from the matching chat and server, any other one from the event, and an unknown sender stays “Agent”. Several events that come together count as “and 3 more”. What a message quotes shows as a quotation. One that waits for a step of the agent says “Waiting on tool”. Pasted event markup in a message you write stays ordinary text.
 
+## Scrolling beside today's app
+
+Measured on January 2, 2027 with the released 0.1.121 and our client from main, in windows of the same size on one virtual Mac with 60 frames a second. Both had the same server with the same chat of 5,000 messages, whose answers each have code, a table and a picture. A program turned the wheel 60 times a second for 8 seconds, calmly and then six times as far with each turn, and a film of the screen shows which frames changed. Each number is from three runs, the apps in turns and freshly started, the fast part after the calm one. One fast run of ours lost its film and was repeated at the end.
+
+|                                            | Today's app, calm | Ours, calm    | Today's app, fast | Ours, fast      |
+| ------------------------------------------ | ----------------- | ------------- | ----------------- | --------------- |
+| Frames a second                            | 34 to 37          | 57            | 24 to 33          | 57              |
+| Frames without anything to read            | none              | none          | 21 to 39 %        | none            |
+| Longest time without a new frame           | 67, 83, 233 ms    | 33, 33, 50 ms | 83 ms each time   | 33 ms each time |
+| Work of the app, for a second of scrolling | 520 to 560 ms     | 260 to 270 ms | 1,030 to 1,170 ms | 350 to 410 ms   |
+| Memory of the app at the end               | 274 to 279 MB     | 165 to 180 MB | 346 to 437 MB     | 195 to 210 MB   |
+
+A window that moves with every frame reaches 56 frames a second in such a film, with 50 ms at most between two. So ours is as good as the film can tell.
+
+**The calm frames of today's app don't say that it is late.** The turns of the wheel arrived unevenly. A bare scroll view of AppKit that only has words showed 32 to 35 frames a second with the same wheel, and 67 ms at most. Ours eases each turn over several frames and so moves in between. What holds without that are the empty frames, the work, the memory, and that two of the three fast runs of today's app fell well below the bare view.
+
+These numbers can't show a real display, 120 frames a second, a trackpad, or a server that is far away.
+
 ## Left
 
 - [x] (M) Read back through thousands of messages without using more memory. Going back through 5,000 took 93 MB more on Linux and now takes about 40, which is 8 KB a message. The Mac had 118 MB and isn’t measured again yet.
