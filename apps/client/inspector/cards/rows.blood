@@ -73,7 +73,7 @@ fn detail_rows(mut v: ui.View<Msg>, rows: Vec<InfoRow>, w: f32, p: kit.Palette) 
                 }
                 let font = p.font(.Body)
                 let short = kit.truncate_if_needed(mut v, one.value, font, w - 30.0, .Middle)
-                let ink = v.style(ui.Style { font, color: .Some(p.label) })
+                let ink = v.style(ui.Style { font, color: .Some(p.lone_value()) })
                 v.text_box("name", short ?? one.value.clone(), .Fill, .Hug, ink)
                 v.decorative()
             }

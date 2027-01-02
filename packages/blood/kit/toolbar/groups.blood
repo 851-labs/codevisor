@@ -116,6 +116,15 @@ priv const PANEL_FILL_ROOM: FillRoom = FillRoom { side: 1.0, end: 1.0, above: 6.
 priv fn Palette.fill_room(p: Palette) -> FillRoom { if p.is_on_panel { PANEL_FILL_ROOM } else { FILL_ROOM } }
 /// Above and below a line between two actions.
 priv const DIVIDER_INSET: f32 = SPACE_S
+/// The line between two actions, and an action that is off. Both are weaker on macOS 26.
+@budget(max_heap_allocs: 0)
+priv fn Palette.divider_on_glass(p: Palette) -> ui.Color {
+    if p.system is .Mac26 && !p.has_increased_contrast { p.ink(if p.dark { 0.09 } else { 0.05 }) } else { p.shade(DIVIDER) }
+}
+@budget(max_heap_allocs: 0)
+priv fn Palette.disabled_on_glass(p: Palette) -> ui.Color {
+    p.ink(if !(p.system is .Mac26) || p.has_increased_contrast { 0.4 } else if p.dark { 0.3 } else { 0.25 })
+}
 /// What the arrow of an action with a menu takes beside its symbol, and how far it is from the symbol's middle.
 priv const MENU_ARROW_WIDTH: f32 = 11.5
 priv const MENU_ARROW_OFFSET: f32 = 18.0
@@ -278,7 +287,7 @@ pub fn toolbar_group_with_menus<Msg>(
                 if !(g.has_dividers || actions[i].begins_part) || near { continue }
                 let gap = if i == shape.part { PART_GAP } else { 0.0 }
                 let line = ui.Rect.new(xs[i] - (gap + 1.0) / 2.0, DIVIDER_INSET, 1.0, h - DIVIDER_INSET * 2.0)
-                fill_rounded(mut v, line, 0.0, p.shade(DIVIDER).scale_alpha(fill.divider_opacity(i)))
+                fill_rounded(mut v, line, 0.0, p.divider_on_glass().scale_alpha(fill.divider_opacity(i)))
             }
             if fill.opacity > 0.0 {
                 let i = std.num.min(fill.at.to_u64(), n - 1)
@@ -327,7 +336,7 @@ pub fn toolbar_group_with_menus<Msg>(
                             -1.0
                         } else { 1.0 }
                         let is_tinted = g.chosen_look is .Tinted && actions[i].is_selected
-                        let ink = if !live[i] { p.ink(0.4) } else if is_tinted { p.accent }
+                        let ink = if !live[i] { p.disabled_on_glass() } else if is_tinted { p.accent }
                             else { p.glass_symbol_color(true, actions[i].is_selected) }
                         let weight = ui.SYMBOL_MEDIUM | ui.SYMBOL_LARGE
                         let mid = shine.x + shine.w / 2.0 + out
@@ -394,6 +403,16 @@ test "the fill of a switch is where SwiftUI puts it" {
     assert first == ui.Rect.new(4.0, 3.5, 49.0, 29.0) && last == ui.Rect.new(59.0, 3.5, 49.0, 29.0)
     let alone = selected_rect(0, 1, 36.0, 36.0, FILL_ROOM)
     assert alone.x == 3.5 && alone.right() == 32.5
+}
+test "on macOS 26 the line between two actions and an action that is off are weaker, but not with Increase Contrast" {
+    for dark in [false, true] {
+        let p = standard_palette(dark)
+        let old = Palette { system: .Mac26, ..p }
+        assert old.divider_on_glass().alpha() < p.divider_on_glass().alpha()
+        assert old.disabled_on_glass().alpha() < p.disabled_on_glass().alpha()
+        let strong = Palette { has_increased_contrast: true, ..old }
+        assert strong.divider_on_glass() == strong.shade(DIVIDER) && strong.disabled_on_glass() == p.disabled_on_glass()
+    }
 }
 test "on the floating panel the fill of a switch is as low and as wide as in SwiftUI" {
     let last = selected_rect(1, 2, 114.0, 36.0, PANEL_FILL_ROOM)

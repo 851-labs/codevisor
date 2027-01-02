@@ -168,7 +168,12 @@ pub fn Palette.on_inspector(p: Palette) -> Palette {
     let p = p.on_pane()
     if !(p.system is .Mac26) { return p }
     if p.shades_inspector() { p.background = p.background.over_srgb(black(1.0), INSPECTOR_SHADE) }
-    if p.dark { p.with_label_alphas(0.9, 0.6, 0.28, 0.19) } else { p.with_label_alphas(0.85, 0.56, 0.3, 0.11) }
+    if p.dark { p.with_label_alphas(0.95, 0.6, 0.28, 0.19) } else { p.with_label_alphas(1.0, 0.56, 0.3, 0.11) }
+}
+/// A value there that stands for itself, without a name before it. On macOS 26 it is a little weaker than a name.
+@budget(max_heap_allocs: 0)
+pub fn Palette.lone_value(p: Palette) -> ui.Color {
+    if !(p.system is .Mac26) || p.is_opaque_on_materials() { p.label } else { p.ink(if p.dark { 0.9 } else { 0.85 }) }
 }
 /// For a list that AppKit draws on such a pane, as that of the settings: names are a little weaker, and colors stay.
 pub fn Palette.on_quiet_pane(p: Palette) -> Palette {
