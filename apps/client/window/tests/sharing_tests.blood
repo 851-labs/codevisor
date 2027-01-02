@@ -1,0 +1,33 @@
+namespace client.window
+
+/// Every machine refuses what it is asked.
+priv layer NoOneSaves: client.workspaces.Filing {
+    let asked: std.sync.Mutex<Vec<core.RequestId>> = std.sync.Mutex.new([])
+    fn now_ms() -> i64 { 1000 }
+    fn stamp() -> (str, i64) { ("here", 1000) }
+    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.FilingRequest) -> core.RequestId {
+        asked.with { mut all =>
+            let id = core.RequestId.new(all.len() + 1)
+            all.push(id)
+            id
+        }
+    }
+    fn take_events() -> Vec<client.workspaces.FilingEvent> {
+        let all = asked.with { mut all => all.clone() }
+        [.Preferences(id, .Err(.Refused { status: 403, message: "Managed elsewhere" })) for id in all]
+    }
+}
+
+test "a machine that can't save settings is told of, and a sandbox that has its own isn't" {
+    for (kind, tells) in [(client.workspaces.MachineKind.Sandbox, false), (.Laptop, true)] {
+        provide { NoOneSaves } {
+            let s = State.new(client.workspaces.Snapshot { machines: [client.workspaces.Machine {
+                id: client.workspaces.MachineId { text: "one" }, name: "One", kind, reach: .Online(.Relay)
+            }] })
+            let out: Vec<Msg> = []
+            s.account_news(mut out)
+            s.account_news(mut out)
+            assert out.any({ m => m is .Learned(.SharingFailed(_)) }) == tells
+        }
+    }
+}

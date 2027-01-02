@@ -94,5 +94,16 @@ test "a chat without messages keeps its field and what is typed there while its 
         assert d.page.state.composer.text() == "Look at the harbour"
         report(mut d, .Current)
         assert !d.shows("Machine offline") && d.page.state.composer.text() == "Look at the harbour"
+
+test "a chat follows its sandbox to another machine and keeps what it shows" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let rows = d.page.state.transcript.row_texts()
+        let there = client.workspaces.MachineId { text: "cloud:new" }
+        let moved = d.page.state.ask(there, true)
+        assert moved is .Some(.Moved(machine)) && machine == there
+        if move moved is .Some(m) { d.send_msg(m) }
+        assert d.page.state.ask(there, true) is .None
+        assert d.page.state.transcript.row_texts() == rows
     }
 }

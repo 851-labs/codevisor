@@ -27,7 +27,7 @@ fn State.has_open_ends(s: State) -> bool { !s.departures.is_empty() || !s.deleti
 fn State.look_after(mut s: State) {
     s.next_look = .Unset
     for d in mut s.departures { d.looks += 1 }
-    if s.has_open_ends() { s.list = .Wanted }
+    if s.has_open_ends() || s.misses > 0 { s.list = .Wanted }
 }
 fn State.follow_departures(mut s: State) {
     let left: Vec<Departure> = []

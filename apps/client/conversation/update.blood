@@ -73,7 +73,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if connection is .Some(next) { s.connection_changed(next, mut cmds) }
             if s.stage is .Closed | .Failed { .. } { s.connection = .Hidden }
         }
-        .Opening => {
+        .Moved(machine) => s.home = .Some(move machine)
+        .Opening(machine) => {
+            s.home = .Some(move machine)
             s.stage = .Opening
             cmds.after(SLOW_AFTER, .Slow)
         }

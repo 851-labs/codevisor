@@ -21,6 +21,8 @@ priv fn duration(steps: Vec<api.SandboxSetupStep>) -> Option<u64> {
 }
 /// Only the chat that the sandbox was made for began with it.
 priv fn began(box: api.Sandbox, space: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> bool {
+    // One that took the place of another machine came later.
+    if box.restores_workspace == .Some(true) { return false }
     if box.agent_id is .Some(agent) { return agent == chat.text }
     box.workspace_id is .Some(id) && std.text.lower(id) == std.text.lower(space.id.text)
         && space.main_chat == .Some(chat.clone())

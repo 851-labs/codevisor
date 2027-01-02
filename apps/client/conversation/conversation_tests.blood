@@ -243,7 +243,7 @@ test "a chat that can’t be read says why, and is asked for again" {
     provide { client.samples.Chats } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.page.state = State.new(client.workspaces.ChatId { text: "gone" })
-        d.send_msg(.Opening)
+        d.send_msg(.Opening(client.workspaces.MachineId { text: "laptop" }))
         say(mut d, .Failed { reason: "There is no such chat." })
         assert d.shows("This chat can’t be read") && d.shows("There is no such chat.")
         d.click("Try Again")

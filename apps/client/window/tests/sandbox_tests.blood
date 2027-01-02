@@ -363,3 +363,39 @@ test "the saved clone and full picture targets survive project and profile disco
         }
     }
 }
+
+priv fn spot(name: str) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "cloud:$name" }, name: "Linux", kind: .Sandbox, reach: .Online(.Relay)
+    }
+}
+test "a chat whose sandbox gets another machine stays in front and goes on there" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        let others = d.page.state.known.machines.clone()
+        let w = d.page.state.known.workspaces[0].clone()
+        w.id = client.workspaces.WorkspaceId { text: "moving" }
+        w.machine = spot("old").id.clone()
+        let before = others.clone()
+        before.push(spot("old"))
+        d.page.state.hear_machines([
+            .Machines(before), .Workspaces { machine: w.machine.clone(), workspaces: [w.clone()], archived: [] }
+        ], 1)
+        d.page.state.open(w.id.clone(), 1)
+        d.page.state.chosen.rentals.learn(api.Sandbox {
+            id: "box", name: "Linux", provider: .Daytona, project_id: "", state: .Creating, created_at: ""
+            device_id: .Some("old"), workspace_id: .Some("moving")
+        })
+        d.page.state.hear_machines([.Machines(others.clone())], 2)
+        assert d.page.state.shown is .Workspace(id) && id == w.id
+        let after = others.clone()
+        after.push(spot("new"))
+        w.machine = spot("new").id.clone()
+        d.page.state.hear_machines([
+            .Machines(after), .Workspaces { machine: w.machine.clone(), workspaces: [w.clone()], archived: [] }
+        ], 3)
+        assert d.page.state.shown is .Workspace(id) && id == w.id
+        assert d.page.state.known.workspace(w.id) is .Some(now) && now.machine == w.machine
+        assert d.page.state.known.machine(spot("old").id) is .None
+    }
+}

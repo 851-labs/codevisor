@@ -1,0 +1,78 @@
+/// A sandbox whose machine is lost goes on with another one, and that is another device. Until the new one has the
+/// workspace, the old one stays in the list, so that whoever reads or writes there isn't sent away.
+namespace client.rentals
+
+priv struct Move { machine: client.workspaces.Machine, box: str, looks: u64 = 0 }
+struct Moves {
+    under_way: Vec<Move> = []
+    over: Vec<client.workspaces.MachineId> = []
+}
+/// So often the list is asked about one that nothing seems to happen to, every two seconds.
+priv const MOST_MOVE_LOOKS: u64 = 30
+
+priv fn is_coming(box: api.Sandbox) -> bool { box.state is .Creating | .Bootstrapping | .Syncing | .Cloning }
+fn State.moving_box(s: State, machine: str) -> Option<view api.Sandbox> {
+    let m = s.moves.under_way.find({ m => m.machine.id.text == machine }) ?? return .None
+    for box in s.boxes { if box.id == m.box { return .Some(box) } }
+    .None
+}
+/// Whether this machine is on its way to a new device.
+fn State.is_moving(s: State, machine: client.workspaces.MachineId) -> bool {
+    let .Some(box) = s.moving_box(machine.text) else { return false }
+    is_coming(box) || box.state is .Ready && machine_of(box) != .Some(machine.clone())
+}
+/// Adds to a new roster the machines that left it and whose workspaces may come back.
+pub fn State.hold(
+    mut s: State, known: client.workspaces.Snapshot, mut machines: Vec<client.workspaces.Machine>
+) {
+    let over = move std.mem.take(mut s.moves.over)
+    for m in known.machines {
+        if !(m.kind is .Sandbox) || machines.any({ one => one.id == m.id }) || over.contains(m.id) { continue }
+        if !known.workspaces.any({ w => w.machine == m.id }) { continue }
+        if !s.moves.under_way.any({ one => one.machine.id == m.id }) {
+            let .Some(box) = s.box(m.id.text) else { continue }
+            s.moves.under_way.push(Move { machine: m.clone(), box: box.id.clone() })
+            s.list = .Wanted
+        }
+        let held = m.clone()
+        held.reach = .Offline { reason: "Its sandbox moves to a new machine", last_seen: .None }
+        machines.push(move held)
+    }
+}
+/// The workspaces of this machine are known. What one had that moved here is no longer there. Gives those that go.
+pub fn State.moved_in(
+    mut s: State, known: client.workspaces.Snapshot, machine: client.workspaces.MachineId
+    workspaces: [client.workspaces.Workspace]
+) -> Vec<client.workspaces.MachineId> {
+    let gone = [m.machine.id.clone() for m in s.moves.under_way if m.machine.id != machine
+        && known.workspaces.any({ w => w.machine == m.machine.id && workspaces.any({ new => new.id == w.id }) })]
+    s.let_go(gone)
+    gone
+}
+priv fn State.let_go(mut s: State, gone: Vec<client.workspaces.MachineId>) {
+    s.moves.under_way.retain { m => !gone.contains(m.machine.id) }
+    for id in gone { s.moves.over.push(id.clone()) }
+}
+/// Those whose sandbox is gone for good, after a look at the list.
+pub fn State.lost_moves(mut s: State) -> Vec<client.workspaces.MachineId> {
+    let gone: Vec<client.workspaces.MachineId> = []
+    for m in s.moves.under_way {
+        let is_hopeful = s.boxes.any({ b => b.id == m.box && (is_coming(b) || b.state is .Ready) })
+        if !is_hopeful || m.looks > MOST_MOVE_LOOKS { gone.push(m.machine.id.clone()) }
+    }
+    s.let_go(gone)
+    gone
+}
+fn State.follow_moves(mut s: State) {
+    for m in mut s.moves.under_way {
+        // One that rests can be woken whenever somebody wants it.
+        let waits = s.boxes.any({ b => b.id == m.box && (is_coming(b) || b.power is .Some(_)) })
+        m.looks = if waits { 0 } else { m.looks + 1 }
+    }
+}
+/// A sandbox that dropped out. Soon its provider's list says that it rests or is gone, and then it can be woken.
+fn State.misses_one(s: State, known: client.workspaces.Snapshot) -> bool {
+    known.machines.any({ m =>
+        m.kind is .Sandbox && m.reach is .Offline { .. } && s.box(m.id.text) is .Some(_) && s.power(m.id) is .Awake
+    })
+}

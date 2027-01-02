@@ -258,6 +258,7 @@ fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: 
     }
 }
 fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.MachineUpdate>, now: u64) {
+    s.hold_moving(mut updates)
     let answered = s.history.restore is .Waiting(id, _) && updates.any({ u =>
         u is .Workspaces { machine, .. } && machine == id
     })
