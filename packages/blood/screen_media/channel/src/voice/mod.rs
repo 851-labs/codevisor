@@ -1,10 +1,12 @@
 //! A single audio-only peer. Owned and pumped by a voice worker, never by the window.
 //! No provider credentials come here. Only the offer and answer cross the call API.
+mod echo;
 mod playout;
 #[cfg(test)]
 mod tests;
 
 use anyhow::{Context, Result, bail, ensure};
+use echo::Echo;
 use playout::{FRAME, Playout, RATE};
 use std::io::ErrorKind;
 use std::net::{IpAddr, UdpSocket};
@@ -29,6 +31,7 @@ pub(super) struct Peer {
     link: Link,
     encoder: opus::Encoder,
     playout: Playout,
+    echo: Option<Echo>,
     seq: u64,
     stamp: u32,
     events: std::collections::VecDeque<Vec<u8>>,
@@ -82,6 +85,7 @@ impl Peer {
             link,
             encoder,
             playout: Playout::new()?,
+            echo: None,
             seq: 0,
             stamp: 0,
             events: Default::default(),
@@ -205,17 +209,28 @@ impl Peer {
             }
             104 => {
                 ensure!(input.len() == FRAME * 2);
-                let pcm =
+                let mut pcm =
                     std::array::from_fn(|i| i16::from_le_bytes([input[2 * i], input[2 * i + 1]]));
+                if let Some(echo) = &mut self.echo {
+                    echo.heard(&mut pcm)?;
+                }
                 self.capture(now, &pcm)?;
                 Ok(vec![])
             }
             105 => {
                 let mut pcm = [0; FRAME];
                 self.playout.render(now, &mut pcm);
+                if let Some(echo) = &mut self.echo {
+                    echo.played(&pcm)?;
+                }
                 Ok(pcm.into_iter().flat_map(i16::to_le_bytes).collect())
             }
             106 => Ok(self.events.pop_front().unwrap_or_default()),
+            107 => {
+                // The next device has another room and another delay, so each starts anew.
+                self.echo = (input == b"1").then(Echo::new);
+                Ok(vec![])
+            }
             _ => bail!("unknown voice operation"),
         }
     }
