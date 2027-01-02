@@ -52,3 +52,26 @@ pub fn StoredTree.restore(saved: StoredTree, least: ui.Size) -> Option<Tree> {
     if !tree.has(tree.focus) { return .None }
     .Some(move tree)
 }
+
+/// Puts a closed pane back where it was in `before`, the tree from when it closed, with the sizes from then. It gets the
+/// keyboard back unless somebody has moved that since. False when the panes were arranged anew in the meantime.
+pub fn Tree.put_back(mut t: Tree, before: Tree, pane: PaneId) -> bool {
+    let old = before.clone()
+    for one in before.panes() { if one != pane && !t.has(one) { let _ = old.close(one) } }
+    let rest = old.clone()
+    if t.has(pane) || !rest.close(pane) || rest.panes() != t.panes() { return false }
+    if t.focus != rest.focus { old.focus = t.focus }
+    old.next = std.num.max(old.next, t.next)
+    old.hide(if t.projection is .Part { hidden, .. } { hidden.clone() } else { [] })
+    old.zoom = t.zoom
+    t = move old
+    true
+}
+/// The same pane as the only one, with its number.
+pub fn Tree.alone(t: Tree, pane: PaneId) -> Tree {
+    let out = t.clone()
+    for one in t.panes() { if one != pane { let _ = out.close(one) } }
+    out.hide([])
+    out.zoom = .None
+    out
+}

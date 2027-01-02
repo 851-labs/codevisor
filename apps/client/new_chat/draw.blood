@@ -12,8 +12,12 @@ fn State.machine_menu(s: State, known: client.workspaces.Snapshot, full: bool = 
     let hosts = menu.options.len()
     s.add_profiles(mut menu)
     if full { s.order_favorites(.Machine(hosts), mut menu) }
-    menu.options.push(kit.ComboOption { id: ":sandboxes", title: "Manage Sandboxes…",
-        symbol: client.icons.Icon.General.solid(), section: "Actions" })
+    menu.options.push(kit.ComboOption {
+        id: ":machines", title: "Manage Machines…", symbol: client.icons.Icon.General.solid(), section: "Actions"
+    })
+    menu.options.push(kit.ComboOption {
+        id: ":sandboxes", title: "Manage Sandboxes…", symbol: client.icons.Icon.Sandbox.solid(), section: "Actions"
+    })
     menu
 }
 fn State.project_menu(s: State, full: bool, copies: Vec<client.projects.Candidate>) -> kit.ComboMenu {

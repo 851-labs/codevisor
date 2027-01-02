@@ -79,7 +79,7 @@ pub struct State {
 pub fn State.new() -> State { State {} }
 pub enum Out {
     Preview(client.composer.Gallery)
-    AddProject, ManageProjects(Option<str>), ManageSandboxes
+    AddProject, ManageProjects(Option<str>), ManageMachines, ManageSandboxes
     Open(client.workspaces.WorkspaceId, client.workspaces.ChatId, Option<client.models.Selection>)
     Setup(client.workspaces.MachineId, Source)
 }

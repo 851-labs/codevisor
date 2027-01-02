@@ -9,7 +9,8 @@ fn State.parent_of(s: State, chat: client.workspaces.ChatId) -> client.workspace
 
 /// Keep the draft and terminal screen without drawing or polling either controller.
 /// Editors use the document cache so opening a path directly also restores its undo stack.
-fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
+fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf, move spot: Spot) {
+    let shell: Option<(client.workspaces.Target, str)> = .None
     let terminal = leaf.content.terminal_bookmark()
     if terminal is .Some(mark) {
         let (tab, pane) = leaf.address.clone() ?? (from.clone(), leaf.pane)
@@ -17,9 +18,13 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
             machine: s.machine.clone(), workspace: s.id.clone(), tab, pane: pane.n
             resource: .Some(leaf.resource_key(s.id, from))
         }
-        s.closing_shells.push((move target, mark.session.clone()))
+        shell = .Some((move target, mark.session.clone()))
     }
-    s.remove_shared(index, leaf)
+    if s.remove_shared(index, leaf) {
+        let at = s.removals.len() - 1
+        s.removals[at].spot = .Some(move spot)
+        s.removals[at].shell = move shell
+    } else if move shell is .Some(one) { s.closing_shells.push(move one) }
     if leaf.descriptor is .Empty { return }
     if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }
     let parent = match leaf.descriptor {

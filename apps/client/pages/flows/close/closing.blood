@@ -35,10 +35,11 @@ fn State.close(
     if s.ask_to_leave(i, target, confirmed) { return .None }
     if whole { let _ = s.close_tab(i) } else if target is .Pane(_, pane) {
         let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return .None
+        let spot = s.spot_of(i, pane)
         if !s.tabs[i].panes.change(cmds.now(), { mut tree => tree.close(pane) }) { return .None }
         let leaf = s.tabs[i].leaves.remove(j) catch { std.NotFound => return .None }
         let from = s.tabs[i].id.text.clone()
-        s.record(i, from, move leaf)
+        s.record(i, from, move leaf, move spot)
     }
     s.stopping.append_move(move working)
     .None
@@ -114,7 +115,7 @@ fn State.change_content(
             content: client.contents.State.new(.Empty)
         }
         let old = std.mem.replace(mut s.tabs[i].leaves[j], move empty)
-        s.remove_shared(i, old)
+        let _ = s.remove_shared(i, old)
         if s.tabs[i].leaves.len() == 1 { s.tabs[i].name = .None }
         return true
     }
@@ -122,7 +123,7 @@ fn State.change_content(
     if leaf.origin is .Shared(key) && leaf.descriptor is .File { path: old } && old.ends_with("/")
         && content is .File { path } && !path.ends_with("/") {
         if s.shared_file(path) {
-            s.remove_shared(i, leaf)
+            let _ = s.remove_shared(i, leaf)
             s.tabs[i].leaves[j].origin = .Local
         } else { s.edits.queue(key, .File(title.clone(), machine_file(s.recent_files.root, path))) }
     }
@@ -134,11 +135,15 @@ fn State.change_content(
 /// Closing the active tab selects the next tab, or its predecessor at the end.
 priv fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
     if s.tabs.len() == 1 { return .Some(.ClosedLast) }
+    let spot = s.spot_of(i, s.tabs[i].panes.focused())
     let tab = s.tabs.remove(i) catch { std.NotFound => return .None }
     let focus = tab.focused_leaf()
     let last = tab.leaves.len() - 1
     tab.leaves.swap(focus, last)
-    for leaf in move tab.leaves { s.record(i, tab.id.text, move leaf) }
+    for leaf in move tab.leaves {
+        let own = Spot { pane: leaf.pane, ..spot.clone() }
+        s.record(i, tab.id.text, move leaf, move own)
+    }
     if s.selected > i || s.selected == s.tabs.len() { s.selected -= 1 }
     .None
 }
