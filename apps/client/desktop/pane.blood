@@ -78,6 +78,12 @@ pub fn Pane.toolbar(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneM
     v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v => part.toolbar(size, p, mut v) }
 }
 
+/// The details and the settings that open from the controls, over everything else of the window.
+pub fn Pane.draw_tips(s: Pane, p: kit.Palette, mut v: ui.View<PaneMsg>) {
+    let .Viewing(part) = s else { return }
+    v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v => part.draw_tips(p, mut v) }
+}
+
 pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut v: ui.View<PaneMsg>) {
     if s is .Viewing(part) {
         let setup = part.transport is .Vnc && part.connection is .Failed(_)
