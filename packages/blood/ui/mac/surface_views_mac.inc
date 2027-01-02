@@ -39,14 +39,16 @@ static bool responder_is_in(NSWindow *win, NSView *view) {
 // Puts the box where its geometry says, or hides it. Main thread, in the transaction of the frame.
 static void place_surface_box(MacShell *s, UiSurfaceBox *box) {
     const float *g = box->geometry;
-    bool shows = box->is_placed && box->content && g[12] > 0.5f && s->window && s->metal_view;
+    bool placed = box->is_placed && box->content && s->window && s->metal_view && g[6] > 0 && g[7] > 0;
+    bool shows = placed && g[12] > 0.5f;
     if (!shows) {
         if (!box.hidden) {
             // A hidden view keeps the keyboard, and keys would go nowhere.
             if (responder_is_in(s->window, box)) [s->window makeFirstResponder:s->metal_view];
             box.hidden = YES;
         }
-        return;
+        // Layout continues behind a sheet. Give the child its new viewport before revealing it.
+        if (!placed) return;
     }
     CGFloat k = s->ui_scale > 0.0f ? (CGFloat)s->ui_scale : 1.0;
     NSRect whole = NSMakeRect(g[0] * k, g[1] * k, g[2] * k, g[3] * k);
@@ -64,7 +66,7 @@ static void place_surface_box(MacShell *s, UiSurfaceBox *box) {
         | (g[10] > 0.0f ? kCALayerMaxXMaxYCorner : 0) | (g[11] > 0.0f ? kCALayerMinXMaxYCorner : 0);
     if (box.layer.cornerRadius != radius) box.layer.cornerRadius = radius;
     if (box.layer.maskedCorners != corners) box.layer.maskedCorners = corners;
-    if (box.hidden) box.hidden = NO;
+    if (shows && box.hidden) box.hidden = NO;
 }
 
 uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots, uint64_t slot_count, const float *geometry,
