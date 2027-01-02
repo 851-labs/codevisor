@@ -4,6 +4,8 @@
 #pragma once
 #include "../../browser/system.h"
 #include "include/capi/cef_print_handler_capi.h"
+#include "include/capi/cef_render_process_handler_capi.h"
+#include "include/capi/cef_v8_capi.h"
 
 // Where the package of the client puts the helper of Chromium's sandbox.
 #define PACKAGE_HELPER "/usr/lib/codevisor/browser/chrome-sandbox"
@@ -52,8 +54,24 @@ extern cef_render_process_handler_t in_page;
 #define PAGE_WRITES "writes"     // writes_there() hears it.
 #define PAGE_SELECTED "selected" // selected_there() does.
 void ask_page(const Page *page, const char *what);
+cef_process_message_t *message_named(const char *name);
+// Only in the process of the page, in `context`: runs `body` with `given` as what it calls `name`.
+void call_in(cef_v8_context_t *context, const char *name, cef_v8_value_t *given, const char *body);
 int CEF_CALLBACK page_answered(cef_client_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_process_id_t from, cef_process_message_t *message);
 void writes_there(const Page *page, bool is_secret);
+
+// ---- lists.c
+
+#define PAGE_SUGGESTS "suggests" // A frame says it, and suggested_there() hears it.
+#define PAGE_TAKES "takes"       // The frame hears the value of a row.
+void CEF_CALLBACK frame_begins(cef_render_process_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_v8_context_t *context);
+void CEF_CALLBACK frame_ends(cef_render_process_handler_t *self, cef_browser_t *browser, cef_frame_t *frame, cef_v8_context_t *context);
+void take_told(const cef_string_t *value);
+// `told_rows` is empty once there is no list any more.
+void suggested_there(Page *page, cef_frame_t *frame, const char *told_rows, cef_list_value_t *parts);
+// The value of the row that the person took.
+void take_row(const Page *page, const void *value, size_t size);
+void drop_list(const Page *page);
 
 // ---- selected.c
 
@@ -101,4 +119,8 @@ bool menu_takes_keyboard(const Page *page);
 extern cef_print_handler_t printing;
 // Whether the person is being asked how to print the page.
 bool asks_print(const Page *page);
+#define PAGE_FOLDER "folder" // A number, and the paths in a folder as JSON. hear_folder() takes them, and folder_heard() the number.
+void hear_folder(cef_frame_t *frame, const cef_string_t *paths);
+void folder_heard(int id);
+void drop_folders(const Page *page);
 void print_as(const Page *page, const void *bytes, size_t size);

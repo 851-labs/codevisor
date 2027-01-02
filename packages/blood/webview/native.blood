@@ -38,6 +38,7 @@ pub extern service Native {
     menu: Option<Menu> = .None
     files: Option<FileQuestion> = .None
     hint: Option<str> = .None
+    suggested: Option<PageList> = .None
     matches: Option<u64> = .None
     matchIndex: Option<u64> = .None
     zoom: Option<u64> = .None
@@ -52,6 +53,16 @@ pub extern service Native {
     address: Option<str> = .None
     title: Option<str> = .None
     error: Option<i32> = .None
+}
+
+/// `place` has the field in pixels of the window, and `marked` is -1 for none.
+@derive(std.Json) priv struct PageList { place: Vec<f32>, list: PageRows }
+@derive(std.Json) priv struct PageRows { rows: Vec<SuggestedRow>, marked: i64 }
+priv fn PageList.read(l: PageList, scale: f32) -> Suggested {
+    if l.place.len() != 4 { return Suggested { field: ui.Rect.new(0.0, 0.0, 0.0, 0.0), rows: [] } }
+    let at = [one / scale for one in l.place]
+    let marked: Option<u64> = if l.list.marked < 0 { .None } else { .Some(l.list.marked.to_u64()) }
+    Suggested { field: ui.Rect.new(at[0], at[1], at[2], at[3]), rows: l.list.rows.clone(), marked }
 }
 
 priv fn rgb(c: u32) -> ui.Color {
@@ -131,6 +142,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
             .Run(script) => Native.action(page.slot, 36, script)
             .Evaluate(script) => Native.action(page.slot, 37, script)
             .Print => Native.action(page.slot, 38, "")
+            .TakeRow(value) => Native.action(page.slot, 39, value)
             .Choose(choice) => Native.action(page.slot, 33, std.json.encode(choice))
             .GiveFiles(files) => Native.action(page.slot, 34, std.json.encode(files))
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")
@@ -236,6 +248,9 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         }
         if update.files is .Some(files) {
             events.push(Event { page, generation: current, change: .Files(files.clone()) })
+        }
+        if update.suggested is .Some(all) {
+            events.push(Event { page, generation: current, change: .Suggested(all.read(live_scale(page))) })
         }
         if update.hint is .Some(hint) {
             events.push(Event { page, generation: current, change: .Hint(hint.clone()) })

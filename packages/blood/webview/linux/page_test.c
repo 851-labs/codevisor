@@ -340,6 +340,90 @@ static void select_things(void) {
 // ---- A machine whose first page says which cookies came with the request, and makes two
 
 // Its first click lets it load something that never comes, and the second one gives it an icon.
+static void give_files(const char *path) {
+    char reply[256];
+    snprintf(reply, sizeof reply, "{\"id\":%d,\"paths\":[\"%s\"]}", number_of("\"files\":{\"id\":"), path);
+    forget(1);
+    act(1, ACTION_GIVE_FILES, reply);
+}
+// A file for a page, and a whole folder, of which it hears how the folders in it are called.
+static void choose_things(void) {
+    char folder[] = "/tmp/page-test-XXXXXX", inside[64], file[96], second[96], title[256];
+    assert(mkdtemp(folder));
+    snprintf(inside, sizeof inside, "%s/inside", folder);
+    snprintf(file, sizeof file, "%s/one.txt", folder);
+    snprintf(second, sizeof second, "%s/two.txt", inside);
+    assert(mkdir(inside, 0700) == 0);
+    const char *files[] = {file, second};
+    for (int i = 0; i < 2; i++) {
+        FILE *f = fopen(files[i], "we");
+        assert(f && fputs("text", f) >= 0 && fclose(f) == 0);
+    }
+    visit(1, "<body style=margin:0><input type=file style='width:100vw;height:100vh' onchange='document.title = this.files[0].name'>");
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"files\":{") && strstr(said, "\"many\":false,\"folder\":false,\"save\":false"));
+    give_files(file);
+    assert(hears(1, "\"title\":\"one.txt\""));
+    // Many pages have the field nowhere, and only click it.
+    visit(1, "<body style='margin:0;height:100vh' onclick='i = document.createElement(%22input%22); i.type = %22file%22; i.webkitdirectory = true;"
+             " i.onchange = () => document.title = [...i.files].map(f => f.webkitRelativePath).sort().join(); i.click()'>");
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"files\":{") && strstr(said, "\"folder\":true"));
+    give_files(folder);
+    snprintf(title, sizeof title, "\"title\":\"%s/inside/two.txt,%s/one.txt\"", folder + 5, folder + 5);
+    assert(hears(1, title));
+    // One with a single file, in a form.
+    visit(1, "<body style=margin:0><form><input name=f type=file webkitdirectory style='width:100vw;height:100vh'"
+             " onchange='document.title = new FormData(this.form).getAll(%22f%22).map(f => f.name).join() + this.files.length'></form>");
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"files\":{"));
+    give_files(inside);
+    assert(hears(1, "\"title\":\"inside/two.txt1\""));
+    assert(remove(second) == 0 && remove(inside) == 0 && remove(file) == 0 && remove(folder) == 0);
+}
+
+// A field says where it is and what fits in it. The arrow keys choose there, Return takes that and sends no form, and the
+// client can take a row too. The page hears of each choice once.
+static void suggest_things(void) {
+    visit(1, "<body style=margin:0><form onsubmit='document.title = %22sent%22; return false'>"
+             "<input list=l style='position:fixed;box-sizing:border-box;left:100px;top:200px;width:300px;height:80px' oninput='document.title = this.value'"
+             " onchange='n = (self.n %7C%7C 0) + 1; document.title = this.value + n' onblur='document.title += %22 left%22'></form>"
+             "<datalist id=l><option value=Ash label=Tree><option value=Birch><option value=Beech><option value=Off disabled></datalist>");
+    wait_for_page(1);
+    act(1, ACTION_FOCUS, "");
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"suggested\":{\"place\":[100,200,300,80],\"list\":{\"rows\":[{\"value\":\"Ash\",\"label\":\"Tree\"},{\"value\":\"Birch\",\"label\":\"\"},"
+                    "{\"value\":\"Beech\",\"label\":\"\"}],\"marked\":-1}}"));
+    guests[1].calls->types(guests[1].self, "b", 1);
+    assert(hears(1, "\"rows\":[{\"value\":\"Birch\",\"label\":\"\"},{\"value\":\"Beech\",\"label\":\"\"}],\"marked\":-1"));
+    press(1, 116, 0xff54, 0, 0);
+    press(1, 116, 0xff54, 0, 0);
+    assert(hears(1, "\"marked\":1"));
+    press(1, 36, 0xff0d, '\r', 0);
+    assert(hears(1, "\"rows\":[]") && hears(1, "\"title\":\"Beech1\""));
+    press(1, 38, 'a', 0, HELD_CONTROL);
+    guests[1].calls->types(guests[1].self, "tre", 3);
+    assert(hears(1, "\"rows\":[{\"value\":\"Ash\",\"label\":\"Tree\"}]"));
+    act(1, ACTION_TAKE_ROW, "Birch");
+    act(1, ACTION_TAKE_ROW, "Ash");
+    assert(hears(1, "\"title\":\"Ash2\""));
+    forget(1);
+    press(1, 111, 0xff52, 0, 0);
+    assert(hears(1, "\"rows\":[{\"value\":\"Ash\""));
+    forget(1);
+    press(1, 9, 0xff1b, 0, 0);
+    assert(hears(1, "\"rows\":[]"));
+    press(1, 23, 0xff09, '\t', 0);
+    assert(hears(1, "\"title\":\"Ash2 left\""));
+    // It goes with the field, also at a press beside it.
+    forget(1);
+    click(1, GUEST_LEFT);
+    assert(hears(1, "\"rows\":[{\"value\":\"Ash\""));
+    forget(1);
+    press_at(1, 500, 400, GUEST_LEFT, 1);
+    assert(hears(1, "\"rows\":[]"));
+}
+
 static const char slow[] = "<title>Slow</title><body style='margin:0;height:100vh'>" CORNER("1,2") "<script>add = (to, what) => to.insertAdjacentHTML('beforeend', what);"
                            "onclick = () => { onclick = () => add(document.head, `<link rel=icon href='data:image/png;base64," DOT "'>`); add(document.body, '<iframe hidden src=/never>') }</script>";
 // The machine has another page too, and keeps it until somebody has seen what comes before it.
@@ -879,39 +963,10 @@ int main(void) {
     for (const uint64_t until = now_ms() + PATIENCE_MS; strcmp(copied, "from outside later and more") && now_ms() < until;) listen_for(20);
     assert(!strcmp(copied, "from outside later and more"));
 
-    // Files, and a folder, which the page gets as the files in it.
-    char folder[] = "/tmp/page-test-XXXXXX", inside[64], file[96], second[96];
-    assert(mkdtemp(folder));
-    snprintf(inside, sizeof inside, "%s/inside", folder);
-    snprintf(file, sizeof file, "%s/one.txt", folder);
-    snprintf(second, sizeof second, "%s/two.txt", inside);
-    assert(mkdir(inside, 0700) == 0);
-    const char *files[] = {file, second};
-    for (int i = 0; i < 2; i++) {
-        FILE *f = fopen(files[i], "we");
-        assert(f && fputs("text", f) >= 0 && fclose(f) == 0);
-    }
-    static const char chooser[] = "<body style=margin:0><input type=file %s style='width:100vw;height:100vh' "
-                                  "onchange='document.title = [...this.files].map(f => f.name).sort().join()'>";
-    char page[512];
-    snprintf(page, sizeof page, chooser, "");
-    visit(1, page);
-    click(1, GUEST_LEFT);
-    assert(hears(1, "\"files\":{") && strstr(said, "\"many\":false,\"folder\":false,\"save\":false"));
-    answer(reply, sizeof reply, "{\"id\":%d,\"paths\":[\"%s\"]}", number_of("\"files\":{\"id\":"), file);
-    act(1, ACTION_GIVE_FILES, reply);
-    assert(hears(1, "\"title\":\"one.txt\""));
-    snprintf(page, sizeof page, chooser, "webkitdirectory");
-    visit(1, page);
-    click(1, GUEST_LEFT);
-    assert(hears(1, "\"files\":{") && strstr(said, "\"folder\":true"));
-    answer(reply, sizeof reply, "{\"id\":%d,\"paths\":[\"%s\"]}", number_of("\"files\":{\"id\":"), folder);
-    act(1, ACTION_GIVE_FILES, reply);
-    assert(hears(1, "\"title\":\"one.txt,two.txt\""));
-    assert(remove(second) == 0 && remove(inside) == 0 && remove(file) == 0 && remove(folder) == 0);
-
+    choose_things();
     drag_things();
     select_things();
+    suggest_things();
 
     // A popup keeps its opener, and waits for the client in the slot that it was offered.
     act(1, ACTION_OFFER, "2");

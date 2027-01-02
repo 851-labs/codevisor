@@ -20,7 +20,7 @@ namespace webview
     /// The person chooses how in a dialog of the system. A page that `print()`s by itself gets the same one.
     Print
     Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
-    Choose(Choice), GiveFiles(Files)
+    Choose(Choice), GiveFiles(Files), TakeRow(str)
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
 /// The client's own questions have the numbers below it.
@@ -47,6 +47,17 @@ pub const DRIVER_NUMBER: u64 = 1000000000
     pub items: Option<Vec<MenuItem>> = .None
 }
 @derive(Copy, Eq, Show, std.Json) pub enum ItemKind { Plain, Checked, Line }
+/// The rows that a field of the page suggests, for where the client draws the page itself. `Command.TakeRow` takes one
+/// by its value. Without rows there is nothing to show any more.
+pub struct Suggested {
+    /// Points of the page from its corner.
+    pub field: ui.Rect
+    pub rows: Vec<SuggestedRow>
+    /// Where the arrow keys are, which the page hears.
+    pub marked: Option<u64> = .None
+}
+/// `label` is empty where it says nothing else.
+@derive(std.Json) pub struct SuggestedRow { pub value: str, pub label: str = "" }
 @derive(Copy, Eq, Show, std.Json) pub struct Choice { pub id: u64, pub command: i64 }
 /// The page wants files of the person, or a place to save one. `Command.GiveFiles` always answers it, without any path
 /// if the person wants none.
@@ -109,6 +120,7 @@ pub enum Change {
     Evaluated(Option<str>)
     /// What the page says about the place under the pointer, or nothing. Only where the client draws the page itself.
     Hint(str)
+    Suggested(Suggested)
     /// The tools for developers are there, in the slot that was offered for a popup.
     Tools(u32)
 }

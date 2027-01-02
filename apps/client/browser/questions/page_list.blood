@@ -1,0 +1,81 @@
+namespace client.browser
+
+/// What a field of the page suggests. Where Chromium can't show it, it lies over the page under the field.
+enum PageList {
+    Hidden
+    /// The row that the arrow keys have come to may lie outside the list still.
+    Turned(webview.Suggested)
+    Shown(webview.Suggested)
+}
+priv const MOST_ROWS: u64 = 10
+priv const ROW_HEIGHT: f32 = 24.0
+priv const PAD: f32 = 5.0
+/// Without the field, which can be wider.
+priv const MOST_WIDTH: f32 = 400.0
+
+fn State.suggested_by_page(mut s: State, move list: webview.Suggested) {
+    s.page_list = if list.rows.is_empty() { .Hidden } else { .Turned(move list) }
+}
+/// The arrow keys went to a row, which draws as `id`.
+fn State.show_row(mut s: State, id: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let .Turned(list) = s.page_list else { return }
+    s.page_list = .Shown(list.clone())
+    cmds.scroll(id, .Reveal, false)
+}
+fn State.draw_page_list(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let list = match s.page_list { .Hidden => return, .Turned(list) | .Shown(list) => list }
+    let place = v.place_of(s.surface.id()) ?? return
+    if !place.is_seen() { return }
+    let page = place.rect
+    let field = list.field.offset(page.x, page.y)
+    let h = std.num.min(list.rows.len(), MOST_ROWS).to_f32() * ROW_HEIGHT + 2.0 * PAD
+    let words: f32 = 0.0
+    for row in list.rows { words = std.num.max(words, row_width(mut v, row, p)) }
+    let w = std.num.min(std.num.max(field.w, std.num.min(words + 2.0 * PAD, MOST_WIDTH)), page.w)
+    let below = field.y + field.h + 2.0
+    // Above the field where there is no room under it.
+    let y = if below + h <= page.y + page.h || field.y - h - 2.0 < page.y { below } else { field.y - h - 2.0 }
+    let x = std.num.clamp(field.x, page.x, page.x + page.w - w)
+    kit.place(mut v, "page-list", ui.Rect.new(x, y, w, h)) { mut v =>
+        v.glass_box("list", p.glass(8.0), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.scroll("rows", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(PAD) }) { mut v =>
+                v.describe_role(.List)
+                v.describe_name("Suggestions")
+                for i in 0..list.rows.len() {
+                    let is_marked = list.marked == .Some(i)
+                    if is_marked && s.page_list is .Turned(_) { v.tell(.ShowRow(v.scope_id().child("$i"))) }
+                    draw_row(mut v, i, list.rows[i], w - 2.0 * PAD, is_marked, p)
+                }
+            }
+        }
+    }
+}
+priv fn row_width(mut v: ui.View<Msg>, row: webview.SuggestedRow, p: kit.Palette) -> f32 {
+    let note = if row.label.is_empty() { 0.0 } else { v.measure_text(row.label, p.font(.Subheadline)) + kit.SPACE_L }
+    std.f32.ceil(v.measure_text(row.value, p.font(.Body)) + note) + 2.0 * kit.SPACE_S + 2.0
+}
+priv fn draw_row(
+    mut v: ui.View<Msg>, i: u64, row: webview.SuggestedRow, w: f32, is_marked: bool, p: kit.Palette
+) {
+    let id = v.scope_id().child("$i")
+    let is_lit = is_marked || v.is_hovered(kit.hit_id(id))
+    let bg: Option<ui.Color> = if is_lit { .Some(p.accent) } else { .None }
+    let style = v.style(ui.Style { radius: 4.0, bg })
+    v.stack("$i", ui.Box { w: .Fill, h: .Fixed(ROW_HEIGHT), style }) { mut v =>
+        let font = p.font(.Body)
+        let all = w - 2.0 * kit.SPACE_S
+        // The value comes first, and the note has a third at least.
+        let left = all - v.measure_text(row.value, font) - kit.SPACE_L
+        let note = kit.truncate(mut v, row.label, p.font(.Subheadline), std.num.max(left, all / 3.0), .Tail)
+        let note_w = if note.is_empty() { 0.0 } else { v.measure_text(note, p.font(.Subheadline)) + 1.0 }
+        let room = all - if note.is_empty() { 0.0 } else { note_w + kit.SPACE_S }
+        let value = kit.truncate(mut v, row.value, font, room, .Tail)
+        let (ink, quiet) = if is_lit { (p.on_accent, p.on_accent) } else { (p.label, p.secondary) }
+        let rect = ui.Rect.new(kit.SPACE_S, 4.0, room, 16.0)
+        kit.place_decorative_text(mut v, "value", value, rect, font, ink)
+        let end = ui.Rect.new(w - kit.SPACE_S - note_w, 5.0, note_w, 14.0)
+        kit.place_decorative_text(mut v, "note", note, end, p.font(.Subheadline), quiet)
+        let name = if row.label.is_empty() { row.value.clone() } else { "${row.value}, ${row.label}" }
+        kit.hit_area(mut v, name, kit.ControlState { is_tab_stop: false }, .TakeRow(row.value.clone()))
+    }
+}

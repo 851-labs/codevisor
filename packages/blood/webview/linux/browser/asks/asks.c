@@ -1,12 +1,11 @@
 // What Chromium would open a window for. The client asks the person instead, and its answer comes back with a number.
 #include "asks.h"
 
-#include <ftw.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { MOST_OPEN = 32, MOST_IN_FOLDER = 50000, MOST_IN_HINT = 600, SMALL_MENU_BELOW = 6 };
+enum { MOST_IN_HINT = 600, SMALL_MENU_BELOW = 6 };
 
 // What the page says about the place under the pointer, or nothing. The client waits a moment and shows it there.
 static void hint(Page *page, const char *text) {
@@ -342,45 +341,27 @@ static int CEF_CALLBACK wants_files(cef_dialog_handler_t *self, cef_browser_t *b
 }
 cef_dialog_handler_t choosers = {.base = BASE(cef_dialog_handler_t), .on_file_dialog = wants_files};
 
-// For a whole folder Chromium would open a window of its own, which asks whether it may have so many files, and it ends where
-// there can be none. It takes the files in the folder as well, but the page doesn't hear then how the folders are called.
-static cef_string_list_t in_folder;
-static int add_file(const char *path, const struct stat *is, int kind, struct FTW *where) {
-    (void)where;
-    if (kind != FTW_F || !S_ISREG(is->st_mode)) return 0;
-    cef_string_t one = string_of(path, strlen(path));
-    cef_string_list_append(in_folder, &one);
-    cef_string_clear(&one);
-    return cef_string_list_size(in_folder) >= MOST_IN_FOLDER;
-}
-static cef_string_list_t files_in(const cef_string_t *folder) {
-    char *path = utf8_of(folder);
-    in_folder = cef_string_list_alloc();
-    if (path) (void)nftw(path, add_file, MOST_OPEN, FTW_PHYS);
-    free(path);
-    // It takes a single one for the folder itself.
-    if (cef_string_list_size(in_folder) == 1) cef_string_list_clear(in_folder);
-    return in_folder;
-}
-
 // `{"id","paths"}`, with no path if the person wants none.
 void choose_files(Page *page, const void *bytes, size_t size) {
-    (void)page;
     Json *json = json_of(bytes, size);
     if (!json) return;
     Asked *a = take((int)json_number(json, "id"));
     cef_string_t name = string_of("paths", 5);
     cef_list_value_t *paths = json->get_list(json, &name);
     const size_t count = paths ? paths->get_size(paths) : 0;
-    if (a && a->files && count) {
-        cef_string_list_t all = a->mode == FILE_DIALOG_OPEN_FOLDER ? NULL : cef_string_list_alloc();
+    cef_string_userfree_t folder = a && a->files && count && a->mode == FILE_DIALOG_OPEN_FOLDER ? paths->get_string(paths, 0) : NULL;
+    if (folder) {
+        give_folder(page, a->files, folder);
+        a->files = NULL;
+        cef_string_userfree_free(folder);
+    } else if (a && a->files && count) {
+        cef_string_list_t all = cef_string_list_alloc();
         for (size_t i = 0; i < count; i++) {
             cef_string_userfree_t one = paths->get_string(paths, i);
-            if (one && all) cef_string_list_append(all, one);
-            if (one && !all) all = files_in(one);
-            if (one) cef_string_userfree_free(one);
+            if (!one) continue;
+            cef_string_list_append(all, one);
+            cef_string_userfree_free(one);
         }
-        if (!all) all = cef_string_list_alloc();
         a->files->cont(a->files, all);
         cef_string_list_free(all);
         RELEASE(a->files);
