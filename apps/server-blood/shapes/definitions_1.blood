@@ -209,7 +209,7 @@ pub fn definition(name: str) -> str {
         "GitAuthFlow" => r##"["o",["id","s"],["host","s"],["provider","@GitHostProvider"],["state","@GitAuthFlowState"],["installing?","b"],["userCode?","s"],["verificationUrl?","s"],["account?","s"],["message?","s"]]"##,
         "GitAuthFlowState" => r##"["l","starting","waiting","complete","error","cancelled"]"##,
         "GitAvailability" => r##"["l","ready","missing"]"##,
-        "GitDiff" => r##"["o",["mode","@GitDiffMode"],["repositoryRoot","s"],["base?","s"],["files",["a","@GitDiffFile"]],["truncated","b"],["revision","s"],["unchanged?","b"]]"##,
+        "GitDiff" => r##"["o",["mode","@GitDiffMode"],["repositoryRoot","s"],["base?","s"],["files",["a","@GitDiffFile"]],["truncated","b"],["totalFiles?","n"],["revision","s"],["unchanged?","b"]]"##,
         "GitDiffFile" => r##"["o",["path","s"],["oldPath?","s"],["status",["l","added","modified","deleted","renamed"]],["fingerprint","s"],["oldText",["|","s","0"]],["newText",["|","s","0"]],["omitted?",["l","binary","tooLarge"]]]"##,
         "GitDiffMode" => r##"["l","uncommitted","unstaged","staged","branch","lastTurn"]"##,
         "GitHead" => r##"["o",["branch",["|","s","0"]],["detachedHead?","s"]]"##,

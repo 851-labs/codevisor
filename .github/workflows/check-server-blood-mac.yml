@@ -40,6 +40,8 @@ jobs:
       - run: node apps/server-blood/dev.mjs test
       - run: node apps/server-blood/dev.mjs programs
       - run: bunx turbo run build --filter=@codevisor/server
+      - name: Check the files written from TypeScript
+        run: node apps/server-blood/generate.mjs --check
       - name: Confine agents' code
         run: node apps/server-conformance/run.mjs sandbox
       - name: Compare terminals, files and Git with the TypeScript runner
