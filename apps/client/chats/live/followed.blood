@@ -34,6 +34,43 @@ struct Followed {
     heard_ms: u64 = 0
     /// Whether a task sends what is unsent.
     is_sending: bool = false
+    older: OlderPages = OlderPages {}
+}
+/// How many older messages come at once. Somebody who goes back quickly gets more each time, and the next ones are
+/// there before they get to them, also over a slow connection.
+struct OlderPages { count: i64 = 0, asked_ms: u64 = 0, is_coming: bool = false }
+priv const FEWEST_OLDER: i64 = 16
+priv const MOST_OLDER: i64 = 128
+/// Pages that follow each other so soon are of one way back.
+priv const SAME_WAY_MS: u64 = 2000
+/// How many to ask for now. None while a page is on its way: the next one begins where that ends.
+fn OlderPages.next(mut o: OlderPages, now: u64) -> Option<i64> {
+    if o.is_coming { return .None }
+    let goes_on = o.count > 0 && now < o.asked_ms + SAME_WAY_MS
+    o.count = if goes_on { std.num.min(o.count * 2, MOST_OLDER) } else { FEWEST_OLDER }
+    o.asked_ms = now
+    o.is_coming = true
+    .Some(o.count)
+}
+/// What to ask for before the first message that is known, unless it is on its way.
+fn Hub.ask_older(
+    mut h: Hub, number: u64, now: u64
+) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, str, i64)> {
+    let i = h.index_of(number)?
+    let .Some(r) = h.followed[i].record else { return .None }
+    let .Some(before) = r.before else { return .None }
+    let count = h.followed[i].older.next(now)?
+    .Some((h.followed[i].machine.clone(), h.followed[i].chat.clone(), before.clone(), count))
+}
+test "older messages come in larger pages while somebody goes back quickly" {
+    let o = OlderPages {}
+    let counts: Vec<i64> = []
+    for at in [1000u64, 1500, 2000, 2500, 3000, 3000 + SAME_WAY_MS, 3100 + SAME_WAY_MS] {
+        counts.push(o.next(at) ?? 0)
+        assert o.next(at) is .None
+        o.is_coming = false
+    }
+    assert counts == [16, 32, 64, 128, 128, 16, 32]
 }
 fn Followed.has_unsent(f: Followed) -> bool { !f.changes.is_empty() || f.outgoing.any({ o => o.stage.is_unsent() }) }
 /// All that is known of it.

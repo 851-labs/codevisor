@@ -60,7 +60,7 @@ Server-attributed task results, updates and messages from other agents stand in 
 
 ## Left
 
-- [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
+- [ ] (M) Read back through thousands of messages without using more memory. Each message that was read keeps about 24 KB, so 5,000 of them took 118 MB.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
 - [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
 - [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.

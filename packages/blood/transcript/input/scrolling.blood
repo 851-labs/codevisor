@@ -61,7 +61,8 @@ fn State.leave_strip(mut s: State) {
     s.image_to_focus = .None
 }
 /// Follows it by the rules of the engine's own scroll views: fingers stretch the page past its ends, and it comes back
-/// when they lift. Momentum that reaches an end turns into a bounce.
+/// when they lift. Momentum that reaches an end turns into a bounce. The top of what is there isn't an end while older rows
+/// come: fingers and momentum do nothing there, and go on as soon as the rows have come.
 fn State.on_wheel(mut s: State, e: WheelInput, now: u64) {
     let WheelInput { from, up, down, by, height, phase, momentum, at_ns } = e
     s.window_height = height
@@ -75,6 +76,7 @@ fn State.on_wheel(mut s: State, e: WheelInput, now: u64) {
     if by != 0.0 {
         ui.engine.note_speed(mut s.trackpad_gesture, by, at_ns)
         let left = s.scroll_by(from, up, down, by)
+        if left < 0.0 && s.awaits_older_rows() { left = 0.0 }
         // Only fingers hold the page past its end.
         if s.trackpad_gesture.down { s.overscroll += left } else if coasts && left != 0.0 {
             s.trackpad_gesture.spent = true
@@ -94,6 +96,7 @@ fn State.on_wheel(mut s: State, e: WheelInput, now: u64) {
     }
     s.show_scrollbar(now)
 }
+fn State.awaits_older_rows(s: State) -> bool { !s.rows.is_empty() && s.rows[0].shape is .History(.Loading) }
 /// Moves the page by `by` as far as there is room, and answers what is left of it.
 priv fn State.scroll_by(mut s: State, from: Anchor, up: f32, down: f32, by: f32) -> f32 {
     let step = by

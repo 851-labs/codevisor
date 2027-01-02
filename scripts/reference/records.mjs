@@ -169,6 +169,8 @@ const tabRecords = (chat) =>
     createdAt: ago(chatAge)
   }))
 
+export const longChatTitle = "Cache prompt prefixes between runs"
+
 export const chatsOn = (machine) =>
   machine.emptyProjects
     ? []
@@ -178,6 +180,8 @@ export const chatsOn = (machine) =>
           if (machine.archivedTitles?.includes(chat.title)) return { ...chat, archived: true }
           if (machine.botSplit && chat.title === "Pixel")
             return { ...chat, tabs: [{ kind: "file", path: "README.md" }] }
+          if (machine.messages && chat.title === longChatTitle)
+            return { ...chat, messages: machine.messages }
           if (machine.inspection && chat.title === "Cache prompt prefixes between runs")
             return { ...chat, backgroundTasks: [indexTask] }
           if (machine.family && chat.title === "Chart token spend per model")

@@ -1,3 +1,4 @@
+import { longTurns, pageOf } from "./long-chat.mjs"
 import { worktreeActivity } from "./setup.mjs"
 import { ago, demoId, workingSeconds } from "./world.mjs"
 
@@ -269,13 +270,22 @@ const examples = {
 
 export const hasExample = (chat) => Object.hasOwn(examples, chat.title)
 
-const turnsOf = (chat) =>
-  (chat.example && examples[chat.title]
-    ? [examples[chat.title]]
-    : (conversations[chat.title] ?? [plainTurn])
+const turnsOf = (chat) => {
+  if (chat.messages) return longTurns(chat.messages)
+  return (
+    chat.example && examples[chat.title]
+      ? [examples[chat.title]]
+      : (conversations[chat.title] ?? [plainTurn])
   ).map((turn) => ({ prompt: `${chat.title}.`, ...turn }))
+}
 
-const itemId = (chat, sequence) => demoId(Number(chat.id.slice(-12)) * itemsPerChat + sequence)
+const firstLongItem = 500_000_000
+const itemId = (chat, sequence) =>
+  demoId(
+    chat.messages ? firstLongItem + sequence : Number(chat.id.slice(-12)) * itemsPerChat + sequence
+  )
+
+export const growingItem = (chat) => itemId(chat, turnsOf(chat).length * 2)
 
 const promptItem = (chat, turn, index) => ({
   id: itemId(chat, index * 2 + 1),
@@ -329,20 +339,30 @@ const replyItem = (chat, turn, index) => ({
   revision: 1
 })
 
-export const transcriptOf = (chat, eventCursor) => {
+const itemsOf = (chat, turns) =>
+  turns.flatMap((turn, index) => [promptItem(chat, turn, index), replyItem(chat, turn, index)])
+
+const longItems = new Map()
+const longItemsOf = (chat, turns) => {
+  if (!longItems.has(chat.messages)) longItems.set(chat.messages, itemsOf(chat, turns))
+  return longItems.get(chat.messages)
+}
+
+const pageFor = (chat, turns, query) => {
+  if (chat.messages) return pageOf(longItemsOf(chat, turns), query)
+  if (chat.worktree) return { items: [promptItem(chat, turns[0], 0)] }
+  return { items: itemsOf(chat, turns) }
+}
+
+export const transcriptOf = (chat, eventCursor, query) => {
   const turns = chat.recovery === "empty" ? [] : turnsOf(chat)
   const { pendingQuestion, pendingPlanApproval, goal, sessionPlan } = turns.at(-1) ?? {}
   return {
-    items: chat.worktree
-      ? [promptItem(chat, turns[0], 0)]
-      : turns.flatMap((turn, index) => [
-          promptItem(chat, turn, index),
-          replyItem(chat, turn, index)
-        ]),
     ...(chat.backgroundTasks && { backgroundTasks: chat.backgroundTasks }),
     hasMore: chat.recovery === "older",
     ...(chat.recovery === "older" && { nextBefore: "previous" }),
     hasNewer: false,
+    ...pageFor(chat, turns, query),
     eventCursor,
     stateUpdates: [],
     setupActivities: chat.worktree ? [worktreeActivity(chat.worktree)] : [],

@@ -204,6 +204,21 @@ test "streaming at the end leaves the middle of a long history in place" {
     }
 }
 
+test "older messages are asked for once, while there is still a way to go to the first" {
+    provide { client.samples.Chats } {
+        let d = open_chat("earlier-work-0-chat")
+        let steps: u64 = 0
+        while d.page.state.asks.is_empty() && steps < 800 {
+            d.send_input(.Wheel { x: 450.0, y: 300.0, dx: 0.0, dy: -300.0, precise: true })
+            steps += 1
+        }
+        assert d.page.state.earlier == .Coming && d.page.state.asks.len() == 1
+        assert d.page.state.transcript.rows_above() is .Some(rows) && rows > 20
+        for _ in 0..3 { d.send_input(.Wheel { x: 450.0, y: 300.0, dx: 0.0, dy: -300.0, precise: true }) }
+        assert d.page.state.earlier == .Coming && d.page.state.asks.len() == 1
+    }
+}
+
 test "earlier items are asked for once each time that somebody gets to the first" {
     provide { client.samples.Chats } {
         let d = open_chat("earlier-work-0-chat")

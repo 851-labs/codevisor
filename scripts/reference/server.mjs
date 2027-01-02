@@ -1,9 +1,11 @@
 import { appendFile } from "node:fs/promises"
+import { setTimeout as delay } from "node:timers/promises"
 
 import { botsOn, botThreads, conversation } from "./bots.mjs"
 import { feedFile, feedPage, feedPost, people } from "./feed.mjs"
 import { fileEntries, uploadedFile, workspaceLinks, workspaceMedia } from "./files.mjs"
 import { inspectionAnswer, mirrors } from "./inspection.mjs"
+import { writeOn } from "./long-chat.mjs"
 import { paneAnswer, terminalReplay } from "./panes.mjs"
 import {
   capabilities,
@@ -22,7 +24,7 @@ import {
 } from "./records.mjs"
 import { settingsRoutes, syncedSettings } from "./settings.mjs"
 import { githubAnswer, newSandbox, sandboxLog } from "./setup.mjs"
-import { detailsOf, transcriptOf } from "./transcripts.mjs"
+import { detailsOf, growingItem, transcriptOf } from "./transcripts.mjs"
 import { account, ago, appVersion, latestAppVersion, projects } from "./world.mjs"
 
 const keepaliveMilliseconds = 15_000
@@ -47,7 +49,7 @@ const accountRecords = (harnessId, emails) =>
 const chatRoutes = {
   open: openedSession,
   conversation,
-  transcript: (chat) => transcriptOf(chat, eventCursor),
+  transcript: (chat, _machine, _itemId, query) => transcriptOf(chat, eventCursor, query),
   "usage-limits": usageLimits,
   context: sessionContext,
   queue: (chat) =>
@@ -81,6 +83,16 @@ const plainRoutes = {
   "/v1/info": serverInfo,
   "/v1/update": updateInfo,
   "/v1/navigation": navigation,
+  "/v1/first-run": () => ({ state: "notApplicable" }),
+  "/v1/machines": () => ({ machines: [] }),
+  "/v1/feature-flags": () => ({ flags: [] }),
+  "/v1/updates/run": () => ({
+    state: "idle",
+    harnessIds: [],
+    pausing: 0,
+    startedAt: new Date(0).toISOString()
+  }),
+  "/v1/projects": (machine) => navigation(machine).projects,
   "/v1/projects/recommendations": (machine) =>
     machine.emptyProjects ? [] : [{ name: "orchard", path: "/sample/orchard", sessionCount: 2 }],
   "/v1/sessions": (machine) => chatsOn(machine).map((chat) => sessionRecord(chat, machine)),
@@ -115,13 +127,13 @@ const chatRecordAnswer = (machine, path) => {
   return chat ? sessionRecord(chat, machine) : notFound
 }
 
-const chatAnswer = (machine, path) => {
+const chatAnswer = (machine, path, query) => {
   const match = path.match(/^\/v1\/sessions\/([^/]+)\/([^/]+)(?:\/([^/]+)\/([^/]+))?$/)
   if (!match) return notFound
   const [, chatId, kind, itemId, itemKind] = match
   const chat = chatsOn(machine).find((candidate) => same(candidate.id, chatId))
   const answer = chatRoutes[itemKind ?? kind]
-  return chat && answer ? answer(chat, machine, itemId) : notFound
+  return chat && answer ? answer(chat, machine, itemId, query) : notFound
 }
 
 const workspaceAnswer = (machine, path) => {
@@ -243,7 +255,7 @@ const answer = async (machine, url, request) => {
   if (plain) return plain(machine)
   const answers = [
     chatRecordAnswer(machine, path),
-    chatAnswer(machine, path),
+    chatAnswer(machine, path, url.searchParams),
     workspaceAnswer(machine, path),
     accountsAnswer(machine, path),
     botThreads(machine, path) ?? notFound,
@@ -288,6 +300,18 @@ export const interruptSessions = (machine) => {
   for (const socket of machine.sessionSockets ?? []) socket.close()
 }
 
+const goOnWriting = (socket) => {
+  const { machine, sessionId } = socket.data
+  const chat = chatsOn(machine).find(({ id }) => same(id, sessionId ?? ""))
+  if (!chat?.messages) return
+  const send = (payload) => {
+    socket.data.since += 1
+    const event = { ...keepalive(socket), kind: "session.output", subjectId: chat.id, payload }
+    socket.send(JSON.stringify(event))
+  }
+  socket.data.stopWriting = writeOn(send, growingItem(chat))
+}
+
 const sockets = {
   open(socket) {
     if (socket.data.terminal) socket.send(JSON.stringify(terminalReplay))
@@ -317,6 +341,7 @@ const sockets = {
       sendSetup(socket)
     }
     sendKeepalive(socket)
+    goOnWriting(socket)
     socket.data.timer = setInterval(() => sendKeepalive(socket), keepaliveMilliseconds)
   },
   message() {},
@@ -324,6 +349,7 @@ const sockets = {
     socket.data.machine.sessionSockets?.delete(socket)
     socket.data.machine.listeners?.delete(socket)
     clearInterval(socket.data.timer)
+    socket.data.stopWriting?.()
   }
 }
 
@@ -361,6 +387,7 @@ export const serveMachine = (machine, missingLog) =>
       const file = fileAnswer(url)
       if (file !== notFound) return new Response(file)
 
+      if (machine.answersAfter) await delay(machine.answersAfter)
       const found = await answer(machine, url, request)
       if (found instanceof Response) return found
       if (found !== notFound) return Response.json(found)

@@ -149,6 +149,8 @@ pub fn State.scroll_to_end(mut s: State, now: u64) {
 
 /// Whether it stays at the end while more is written. It stops when the reader scrolls up.
 pub fn State.is_at_end(s: State) -> bool { s.anchor is .End }
+/// How many rows are over the one at the top of the window, and none while it stays at the end.
+pub fn State.rows_above(s: State) -> Option<u64> { if s.anchor is .Row { row, .. } { .Some(row) } else { .None } }
 
 /// Writes more of the reply in row `index`. New words appear one after another.
 fn State.append_to_reply(mut s: State, index: u64, more: str, now: u64) {

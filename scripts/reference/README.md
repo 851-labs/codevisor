@@ -17,6 +17,10 @@ bun scripts/reference/publish.mjs                                # adds them to 
 - Take them on macOS 27. The sidebar, the toolbar and the corners look different on 26, as `apps/client/docs/REFERENCE.md` says. An app that another Mac built works too: `--app PATH`.
 - `--inactive` shows the window as somebody sees it who works in another app. `--desktop colorful` puts a colorful picture behind it and keeps the tint that macOS mixes into a dark window. The tint comes from the real picture of the desktop and the place of the window, so such a picture belongs to one Mac. Use it to look, and don't publish it.
 
+## Scrolling back through a long chat
+
+`bun scripts/reference/scroll.mjs` starts the new client without a window on a chat of 5,000 messages, flings back through it while an answer is being written, and tells how many messages that reached and what the frames took. `--late 150` lets each answer of the server take 150 ms, and `--fast` goes to the first message. `long-chat.mjs` has the messages. Any machine of the stand-in server has such a chat with `messages: 5000`, so the Swift app can be tried on the same one.
+
 The branch `swift-reference` has no history in common with main. Never merge it.
 
 ## Finding a comparison

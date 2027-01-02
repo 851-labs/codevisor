@@ -1,15 +1,15 @@
 /// The work beside the window: a task that follows each open chat.
 namespace client.chats.live
 
-/// Keep the first paint small. A reader working backwards gets a longer run per request.
-priv fn history_page(chat: str, before: Option<str>) -> api.Request {
-    let count: i64 = if before is .None { 8 } else { 16 }
+/// Keep the first paint small.
+priv const NEWEST: i64 = 8
+priv fn history_page(chat: str, before: Option<str>, count: i64) -> api.Request {
     api.get_session_transcript(chat, api.GetSessionTranscriptQuery { before: before.clone(), limit: .Some(count) })
 }
 
-test "open eight transcript items and read sixteen at a time before the given cursor" {
-    assert history_page("c", .None).path == "/v1/sessions/c/transcript?limit=8"
-    assert history_page("c", .Some("234")).path == "/v1/sessions/c/transcript?before=234&limit=16"
+test "open eight transcript items and read others before the given cursor" {
+    assert history_page("c", .None, NEWEST).path == "/v1/sessions/c/transcript?limit=8"
+    assert history_page("c", .Some("234"), 16).path == "/v1/sessions/c/transcript?before=234&limit=16"
 }
 
 /// Follows the chats that are opened, until this task is cancelled. `profile` is the folder of client.sqlite, and both
@@ -292,15 +292,15 @@ fn Hub.place_of(
 fn load_last(
     at: api.Address, chat: client.workspaces.ChatId, folder: str
 ) -> Result<api.TranscriptPage, api.Failure> needs { api.Transport, std.sys.Fs } {
-    let answer = api.Transport.send(at, history_page(chat.text, .None))
+    let answer = api.Transport.send(at, history_page(chat.text, .None, NEWEST))
     let page = answer.read<api.TranscriptPage>()
     if page is .Ok(_) && answer is .Answered(json) { write_seen(folder, chat, json.text) }
     page
 }
 priv fn load(
-    at: api.Address, chat: client.workspaces.ChatId, before: Option<str>
+    at: api.Address, chat: client.workspaces.ChatId, before: str, count: i64
 ) -> Result<api.TranscriptPage, api.Failure> needs { api.Transport } {
-    api.Transport.send(at, history_page(chat.text, before)).read<api.TranscriptPage>()
+    api.Transport.send(at, history_page(chat.text, .Some(before.clone()), count)).read<api.TranscriptPage>()
 }
 /// All of a chat is known anew. A prompt that is in it waits no more.
 fn take_record(
@@ -365,17 +365,22 @@ priv fn take_heard(
 }
 
 priv fn load_earlier(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
-    api.Transport, client.calls.Addresses, worker.Wake
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Clock
 } {
-    let place = worker.shared_lock(state).with { mut l => earlier_place(l.state, number) }
-    let (machine, chat, before) = place ?? return
+    let now = worker.now_ms()
+    let asked = worker.shared_lock(state).with { mut l => l.state.ask_older(number, now) }
+    let (machine, chat, before, count) = asked ?? return
     // While its machine is away the window asks again the next time that the person gets there.
-    let .Ok(at) = client.calls.Addresses.address(machine) else { return }
-    let .Ok(page) = load(at, chat, .Some(before.clone())) else { return }
+    let page: Option<api.TranscriptPage> = match client.calls.Addresses.address(machine) {
+        .Ok(at) => load(at, chat, before, count).ok()
+        .Err(_) => .None
+    }
     worker.shared_lock(state).with { mut l =>
         let i = l.state.index_of(number) ?? return
+        l.state.followed[i].older.is_coming = false
+        let .Some(page) = page else { return }
         let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return }
-        // It was asked for twice, or the chat was read anew.
+        // Meanwhile the chat can have been read anew.
         if r.before == .Some(before.clone()) {
             let items = items_of(page)
             client.chats.prepend_history(mut r.items, items.clone())
@@ -384,12 +389,4 @@ priv fn load_earlier(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, 
         }
         l.state.followed[i].record = .Some(move r)
     }
-}
-priv fn earlier_place(
-    h: Hub, number: u64
-) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, str)> {
-    let f = h.followed[h.index_of(number) ?? return .None]
-    let .Some(r) = f.record else { return .None }
-    let .Some(before) = r.before else { return .None }
-    .Some((f.machine.clone(), f.chat.clone(), before.clone()))
 }
