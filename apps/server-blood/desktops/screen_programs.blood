@@ -34,8 +34,13 @@ fn why_all_too_old(app: server.app.App, machine: Machine, kinds: Vec<Kind>) -> O
 }
 
 fn known_scraper(app: server.app.App, machine: Machine, is_x11: bool) -> Option<Scraper> needs { server.app.AppHost } {
-    let known = remembered(app, if is_x11 { "x11" } else { "wlroots" }, { => scraper_value(machine.scraper_for(is_x11)) }) ?? return .None
-    .Some(Scraper { program: known.said("program"), has_control_socket: known.is_on("hasControlSocket"), too_old: known.owned("tooOld") })
+    scraper_in(remembered(app, if is_x11 { "x11" } else { "wlroots" }, { => scraper_value(machine.scraper_for(is_x11)) }))
+}
+
+priv fn scraper_in(remembered: Option<server.values.Value>) -> Option<Scraper> {
+    let known = remembered ?? return .None
+    if known.owned("tooOld") is .Some(version) { return .Some(.OldWayvnc { version }) }
+    .Some(if known.is_text("program", "wayvnc") { .Wayvnc { has_control_socket: known.is_on("hasControlSocket") } } else { .X11 { program: known.said("program") } })
 }
 
 fn look_again_for_programs(app: server.app.App) needs { server.app.AppHost } { app.desktops.drop(KNOWN_PROGRAMS) }
@@ -44,7 +49,11 @@ fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
 
 priv fn scraper_value(scraper: Option<Scraper>) -> Option<server.values.Value> {
     let found = scraper ?? return .None
-    .Some(server.values.object().with_text("program", found.program).with_flag("hasControlSocket", found.has_control_socket).with_some_text("tooOld", found.too_old))
+    .Some(match found {
+        .X11 { program } => server.values.object().with_text("program", program),
+        .Wayvnc { has_control_socket } => server.values.object().with_text("program", "wayvnc").with_flag("hasControlSocket", has_control_socket),
+        .OldWayvnc { version } => server.values.object().with_text("program", "wayvnc").with_text("tooOld", version),
+    })
 }
 
 priv fn kinds_of_machine(app: server.app.App, machine: Machine) -> Vec<Kind> needs { server.app.AppHost } {
@@ -70,4 +79,13 @@ priv fn remembered(app: server.app.App, name: str, look: () -> Option<server.val
     latest.put(name, server.values.object().with_number("at", now_ms()).with("found", found.clone()))
     app.desktops.put(KNOWN_PROGRAMS, latest)
     .Some(found)
+}
+
+test "the program that shares a screen is remembered as it was found" {
+    let all: Vec<Scraper> = [.X11 { program: "x0vncserver" }, .Wayvnc { has_control_socket: true }, .Wayvnc { has_control_socket: false }, .OldWayvnc { version: "0.4" }]
+    let again = [scraper_in(scraper_value(.Some(scraper.clone()))) for scraper in all]
+    assert again[0] is .Some(.X11 { program }) && program == "x0vncserver"
+    assert again[1] is .Some(.Wayvnc { has_control_socket: true }) && again[2] is .Some(.Wayvnc { has_control_socket: false })
+    assert again[3] is .Some(.OldWayvnc { version }) && version == "0.4"
+    assert scraper_in(.None) is .None
 }

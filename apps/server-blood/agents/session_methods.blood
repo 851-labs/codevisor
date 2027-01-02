@@ -34,7 +34,7 @@ priv fn Agents.stop_turn(agents: Agents, id: str, is_restarting: bool) -> server
     let outcome = if is_restarting { try entry.handle.pause_for_restart() } else { try entry.handle.cancel() }
     Entry.release(move entry)
     let stopped = server.harness.passed(outcome)?
-    if stopped.retires && agents.sessions.take(id) is .Some(retired) { Entry.close(move retired) }
+    if stopped is .Retires { .. } && agents.sessions.take(id) is .Some(retired) { Entry.close(move retired) }
     stopped.to_value()
 }
 

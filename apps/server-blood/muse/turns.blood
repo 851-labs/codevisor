@@ -30,7 +30,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
         .Some(session.client.ask("turn/interrupt", .Some(request)))
     }
     if move pending is .Some(asked) { let _ = said(try server.harness.Pending.receive(move asked))? }
-    server.harness.Stopped {}
+    .Reusable
 }
 
 pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {

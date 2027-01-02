@@ -14,7 +14,7 @@ pub fn sign_in_status(app: server.app.App, given: str) -> server.values.Value ne
     let shown = server.values.object().with_text("host", name).with_some_text("provider", provider_of(name))
     let .Some(host) = host_for(name) else { return shown.with_flag("cliInstalled", false).with_flag("supported", false).with_flag("signedIn", false) }
     let status = host.status(name, git_environment(app)?, tools_folder(app))
-    let known = shown.with_text("cli", host.command).with_flag("supported", true).with_flag("cliInstalled", status.has_cli).with_flag("signedIn", status.is_signed_in).with_some_text("account", status.account)
+    let known = shown.with_text("cli", host.command).with_flag("supported", true).with_flag("cliInstalled", !(status is .NoCli)).with_flag("signedIn", status is .SignedIn { .. }).with_some_text("account", status.account())
     if COPIED_TO_SANDBOXES.to_vec().contains(name) { known.with_flag("copiesToSandboxes", true) } else { known }
 }
 
@@ -62,7 +62,7 @@ priv fn Attempt.run(attempt: Attempt) needs { server.app.AppHost } {
     if attempt.is_over() { return }
     let tools = tools_folder(attempt.app)
     attempt.host.set_up_credentials(attempt.name, attempt.env, tools)
-    attempt.finish(state_of("complete").with_some_text("account", attempt.host.status(attempt.name, attempt.env, tools).account))
+    attempt.finish(state_of("complete").with_some_text("account", attempt.host.status(attempt.name, attempt.env, tools).account()))
 }
 
 priv fn Attempt.has_cli(attempt: Attempt) -> bool needs { server.app.AppHost } {

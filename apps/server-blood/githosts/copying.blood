@@ -42,7 +42,7 @@ priv fn Host.sign_in_with(host: Host, app: server.app.App, name: str, token: str
     }
     host.set_up_credentials(name, env, tools)
     put_on_path(host.command, cli.path, env)?
-    host.status(name, env, tools).account
+    host.status(name, env, tools).account()
 }
 
 priv fn put_on_path(command: str, program: str, env: server.environment.Environment) needs { server.app.AppHost } fails { server.thrown.Thrown } {

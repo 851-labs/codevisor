@@ -162,16 +162,17 @@ priv fn answer_setup_source(id: u64, folder: str, source: server.checkouts.Setup
 }
 
 priv fn answer_probe(id: u64, probe: server.checkouts.Probe) -> server.wire.Frame {
+    let (code, message): (Option<str>, str) = match probe { .Reached => (.None, ""), .Failed { code, message } => (code.clone(), message.clone()) }
     answer(id) { mut e =>
-        e.map(if probe.code is .Some(_) { 3 } else { 2 })
+        e.map(if code is .Some(_) { 3 } else { 2 })
         e.text("ok")
-        e.bool(probe.is_ok)
-        if probe.code is .Some(code) {
+        e.bool(probe is .Reached)
+        if code is .Some(known) {
             e.text("code")
-            e.text(code)
+            e.text(known)
         }
         e.text("message")
-        e.text(probe.message)
+        e.text(message)
     }
 }
 

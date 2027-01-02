@@ -2,36 +2,40 @@ namespace server.projects
 
 priv const TELLING: [str; 6] = ["cancelled", "repo_not_found", "auth_failed", "invalid_url", "network", "disk_full"]
 
-pub struct Reached { pub url: str, pub is_ok: bool, pub code: Option<str>, pub message: str }
+/// `url` is the address that worked, which can be another one than somebody gave.
+pub enum Reached { Ok { url: str }, Failed { code: Option<str>, message: str } }
 
 pub fn clone_access(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
     let url = std.text.trim(request.said("url"))
     if !looks_like_git(url) { return server.values.object().with_flag("ok", false).with_text("code", "invalid_url") }
 
     let reached = reach(app, url, git_environment(app)?, { => false })?
-    if reached.is_ok { return server.values.object().with_flag("ok", true) }
-    server.values.object().with_flag("ok", false).with_some_text("code", reached.code)
+    match reached {
+        .Ok { .. } => server.values.object().with_flag("ok", true),
+        .Failed { code, .. } => server.values.object().with_flag("ok", false).with_some_text("code", code),
+    }
 }
 
 pub fn reach(app: server.app.App, url: str, env: server.values.Value, is_cancelled: () -> bool) -> Reached needs { server.app.AppHost } fails { server.link.Failure } {
     let first = probe(app, url, url, env, is_cancelled)?
-    if first.is_ok { return first }
+    if first is .Ok { .. } { return first }
     let .Some(alternate) = alternate_url(url) else { return first }
 
     let second = probe(app, alternate, alternate, env, is_cancelled)?
-    if second.is_ok { return second }
-    if rank_of(second) < rank_of(first) { Reached { url: url.clone(), is_ok: false, code: second.code.clone(), message: second.message.clone() } } else { first }
+    if second is .Ok { .. } { return second }
+    if rank_of(second) < rank_of(first) { second } else { first }
 }
 
 priv fn probe(app: server.app.App, url: str, shown: str, env: server.values.Value, is_cancelled: () -> bool) -> Reached needs { server.app.AppHost } fails { server.link.Failure } {
     let answered = app.runner.checkouts_heard("probeRemote", [server.values.text(url), env.clone(), server.link.signal_mark()], is_cancelled, { _, _ => })?
-    let reached = Reached { url: shown.clone(), is_ok: answered.is_on("ok"), code: answered.owned("code"), message: answered.said("message") }
-    if !reached.is_ok { log_clone_failure(url, reached.code, reached.message) }
-    reached
+    if answered.is_on("ok") { return .Ok { url: shown.clone() } }
+    let (code, message) = (answered.owned("code"), answered.said("message"))
+    log_clone_failure(url, code, message)
+    .Failed { code, message }
 }
 
 priv fn rank_of(reached: Reached) -> u64 {
-    let .Some(code) = reached.code else { return TELLING.len }
+    let .Failed { code: .Some(code), .. } = reached else { return TELLING.len }
     for at in 0..TELLING.len { if TELLING[at] == code { return at } }
     0
 }

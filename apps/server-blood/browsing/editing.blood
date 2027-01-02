@@ -59,11 +59,11 @@ priv fn has_text(asked: server.values.Value, name: str) -> bool { if asked.get(n
 priv fn shown_document(document: server.files.Document) -> server.values.Value {
     server.values.object()
         .with_text("path", document.path)
-        .with("content", text_or_null(document.content))
+        .with("content", text_or_null(document.content.text()))
         .with_text("version", document.version)
         .with_number("size", document.size)
-        .with_flag("writable", document.writable)
-        .with("reason", text_or_null(document.reason))
+        .with_flag("writable", document.content is .Editable { .. })
+        .with("reason", text_or_null(document.content.reason()))
 }
 
 priv fn shown_entries(entries: Vec<server.files.DocumentEntry>) -> server.values.Value {

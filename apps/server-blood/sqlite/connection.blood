@@ -9,7 +9,8 @@ priv const MESSAGE_LIMIT: u64 = 4096
 pub struct Connection {
     priv db: u64
     priv statements: Map<str, u64>
-    priv transaction: u64 = 0
+    /// The number of the open transaction.
+    priv transaction: Option<u64> = .None
     priv last_transaction: u64 = 0
     priv failure: str = ""
 }
@@ -52,11 +53,11 @@ pub fn forget_statements(mut c: Connection) needs { Engine } {
 }
 
 priv fn begin(mut c: Connection, mode: sql.TxMode) -> u64 needs { Engine } fails { sql.Error } {
-    if c.transaction != 0 { fail .Transaction }
+    if c.transaction is .Some(_) { fail .Transaction }
     run_script(mut c, begin_statement(mode))?
     c.last_transaction = c.last_transaction + 1
-    c.transaction = c.last_transaction
-    c.transaction
+    c.transaction = .Some(c.last_transaction)
+    c.last_transaction
 }
 
 priv fn begin_statement(mode: sql.TxMode) -> str {
@@ -70,11 +71,11 @@ priv fn begin_statement(mode: sql.TxMode) -> str {
 priv fn finish(mut c: Connection, id: u64, statement: str) needs { Engine } fails { sql.Error } {
     require_scope(c, .In(id))?
     run_script(mut c, statement)?
-    c.transaction = 0
+    c.transaction = .None
 }
 
 priv fn require_scope(c: Connection, scope: sql.TxScope) fails { sql.Error } {
-    let expected = match scope { .Auto => 0u64, .In(id) => id }
+    let expected: Option<u64> = match scope { .Auto => .None, .In(id) => .Some(id) }
     if c.transaction != expected { fail .Transaction }
 }
 
@@ -102,7 +103,7 @@ pub fn execute(mut c: Connection, kind: sql.BatchKind, text: str, params: [sql.V
 }
 
 priv fn notice_rollback(mut c: Connection) needs { Engine } {
-    if c.transaction != 0 && Engine.autocommit(c.db) != 0 { c.transaction = 0 }
+    if c.transaction is .Some(_) && Engine.autocommit(c.db) != 0 { c.transaction = .None }
 }
 
 priv fn cached_statement(mut c: Connection, text: str) -> u64 needs { Engine } fails { sql.Error } {
