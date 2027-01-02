@@ -23,6 +23,13 @@ priv fn Form.accessory(f: Form, field: Field) -> Option<view api.BotMascotChoice
     }
     .None
 }
+/// What the color of the body gives a hat or glasses that have none of their own.
+priv fn Form.accent(f: Form) -> str {
+    if f.options is .Ready(o) {
+        for c in o.colors { if c.id == f.look.color { return c.accent.clone() ?? "" } }
+    }
+    ""
+}
 fn Form.choose(mut f: Form, field: Field, id: str) {
     match field {
         .Body => f.look.color = id.clone()
@@ -89,12 +96,7 @@ fn State.mascot_sheet(s: State, f: Form, category: Category, p: kit.Palette, mut
             let room = std.num.max(1.0, w - 40.0)
             v.col("choices", ui.Box { w: .Fixed(room), h: .Hug, align: .Center, gap: 12.0 }) { mut v =>
                 if category is .Color {
-                    let colors: Vec<Paint> = []
-                    for one in options.colors {
-                        let (rgb, _) = client.mascot.palette(one.id)
-                        let ink = ui.Color.from_rgb(rgb, 1.0)
-                        colors.push(Paint { id: one.id.clone(), title: one.title.clone(), ink })
-                    }
+                    let colors = [Paint.of(c.id, c.title, c.gradient) for c in options.colors]
                     paints(colors, f.look.color, .Body, room, p, mut v)
                 } else if category is .Headwear { f.parts(.Hat, options.hats, room, p, mut v) }
                 else { f.parts(.Glasses, options.eyewear, room, p, mut v) }
@@ -102,24 +104,73 @@ fn State.mascot_sheet(s: State, f: Form, category: Category, p: kit.Palette, mut
         }
     }
 }
-struct Paint { id: str, title: str, ink: ui.Color }
+/// `inks` from the top down. An automatic one has a wand on it.
+struct Paint { id: str, title: str, inks: Vec<ui.Color>, is_automatic: bool = false }
+priv fn Paint.of(id: str, title: str, hexes: Vec<str>) -> Paint {
+    let inks = [ink(hex) for hex in hexes]
+    if inks.is_empty() { inks.push(ink("")) }
+    Paint { id: id.clone(), title: title.clone(), inks: move inks }
+}
+/// A color as the server writes it, such as #FFE27A, and gray for anything else.
+priv fn ink(hex: str) -> ui.Color {
+    let bytes = if hex.len() == 7 && hex.starts_with("#") { std.text.from_hex(hex[1..]) ?? [] } else { [] }
+    if bytes.len() != 3 { return ui.Color.from_rgb(0x9198A6, 1.0) }
+    ui.Color.from_rgb(bytes[0].to_u32() << 16 | bytes[1].to_u32() << 8 | bytes[2].to_u32(), 1.0)
+}
+test "a color that can't be read is gray" {
+    assert ink("#FFE27A") == ui.Color.from_rgb(0xFFE27A, 1.0)
+    let gray = ui.Color.from_rgb(0x9198A6, 1.0)
+    for odd in ["", "#FFF", "FFE27A0", "#FFE27Z", "#ééé"] { assert ink(odd) == gray }
+}
+/// A color has 24 points, its ring 34, and from one ring to the next there are 5.6.
+priv const PITCH: f32 = 39.6
+priv const BETWEEN: f32 = 5.6
+/// In as few rows as there is room for, which are all about as long.
+priv fn per_row(count: u64, room: f32) -> u64 {
+    let most = std.num.max(1, ((room + BETWEEN) / PITCH).floor().to_u64())
+    let rows = std.num.max(1, (count + most - 1) / most)
+    std.num.max(1, (count + rows - 1) / rows)
+}
+test "eighteen colors stand in two rows of nine, and a few in one" {
+    assert per_row(18, 449.0) == 9 && per_row(11, 449.0) == 11 && per_row(12, 449.0) == 6
+    assert per_row(18, 200.0) == 5 && per_row(3, 10.0) == 1 && per_row(0, 449.0) == 1
+}
 priv fn paints(colors: Vec<Paint>, current: str, field: Field, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let n = std.num.min(9, std.num.max(1, ((room + 5.6) / 39.6).floor().to_u64()))
+    let n = per_row(colors.len(), room)
     v.col("swatches", ui.Box { h: .Hug, align: .Center, gap: 5.0 }) { mut v =>
         for line in 0..(colors.len() + n - 1) / n {
-            v.row("paint-$line", ui.Box { w: .Fill, h: .Hug, justify: .Center, gap: 5.6 }) { mut v =>
+            v.row("paint-$line", ui.Box { w: .Fill, h: .Hug, justify: .Center, gap: BETWEEN }) { mut v =>
                 for i in line * n..std.num.min(colors.len(), (line + 1) * n) {
                     let c = colors[i]
                     let look = kit.ChoiceTile { side: 34.0, radius: 17.0, inset: 5.0 }
                     let pick = Msg.Editor(.Choose(field, c.id.clone()))
                     kit.choice_tile(mut v, c.id, c.title, c.id == current, look, p, move pick) { mut v, side =>
-                        let to = if field is .Body { ui.Color.from_rgb(client.mascot.bottom(c.id), 1.0) } else { c.ink }
-                        let gradient = ui.Gradient { from: c.ink, to, vertical: true }
-                        let style = v.style(ui.Style { radius: side / 2.0, gradient: .Some(gradient) })
-                        v.rect("color", ui.Box { w: .Fill, h: .Fill, style })
+                        c.draw(side, mut v)
                     }
                 }
             }
+        }
+    }
+}
+/// Two halves for three colors, which meet in the one between. The circle cuts both.
+priv fn Paint.draw(c: Paint, side: f32, mut v: ui.View<Msg>) {
+    let n = c.inks.len()
+    let fades: Vec<(ui.Color, ui.Color)> = if n < 3 { [(c.inks[0], c.inks[n - 1])] } else {
+        [(c.inks[0], c.inks[n / 2]), (c.inks[n / 2], c.inks[n - 1])]
+    }
+    let circle = v.style(ui.Style { radius: side / 2.0, clip_children: true })
+    v.col("color", ui.Box { w: .Fixed(side), h: .Fixed(side), style: circle }) { mut v =>
+        for i in 0..fades.len() {
+            let gradient = ui.Gradient { from: fades[i].0, to: fades[i].1, vertical: true }
+            let style = v.style(ui.Style { gradient: .Some(gradient) })
+            v.rect("fade-$i", ui.Box { w: .Fill, h: .Fill, style })
+        }
+    }
+    if c.is_automatic {
+        let white = ui.Color.from_rgb(0xffffff, 1.0)
+        kit.decoration(mut v, "wand", ui.Rect.new(0.0, 0.0, side, side), ui.Style { blocks_input: false }) { mut v =>
+            let wand = client.icons.Icon.AutomaticColor.symbol()
+            kit.draw_symbol(mut v, "drawing", wand, side / 2.0, side * 0.45, ui.SYMBOL_SEMIBOLD, white)
         }
     }
 }
@@ -131,12 +182,9 @@ priv fn Form.parts(
     if f.accessory(tone) is .Some(part) && part.swatches is .Some(options) && !options.is_empty() {
         let colors: Vec<Paint> = []
         if part.has_auto ?? false {
-            colors.push(Paint { id: "auto", title: "Automatic", ink: client.mascot.swatch(f.look.color, p.label) })
+            colors.push(Paint { id: "auto", title: "Auto", inks: [ink(f.accent())], is_automatic: true })
         }
-        for one in options {
-            let ink = client.mascot.swatch(one.id, p.label)
-            colors.push(Paint { id: one.id.clone(), title: one.title.clone(), ink })
-        }
+        for one in options { colors.push(Paint.of(one.id, one.title, [one.hex.clone()])) }
         let color = if field is .Hat { f.look.hat_color.clone() } else { f.look.eyewear_color.clone() }
         paints(colors, color ?? "auto", tone, w, p, mut v)
     }

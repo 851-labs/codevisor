@@ -77,10 +77,10 @@ priv fn edit_scenario() needs { News } {
     d.click("Edit Mascot")
     rest(mut d)
     assert d.shows("Headwear")
-    let first = d.rect_of("ruby")
+    let first = d.rect_of("Ruby")
     assert first.w == 34.0 && first.h == 34.0
-    assert d.rect_of("electric").y - first.y == 39.0
-    assert d.rect_of("tomato").x - first.x > 39.0 && d.rect_of("tomato").x - first.x <= 40.0
+    assert d.rect_of("Electric").y - first.y == 39.0
+    assert d.rect_of("Tomato").x - first.x > 39.0 && d.rect_of("Tomato").x - first.x <= 40.0
     assert d.rect_of("Cancel").right() + 8.0 == d.rect_of("Done").x
     d.key(.Down)
     rest(mut d)

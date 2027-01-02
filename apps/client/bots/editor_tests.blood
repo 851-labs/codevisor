@@ -31,7 +31,6 @@ test "a late error cannot replace a newer save and a refusal keeps the edited na
         if n == 1 { assert s.editor is .Saving(_, _) }
     }
     assert s.editor is .Failed(f, why) && f.name == "Reed" && why == "Name taken"
-    assert client.mascot.palette("future") == client.mascot.palette("sunny")
     let cmds = ui.Cmds.new<Msg>()
     s.edit(.Retry, mut cmds)
     assert s.editor is .Queued(next) && next.name == "Reed"
