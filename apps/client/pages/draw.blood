@@ -28,7 +28,7 @@ pub fn State.draw(
         }) { mut v, move one => tab.draw_leaf(one, layout, s, keys, p, mut v, live) }
         tab.panes.draw_edge_preview(mut v, "panes", s.drag, look, p) { move to => .Drop(to) }
     }
-    s.draw_cards(keys, size, p, mut v)
+    s.draw_cards(keys, size, p, mut v, live)
 }
 fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
     for l in t.leaves { if l.pane == id { return l.title.clone() } }
@@ -51,9 +51,7 @@ fn Tab.draw_leaf(
             } }) { mut v =>
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
                 let layout = client.contents.PaneLayout { header: bar, selected: one.is_focused, ..layout }
-                if leaf.descriptor is .Chat { id, .. } && live.is_about(id) {
-                    leaf.content.draw(leaf.title, keys, size, p, mut v, layout, live)
-                } else { leaf.content.draw(leaf.title, keys, size, p, mut v, layout) }
+                leaf.content.draw(leaf.title, keys, size, p, mut v, layout, live)
             }
             // A tint covering a native page would hide it and leave its last snapshot under the divider.
             if several && !one.is_focused && !leaf.content.has_web_page() {

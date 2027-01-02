@@ -42,19 +42,22 @@ test "splitting to the left and above gives the new leaf focus and closing colla
     assert s.tabs[0].panes.focused() == left
 }
 
-test "the chat that was watched goes on being it while the keyboard is in a split beside it" {
+test "every chat beside the others can be seen, until one covers them or another tab is in front" {
     let s = workspace()
     let cmds = ui.Cmds.new<Msg>()
-    let chat = client.workspaces.ChatId { text: "one" }
-    assert s.watched_chat(.None) is .None
-    s.tabs[0].leaves[0].descriptor = .Chat { id: chat.clone(), attention: .None }
-    assert s.watched_chat(.None) is .Some((_, id)) && id == chat
+    assert s.shown_chats().is_empty()
+    s.tabs[0].leaves[0].descriptor = .Chat { id: client.workspaces.ChatId { text: "one" }, attention: .None }
     let _ = s.run(.SplitRight, mut cmds)
+    // The keyboard is in the new pane, which is no chat yet.
     assert s.visible_chat() is .None
-    assert s.watched_chat(.Some(chat.clone())) is .Some((_, id)) && id == chat
-    assert s.watched_chat(.Some(client.workspaces.ChatId { text: "gone" })) is .Some((_, id)) && id == chat
+    assert [id.text.clone() for (_, id) in s.shown_chats()] == ["one"]
+    s.tabs[0].leaves[1].descriptor = .Chat { id: client.workspaces.ChatId { text: "two" }, attention: .None }
+    assert [id.text.clone() for (_, id) in s.shown_chats()] == ["one", "two"]
+    let two = s.tabs[0].panes.focused()
+    s.tabs[0].panes.tree.toggle_zoom(two)
+    assert [id.text.clone() for (_, id) in s.shown_chats()] == ["two"]
     let _ = s.run(.NewTab, mut cmds)
-    assert s.watched_chat(.Some(chat)) is .None
+    assert s.shown_chats().is_empty()
 }
 
 test "a blank is skipped and reopening restores the original position under a fresh identity" {

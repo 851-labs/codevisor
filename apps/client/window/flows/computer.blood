@@ -11,26 +11,32 @@ fn State.computer_target(s: State) -> Option<client.computer.Target> {
     .None
 }
 
-/// The live view stays with its chat while somebody works in another split beside it.
-priv fn State.watched_computer(s: State, focused: Option<client.computer.Target>) -> Option<client.computer.Target> {
-    if focused is .Some(_) || s.launch.covered() || !s.controls_workspace() || !(s.side is .Code) {
-        return focused.clone()
-    }
-    let (machine, chat) = s.pages[s.page_index()?].watched_chat(s.computer.chat())?
-    .Some(client.computer.Target { machine, chat })
+/// Every chat that can be seen has its live view, whichever of them has the keyboard.
+priv fn State.watched_computers(s: State, focused: Option<client.computer.Target>) -> Vec<client.computer.Target> {
+    if s.launch.covered() || !s.is_open() || !s.controls_workspace() { return [] }
+    if s.side is .Bots { return if focused is .Some(t) { [t.clone()] } else { [] } }
+    let page = s.pages[s.page_index() ?? return []]
+    let all = [client.computer.Target { machine, chat } for (machine, chat) in move page.shown_chats()]
+    // It is the last that goes without one when there are too many.
+    if focused is .Some(t) && all.find_index({ one => one == t }) is .Some(i) { all.swap(0, i) }
+    move all
 }
 
-/// The live view is the window's, and the chat that it belongs to draws it.
-fn live_message(m: Msg) -> Option<client.live_view.Msg> {
-    if m is .Page(_, .Content { msg: .Chat(.Live(live)), .. }) { return .Some(live.clone()) }
-    if m is .Bots(.Talk(_, .Chat(_, .Live(live)))) { .Some(live.clone()) } else { .None }
+/// The live views are the window's, and the chat that one belongs to draws it.
+fn live_message(m: Msg) -> Option<Msg> {
+    if m is .Page(_, .Content { msg: .Chat(.Live(view, live)), .. }) | .Bots(.Talk(_, .Chat(_, .Live(view, live)))) {
+        return .Some(.Computer(view, live.clone()))
+    }
+    .None
 }
+/// Whether there is a picture in the live view of this number.
+pub fn State.shows_app(s: State, view: u64) -> bool { s.computer.view(view) is .Some(v) && v.has_picture() }
 
 pub fn State.follow_computer(mut s: State) {
     let target = s.computer_target()
     s.launch.chrome.follow(target)
     s.computer_setup.follow(target)
-    s.computer.follow(s.watched_computer(target))
+    s.computer.follow(s.watched_computers(target))
 }
 fn State.setup_computer(mut s: State, move m: client.computer_setup.Msg, mut cmds: ui.Cmds<Msg>) {
     let target = s.computer_target()

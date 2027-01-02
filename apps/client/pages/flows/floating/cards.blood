@@ -153,7 +153,10 @@ fn Frame.drag(mut f: Frame, handle: Handle, size: ui.Size, event: ui.DragEvent) 
     f = if end { .Rest(current) } else { .Drag { start, current } }
 }
 
-fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+fn State.draw_cards(
+    s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+    live: client.live_view.State = client.live_view.State.new()
+) {
     for c in s.cards {
         if c.frame is .Window(_, _) || c.tab != s.selected_id() { continue }
         let tab = s.tabs[s.selected]
@@ -174,7 +177,7 @@ fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.P
                         tab: c.tab.clone(), pane: c.pane, msg: move m
                     } }) { mut v =>
                         let body = ui.Size { w: r.w, h: std.num.max(1.0, r.h - CARD_BAR) }
-                        leaf.content.draw(leaf.title, keys, body, p, mut v)
+                        leaf.content.draw(leaf.title, keys, body, p, mut v, client.contents.PaneLayout {}, live)
                     }
                 }
             }

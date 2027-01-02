@@ -13,6 +13,12 @@ struct ControlCursorTests {
     #expect(bytes.allSatisfy { $0 == 3 })
   }
 
+  @Test func theCursorComesBackOverItsAppOnceAClickLiftedTheApp() {
+    #expect(cursorIsAbove(7, cursor: 9, frontToBack: [1, 9, 7]))
+    #expect(!cursorIsAbove(7, cursor: 9, frontToBack: [7, 1, 9]))
+    #expect(!cursorIsAbove(7, cursor: 9, frontToBack: [1, 7]))
+  }
+
   @Test func panelOriginKeepsThePointerTipStationary() {
     let point = CGPoint(x: -72, y: 120)
     let origin = computerUseCursorPanelOrigin(for: point)
