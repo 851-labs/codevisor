@@ -4,6 +4,8 @@ struct Pair { verifier: str, challenge: str }
 
 struct Pasted { code: Option<str>, state: Option<str> }
 
+// Independent: what the provider says of its pace and its patience, and whether it takes a question right away, differ with
+// each provider.
 struct Polling { every_s: Option<f64>, lasts_s: Option<f64>, waits_first: bool = false }
 
 enum Poll { Done { value: server.values.Value }, Pending, SlowDown { every_s: Option<f64> }, Failed { message: str } }

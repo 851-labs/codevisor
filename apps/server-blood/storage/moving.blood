@@ -11,7 +11,7 @@ pub fn storage_state(app: server.app.App) -> server.values.Value needs { server.
     let phase = app.storage.phase()
     let shown = server.values.object()
         .with_text("diskId", holding.id)
-        .with_flag("connected", place.is_connected)
+        .with_flag("connected", place.is_connected())
         .with("disks", server.values.list([disk.wire() for disk in disks]))
         .with_some("move", phase.wire())
     if phase is .Failed { reason } { shown.with_text("failure", reason) } else { shown }
@@ -23,7 +23,7 @@ pub fn start_move(app: server.app.App, id: str) needs { server.app.AppHost } fai
     let disks = disks_of(app)
     let from = disk_holding(place, disks)
     if from.id == id { return }
-    if !place.is_connected { fail server.http.refused(409, "Connect “${from.name}” first.") }
+    if !place.is_connected() { fail server.http.refused(409, "Connect “${from.name}” first.") }
 
     let found = disks.find { disk => disk.id == id }
     let .Some(disk) = found else { fail server.http.refused(404, "That disk isn’t connected.") }

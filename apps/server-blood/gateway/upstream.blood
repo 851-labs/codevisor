@@ -28,7 +28,7 @@ fn upstream_skill_text(app: server.app.App, place: PluginPlace, file: Option<str
     let path = file ?? FIRST_DOCUMENT.clone()
     let .Some(reading) = reached(try line.skill_file(app, place.plugin, place.skill, path))? else { return .None }
     if file is .None { return .Some(instructions_text(place, reading)) }
-    if !reading.content.is_binary { return .Some(reading.content.text.clone()) }
+    if reading.content.body is .Text { text } { return .Some(text.clone()) }
     .Some("$path is a binary file (${reading.content.size} bytes, ${reading.content.mime ?? "unknown type"}) that can't be shown here.")
 }
 
@@ -64,7 +64,7 @@ priv fn reached<T: ?Discard>(move outcome: Result<T, server.upstream.Problem>) -
 }
 
 priv fn instructions_text(place: PluginPlace, reading: server.upstream.SkillReading) -> str {
-    let body = std.text.trim(server.skills.body_of(reading.content.text))
+    let body = if reading.content.body is .Text { text } { std.text.trim(server.skills.body_of(text)).clone() } else { "" }
     let origin = "This skill comes from the ${place.plugin} plugin."
     let files = reading.skill.supporting_files()
     if files.len() == 0 { return "$body\n\n$origin" }

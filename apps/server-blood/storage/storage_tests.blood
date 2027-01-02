@@ -30,7 +30,7 @@ test "offers writable disks that keep permissions and links" {
 }
 
 test "names a disk that is no longer connected" {
-    let gone = disk_holding(Place { folder: "/Volumes/Backup Drive/codevisor", is_linked: true, is_connected: false }, [])
+    let gone = disk_holding(Place { folder: "/Volumes/Backup Drive/codevisor", disk: .Unplugged }, [])
     assert gone.id == "/Volumes/Backup Drive"
     assert gone.name == "Backup Drive"
 }
@@ -57,7 +57,7 @@ test "moves the files to a disk and back and keeps the original path working" {
         let second = previous_folder(desk.root)
         switch_to(desk.root, desk.root)?
         leave_return_link(second, desk.root)?
-        assert !place_of(desk.root).is_linked
+        assert !place_of(desk.root).is_linked()
         assert server.files.text_of("${desk.root}/file")? == "newer"
         assert is_free_for_storage(desk.disk, desk.root)
     }

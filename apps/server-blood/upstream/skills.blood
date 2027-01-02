@@ -4,7 +4,9 @@ pub struct PluginSkill { pub uri: str, pub name: str, pub description: Option<st
 
 pub struct SkillFile { pub uri: str, pub digest: str, pub size: u64 }
 
-pub struct SkillContent { pub text: str, pub is_binary: bool, pub size: u64, pub mime: Option<str> }
+pub struct SkillContent { pub body: SkillBody, pub size: u64, pub mime: Option<str> }
+
+pub enum SkillBody { Text { text: str }, Binary }
 
 pub const SKILL_DOCUMENT: str = "SKILL.md"
 priv const DIGEST_PREFIX: str = "sha256:"
@@ -49,7 +51,7 @@ pub fn PluginSkill.verified(skill: PluginSkill, file: SkillFile, answer: server.
     if bytes.len() != file.size || file.digest != "$DIGEST_PREFIX${std.enc.hex_str(std.crypto.sha256(bytes))}" { return .None }
     let text = std.text.from_utf8_lossy(bytes).clone()
     if file.uri == skill.uri && !skill.has_heading_of(text) { return .None }
-    .Some(SkillContent { text, is_binary: content.owned("text") is .None, size: bytes.len(), mime: content.owned("mimeType") })
+    .Some(SkillContent { body: if content.owned("text") is .None && file.uri != skill.uri { .Binary } else { .Text { text } }, size: bytes.len(), mime: content.owned("mimeType") })
 }
 
 priv fn skill_file(file: server.values.Value) -> Option<SkillFile> {

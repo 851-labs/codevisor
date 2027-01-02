@@ -1,5 +1,6 @@
 namespace server.routes
 
+// Independent: a stream ends the same way over a socket and as server-sent events.
 struct EventStream { server_id: str, session: Option<str>, cursor: i64, told: i64, is_socket: bool, is_over: bool }
 
 priv const KEEPALIVE_MS: u64 = 25000

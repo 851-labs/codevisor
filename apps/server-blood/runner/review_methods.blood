@@ -82,8 +82,9 @@ priv fn answer_changes(id: u64, changes: server.checkouts.WorkingChanges) -> ser
 }
 
 priv fn answer_review(id: u64, review: server.checkouts.Review) -> server.wire.Frame {
-    let is_cut_short = review.compared.is_cut_short()
-    let optional = (if review.base is .Some(_) { 1 } else { 0 }) + (if review.is_unchanged { 1 } else { 0 }) + (if is_cut_short { 1 } else { 0 })
+    let compared = review.compared ?? server.checkouts.ComparedFiles { files: [], total: 0 }
+    let (is_cut_short, is_unchanged) = (compared.is_cut_short(), review.compared is .None)
+    let optional = (if review.base is .Some(_) { 1 } else { 0 }) + (if is_unchanged { 1 } else { 0 }) + (if is_cut_short { 1 } else { 0 })
     answer(id) { mut e =>
         e.map(REVIEW_FIELDS + optional)
         e.text("mode")
@@ -97,15 +98,15 @@ priv fn answer_review(id: u64, review: server.checkouts.Review) -> server.wire.F
         e.text("revision")
         e.text(review.revision)
         e.text("files")
-        e.array(review.compared.files.len())
-        for file in review.compared.files { write_compared(mut e, file) }
+        e.array(compared.files.len())
+        for file in compared.files { write_compared(mut e, file) }
         e.text("truncated")
         e.bool(is_cut_short)
         if is_cut_short {
             e.text("totalFiles")
-            e.u64(review.compared.total)
+            e.u64(compared.total)
         }
-        if review.is_unchanged {
+        if is_unchanged {
             e.text("unchanged")
             e.bool(true)
         }

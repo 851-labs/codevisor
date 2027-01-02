@@ -1,5 +1,6 @@
 namespace server.upstream
 
+// Independent: a server with a sign-in and one without can both be connected now or later.
 pub struct Making { pub credential: Option<server.values.Value> = .None, pub in_background: bool = false }
 
 priv const LIVE_STATES: str = "connected connecting"

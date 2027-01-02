@@ -30,7 +30,7 @@ pub fn disks_for(root: str, table: Table) -> Vec<Disk> needs { DiskHost } {
 }
 
 pub fn disk_holding(place: Place, disks: Vec<Disk>) -> Disk {
-    let known = disks.find { disk => if place.is_linked { disk.folder == place.folder } else { disk.id == HOME } }
+    let known = disks.find { disk => if place.is_linked() { disk.folder == place.folder } else { disk.id == HOME } }
     if known is .Some(disk) { return disk }
     let mount = if server.files.name_of(place.folder) == FOLDER_NAME { server.files.folder_of(place.folder) } else { place.folder.clone() }
     Disk { name: server.files.name_of(mount), id: mount, kind: "external", folder: place.folder.clone() }

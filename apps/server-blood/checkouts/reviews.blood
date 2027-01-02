@@ -5,8 +5,8 @@ pub struct Review {
     pub root: str,
     pub base: Option<str>,
     pub revision: str,
-    pub is_unchanged: bool,
-    pub compared: ComparedFiles,
+    /// Missing when somebody has this revision already.
+    pub compared: Option<ComparedFiles>,
 }
 
 pub struct ReviewRequest { pub mode: str, pub base: Option<str>, pub known_revision: Option<str> }
@@ -21,8 +21,8 @@ pub fn review(git: server.git.Git, scans: Scans, request: ReviewRequest, at: ser
     let trees = compared_trees(git, scans, request, at)?
     let revision = "${trees.old}..${trees.new}"
     let is_unchanged = (request.known_revision ?? "") == revision
-    let compared = if is_unchanged { ComparedFiles { files: [], total: 0 } } else { compare_files(git, trees.old, trees.new, at)? }
-    Review { mode: request.mode.clone(), root, base: trees.base, revision, is_unchanged, compared }
+    let compared: Option<ComparedFiles> = if is_unchanged { .None } else { .Some(compare_files(git, trees.old, trees.new, at)?) }
+    Review { mode: request.mode.clone(), root, base: trees.base, revision, compared }
 }
 
 pub fn record_turn_start(git: server.git.Git, scans: Scans, at: server.git.Place, is_cancelled: () -> bool) -> bool needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
