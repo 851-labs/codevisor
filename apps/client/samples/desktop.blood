@@ -192,7 +192,7 @@ pub layer MacViewer: client.mac_viewer.MacViewer needs { SampleHosts } {
                     }
                     .Control | .Release => respond(mut one.events, request)
                     .Resize(_, _) | .OriginalSize => if SampleHosts.host() == .FixedSize {
-                        one.events.push(.Sizing(.Refused(.Some("The Mac couldn’t change the display size."))))
+                        one.events.push(.Sizing(.Refused(.Some("This Mac can't create a virtual display."))))
                     }
                     .Open(_) | .Close | .Pointer(_, _, _) | .Key(_, _) | .System(_)
                         | .SendClipboard | .ReceiveCopies(_) | .Mac(_, _) => {}

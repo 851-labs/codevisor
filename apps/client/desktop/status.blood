@@ -11,7 +11,23 @@ priv fn step(stage: client.desktops.Stage, name: str) -> str {
     }
 }
 
-/// Why there is no picture, in the words of the Swift app.
+/// A Mac calls itself “This Mac” when it says why something doesn’t work, which here would mean another one.
+fn State.in_its_name(s: State, text: str) -> str {
+    let itself = "This Mac"
+    if !text.starts_with(itself) { return text.clone() }
+    let name = if s.around.machine.is_empty() { "This machine" } else { s.around.machine.clone() }
+    "$name${text[itself.len()..]}"
+}
+
+/// The same for the reason why it kept its display.
+fn State.named(s: State, move m: client.mac_viewer.controls.Msg) -> client.mac_viewer.controls.Msg {
+    match move m {
+        .Update(.Refused { display, reason }) =>
+            .Update(.Refused { display: move display, reason: s.in_its_name(reason) })
+        other => move other
+    }
+}
+
 /// Nothing when trying again can't help on this computer as it is.
 fn retry_title(why: client.desktops.Failure) -> Option<str> {
     match why {
@@ -21,6 +37,7 @@ fn retry_title(why: client.desktops.Failure) -> Option<str> {
             | .UpdateNeeded | .NetworkBlocked | .NoVideo | .KeptDropping | .Unclassified(_) => .Some("Retry")
     }
 }
+/// Why there is no picture, in the words of the Swift app.
 fn sentence(why: client.desktops.Failure, name: str) -> str {
     match why {
         .CantReach => "Can’t reach $name. Check that it’s awake and online."
@@ -50,7 +67,7 @@ fn State.explain(s: State, why: client.desktops.Failure) -> str {
     if why is .CantReach && s.transport is .Vnc {
         return "Can’t reach the desktop on $name. Check that it’s running and that $name is online."
     }
-    sentence(why, name)
+    s.in_its_name(sentence(why, name))
 }
 
 fn State.draw_status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {

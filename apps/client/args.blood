@@ -163,3 +163,13 @@ fn Folders.servers(f: Folders) -> Vec<connection.Server> {
     }
     move servers
 }
+/// What the made-up machines do differently, as the options say.
+fn set_up_samples(args: [str]) needs {
+    samples.SampleAccount, samples.SamplePosts, samples.SampleHosts, samples.SampleFiling, samples.SampleDevice
+} {
+    if args.any({ arg => arg == "--all-online" }) { samples.SampleAccount.signed_in() }
+    if args.any({ arg => arg == "--no-posts" }) { samples.SamplePosts.clear() }
+    if samples.Host.named(value_after(args, "--host")) is .Some(host) { samples.SampleHosts.behave(host) }
+    if args.any({ arg => arg == "--world" }) { samples.SampleFiling.without_pulls() }
+    if args.any({ arg => arg == "review-the-palette" }) { samples.SampleDevice.use_mac_without_access() }
+}
