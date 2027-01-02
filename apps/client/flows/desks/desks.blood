@@ -82,6 +82,8 @@ priv fn LiveDesk.listen(mut d: LiveDesk) needs {
             .Notice(text) => d.desk.hear(.Tell(.Notice(move text)))
             .Copied(copy, purpose) => d.desk.hear(.Copied(move copy, purpose))
             .Clipboard(text) => d.desk.hear(.Text(move text))
+            // A whole display can't leave its screen.
+            .OffScreen(_) => {}
         }
     }
 }
