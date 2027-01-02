@@ -1,5 +1,5 @@
 import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs"
-import { join, win32 } from "node:path"
+import { dirname, join, win32 } from "node:path"
 
 import { searchPath } from "@codevisor/processes/commands"
 
@@ -19,7 +19,7 @@ export function* executablePaths(
   if (name.startsWith("/") || name.startsWith("~/")) {
     if (name.startsWith("~/") && env.HOME === undefined) return
     const candidate = name.startsWith("~/") ? env.HOME + name.slice(1) : name
-    if (executable(candidate)) yield candidate
+    if (!isOutsideTrial(candidate, env) && executable(candidate)) yield candidate
     return
   }
   for (const directory of searchPath(env, process.platform)) {
@@ -27,6 +27,11 @@ export function* executablePaths(
     if (executable(candidate)) yield candidate
   }
 }
+
+const isOutsideTrial = (path: string, env: NodeJS.ProcessEnv): boolean =>
+  env.CODEVISOR_DEV_EXACT_PATH === "1" &&
+  !(env.HOME && path.startsWith(`${env.HOME}/`)) &&
+  !searchPath(env, process.platform).includes(dirname(path))
 
 export const harnessInvocation = (
   command: string,

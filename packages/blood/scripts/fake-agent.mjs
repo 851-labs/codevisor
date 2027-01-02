@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { setTimeout } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -51,12 +51,23 @@ const turnWithCommand = (commandMs) => [
   done()
 ]
 const limitResetMs = 2 * 60 * 60 * 1000
+const inSeconds = (ms) => Math.floor((Date.now() + ms) / 1000)
+const someUsed = {
+  rateLimits: {
+    primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: inSeconds(limitResetMs) },
+    secondary: {
+      usedPercent: 18,
+      windowDurationMins: 7 * 24 * 60,
+      resetsAt: inSeconds(4 * 24 * 60 * 60 * 1000)
+    }
+  }
+}
 const usedUp = {
   rateLimits: {
     primary: {
       usedPercent: 100,
       windowDurationMins: 300,
-      resetsAt: Math.floor((Date.now() + limitResetMs) / 1000)
+      resetsAt: inSeconds(limitResetMs)
     }
   }
 }
@@ -165,6 +176,7 @@ const script = {
   title: [],
   responses: {
     "account/read": { result: { account, requiresOpenaiAuth: true } },
+    "account/rateLimits/read": { result: someUsed },
     "thread/compact/start": {
       after: [
         notify("turn/started", { turn: { id: "compacting" } }),
@@ -222,6 +234,23 @@ const windowsEnvironment = ({ home, bin }) => {
 const systemEnvironment = process.platform === "win32" ? windowsEnvironment : unixEnvironment
 const noRealAccounts = { CLAUDE_CONFIG_DIR: undefined, CODEX_HOME: undefined }
 
+const addInstaller = (folder, bin) => {
+  const agents = join(folder, "agents")
+  mkdirSync(agents, { recursive: true })
+  for (const name of ["codex", "goose"]) {
+    if (existsSync(join(bin, name))) copyFileSync(join(bin, name), join(agents, name))
+  }
+  const install = `echo "Fetching an agent that isn't real"
+case "$(cat "${folder}/installer" 2>/dev/null)" in
+  slow) sleep 30 ;;
+  fails) sleep 2; echo "Error: the download was cut off" >&2; exit 1 ;;
+  *) sleep 3 ;;
+esac
+cp "${agents}/"* "${bin}/"`
+  for (const name of ["brew", "npm"]) writeProgram(join(bin, name), install)
+  writeProgram(join(bin, "curl"), `echo 'exec "${join(bin, "brew")}"'`)
+}
+
 export const fakeAgentEnvironment = (folder, hasSecond = false) => {
   const places = Object.fromEntries(
     ["home", "bin", "data", "project"].map((name) => [name, join(folder, name)])
@@ -231,6 +260,7 @@ export const fakeAgentEnvironment = (folder, hasSecond = false) => {
   rmSync(join(places.bin, "goose"), { force: true })
   rmSync(join(places.bin, "goose.cmd"), { force: true })
   if (hasSecond) addGoose(folder, places.bin)
+  if (process.platform !== "win32") addInstaller(folder, places.bin)
   return {
     ...noRealAccounts,
     ...systemEnvironment(places),
