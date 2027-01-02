@@ -234,16 +234,12 @@ test "a question takes the arrows from the message, and not from a control that 
     hear_answers(mut d)
     rest(mut d)
     assert d.shows("By country code") && d.focused_name().starts_with("Message")
-    let met: Vec<str> = []
-    for _ in 0..40 {
-        d.key(.Tab)
-        met.push(d.focused_name())
-        if met[met.len() - 1].contains(", pop up button") { break }
-    }
-    if !d.focused_name().contains(", pop up button") { std.test.fail_msg(std.text.join(met, "\n")) }
+    d.key(.Tab)
+    assert d.focused_name().starts_with("Attach")
     for key in [ui.KeyIn.Down, .Enter] { d.key(key) }
     rest(mut d)
-    for f in d.scene.outline() { if f.role is .Radio && f.name.starts_with("By country") { assert !f.has(ui.CHECKED) } }
+    let choices = [f.has(ui.CHECKED) for f in d.scene.outline() if f.role is .Radio && f.name.starts_with("By country")]
+    assert choices == [false, false]
 }
 test "a click on a workspace goes into it" {
     let d = open_scenery(.NewChat)
