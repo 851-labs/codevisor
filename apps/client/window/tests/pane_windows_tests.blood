@@ -3,7 +3,10 @@ namespace client.window
 struct OutsidePage { state: State, key: ui.Id }
 impl ui.App<Msg> for OutsidePage {
     fn draw(page: OutsidePage, mut v: ui.View<Msg>) { draw_window(.Pane(page.key), page.state, mut v) }
-    fn on(mut page: OutsidePage, m: Msg, mut cmds: ui.Cmds<Msg>) { on(mut page.state, m.clone(), mut cmds) }
+    fn on(mut page: OutsidePage, m: Msg, mut cmds: ui.Cmds<Msg>) {
+        on(mut page.state, m.clone(), mut cmds)
+        for m in move page.state.take_later(.Pane(page.key)) { cmds.send(move m) }
+    }
 }
 
 test "a new window draws only the moved controller and closes back into the workspace" {

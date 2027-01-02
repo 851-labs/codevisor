@@ -152,9 +152,8 @@ test "a page in a window of its own has the keyboard there, and the question bef
         other.advance_ms(400)
         assert other.focused_name().starts_with("Browser")
         other.send_msg(.Run("quit"))
-        for _ in 0..2 { if other.page.state.browser_turn(mut web, 1) { other.send_msg(.BrowserChanged) } }
         assert other.alert() is .None
-        for m in move other.page.state.take_later(.Pane(key)) { other.send_msg(m) }
+        for _ in 0..2 { if other.page.state.browser_turn(mut web, 1) { other.send_msg(.BrowserChanged) } }
         assert other.alert() is .Some(.Alert { text, .. }) && text.contains("localhost:3000")
         assert other.page.state.windows.main == .Front(0)
         // Closed again, it is asked in the main window.

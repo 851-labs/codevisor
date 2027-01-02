@@ -173,6 +173,8 @@ test "quit has its key and its question over a file, and also in the window of a
     pane.draw_frames(2)
     pane.key(.Char(','), ui.Mods { cmd: true })
     assert pane.page.state.settings is .Some(_)
+    // The settings have the keyboard now, until the person goes back.
+    pane.send_msg(.Keyed(.Pane(key)))
     assert quitting_by_key(mut pane) == "asked and quit"
 }
 
