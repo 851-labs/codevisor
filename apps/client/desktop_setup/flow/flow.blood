@@ -70,6 +70,9 @@ fn State.advance(mut s: State, move status: api.DesktopStatus, step: Step) needs
         } else { s.ask(.Install, .Installed) }
     } else if status.state is .Running && status.keeps_running == .Some(true) {
         s.phase = .Ready(move status)
+    } else if status.unmanaged == .Some(true) && step is .RemovedOld && status.state is .Outdated {
+        // Only the settings of the desktop that just went are left. They share nothing any more.
+        s.ask(.ReplaceUnmanaged, .Finish)
     } else if status.unmanaged == .Some(true) {
         s.phase = .Asking(.ReplaceUnmanaged, move status)
     } else { s.ask(.Start, .Finish) }

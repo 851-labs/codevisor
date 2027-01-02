@@ -89,6 +89,22 @@ test "Replacing old and unmanaged desktops needs separate consent" {
     }
 }
 
+test "Replacing the older desktop asks once, since its settings share nothing when it is gone" {
+    provide { Fake } {
+        let s = machine()
+        let status = desktop()
+        status.state = .Outdated
+        status.unmanaged = .Some(true)
+        status.old_desktop = .Some(api.OldDesktop { units: ["old"] })
+        status.sudo = .Some(.Passwordless)
+        s.advance(status.clone(), .Prepare)
+        s.on(.Confirm)
+        status.old_desktop = .None
+        s.on(answer(status))
+        assert s.phase is .Pending(_, .ReplaceUnmanaged, .Finish)
+    }
+}
+
 test "A password prompt stays in the terminal" {
     provide { Fake } {
         let s = machine()
