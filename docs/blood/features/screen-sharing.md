@@ -135,6 +135,8 @@ Two Macs that can't reach each other directly still work for a trial if somethin
 
 Each machine has one connection to its desktop, and every view of it shows the same picture: a tab, a window of its own and the preview in the Machine card (`apps/client/desktop/desk`). One view at a time has control. Taking it in another view goes by way of the host, which lets go of every key and button in between. Only a tab or a window is heard, a preview is silent.
 
+![One Mac in a tab and in the preview of the Machine card](screens/mac-tab-and-preview.png)
+
 A desktop that nothing shows stays connected for a minute, so coming back to a tab shows the picture at once and takes control again if you had it. After the last view has closed it ends within two seconds. When the network was away the viewer reconnects by itself, with five tries in fifteen seconds and then quietly after 15, 30, 60, 120 and 300 seconds, or as soon as the machine answers the rest of the app. Meanwhile it says why it failed. What the other side decided, such as Stop Sharing or a takeover, waits for you. A host that hears nothing for three seconds takes control back. The viewer asks for it again, at most three times a minute.
 
 ### The shortcuts of macOS
