@@ -20,7 +20,11 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         | .Plan(_) | .Asked(_, _) | .Event(_) | .Resume(_) | .Retry | .SandboxChanged | .Connected(_)
     match move m {
         .FollowUp(m) => return s.on_follow_up(move m, mut c)
-        .CheckoutDetails => s.disclosure = if s.disclosure is .Closed { .Open } else { .Closed }
+        .CheckoutDetails => {
+            s.disclosure = if s.disclosure is .Closed { .Open } else { .Closed }
+            s.want_log()
+        }
+        .ReadingLog(id) => s.set_log(.Reading(id))
         .Typed(at) => s.typed = .Some(at)
         .Transcript(m) => {
             let _ = c.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut cmds =>
@@ -48,6 +52,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         .SetupTick(request) => if s.timing is .Running(id, start, _) && request == id {
             let elapsed = (c.now() - start) / 1000000000
             s.timing = .Running(request, start, elapsed)
+            if s.disclosure is .Open && elapsed % 2 == 0 { s.want_log() }
             c.after(std.time.millis(1000), .SetupTick(request))
         }
         .SandboxChanged => {
@@ -111,6 +116,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                     .NeedsHost(move prompt)
                 } else if s.preview(known) is .Some(_) { .Sandbox(move prompt, .Send) }
                 else { .Preparing(move prompt) }
+                if s.progress is .Sandbox(_, _) { s.use_chat_column() }
                 s.refresh(c.now())
             }
         }
@@ -161,14 +167,27 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             let reply = e.id
             s.hear(move e)
             if s.progress is .Failed(_, .Worktree(_, _), _) { s.disclosure = .Open }
+            if s.rental_id().is_some() && s.progress is .Failed(_, _, _) | .Halted(_, _, _) {
+                if s.timing is .Running(_, _, _) { s.disclosure = .Open; s.want_log() }
+                s.timing = .Stopped
+            }
             if s.progress is .Disconnected(_, _, request) && request == reply {
                 c.after(std.time.millis(1200), .Resume(request))
             }
             if s.progress is .Building(_, _, id) { c.after(std.time.millis(350), .CheckTree(id.clone())) }
+            if s.progress is .SettingUp(_, id) { c.after(std.time.millis(1000), .LookAgain(id.clone())) }
         }
         .Resume(request) => if s.progress is .Disconnected(_, _, active) && active == request {
             if s.host(known) is .Some(host) && host.reach is .Online(_) { s.resume(request) }
             else { c.after(std.time.millis(1500), .Resume(request)) }
+        }
+        .HostAway => if s.progress is .Next(text, step) {
+            let nobody = core.RequestId.new(0)
+            s.progress = .Disconnected(text.clone(), step.clone(), nobody)
+            c.after(std.time.millis(1500), .Resume(nobody))
+        }
+        .LookAgain(id) => if s.progress is .SettingUp(text, box) && box == id {
+            s.progress = .Next(text.clone(), .Wait(move id))
         }
         .CheckTree(id) => if s.progress is .Building(text, project, active) && active == id {
             s.progress = .Next(text.clone(), .CheckTree(project.clone(), id.clone()))
@@ -184,6 +203,10 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
             if step is .Worktree(_, _) { s.timing = .Running(id, c.now(), 0) }
+            if step is .Look(_) | .Retry(_) && !(s.timing is .Running(_, _, _)) {
+                s.timing = .Running(id, c.now(), 0)
+                c.after(std.time.millis(1000), .SetupTick(id))
+            }
             s.progress = .Waiting(text.clone(), move step, id)
         }
         .Retry => {
@@ -219,10 +242,12 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
     }
     if s.progress is .Editing && s.first.is_some() {
+        let given_back = s.rental_id()
         s.return_to_editor()
         s.first = .None
         s.timing = .Stopped
         s.disclosure = .Closed
+        if move given_back is .Some(box) { return .Some(.Release(move box)) }
     }
     if !was_connecting && s.progress is .Remote(_, w, chat) {
         c.after(std.time.millis(30000), .ConnectionLimit(w.clone(), chat.clone()))
@@ -240,6 +265,8 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         return
     }
     if e.answer is .Saved(result) { s.saved(e.id, result); return }
+    if s.take_log(e.id, e.answer) { return }
+    if e.answer is .Sandbox(.Ok(box)) { s.saw_box(box) }
     if s.catalog is .Loading(id) | .Refreshing(id, _) && id == e.id {
         match move e.answer {
             .Listed(.Ok(all)) => {
@@ -267,15 +294,14 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         return
     }
     s.progress = match move e.answer {
-        .Sandbox(.Ok(box)) => received(text, box)
-        .Sandbox(.Err(why)) => .Failed(text.clone(), step.clone(), why.message())
+        .Sandbox(result) => s.rented(text, step, id, result)
         .Profiles(_) => return
         .Scratch(.Ok(p)) => .Checkout(text.clone(), move p.id, .None)
         .Worktree(.Ok(w)) => checkout(text, step, w)
         .Worktree(.Err(why)) => {
             let retry: Step = match step {
                 .CheckTree(p, id) => .Worktree(p.clone(), id.clone())
-                .Worktree(_, _) | .Scratch | .Start(_) | .Mode(_, _) | .Sandbox(_)
+                .Worktree(_, _) | .Scratch | .Start(_) | .Mode(_, _) | .Look(_) | .Rent(_)
                 | .Wait(_) | .Retry(_) => step.clone()
             }
             .Failed(text.clone(), retry, checkout_error(why.message()))
@@ -290,7 +316,7 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         .Scratch(.Err(why)) | .Started(.Err(why)) => {
             .Failed(text.clone(), step.clone(), why.message())
         }
-        .Managed(_) | .History(_) | .Saved(_) | .Git(_)
+        .Managed(_) | .History(_) | .Saved(_) | .Git(_) | .Log(_)
         | .Listed(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) => return
     }
 }

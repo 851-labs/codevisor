@@ -65,6 +65,12 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> needs { client.sandb
     }
     .None
 }
+priv fn State.stage(s: State) -> Option<client.sandboxes.Stage> {
+    match s.run {
+        .Preparing(_, _, stage) | .Claiming(_, stage, _) | .Starting(_, stage) | .Resuming(_, stage, _) => .Some(stage)
+        .Idle | .Staged(_, _) | .Interrupted(_, _, _) | .Ready(_, _) | .Paused(_) => .None
+    }
+}
 priv fn State.abandon(mut s: State) -> bool needs { client.sandboxes.Sandboxes } {
     match s.run {
         .Preparing(_, id, _) => { let _ = client.sandboxes.Sandboxes.ask(.Cancel(id)) }
@@ -87,6 +93,7 @@ priv fn State.hear(mut s: State, move e: client.sandboxes.Event) -> Option<Out> 
     if id != e.id { return .None }
     match move e.change {
         .Progress(_, stage, line) => {
+            if s.stage() != .Some(stage) || s.log.len() == 0 { s.log.append("==> ${stage.heading()}") }
             s.log.append(move line)
             if s.run is .Preparing(target, _, _) { s.run = .Preparing(target.clone(), id, stage) }
             else if s.run is .Claiming(_, _, text) { s.run = .Claiming(id, stage, text.clone()) }

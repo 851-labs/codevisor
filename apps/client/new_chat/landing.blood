@@ -12,8 +12,8 @@ fn State.refresh(mut s: State, now: u64) {
         .Next(_, .Worktree(_, _)) | .Waiting(_, .Worktree(_, _), _) => "Creating worktree…"
         .Building(_, _, _) | .Next(_, .CheckTree(_, _)) | .Waiting(_, .CheckTree(_, _), _) =>
             "Preparing the checkout…"
-        .Next(_, .Wait(_) | .Retry(_) | .Sandbox(_)) | .Waiting(_, .Wait(_) | .Retry(_) | .Sandbox(_), _) =>
-            "Starting sandbox…"
+        .SettingUp(_, _) | .Next(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_))
+        | .Waiting(_, .Wait(_) | .Retry(_) | .Look(_) | .Rent(_), _) => "Starting sandbox…"
         .Next(_, _) | .Waiting(_, _, _) | .Checkout(_, _, _) => "Starting chat…"
         .Remote(_, _, _) => "Connecting to the sandbox…"
         .Joining(_, _) | .SentToMachine(_, _) => "Opening chat…"
@@ -24,28 +24,16 @@ fn State.refresh(mut s: State, now: u64) {
     s.landing.set_status(.Some(move status), now)
 }
 fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.first is .Some(page) { s.starting(page, size, p, mut v); return }
-    let h = if s.submitted().is_some() { std.num.min(64.0, size.h * 0.22) }
-        else { std.num.max(40.0, size.h - 108.0) }
+    if s.first is .Some(page) { s.starting(page.editor, size, p, mut v); return }
+    if s.submitted().is_some() { s.starting(s.sandbox_reply, size, p, mut v); return }
+    let h = std.num.max(40.0, size.h - 108.0)
     v.col("starting chat", ui.Box { h: .Fill, align: .Center, gap: kit.SPACE_M }) { mut v =>
         v.scope("prompt", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
             s.landing.draw(p, mut v, size.w, h)
         }
-        if s.progress is .Sandbox(_, _) { s.setup_status(size, p, mut v) }
         if s.installing() {
             kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
             v.key(.Escape, ui.Mods {}, .Edit)
-        }
-        if s.progress is .Unlinked(_, _, _) {
-            note(mut v, "The sandbox started but its chat hasn’t connected. Check your connection and try again.", p)
-            kit.button(mut v, "reconnect", "Check Connection", kit.Button { role: .Primary }, p, .Reconnect)
-        }
-        if s.progress is .Halted(_, _, problem) {
-            note(mut v, problem.message(), p)
-            let primary = kit.Button { role: .Primary }
-            if problem is .Destroying { kit.button(mut v, "choose", "Choose Profile", primary, p, .Edit) }
-            else if problem is .Archived { kit.button(mut v, "backups", "Open Chat Backups", primary, p, .Retry) }
-            else { kit.button(mut v, "check", "Check Status", primary, p, .Retry) }
         }
         if s.progress is .NeedsHost(_) {
             note(mut v, "To send these files, choose a machine or remove them before starting a sandbox.", p)
@@ -64,68 +52,36 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
                 kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
             }
         }
-        if s.submitted().is_some() { s.reply_editor(size, p, mut v) }
     }
 }
 
-priv fn State.setup_status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let w = std.num.min(834.0, std.num.max(120.0, size.w - 32.0))
-    v.col("setup", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S, pad: ui.Insets { bottom: 24.0 } }) { mut v =>
-        let text = match s.setup.run {
-            .Idle | .Staged(_, _) | .Preparing(_, _, _) => "Starting sandbox…"
-            .Starting(_, stage) | .Resuming(_, stage, _) | .Claiming(_, stage, _) => stage.title()
-            .Interrupted(_, problem, _) => problem.message()
-            .Paused(_) => "This sandbox is paused. Wake it to continue."
-            .Ready(_, _) => "Opening chat…"
-        }
-        let color = if s.setup.run is .Interrupted(_, _, _) { p.red } else { p.label }
-        let running = s.timing is .Running(_, _, _) && s.setup.log.len() > 0
-        if running {
-            let arrow: kit.Symbol = if s.disclosure is .Open { .ChevronDown } else { .ChevronRight }
-            let label = if s.disclosure is .Open { "Hide Setup Log" } else { "Show Setup Log" }
-            let button = kit.Button {
-                role: .Ghost, symbol: move arrow, symbol_after: true, accessibility_label: label, help: text.clone()
-            }
-            kit.button(mut v, "progress", s.timing.label(), button, p, .Logs)
-        } else {
-            v.text("status", text, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
-        }
-        if !running {
-            v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
-                let primary = kit.Button { role: .Primary }
-                if s.setup.run is .Interrupted(_, problem, _) {
-                    let action = match problem.recovery() {
-                        .ChangeProfile => "Choose Profile", .RetrySetup => "Retry Setup", .CheckStatus => "Check Status"
-                        .Reconnect => "Reconnect", .Restore => "Restore Chat"
-                    }
-                    kit.button(mut v, "retry", action, primary, p, .SandboxAction(.Retry))
-                }
-                if s.setup.run is .Paused(_) { kit.button(mut v, "wake", "Wake", primary, p, .SandboxAction(.Wake)) }
-                if s.setup.log.len() > 0 {
-                    let label = if s.disclosure is .Open { "Hide Setup Log" } else { "Show Setup Log" }
-                    kit.button(mut v, "logs", label, kit.Button { role: .Ghost }, p, .Logs)
-                }
-            }
-        }
-        if s.disclosure is .Open && s.setup.log.len() > 0 {
-            let height = std.num.min(size.h * 0.36, 20.0 + s.setup.log.len().to_f32() * 18.0)
-            let style = v.style(ui.Style { bg: .Some(p.ink(0.04)), radius: 8.0, clip_children: true })
-            v.col("log", ui.Box { w: .Fixed(w), h: .Hug, style }) { mut v =>
-                let title = ui.Style {
-                    font: p.font(.CaptionStrong), color: .Some(p.secondary)
-                    pad: ui.Insets { left: 12.0, top: 6.0, bottom: 6.0 }
-                }
-                v.text("title", "Logs", v.style(title))
-                v.scope("lines", { (move m: kit.terminal.LogMsg) -> Msg => .LogList(move m) }) { mut v =>
-                    s.lines.draw(p, mut v, "Sandbox setup log", w, height)
-                }
-            }
-        }
+/// The same page for the sample provider, whose setup runs in the app.
+fn State.setup_status(s: State, size: ui.Size, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let problem: Option<str> = match s.setup.run {
+        .Interrupted(_, problem, _) => .Some(problem.message())
+        .Paused(_) => .Some("This sandbox is paused. Wake it to continue.")
+        .Idle | .Staged(_, _) | .Preparing(_, _, _) | .Starting(_, _) | .Resuming(_, _, _) | .Claiming(_, _, _)
+        | .Ready(_, _) => .None
     }
+    let title = if s.setup.run is .Interrupted(_, _, _) { "Sandbox failed" } else { "Starting sandbox…" }
+    s.draw_setup_line(title, p, mut v, .Logs)
+    if s.disclosure is .Open && s.setup.log.len() > 0 { s.draw_log(w, size.h, p, mut v) }
+    let .Some(words) = problem else { return }
+    let color = if s.setup.run is .Interrupted(_, _, _) { p.red } else { p.label }
+    v.text("status", words, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
+    let primary = kit.Button { role: .Primary }
+    if s.setup.run is .Interrupted(_, problem, _) {
+        let action = match problem.recovery() {
+            .ChangeProfile => "Choose Profile", .RetrySetup => "Retry Setup", .CheckStatus => "Check Status"
+            .Reconnect => "Reconnect", .Restore => "Restore Chat"
+        }
+        kit.button(mut v, "retry", action, primary, p, .SandboxAction(.Retry))
+    } else { kit.button(mut v, "wake", "Wake", primary, p, .SandboxAction(.Wake)) }
 }
 
 fn State.sync_log(mut s: State, now: u64) {
     s.lines = kit.terminal.LogState.new()
+    s.line_count = s.setup.log.len()
     let body = ""
     for i in 0..s.setup.log.len() {
         if i > 0 { body.push("\n") }
@@ -147,10 +103,8 @@ fn State.update_clock(mut s: State, mut c: ui.Cmds<Msg>) {
     }
     s.timing = .Stopped
 }
-fn SetupClock.label(t: SetupClock) -> str {
-    let .Running(_, _, seconds) = t else { return "Starting sandbox…" }
-    let elapsed = if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m ${seconds % 60}s" }
-    "Starting sandbox…  $elapsed"
+fn elapsed(seconds: u64) -> str {
+    if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m ${seconds % 60}s" }
 }
 
 fn State.capacity_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -220,9 +174,9 @@ pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, 
 
 fn State.submitted(s: State) -> Option<view Prompt> {
     match s.progress {
-        .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
+        .SettingUp(prompt, _) | .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
         .Next(prompt, step) | .Waiting(prompt, step, _) => {
-            if step is .Sandbox(_) | .Wait(_) | .Retry(_) { return .Some(prompt) }
+            if step is .Look(_) | .Rent(_) | .Wait(_) | .Retry(_) { return .Some(prompt) }
             .None
         }
         .Editing | .Installing(_, _) | .NeedsHost(_) | .Preparing(_) | .Building(_, _, _) | .Disconnected(_, _, _)
@@ -237,11 +191,13 @@ pub fn State.pending_title(s: State) -> str {
 
 /// Only a temporary presentation. No workspace exists yet and no synthetic id reaches the service.
 pub fn State.pending_row(s: State) -> Option<client.workspaces.Setup> {
-    if s.submitted().is_none() { return .None }
+    let rented = s.rental_id().is_some()
+    if !rented && s.submitted().is_none() { return .None }
     let project = if s.project() is .Some(p) { p.name.clone() } else { s.pending_title() }
-    let phase: client.workspaces.SetupPhase = if s.setup.run is .Interrupted(_, _, _) { .Failed }
+    let phase: client.workspaces.SetupPhase = if s.setup.run is .Interrupted(_, _, _)
+        || rented && s.progress is .Failed(_, _, _) | .Halted(_, _, _) { .Failed }
         else if s.setup.run is .Paused(_) { .Paused }
-        else if s.progress is .Unlinked(_, _, _) { .Disconnected }
+        else if s.progress is .Unlinked(_, _, _) | .Disconnected(_, _, _) { .Disconnected }
         else { .Running }
     let sandbox = "Sandbox"
     if s.place is .Sandbox(id) && s.profiles is .Ready(all)

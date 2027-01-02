@@ -5,10 +5,14 @@ pub struct State {
     priv boxes: Vec<api.Sandbox> = []
     priv list: Listing = .Wanted
     priv wakes: Vec<Wake> = []
+    priv returns: Vec<Return> = []
     priv serial: u64 = 0
     pub arrivals: Arrivals = Arrivals {}
 }
 enum Listing { Wanted, Asked(core.RequestId), Known }
+/// Nobody wants this machine any more. It is kept until its server has answered, over restarts too.
+priv struct Return { box: str, phase: ReturnPhase }
+priv enum ReturnPhase { Wanted, Asked(core.RequestId), Later }
 /// Somebody wants this machine to run. At most one for each.
 priv struct Wake { machine: str, serial: u64, phase: Phase }
 priv enum Phase {
@@ -22,9 +26,11 @@ pub enum Msg {
     Listing(core.RequestId), Waking(str, core.RequestId), Event(Event)
     /// Time to look how a start goes on, and the end of waiting for it.
     Look, GiveUp(u64)
+    Returning(str, core.RequestId), ReturnAgain(str)
     Arrival(ArrivalMsg)
 }
 priv const LOOK_MS: i64 = 2000
+priv const RETURN_AGAIN_MS: i64 = 15_000
 priv const LONGEST_WAKE_MS: i64 = 180_000
 priv const NOT_AWAKE: str = "The sandbox didn’t wake up. Try again in a moment."
 
@@ -56,6 +62,11 @@ pub fn State.wake_once(mut s: State, machine: client.workspaces.MachineId) {
     if s.power(machine) is .Paused(_) && !s.wakes.any({ w => w.machine == machine.text }) { s.wake(machine) }
 }
 
+pub fn State.release(mut s: State, move box: str) {
+    if !s.returns.any({ r => r.box == box }) { s.returns.push(Return { box: move box, phase: .Wanted }) }
+}
+pub fn State.unreturned(s: State) -> Vec<str> { [r.box.clone() for r in s.returns] }
+
 pub fn State.power(s: State, machine: client.workspaces.MachineId) -> client.workspaces.Power {
     let .Some(box) = s.box(machine.text) else { return .Awake }
     let rests = box.power is .Some(.Paused | .Waking)
@@ -82,6 +93,9 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg> nee
             return .Some(.Waking(w.machine.clone(), Rentals.ask(home.id, .Wake(box.id.clone()))))
         }
     }
+    for r in s.returns {
+        if r.phase is .Wanted { return .Some(.Returning(r.box.clone(), Rentals.ask(home.id, .Remove(r.box.clone())))) }
+    }
     if !(s.list is .Wanted) { return .None }
     if s.wakes.is_empty() && !known.machines.any({ m => m.kind is .Sandbox }) { return .None }
     .Some(.Listing(Rentals.ask(home.id, .List)))
@@ -97,6 +111,8 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             }
         }
         .Look => s.list = .Wanted
+        .Returning(box, id) => for r in mut s.returns { if r.box == box { r.phase = .Asked(id) } }
+        .ReturnAgain(box) => for r in mut s.returns { if r.box == box && r.phase is .Later { r.phase = .Wanted } }
         .GiveUp(serial) => for w in mut s.wakes {
             if w.serial == serial && !(w.phase is .Failed(_)) { w.phase = .Failed(NOT_AWAKE) }
         }
@@ -107,7 +123,16 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
 
 priv fn State.hear(mut s: State, move e: Event, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
     match move e.answer {
-        .Removed(_) => {}
+        .Removed(result) => {
+            let i = s.returns.find_index({ r => r.phase is .Asked(id) && id == e.id }) ?? return
+            let box = s.returns[i].box.clone()
+            if result is .Ok(_) | .Err(.Refused { status: 404, .. }) {
+                s.returns.retain { r => r.box != box }
+                return
+            }
+            s.returns[i].phase = .Later
+            cmds.after(std.time.millis(RETURN_AGAIN_MS), .ReturnAgain(move box))
+        }
         .Listed(result) => {
             if !(s.list is .Asked(id) && id == e.id) { return }
             s.list = .Known

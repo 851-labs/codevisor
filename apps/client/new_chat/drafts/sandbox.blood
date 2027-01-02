@@ -15,22 +15,14 @@ pub fn State.save_reply(
     mut s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
     mut book: client.composer.DraftBook
 ) {
+    if s.rental_id().is_some() {
+        let .Some(page) = move std.mem.replace(mut s.first, .None) else { return }
+        page.editor.chat_draft(machine.text, chat.text, mut book)
+        s.first = .Some(move page)
+        return
+    }
     let active = s.progress is .Remote(_, _, id) | .Unlinked(_, _, id) && id == chat
     if !active { return }
     s.sandbox_reply.chat_draft(machine.text, chat.text, mut book)
     s.sandbox_reply = client.composer.State.new()
-}
-
-fn State.reply_editor(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let w = s.landing.page.reading_width(size.w)
-    let layout = client.composer.Layout.new(s.sandbox_reply, w, p, mut v)
-    let height = layout.height()
-    v.spacer("space", .Fill, .Fill)
-    let frame = ui.Box { w: .Fixed(w), h: .Fixed(height + kit.SPACE_L), pad: ui.Insets { bottom: kit.SPACE_L } }
-    v.stack("editor", frame) { mut v =>
-        v.scope("follow up", { (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut v =>
-            s.sandbox_reply.draw(layout, height, .Blocked(.Connecting), p, mut v)
-            s.sandbox_reply.draw_tips(p, mut v)
-        }
-    }
 }

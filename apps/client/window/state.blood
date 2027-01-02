@@ -309,6 +309,7 @@ pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpo
     if move record.sending is .Some(all) {
         for saved in move all { s.chosen.records.sending.push(.Restoring(move saved)) }
     }
+    if move record.returns is .Some(all) { for box in move all { s.chosen.rentals.release(move box) } }
     if move record.first is .Some(first) {
         s.draft.restore_first(move first)
         if s.draft.has_first() && s.shell.requested.is_none() { s.show(.NewChat, 0) }

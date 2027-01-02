@@ -1,0 +1,159 @@
+/// The machine that a first message rents. Its id was saved before the first request, so whatever happens, one message
+/// never has two machines, and it is said once.
+namespace client.new_chat
+
+priv const MOST_TRIES: u64 = 5
+enum SetupLog { Resting, Wanted, Reading(core.RequestId) }
+
+priv fn looks_again(why: api.Failure) -> bool { why.is_for_later() || why is .Unreadable { .. } }
+
+fn State.rented(s: State, text: Prompt, step: Step, asked: core.RequestId, result: Result<api.Sandbox, api.Failure>)
+    -> Progress {
+    let .Err(why) = result else { return if result is .Ok(box) { received(text, box) } else { .Editing } }
+    match step {
+        .Look(r) => {
+            if why is .Refused { status: 404, .. } {
+                let .Some(reason) = r.refusal else { return .Next(text.clone(), .Rent(r.clone())) }
+                return .Failed(text.clone(), .Look(Rental { request: r.request.clone() }), reason.clone())
+            }
+            if why.is_for_later() { return .Disconnected(text.clone(), step.clone(), asked) }
+        }
+        .Rent(r) => {
+            let next = r.clone()
+            if looks_again(why) {
+                // Nobody knows whether it is there. Asking for it costs nothing, and renting again might.
+                next.tries += 1
+                if next.tries < MOST_TRIES { return .Disconnected(text.clone(), .Look(move next), asked) }
+            } else if why is .Refused { status: 409, message } {
+                next.refusal = .Some(message.clone())
+                return .Next(text.clone(), .Look(move next))
+            }
+            return .Failed(text.clone(), .Look(Rental { request: r.request.clone() }), why.message())
+        }
+        .Wait(id) | .Retry(id) => {
+            if why.is_for_later() { return .Disconnected(text.clone(), .Wait(id.clone()), asked) }
+            if why is .Refused { status: 404, .. } && s.first is .Some(page) && page.intent.rental is .Some(request) {
+                let again = Step.Look(Rental { request: request.clone() })
+                return .Failed(text.clone(), again, "The sandbox was removed before it was ready.")
+            }
+        }
+        .Scratch | .Worktree(_, _) | .CheckTree(_, _) | .Start(_) | .Mode(_, _) => {}
+    }
+    .Failed(text.clone(), step.clone(), why.message())
+}
+
+fn State.rental_id(s: State) -> Option<str> {
+    if s.first is .Some(page) && page.intent.rental is .Some(r) { r.id.clone() } else { .None }
+}
+fn State.want_log(mut s: State) {
+    if s.first is .Some(page) && page.log is .Resting && page.box is .Some(_) { s.set_log(.Wanted) }
+}
+fn State.set_log(mut s: State, move log: SetupLog) {
+    let .Some(page) = move std.mem.replace(mut s.first, .None) else { return }
+    page.log = move log
+    s.first = .Some(move page)
+}
+fn State.saw_box(mut s: State, box: api.Sandbox) {
+    let .Some(page) = move std.mem.replace(mut s.first, .None) else { return }
+    page.box = .Some(box.clone())
+    s.first = .Some(move page)
+}
+/// Whether it was the log that this page waits for.
+fn State.take_log(mut s: State, id: core.RequestId, answer: client.projects.Answer) -> bool {
+    let .Log(result) = answer else { return false }
+    if !(s.first is .Some(page) && page.log is .Reading(active) && active == id) { return true }
+    s.set_log(.Resting)
+    let .Ok(all) = result else { return true }
+    let lines = log_text(all)
+    let body = std.text.join(lines, "\n")
+    s.lines = kit.terminal.LogState.new()
+    s.line_count = lines.len()
+    s.lines.append(std.bytes.of_str(body).view_of(), 0)
+    true
+}
+fn State.ask_log(s: State, host: client.workspaces.MachineId) -> Option<Msg> needs { client.projects.Projects } {
+    let page = s.first?
+    if !(page.log is .Wanted) { return .None }
+    .Some(.ReadingLog(client.projects.Projects.ask(host, .Log(s.rental_id()?))))
+}
+
+/// The line over the log, as today's app has it: what happens, for how long, and the chevron that opens the log.
+fn State.draw_setup_line(s: State, title: str, p: kit.Palette, mut v: ui.View<Msg>, move msg: Msg) {
+    let open = s.disclosure is .Open
+    v.stack("rental", ui.Box { w: .Hug, h: .Fixed(24.0) }) { mut v =>
+        v.row("line", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            let font = p.font(.Callout)
+            v.text("title", title, v.style(ui.Style { font, color: .Some(p.secondary) }))
+            if s.timing is .Running(_, _, seconds) {
+                v.text("time", elapsed(seconds), v.style(ui.Style { font, color: .Some(p.tertiary) }))
+            }
+            v.stack("chevron", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0) }) { mut v =>
+                let turn = v.spring("turn", if open { 1.0 } else { 0.0 }, p.motion().token())
+                kit.chevron(mut v, turn, 12.0, p.tertiary)
+            }
+        }
+        let label = if open { "Hide Setup Log" } else { "Show Setup Log" }
+        kit.hit_area(mut v, label, kit.ControlState {}, move msg)
+        v.describe(if open { ui.EXPANDED } else { ui.COLLAPSED }, "")
+    }
+}
+fn State.draw_rental(s: State, size: ui.Size, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let failed = s.progress is .Failed(_, _, _) | .Halted(_, _, _)
+    s.draw_setup_line(if failed { "Sandbox failed" } else { "Starting sandbox…" }, p, mut v, .CheckoutDetails)
+    if !(s.disclosure is .Open) { return }
+    s.draw_log(w, size.h, p, mut v)
+    if s.progress is .Next(_, _) | .Waiting(_, _, _) | .SettingUp(_, _) {
+        kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
+    }
+}
+priv const LOG_HEIGHT: f32 = 150.0
+fn State.draw_log(s: State, w: f32, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let limit = std.num.min(LOG_HEIGHT, room * 0.3)
+    let height = std.num.min(limit, 20.0 + std.num.max(1, s.line_count).to_f32() * 18.0)
+    let style = v.style(ui.Style {
+        bg: .Some(p.ink(0.03)), radius: 6.0, clip_children: true, border_w: 1.0, border: .Some(p.ink(0.1))
+    })
+    v.col("log", ui.Box { w: .Fixed(w), h: .Hug, style }) { mut v =>
+        let title = ui.Style {
+            font: p.font(.CaptionStrong), color: .Some(p.secondary)
+            pad: ui.Insets { left: 10.0, top: 6.0, bottom: 6.0 }
+        }
+        v.text("title", "Logs", v.style(title))
+        kit.divider(mut v, "under", p)
+        v.scope("lines", { (move m: kit.terminal.LogMsg) -> Msg => .LogList(move m) }) { mut v =>
+            s.lines.draw(p, mut v, "Sandbox setup log", w, height)
+        }
+    }
+}
+/// A Cloud's log doesn't say which step a line is from, and then a heading would be wrong.
+priv fn log_text(all: Vec<api.SandboxSetupLog>) -> Vec<str> {
+    let steps = !all.is_empty() && all.any({ one => one.stage != all[0].stage })
+    let out: Vec<str> = []
+    for i in 0..all.len() {
+        if steps && (i == 0 || all[i].stage != all[i - 1].stage) { out.push("==> ${step_title(all[i].stage)}") }
+        out.push(all[i].line.clone())
+    }
+    out
+}
+priv fn step_title(stage: api.SandboxSetupStage) -> str {
+    match stage {
+        .Tart => "Installing Tart", .Container => "Installing Apple’s container tool", .Image => "Setting up the image"
+        .Create => "Creating sandbox", .Boot => "Booting sandbox", .Install => "Installing Codevisor"
+        .SignIn => "Signing in to Codevisor", .Sync => "Syncing your setup", .Clone => "Preparing the folder"
+        .Unrecognized(text) => text.clone()
+    }
+}
+/// What stops a machine that is there, and the next safe step.
+fn State.draw_standing(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let primary = kit.Button { role: .Primary }
+    if s.progress is .Unlinked(_, _, _) {
+        note(mut v, "The sandbox started but its chat hasn’t connected. Check your connection and try again.", p)
+        kit.button(mut v, "reconnect", "Check Connection", primary, p, .Reconnect)
+    }
+    if s.progress is .Halted(_, _, problem) {
+        note(mut v, problem.message(), p)
+        if problem is .Destroying { kit.button(mut v, "choose", "Choose Profile", primary, p, .Edit) }
+        else if problem is .Archived { kit.button(mut v, "backups", "Open Chat Backups", primary, p, .Retry) }
+        else { kit.button(mut v, "check", "Check Status", primary, p, .Retry) }
+    }
+}

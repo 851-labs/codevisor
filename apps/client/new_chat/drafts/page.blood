@@ -4,19 +4,23 @@ struct StartingChat {
     intent: client.projects.FirstMessage
     editor: client.composer.State
     branch: Option<str> = .None
+    /// The rented machine as it was seen last, and what it wrote while it was set up.
+    box: Option<api.Sandbox> = .None
+    log: SetupLog = .Resting
 }
 
 
 fn State.follow_up_draft(mut s: State, mut book: client.composer.DraftBook) {
     let .Some(page) = move std.mem.replace(mut s.first, .None) else { return }
-    if page.intent.body.id is .Some(chat) {
+    // The chat on a rented machine gets its id there.
+    if page.intent.rental is .None && page.intent.body.id is .Some(chat) {
         page.editor.chat_draft(page.intent.target.machine, chat, mut book)
     }
     s.first = .Some(move page)
 }
 
 fn State.on_follow_up(mut s: State, move m: client.composer.Msg, mut c: ui.Cmds<Msg>) -> Option<Out> {
-    if s.submitted().is_some() { return s.write_reply(move m, mut c) }
+    if s.first.is_none() && s.submitted().is_some() { return s.write_reply(move m, mut c) }
     let .Some(page) = move std.mem.replace(mut s.first, .None) else { return .None }
     if m is .Mounted { field } { c.focus(field) }
     let out = c.scope({ (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut cmds =>
@@ -27,46 +31,54 @@ fn State.on_follow_up(mut s: State, move m: client.composer.Msg, mut c: ui.Cmds<
     .None
 }
 
-fn State.starting(s: State, page: StartingChat, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+/// `editor` is for what comes after the first message.
+fn State.starting(s: State, editor: client.composer.State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let w = s.landing.page.reading_width(size.w)
-    let layout = client.composer.Layout.new(page.editor, w, p, mut v)
+    let layout = client.composer.Layout.new(editor, w, p, mut v)
     let height = layout.height()
     let room = std.num.max(40.0, size.h - height - kit.SPACE_L)
-    let details = page.intent.checkout.is_some() && s.disclosure is .Open
-    let actions: f32 = if s.progress is .Failed(_, _, _) { 100.0 } else { 0.0 }
-    let limit = std.num.max(40.0, room - actions - if details { 108.0 } else { 36.0 })
+    let preview = s.first.is_none()
+    let rented = preview || s.rental_id().is_some()
+    let tree = s.first is .Some(one) && one.intent.checkout.is_some()
+    let details = (tree || rented) && s.disclosure is .Open
+    let actions: f32 = if s.progress is .Failed(_, _, _) | .Halted(_, _, _) | .Unlinked(_, _, _) { 100.0 } else { 0.0 }
+    let opened: f32 = if rented { 220.0 } else { 108.0 }
+    let limit = std.num.max(40.0, room - actions - if details { opened } else { 36.0 })
     v.col("starting chat", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { bottom: kit.SPACE_L } }) { mut v =>
         v.scope("prompt", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
             let row = s.landing.single_row_height(mut v, w, p.metrics)
-            let h = std.num.min(limit, row + 30.0)
+            let h = std.num.min(limit, row + if rented { 16.0 } else { 30.0 })
             v.stack("message", ui.Box { w: .Fill, h: .Fixed(h) }) { mut v =>
                 s.landing.draw(p, mut v, size.w, h)
             }
         }
         v.col("setup", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
-            if page.intent.checkout.is_some() { s.checkout_details(page, p, mut v) }
+            if s.progress is .Sandbox(_, _) { s.setup_status(size, w, p, mut v) }
+            else if rented { s.draw_rental(size, w, p, mut v); s.draw_standing(p, mut v) }
+            else if tree && s.first is .Some(page) { s.checkout_details(page, p, mut v) }
             else if s.progress is .Next(_, _) | .Waiting(_, _, _) | .Joining(_, _) | .SentToMachine(_, _) {
                 note(mut v, "Starting chat…", p)
             }
             if s.progress is .Failed(_, step, why) {
                 v.text("notice", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.red) }))
                 v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
-                    kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary }, p, .Retry)
+                    let again = if step is .Retry(_) { "Retry Setup" } else { "Try Again" }
+                    kit.button(mut v, "retry", again, kit.Button { role: .Primary }, p, .Retry)
                     if step is .Worktree(_, _) {
                         kit.button(mut v, "folder", "Use Project Folder", kit.Button {}, p, .Folder)
                     }
-                    kit.button(mut v, "edit", page.edit_title(), kit.Button {}, p, .Edit)
+                    kit.button(mut v, "edit", edit_title(editor), kit.Button {}, p, .Edit)
                 }
             } else if s.progress is .Disconnected(_, _, _) {
                 note(mut v, "Connection lost. Waiting for the machine to reconnect…", p)
-                kit.button(mut v, "edit", page.edit_title(), kit.Button {}, p, .Edit)
+                kit.button(mut v, "edit", edit_title(editor), kit.Button {}, p, .Edit)
             }
         }
         v.spacer("space", .Fill, .Fill)
         v.stack("editor", ui.Box { w: .Fixed(w), h: .Fixed(height) }) { mut v =>
             v.scope("follow up", { (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut v =>
-                page.editor.draw(layout, height, .Blocked(.Connecting), p, mut v)
-                page.editor.draw_tips(p, mut v)
+                editor.draw(layout, height, .Blocked(.Connecting), p, mut v)
+                editor.draw_tips(p, mut v)
             }
         }
     }
@@ -98,8 +110,8 @@ priv fn State.checkout_details(s: State, page: StartingChat, p: kit.Palette, mut
     }
 }
 
-priv fn StartingChat.edit_title(page: StartingChat) -> str {
-    if page.editor.text().is_empty() { "Edit Message" } else { "Edit Both Messages" }
+priv fn edit_title(editor: client.composer.State) -> str {
+    if editor.text().is_empty() { "Edit Message" } else { "Edit Both Messages" }
 }
 
 /// Leaving checkout abandons the provisional chat ID. Put both messages back in the editable draft.
