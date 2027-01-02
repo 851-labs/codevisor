@@ -2,7 +2,7 @@
 
 ## Left
 
-- [ ] (L) Open a live page on the workspace’s machine from a tab, split or chat link. Start at Google or the saved address and keep the same page when I move it.
+- [x] (L) Open a live page on the workspace’s machine from a tab, split or chat link. Start at Google or the saved address and keep the same page when I move it.
 - [x] (L) Keep local browser sign-ins when updating from Swift on Mac and when going back.
 - [ ] (L) Verify the signed update across multiple machines and keep cookies in sync when switching clients.
 - [x] (M) Use ⌘L to edit an address or search Google. Keep focus and typed text and explain empty or invalid input.
