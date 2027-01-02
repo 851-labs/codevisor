@@ -109,11 +109,11 @@ priv fn LogState.reply(s: LogState, e: ui.InputEvent, place: LogViewport) -> ui.
         }
         .Move => {
             let spot = s.spot(place, e.x, e.y)
-            if s.selection_drag.pressed is .Some(from) {
-                let pull = if e.y < 0.0 { e.y } else if e.y > place.h { e.y - place.h } else { 0.0 }
-                return if spot == from && pull == 0.0 && !s.selection_drag.has_moved { .Take } else {
-                    .Send(.Drag { spot, overshoot: pull })
-                }
+            let pull = if e.y < 0.0 { e.y } else if e.y > place.h { e.y - place.h } else { 0.0 }
+            match s.selection_drag.hold(spot, pull) {
+                .Free => {}
+                .Rests => return .Take
+                .Drags => return .Send(.Drag { spot, overshoot: pull })
             }
             let over = s.link_under(spot)
             if over == s.hover { .Take } else { .Send(.Hover(if over is .Some(_) { .Some(spot) } else { .None })) }
