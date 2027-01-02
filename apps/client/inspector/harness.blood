@@ -96,7 +96,9 @@ fn State.draw_harness(
             }
         }
     }
-    if online && r.limits.problem() { retry_button(mut v, "Usage", .Usage, online, p) }
+    if online && r.limits is .Failed(_, reason) && !has_usage {
+        if s.heading(.Usage, w, p, mut v) { failed_card(mut v, "Usage", .Usage, reason, w, p) }
+    } else if online && r.limits.problem() { retry_button(mut v, "Usage", .Usage, online, p) }
     if has_context && s.heading(.Context, w, p, mut v) {
         kit.group(mut v, "context", "", r.context.caption(online), b, p) { mut v =>
             if r.context.data() is .Some(.Some(context)) { draw_context(mut v, context, inner, p) }
@@ -106,9 +108,21 @@ fn State.draw_harness(
             if !totals.is_empty() { metrics(mut v, "Context", totals, inner, p) }
         }
     }
-    if online && r.context.problem() { retry_button(mut v, "Context", .Context, online, p) }
+    if online && r.context is .Failed(_, reason) && !has_context {
+        if s.heading(.Context, w, p, mut v) { failed_card(mut v, "Context", .Context, reason, w, p) }
+    } else if online && r.context.problem() { retry_button(mut v, "Context", .Context, online, p) }
     if online && !has_usage && !has_context && !r.limits.problem() && !r.context.problem() {
         tab_notice(mut v, "No usage information", w, p)
+    }
+}
+
+/// In the place of a card that was never read: why, and a way to try again.
+priv fn failed_card(mut v: ui.View<Msg>, name: str, move part: Retry, reason: str, w: f32, p: kit.Palette) {
+    let b = ui.Box { w: .Fixed(w), pad: ui.Insets.all(ROW_PADDING), gap: kit.SPACE_S }
+    kit.group(mut v, "failed-$name", "", "", b, p) { mut v =>
+        let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
+        v.text_box("reason", reason, .Fill, .Hug, ink)
+        retry_button(mut v, name, move part, true, p)
     }
 }
 

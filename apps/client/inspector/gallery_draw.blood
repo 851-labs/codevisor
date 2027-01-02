@@ -154,6 +154,33 @@ priv fn Gallery.tile(
     let key = "media-$i"
     let from = kit.hit_id(v.scope_id().child(key))
     let size = ui.Size { w: side, h: side }
+    let at = g.tiles.find_index({ t => t.file == item.attachment.file_id })
+    if source(item.attachment, machine).kind is .Picture {
+        if at is .Some(index) && g.tiles[index].stage is .Ready(image) {
+            let action: Msg = .Gallery(.Preview(i, from, machine.clone()))
+            kit.images.thumbnail(mut v, key, image, size, p, move action)
+            return
+        }
+        let b = ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, gap: kit.SPACE_XS }
+        v.col(key, b) { mut v =>
+            if at is .Some(index) && g.tiles[index].stage is .Failed(why) {
+                let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+                let short = kit.truncate_if_needed(mut v, why, p.font(.Caption), side, .Tail)
+                v.text("reason", short ?? why.clone(), ink)
+                let open: Msg = .Gallery(.Preview(i, kit.hit_id(v.scope_id().child("original")), machine.clone()))
+                let b = kit.Button { size: .Small, max_w: side, accessibility_label: "Open original $name" }
+                kit.button(mut v, "original", "Open", b, p, move open)
+                let retry: Msg = .Gallery(.Retry(item.attachment.file_id.clone()))
+                kit.button(mut v, "again", "Try Again", kit.Button { size: .Small, max_w: side }, p, move retry)
+            } else { kit.spinner(mut v, "spinner", "Loading $name", 16.0, p) }
+        }
+        return
+    }
+    let name = item.attachment.name
+    let origin = if item.source is .Tool { "Tool" } else { "Message" }
+    let key = "media-$i"
+    let from = kit.hit_id(v.scope_id().child(key))
+    let size = ui.Size { w: side, h: side }
     if source(item.attachment, machine).kind is .Picture {
         let at = g.tiles.find_index({ t => t.file == item.attachment.file_id })
         if at is .Some(index) && g.tiles[index].stage is .Ready(image) {
@@ -180,9 +207,16 @@ priv fn Gallery.tile(
     let style = kit.IconButton { side, radius: 6.0 }
     let title = "$name · $origin · Video $duration"
     v.stack(key, ui.Box { w: .Fixed(side), h: .Fixed(side) }) { mut v =>
-        let id = kit.hit_id(v.scope_id().child("action").child("play"))
-        v.scope("action", { (move _play: bool) -> Msg => .Gallery(.Preview(i, id, machine.clone())) }) { mut v =>
-            kit.icon_button(mut v, "play", title, .None, style, p, true)
+        // Until its picture is there, and for good when the machine can make none, a plain tile plays it.
+        if at is .Some(index) && g.tiles[index].stage is .Ready(image) {
+            let id = kit.hit_id(v.scope_id().child("frame"))
+            let named = kit.images.Image { name: title, ..image.clone() }
+            kit.images.thumbnail(mut v, "frame", named, size, p, .Gallery(.Preview(i, id, machine.clone())))
+        } else {
+            let id = kit.hit_id(v.scope_id().child("action").child("play"))
+            v.scope("action", { (move _play: bool) -> Msg => .Gallery(.Preview(i, id, machine.clone())) }) { mut v =>
+                kit.icon_button(mut v, "play", title, .None, style, p, true)
+            }
         }
         let offset = (side - 24.0) / 2.0
         kit.decoration(mut v, "badge", ui.Rect.new(offset, offset, 24.0, 24.0), ui.Style {}) { mut v =>
@@ -193,7 +227,7 @@ priv fn Gallery.tile(
             kit.draw_symbol(mut v, "symbol", client.icons.Icon.Play.symbol(), 12.0, 11.0, ui.SYMBOL_SEMIBOLD, kit.white(1.0))
         }
         if !duration.is_empty() {
-            let font = p.font_with_face(.Caption, ui.FACE_REGULAR)
+            let font = p.font_with_face(.Caption, ui.FACE_SEMIBOLD)
             let width = v.measure_text(duration, font) + kit.SPACE_S
             let rect = ui.Rect.new(side - width - 4.0, side - 20.0, width, 16.0)
             kit.place(mut v, "time", rect) { mut v =>
