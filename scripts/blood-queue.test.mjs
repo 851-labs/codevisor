@@ -202,3 +202,9 @@ test("the signed app is built again when a package of its Mac library changes", 
   for (const name of ["CodevisorMacHost", ...used])
     assert.ok(paths.includes(`packages/swift/${name}/**`), name)
 })
+
+test("the check of some folders leaves out what needs a real screen, as the others do", () => {
+  const commands = textOf("test-blood-folders").match(/^.*\bb(?:\.cmd)? test .*$/gm)
+  assert.equal(commands.length, 3)
+  for (const command of commands) assert.match(command, / --skip-tag screen$/)
+})
