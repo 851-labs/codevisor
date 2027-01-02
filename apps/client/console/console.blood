@@ -21,7 +21,25 @@ pub layer LiveTerminals(
     }
 }
 
+/// Output that nobody sees comes in larger portions, so a build behind another tab doesn't keep the window busy. Until
+/// the next one it stays in the connection, and keys and everything else go on at once.
+enum Pace { Seen, Unseen { rests_until_ns: u64 } }
+priv const UNSEEN_REST_MS: u64 = 250
+/// A look that brought less than this had everything that there was.
+priv const MUCH_BYTES: u64 = 8192
+fn Pace.rests(p: Pace, now_ns: u64) -> bool { p is .Unseen { rests_until_ns } && now_ns < rests_until_ns }
+/// A program that prints a lot must not wait for the window, and neither must the rest of a message.
+fn Pace.after_look(p: Pace, bytes: u64, now_ns: u64) -> Pace {
+    if p is .Seen { return .Seen }
+    let has_all = bytes > 0 && bytes < MUCH_BYTES
+    .Unseen { rests_until_ns: if has_all { now_ns + UNSEEN_REST_MS * 1_000_000 } else { 0 } }
+}
+fn Pace.of(presence: client.workspaces.Presence) -> Pace {
+    if presence is .Hidden { .Unseen { rests_until_ns: 0 } } else { .Seen }
+}
+
 linear struct Session {
+    pace: Pace = .Seen
     socket: http_client.WebSocket, target: client.workspaces.Target, id: str, protocol: Protocol
 }
 fn Session.close(move s: Session) needs { std.sys.Net, std.sys.Poll } {
@@ -82,4 +100,13 @@ test "a saved terminal resource survives being restored as a second split" {
     assert resource(target) == "original"
     target.resource = .None
     assert resource(target) == "workspace:other:2"
+}
+
+test "output that nobody sees comes in portions, but a program that prints a lot never waits" {
+    let ms = 1_000_000u64
+    assert !Pace.of(.Visible).after_look(20, 5 * ms).rests(5 * ms)
+    let quiet = Pace.of(.Hidden).after_look(20, 5 * ms)
+    assert quiet.rests(254 * ms) && !quiet.rests(255 * ms)
+    for bytes in [0u64, 8192] { assert !Pace.of(.Hidden).after_look(bytes, 5 * ms).rests(5 * ms) }
+    assert !Pace.of(.Hidden).rests(0)
 }
