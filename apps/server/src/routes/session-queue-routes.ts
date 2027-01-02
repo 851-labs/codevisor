@@ -13,6 +13,7 @@ import {
   writeJson
 } from "../server-context.js"
 import type { CodevisorServerServices } from "../server-context.js"
+import { replyToParkedQuestion } from "./parked-questions.js"
 import { refuseWhileUpdating, sendQueuedPromptNow } from "./prompt-delivery.js"
 import type { PromptDeliveryOutcome } from "./prompt-delivery.js"
 import { drainPromptQueue, publishPromptQueue } from "./prompt-queue.js"
@@ -132,6 +133,7 @@ const sendNow = async (route: RouteContext, params: Record<string, string>): Pro
   await refuseWhileUpdating(services, routeState, id)
   if (await isSteered(route, id, queueId)) return interruptForSteer(route, id, queueId)
 
+  await replyToParkedQuestion(services, fanout, config.id, id)
   const outcome = await sendQueuedPromptNow(services, fanout, routeState, config.id, id, queueId)
   writeJson(response, 200, acceptedPrompt(id, queueId, outcome))
   void drainQueueQuietly(route, id)

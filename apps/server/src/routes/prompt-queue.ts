@@ -264,7 +264,7 @@ const dispatchNextPrompt = async (
     if (
       (await heldForUsageLimit(services, sessionId)) ||
       (await heldForHandoff(services, sessionId)) ||
-      (await heldByParkedQuestion(services, fanout, serverId, sessionId))
+      (await heldByParkedQuestion(services, sessionId))
     ) {
       await publishPromptQueue(services.db, fanout, sessionId)
       return

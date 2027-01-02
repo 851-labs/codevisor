@@ -54,6 +54,7 @@ priv fn sent_now(app: server.app.App, chat: str, id: str) -> server.values.Value
         if !interrupt_step(app, agent)? { let _ = server.sessions.cancel_turn(app, chat)? }
         return accepted(chat, id, delivered("steered"))
     }
+    reply_to_parked_question(app, chat)?
     let outcome = send_now(app, chat, id)?
     drain_later(app, chat)
     accepted(chat, id, outcome)

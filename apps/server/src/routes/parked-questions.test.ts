@@ -41,9 +41,14 @@ const openSession = async (server: RunningCodevisorServer, folderName: string): 
   )
 }
 
-const prompt = (server: RunningCodevisorServer, sessionId: string, text: string) =>
+const prompt = (
+  server: RunningCodevisorServer,
+  sessionId: string,
+  text: string,
+  delivery?: "queue"
+) =>
   jsonRequest(server, `/v1/sessions/${sessionId}/prompt`, {
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, delivery }),
     method: "POST"
   })
 
@@ -76,6 +81,7 @@ const restartedWithParkedQuestion = async (
     readonly withTask?: boolean
     readonly plan?: boolean
     readonly beforePlan?: string
+    readonly queued?: string
   } = {}
 ) => {
   const { agents, services } = await makeServices("server-a")
@@ -96,11 +102,21 @@ const restartedWithParkedQuestion = async (
     )
   }
 
+  if (options.queued !== undefined) {
+    expect((await prompt(server, sessionId, options.queued, "queue")).status).toBe(202)
+  }
+
   await pauseForUpdate(server)
   await run(server.close)
   const restarted = await startWithApp(services, undefined, paths)
   await waitFor(() => !existsSync(paths.pausedTurnsPath))
   return { agents, services, restarted, sessionId }
+}
+
+const restartSettled = async (server: RunningCodevisorServer, sessionId: string) => {
+  const quietFor = 300
+  const until = Date.now() + quietFor
+  while (Date.now() < until) await transcript(server, sessionId)
 }
 
 const answered = {
@@ -171,6 +187,50 @@ describe("questions parked by an update restart", () => {
         updateResumeNotice(["Dev server"])
       ].join("\n\n")
     )
+  })
+
+  it.each([false, true])(
+    "keeps a message that the user had queued for after the answer (with a stopped task: %s)",
+    async (withTask) => {
+      const { agents, services, restarted, sessionId } = await restartedWithParkedQuestion({
+        queued: "then write the tests",
+        withTask
+      })
+      const queued = async () =>
+        (await run(services.db.listVisiblePromptQueue(sessionId))).map(({ text }) => text)
+      const waiting = withTask ? 2 : 1
+      await waitFor(
+        async () => (await run(services.db.listPromptQueue(sessionId))).length === waiting
+      )
+      await restartSettled(restarted, sessionId)
+
+      expect((await transcript(restarted, sessionId)).pendingQuestion).toBeDefined()
+      expect(await queued()).toContain("then write the tests")
+
+      await answer(restarted, sessionId, answered)
+      await waitFor(() => agents.prompts.length === 3)
+      expect(agents.prompts[1]?.[1]).toContain("- Which database? → Postgres")
+      expect(agents.prompts[2]?.[1]).toBe("then write the tests")
+      expect(questionOutcomes(services, sessionId)).toEqual(["answered"])
+    }
+  )
+
+  it("takes a queued message as the reply when the user sends it now", async () => {
+    const { agents, services, restarted, sessionId } = await restartedWithParkedQuestion({
+      queued: "use whatever you like"
+    })
+    const [item] = await run(services.db.listVisiblePromptQueue(sessionId))
+
+    const sent = await jsonRequest(
+      restarted,
+      `/v1/sessions/${sessionId}/queue/${item?.id}/send-now`,
+      { method: "POST" }
+    )
+    expect(sent.status).toBe(200)
+    await waitFor(() => agents.prompts.length === 2)
+
+    expect(agents.prompts[1]?.[1]).toBe("use whatever you like")
+    expect(questionOutcomes(services, sessionId)).toEqual(["replied"])
   })
 
   it("resolves it as replied when the user sends a message instead", async () => {
