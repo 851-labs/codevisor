@@ -110,8 +110,19 @@ priv fn Readings.info_status(r: Readings, online: bool, empty: bool) -> str {
     if size.is_empty() { return "Git · $status" }
     "Git · $status\nSize · $size"
 }
-fn Readings.machine(r: Readings, online: bool) -> Vec<InfoRow> {
+/// How a machine is reached, for one that isn't this computer.
+priv fn route_name(reach: client.workspaces.Reach) -> Option<str> {
+    let .Online(route) = reach else { return .None }
+    match route {
+        .Lan => .Some("Local network"), .Relay => .Some("Codevisor Relay"), .Direct => .Some("Direct")
+        .ThisComputer => .None
+    }
+}
+fn Readings.machine(r: Readings, online: bool, reach: client.workspaces.Reach) -> Vec<InfoRow> {
     let rows: Vec<InfoRow> = []
+    if route_name(reach) is .Some(route) {
+        rows.push(fact("Connection", client.icons.Icon.MachineRoute.symbol(), route.clone()))
+    }
     if online || r.latency.data().is_some() {
         rows.push(fact("Latency", client.icons.Icon.Latency.symbol(), latency_label(r.latency)))
     }
@@ -173,7 +184,9 @@ fn State.draw_details(s: State, section: Section, of: Subject, w: f32, p: kit.Pa
             }
         } else if s.heading(.Stats, w, p, mut v) {
             kit.group(mut v, "data", "", "", b, p) { mut v =>
-                s.readings.draw_stats(online, inner, p, mut v)
+                let reach: client.workspaces.Reach = .Connecting
+                if of.machine is .Some(host) { reach = host.reach.clone() }
+                s.readings.draw_stats(online, reach, inner, p, mut v)
             }
         }
         if section is .Info { s.draw_activity(of, online, w, p, mut v) }

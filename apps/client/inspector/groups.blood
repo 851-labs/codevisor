@@ -56,7 +56,9 @@ priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, 
 }
 /// Between a chart and the words over and under it.
 priv const CHART_GAP: f32 = 6.0
-fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+fn Readings.draw_stats(
+    r: Readings, online: bool, reach: client.workspaces.Reach, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
     if r.stats.data() is .Some(stats) {
         let cpu = row("CPU", load_text(stats.cpu.used_percent))
         metric_over(mut v, "Processor", cpu, TALL_ROW_PADDING, CHART_GAP, w, p)
@@ -90,7 +92,7 @@ fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v:
             stat_rule(mut v, "disk-rule", p)
         }
     }
-    let rows = r.machine(online)
+    let rows = r.machine(online, reach)
     v.col("Connection", ui.Box { w: .Fixed(w) }) { mut v =>
         v.describe_role(.List)
         v.describe_name("Connection")

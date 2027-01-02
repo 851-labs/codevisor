@@ -22,6 +22,7 @@ pub layer Models: client.models.Models needs { Catalog } {
                     harness_id: "claude-code", agent_session_id: .Some("example")
                 }))
                 .Catalog { harness, .. } => .Catalog(.Ok([client.models.Harness {
+                    steering: .Supported
                     goals: .Supported
                     skills: .Some(api.SessionSkills { invocation_prefix: "/", commands: .Some(["compact", "fork"]), skills: [] })
                     id: "claude-code", title: "Claude Code", account: .Some("default")
@@ -49,6 +50,7 @@ pub layer Models: client.models.Models needs { Catalog } {
                         }
                     ]
                 }, client.models.Harness {
+                    steering: .Supported
                     id: "local", title: "Local", options: [
                         client.models.Parameter {
                             id: .Config("model"), title: "Model", current: "small", choices: [

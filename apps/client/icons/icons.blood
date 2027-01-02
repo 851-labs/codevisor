@@ -13,7 +13,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     Bot, NewBot, NewProject, OneMoreTab, CloseTab, ClosePane, PreviousTab, NextTab, PreviousPane, NextPane, ToLine
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
     Laptop, IMac, MacMini, MacStudio, MacPro, Pc, Server, Sandbox
-    NetworkStorage, Chip, Cloud, Globe, Home, Office, Lab, CheckoutSize, Latency
+    NetworkStorage, Chip, Cloud, Globe, Home, Office, Lab, CheckoutSize, Latency, MachineRoute
     EmptyTab, Chat, Terminal, Browser, File, Model, Changes
     /// The screen of a machine, as opposed to the machine.
     Desktop, ComputerUse
@@ -102,6 +102,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .NetworkStorage => .DiskNetwork, .Chip => .Processor, .Cloud => .Cloud, .Globe => .Web, .Home => .Home
         .Office => .Organization, .Lab => .Lab
         .CheckoutSize | .DiskAccess => .Disk, .Alerts => .NotificationsUnread, .Latency => .Timer
+        .MachineRoute => .Workflow
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .FileText
         .Model => .Model3d
         .Changes => .Changes, .Desktop => .Desktop

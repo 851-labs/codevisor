@@ -1,0 +1,75 @@
+/// Why a machine doesn't answer, from what it said before: one that restarts is back in a moment.
+namespace client.connection
+
+/// After that it isn't a restart any more.
+priv const LONGEST_RESTART_MS: u64 = 120_000
+/// A server on this computer that wrote nothing for so long has died while it started.
+priv const LONGEST_STARTUP_STEP_MS: i64 = 60_000
+
+/// What an event says about a restart: `.None` for one that is about something else.
+priv fn announces_restart(event: api.EventEnvelope) -> Option<bool> {
+    if event.kind is .RestartDrainUpdated {
+        let now = event.payload.read<api.RestartDrainState>() ?? return .None
+        // With names of agents only those are paused, for their own update.
+        return .Some(now.state is .Drained && now.harness_ids.is_none())
+    }
+    if event.kind is .UpdateRunUpdated {
+        let now = event.payload.read<api.UpdateRunState>() ?? return .None
+        return .Some(now.state is .Restarting)
+    }
+    .None
+}
+fn Known.heard(mut k: Known, event: api.EventEnvelope, now_ms: u64) {
+    if announces_restart(event) is .Some(restarts) {
+        k.restarts_until_ms = if restarts { .Some(now_ms + LONGEST_RESTART_MS) } else { .None }
+    }
+}
+/// `reach` is what the failure alone says.
+fn Known.away(k: Known, move reach: client.workspaces.Reach, now_ms: u64) -> client.workspaces.Reach {
+    if reach is .Offline { .. } && k.restarts_until_ms is .Some(until) && now_ms < until { return .Restarting }
+    reach
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct StartupStep { state: str = "", updated_at: str = "" }
+/// Whether the server of this computer is starting. It writes down each step.
+fn Place.is_starting(p: Place, now_ms: i64) -> bool needs { std.sys.Fs } {
+    let .Folder(folder) = p else { return false }
+    let text = (try std.sys.Fs.read_text("$folder/server-startup.json")).ok() ?? return false
+    starts(text, now_ms)
+}
+priv fn starts(text: str, now_ms: i64) -> bool {
+    let .Ok(step) = try std.json.decode<StartupStep>(text) else { return false }
+    let .Ok(at) = try std.time.parse_rfc3339(step.updated_at) else { return false }
+    step.state == "starting" && now_ms - at.ns / 1_000_000 < LONGEST_STARTUP_STEP_MS
+}
+
+priv fn event(move kind: api.EventKind, payload: str) -> api.EventEnvelope {
+    api.EventEnvelope {
+        id: 1, server_id: "server", kind, subject_id: "server", created_at: "", payload: api.Json { text: payload.clone() }
+    }
+}
+test "a machine that said it restarts is restarting for a while, and then away" {
+    let k = Known { machine: client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "peer" }, name: "Studio", kind: .Server, reach: .Online(.Relay)
+    } }
+    let gone: client.workspaces.Reach = .Offline { reason: "No answer", last_seen: .None }
+    assert k.away(gone.clone(), 1000) is .Offline { .. }
+    let drained = r#"{"state":"drained","remaining":0,"startedAt":"","pausedSessionIds":[]}"#
+    k.heard(event(.RestartDrainUpdated, drained), 1000)
+    assert k.away(gone.clone(), 2000) is .Restarting && k.away(gone.clone(), 200_000) is .Offline { .. }
+    assert k.away(.UpdateNeeded, 2000) is .UpdateNeeded
+    let run = r#"{"state":"continuing","harnessIds":[],"pausing":0,"startedAt":""}"#
+    k.heard(event(.UpdateRunUpdated, run), 3000)
+    assert k.away(gone.clone(), 3500) is .Offline { .. }
+}
+test "pausing one agent for its own update restarts nothing" {
+    let state = r#"{"state":"drained","remaining":0,"startedAt":"","pausedSessionIds":[],"harnessIds":["codex"]}"#
+    assert announces_restart(event(.RestartDrainUpdated, state)) == .Some(false)
+}
+test "a server starts as long as it writes down new steps" {
+    let step = r#"{"state":"starting","updatedAt":"2027-01-02T06:00:00Z"}"#
+    let .Ok(at) = try std.time.parse_rfc3339("2027-01-02T06:00:00Z") else { return assert false }
+    let then = at.ns / 1_000_000
+    assert starts(step, then + 20_000) && !starts(step, then + 70_000)
+    assert !starts(step.replace("starting", "ready"), then)
+}

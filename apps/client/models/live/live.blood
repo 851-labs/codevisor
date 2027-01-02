@@ -104,6 +104,7 @@ priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Fail
         out.push(client.models.Harness {
             skills: cap.skills.clone()
             goals: if cap.supports_goals == .Some(true) { .Supported } else { .Unavailable }
+            steering: if cap.supports_steering == .Some(true) { .Supported } else { .Unavailable }
             id: h.id.clone(), title: h.name.clone(), options: move options
             accounts: move accounts, account: move account
         })

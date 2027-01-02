@@ -4,20 +4,20 @@
 
 - [x] (L) Use my other machines: see them, open their chats, send and get answers through Codevisor Cloud.
 - [x] (L) Connect directly over the local network when that works, go back to the Cloud when it doesn’t, and keep my chat open meanwhile. Recover after sleep or a network change.
-- [ ] (M) Tell starting, connecting, syncing, updating, restarting, offline and too old apart, and see what I can do about each.
+- [x] (M) Tell starting, connecting, syncing, updating, restarting, offline and too old apart, and see what I can do about each.
 - [x] (M) Keep working on one machine while another is away, slow or restarting.
 - [x] (M) Review a machine whose key has changed and trust the new key. Until then nothing is sent to it.
 - [x] (M) Keep the machines that the Swift app knows, without signing in or adding them again, and without seeing one twice.
 - [x] (M) Turn on Connect over LAN, and learn whether the app or the server lacks the Local Network permission, with a button to the right place.
-- [ ] (M) See my machines in Settings: this Mac, those of my account and old direct connections, each with its name, icon, system and whether it is reachable. Show how each is connected.
+- [x] (M) See my machines in Settings: this Mac, those of my account and old direct connections, each with its name, icon, system and whether it is reachable. Show how each is connected.
 - [x] (S) Refresh the list and see machines come, go and change while I look at it.
 - [x] (S) Change the name and the icon of a machine, with Cancel and Save, and see the new one everywhere.
 - [x] (S) Disconnect a machine after a question that says what stays on it.
 - [x] (S) Understand why a machine is away: asleep or offline, blocked by a permission, too old, or with a new key. Each with the one thing that helps.
 - [x] (M) Add a machine: what to install there, and how it appears.
 - [x] (S) Adopt an old direct connection into my account without seeing the machine twice.
-- [ ] (S) Find a machine in a long list when I choose where to work.
-- [ ] (S) Be offered only what a machine can do, such as steering, simulators or search.
+- [x] (S) Find a machine in a long list when I choose where to work.
+- [x] (S) Be offered only what a machine can do, such as steering, simulators or search.
 
 ## Reach a machine
 
@@ -25,6 +25,14 @@
 - Connect over LAN permits direct paths when available. Explain denied Local Network permission for app and server individually and open System Settings. Preserve cloud relay fallback, network path changes, reconnect after wake, and fresh roster after sign-in. Avoid duplicate entries on direct-to-account adoption.
 - Represent starting, connecting, syncing, ready, updating, restarting, offline, removed and update needed. Keep cached work visible when unreachable. React to per-machine capabilities and pending actions. Route a workspace’s operations to its own target, even when switching selection mid-request. Retry independently with backoff and nudge on connectivity changes.
 - A single local machine works without remote peers. Long fleets appear in searchable target pickers. Update-required and unavailable rows offer attention, settings or retry according to cause. No dedicated global key.
+
+## Why a machine doesn’t answer
+
+- **Starting…** The server of this computer writes down each step of its start. While it goes on and a step is at most a minute old, it is starting.
+- **Restarting…** A machine says over its events that it restarts, for an update or because someone asked for it. When it is gone after that, it is restarting for up to two minutes, and then offline. Pausing one agent for its own update doesn’t count.
+- **Updating…** The server of this computer answers 503 while it brings its data to a new version.
+- **Offline** An account machine says when it was there last. The Cloud takes about a minute to notice that one has gone, so a short restart often doesn’t show.
+- **What it can do** comes from the machine. “Send now” on a waiting message is only there for an agent that takes words while it works, as in Swift. Until the machine has said so it isn’t.
 
 ## State and wire
 

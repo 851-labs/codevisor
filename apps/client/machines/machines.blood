@@ -12,7 +12,8 @@ namespace client.machines
     ThisComputer, Account, DirectAddress(str), Sandbox(client.workspaces.SandboxOrigin)
 }
 @derive(Eq, Show) pub enum Lan { NotSetUp, Off, On, Blocked { app: bool, server: bool } }
-@derive(Eq, Show) pub struct Roster { pub all: Vec<Details>, pub lan: Lan }
+/// `read_at_ms` is when it was read, which says how long ago a machine was there last.
+@derive(Eq, Show) pub struct Roster { pub all: Vec<Details>, pub lan: Lan, pub read_at_ms: i64 = 0 }
 @derive(Eq, Show) pub enum Deed {
     Edit { name: str, icon: client.workspaces.MachineKind }
     TrustKey(str)

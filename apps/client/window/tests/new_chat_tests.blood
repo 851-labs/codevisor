@@ -210,3 +210,27 @@ test "sending to a missing checkout shows the prompt before setup and starts onc
     }
     assert d.page.state.title() == "Check the index"
 }
+
+test "a machine in a long list is found by its name, and one that is away says so" {
+    let known = client.samples.snapshot()
+    for i in 1..41 {
+        known.machines.push(client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: "render-$i" }, name: "Render node $i", kind: .Server
+            reach: if i == 37 { .Offline { reason: "Asleep", last_seen: .None } } else { .Online(.Relay) }
+        })
+    }
+    let d = open_window(1280.0, known)
+    d.click("Machine")
+    rest(mut d)
+    d.type_text("node 37")
+    rest(mut d)
+    assert d.says("Render node 37") && d.says("Offline") && !d.says("Render node 12")
+    d.key(.Escape)
+    rest(mut d)
+    d.click("Machine")
+    rest(mut d)
+    d.type_text("node 12")
+    d.key(.Enter)
+    rest(mut d)
+    assert d.says("Render node 12") && !d.says("Render node 37")
+}
