@@ -46,7 +46,7 @@ pub fn Coordinator.batch(
             if slots.lookup(target) is .Some(at) {
                 if sequence < pending[at].sequence { continue }
                 let old = updates[pending[at].update]
-                if origin == .Live && old is .Sessions { origin: before, sessions: prior, .. } {
+                if origin != .Baseline && old is .Sessions { origin: before, sessions: prior, .. } {
                     let previous = Attention.of(prior[pending[at].index])
                     // A read receipt can arrive in the same turn as the next completion.
                     if before == .Baseline || (previous.quiet() && !Attention.of(item).quiet()) {
@@ -64,9 +64,9 @@ pub fn Coordinator.batch(
     for p in pending {
         let .Sessions { machine, origin, sessions } = updates[p.update] else { continue }
         let item = sessions[p.index]
-        let hidden = origin == .Live && archived(archive(known, updates, machine), p.target, item)
+        let hidden = origin != .Baseline && archived(archive(known, updates, machine), p.target, item)
         let audience = Audience.of(item, hidden)
-        let source: Origin = if origin == .Live { .Live } else { .Snapshot }
+        let source: Origin = if origin == .Baseline { .Snapshot } else { .Live }
         let effect = c.change(p.target, source, Attention.of(item), audience)
         if effect is .None { continue }
         out.push(Decision {

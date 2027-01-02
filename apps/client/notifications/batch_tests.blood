@@ -143,3 +143,26 @@ test "an archive arriving after an agent error withdraws that banner once" {
     assert c.batch(known, [live(item)]).is_empty()
     assert !c.owned(chat("one"))
 }
+
+priv fn all(origin: client.workspaces.SessionOrigin, item: api.SessionSummary) -> client.workspaces.MachineUpdate {
+    .Sessions { machine: chat("one").machine.clone(), origin, sessions: [item.clone()] }
+}
+test "what an agent finished while the connection was lost is told once, and nothing is that was known before" {
+    let known = client.workspaces.Snapshot {}
+    let c = seeded()
+    let twice = completion()
+    twice.latest_attention_sequence = .Some(3)
+    twice.unread_count = .Some(2)
+    let out = c.batch(known, [all(.CaughtUp, twice)])
+    assert out.len() == 1 && out[0].effect == .Announce(.Finished)
+    // The next cut brings the same again.
+    assert c.batch(known, [all(.CaughtUp, twice)]).is_empty()
+    // At the first start nobody waits for it any more.
+    let d = Coordinator.new()
+    assert d.batch(known, [all(.Baseline, twice)]).is_empty()
+    // Read on another computer meanwhile.
+    let e = seeded()
+    twice.unread_count = .Some(0)
+    twice.last_seen_attention_sequence = .Some(3)
+    assert e.batch(known, [all(.CaughtUp, twice)]).is_empty()
+}
