@@ -94,7 +94,8 @@ computer.write(video)
 
 The stopped result includes `file.path`, `file.name`, `file.mimeType`, `file.sizeBytes`, duration and dimensions. In Codevisor, `file.path` points to a durable local attachment and the result includes `file.fileId` and ready-to-use `markdown`. **Put that returned Markdown in your final reply** to embed the video in chat. `computer.write(video)` reports the artifact to you; it does not itself send the user a final response. Do not put video bytes or base64 in the reply. If attachment creation fails, the local video remains saved and `recording_status` retries attachment creation; the returned local path can still be shared using the `attaching-files` skill (read it through the `skills` tool).
 
-- `computer.listRecordingTargets()` lists window IDs, titles, owning apps, and display IDs/dimensions. `isMain` identifies the primary display.
+- `computer.listRecordingTargets()` lists window IDs, titles, owning apps, and display IDs/dimensions. `isMain` identifies the primary display. On macOS `visibility` says whether a window is `visible`, `minimized`, on another Space (`otherSpace`) or belongs to a hidden app (`appHidden`).
+- A window that other windows cover, or that is on another Space, records without coming to the front. macOS has no picture of a minimized window or a hidden app: restore the window first, or record the display.
 - `app.startRecording(options?)` records the handle's observed window. Use `app.getWindow(windowId)` and observe it first to choose another window.
 - `computer.startRecording({window_id?, display_id?, ...options})` requires exactly one target. Use `display_id` to record a whole monitor, including switching between apps. Existing protected-app exclusions apply.
 - Options: `fps` (1–60, default 30), `max_dimension` (640–3840, default 1920; aspect ratio preserved), `max_duration_seconds` (1–300, default 60), `show_cursor` (default true).

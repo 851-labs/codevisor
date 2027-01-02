@@ -11,45 +11,12 @@ final class ComputerUseRecordings: @unchecked Sendable {
 
   init(directory: URL) { self.directory = directory }
 
-  private func content() throws -> SCShareableContent {
-    guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-      throw BridgeError("Enable Screen Recording for Codevisor in System Settings → Privacy & Security.")
-    }
-    let result = ComputerUseRecordingResult<SCShareableContent>()
+  func targets() throws -> ComputerUseRecordingTargets {
+    let result = ComputerUseRecordingResult<ComputerUseRecordingTargets>()
     Task {
-      do {
-        result.complete(
-          .success(try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)))
-      } catch { result.complete(.failure(error)) }
+      do { result.complete(.success(try await .load())) } catch { result.complete(.failure(error)) }
     }
     return try result.wait()
-  }
-
-  private func isProtected(_ app: SCRunningApplication?) -> Bool {
-    guard let app else { return false }
-    return computerUseApplicationIsProtected(
-      .init(id: app.bundleIdentifier, displayName: app.applicationName, path: ""))
-  }
-
-  func targets() throws -> [String: Any] {
-    let content = try content()
-    return [
-      "windows": content.windows.filter { $0.windowLayer == 0 && !isProtected($0.owningApplication) }.map { window in
-        [
-          "windowId": window.windowID, "title": window.title ?? "",
-          "app": window.owningApplication?.bundleIdentifier ?? "",
-          "appName": window.owningApplication?.applicationName ?? "", "width": window.frame.width,
-          "height": window.frame.height,
-          "onScreen": window.isOnScreen,
-        ] as [String: Any]
-      },
-      "displays": content.displays.map { display in
-        [
-          "displayId": display.displayID, "width": display.width, "height": display.height,
-          "isMain": display.displayID == CGMainDisplayID(), "x": display.frame.minX, "y": display.frame.minY,
-        ] as [String: Any]
-      },
-    ]
   }
 
   func start(sessionID: String, arguments: [String: Any]) throws -> [String: Any] {
@@ -69,35 +36,24 @@ final class ComputerUseRecordings: @unchecked Sendable {
         if startingSessions[sessionID] == reservation { startingSessions.removeValue(forKey: sessionID) }
       }
     }
-    let content = try content()
-    let filter: SCContentFilter
+    let targets = try targets()
+    let source: ComputerUseRecordingSource
     let target: [String: Any]
-    let sourcePoints: CGSize
-    let title: String
-    if let id = options.windowID {
-      guard let window = content.windows.first(where: { $0.windowID == id }), !isProtected(window.owningApplication)
-      else {
-        throw BridgeError("The recording window is unavailable. Call list_recording_targets again.")
+    switch (options.windowID, options.displayID) {
+    case (let id?, nil):
+      source = try targets.window(id)
+      if let pid = source.pid {
+        try ComputerUsePresentation.requireControlAllowed(sessionID: sessionID, pid: pid)
       }
-      if let app = window.owningApplication {
-        try ComputerUsePresentation.requireControlAllowed(sessionID: sessionID, pid: app.processID)
-      }
-      filter = SCContentFilter(desktopIndependentWindow: window)
-      sourcePoints = window.frame.size
-      title = window.title.flatMap { $0.isEmpty ? nil : $0 } ?? window.owningApplication?.applicationName ?? "Window"
-      target = ["kind": "window", "windowId": id, "title": title]
-    } else {
-      guard let display = content.displays.first(where: { $0.displayID == options.displayID }) else {
-        throw BridgeError("The recording display is unavailable. Call list_recording_targets again.")
-      }
-      filter = SCContentFilter(
-        display: display, excludingApplications: content.applications.filter(isProtected), exceptingWindows: [])
-      sourcePoints = CGSize(width: display.width, height: display.height)
-      title = "Display \(display.displayID)"
-      target = ["kind": "display", "displayId": display.displayID, "title": title]
+      target = ["kind": "window", "windowId": id, "title": source.title]
+    case (nil, let id?):
+      source = try targets.display(id)
+      target = ["kind": "display", "displayId": id, "title": source.title]
+    default: throw BridgeError("Expected one recording target.")
     }
     let size = try computerUseRecordingSize(
-      points: sourcePoints, pointPixelScale: CGFloat(filter.pointPixelScale), maximumDimension: options.maximumDimension
+      points: source.size, pointPixelScale: CGFloat(source.filter.pointPixelScale),
+      maximumDimension: options.maximumDimension
     )
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -111,7 +67,7 @@ final class ComputerUseRecordings: @unchecked Sendable {
       for old in completed.prefix(max(0, completed.count - 19)) { entries.removeValue(forKey: old.id) }
       entries[recording.id] = recording
     }
-    do { try recording.start(filter: filter) } catch { recording.fail(error); throw error }
+    do { try recording.start(source) } catch { recording.fail(error); throw error }
     return recording.metadata()
   }
 

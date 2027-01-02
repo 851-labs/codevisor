@@ -1,4 +1,5 @@
 import AVFoundation
+import ComputerUse
 import Foundation
 import ScreenCaptureKit
 
@@ -12,7 +13,8 @@ final class MovieStream: NSObject, SCStreamDelegate, @unchecked Sendable {
   private var stream: SCStream?
 
   init(
-    url: URL, width: Int, height: Int, fps: Int, started: @escaping @Sendable () -> Void,
+    url: URL, source: ComputerUseRecordingSource, width: Int, height: Int, fps: Int,
+    started: @escaping @Sendable () -> Void,
     finished: @escaping @Sendable (Double) -> Void, failed: @escaping @Sendable (Error) -> Void,
     measured: @escaping @Sendable (Int) -> Void
   ) throws {
@@ -21,7 +23,8 @@ final class MovieStream: NSObject, SCStreamDelegate, @unchecked Sendable {
     failure = failed
     writer = try ComputerUseVideoWriter(
       url: url, size: CGSize(width: width, height: height),
-      fps: fps, onStarted: started, onFinished: finished, onError: failed)
+      fps: fps, reasonForNoPicture: { source.reasonForNoPicture() }, onStarted: started, onFinished: finished,
+      onError: failed)
     super.init()
   }
 

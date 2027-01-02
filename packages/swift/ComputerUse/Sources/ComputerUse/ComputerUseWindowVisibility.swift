@@ -27,7 +27,8 @@ public enum ComputerUseWindowVisibility: String, Equatable, Sendable {
       let window = elementsAttribute(application, kAXWindowsAttribute).first {
         computerUseWindowID(for: $0) == windowID
       }
-      return window.map { copyAttribute($0, kAXMinimizedAttribute) as? Bool == true } ?? false
+      guard let window else { return computerUseWindowIsOnSpace(windowID, mask: currentSpacesMask) }
+      return copyAttribute(window, kAXMinimizedAttribute) as? Bool == true
     }
   }
 
@@ -68,10 +69,15 @@ func computerUseWindowIDList(_ windowIDs: [CGWindowID]) -> CFArray {
 }
 
 private let allSpacesMask: Int32 = 7
+private let currentSpacesMask: Int32 = 5
 
 package func computerUseWindowIsOnAnySpace(_ windowID: CGWindowID) -> Bool {
+  computerUseWindowIsOnSpace(windowID, mask: allSpacesMask)
+}
+
+private func computerUseWindowIsOnSpace(_ windowID: CGWindowID, mask: Int32) -> Bool {
   let windows = [NSNumber(value: windowID)] as CFArray
-  guard let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), allSpacesMask, windows) else { return false }
+  guard let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), mask, windows) else { return false }
   return (spaces.takeRetainedValue() as? [NSNumber])?.isEmpty == false
 }
 

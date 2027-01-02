@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 import ScreenCaptureKit
 
-final class ComputerUseVideoWriter: NSObject, SCStreamOutput, @unchecked Sendable {
-  let queue = DispatchQueue(label: "com.codevisor.computer-use.video-writer")
+public final class ComputerUseVideoWriter: NSObject, SCStreamOutput, @unchecked Sendable {
+  public let queue = DispatchQueue(label: "com.codevisor.computer-use.video-writer")
   private let writer: AVAssetWriter
   private let input: AVAssetWriterInput
   private let adaptor: AVAssetWriterInputPixelBufferAdaptor
@@ -12,12 +12,14 @@ final class ComputerUseVideoWriter: NSObject, SCStreamOutput, @unchecked Sendabl
   private var lastTime = CMTime.zero
   private var lastFrame: CVPixelBuffer?
   private var finishing = false
+  private let reasonForNoPicture: @Sendable () -> String?
   private let onStarted: @Sendable () -> Void
   private let onFinished: @Sendable (Double) -> Void
   private let onError: @Sendable (Error) -> Void
 
-  init(
-    url: URL, size: CGSize, fps: Int, onStarted: @escaping @Sendable () -> Void,
+  public init(
+    url: URL, size: CGSize, fps: Int, reasonForNoPicture: @escaping @Sendable () -> String?,
+    onStarted: @escaping @Sendable () -> Void,
     onFinished: @escaping @Sendable (Double) -> Void, onError: @escaping @Sendable (Error) -> Void
   ) throws {
     writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -35,26 +37,40 @@ final class ComputerUseVideoWriter: NSObject, SCStreamOutput, @unchecked Sendabl
     input.expectsMediaDataInRealTime = true
     adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
     frameDuration = CMTime(value: 1, timescale: Int32(fps))
+    self.reasonForNoPicture = reasonForNoPicture
     self.onStarted = onStarted
     self.onFinished = onFinished
     self.onError = onError
     super.init()
-    guard writer.canAdd(input) else { throw MacHostFailure("The video encoder does not support these dimensions.") }
+    guard writer.canAdd(input) else { throw BridgeError("The video encoder does not support these dimensions.") }
     writer.add(input)
   }
 
-  func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+  public func stream(
+    _ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType
+  ) {
     guard type == .screen, sampleBuffer.isValid,
       let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
         as? [[SCStreamFrameInfo: Any]],
-      let status = attachments.first?[.status] as? Int,
-      status == SCFrameStatus.complete.rawValue || status == SCFrameStatus.started.rawValue,
-      let frame = sampleBuffer.imageBuffer
+      let status = (attachments.first?[.status] as? Int).flatMap(SCFrameStatus.init)
     else { return }
-    append(frame, at: sampleBuffer.presentationTimeStamp)
+    receive(status, sampleBuffer.imageBuffer, at: sampleBuffer.presentationTimeStamp)
   }
 
-  func append(_ frame: CVPixelBuffer, at time: CMTime) {
+  func receive(_ status: SCFrameStatus, _ frame: CVPixelBuffer?, at time: CMTime) {
+    switch status {
+    case .complete, .started:
+      if let frame { append(frame, at: time) }
+    case .suspended:
+      guard lastFrame == nil, !finishing, let reason = reasonForNoPicture() else { return }
+      finishing = true
+      onError(BridgeError(reason))
+    case .idle, .blank, .stopped: return
+    @unknown default: return
+    }
+  }
+
+  private func append(_ frame: CVPixelBuffer, at time: CMTime) {
     guard !finishing, time.isNumeric else { return }
     if origin == nil {
       guard writer.startWriting() else { failWriter(); return }
@@ -72,12 +88,12 @@ final class ComputerUseVideoWriter: NSObject, SCStreamOutput, @unchecked Sendabl
     if first { onStarted() }
   }
 
-  func finish(duration: Double) {
+  public func finish(duration: Double) {
     queue.async { [self] in
       guard !finishing else { return }
       finishing = true
       guard let lastFrame else {
-        writer.cancelWriting(); onError(MacHostFailure("No video frames were captured.")); return
+        writer.cancelWriting(); onError(BridgeError("No video frames were captured.")); return
       }
       let requestedEnd = CMTime(seconds: duration, preferredTimescale: 60000)
       let finalFrameTime = max(lastTime + frameDuration, requestedEnd - frameDuration)
@@ -98,13 +114,13 @@ final class ComputerUseVideoWriter: NSObject, SCStreamOutput, @unchecked Sendabl
         if writer.status == .completed {
           onFinished(CMTimeGetSeconds(endTime))
         } else {
-          onError(writer.error ?? MacHostFailure("The video file could not be finalized."))
+          onError(writer.error ?? BridgeError("The video file could not be finalized."))
         }
       }
     }
   }
 
-  func cancel() {
+  public func cancel() {
     queue.async { [self] in
       finishing = true
       lastFrame = nil
@@ -115,6 +131,6 @@ final class ComputerUseVideoWriter: NSObject, SCStreamOutput, @unchecked Sendabl
   private func failWriter() {
     finishing = true
     lastFrame = nil
-    onError(writer.error ?? MacHostFailure("The video encoder could not accept a frame."))
+    onError(writer.error ?? BridgeError("The video encoder could not accept a frame."))
   }
 }
