@@ -16,9 +16,11 @@ enum Failure {
     Command { action: Action, terminal: str, reason: str },
     Update { target: Option<str>, reason: str },
     Removal { reason: str },
+    Recalled { reason: str },
 }
 
 enum Step {
+    Recall { reason: str },
     Dismiss,
     PlanRemoval,
     DropPlan,
@@ -62,6 +64,7 @@ priv fn restored(before: Option<Failure>) -> Lifecycle {
 
 fn Lifecycle.changed(state: Lifecycle, step: Step) -> Option<Lifecycle> {
     match step {
+        .Recall { reason } => if state is .Idle { .Some(.Failed { failure: .Recalled { reason: reason.clone() } }) } else { .None },
         .Dismiss => if state is .Failed { .. } { .Some(.Idle) } else { .None },
         .PlanRemoval => if state.available() { .Some(.PlanningRemoval { before: state.previous() }) } else { .None },
         .DropPlan => if state is .PlanningRemoval { before } { .Some(restored(before)) } else { .None },

@@ -14,7 +14,10 @@ priv fn change_and_announce(app: server.app.App, harness: str, step: Step) -> Op
     .Some(next)
 }
 
-pub fn clear_failure(app: server.app.App, harness: str) needs { server.app.AppHost } { let _ = advance(app, harness, .Dismiss) }
+pub fn clear_failure(app: server.app.App, harness: str) needs { server.app.AppHost } {
+    forget_failure(app, harness)
+    let _ = advance(app, harness, .Dismiss)
+}
 
 pub fn failed_operation(phase: str, problem: str) -> server.values.Value { server.values.object().with_text("error", problem).with_text("phase", "failed").with_text("failedPhase", phase) }
 

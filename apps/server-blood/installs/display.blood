@@ -24,5 +24,6 @@ priv fn Failure.shown(failure: Failure) -> server.values.Value {
         .Command { action, terminal, reason } => action.tagged(failed_operation(action.phase(), reason).with_text("terminalId", terminal)),
         .Update { target, reason } => failed_operation("updating", reason).with_some_text("targetVersion", target),
         .Removal { reason } => failed_operation("uninstalling", reason),
+        .Recalled { reason } => failed_operation("installing", reason),
     }
 }

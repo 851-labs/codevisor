@@ -1,0 +1,133 @@
+namespace server.installs
+
+priv const SETTING: str = "failed-installs"
+priv const NEXT_TRY: str = "next-try"
+priv const MINUTE_MS: f64 = 60000.0
+priv const WAITS_MINUTES: [f64; 5] = [5.0, 15.0, 60.0, 180.0, 360.0]
+priv const NO_CONNECTION: str = r"(?i)curl: \((5|6|7|18|28|35|52|55|56)\)|could ?n[o']t (resolve|connect|reach)|could not (resolve|connect|reach)|failed to (connect|lookup address)|unable to (resolve|connect to the remote server|access 'https?:)|remote name could not be resolved|no such host is known|temporary failure in name resolution|network is (unreachable|down)|underlying connection was closed|\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b|dns error|error sending request"
+
+pub fn waits_to_install(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } {
+    let .Some(failure) = failed_installs(app).part(harness) else { return false }
+    holds_back(failure, server.text.now_ms())
+}
+
+pub fn recall_failures(app: server.app.App) needs { server.app.AppHost } {
+    let failed = failed_installs(app)
+    for harness in failed.names() { let _ = advance(app, harness, .Recall { reason: failed.record(harness).said("error") }) }
+    plan_next_try(app, failed)
+}
+
+pub fn retry_due_installs(app: server.app.App) needs { server.app.AppHost } {
+    let .Some(due) = app.installs.checks.get(NEXT_TRY) else { return }
+    if (due.as_number() ?? 0.0) > server.text.now_ms() { return }
+    plan_next_try(app, failed_installs(app))
+    install_what_is_wanted(app)
+}
+
+fn remember_failure(app: server.app.App, harness: str, problem: str) needs { server.app.AppHost } {
+    change_failed(app, { failed => failed.clone().with(harness, failure_after(failed.part(harness), problem, server.text.now_ms())) })
+}
+
+fn forget_failure(app: server.app.App, harness: str) needs { server.app.AppHost } {
+    if failed_installs(app).has(harness) { change_failed(app, { failed => failed.clone().without(harness) }) }
+}
+
+fn notice_newest_versions(app: server.app.App, harnesses: Option<Vec<str>>) needs { server.app.AppHost } {
+    let is_any_free = false
+    for harness in failed_installs(app).names() {
+        if harnesses is .Some(asked) { if !asked.contains(harness) { continue } }
+        if newest_version(app, harness) is .Some(version) { if notice_version(app, harness, version) { is_any_free = true } }
+    }
+    if is_any_free { install_what_is_wanted(app) }
+}
+
+priv fn install_what_is_wanted(app: server.app.App) needs { server.app.AppHost } { app.later(.ReconcileSync, server.values.object().with_text("plane", "harnesses")) }
+
+priv fn notice_version(app: server.app.App, harness: str, version: str) -> bool needs { server.app.AppHost } {
+    let known = failed_installs(app).record(harness).owned("newestVersion")
+    if known is .Some(tried) {
+        if !is_newer(version, tried) { return false }
+        clear_failure(app, harness)
+        return true
+    }
+    change_failed(app, { failed => if failed.part(harness) is .Some(failure) { failed.clone().with(harness, failure.with_text("newestVersion", version)) } else { failed.clone() } })
+    false
+}
+
+priv fn newest_version(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } {
+    let definition = server.catalog.find(harness)?
+    let sources = definition.record("update").items_of("sources")
+    if sources.len == 0 { return .None }
+    let source = source_for(definition, "unknown") ?? sources[0].clone()
+    latest_from(source.record("check"), "", app.settings.home).version
+}
+
+priv fn change_failed(app: server.app.App, changed: |server.values.Value| -> server.values.Value) needs { server.app.AppHost } {
+    app.in_lane(SETTING, { =>
+        let failed = changed(failed_installs(app))
+        let kept: Option<str> = if failed.names().len == 0 { .None } else { .Some(failed.to_json()) }
+        if (try app.with_store({ mut store => store.db.set_setting(SETTING, kept)? })) is .Err(problem) { std.sys.Stdio.eprintln("Saving a failed installation failed: ${problem.message}") }
+        plan_next_try(app, failed)
+    })
+}
+
+priv fn failed_installs(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let .Ok(saved) = try app.with_store({ mut store => store.db.setting(SETTING)? }) else { return server.values.object() }
+    let known = server.values.parse_json_text(saved ?? "{}") ?? server.values.object()
+    let failed = server.values.object()
+    for harness in known.names() {
+        let failure = known.record(harness)
+        if failure.text_of("error") is .Some(_) { failed.put(harness, failure) }
+    }
+    failed
+}
+
+priv fn plan_next_try(app: server.app.App, failed: server.values.Value) needs { server.app.AppHost } {
+    let now = server.text.now_ms()
+    let next: Option<f64> = .None
+    for harness in failed.names() {
+        let .Some(at) = failed.record(harness).record("offline").number_of("retryAt") else { continue }
+        if at > now && at < (next ?? at + 1.0) { next = .Some(at) }
+    }
+    if next is .Some(at) { app.installs.checks.put(NEXT_TRY, server.values.real(at)) } else { app.installs.checks.drop(NEXT_TRY) }
+}
+
+priv fn failure_after(before: Option<server.values.Value>, problem: str, now: f64) -> server.values.Value {
+    let failure = server.values.object().with_text("error", problem)
+    if !server.text.matches(problem, NO_CONNECTION) { return failure }
+    let tries: u64 = if before is .Some(last) { (last.record("offline").number_of("tries") ?? 0.0).to_u64() } else { 0 }
+    let wait = WAITS_MINUTES[std.num.min(tries, WAITS_MINUTES.len - 1)] * MINUTE_MS
+    failure.with("offline", server.values.object().with_number("tries", tries + 1).with_real("retryAt", now + wait))
+}
+
+priv fn holds_back(failure: server.values.Value, now: f64) -> bool {
+    let .Some(retry_at) = failure.record("offline").number_of("retryAt") else { return true }
+    retry_at > now
+}
+
+test "a failed installation holds the next one back until somebody asks for it" {
+    let failure = failure_after(.None, "Exited with status 1\nadministrator rights needed", 1000.0)
+    assert failure.to_json() == r#"{"error":"Exited with status 1\nadministrator rights needed"}"#
+    assert holds_back(failure, 1.0e15)
+}
+
+test "without a connection it is tried again after growing waits" {
+    let now = 0.0
+    let failure: Option<server.values.Value> = .None
+    for minutes in [5.0f64, 15.0, 60.0, 180.0, 360.0, 360.0] {
+        let next = failure_after(failure, "Exited with status 6\ncurl: (6) Could not resolve host: example.test", now)
+        now = now + minutes * MINUTE_MS
+        assert holds_back(next, now - 1.0) && !holds_back(next, now)
+        failure = .Some(next)
+    }
+    assert holds_back(failure_after(failure, "Exited with status 1\nno room", now), 1.0e15)
+}
+
+test "a missing connection shows in the words of each installer" {
+    for said in ["npm error code ENOTFOUND", "The remote name could not be resolved: 'example.test'", "couldn't connect to server", "error sending request for url"] {
+        assert server.text.matches(said, NO_CONNECTION)
+    }
+    for said in ["This installer needs administrator rights", "no space left on device", "Installer finished but Codevisor could not find it"] {
+        assert !server.text.matches(said, NO_CONNECTION)
+    }
+}

@@ -151,6 +151,7 @@ pub fn App.recover_unless_told(app: App, signals: std.sys.SignalWatcher, on_look
 }
 
 pub fn App.start_work(app: App, port: u16) needs { AppHost } {
+    if app.settings.has_installs { server.installs.recall_failures(app) }
     app.open_doors()
     app.start_routines()
     server.cloud.open_cloud(app, port)

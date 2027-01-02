@@ -34,7 +34,11 @@ pub fn run_operation(app: server.app.App, operation: Operation) -> bool needs { 
 fn finish_operation(app: server.app.App, operation: Operation, terminal: str) needs { server.app.AppHost } {
     let _ = carry_out(app, operation, terminal)
     match operation.action {
-        .Install { .. } | .Uninstall { .. } => release_gate(app, operation.harness),
+        .Install { .. } => {
+            release_gate(app, operation.harness)
+            notice_newest_versions(app, .Some([operation.harness.clone()]))
+        },
+        .Uninstall { .. } => release_gate(app, operation.harness),
         .Update { .. } => {},
     }
 }
@@ -74,9 +78,11 @@ priv fn carry_out(app: server.app.App, operation: Operation, terminal: str) -> b
     let problem = problem_of(app, operation, terminal, mut tail)
     if problem is .Some(reason) {
         let shown = std.text.trim("$reason\n${std.text.trim(server.harness.plain_text(tail))}").clone()
+        if operation.action is .Install { .. } { remember_failure(app, operation.harness, shown) }
         let _ = advance(app, operation.harness, .Finish { problem: .Some(shown) })
         return false
     }
+    if operation.action is .Install { .. } { forget_failure(app, operation.harness) }
     let _ = advance(app, operation.harness, .Finish { problem: .None })
     true
 }

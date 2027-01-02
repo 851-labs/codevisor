@@ -11,7 +11,7 @@ import type {
   CodevisorServerServices,
   RunningCodevisorServer
 } from "@codevisor/server/src/server-context-types.js"
-import { makeServices, startWithApp } from "@codevisor/server/src/test-support.js"
+import { makeServices, run, startWithApp } from "@codevisor/server/src/test-support.js"
 import { onTestFinished } from "vitest"
 
 import { removeSoon } from "./removing.js"
@@ -19,6 +19,7 @@ import { windowsEnvironment, windowsStandIn } from "./windows-stand-ins.js"
 
 export interface StandInServer {
   readonly server: RunningCodevisorServer
+  readonly startAgain: () => Promise<RunningCodevisorServer>
   readonly home: string
   readonly data: string
   readonly agents: Awaited<ReturnType<typeof makeServices>>["agents"]
@@ -57,12 +58,18 @@ export const startWithStandIns = async (
   const home = homeWithStandIns(names, prepare)
   const { agents, services } = await makeServices("server-a")
   prepareData(dirname(services.attachments.root))
-  const server = await startWithApp(
-    { ...services, ...signIns, lifecycle: fakeHarnessLifecycle() },
-    undefined,
-    settings
-  )
-  return { server, home, data: dirname(services.attachments.root), agents }
+  const start = () =>
+    startWithApp(
+      { ...services, ...signIns, lifecycle: fakeHarnessLifecycle() },
+      undefined,
+      settings
+    )
+  const server = await start()
+  const startAgain = async () => {
+    await run(server.close)
+    return start()
+  }
+  return { server, startAgain, home, data: dirname(services.attachments.root), agents }
 }
 
 export const homeWithStandIns = (

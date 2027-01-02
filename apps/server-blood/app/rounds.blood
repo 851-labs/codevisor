@@ -32,6 +32,7 @@ fn App.keep_rounds(app: App) needs { AppHost } {
         server.restarts.tick(app)
         server.upstream.retry_due_sign_ins(app)
         server.iphone.forget_old_builds(app)
+        server.installs.retry_due_installs(app)
         server.botdesk.forget_old_homes(app)
         if app.settings.hosts_sandboxes() {
             server.sandboxes.keep_elected(app)

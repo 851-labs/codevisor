@@ -37,9 +37,22 @@ Only the internal worker message carries the removal path. Phase names, terminal
 | Idle or Failed              | Pending setup requires display              | SettingUp. Remember any prior failure                                            |
 | SettingUp                   | Finish                                      | Restore prior state on success or report update failure                          |
 | Failed                      | Dismiss                                     | Idle                                                                             |
+| Idle                        | Recall a failed install of an earlier run   | Failed with its diagnostic                                                       |
 | Any                         | Inapplicable event                          | Leave state unchanged                                                            |
 
 The board holds one lifecycle per harness. Claims, failure dismissal and completion each check and change it under the same mutex. Terminal registration and public announcements happen outside the mutex. A per-harness lane keeps published transitions in order.
+
+### An install that failed
+
+The setting `failed-installs` of the machine keeps each one with its diagnostic, so it outlives the process. Node's server reads and writes the same. Without a reason the sync doesn't start it again, as an installer can be a large download that fails the same way each time.
+
+| Event                                    | Effect                                                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Somebody installs it or sends a message  | Starts. A success forgets the failure                                                          |
+| The wish for it goes, or it is installed | Forgotten                                                                                      |
+| A newer version than at the failure      | Forgotten, and the sync installs it. Once for each version, as the next failure keeps that one |
+| No connection was the reason             | The sync tries again after 5, 15, 60 and 180 minutes, and then every 6 hours                   |
+| Check for updates                        | Clears failed updates and removals, and leaves this one                                        |
 
 ## Chats waiting on harness operations
 

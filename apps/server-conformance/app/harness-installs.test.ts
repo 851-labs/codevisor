@@ -1,6 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import type { RunningCodevisorServer } from "@codevisor/server/src/server-context-types.js"
 import { bodyId, jsonRequest } from "@codevisor/server/src/test-support.js"
 import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
@@ -71,6 +72,7 @@ const openMachine = async () => {
     transcript,
     endInstall: (outcome: "works" | "fails") =>
       writeFileSync(join(home, "outcome"), `${outcome}\n`),
+    installs: () => readFileSync(join(home, "installs"), "utf8").trim().split("\n").length,
     wantsCodex: async () => {
       const value = {
         name: "Codex",
@@ -156,5 +158,43 @@ describe("a message to an agent that isn't installed", () => {
     expect(existsSync(join(machine.home, "installs"))).toBe(false)
     expect(machine.agents.prompts).toEqual([])
     expect(reports).toEqual([])
+  })
+})
+
+const lifecycle = async (server: RunningCodevisorServer) => {
+  const { body } = await jsonRequest(server, "/v1/harnesses?include=lifecycle")
+  return shaped<Array<{ lifecycle?: object }>>(body)[0]?.lifecycle
+}
+const syncOften = async (server: RunningCodevisorServer) => {
+  for (let i = 0; i < 20; i++) {
+    expect((await jsonRequest(server, "/v1/sync/harnesses/reconcile", post({}))).status).toBe(200)
+    await vi.waitFor(
+      async () => expect(await lifecycle(server)).toMatchObject({ phase: "failed" }),
+      PATIENCE
+    )
+  }
+}
+
+describe("an agent whose installer fails", () => {
+  it("is installed once by the sync, not again with each one or after a restart", async () => {
+    const machine = await openMachine()
+    await machine.wantsCodex()
+    machine.endInstall("fails")
+    await syncOften(machine.server)
+    expect(machine.installs()).toBe(1)
+
+    const restarted = await machine.startAgain()
+    await syncOften(restarted)
+    expect(machine.installs()).toBe(1)
+    expect(await lifecycle(restarted)).toMatchObject({
+      failedPhase: "installing",
+      error: expect.stringContaining("no network")
+    })
+
+    machine.endInstall("works")
+    const asked = await jsonRequest(restarted, "/v1/harnesses/codex/install", post({}))
+    expect(asked.status).toBe(202)
+    await vi.waitFor(async () => expect(await lifecycle(restarted)).toBeUndefined(), PATIENCE)
+    expect(machine.installs()).toBe(2)
   })
 })
