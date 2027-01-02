@@ -10,6 +10,18 @@
 - [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. A Linux desktop does, beside a chat and beside a bot. The Simulator and a Mac with two displays wait for client-mac
 - [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
 
+## To try on a Mac
+
+What Linux can't show. Everything else here was tried there with the real app, Chromium, a running Linux desktop and two scratch servers.
+
+1. **Drag a pane with the trackpad.** Two panes beside each other, then three. Take one by its header, hold it over each edge of another one and over itself, let go, and drag once more with Escape pressed before the end. The preview must be where the pane lands, and the text that somebody writes stays.
+2. **Drag a divider while it works.** Run the command at the top of `apps/client/speed/split.txt` in a terminal beside a chat that streams. Drag in both directions with the trackpad, on a screen with 120 Hz. The line stays under the pointer. Do the same with a web page and with a Simulator beside it.
+3. **Floating panes.** Float a side chat, write in it, move it by its bar and resize it at a corner. The cursor stays in the text. Two that lie over each other: a press on the one behind brings it to the front with the keyboard.
+4. **Separate windows.** Move a web page and a terminal to windows of their own, put one on a second screen, quit and start again. Both stand at the same place. Then the same with the second screen unplugged.
+5. **Simulator in splits.** Open one beside a chat and beside a bot, go to another tab and to another bot, come back, quit and start. It is the same device. Then a Mac with two screens as a Desktop tab: it is the same screen.
+6. **From Swift and back.** In the Swift app: a tab with three splits, one floating pane, a side chat with a half-written message, and a bot with a terminal beside it. Start this app on the same data and look at each. Change the splits here. Start the Swift app again: its tabs are as it left them. Change one there, and start this app again: that one counts.
+7. **Quit with a web page open** on another Mac's server, also right after a click. It opens at the same address, and by itself when that Mac is there only a moment later.
+
 ## Open and arrange
 
 A completed browser visit updates the pane title and address. The navigation journal keeps that change until the machine confirms it. An unsuccessful navigation or private sign-in callback leaves the last public page in place. On Linux the sample browser returned to the emoji picker after closing and reopening. The live Linux client reported that it could not open the page and kept the server record intact.
