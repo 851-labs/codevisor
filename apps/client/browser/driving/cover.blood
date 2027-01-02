@@ -1,0 +1,60 @@
+/// Chromium shows a page that has a made-up size in full size while it takes a picture of it for a chat, and sometimes
+/// leaves it so. Until the page is right again, the picture that the app has of it stands in its place.
+namespace client.browser
+
+enum Cover {
+    Open
+    /// These wait until the page is out of sight.
+    Closing(Vec<Asked>)
+    /// The numbers of the questions for a picture that are on their way.
+    Closed(Vec<u64>)
+    /// The page is told its size once more, and the app takes a picture of its own.
+    Mending
+}
+priv fn takes_picture(method: str) -> bool { method == "Page.captureScreenshot" }
+
+/// Whether the question waits for the cover now.
+fn State.covers(mut s: State, session: str, q: client.web.Question) -> bool {
+    let .Attached(d) = s.driver else { return false }
+    if !d.jumps || !takes_picture(q.method) || !(s.device.status is .Applied) { return false }
+    if !(s.load is .Ready(_)) || !(s.snapshot is .Ready { .. }) { return false }
+    let waiting: Vec<Asked> = match d.cover {
+        .Closing(all) => all.clone(), .Open | .Mending => [], .Closed(_) => return false
+    }
+    waiting.push(Asked { session: session.clone(), question: q.clone() })
+    s.driver = .Attached(Drive { cover: .Closing(move waiting), ..d.clone() })
+    true
+}
+fn State.is_covered(s: State) -> bool { s.driver is .Attached(d) && !(d.cover is .Open) }
+/// The page is out of sight, or nobody looks at it anyway.
+fn State.covered(mut s: State) {
+    let .Attached(d) = s.driver else { return }
+    let .Closing(waiting) = d.cover else { return }
+    let all = waiting.clone()
+    let first = s.spoken
+    s.driver = .Attached(Drive { cover: .Closed([]), ..d.clone() })
+    for one in all { s.pass_on(one.session, one.question) }
+    let .Attached(now) = s.driver else { return }
+    let numbers = [n.number for n in now.sent if n.number > webview.DRIVER_NUMBER + first]
+    s.driver = .Attached(Drive { cover: .Closed(move numbers), ..now.clone() })
+}
+/// Chromium has answered the question with this number.
+fn State.uncover(mut s: State, number: u64) {
+    let .Attached(d) = s.driver else { return }
+    let .Closed(numbers) = d.cover else { return }
+    let left = numbers.clone()
+    left.retain { n => n != number }
+    if !left.is_empty() { s.driver = .Attached(Drive { cover: .Closed(move left), ..d.clone() }); return }
+    let size = s.device.metrics()
+    let is_mended = !(s.device.status is .Applied) || size.is_none()
+    s.driver = .Attached(Drive { cover: if is_mended { .Open } else { .Mending }, ..d.clone() })
+    if !is_mended && size is .Some(metrics) { s.commands.push(.Resize(metrics)) }
+}
+/// The app has its own picture of the page again, or couldn't take one.
+fn State.mended(mut s: State) {
+    let .Attached(d) = s.driver else { return }
+    if !(d.cover is .Mending) { return }
+    s.driver = .Attached(Drive { cover: .Open, ..d.clone() })
+    // A view that was away has lost the keyboard.
+    if s.surface is .Typed(_) { s.commands.push(.Keyboard(true)) }
+}

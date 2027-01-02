@@ -49,7 +49,8 @@ fn State.place(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, is_
         .Unopened | .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .WaitingForPaint(_)
         | .Painting(_) | .Ready(_) | .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) => {
             if !s.asks.is_empty() { v.tell(.PutAsks) }
-            let slot = s.load.page().map({ move page => page.slot })
+            if s.driver is .Attached(d) && d.cover is .Closing(_) { v.tell(.Covered) }
+            let slot: Option<u32> = if s.is_covered() { .None } else { s.load.page().map({ move page => page.slot }) }
             kit.web.surface(mut v, "page", s.name(), slot, s.snapshot, p.content_background) { has => .Keyboard(has) }
             if is_main { v.main_stop() }
             kit.tooltip_around(mut v, id, s.tips, s.hint) { move m => .Tip(move m) }

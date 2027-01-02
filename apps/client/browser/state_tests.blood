@@ -595,3 +595,37 @@ test "a page that lost its machine opens again by itself over the next way, and 
         assert other.next.is_none()
     }
 }
+
+test "while a chat takes a picture of a page with another size, the picture of the app covers it" {
+    let s = driven()
+    joined(mut s)
+    let _ = told(mut s)
+    s.load = .Ready(webview.Page { slot: 42 })
+    s.snapshot = .Ready { image: ui.ImageId.none(), size: ui.Size { w: 1.0, h: 1.0 }, background: ui.Color.clear() }
+    s.device.status = .Applied
+    let .Attached(d) = s.driver else { return assert false }
+    s.driver = .Attached(Drive { jumps: true, ..d.clone() })
+    assert s.control(chat_channel(), asks(3, "Page.captureScreenshot"), 2) is .Later
+    // Nothing goes out before the page is out of sight, and only once.
+    assert told(mut s).is_empty() && s.is_covered()
+    s.covered()
+    s.covered()
+    let sent = told(mut s)
+    assert sent.len() == 1 && sent[0].method == "Page.captureScreenshot" && s.is_covered()
+    s.hear(answer(sent[0].id, r#""result":{"data":"AA"}}"#))
+    assert s.take_said()[0].what is .Result(3, _)
+    // It hears its size again, and shows once there is a new picture.
+    let .Ok(.Resize(size)) = move (try s.commands.pop()) else { return assert false }
+    assert size.width == 390 && s.is_covered()
+    s.receive(event(1, .Resized(webview.ResizeResult { id: size.id, ok: true })))
+    assert s.is_covered()
+    s.receive(event(1, .Painted))
+    assert !s.is_covered()
+    // Behind another tab nobody sees it.
+    assert s.control(chat_channel(), asks(4, "Page.captureScreenshot"), 2) is .Later
+    s.drive_turn(false)
+    assert told(mut s).len() == 1
+    // Whoever takes the page over ends that too.
+    s.take_over()
+    assert !s.is_covered() && s.take_said()[0].what is .Refused(4, _)
+}

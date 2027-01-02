@@ -71,8 +71,8 @@ pub struct State {
 pub enum Msg {
     TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
-    PageAt(ui.Id), Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64), Tip(kit.TooltipMsg), Tools(ToolsMsg)
-    FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
+    PageAt(ui.Id), Covered, Keyboard(bool), PutAsks, Chose(webview.Choice), Gave(u64)
+    Tip(kit.TooltipMsg), Tools(ToolsMsg), FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
     Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
 }
@@ -106,7 +106,7 @@ pub fn State.turn(
     machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>, outside: Option<ui.Id>
 ) -> bool needs { webview.Pages, client.web.Routes } {
     let changed = false
-    s.drive_turn()
+    s.drive_turn(visible)
     if s.load is .Closed { return false }
     if s.load is .Sample && s.next.is_none() { return false }
     s.take_new_way(machine)
@@ -212,7 +212,7 @@ pub fn State.turn(
             }
         }
         if event.change is .Pressure && !visible { s.inspect_hidden(page) }
-        let diagnose = event.change is .Failed(-111) | .Failed(-324) | .Failed(-379)
+        let diagnose = event.change is .Failed(-111 | -324 | -379)
         s.receive(move event)
         if diagnose && s.load is .Failed(_, code) && authority(s.address) is .Some(host) {
             s.load = .Diagnosing(page, code, client.web.Routes.diagnose(machine, host))
@@ -251,6 +251,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
             s.question = .Some(Question { answer: text.clone(), ..q.clone() })
         }
         .PageAt(id) => s.surface.moved(id)
+        .Covered => s.covered()
         .Keyboard(has) => {
             s.surface.typed(has)
             if s.load.page().is_some() { s.commands.push(.Keyboard(has)) }
@@ -336,8 +337,6 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Menu(menu) => s.asks.push(.Menu(move menu))
         .Files(question) => s.asks.push(.Files(move question))
         .Hint(hint) => s.hint = move hint
-        // A tab never asks for it.
-        .Evaluated(_) => {}
         .Tools(slot) => s.tools = .Coming(slot)
         .Download(row) => s.progress(move row)
         .Question(q) => {
@@ -348,22 +347,26 @@ fn State.receive(mut s: State, move e: webview.Event) {
             } else { s.question = .Some(Question.new(move q)) }
         }
         .Dismissed(id) => if s.question is .Some(q) && q.request.id == id { s.question = .None }
-        .Percent(n) => s.percent = n
-        .Matches(n) => s.count_matches(n)
+        .Percent(n) => s.percent = n, .Matches(n) => s.count_matches(n)
         .Index(n) => s.show_match(n)
-        .Icon(_) | .Changed | .Pressure => {}
+        .Icon(_) | .Changed | .Pressure | .Evaluated(_) => {}
         .Fetched(r) => s.completed_search(r)
         .Resized(r) => {
+            if !r.ok { s.mended() }
             if !(s.device.status is .Normal) { s.device.answer(r) }
             s.sized(r)
         }
         .Activity(a) => s.checked(e.page, a)
         // The picture before is as good as a new one while nothing hides the page.
-        .CaptureFailed => if s.load is .WaitingForPaint(_) {
-            s.load = if s.snapshot is .Ready { .. } { .Ready(e.page) } else { .Failed(e.page, -2) }
+        .CaptureFailed => {
+            s.mended()
+            if s.load is .WaitingForPaint(_) {
+                s.load = if s.snapshot is .Ready { .. } { .Ready(e.page) } else { .Failed(e.page, -2) }
+            }
         }
         .History(history) => s.history = history
         .Painted => {
+            s.mended()
             if s.load is .Loading(_) { s.load = .Painting(e.page) }
             else if s.load is .WaitingForPaint(_) { s.load = .Ready(e.page) }
         }

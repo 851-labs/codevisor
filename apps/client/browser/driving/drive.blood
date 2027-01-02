@@ -20,7 +20,12 @@ struct Drive {
     reach: Reach = .Waiting([])
     sent: Vec<Sent> = []
     sizing: Option<Sent> = .None
+    cover: Cover = .Open
+    /// The page is a view of its own. Where the client draws it, nobody sees it jump.
+    jumps: bool = is_own_view()
 }
+
+priv fn is_own_view() -> bool { std.os.target() != .Linux }
 
 /// Ownership lives on the controller, so a split or tab move carries it along. Restored tabs always start personal.
 enum Driver { Person, Owned(client.web.Target), Attached(Drive) }
@@ -54,6 +59,7 @@ priv fn State.let_go(mut s: State, why: str) {
         let _ = s.speak("Target.detachFromTarget", api.Json.of(Session { session_id: session.clone() }))
     }
     for one in drive.sent { s.say(.Refused(one.ticket, why.clone())) }
+    if drive.cover is .Closing(all) { for one in all { s.say(.Refused(one.question.ticket, why.clone())) } }
     if drive.sizing is .Some(one) { s.say(.Refused(one.ticket, why.clone())) }
     if drive.reach is .Waiting(all) | .Naming(_, all) | .Joining(_, all) {
         for one in all { s.say(.Refused(one.question.ticket, why.clone())) }
@@ -77,8 +83,10 @@ fn State.lose_session(mut s: State, why: str) {
     s.say(.Event(api.Json.of(Event { method: "Target.detachedFromTarget", params })))
 }
 /// Begins the session, in the turn in which the page is there.
-fn State.drive_turn(mut s: State) {
+fn State.drive_turn(mut s: State, visible: bool = true) {
     if !(s.driver is .Attached(_)) { return }
+    // Without a page in sight there is nothing to cover.
+    if !visible || !(s.load is .Ready(_)) { s.covered(); s.mended() }
     if s.load is .Unavailable(_) | .Closed { s.lose_session("Page unavailable"); return }
     if s.load.page().is_none() || s.load is .Starting(_) { return }
     let .Attached(d) = s.driver else { return }
@@ -154,7 +162,11 @@ priv fn State.ask(mut s: State, session: str, q: client.web.Question) -> client.
         if s.sizes(q) { return s.size(q) }
     }
     match d.reach {
-        .Live(own, _) => s.pass(if d.key == session { own.clone() } else { session.clone() }, d.key != session, q)
+        .Live(own, _) => {
+            let is_frame = d.key != session
+            let to = if is_frame { session.clone() } else { own.clone() }
+            if !s.covers(to, q) { s.pass(to, is_frame, q) }
+        }
         .Waiting(all) | .Naming(_, all) | .Joining(_, all) => {
             if all.len() >= MOST_WAITING { return .Refused("Page unavailable") }
             let more = all.clone()
@@ -168,6 +180,8 @@ priv fn State.ask(mut s: State, session: str, q: client.web.Question) -> client.
     }
     .Later
 }
+/// What waited for the cover. It names no place.
+fn State.pass_on(mut s: State, session: str, q: client.web.Question) { s.pass(session, true, q) }
 priv fn State.pass(mut s: State, session: str, is_frame: bool, q: client.web.Question) {
     let number = s.number()
     let message = std.json.encode(Spoken {
@@ -217,6 +231,7 @@ priv fn State.hear_answer(mut s: State, number: u64, m: Message) {
             let ticket = d.sent[i].ticket
             let _ = drive.sent.try_remove(i)
             s.driver = .Attached(move drive)
+            s.uncover(number)
             if m.error is .Some(why) { s.say(.Refused(ticket, why.message.clone())) }
             else { s.say(.Result(ticket, move result)) }
         }
