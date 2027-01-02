@@ -2440,9 +2440,11 @@ int main(void) {
             return 62;
         }
 
-        // Clear leftover "keep" preedit and drain its PREEDIT(0).
+        // macOS ends the composition of "keep" by itself, and the text stays.
         [v unmarkText];
-        if (blood_ui_poll(h, 0u, ev, 4u) != 1u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u) {
+        if (blood_ui_poll(h, 0u, ev, 4u) != 2u || ev[0].kind != UI_EV_PREEDIT || ev[0].mods != 0u ||
+            ev[1].kind != UI_EV_COMMIT || ev[1].mods != UI_COMMIT_COMPOSED ||
+            blood_ui_ime_commit(h, buf, sizeof(buf)) != 4u || memcmp(buf, "keep", 4u) != 0) {
             blood_ui_close(h);
             return 67;
         }
