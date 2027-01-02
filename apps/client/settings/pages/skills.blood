@@ -43,10 +43,10 @@ fn skill_action(move action: SkillAction, given: client.settings.rows.Given, mut
             []
         }
         .Remove(dir) => {
-            let alert = ui.Alert.new<Msg>("Remove $dir?", "This removes the skill from all your machines.")
-            alert.button("Remove Skill", .Destructive, .Skill(.Confirm(dir.clone())))
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
+            cmds.confirm(
+                "Remove $dir?", "This removes the skill from all your machines.",
+                "Remove Skill", .Skill(.Confirm(dir.clone()))
+            )
             []
         }
         .Name => [.Skill(.Text(.Name, given.text()))]

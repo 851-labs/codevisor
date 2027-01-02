@@ -200,6 +200,14 @@ pub fn Cmds.dismiss_menu<Msg>(mut c: ui.Cmds<Msg>) { c.pick_menu_item(0) }
 /// Chooses item `id` of the open menu as a click would. For scripts and tests.
 pub fn Cmds.pick_menu_item<Msg>(mut c: ui.Cmds<Msg>, id: u32) { c.asks.push(ui.HostAsk { kind: .Pick(id), wire: std.bytes.Bytes.new(), choices: ui.engine.Choices {} }) }
 
+/// Asks before something that nobody gets back: `button` sends `msg`, and Cancel leaves everything as it is.
+pub fn Cmds.confirm<Msg>(mut c: ui.Cmds<Msg>, title: str, text: str, button: str, move msg: Msg) {
+    let alert = ui.Alert.new<Msg>(title, text)
+    alert.button(button, .Destructive, move msg)
+    alert.cancel("Cancel")
+    c.alert(move alert)
+}
+
 /// Opens it, unless the same one is open already.
 pub fn Cmds.alert<Msg>(mut c: ui.Cmds<Msg>, move alert: ui.Alert<Msg>) {
     let wire = ui.engine.alert_wire(alert)

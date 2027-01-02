@@ -277,11 +277,8 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
         .Toggle(id) => [.Plugin(.Ask(.Enable(id.clone(), given.is_on())))]
         .Part(server, account, automations) => {
             let (title, text) = parting(account, automations)
-            let alert = ui.Alert.new<Msg>(title, text)
             let verb = if account.method is .Oauth2 { "Sign Out" } else { "Remove" }
-            alert.button(verb, .Destructive, .Plugin(.Ask(.RemoveAccount(server.clone(), account.id.clone()))))
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
+            cmds.confirm(title, text, verb, .Plugin(.Ask(.RemoveAccount(server.clone(), account.id.clone()))))
             []
         }
         .Confirm(q) => {
@@ -293,12 +290,10 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             let text = if q is .Disconnect(_) { "Reconnect to use this server again." }
                 else if q is .Unsubscribe(_) { "This automation will no longer run." }
                 else { "It will be removed from every machine." }
-            let alert = ui.Alert.new<Msg>(title, text)
-            alert.button(
-                if q is .Disconnect(_) { "Sign Out" } else { "Remove" }, .Destructive, .Plugin(.Ask(q.clone()))
+            cmds.confirm(
+                title, text,
+                if q is .Disconnect(_) { "Sign Out" } else { "Remove" }, .Plugin(.Ask(q.clone()))
             )
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
             []
         }
         .Theme(_) | .Probe(_) | .Preview(_) | .List(_, _) | .Automations(_)

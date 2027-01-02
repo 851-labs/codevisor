@@ -50,10 +50,7 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
     .None
 }
 priv fn ask(title: str, text: str, button: str, move deed: client.account.Deed, mut cmds: ui.Cmds<Msg>) {
-    let alert = ui.Alert.new<Msg>(title, text)
-    alert.button(button, .Destructive, .Act(.Begin(move deed)))
-    alert.cancel("Cancel")
-    cmds.alert(move alert)
+    cmds.confirm(title, text, button, .Act(.Begin(move deed)))
 }
 fn offered(a: client.account.Account) -> Vec<client.account.Provider> {
     if a.ways.value() is .Some(all) { return all.to_owned() }

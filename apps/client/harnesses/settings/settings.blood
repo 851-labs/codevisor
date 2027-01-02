@@ -36,17 +36,17 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             .Some(.Act(.Begin(there(machine, "opencode", .AddProfile(name)))))
         }
         .AskProvider(id, name) => {
-            let alert = ui.Alert.new<Msg>("Remove $name?", "This removes the saved sign-in for this provider.")
-            alert.button("Remove", .Destructive, .Act(.Provider(.Remove(id))))
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
+            cmds.confirm(
+                "Remove $name?", "This removes the saved sign-in for this provider.",
+                "Remove", .Act(.Provider(.Remove(id)))
+            )
             .None
         }
         .AskProfile(machine, id, label) => {
-            let alert = ui.Alert.new<Msg>("Remove $label?", "Its provider sign-ins on this machine are removed too.")
-            alert.button("Remove", .Destructive, .Act(.Begin(there(machine, "opencode", .Remove(id)))))
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
+            cmds.confirm(
+                "Remove $label?", "Its provider sign-ins on this machine are removed too.",
+                "Remove", .Act(.Begin(there(machine, "opencode", .Remove(id))))
+            )
             .None
         }
         .Act(act) => .Some(.Act(move act))
@@ -67,12 +67,10 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             .Some(.OpenPage(move url))
         }
         .AskUninstall { harness, name } => {
-            let alert = ui.Alert.new<Msg>(
-                "Uninstall $name on all your machines?", "New chats can’t use it any more. Your chats and accounts stay."
+            cmds.confirm(
+                "Uninstall $name on all your machines?", "New chats can’t use it any more. Your chats and accounts stay.",
+                "Uninstall", want(harness, name, .No)
             )
-            alert.button("Uninstall", .Destructive, want(harness, name, .No))
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
             .None
         }
         .AccountMenu { target, account, scope } => {
@@ -102,8 +100,5 @@ priv fn ask_about_account(
         .AllMachines => "This happens on all your machines. Chats that use it stop until you choose another account."
         .ThisMachine => "Only this machine changes. Chats using this sign-in stop until you choose another account."
     }
-    let alert = ui.Alert.new<Msg>(title, text)
-    alert.button(button, .Destructive, .Act(.Begin(move target)))
-    alert.cancel("Cancel")
-    cmds.alert(move alert)
+    cmds.confirm(title, text, button, .Act(.Begin(move target)))
 }

@@ -150,10 +150,10 @@ fn State.request_removal(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if paths.is_empty() { return }
     if s.disk is .Here { s.send(.Remove(move paths, .Here)); return }
     let title = if paths.len() == 1 { "Delete “${name_of(paths[0])}”?" } else { "Delete ${paths.len()} items?" }
-    let alert = ui.Alert.new<Msg>(title, "It’s deleted right away on the remote machine. You can’t undo this.")
-    alert.button("Delete", .Destructive, .Remove(move paths))
-    alert.cancel("Cancel")
-    cmds.alert(move alert)
+    cmds.confirm(
+        title, "It’s deleted right away on the remote machine. You can’t undo this.",
+        "Delete", .Remove(move paths)
+    )
 }
 /// Whether the folder is on this computer, where the Trash keeps what is removed.
 pub fn State.lies(mut s: State, on: client.workspaces.Disk) { s.disk = on }
