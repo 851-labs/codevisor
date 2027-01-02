@@ -4,7 +4,8 @@ pub fn State.models(s: State, known: client.workspaces.Snapshot, visible: bool) 
     needs { client.models.Models } {
     if s.first is .Some(page) {
         if !visible { return .None }
-        let host = s.host(known)?
+        // A rented machine has no agent to ask until the chat is handed over to it.
+        let host = known.machine(client.workspaces.MachineId { text: page.intent.target.machine.clone() })?
         if !(host.reach is .Online(_)) { return .None }
         let cwd: Option<str> = .None
         if s.project() is .Some(p) && !p.locations.is_empty() { cwd = .Some(p.locations[0].folder_path.clone()) }

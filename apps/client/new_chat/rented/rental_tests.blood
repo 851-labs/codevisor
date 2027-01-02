@@ -171,6 +171,8 @@ test "a machine that is set up gets the chat with everything that was chosen, an
         assert s.progress is .Next(_, .Claim(_)) && s.host(known) is .Some(m) && m.id.text == "laptop"
         answer(mut s, .Ok(ready_box()))
         assert s.progress is .Next(_, .Agent(_)) && s.host(known) is .Some(m) && m.id.text == "cloud:one"
+        // What comes next is still written with the models of this computer.
+        assert s.models(known, true) is .Some(.FollowUp(.DraftStarted(t, _))) && t.machine.text == "laptop"
         agent_says(mut s, .Waiting("Waiting for Codex to be installed"))
         assert s.progress is .AgentWaits(_, _, why) && why.contains("installed")
         let _ = s.on(.LookAgain("box"), known, [], mut c)
@@ -228,6 +230,32 @@ test "the files of a first message go to the new machine one after the other, an
         let .Some(.Plan(plan)) = s.ask(known, true) else { return assert false }
         assert [f.file_id.clone() for f in plan.attachments] == ["copy of home-a.png", "copy of home-b.txt"]
         assert plan.target.machine == "cloud:one"
+    }
+}
+
+test "another model that is chosen while the machine is set up counts from the first message" {
+    let known = client.samples.snapshot()
+    let peer = known.machines[0].clone()
+    peer.id.text = "cloud:one"
+    known.machines.push(move peer)
+    let wanted = message()
+    wanted.body.harness_id = "claude-code"
+    let s = State.new()
+    s.restore_first(move wanted)
+    let c = ui.Cmds.new<Msg>()
+    provide { client.samples.Everything } {
+        let ask = s.models(known, true) ?? return assert false
+        let _ = s.on(move ask, known, [], mut c)
+        for e in client.models.Models.take_events() { let _ = s.on(.FollowUp(.Model(e.clone())), known, [], mut c) }
+        let _ = s.on(.FollowUp(.DraftPick(.Parameter(.Config("model"), "haiku"))), known, [], mut c)
+        let box_state = ready_box()
+        box_state.harness_id = .Some("claude-code")
+        answer(mut s, .Ok(box_state.clone()))
+        let _ = s.on(.Reached, known, [], mut c)
+        answer(mut s, .Ok(box_state))
+        agent_says(mut s, .Ready)
+        let .Some(.Plan(next)) = s.ask(known, true) else { return assert false }
+        assert next.body.config_selections is .Some(all) && all.lookup("model") == .Some("haiku")
     }
 }
 
