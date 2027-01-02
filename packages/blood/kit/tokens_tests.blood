@@ -143,13 +143,14 @@ test "Labels on materials land on AppKit's pixels" {
     for (dark, want) in pane { assert lands(kit.standard_palette(dark).on_pane(), want) }
     for (dark, want) in effect { assert lands(kit.standard_palette(dark).on_material(), want) }
 }
-/// Read from AppKit's own title and sidebar on macOS 27: names fade to the details beside them, and those stay.
-test "In a window behind, a name in the title bar and the sidebar is as quiet as a detail" {
+/// Read from the Swift app on macOS 27, behind another window.
+test "In a window behind, the title in the title bar fades, and the names in the sidebar stay" {
     for dark in [false, true] {
         let front = kit.standard_palette(dark)
         let behind = kit.Palette { is_active: false, ..front }
-        assert front.on_frame().label == front.label && behind.on_frame().label == front.secondary
-        assert behind.on_pane().label == front.on_pane().secondary
+        assert front.on_frame().label == front.label && behind.on_frame().label.alpha() < front.secondary.alpha()
+        assert behind.on_pane().label == front.on_pane().label
+        assert behind.on_quiet_pane().label == front.on_quiet_pane().label
         assert behind.on_pane().secondary == front.on_pane().secondary && behind.on_pane().accent == front.accent
     }
 }
@@ -221,16 +222,16 @@ test "a selection has the accent only with the keyboard and in the window in fro
     assert behind.selection(true).fill == p.selected_inactive && behind.selected_color(true, p.red) == p.red
 }
 
-test "colors on a pane are within 15 levels of those of the Swift app" {
+test "colors on a pane are within 6 levels of those of the Swift app" {
     let seen: [(bool, u32, u32); 6] = [
-        (false, 0xFF8D28, 0xED8020), (false, 0xFF383C, 0xEE2A2D), (false, 0x007AFF, 0x006BDF)
-        (true, 0xFF9230, 0xFFB54A), (true, 0xFF4245, 0xFF5F5F), (true, 0x0091FF, 0x31C0FF)
+        (false, 0xFF8D28, 0xED8020), (false, 0xFF383C, 0xEE2A2D), (false, 0x007AFF, 0x0073E9)
+        (true, 0xFF9230, 0xFFB54A), (true, 0xFF4245, 0xFF5F5F), (true, 0x0091FF, 0x21B0FF)
     ]
     for (dark, plain, want) in seen {
         let got = kit.standard_palette(dark).vibrant_on_pane(ui.Color.from_rgb(plain, 1.0))
         let want = ui.Color.from_rgb(want, 1.0)
         for (a, b) in [(got.r, want.r), (got.g, want.g), (got.b, want.b)] {
-            assert near(encoded(a) * 255.0, encoded(b) * 255.0, 15.0)
+            assert near(encoded(a) * 255.0, encoded(b) * 255.0, 6.5)
         }
     }
     let strong = kit.palette_of(ui.Look { contrast: true, ..ui.Look.standard(false) })

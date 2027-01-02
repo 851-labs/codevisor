@@ -55,7 +55,7 @@ priv fn load_chart(
 priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, p: kit.Palette) {
     if u.total_bytes <= 0 { return }
     let end = u.used_bytes.to_f32() / u.total_bytes.to_f32()
-    let color = if end >= 0.9 { p.red } else if end >= 0.75 { p.orange } else { p.accent }
+    let color = if end >= 0.9 { p.areas.red } else if end >= 0.75 { p.areas.orange } else { p.accent }
     draw_meter(mut v, name, name, [MeterPart { start: 0.0, end, color }], .None, w, p)
 }
 /// Between a chart and the words over and under it.

@@ -36,7 +36,7 @@ pub fn Indicator.symbol(i: Indicator) -> kit.Symbol {
 pub fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     match k {
         .Secondary => p.secondary, .Tertiary => p.label.scale_alpha(0.7), .Accent => p.accent, .Orange => p.orange
-        .VibrantAccent => p.vibrant_on_pane(p.accent)
+        .VibrantAccent => p.vibrant_on_pane(p.sidebar_symbol)
         .Red => p.red, .Yellow => p.yellow
         .Green => p.green, .Blue => p.blue, .Purple => p.purple
         .Own { light, dark } => ui.Color.from_rgb(if p.dark { dark } else { light }, 1.0)

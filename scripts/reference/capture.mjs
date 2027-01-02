@@ -30,17 +30,21 @@ const { values: options, positionals: wanted } = parseArgs({
     scale: { type: "string", default: "1" },
     app: { type: "string" },
     tree: { type: "boolean", default: false },
+    inactive: { type: "boolean", default: false },
+    desktop: { type: "string", default: "gray" },
     help: { type: "boolean", default: false }
   }
 })
 const root = await realpath(fileURLToPath(new URL("../..", import.meta.url)))
 
 if (options.help) {
-  console.log(`Usage: bun scripts/reference/capture.mjs [NAME...] [--appearance light|dark|all] [--output FOLDER] [--scale 1|2] [--app PATH] [--tree]
+  console.log(`Usage: bun scripts/reference/capture.mjs [NAME...] [--appearance light|dark|all] [--output FOLDER] [--scale 1|2] [--app PATH] [--tree] [--inactive] [--desktop gray|colorful]
 
 Takes pictures of the Swift Mac app on made-up data. Build it first with bun run build:macos,
 or give the app that another Mac built with --app.
 Its window stays behind all others and never takes the keyboard.
+--inactive shows it as somebody sees it who works in another app. --desktop colorful puts a colorful picture behind it,
+and leaves the tint that macOS takes from the desktop.
 
 Tours, each with its pictures:
 ${Object.entries(tours)
@@ -58,7 +62,7 @@ const isWanted = (tourName, shotName) =>
 const appearances = options.appearance === "all" ? ["light", "dark"] : [options.appearance]
 const output = resolve(root, options.output)
 await mkdir(output, { recursive: true })
-const stage = await openStage(root)
+const stage = await openStage(root, options.desktop)
 try {
   for (const appearance of appearances) {
     for (const name of Object.keys(tours)) await takeTour(name, appearance)
@@ -186,7 +190,9 @@ async function launch(bundle, tour, appearance, world, servers, scratch, expecte
       expectedUpdates,
       appVersion,
       latestAppVersion,
-      completedOnboarding: tour.completedOnboarding ?? true
+      completedOnboarding: tour.completedOnboarding ?? true,
+      isInactive: options.inactive,
+      keepsDesktopTint: options.desktop === "colorful"
     })
   )
   return spawn(

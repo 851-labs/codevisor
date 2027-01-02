@@ -20,6 +20,22 @@ It fetches the pictures, draws this client without a window on the same made-up 
 
 It also prints how much of the picture differs. Use the number to see whether a change brings you closer, not as a goal: a moved row makes all below it differ.
 
+## All pictures come from macOS 27
+
+The Swift app has two looks, because macOS draws its frame. **Every picture of `./b compare` was taken on macOS 27.0**, so it only says how the app looks there. A screen of a Mac with macOS 26 shows something else, and that is right too.
+
+|                                     | macOS 26                                         | macOS 27                                              |
+| ----------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
+| Sidebar                             | a panel of glass with round corners, 8 points in | flat, out to the edge of the window                   |
+| Inspector                           | flat, out to the edge, with a line before it     | flat, out to the edge                                 |
+| Buttons and tabs of the toolbar     | no outline, and the tabs have no capsule         | glass with a gray outline                             |
+| Corners of the window               | rounder                                          | less round                                            |
+| Dark window over a colorful desktop | tinted by it                                     | tinted by it: the same color everywhere in the window |
+
+Our client has the look of macOS 27 everywhere, also on Linux and Windows. Before you compare with a picture that somebody took of a screen, ask which macOS it shows.
+
+The pictures show an active window without the tint of the desktop, and `./b compare` draws ours without it too. `scripts/reference/README.md` says how to take one that is inactive or over a colorful desktop.
+
 ## Measure, don't guess
 
 The pictures have one pixel for each point, so measure places, heights and colors in them. For what a picture can't say, such as a font's weight or a spring, read the Swift code of the view. Put what more than one area needs into `packages/blood/kit`.
@@ -65,6 +81,8 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Cards             | The reason is gray. The newest card is on top, and more than three wait for room.                         | Pale red on pink is hard to read, and no message is lost.          |
 | Cards             | The ten seconds run only while the window is in front. “Couldn’t Save Your Data” stays and has Try Again. | Nobody misses what went wrong while they were in another app.      |
 | New post, reply   | They look like X’s compose window: large words on the sheet, no title, a cross to close.                  | The Swift app gets the same look with #2752.                       |
+| Settings list     | Appearance stands after Shortcuts, so the pages under it are one row lower.                               | The Swift app has nowhere to choose light or dark.                 |
+| Developer         | The version of the app is under the update channel, so what follows is one row lower.                     | The Swift app says it only in its About window.                    |
 | Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 

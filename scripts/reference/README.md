@@ -14,7 +14,8 @@ bun scripts/reference/publish.mjs                                # adds them to 
 - `scenes.mjs` lists the pictures as tours. One start of the app goes through a tour and takes a picture at each stop.
 - The app is a debug build with `CODEVISOR_REFERENCE` set (`apps/macos/Codevisor/PreviewContent/Reference`). It has its own home folder and stores nothing. Its window stays behind all others, never takes the keyboard, and looks as if it were in front.
 - `stage.swift` presses controls through Accessibility and takes the picture with ScreenCaptureKit, over a plain grey wallpaper. Windows take no tint from the real one. The terminal needs both permissions.
-- Take them on macOS 27. Glass looks different on 26. An app that another Mac built works too: `--app PATH`.
+- Take them on macOS 27. The sidebar, the toolbar and the corners look different on 26, as `apps/client/docs/REFERENCE.md` says. An app that another Mac built works too: `--app PATH`.
+- `--inactive` shows the window as somebody sees it who works in another app. `--desktop colorful` puts a colorful picture behind it and keeps the tint that macOS mixes into a dark window. The tint comes from the real picture of the desktop and the place of the window, so such a picture belongs to one Mac. Use it to look, and don't publish it.
 
 The branch `swift-reference` has no history in common with main. Never merge it.
 

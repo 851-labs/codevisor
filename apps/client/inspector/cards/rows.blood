@@ -5,12 +5,12 @@ const ROW_PADDING: f32 = 10.0
 /// A row with a chart or a meter has a little more.
 const TALL_ROW_PADDING: f32 = 12.0
 
-/// The value ends at the card edge. Its label stays put as the digits change.
 /// The small words under a chart or a meter. A line of them is 13 points tall in SwiftUI.
 fn small_words(p: kit.Palette) -> ui.Style {
     let font = ui.Font { line_height: 13.0, trim_line_height: false, ..p.font(.Caption) }
     ui.Style { font, color: .Some(p.secondary) }
 }
+/// The value ends at the card edge. Its label stays put as the digits change.
 fn metric(mut v: ui.View<Msg>, key: str, one: kit.Description, w: f32, p: kit.Palette) {
     metric_with_icon(mut v, key, one, .None, w, p)
 }

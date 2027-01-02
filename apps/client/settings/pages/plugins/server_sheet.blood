@@ -26,18 +26,19 @@ fn transport_row(d: client.workspaces.ServerDraft) -> client.settings.rows.Row<M
 }
 fn folded(id: str, title: str, group: ServerGroup, state: FoldState) -> client.settings.rows.Section<Msg> {
     let header = client.settings.rows.Row.open(id, title, .Quiet, Msg.Plugin(.Fold(group)))
-    header.lead = if state is .Expanded { .Symbol(.ChevronDown) } else { .Symbol(.ChevronRight) }
-    section("", [move header])
+    let fold = header.with_fold(state is .Expanded)
+    fold.height = .Some(40.0)
+    section("", [move fold])
 }
 fn consent(name: str) -> client.settings.rows.Section<Msg> {
     let subject = if name.is_empty() { "this plugin" } else { name.clone() }
     let terms = plug_button("Plugin terms", .Ask(.Visit("https://codevisor.dev/terms#plugins")))
     terms.kind = .Link
-    let notice = "By installing, you allow $subject to access your computer and receive workspace events"
+    let notice = "By installing, you allow $subject to access your computer and receive workspace details"
     notice.push(" and anything you share, across your devices.")
-    let item = client.settings.rows.Row.button("terms", notice, move terms)
-    item.tone = .Sentence
-    section("", [move item])
+    let agreement = section("", [client.settings.rows.Row.button("terms", notice, move terms)])
+    agreement.layout = .Agreement
+    agreement
 }
 
 /// Validate public edits before the focused field loses the keyboard. Secure controls supply names only.

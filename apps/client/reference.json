@@ -115,7 +115,7 @@
   "settings-notifications": ["key cmd+,", "press Notifications", "move 600 22"],
   "settings-shortcuts": ["key cmd+,", "press Shortcuts", "move 600 22"],
   "settings-developer": ["key cmd+,", "press Developer", "move 600 22"],
-  "settings-voice": ["key cmd+,", "press Developer", "click 850 576", "press Voice", "move 600 22"],
+  "settings-voice": ["key cmd+,", "press Developer", "click 850 593", "press Voice", "move 600 22"],
   "settings-account": ["key cmd+,", "press Account", "move 600 22"],
   "settings-cloud-email": ["key cmd+,", "press Account", "press Sign In", "pick 3", "move 600 22"],
   "settings-machines": ["key cmd+,", "press Machines", "move 600 22"],

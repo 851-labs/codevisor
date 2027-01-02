@@ -84,7 +84,10 @@ priv fn State.stops<M>(s: State, page: client.settings.rows.Page<M>, root: ui.Id
         } else {
             for r in all[i].rows {
                 let at = row_id(sections, i, r.id)
-                if all[i].layout is .Steps(_, _) && (r.control is .Field { .. } | .Secret { .. }) {
+                if all[i].layout is .Agreement {
+                    line += 1
+                    out.push(Stop { id: kit.linked_note_id(at.child("note")), line })
+                } else if all[i].layout is .Steps(_, _) && (r.control is .Field { .. } | .Secret { .. }) {
                     let input = at.child("input")
                     let field = if r.control is .Secret { .. } { input.child("field") } else { input }
                     line += 1

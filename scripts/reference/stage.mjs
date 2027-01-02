@@ -26,9 +26,9 @@ const compiled = async (root) => {
   return binary
 }
 
-export const openStage = async (root) => {
+export const openStage = async (root, desktop = "gray") => {
   const binary = await compiled(root)
-  const wallpaper = spawn(binary, ["wallpaper"], { stdio: "ignore" })
+  const wallpaper = spawn(binary, ["wallpaper", desktop], { stdio: "ignore" })
   await delay(wallpaperMilliseconds)
   const call = async (pid, ...words) => {
     const { stdout } = await execute(binary, [String(pid), ...words], { maxBuffer: treeBytes })

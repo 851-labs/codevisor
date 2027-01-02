@@ -117,10 +117,15 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
         draw_catalog(section, w, p, mut v)
     } else if section.layout is .Details {
         s.draw_details(section.rows, w, is_off, p, mut v)
+    } else if section.layout is .Agreement {
+        draw_agreement(section, w, p, mut v)
     } else if !section.rows.is_empty() {
         kit.form_group(mut v, "group", "", section.note, w, p) { mut v =>
             for i in 0..section.rows.len() {
-                let place = RowPlace { is_first: i == 0, is_enabled: !is_off && !section.rows[i].is_off(), w }
+                let place = RowPlace {
+                    is_first: i == 0, is_last: i + 1 == section.rows.len()
+                    is_enabled: !is_off && !section.rows[i].is_off(), w
+                }
                 if section.rows[i].height is .Some(height) {
                     let look = p.clone()
                     look.metrics.form_row_height = height
@@ -141,6 +146,19 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
     let pad = section.button_pad
     v.row("buttons", ui.Box { justify: .End, gap: kit.SPACE_S, pad }) { mut v =>
         for k in 0..section.buttons.len() { s.draw_button("button $k", section.buttons[k], !is_off, p, mut v) }
+    }
+}
+priv fn draw_agreement<M: std.Clone + std.Storable>(
+    section: client.settings.rows.Section<M>, w: f32, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let r = section.rows[0]
+    let .Buttons { buttons, .. } = r.control else { return }
+    let state = kit.ControlState { is_enabled: section.off_reason.is_empty() && !r.is_off() && buttons[0].is_enabled }
+    kit.form_group(mut v, "group", "", section.note, w, p) { mut v =>
+        v.col(r.id, ui.Box { h: .Hug, pad: ui.Insets.all(WORDS_INSET) }) { mut v =>
+            let send: Msg<M> = .Send(buttons[0].msg.clone(), .Press)
+            kit.linked_note(mut v, "note", r.title, buttons[0].title, w - WORDS_INSET * 2.0, state, p, move send)
+        }
     }
 }
 priv const LINKS_GAP: f32 = 16.0

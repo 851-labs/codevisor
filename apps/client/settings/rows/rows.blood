@@ -41,7 +41,11 @@ pub fn Scope.title(s: Scope) -> str {
 /// What people call the machine that they are at.
 pub fn this_computer() -> str { if std.os.macos() { "This Mac" } else { "This computer" } }
 
-pub enum SectionLayout { Rows, Catalog(str), Steps(u64, u64), Details }
+pub enum SectionLayout {
+    Rows, Catalog(str), Steps(u64, u64), Details
+    /// One row that says in small words what somebody agrees to. They end in its button, which is a link.
+    Agreement
+}
 pub struct Section<M> {
     pub layout: SectionLayout = .Rows
     pub title: str
@@ -181,6 +185,8 @@ pub struct Button<M> {
     /// Only this is drawn, and the title is what a screen reader and the tooltip say.
     pub icon: Option<client.icons.Icon> = .None
     pub opens_menu: bool = false
+    /// Its icon is gray and ends with the row, where others are strong and stand in a column of their own.
+    pub is_quiet: bool = false
     pub is_enabled: bool = true
 }
 pub fn Button.new<M>(title: str, move msg: M) -> Button<M> { Button { title: title.clone(), msg } }

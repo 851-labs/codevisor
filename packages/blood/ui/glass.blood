@@ -74,7 +74,10 @@ pub fn Look.material(k: ui.Look, m: ui.Material) -> ui.Color {
         let own = if k.dark { k.dress.dark } else { k.dress.light }
         if own.pane is .Some(c) { return c }
         if k.reduce_transparency { return k.colors.under_page_background }
-        return ui.Color.from_rgb(if k.dark { 0x262626 } else { 0xEDEDED }, 1.0)
+        if k.colors.pane is .Some(c) { return c }
+        return ui.Color.from_rgb(match (k.dark, k.active) {
+            (true, true) => 0x262626, (true, false) => 0x252525, (false, true) => 0xEDEDED, (false, false) => 0xF2F2F2
+        }, 1.0)
     }
     match m {
         .Sheet | .WindowBackground | .ContentBackground => k.colors.window_background

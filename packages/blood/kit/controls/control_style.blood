@@ -257,7 +257,7 @@ fn stroke_corner(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, tip: ui.canvas.Pt, b: ui
 
 /// A white thumb with the two soft shadows of a macOS thumb. The wide one is weaker than AppKit's 0.1, since the
 /// engine's shadow of something that small is stronger than a true blur.
-fn draw_thumb<Msg>(mut v: ui.View<Msg>, r: ui.Rect, enabled: bool, p: Palette) {
+fn draw_thumb<Msg>(mut v: ui.View<Msg>, r: ui.Rect, enabled: bool, p: Palette, strength: f32 = 1.0) {
     let s: f32 = if enabled { 1.0 } else { 0.4 }
     decoration(
         mut v, "glow", r,
@@ -269,7 +269,7 @@ fn draw_thumb<Msg>(mut v: ui.View<Msg>, r: ui.Rect, enabled: bool, p: Palette) {
     decoration(
         mut v, "knob", r,
         ui.Style {
-            radius: p.capsule_radius(r.h), bg: .Some(white(1.0)), shadow_blur: 4.0, shadow_dy: 1.0
+            radius: p.capsule_radius(r.h), bg: .Some(white(strength)), shadow_blur: 4.0, shadow_dy: 1.0
             shadow_alpha: p.shadow(0.09 * s)
         }
     ) { mut v => outline(mut v, ui.Rect.new(0.0, 0.0, r.w, r.h), p.capsule_radius(r.h), p) }

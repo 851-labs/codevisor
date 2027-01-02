@@ -1,0 +1,35 @@
+/// Small gray words that end in a link, such as what somebody agrees to: "… across your devices. Plugin terms."
+namespace kit
+
+/// The link in the note with this id, for what puts the keyboard there.
+pub fn linked_note_id(note: ui.Id) -> ui.Id { hit_id(note.child("link").child("at").child("link")) }
+
+/// The link stays on one line. `w` is the room for the words.
+pub fn linked_note<Msg>(
+    mut v: ui.View<Msg>, key: str, words: str, label: str, w: f32, u: ControlState, p: Palette, move msg: Msg
+) {
+    // A line of small words is 13 points tall in SwiftUI.
+    let line = p.line_height(.Caption) + 1.0
+    let font = ui.Font { line_height: line, trim_line_height: false, ..p.font(.Caption) }
+    // A space that doesn't break keeps the words of the link together.
+    let all = "$words ${std.text.replace(label, " ", "\u{00A0}")}."
+    let start = words.len().to_u32() + 1
+    let flow = v.wrap_rich(all, [ui.RichSpan { end: all.len().to_u32(), font }], w)
+    let last = flow.lines.len() - 1
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(flow.lines.len().to_f32() * line) }) { mut v =>
+        for i in 0..flow.lines.len() {
+            let row = flow.lines[i]
+            let (from, to) = (row.start.to_u64(), std.num.min(row.end, std.num.max(start, row.start)).to_u64())
+            let at = ui.Rect.new(0.0, i.to_f32() * line, w, line)
+            place_decorative_text(mut v, "line $i", all[from..to], at, font, p.secondary)
+        }
+        v.describe_name(words)
+        let x = v.measure_text(all[flow.lines[last].start.to_u64()..start.to_u64()], font)
+        let room = std.f32.ceil(v.measure_text(label, font))
+        place(mut v, "link", ui.Rect.new(x, last.to_f32() * line, room, line)) { mut v =>
+            link(mut v, "link", label, u, p, move msg, .Caption)
+        }
+        let after = ui.Rect.new(x + v.measure_text(label, font), last.to_f32() * line, line, line)
+        place_decorative_text(mut v, "end", ".", after, font, p.secondary)
+    }
+}

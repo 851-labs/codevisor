@@ -74,7 +74,7 @@ pub fn page(k: Known) -> client.settings.rows.Page<Msg> {
     for m in k.all() { if m.sandbox is .None && !(m.kind is .Sandbox) { rows.push(k.machine_row(m)) } }
     client.settings.rows.Page.new([
         client.settings.rows.Section.new("Machines", move rows).noted(
-            "Install Codevisor on the other computer. Sign in to the same account in the app or run codevisor auth login in a terminal. The machine appears here automatically."
+            "To add a machine, install Codevisor on it and run codevisor auth login to sign in to your Codevisor Cloud account."
         )
         client.settings.rows.Section.new("", [k.lan_row()]).noted(
             "Connect to your machines directly over the local network when available."
@@ -120,7 +120,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
     if can is .Some(can) {
         let it = About { id: m.id.clone(), name: m.name.clone(), icon: m.kind, can }
         buttons.push(client.settings.rows.Button {
-            opens_menu: true
+            opens_menu: true, is_quiet: true
             ..client.settings.rows.Button.with_icon("Actions for ${m.name}", .MachineActions, Msg.ShowMenu(it))
         })
     }
@@ -131,7 +131,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
         }
     } else { "" }
     if m.reach is .Online(.Lan) { about = "Local network" }
-    else if m.reach is .Online(.Relay) { about = "Codevisor Cloud relay" }
+    else if m.reach is .Online(.Relay) { about = "Codevisor Cloud" }
     else if m.reach is .UpdateNeeded { about = "Update Codevisor on ${m.name}, then try again." }
     else if has_new_key { about = "Nothing is sent to it until you trust its new key." }
     else if m.reach is .Offline { reason, .. } { about = offline(reason) }

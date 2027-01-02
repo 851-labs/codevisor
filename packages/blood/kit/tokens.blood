@@ -6,6 +6,10 @@ namespace kit
 @derive(Copy)
 pub struct OppositeAppearance { pub foreground: ui.Color, pub glass_tint: Option<ui.Color> }
 
+/// The system's colors for an area, such as the bar of a meter. On a pane macOS makes words and signs in these colors
+/// brighter or darker (`on_pane`), and leaves areas alone.
+@derive(Copy, Eq) pub struct AreaColors { pub red: ui.Color, pub orange: ui.Color, pub green: ui.Color }
+
 /// The colors of one frame. `kit.palette_of(v.look())` follows the Mac: its appearance, accent and
 /// contrast. The names say what a color is for; the comments name the system color behind it.
 @derive(Copy)
@@ -66,6 +70,7 @@ pub struct Palette {
     pub orange: ui.Color
     pub yellow: ui.Color
     pub green: ui.Color
+    pub areas: AreaColors
     pub blue: ui.Color
     /// For code: with red and blue, what Xcode colors with.
     pub pink: ui.Color
@@ -140,9 +145,8 @@ priv fn Palette.with_label_alphas(p: Palette, first: f32, second: f32, third: f3
 pub fn Palette.on_pane(p: Palette) -> Palette {
     let p = p.on_quiet_pane()
     if p.is_opaque_on_materials() { return p }
-    let label = if p.is_active { p.label.with_alpha(1.0) } else { p.label }
     Palette {
-        label, red: p.vibrant_on_pane(p.red), orange: p.vibrant_on_pane(p.orange), yellow: p.vibrant_on_pane(p.yellow)
+        label: p.label.with_alpha(1.0), red: p.vibrant_on_pane(p.red), orange: p.vibrant_on_pane(p.orange), yellow: p.vibrant_on_pane(p.yellow)
         green: p.vibrant_on_pane(p.green), blue: p.vibrant_on_pane(p.blue), pink: p.vibrant_on_pane(p.pink)
         cyan: p.vibrant_on_pane(p.cyan), purple: p.vibrant_on_pane(p.purple), ..p
     }
@@ -156,12 +160,12 @@ pub fn Palette.on_quiet_pane(p: Palette) -> Palette {
     if !p.is_opaque_on_materials() {
         p.selected_inactive = p.ink(if p.dark { PANE_SELECTION_DARK } else { PANE_SELECTION })
     }
-    p.on_frame()
+    move p
 }
 /// A selected row whose list doesn't have the keyboard.
 priv const PANE_SELECTION: f32 = 0.118
 priv const PANE_SELECTION_DARK: f32 = 0.124
-/// What `c` becomes there: within 15 levels of 255 of a real pane.
+/// What `c` becomes there: within 6 levels of 255 of a real pane.
 pub fn Palette.vibrant_on_pane(p: Palette, c: ui.Color) -> ui.Color {
     if p.is_opaque_on_materials() { return c }
     let under = p.sidebar_background
@@ -169,16 +173,27 @@ pub fn Palette.vibrant_on_pane(p: Palette, c: ui.Color) -> ui.Color {
         with_pane(c.r, under.r, p.dark), with_pane(c.g, under.g, p.dark), with_pane(c.b, under.b, p.dark), c.alpha()
     )
 }
-/// One channel: dark adds the pane to the color, and light takes away what the pane is darker than white.
+/// One channel: dark adds the pane to the color, and light takes away what the pane is darker than white. Both come out
+/// a little darker in a real one.
 priv fn with_pane(c: f32, pane: f32, dark: bool) -> u8 {
     let (c, pane) = (ui.linear_to_srgb_u8(c).to_u32(), ui.linear_to_srgb_u8(pane).to_u32())
-    std.num.min(if dark { c + pane } else { c * pane / 255 }, 255).to_u8()
+    let mixed = if dark { c + pane } else { c * pane / 255 }
+    let less: u32 = if dark { 7 } else { 4 }
+    std.num.min(if mixed > less { mixed - less } else { 0 }, 255).to_u8()
 }
 @budget(max_heap_allocs: 0)
 priv fn Palette.is_opaque_on_materials(p: Palette) -> bool { p.has_increased_contrast || p.reduce_transparency }
-/// For the title and the tabs in the title bar. In a window that isn't in front, AppKit makes a name there and in the
-/// sidebar as quiet as a detail. Details and colors stay as they are.
-pub fn Palette.on_frame(p: Palette) -> Palette { if p.is_active { p } else { Palette { label: p.secondary, ..p } } }
+/// For what is on a card of glass that floats in a page, such as a goal over the message field. SwiftUI writes its names
+/// in black or white there, and the rest weaker than on the page.
+pub fn Palette.on_card(p: Palette) -> Palette {
+    if p.dark { p.with_label_alphas(1.0, 0.385, 0.26, 0.19) } else { p.with_label_alphas(1.0, 0.39, 0.285, 0.11) }
+}
+/// For the title in the title bar. In a window that isn't in front it is weaker than any other word. Details and colors
+/// stay as they are, and so do the names in the sidebar.
+pub fn Palette.on_frame(p: Palette) -> Palette {
+    if p.is_active { return p }
+    Palette { label: if p.has_increased_contrast { p.secondary } else { p.ink(0.285) }, ..p }
+}
 /// For glass, where the weaker labels light up what is under them, or darken it in light mode. They do so as
 /// much as AppKit's, but secondary text goes further: it has a contrast of 4.5 over the pages of the theme.
 pub fn Palette.on_glass(p: Palette) -> Palette {

@@ -6,10 +6,14 @@ priv const GLASS_PRESS_GROWTH: f32 = 0.03
 /// A glass button is this high, and a round one as wide.
 priv const GLASS_BUTTON_HEIGHT: f32 = 34.0
 
-/// What is on glass has the full color of text, unless it is off or its window isn't in front.
+/// What is on glass has the full color of text, unless it is off or its window isn't in front. There `is_selected` is a
+/// little stronger.
 @budget(max_heap_allocs: 0)
-fn Palette.glass_symbol_color(p: Palette, enabled: bool) -> ui.Color {
-    p.ink(if !enabled { if p.dark { 0.25 } else { 0.31 } } else if p.is_active { 1.0 } else { 0.45 })
+fn Palette.glass_symbol_color(p: Palette, enabled: bool, is_selected: bool = false) -> ui.Color {
+    if !enabled { return p.ink(if p.dark { 0.25 } else { 0.31 }) }
+    if p.is_active { return p.ink(1.0) }
+    if p.has_increased_contrast { return p.ink(0.45) }
+    p.ink(if p.dark { 0.26 } else { 0.33 } + if is_selected { 0.03 } else { 0.0 })
 }
 
 /// How far a capsule reaches past its edges when it is held all the way.

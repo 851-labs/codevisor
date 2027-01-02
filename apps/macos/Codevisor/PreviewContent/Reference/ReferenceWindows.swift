@@ -8,21 +8,25 @@
 
     static func stayBehind() {
       NSApplication.shared.setActivationPolicy(.accessory)
-      let isTrue: @convention(block) (AnyObject) -> Bool = { _ in true }
-      for name in ["isKeyWindow", "isMainWindow", "hasKeyAppearance", "_hasActiveAppearance", "_hasActiveControls"] {
-        replace(name, in: NSWindow.self, with: isTrue)
-      }
+      if ReferenceRun.current?.isInactive != true { lookActive() }
       let isVisible: @convention(block) (AnyObject) -> UInt = { _ in NSWindow.OcclusionState.visible.rawValue }
       replace("occlusionState", in: NSWindow.self, with: isVisible)
-      replace("isActive", in: NSApplication.self, with: isTrue)
       let ignoresActivation: @convention(block) (AnyObject, Bool) -> Void = { _, _ in }
       replace("activateIgnoringOtherApps:", in: NSApplication.self, with: ignoresActivation)
       let ignores: @convention(block) (AnyObject) -> Void = { _ in }
       replace("activate", in: NSApplication.self, with: ignores)
-      hideDesktopTint()
+      if ReferenceRun.current?.keepsDesktopTint != true { hideDesktopTint() }
       keepLevel()
       for name in ["orderFront:", "orderFrontRegardless", "makeKeyAndOrderFront:"] { lowerBefore(name) }
       lowerBeforeOrdering()
+    }
+
+    private static func lookActive() {
+      let isTrue: @convention(block) (AnyObject) -> Bool = { _ in true }
+      for name in ["isKeyWindow", "isMainWindow", "hasKeyAppearance", "_hasActiveAppearance", "_hasActiveControls"] {
+        replace(name, in: NSWindow.self, with: isTrue)
+      }
+      replace("isActive", in: NSApplication.self, with: isTrue)
     }
 
     private static func lower(_ window: AnyObject) {

@@ -101,7 +101,7 @@ func capture(pid: pid_t, to path: String, isSecondWindow: Bool, scale: CGFloat) 
 }
 
 @MainActor
-func showWallpaper() -> Never {
+func showWallpaper(isColorful: Bool) -> Never {
   let app = NSApplication.shared
   app.setActivationPolicy(.accessory)
   let area = NSScreen.screens[0].frame
@@ -109,21 +109,33 @@ func showWallpaper() -> Never {
   window.title = wallpaperTitle
   window.ignoresMouseEvents = true
   window.level = .init(Int(CGWindowLevelForKey(.desktopIconWindow)))
-  window.contentView = WallpaperView(frame: NSRect(origin: .zero, size: area.size))
+  window.contentView = WallpaperView(frame: NSRect(origin: .zero, size: area.size), isColorful: isColorful)
   window.orderFrontRegardless()
   app.run()
   exit(0)
 }
 
 final class WallpaperView: NSView {
+  private let isColorful: Bool
+
+  init(frame: NSRect, isColorful: Bool) {
+    self.isColorful = isColorful
+    super.init(frame: frame)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
   override func draw(_ dirtyRect: NSRect) {
     NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1).setFill()
     bounds.fill()
+    guard isColorful else { return }
+    let colors: [NSColor] = [.systemRed, .systemOrange, .systemGreen, .systemBlue, .systemPurple]
+    NSGradient(colors: colors)?.draw(in: bounds, angle: 30)
   }
 }
 
 func run(_ arguments: [String]) async throws {
-  if arguments == ["wallpaper"] { await showWallpaper() }
+  if arguments.first == "wallpaper" { await showWallpaper(isColorful: arguments.last == "colorful") }
   guard arguments.count >= 2, let pid = pid_t(arguments[0]) else {
     throw StageError(description: "usage: stage PID tree|press NAME|menu NAME|shot FILE [SCALE] [second]")
   }

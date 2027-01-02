@@ -105,7 +105,8 @@ static void *g_look_context = &g_look_context;
 static const char g_look_observer_key;
 
 // MISO_LOOK forces options for captures and tests, separated by commas: contrast, reduce-motion,
-// reduce-transparency, differentiate, legacy-scrollers, inactive, full-screen. System colors keep their real values.
+// reduce-transparency, differentiate, legacy-scrollers, inactive, full-screen, and desktop-tint for a window that stays
+// behind others. System colors keep their real values.
 static bool look_forced(const char *word) {
     const char *all = getenv("MISO_LOOK");
     size_t n = strlen(word);
@@ -119,6 +120,8 @@ static float look_linear(CGFloat encoded) {
     double c = fabs(encoded), l = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
     return (float)copysign(l, encoded);
 }
+
+#include "tint_mac.inc"
 
 // Keyboard Navigation and the double-click time of System Settings, in the bits that blood_ui_look returns
 // them in. Replays behave the same on every Mac.
@@ -148,7 +151,8 @@ static void look_pin_accent(void) {
     });
 }
 
-// Writes LOOK_COLORS colors as linear sRGB r, g, b, a with straight alpha and returns the flags,
+// Writes LOOK_COLORS colors as linear sRGB r, g, b, a with straight alpha, and the color of the panes after them where
+// the desktop gives it a tint. Returns the flags,
 // or 0 when there is no such window. The upper half has the double-click time in milliseconds.
 uint64_t blood_ui_look(uint64_t host, float *out, uint64_t count) {
     BORROW_SHELL(s, host);
@@ -205,6 +209,7 @@ uint64_t blood_ui_look(uint64_t host, float *out, uint64_t count) {
         if (ws.accessibilityDisplayShouldReduceTransparency || look_forced("reduce-transparency")) flags |= LOOK_REDUCE_TRANSPARENCY;
         if (ws.accessibilityDisplayShouldDifferentiateWithoutColor || look_forced("differentiate")) flags |= LOOK_DIFFERENTIATE;
         if ((s->headless || NSScroller.preferredScrollerStyle == NSScrollerStyleOverlay) && !look_forced("legacy-scrollers")) flags |= LOOK_OVERLAY_SCROLLERS;
+        if (win && dark) tint_apply(s, win, host, (flags & (LOOK_CONTRAST | LOOK_REDUCE_TRANSPARENCY)) != 0u, out, count);
         if (!s->headless && [NSUserDefaults.standardUserDefaults boolForKey:@"AppleScrollerPagingBehavior"]) flags |= LOOK_SCROLLER_JUMPS;
         s->look_input = look_input(s);
     }

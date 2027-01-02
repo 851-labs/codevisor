@@ -2,7 +2,7 @@
 namespace client.settings.form
 
 /// Independent: the first row is off like any other.
-struct RowPlace { is_first: bool, is_enabled: bool, w: f32, is_pointed: bool = false }
+struct RowPlace { is_first: bool, is_last: bool = false, is_enabled: bool, w: f32, is_pointed: bool = false }
 
 priv const ROW_INSET: f32 = 10.0
 /// Between the controls at the end of a row, and the column for its last icon.
@@ -33,19 +33,23 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 }
                 return
             }
+            // The last row of a group has no line after it.
+            let shorter: f32 = if place.is_last && r.has_small_detail { 1.0 } else { 0.0 }
             let line = kit.FormRow {
                 title: r.title.clone(), detail: r.shown_detail(), is_read_by_control: is_read_by_control(r)
-                is_first: place.is_first, w: place.w
+                is_first: place.is_first, is_last: place.is_last, w: place.w
                 tone: r.tone
                 lead: r.lead.clone(), lead_gap: r.lead_gap, has_small_detail: r.has_small_detail
-                is_top_aligned: is_level_with_title(r), min_h: least_height(r)
+                is_top_aligned: is_level_with_title(r), min_h: least_height(r) - shorter
                 is_led_by_control: r.is_led_by_control
             }
             kit.form_row(mut v, "row", line, p) { mut v =>
                 let w: ui.Sizing = if line.is_led_by_control { .Fill } else { .Hug }
                 // Buttons are level with the title, which is above the middle of a row that they make taller.
                 let is_lifted = r.control is .Buttons { .. } && p.metrics.form_row_height < least_height(r)
-                let pad = ui.Insets { bottom: if is_lifted { 4.0 } else { 0.0 } }
+                let is_odd = r.height is .Some(h) && h % 2.0 == 1.0
+                // What is half a point off the middle goes up, as in SwiftUI.
+                let pad = ui.Insets { bottom: if is_lifted { 4.0 } else if is_odd { 1.0 } else { 0.0 } }
                 let end = ui.Box { w, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: END_GAP, pad }
                 v.row("end", end) { mut v =>
                     draw_saving(r, p, mut v)
@@ -54,7 +58,7 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 }
             }
             if r.submit is .Below && r.control is .Secret { done, .. } {
-                let save = kit.FormRow { title: "", is_first: false, w: place.w }
+                let save = kit.FormRow { title: "", is_first: false, w: place.w, min_h: SAVE_ROW_HEIGHT }
                 kit.form_row(mut v, "submit", save, p) { mut v =>
                     let state = kit.ControlState { is_enabled: place.is_enabled && s.has_secret(r.id) }
                     kit.button(mut v, "done", done, kit.Button { state }, p, .TypeSecret(r.id.clone(), .Submit))
@@ -83,6 +87,8 @@ fn State.draw_row<M: std.Clone + std.Storable>(
         }
     }
 }
+/// A row with only a button.
+priv const SAVE_ROW_HEIGHT: f32 = 44.0
 /// A form of SwiftUI is as tall as its control with 8 points over and under it.
 priv fn least_height<M>(r: client.settings.rows.Row<M>) -> f32 {
     if !r.shown_detail().is_empty() { return if r.has_small_detail { 57.0 } else { 0.0 } }
@@ -90,6 +96,7 @@ priv fn least_height<M>(r: client.settings.rows.Row<M>) -> f32 {
         .Buttons { buttons, .. } => if buttons.is_empty() { 0.0 } else { 40.0 }
         .Switch { size, .. } => if size is .Small { 39.0 } else { 0.0 }
         // The one with a button beside its menu, such as Play, is taller.
+        .Choice { picker: .Segments, .. } => 41.0
         .Choice { .. } => if r.accessory is .Some(_) { 41.0 } else { 38.0 }
         .Copyable { .. } | .Field { .. } | .Secret { .. } | .Keys { .. } | .Open { .. } | .Pictures { .. }
             | .LongField { .. } => 0.0

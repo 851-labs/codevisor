@@ -1,25 +1,31 @@
 namespace client.conversation
 
 const PAGE: u64 = 3
+/// Around the rows, how tall one is, and from the card to what is under it.
+priv const INSET: f32 = 6.0
+priv const ROW_HEIGHT: f32 = 32.0
+priv const UNDER: f32 = 8.0
 fn queue_space(count: u64) -> f32 {
     if count == 0 { return 0.0 }
-    if count > PAGE { return 16.0 + 34.0 * PAGE.to_f32() + 26.0 }
-    16.0 + 34.0 * count.to_f32()
+    let rows = INSET * 2.0 + ROW_HEIGHT * std.num.min(count, PAGE).to_f32() + UNDER
+    if count > PAGE { rows + 26.0 } else { rows }
 }
 
 fn State.draw_queue(
     s: State, rows: Vec<u64>, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     if rows.is_empty() { return }
+    let p = p.on_card()
     let start = std.num.min(s.queue_start, (rows.len() - 1) / PAGE * PAGE)
     let end = std.num.min(start + PAGE, rows.len())
     v.glass_box("queue", p.glass(p.clamped_radius(22.0)), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             for i in start..end {
                 let prompt = s.known.waiting[rows[i]].prompt
-                let y = 4.0 + (i - start).to_f32() * 34.0
-                kit.place(mut v, prompt.id, ui.Rect.new(5.0, y, w - 10.0, 34.0)) { mut v =>
-                    s.draw_queued(prompt, i, rows.len(), w - 10.0, p, mut v)
+                let y = INSET + (i - start).to_f32() * ROW_HEIGHT
+                let room = w - INSET * 2.0
+                kit.place(mut v, prompt.id, ui.Rect.new(INSET, y, room, ROW_HEIGHT)) { mut v =>
+                    s.draw_queued(prompt, i, rows.len(), room - ROW_END, p, mut v)
                 }
             }
             if rows.len() > PAGE {
@@ -37,6 +43,8 @@ fn State.draw_queue(
     }
 }
 
+/// From the last button of a row to its end.
+priv const ROW_END: f32 = 3.0
 priv fn State.draw_queued(
     s: State, prompt: client.chats.Prompt, i: u64, count: u64, w: f32, p: kit.Palette, mut v: ui.View<Msg>
 ) {
@@ -58,14 +66,14 @@ priv fn State.draw_queued(
             colors.fill = p.accent.scale_alpha(0.18)
             s.queue_drag.on_drop(mut v, .Queue(.Drop(id.clone())))
         }
-        kit.ghost_button(mut v, "edit", width, 32.0, colors) { mut v, _ =>
+        kit.ghost_button(mut v, "edit", width, ROW_HEIGHT, colors) { mut v, _ =>
             kit.ghost_button_action(mut v, "Edit queued message $label", edit, .Queue(.Edit(id.clone())))
-            kit.place(mut v, "list", ui.Rect.new(0.0, 8.0, 16.0, 16.0)) { mut v =>
-                kit.draw_symbol(mut v, "queued", client.icons.Icon.Queued.symbol(), 16.0, 12.0, 0, p.tertiary)
+            kit.place(mut v, "list", ui.Rect.new(6.0, 8.0, 14.0, 16.0)) { mut v =>
+                kit.draw_symbol(mut v, "queued", client.icons.Icon.Queued.symbol(), 7.0, 10.0, 0, p.tertiary)
             }
             let room = std.num.max(0.0, width - 34.0)
-            kit.place(mut v, "content", ui.Rect.new(29.0, 7.0, room, 18.0)) { mut v =>
-                let font = p.font(.Body)
+            kit.place(mut v, "content", ui.Rect.new(28.0, 8.0, room, 16.0)) { mut v =>
+                let font = p.font(.Callout)
                 let short = kit.truncate(mut v, label, font, room, .Tail)
                 v.text("words", short, v.style(ui.Style { font, color: .Some(p.secondary) }))
             }

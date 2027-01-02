@@ -231,6 +231,20 @@ test "The toolbar leaves room at each end for the buttons that the host puts the
     }
 }
 
+test "the panes take the tint of the desktop, but not with Reduce Transparency" {
+    let colors: [f32; 132] = [0.0; 132]
+    assert ui.Look.from_host(1, colors).colors.pane is .None
+    colors[128] = 0.018
+    colors[129] = 0.026
+    colors[130] = 0.033
+    colors[131] = 1.0
+    let tinted = ui.Look.from_host(1, colors)
+    assert tinted.material(.Sidebar) == ui.Color { r: 0.018, g: 0.026, b: 0.033, a: 1.0 }
+    assert tinted.material(.Inspector) == tinted.material(.Sidebar)
+    let plain = ui.Look { reduce_transparency: true, ..tinted }
+    assert plain.material(.Sidebar) == plain.colors.under_page_background
+}
+
 test "a system accent leaves the shared colors intact outside contrast themes" {
     let colors: [f32; 128] = [0.0; 128]
     let standard = ui.Look.standard(true).colors

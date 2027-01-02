@@ -1,0 +1,37 @@
+/// Words that end in a link.
+namespace kit.linked_note_tests
+
+priv enum Msg { Open }
+priv struct Page { w: f32, opened: u64 = 0 }
+
+const WORDS: str = "By installing, you allow this plugin to access your computer."
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            let p = kit.standard_palette(false)
+            kit.linked_note(mut v, "note", WORDS, "Plugin terms", s.w, kit.ControlState {}, p, .Open)
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .Open => s.opened += 1 } }
+}
+priv fn desk(w: f32) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(600.0, 120.0, Page { w }, kit.testing.FRAME_120HZ_NS)
+}
+
+test "the link follows the words, and moves to the next line as a whole" {
+    let words = desk(600.0)
+    let first = words.rect_of("Plugin terms")
+    assert first.y == 0.0 && first.x > 200.0
+    // One point less than what fits on one line.
+    let narrow = desk(first.x + first.w - 1.0)
+    let second = narrow.rect_of("Plugin terms")
+    assert second.x == 0.0 && second.y == 13.0 && second.w == first.w
+}
+test "only the link opens the page" {
+    let d = desk(600.0)
+    d.click_at(20.0, 6.0)
+    assert d.page.opened == 0
+    d.click("Plugin terms")
+    assert d.page.opened == 1
+}
