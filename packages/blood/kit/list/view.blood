@@ -295,12 +295,17 @@ pub fn Rows.drag_over<M>(
     let at = box.split_top(over, 0.0).1
     // Nothing is dropped under the bars.
     if c.item() is .Some(h) && h.y < at.y { return .None }
-    let y = c.item()?.y
-    let speed = kit.reorder.autoscroll_speed(y, at.y, at.bottom())
+    let y = c.item()?.y - at.y
+    .Some((y, r.scroll_at_edge(mut v, y, at.h)))
+}
+/// What scrolls the list while something is held `y` below the top of its `h` points, near one of its ends. It comes
+/// with each frame, as a pointer that rests sends nothing.
+pub fn Rows.scroll_at_edge<M>(r: Rows, mut v: ui.View<M>, y: f32, h: f32) -> Option<RowsMsg> {
+    let speed = kit.reorder.autoscroll_speed(y, 0.0, h)
     let now = r.scroll.offset(v.now_ns)
-    let scrolls = speed < 0.0 && now > 0.0 || speed > 0.0 && now < r.scroll.max_offset()
-    if scrolls { v.keep_moving() }
-    .Some((y - at.y, if scrolls { .Some(.AutoScroll { speed, now: v.now_ns }) } else { .None }))
+    if !(speed < 0.0 && now > 0.0 || speed > 0.0 && now < r.scroll.max_offset()) { return .None }
+    v.keep_moving()
+    .Some(.AutoScroll { speed, now: v.now_ns })
 }
 /// The row that something dropped at `y` goes before, up to `count`, and the line there.
 fn Rows.drop_gap(r: Rows, y: f32, now: u64) -> (u64, f32) {

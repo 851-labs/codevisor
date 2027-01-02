@@ -286,39 +286,36 @@ fn Load.status(load: Load) -> str {
         .Ready(.Limited) => "Result limit reached", .Ready(.PartialLimited) => "Folders skipped · limit reached"
     }
 }
+priv fn State.shows_list(s: State) -> bool {
+    s.query.is_empty() && s.tree.has_rows() || s.load is .Ready(_)
+        | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
+        | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _)
+}
 pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let look = kit.SearchField { w: std.num.max(60.0, w - 34.0), prompt: "Find files" }
     let small = kit.Button { size: .Small }
     let browser = v.scope_id().child("browser")
     let controls = v.hover_within(browser) || v.focus_within(browser) || !s.query.is_empty()
+    let status = s.status()
+    if s.marks is .Known(changes) && changes.truncated && s.load is .Ready(_) {
+        if !status.is_empty() { status.push(" · ") }
+        status.push("Some Git changes hidden")
+    }
+    let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
+    if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
+    let below = if s.status_height() > 0.0 { s.status_height() + kit.SPACE_S } else { 0.0 }
+    let footer = if controls { p.height(.Large) + kit.SPACE_S } else { 0.0 }
+    let room = std.num.max(1.0, h - extra - below - footer)
+    let shows_list = s.shows_list()
     v.col("browser", ui.Box { h: .Fill, gap: kit.SPACE_S }) { mut v =>
-        let status = s.status()
-        if s.marks is .Known(changes) && changes.truncated && s.load is .Ready(_) {
-            if !status.is_empty() { status.push(" · ") }
-            status.push("Some Git changes hidden")
-        }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         if !status.is_empty() { v.text("status", status, style) }
         if s.load is .Failed(_, _) | .Offline(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
-        let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
-        if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
-        let below = if s.status_height() > 0.0 { s.status_height() + kit.SPACE_S } else { 0.0 }
-        let footer = if controls { p.height(.Large) + kit.SPACE_S } else { 0.0 }
-        let room = std.num.max(1.0, h - extra - below - footer)
-        if s.query.is_empty() && s.tree.has_rows() || s.load is .Ready(_)
-            | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
-            | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
+        if shows_list {
             v.stack("list", ui.Box { w: .Fill, h: .Fixed(room) }) { mut v =>
                 v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
                     s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
                     v.main_stop()
-                }
-            }
-            v.on_file_drop { move e =>
-                match e.phase {
-                    .Enter | .Move => (.Copy, .Send(.Hover(.Some(e.y))))
-                    .Leave => (.Copy, .Send(.Hover(.None)))
-                    .Land => (.Copy, .Send(.Drop(e.y, move e.paths, e.own)))
                 }
             }
         } else { v.spacer("space", .Fill, .Fixed(room)) }
@@ -328,6 +325,16 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             kit.search_field(mut v, "query", s.query, look, p, { move q => .Search(move q) })
             let button = kit.IconButton { role: .Ghost }
             kit.icon_button(mut v, "upload", "Upload", client.icons.Icon.Upload.symbol(), button, p, .Upload)
+        }
+    }
+    // The whole pane takes files: a hand that goes to its edge ends over what is around the list, such as the search
+    // field. That counts as the end of the list beside it, which scrolls then.
+    if shows_list {
+        v.on_file_drop { move e =>
+            let y = std.num.clamp(e.y - extra, 0.0, room - 1.0)
+            (.Copy, .Send(match e.phase {
+                .Enter | .Move => .Hover(.Some(y)), .Leave => .Hover(.None), .Land => .Drop(y, move e.paths, e.own)
+            }))
         }
     }
     if v.is_focused(s.visible().focus_id()) {
