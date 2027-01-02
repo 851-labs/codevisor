@@ -33,6 +33,7 @@ export const makeMcpBrowserOperations = (core: McpManagerCore): McpBrowserOperat
 
   const browserConfiguration: McpManager["browserConfiguration"] = async () => {
     const status = browserProvider.status()
+    if (!status.extensionConnected) core.config.tellBrowsers?.()
     return {
       chromeAvailable: status.chromeAvailable,
       chromeConnected: status.extensionConnected,

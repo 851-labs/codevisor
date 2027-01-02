@@ -1,19 +1,64 @@
 import { spawn } from "node:child_process"
-import { writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 
 import {
   CODEVISOR_BROWSER_EXTENSION_ID,
   ensureNativeHostSecret,
+  installServerNativeHost,
   requireServerResource
 } from "@codevisor/automation"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { WebSocket } from "ws"
 
 import type { RunningCodevisorServer } from "../server.js"
 import { jsonRequest, start } from "../test-support.js"
 
+const browserFolders =
+  process.platform === "darwin"
+    ? {
+        root: "Library/Application Support",
+        chrome: "Google/Chrome",
+        brave: "BraveSoftware/Brave-Browser"
+      }
+    : { root: ".config", chrome: "google-chrome", brave: "BraveSoftware/Brave-Browser" }
+
 describe("browser-use routes", () => {
+  it.skipIf(process.platform === "win32")(
+    "tells browsers that were installed later where the extension finds it",
+    async () => {
+      const home = mkdtempSync(join(tmpdir(), "codevisor-browsers-"))
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+      vi.stubEnv("HOME", home)
+      vi.stubEnv("CODEVISOR_DEV_WORKTREE", undefined)
+      vi.stubEnv("CODEVISOR_NATIVE_MESSAGING_DIRS", undefined)
+      vi.stubEnv("BLOOD_SERVER_INSTALLS_NATIVE_HOST", "1")
+      onTestFinished(() => void vi.unstubAllEnvs())
+      const { server } = await start(undefined, {
+        tellBrowsers: () => {
+          installServerNativeHost(join(home, "data"), {
+            env: {},
+            home,
+            platform: process.platform
+          })
+        }
+      })
+      const folderOf = (browser: string) => join(home, browserFolders.root, browser)
+      const isTold = (browser: string) =>
+        existsSync(join(folderOf(browser), "NativeMessagingHosts", "com.codevisor.host.json"))
+      await jsonRequest(server, "/v1/browser-use")
+      expect(existsSync(folderOf(browserFolders.chrome))).toBe(false)
+      mkdirSync(folderOf(browserFolders.chrome), { recursive: true })
+      await jsonRequest(server, "/v1/browser-use")
+      expect(isTold(browserFolders.chrome)).toBe(true)
+      expect(existsSync(folderOf(browserFolders.brave))).toBe(false)
+      mkdirSync(folderOf(browserFolders.brave), { recursive: true })
+      await jsonRequest(server, "/v1/browser-use")
+      expect(isTold(browserFolders.brave)).toBe(true)
+    }
+  )
+
   it("has no stored browser choice and tracks the live Chrome relay", async () => {
     const { server } = await start()
     const initial = await jsonRequest(server, "/v1/browser-use")

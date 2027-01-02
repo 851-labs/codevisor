@@ -279,6 +279,7 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
       safeArgs = { ...args, paths }
     }
     if (provider.id === "browser" && toolName === "request_extension_install") {
+      config.tellBrowsers?.()
       const outcome = await browserSetupBroker.requestExtensionInstall(context.sessionId, {
         signal: context.signal,
         deadline: context.deadline
