@@ -63,6 +63,10 @@ pub fn Side.busy(s: Side) -> bool {
         | .Delivering(_) | .Sent(_, _) => true
     }
 }
+/// What is already on its way keeps its model.
+pub fn Side.harnesses_changed(mut s: Side, machine: client.workspaces.MachineId) {
+    if !s.busy() { s.draft.composer.harnesses_changed(machine) }
+}
 pub fn Side.ask(s: Side, w: client.workspaces.Workspace, visible: bool) -> Option<SideMsg>
     needs {
         client.models.Models, client.uploads.Uploads, client.media.Library, client.pane_sync.Panes, client.chats.Chats

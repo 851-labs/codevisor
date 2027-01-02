@@ -18,7 +18,10 @@ pub fn State.harnesses_changed(mut s: State, machine: client.workspaces.MachineI
         .Draft(d) if d.target.machine == machine => {
             if d.catalog is .Ready { .. } { s.recheck = .Due(.Known) } else { s.refresh_draft() }
         }
-        .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) => {}
+        // A chat can open before the first check of its agent has ended.
+        .Failed(_) => s.picker = .Initial
+        .Loading(_, session) => s.picker = .NeedCatalog(session.clone())
+        .Draft(_) | .Initial | .Reading(_) | .NeedCatalog(_) => {}
     }
 }
 
