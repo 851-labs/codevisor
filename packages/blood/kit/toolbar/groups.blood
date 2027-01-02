@@ -329,42 +329,55 @@ pub fn toolbar_group_with_menus<Msg>(
                             if menu(i, ids[i]) is .Some(m) { v.on_menu(m) }
                             if v.is_held_for(ids[i], MENU_HOLD_NS) && menu(i, ids[i]) is .Some(m) { v.tell(m) }
                         }
-                        // The symbol sits in the middle of its highlight, and one of two chevrons a point further out.
-                        let pair = g.has_dividers && n == 2
-                        let arrow = actions[i].opens_menu && !actions[i].hides_menu_arrow
-                        let out: f32 = if arrow { MENU_ARROW_WIDTH / -2.0 } else if !pair { 0.0 } else if i == 0 {
-                            -1.0
-                        } else { 1.0 }
-                        let is_tinted = g.chosen_look is .Tinted && actions[i].is_selected
-                        let ink = if !live[i] { p.disabled_on_glass() } else if is_tinted { p.accent }
-                            else { p.glass_symbol_color(true, actions[i].is_selected) }
-                        let weight = ui.SYMBOL_MEDIUM | ui.SYMBOL_LARGE
-                        let mid = shine.x + shine.w / 2.0 + out
-                        let arrow_x = mid + MENU_ARROW_OFFSET
-                        if actions[i].title.is_empty() {
-                            draw_symbol(mut v, "symbol", actions[i].symbol, mid, TOOLBAR_SYMBOL, weight, ink)
-                        } else {
-                            let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
-                            let wide = v.measure_text(actions[i].title, font)
-                            // A word is in the middle of its fill, which isn't that of its part at the ends.
-                            let fill = shape.fill(i, w).offset(-xs[i], 0.0)
-                            let left = fill.x + (fill.w - wide) / 2.0 + if arrow { out } else { 0.0 }
-                            if arrow { arrow_x = left + wide + 8.0 }
-                            v.stack("title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                                paint_line(mut v, actions[i].title, left, wide + 4.0, font, ink)
-                            }
-                            v.decorative()
-                        }
-                        if arrow {
-                            let (arrow, size): (Symbol, f32) = if actions[i].is_picker {
-                                (.ChevronUpChevronDown, 9.5)
-                            } else { (.ChevronDown, 8.0) }
-                            draw_symbol(mut v, "arrow", arrow, arrow_x, size, ui.SYMBOL_BOLD, ink)
-                        }
+                        // One of two chevrons sits a point further out.
+                        let out: f32 = if !(g.has_dividers && n == 2) { 0.0 } else if i == 0 { -1.0 } else { 1.0 }
+                        draw_action_face(mut v, actions[i], ActionFace {
+                            middle: shine.x + shine.w / 2.0, out, fill: shape.fill(i, w).offset(-xs[i], 0.0)
+                            is_enabled: live[i], is_tinted: g.chosen_look is .Tinted && actions[i].is_selected
+                        }, p)
                     }
                 }
             }
         }
+    }
+}
+
+/// Where an action shows its symbol or title in its part of the capsule, and how.
+struct ActionFace {
+    /// Of its highlight.
+    middle: f32
+    out: f32
+    fill: ui.Rect
+    is_enabled: bool
+    is_tinted: bool
+}
+priv fn draw_action_face<Msg>(mut v: ui.View<Msg>, a: ToolbarAction, look: ActionFace, p: Palette) {
+    // The symbol sits in the middle of its highlight, and one of two chevrons a point further out.
+        let arrow = a.opens_menu && !a.hides_menu_arrow
+    let out = if arrow { MENU_ARROW_WIDTH / -2.0 } else { look.out }
+    let ink = if !look.is_enabled { p.disabled_on_glass() } else if look.is_tinted { p.accent }
+        else { p.glass_symbol_color(true, a.is_selected) }
+    let weight = ui.SYMBOL_MEDIUM | ui.SYMBOL_LARGE
+    let mid = look.middle + out
+    let arrow_x = mid + MENU_ARROW_OFFSET
+    if a.title.is_empty() {
+        draw_symbol(mut v, "symbol", a.symbol, mid, TOOLBAR_SYMBOL, weight, ink)
+    } else {
+        let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+        let wide = v.measure_text(a.title, font)
+        // A word is in the middle of its fill, which isn't that of its part at the ends.
+        let left = look.fill.x + (look.fill.w - wide) / 2.0 + if arrow { out } else { 0.0 }
+        if arrow { arrow_x = left + wide + 8.0 }
+        v.stack("title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            paint_line(mut v, a.title, left, wide + 4.0, font, ink)
+        }
+        v.decorative()
+    }
+    if arrow {
+        let (arrow, size): (Symbol, f32) = if a.is_picker {
+            (.ChevronUpChevronDown, 9.5)
+        } else { (.ChevronDown, 8.0) }
+        draw_symbol(mut v, "arrow", arrow, arrow_x, size, ui.SYMBOL_BOLD, ink)
     }
 }
 
