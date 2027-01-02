@@ -58,9 +58,9 @@ Between the crash and the next start, the record on the disk holds numbers only.
 | `fingerprint`                                                           | `turn`, and the words of `value`                                              | The two above               | The same as `value`                                                                                                                             | Made from what passed                                                                                                                                     |
 | `frames[]`                                                              | Function, file and line in our own code. Only when the server crashed         | The server's log            | Only if somebody writes a line into that log that looks exactly like a crash of ours                                                            | Only names and files with the form of ours pass                                                                                                           |
 
-## The TypeScript server
+## The TypeScript server and the Mac app
 
-The TypeScript server sends the same fields as the server above, with `node_version` and `operation` among its tags, and frames also for errors that it caught. It sends `infer_ip: never` and the same `user.geo.region`. The iPhone app sends no reports.
+The TypeScript server sends the same fields as the server above, with `node_version` and `operation` among its tags, and frames also for errors that it caught. The Mac app names the file and the function that made the report. Both send `infer_ip: never` and the same `user.geo.region`. The iPhone app sends no reports.
 
 ## Versions that are already out
 

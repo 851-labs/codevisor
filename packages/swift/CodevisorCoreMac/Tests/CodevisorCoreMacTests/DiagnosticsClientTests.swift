@@ -18,15 +18,17 @@ struct DiagnosticsClientTests {
       ])
   }
 
-  @Test("Sanitizer strips user content and keeps only scrubbed, allowlisted technical data")
+  @Test("Sanitizer strips user content and keeps only our own words and allowlisted technical data")
   func sanitizer() {
     let (event, frame, exception) = privateEvent()
 
     let sanitized = DiagnosticsPrivacyFilter.sanitize(event)
 
-    #expect(sanitized.user == nil)
+    #expect(sanitized.user?.userId == nil)
+    #expect(sanitized.user?.geo?.region == "not recorded")
+    #expect(sanitized.user?.geo?.city == nil)
     #expect(sanitized.request == nil)
-    #expect(sanitized.message?.formatted == "Couldn't open <path>")
+    #expect(sanitized.message?.formatted == "Codevisor/Session.swift open(_:): ENOENT")
     #expect(sanitized.extra == nil)
     #expect(sanitized.modules == nil)
     #expect(
@@ -45,15 +47,27 @@ struct DiagnosticsClientTests {
     #expect(sanitized.context?["os"]?.keys.sorted() == ["name", "version"])
     #expect(sanitized.context?["device"]?.keys.sorted() == ["arch"])
     #expect(sanitized.context?["private"] == nil)
-    #expect(sanitized.context?["reported_error"]?["detail"] as? String == "write failed at <path>")
-    #expect(sanitized.context?["reported_error"]?.keys.sorted() == ["detail", "error_type"])
+    #expect(sanitized.context?["reported_error"]?["words"] as? String == "no space left")
+    #expect(sanitized.context?["reported_error"]?.keys.sorted() == ["error_type", "words"])
     #expect(frame.fileName == "Session.swift")
     #expect(frame.package == "Codevisor")
     #expect(frame.contextLine == nil)
     #expect(frame.preContext == nil)
     #expect(frame.postContext == nil)
     #expect(frame.vars == nil)
-    #expect(exception.value == "private prompt at <path>")
+    #expect(exception.value == "other")
+    #expect(exception.type == "Exception")
+    #expect(exception.mechanism?.desc == nil)
+    #expect(exception.mechanism?.data == nil)
+    #expect(sanitized.sdk?["settings"] as? [String: String] == ["infer_ip": "never"])
+  }
+
+  @Test("A message that isn't from our own code is reduced to our own words")
+  func foreignMessage() {
+    let event = Event(level: .error)
+    event.tags = ["diagnostic_issue": "reported_error"]
+    event.message = SentryMessage(formatted: "Maren's plan timed out")
+    #expect(DiagnosticsPrivacyFilter.sanitize(event).message?.formatted == "timed out")
   }
 
   private func privateEvent() -> (Event, Frame, Exception) {
@@ -63,7 +77,7 @@ struct DiagnosticsClientTests {
     request.url = "https://example.com/private/repository"
     request.headers = ["Authorization": "secret"]
     event.request = request
-    event.message = SentryMessage(formatted: "Couldn't open /Users/person/private/repo")
+    event.message = SentryMessage(formatted: "Codevisor/Session.swift open(_:): ENOENT at /Users/person/private/repo")
     event.extra = ["prompt": "private prompt"]
     event.modules = ["private-module": "1"]
     event.tags = [
@@ -80,6 +94,10 @@ struct DiagnosticsClientTests {
     event.stacktrace = SentryStacktrace(frames: [frame], registers: [:])
     let exception = Exception(value: "private prompt at /Users/person/private", type: "InternalError")
     exception.stacktrace = event.stacktrace
+    let mechanism = Mechanism(type: "nsexception")
+    mechanism.desc = "private prompt"
+    mechanism.data = ["reason": "private prompt"]
+    exception.mechanism = mechanism
     event.exceptions = [exception]
     return (event, frame, exception)
   }
@@ -96,7 +114,7 @@ struct DiagnosticsClientTests {
       "device": ["arch": "arm64", "name": "Private Mac"],
       "private": ["path": "/Users/person/secret"],
       "reported_error": [
-        "detail": "write failed at /Users/person/secret", "error_type": "POSIX 28", "prompt": "x",
+        "words": "no space left at /Users/person/secret", "error_type": "POSIX 28", "prompt": "x",
       ],
     ]
   }
