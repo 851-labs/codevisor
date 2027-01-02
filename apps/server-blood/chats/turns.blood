@@ -33,11 +33,16 @@ priv const CLAIMED_SESSIONS: str = """
     """
 priv const TURN_SESSIONS: str = "select session_id from session_turns order by rowid"
 priv const UNSETTLED_SESSIONS: str = """
-    select session_id from chat_items where status = 'streaming'
-    union select session_id from session_turns
-    union select session_id from prompt_queue_items where state = 'processing'
-    union select id from sessions
-      where pending_question is not null or coalesce(background_tasks, '[]') <> '[]' or sidebar_state = 'inProgress'
+    select id from sessions
+    where pending_question is not null
+      or coalesce(background_tasks, '[]') <> '[]'
+      or id in (
+        select session_id from chat_items where status = 'streaming'
+        union all select session_id from session_turns
+        union all select session_id from prompt_queue_items where state = 'processing'
+        union all select session_id from session_attention
+          where turn_active = 1 or pending_finish = 1 or agent_calls <> '[]')
+    order by coalesce(updated_at, created_at) desc
     """
 priv const FORGET_TURNS: str = "delete from session_turns"
 priv const ORPHAN_RUNNING: str = "update prompt_queue_items set claim_order = null where claim_order is not null"

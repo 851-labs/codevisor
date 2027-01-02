@@ -27,6 +27,9 @@ export const makeNavigationService = (context: ServiceContext) => ({
   listSessionsRequiringResume: attempt("listSessionsRequiringResume", () =>
     sessionIdsRequiringResume(context.sqlite)
   ),
+  listUnsettledSessions: attempt("listUnsettledSessions", () =>
+    unsettledSessionIds(context.sqlite)
+  ),
   getSessionRuntimeState: (rawId: string) =>
     attempt("getSessionRuntimeState", () => {
       const id = canonicalUuid(rawId)
@@ -98,6 +101,9 @@ const chosenModeIn = (metadata: unknown, choices: ModeChoices | undefined): stri
 const sessionIdsRequiringResume = (sqlite: ServiceContext["sqlite"]): ReadonlyArray<string> =>
   idRows.all(sqlite.prepare(navigationSql.sessionsRequiringResume).all()).map((row) => row.id)
 
+const unsettledSessionIds = (sqlite: ServiceContext["sqlite"]): ReadonlyArray<string> =>
+  idRows.all(sqlite.prepare(navigationSql.unsettledSessions).all()).map((row) => row.id)
+
 const runtimeStateRows = (sqlite: ServiceContext["sqlite"], sessionId: string) =>
   sessionStateRows.all(sqlite.prepare(navigationSql.runtimeState).all(sessionId))
 
@@ -119,6 +125,16 @@ const navigationSql = {
       json_extract(goal_state, '$.status') = 'active'
       or exists (select 1 from json_each(background_tasks) where json_extract(value, '$.status') in ('running', 'pending', 'in_progress'))
       or exists (select 1 from prompt_queue_items where session_id = sessions.id))`,
+  unsettledSessions: `select id from sessions
+      where pending_question is not null
+      or coalesce(background_tasks, '[]') <> '[]'
+      or id in (
+        select session_id from chat_items where status = 'streaming'
+        union all select session_id from session_turns
+        union all select session_id from prompt_queue_items where state = 'processing'
+        union all select session_id from session_attention
+          where turn_active = 1 or pending_finish = 1 or agent_calls <> '[]')
+      order by coalesce(updated_at, created_at) desc`,
   runtimeState:
     "select state_key, payload from session_state where session_id = ? and state_key in ('runtime_metadata', 'config_option_update', 'current_mode_update')",
   saveRuntimeMetadata: `insert into session_state (session_id, state_key, revision, payload)

@@ -221,6 +221,7 @@ export interface CodevisorDatabaseService
   readonly listFinishedTurns: Effect.Effect<ReadonlyArray<FinishedTurn>, DatabaseError>
   readonly markTurnAnnounced: (id: string, revision: number) => Effect.Effect<void, DatabaseError>
   readonly listSessionsRequiringResume: Effect.Effect<ReadonlyArray<string>, DatabaseError>
+  readonly listUnsettledSessions: Effect.Effect<ReadonlyArray<string>, DatabaseError>
   readonly getSessionDetail: (id: string) => Effect.Effect<SessionDetail, DatabaseError>
   readonly listOpenAssistantTexts: (
     sessionId: string

@@ -32,12 +32,12 @@ export const reconcileOrphanedSessionTurns = async (
   serverId: string,
   onWork: (work: StartupWork) => void = () => undefined
 ): Promise<void> => {
-  const sessions = await run(services.db.listSessions)
+  const unsettled = await run(services.db.listUnsettledSessions)
   const context = { services, fanout, serverId }
-  const total = sessions.length
-  for (const [index, session] of sessions.entries()) {
-    await reconcileSession(context, session)
-    onWork({ id: "chats", name: "Checking your chats", completed: index + 1, total })
+  const total = unsettled.length
+  for (const [index, id] of unsettled.entries()) {
+    await reconcileSession(context, await run(services.db.getSessionSummary(id)))
+    onWork({ id: "chats", name: "Checking unfinished chats", completed: index + 1, total })
   }
 }
 
