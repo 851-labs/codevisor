@@ -170,17 +170,26 @@ priv fn row(
             picker: if all.any({ c => c.hourly_rate_usd is .Some(_) }) { .Search("Search") } else { .PopUp }
         }
         .Mac(all) => .Choice {
-            options: [client.settings.rows.Choice.new(h.server, h.name) for h in all]
-            selected: if s.value.is_empty() { "Choose a Mac" } else { s.value.clone() }, msg, more: [], picker: .PopUp
+            options: [client.settings.rows.Choice.new(h.server, h.name) for h in all], msg, more: [], picker: .PopUp
+            selected: chosen_mac(s)
         }
     }
     let about = if s.field.section is .Some(.Lifecycle) { "" } else { s.field.description.clone() ?? "" }
+    if is_away(s) { about = "It isn’t connected now" }
     if s.input is .Mac(all) && all.is_empty() { about = "None of your connected Macs can run this" }
     let out = client.settings.rows.Row.new("$FIELD$key", s.field.label, move control).about(about)
     if s.is_advanced() { out.indent = 0.0 }
     if f.problem() is .Some((why, .Some(of))) && of == key { return out.in_state(missing(why)) }
     if spot is .Page(_) && !s.is_complete(0) { return out.in_state(missing("This is still missing.")) }
     out
+}
+/// Whether the chosen Mac can't be reached, so that only the id of its server is known.
+priv fn is_away(s: client.providers.Shown) -> bool {
+    s.input is .Mac(all) && !s.value.is_empty() && !all.any({ h => h.server == s.value })
+}
+/// The choice that is ticked, or what stands there without one.
+priv fn chosen_mac(s: client.providers.Shown) -> str {
+    if s.value.is_empty() { "Choose a Mac" } else if is_away(s) { "Another Mac" } else { s.value.clone() }
 }
 priv fn choice(c: api.SandboxAccountMaximumsResponseChoice) -> client.settings.rows.Choice {
     let out = client.settings.rows.Choice.new(c.value, c.label)
@@ -198,4 +207,17 @@ priv fn hourly(all: Vec<client.providers.Shown>) -> Option<f64> {
         return .Some(rate * count)
     }
     .None
+}
+
+test "a Mac that is away is called another Mac, and never by the id of its server" {
+    let studio = client.providers.Host {
+        server: "one", name: "Studio", capabilities: [], maximums: std.Map.new<str, std.Map<str, i64>>()
+    }
+    for (server, words) in [("one", "one"), ("machine-2", "Another Mac"), ("", "Choose a Mac")] {
+        let shown = client.providers.Shown {
+            field: api.SandboxField { key: "server", label: "Mac", type_: .Machine, required: true }
+            input: .Mac([studio.clone()]), value: server.clone(), is_replaced: false
+        }
+        assert chosen_mac(shown) == words
+    }
 }

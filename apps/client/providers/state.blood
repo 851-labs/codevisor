@@ -16,6 +16,8 @@ pub struct State {
     /// What each machine can run itself, who it is, and what it runs.
     priv macs: client.remote.OnMachines<api.SandboxProvidersResponse> = client.remote.no_machines()
     priv infos: client.remote.OnMachines<api.ServerInfo> = client.remote.no_machines()
+    /// All that were ever named, so that an account keeps the name of its provider while nobody can be reached.
+    priv named: Vec<api.SandboxProviderInfo> = []
     priv running: client.remote.OnMachines<Vec<api.Sandbox>> = client.remote.no_machines()
     /// What each account may rent.
     priv options: Vec<(str, client.remote.Load<api.SandboxAccountMaximumsResponse>)> = []
@@ -106,8 +108,8 @@ pub fn State.vendors(s: State) -> Vec<api.SandboxProviderInfo> {
     out
 }
 pub fn State.vendor(s: State, id: api.SandboxProviderKind) -> Option<api.SandboxProviderInfo> {
-    let found = s.vendors().find({ v => v.id == id })?
-    .Some(found.clone())
+    if s.vendors().find({ v => v.id == id }) is .Some(now) { return .Some(now.clone()) }
+    .Some(s.named.find({ v => v.id == id })?.clone())
 }
 pub fn State.accounts(s: State) -> Vec<api.SandboxAccount> {
     let out: Vec<api.SandboxAccount> = []

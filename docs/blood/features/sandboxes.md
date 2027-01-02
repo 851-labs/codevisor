@@ -21,7 +21,7 @@ Orchard is the made-up provider of the sample app. These items stay open until t
 - [x] (S) Find the chats of archived sandboxes in the archive, by their own names.
 - [x] (S) Read that Cloud keeps my keys and sign-ins, and choose whether to enable sandboxes.
 - [x] (M) Add my first provider from empty settings: pick who it is, sign in, and go on with the first profile.
-- [ ] (S) Choose which of my Macs runs the sandboxes, or see that none can. Needs a real Mac.
+- [x] (S) Choose which of my Macs runs the sandboxes, or see that none can.
 - [x] (L) See what each provider wants to know, with its required and advanced fields, its limits and why it refused.
 - [ ] (S) See what a GPU costs per hour while I choose one. Built, and waits for a trial with a provider that has GPUs.
 - [x] (M) Start a chat from an image of my own.

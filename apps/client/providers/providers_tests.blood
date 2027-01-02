@@ -98,6 +98,17 @@ test "what both the cloud and the computer know is there once" {
     let s = loaded()
     assert s.accounts().len() == 1 && s.title(s.accounts()[0]) == "Daytona · mine"
 }
+test "a provider keeps its name while no machine can be reached" {
+    let s = State.new()
+    s.follow([machine("desk", .Online(.ThisComputer))])
+    let _ = s.on(.Sent(.Macs(client.workspaces.MachineId { text: "desk" }), request(1)))
+    let all = api.SandboxProvidersResponse {
+        providers: [vendor()], capabilities: [], maximums: std.Map.new<str, std.Map<str, i64>>()
+    }
+    let _ = s.on(.Event(Event { id: request(1), answer: .Vendors(.Ok(all)) }))
+    s.follow([machine("desk", .Offline { reason: "", last_seen: .None })])
+    assert s.vendors().is_empty() && s.title(account("a")) == "Daytona · mine"
+}
 test "a refused key stays in the form with its reason, and the choices it brings become a field" {
     let s = loaded()
     s.run(.Choose("daytona"))
