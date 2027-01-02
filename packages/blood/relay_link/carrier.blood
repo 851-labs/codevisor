@@ -52,6 +52,7 @@ priv fn Link.keep(
             .Err(.Refused { status }) => if status == 401 || status == 403 { return .Rejected }
             .Err(_) => {}
         }
+        let _ = notices.try_send(.Reached(false))
         if l.resume is .None || std.sync.wait_clock_ns() - since > GRACE_NS {
             if !l.pipes.is_empty() { note("relay session ended, closing ${l.pipes.len()} streams") }
             l.drop_pipes(.None)

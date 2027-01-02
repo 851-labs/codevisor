@@ -53,6 +53,7 @@ pub struct State {
     /// How many machines the account has, as far as anybody knows. Nobody has counted them yet at 0.
     priv account_machines: u64 = 0
     priv footer: Footer = .Hidden
+    priv cloud: Cloud = .InReach
     priv folded: Vec<Group> = []
     /// How many posts are new, for somebody who has the feed.
     priv new_posts: Option<u64> = .None
@@ -88,7 +89,7 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
     s.icon_sources = .Some(move sources)
     s.family = family(known, s.groups, selection)
     s.find_marks(known)
-    s.footer = footer(known)
+    s.footer = footer(known, s.cloud)
     let selected = s.selected_row(selection)
     if selection is .Archived(id) && archived(known, id) is .Some(w) { selected = s.archive_row(w) }
     if selection is .Workspace(key) && (try s.strips.get(key)) is .Ok(strip)

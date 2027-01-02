@@ -18,6 +18,8 @@ pub enum Event {
     Account(client.account.Event), Machine(client.machines.Event), Cached(client.account.Person)
     /// The machines to connect to, and how many the account has as far as it said.
     Peers(Vec<client.connection.Remote>, Option<u64>)
+    /// Whether this computer is without a connection to the cloud, and has been for a while.
+    CutOff(bool)
 }
 
 priv fn next(serial: std.sync.Mutex<u64>) -> core.RequestId {
@@ -78,6 +80,7 @@ pub layer Machines(line: worker.ClientEnd<Job, Event>): client.machines.MachineS
         line.send_latest(.Refresh(id), { _ => false })
         id
     }
+    fn reach_cloud() { line.send_latest(.Resume, { job => job is .Resume }) }
     fn set_lan(on: bool) -> core.RequestId {
         let id = next(serial)
         line.send_latest(.SetLan(id, on), { _ => false })

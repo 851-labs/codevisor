@@ -181,6 +181,8 @@ fn State.show_window(mut s: State) {
 pub fn State.is_open(s: State) -> bool { !(s.windows.main is .Closed) }
 /// The account said how many machines it has.
 pub fn Msg.count_machines(n: u64) -> Msg { .Learned(.Shared(.AccountMachines, .Text("$n"))) }
+/// Whether the account's cloud is out of reach.
+pub fn Msg.cut_off(now: bool) -> Msg { .Learned(.CutOff(now)) }
 pub fn Msg.show_window() -> Msg { .Run(Command.ShowWindow.id()) }
 /// What the window is called.
 pub fn State.title(s: State) -> str {
